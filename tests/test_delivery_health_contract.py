@@ -22,6 +22,7 @@ from tests.support.restore_hold import hold
 # these is removed, renamed or retyped.
 COUNTERS = (
     "invalid_reminder_recipients",
+    "meter_identity_contradictions",
     "tomorrow_missing",
     "morning_weather_late",
     "weather_unreadable",

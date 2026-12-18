@@ -15,6 +15,7 @@ from pyracast.connections.operations import create_account
 from pyracast.forecasts.jobs.collect import collect
 from pyracast.forecasts.quota import QuotaExceededError
 from pyracast.forecasts.validation import validate_binding
+from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values, local_day
 from pyracast.plants.models import (
@@ -120,7 +121,12 @@ def run_demo(actor: User, *, regime: InitialRegime | None = None) -> str:
     binding = _binding(actor, region)
     # A plant issuance needs a configuration older than the snapshot, so each step reads the clock.
     job = approve_region(
-        actor, region.pk, binding.pk, timezone.now(), verified_market_code=False
+        actor,
+        region.pk,
+        binding.pk,
+        timezone.now(),
+        on_approved=open_feeds_for_approval,
+        verified_market_code=False,
     ).job
     if job is None:
         raise CommandError("The demo plant has no provider forecast job.")

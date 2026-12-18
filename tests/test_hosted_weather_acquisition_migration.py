@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from django.conf import LazySettings
+from django.db import connection
 
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
@@ -11,7 +12,6 @@ from pyracast.hosted_weather.models import (
     HostedRunEvidence,
     HostedRunRecheck,
     WeatherHistoryAllowance,
-    WeatherHistoryLoad,
 )
 from pyracast.hosted_weather.plan import DAY, HistoryItem
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
@@ -126,13 +126,15 @@ def test_migration_preserves_confirmed_dates_and_reopens_only_unverified_history
             },
         )
     finally:
+        migrate_schema(("hosted_weather", "0006_weather_acquisition_coordination"))
+        assert "set_aside" not in table_columns("hosted_weather_weatherhistoryload")
         forward()
     assert _inventory() == before
     for extra in (occupied, complete):
         assert not HostedRunRecheck.objects.filter(
             first_hour=extra.window.start, model=extra.model
         ).exists()
-    assert "set_aside" not in table_columns(WeatherHistoryLoad._meta.db_table)
+    assert "hosted_weather_weatherhistoryload" not in connection.introspection.table_names()
     for item, cause, deadline in [
         (covered, "", None),
         (null_run, "mature_unusable_stored", observed + 30 * DAY),

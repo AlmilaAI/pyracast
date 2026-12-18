@@ -22,7 +22,7 @@ def test_production_loads_provider_once_and_preserves_original_under_manual_over
     system, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
-    source = acquisition((configuration, provider(system, plant)))
+    acquisition((configuration, provider(system, plant)))
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     observation = ProductionObservation.objects.create(
         plant=plant,
@@ -39,7 +39,16 @@ def test_production_loads_provider_once_and_preserves_original_under_manual_over
     first = result["intervals"][0]
     assert first["effective"]["energy_mwh"] == 7
     assert first["provider_originals"][0]["energy_mwh"] == 26
-    assert first["provider_originals"][0]["snapshot_id"] == source.pk
+    assert first["provider_originals"] == [
+        {
+            "starts_at": start,
+            "ends_at": start + timedelta(hours=1),
+            "energy_mwh": 26,
+            "quality": "valid",
+            "source_kind": "realtime_generation",
+            "provisional": True,
+        }
+    ]
     assert first["observation"]["id"] == observation.pk
     provider_queries = [
         query["sql"]
@@ -57,7 +66,7 @@ def test_production_freezes_effective_and_original_provider_values_for_one_read(
     configuration = plant.current_configuration
     assert configuration is not None
     source = configuration, provider(system, plant)
-    original = acquisition(source)
+    acquisition(source)
     published = False
 
     def publish_after_selection(
@@ -76,5 +85,16 @@ def test_production_freezes_effective_and_original_provider_values_for_one_read(
     assert all(row["effective"]["energy_mwh"] == 26 for row in result["intervals"])
     assert all(row["provider_originals"][0]["energy_mwh"] == 26 for row in result["intervals"])
     assert all(
-        row["provider_originals"][0]["snapshot_id"] == original.pk for row in result["intervals"]
+        row["provider_originals"]
+        == [
+            {
+                "starts_at": row["starts_at"],
+                "ends_at": row["ends_at"],
+                "energy_mwh": 26,
+                "quality": "valid",
+                "source_kind": "realtime_generation",
+                "provisional": True,
+            }
+        ]
+        for row in result["intervals"]
     )

@@ -1,16 +1,25 @@
-import { serveImport } from "./support/plant-screens";
+import {
+    now,
+    openPlant,
+    serveImport,
+    serveProduction,
+    signIn,
+} from "./support/plant-screens";
 import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
 import {
     accountWith,
+    answer,
     mockApi,
     paged,
     plant,
     region,
     sessionIdentity,
     tenantRow,
+    unlicensed800KwUnits,
+    licensed100MwUnits,
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
 
@@ -146,8 +155,6 @@ async function productionApi(page: Page, viewer = false) {
                                   energy_mwh: energy,
                                   quality: "valid",
                                   source_kind: "settlement_injection",
-                                  snapshot_id: 1,
-                                  collected_at: "2026-11-10T00:00:00Z",
                                   provisional: false,
                               },
                           ],
@@ -1041,18 +1048,13 @@ test("native timeline preserves half-hour and offset-hour corrections with their
         ).toBe("true");
         const date = "2026-11-09";
         const at = (time: string) => `${date}T${time}:00+03:00`;
-        const provider = (
-            start: string,
-            end: string,
-            energy: number,
-            snapshot_id: number,
-        ) => ({
+        const provider = (start: string, end: string, energy: number) => ({
             starts_at: at(start),
             ends_at: at(end),
             energy_mwh: energy,
             quality: "valid",
             source_kind: "settlement_injection",
-            snapshot_id,
+            provisional: false,
         });
         const value = (energy_mwh: number, source_kind = "manual") => ({
             energy_mwh,
@@ -1123,16 +1125,16 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                         observation: null,
                         effective: value(1, "settlement_injection"),
                         revert_effective: null,
-                        provider_originals: [provider("07:00", "08:00", 1, 1)],
+                        provider_originals: [provider("07:00", "08:00", 1)],
                         other_basis_observations: [],
                         can_edit: true,
                         can_revert: false,
                     },
                     manual("08:00", "08:30", 0.5, 1, [
-                        provider("08:00", "09:00", 2, 2),
+                        provider("08:00", "09:00", 2),
                     ]),
                     manual("08:30", "09:00", 0.25, 3, [
-                        provider("08:00", "09:00", 2, 2),
+                        provider("08:00", "09:00", 2),
                     ]),
                     gap("09:00", "09:30"),
                     manual(
@@ -1141,8 +1143,8 @@ test("native timeline preserves half-hour and offset-hour corrections with their
                         0.75,
                         2,
                         [
-                            provider("09:00", "10:00", 3, 3),
-                            provider("10:00", "11:00", 4, 4),
+                            provider("09:00", "10:00", 3),
+                            provider("10:00", "11:00", 4),
                         ],
                         {
                             intervals: [
@@ -1414,6 +1416,124 @@ test("source details keep the cached source with a retry when its refresh fails"
     await expect(updateFailure).toHaveCount(0);
 });
 
+for (const language of ["en", "tr"] as const) {
+    for (const viewer of [false, true]) {
+        const role = viewer ? "viewer" : "administrator";
+        test(`production source clears a failed update after recovery for the ${role} in ${language}`, async ({
+            page,
+        }) => {
+            const turkish = language === "tr";
+            await page.clock.setFixedTime(now);
+            await signIn(page, { language, role: viewer ? "viewer" : "admin" });
+            await serveProduction(page, [
+                {
+                    can_edit: !viewer,
+                    edit_unavailable_reason: viewer
+                        ? "workspace_readonly"
+                        : null,
+                    can_propose: viewer,
+                },
+            ]);
+            const details = page.locator(".production-source");
+            const failure = details.getByText(
+                turkish
+                    ? "Üretim verileri güncellenemedi."
+                    : "Production readings couldn't be updated.",
+                { exact: true },
+            );
+            const connected = details.getByText(
+                turkish ? "Bağlı" : "Connected",
+                { exact: true },
+            );
+            const openHistory = () =>
+                openPlant(page, turkish ? "Üretim" : "Production");
+            const { promise: pending, resolve: release } =
+                Promise.withResolvers<void>();
+            const source = answer("ProductionSourceOutput", {
+                connected: false,
+                update_failed: false,
+            });
+            await page.route("**/production-source/", async (route) => {
+                await pending;
+                await route.fulfill({ json: source });
+            });
+            await openHistory();
+            const loading = details.getByRole("status");
+            const disconnected = details.getByText(
+                turkish ? "Bağlı değil" : "Not connected",
+                { exact: true },
+            );
+            const history = page.getByRole("table", {
+                name: turkish
+                    ? "Gerçekleşen üretim değerleri"
+                    : "Actual production values",
+            });
+            async function expectFits(status: typeof loading) {
+                for (const width of [390, 1280]) {
+                    await page.setViewportSize({ width, height: 844 });
+                    await expect(status).toBeVisible();
+                    await expect(history).toContainText(
+                        turkish ? "1 Girilen" : "1 Entered",
+                    );
+                    expect(
+                        await page.evaluate(
+                            () => document.documentElement.scrollWidth,
+                        ),
+                    ).toBeLessThanOrEqual(width);
+                }
+            }
+            await expect(loading).toHaveText(
+                turkish ? "Kaynak yükleniyor…" : "Loading source…",
+            );
+            await expectFits(loading);
+            release();
+            await expectFits(disconnected);
+            await expect(failure).toHaveCount(0);
+            await expect(history).toBeVisible();
+            await expect(
+                page.getByText(
+                    turkish ? /Bu gündeki hiçbir değer/ : /Nothing on this day/,
+                ),
+            ).toHaveCount(0);
+            await history
+                .getByRole("button", {
+                    name: turkish
+                        ? /^08:00.+aralığını düzenle$/
+                        : /^Edit 08:00/,
+                })
+                .click();
+            const save = turkish ? "Kaydet" : "Save";
+            const propose = turkish
+                ? "Değişiklik talebine ekle"
+                : "Add to change request";
+            await expect(
+                history.getByRole("button", {
+                    name: viewer ? propose : save,
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await expect(
+                history.getByRole("button", {
+                    name: viewer ? save : propose,
+                    exact: true,
+                }),
+            ).toHaveCount(0);
+            source.connected = true;
+            for (const failed of [false, true, false]) {
+                source.update_failed = failed;
+                await openHistory();
+                await expect(connected).toBeVisible();
+                if (failed) await expect(failure).toBeVisible();
+                else await expect(failure).toHaveCount(0);
+                await expectFits(failed ? failure : connected);
+                await expect(details).not.toContainText(
+                    /EPİAŞ|epias|edition|publication/i,
+                );
+            }
+        });
+    }
+}
+
 test("Turkish source details distinguish a failed daily update from a disconnected meter", async ({
     page,
 }) => {
@@ -1538,13 +1658,17 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
                             {
                                 starts_at: "2026-11-09T13:00:00+03:00",
                                 ends_at: "2026-11-09T14:00:00+03:00",
-                                snapshot_id: 1,
+                                source_kind: "settlement_injection",
+                                quality: "valid",
+                                provisional: false,
                                 energy_mwh: 1,
                             },
                             {
                                 starts_at: "2026-11-09T14:00:00+03:00",
                                 ends_at: "2026-11-09T15:00:00+03:00",
-                                snapshot_id: 2,
+                                source_kind: "settlement_injection",
+                                quality: "valid",
+                                provisional: false,
                                 energy_mwh: 2,
                             },
                         ],
@@ -1824,8 +1948,6 @@ test("editor shows bounded post-undo intervals and requires reload when the post
                                 source_kind: settled
                                     ? "settlement_injection"
                                     : "realtime_generation",
-                                snapshot_id: 1,
-                                collected_at: "2026-11-10T00:00:00Z",
                                 provisional: !settled,
                             },
                         ],
@@ -2371,8 +2493,6 @@ function basisSwitchHistory(
                           energy_mwh: 0.9,
                           quality: "valid",
                           source_kind: "settlement_injection",
-                          snapshot_id: 1,
-                          collected_at: "2026-11-10T00:00:00Z",
                           provisional: false,
                       },
                   ],
@@ -3909,3 +4029,148 @@ test("row holding another basis labels missing current values and the editor fie
         ),
     ).toBeVisible();
 });
+
+for (const language of ["en", "tr"] as const)
+    for (const width of [390, 1280])
+        for (const units of [unlicensed800KwUnits, licensed100MwUnits])
+            test(`corrected meter readings keep distinct intervals and export only visible data in ${language} at ${width} in ${units.energy}`, async ({
+                page,
+            }) => {
+                const errors: string[] = [];
+                page.on("console", (message) => {
+                    if (message.type() === "error") errors.push(message.text());
+                });
+                await page.setViewportSize({ width, height: 844 });
+                await page.addInitScript((lang) => {
+                    document.cookie = `pyracast_lang=${lang}; path=/`;
+                }, language);
+                const state = await productionApi(page);
+                await page.route("**/api/session/", (route) =>
+                    route.fulfill({
+                        json: {
+                            ...sessionIdentity(state.account.current),
+                            language,
+                        },
+                    }),
+                );
+                const sitePlant = { ...plant, display_units: units };
+                await page.route("**/api/tenants/1/sites/", (route) =>
+                    route.fulfill({
+                        json: paged([
+                            { ...region, plant: sitePlant, reminder: null },
+                        ]),
+                    }),
+                );
+                await page.route(
+                    "**/api/tenants/1/regions/11/plants/",
+                    (route) => route.fulfill({ json: paged([sitePlant]) }),
+                );
+                const history = oneInterval(0.25);
+                const at = (time: string) => `2026-11-09T${time}:00+03:00`;
+                const settled = {
+                    starts_at: at("10:00"),
+                    ends_at: at("11:00"),
+                    energy_mwh: 0.1,
+                    quality: "valid",
+                    source_kind: "settlement_injection",
+                    provisional: false,
+                };
+                const next = {
+                    ...settled,
+                    starts_at: at("11:00"),
+                    ends_at: at("12:00"),
+                    energy_mwh: 0.2,
+                };
+                const observation = {
+                    id: 1,
+                    energy_mwh: 0.25,
+                    quality: "valid",
+                    source: "operator",
+                };
+                const corrected = {
+                    ...history.intervals[0],
+                    starts_at: at("10:30"),
+                    ends_at: at("11:30"),
+                    revision_id: 1,
+                    observation,
+                    effective: {
+                        ...observation,
+                        source_kind: "manual",
+                        aggregated: false,
+                        provisional: false,
+                    },
+                    provider_originals: [settled, next],
+                };
+                const alternative = {
+                    ...next,
+                    source_kind: "realtime_generation",
+                    provisional: true,
+                    energy_mwh: 0.3,
+                };
+                await page.route("**/api/**/production/?*", (route) =>
+                    route.fulfill({
+                        json: {
+                            ...history,
+                            intervals: [
+                                corrected,
+                                {
+                                    ...corrected,
+                                    starts_at: at("11:30"),
+                                    ends_at: at("12:00"),
+                                    revision_id: 2,
+                                    observation: { ...observation, id: 2 },
+                                    provider_originals: [next, alternative],
+                                },
+                            ],
+                        },
+                    }),
+                );
+                await page.goto(
+                    "/app/w/1/plants/11/production/?date=2026-11-09",
+                );
+                const originals = page.locator(".production-original");
+                await expect(originals).toHaveCount(4);
+                await expect(originals.first()).toContainText("10:00–11:00");
+                await expect(originals.last()).toContainText(units.energy);
+                const realtime =
+                    language === "tr"
+                        ? "Gerçek zamanlı · Geçici"
+                        : "Real-time · Provisional";
+                const [settledValue, provisionalValue] =
+                    units.energy === "kWh"
+                        ? ["200 kWh", "300 kWh"]
+                        : language === "tr"
+                          ? ["0,2 MWh", "0,3 MWh"]
+                          : ["0.2 MWh", "0.3 MWh"];
+                await expect(originals.nth(2)).toContainText(
+                    `11:00–12:00: ${settledValue} · UEVM`,
+                );
+                await expect(originals.last()).toContainText(
+                    `11:00–12:00: ${provisionalValue} · ${realtime}`,
+                );
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBeLessThanOrEqual(width);
+                const download = page.waitForEvent("download");
+                await page
+                    .getByRole("button", {
+                        name: language === "tr" ? "CSV indir" : "Download CSV",
+                    })
+                    .click();
+                const file = await download;
+                const csv = await readFile(await file.path(), "utf8");
+                const [head, first] = Papa.parse<string[]>(csv, {
+                    skipEmptyLines: true,
+                }).data;
+                expect(head).toHaveLength(5);
+                expect(head?.[2]).toContain(`(${units.energy})`);
+                expect(first?.[2]?.replace(",", ".")).toBe(
+                    String(0.25 * units.scale),
+                );
+                expect(csv + file.suggestedFilename()).not.toMatch(
+                    /snapshot|collected|available_at|sha256|retrieved/i,
+                );
+                expect(errors).toEqual([]);
+            });

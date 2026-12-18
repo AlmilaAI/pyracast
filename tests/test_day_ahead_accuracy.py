@@ -27,6 +27,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW
+from tests.support.meter_periods import meter_source
 from tests.support.provisional_measurements import acquisition
 from tests.support.series_reads import (
     TODAY,
@@ -70,14 +71,7 @@ def configuration_of(read: SeriesReads) -> PlantConfiguration:
 
 
 def meter_connection(read: SeriesReads) -> tuple[PlantConfiguration, EpiasConnection]:
-    linked = EpiasConnection.objects.create(
-        plant=read.plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic="40X000000000001R",
-        name="Plant",
-        connected_by=read.system.member,
-    )
+    linked = meter_source(read.plant, read.system.member)
     return configuration_of(read), linked
 
 

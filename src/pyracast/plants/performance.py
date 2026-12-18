@@ -30,7 +30,6 @@ from pyracast.plants.issue_choice import choose
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
     issue_options,
-    retrospective_options,
 )
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.plan_comparison import (
@@ -55,6 +54,9 @@ from pyracast.regions.models import Region
 DEFAULT_WINDOW_DAYS = 7
 
 
+type BasisReader = Callable[[int, set[int]], dict[int, dict[str, object]]]
+
+
 def plant_production_comparison(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -62,6 +64,7 @@ def plant_production_comparison(
     plant_id: int,
     *,
     verify_plan_replays: PlanReplayVerifier,
+    forecast_basis_by_id: BasisReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
@@ -71,7 +74,9 @@ def plant_production_comparison(
 ) -> dict[str, Any]:
     with read_snapshot():
         include_costs = authorize(access, tenant_id).administrator
-        region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
+        region = (
+            Region.objects.active().select_related("tenant").get(pk=region_id, tenant_id=tenant_id)
+        )
         plants = with_latest_regime(
             with_latest_capacity(Plant.objects.select_related("current_configuration"))
         )
@@ -81,6 +86,7 @@ def plant_production_comparison(
             plant,
             configuration=plant.current_configuration,
             verify_plan_replays=verify_plan_replays,
+            forecast_basis_by_id=forecast_basis_by_id,
             official_plan_read=official_plan_read,
             start_date=start_date,
             end_date=end_date,
@@ -88,7 +94,11 @@ def plant_production_comparison(
             plan_mode=plan_mode,
             plan_source=plan_source,
             include_costs=include_costs,
-        )
+        ) | {
+            "workspace_name": region.tenant.name,
+            "tenant_id": region.tenant_id,
+            "region_id": region.pk,
+        }
 
 
 def production_comparison(
@@ -96,6 +106,7 @@ def production_comparison(
     *,
     configuration: PlantConfiguration | None = None,
     verify_plan_replays: PlanReplayVerifier,
+    forecast_basis_by_id: BasisReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
@@ -174,9 +185,20 @@ def production_comparison(
         else None,
         quantum=quantum,
     )
+    ids = {figure.forecast_id for figure in figures.values() if figure.forecast_id is not None}
+    ids.update(pk for plan in plan_days.values() if (pk := plan["forecast_id"]) is not None)
+    bases = forecast_basis_by_id(plant.pk, ids) if forecast_basis_by_id else {}
+    for plan in plan_days.values():
+        if (pk := plan["forecast_id"]) is not None:
+            plan["forecast_basis"] = bases.get(pk)
     days = [
         _day(plant.pk, row, figures[row.date], waiting, quantum=quantum)
-        | {"plan_comparison": plan_days.get(row.date)}
+        | {
+            "plan_comparison": plan_days.get(row.date),
+            "forecast_basis": bases.get(pk)
+            if (pk := figures[row.date].forecast_id) is not None
+            else None,
+        }
         for row in production.days
     ]
     summary: PlanComparisonSummary = {
@@ -234,8 +256,9 @@ def _forecast_figures(
     forecast_time: time | None,
     pick_forecast: Callable[[date, tuple[ForecastOption, ...]], int | None],
 ) -> tuple[dict[date, Figure], dict[date, tuple[ForecastOption, ...]]]:
-    historical = retrospective_options(plant.pk, dates[0], dates[-1], today, known_by=now)
-    available = historical | issue_options(plant.pk, dates, known_by=now, today=today)
+    available = issue_options(
+        plant.pk, dates, known_by=now, today=today, include_retrospective=True
+    )
     selected: dict[date, int] = {}
     for day, options in available.items():
         if (forecast_id := pick_forecast(day, options)) is not None:
@@ -320,6 +343,7 @@ def _day(
         "reason": reason,
         "issue": figure.issue,
         "forecast_slot_at": figure.forecast_slot_at,
+        "forecast_id": figure.forecast_id,
         "measured_energy_mwh": measured,
         "predicted_energy_mwh": predicted,
         "error_mwh": error,

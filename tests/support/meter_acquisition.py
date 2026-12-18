@@ -89,21 +89,17 @@ class FixtureMeter:
     fetch: Fetcher
 
     def fetch_day(self, plant: EpiasPlant, day: date, *, deadline: float) -> EpiasDay:
-        from pyracast.epias import _transmitting
+        from pyracast.epias import SendEvent, _before
 
-        arm = _transmitting.get()
-        assert arm is not None
-        arm(EpiasCall.REALTIME_GENERATION)
+        _before(deadline, send=SendEvent(EpiasCall.REALTIME_GENERATION, 1))
         return self.fetch(plant, day)
 
     def fetch_settlement(
         self, plant: EpiasPlant, day: date, end: date, *, deadline: float
     ) -> EpiasDay:
-        from pyracast.epias import _transmitting
+        from pyracast.epias import SendEvent, _before
 
-        arm = _transmitting.get()
-        assert arm is not None
-        arm(EpiasCall.SETTLEMENT_INJECTION)
+        _before(deadline, send=SendEvent(EpiasCall.SETTLEMENT_INJECTION, 1))
         return self.fetch(plant, day)
 
 
@@ -146,7 +142,7 @@ def bind_projection(job: EpiasCollectionJob, *, answered: bool = False) -> Meter
         scheduled_for=at,
         available_at=at,
         reason="nightly",
-        check_key=f"nightly:{day}",
+        check_key=f"nightly:{day}:{period.meterrequirement_set.count()}",
         status="completed" if answered else "pending",
         generation=int(answered),
     )

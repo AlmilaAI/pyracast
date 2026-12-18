@@ -178,6 +178,9 @@ class MeterPeriod(models.Model):
     last_repair_night = models.DateField(null=True)
     repair_exhausted_at = models.DateTimeField(null=True)
     next_generation = models.PositiveIntegerField(default=1)
+    latest_receipt = models.ForeignKey(
+        "metering.MeterReceipt", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         constraints = (
@@ -222,6 +225,16 @@ class MeterRequirement(models.Model):
     last_call = models.CharField(max_length=20, choices=MarketCall, blank=True)
     last_call_status = models.CharField(max_length=12, blank=True)
     attempt_ended_at = models.DateTimeField(null=True)
+    active_meter_request = models.ForeignKey(
+        "metering.MeterRequest",
+        null=True,
+        on_delete=models.PROTECT,
+        db_index=False,
+        related_name="+",
+    )
+    receipt = models.ForeignKey(
+        "metering.MeterReceipt", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -231,6 +244,10 @@ class MeterRequirement(models.Model):
             choices_check("last_error", Outcome, blank=True),
             choices_check("last_call", MarketCall, blank=True),
             lease_check((RequirementState.RUNNING,)),
+            models.CheckConstraint(
+                condition=Q(status=RequirementState.RUNNING) | Q(active_meter_request__isnull=True),
+                name="%(class)s_active_req_chk",
+            ),
             models.CheckConstraint(condition=~Q(check_key=""), name="%(class)s_key_chk"),
             models.UniqueConstraint(
                 fields=("period", "check_key"), name="%(class)s_period_key_uniq"
@@ -244,6 +261,11 @@ class MeterRequirement(models.Model):
                 fields=("available_at", "id"),
                 condition=Q(status__in=OPEN),
                 name="%(class)s_due_idx",
+            ),
+            models.Index(
+                fields=("active_meter_request",),
+                condition=Q(active_meter_request__isnull=False),
+                name="%(class)s_req_idx",
             ),
         )
 
@@ -264,6 +286,9 @@ class MeterTransmission(models.Model):
     expired_at = models.DateTimeField(null=True)
     http_status = models.PositiveSmallIntegerField(null=True)
     outcome_code = models.CharField(max_length=32, choices=Outcome, blank=True)
+    stored_receipt = models.ForeignKey(
+        "metering.MeterReceipt", null=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         constraints = (
@@ -292,7 +317,12 @@ class MeterTransmission(models.Model):
                 condition=(Q(status="settled", settled_at__isnull=False) & ~Q(outcome_code=""))
                 | (
                     ~Q(status="settled")
-                    & Q(settled_at__isnull=True, outcome_code="", http_status__isnull=True)
+                    & Q(
+                        settled_at__isnull=True,
+                        outcome_code="",
+                        http_status__isnull=True,
+                        stored_receipt__isnull=True,
+                    )
                 ),
                 name="%(class)s_result_chk",
             ),

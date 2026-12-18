@@ -12,11 +12,11 @@ from pyracast.errors import ConflictError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.plant_code_models import LookupOutcome, PlantCodeProposal
-from pyracast.plants.approval import approve_region
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.admin_setup import admin_system, form_fields, review_snapshot, submitted_plant
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, plant_today
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -139,6 +139,8 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=10001,
         epias_name="Verified Solar Plant",
+        offer_realtime_id=10001,
+        offer_registered_name="Verified Solar Plant",
         available_at=NOW,
     )
     client, _ = verified_admin()
@@ -228,3 +230,55 @@ def test_undeclared_and_already_approved_plants_approve_without_evidence() -> No
     )
     assert second.changed is False
     assert Plant.objects.get(pk=plant.pk).current_configuration_id is not None
+
+
+def test_approve_region_rejects_bare_true_and_validates_market_code_audit() -> None:
+    from pyracast.regions.models import AuditAction, AuditEvent
+
+    system = admin_system()
+    submitted_plant(system)
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    call: Callable[..., object] = approve_region
+    with pytest.raises(TypeError):
+        call(system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=True)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=None
+    )
+    assert AuditEvent.objects.get(
+        region=system.region, action=AuditAction.REGION_APPROVED
+    ).details == {
+        "binding_id": system.binding.pk,
+        "market_code": None,
+    }
+
+
+def test_documentary_approval_without_a_code_records_no_market_exemption() -> None:
+    from pyracast.regions.models import AuditAction, AuditEvent
+
+    system = admin_system()
+    plant = submitted_plant(system)
+    system.binding.delete()
+    _declare_regime_via_api(system.member, system.tenant.pk, system.region.pk, plant.pk)
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(plant.region_id,))
+    page = client.get(url)
+    seen = form_fields(page.content, "approve")
+    assert (
+        client.post(
+            url,
+            {
+                "action": "record_regime_evidence",
+                "regime_evidence-kind": "epdk_licence",
+                "regime_evidence-reference": "North document",
+                "regime_evidence-note": "Checked",
+            },
+        ).status_code
+        == 302
+    )
+    assert client.post(url, {**seen, "action": "approve"}).status_code == 302
+    assert AuditEvent.objects.get(
+        region=system.region, action=AuditAction.REGION_APPROVED
+    ).details == {
+        "binding_id": None,
+        "market_code": None,
+    }

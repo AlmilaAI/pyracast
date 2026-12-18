@@ -6,7 +6,7 @@ from django.db.models import Q
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import holding
-from pyracast.hosted_weather.models import WeatherHistoryLoad, WeatherHistoryStatus
+from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus
 from pyracast.metering.collection_models import MeterRequirement, RequirementState
 from pyracast.plants.models import (
     Plant,
@@ -36,8 +36,8 @@ def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None 
         | (recently_dispatched & Q(status=RequirementState.PENDING)),
         background=True,
     )
-    weather = WeatherHistoryLoad.objects.filter(
-        holding(WeatherHistoryStatus.LOADING, now) | recently_dispatched | Q(fenced_until__gt=now)
+    weather = WeatherFeed.objects.filter(
+        holding(WeatherFeedStatus.COLLECTING, now) | recently_dispatched
     )
     active = {
         BackgroundKind.PRODUCTION_IMPORT: ProductionImportJob.objects.filter(

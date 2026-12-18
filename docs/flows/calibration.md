@@ -13,7 +13,9 @@ never reads it. `src/pyracast/plants/` owns it; what a fit claims is in [IRRADIA
   (`src/pyracast/plants/preparation.py`); that run counts only when its pins pass the current production
   identity, and a run without meter pins always passes.
 - New calibration inputs read provider snapshots (realtime and settlement) of the current meter period and
-  entered values of the current code run (plus run 0 where the run has none). Pinned calibration evidence stays
+  applicable entered values under [production-values.md](production-values.md). Check each pinned snapshot
+  against the job, its collecting revision and the settlement evidence known at the decision. Unknown
+  legacy evidence preserves matching historical readings. Pinned calibration evidence stays
   current across the current code run for both realtime and settlement, so a renumbered ID of the same code
   keeps an active calibration in force while another code, returning to a previous code or a handover takes it
   out of force ([epias-collection.md](epias-collection.md)).

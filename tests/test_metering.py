@@ -24,10 +24,12 @@ from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasMeterEvidence,
     EpiasSnapshot,
     MeterRequirement,
     MeterSubscription,
     PlantCodeProposal,
+    ScheduleKnowledge,
 )
 from pyracast.metering.operations import (
     connect_epias,
@@ -36,13 +38,14 @@ from pyracast.metering.scheduler import enqueue_connection, enqueue_due_epias_jo
 from pyracast.metering.status import get_epias_status
 from pyracast.method_forecasts.background_admission import admit_production
 from pyracast.method_forecasts.background_candidates import due_background_epias_jobs
-from pyracast.plants.approval import approve_region, decide_review
+from pyracast.plants.approval import decide_review
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from pyracast.regions.models import Region
 from pyracast.trash import purge_expired, trash_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW
 from tests.support.errors import raises_code
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
@@ -471,7 +474,16 @@ def test_partial_acquisitions_are_immutable_and_retry_at_most_three_times(
                 EpiasReading(data.readings[-1].timestamp, "23:00", None, Decimal("0")),
             )
         )
-        return EpiasDay(plant, day, rows, NOW, json.dumps({"attempt": 1}))
+        items = [
+            {
+                "date": row.timestamp.isoformat(),
+                "hour": row.hour,
+                "total": float(row.total) if row.total is not None else None,
+                "sun": float(row.sun) if row.sun is not None else None,
+            }
+            for row in rows
+        ]
+        return EpiasDay(plant, day, rows, NOW, json.dumps({"items": items}))
 
     now = NOW
     for attempt in range(1, 5):
@@ -659,6 +671,8 @@ def test_collection_tolerates_purge_after_reading_work_identifiers(
             else:
                 EpiasCollectionJob.objects.filter(connection=linked).delete()
                 MeterSubscription.objects.filter(connection=linked).delete()
+                EpiasMeterEvidence.objects.filter(connection=linked).delete()
+                ScheduleKnowledge.objects.filter(plant=linked.plant).delete()
                 EpiasConnectionRevision.objects.filter(connection=linked).delete()
                 linked.delete()
         return execute(sql, params, many, context)
@@ -781,8 +795,14 @@ def test_reapproving_suspended_region_with_unchanged_configuration_reopens_meter
     assert decide_review(system.admin, system.region.pk, "suspend", reason="Verify the meter")
     link.supersede_open_jobs()
     assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs == 0
+    from pyracast.metering.code_state import reviewed_market_code
+
     approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=True
+        system.admin,
+        system.region.pk,
+        system.binding.pk,
+        NOW,
+        verified_market_code=reviewed_market_code(plant),
     )
     plant.refresh_from_db()
     assert plant.current_configuration_id == previous

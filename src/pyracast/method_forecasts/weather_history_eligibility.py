@@ -18,14 +18,17 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
-    EpiasSnapshot,
-    EpiasSourceKind,
+    MeterWithdrawal,
 )
 from pyracast.metering.subscriptions import DeliveryWindow, batched_expected_meter_delivery_days
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, check_rows, plant_capacity
 from pyracast.plants.layout import method_serves_plant, method_serves_rows
-from pyracast.plants.measurements import select_plant_meter
+from pyracast.plants.measurements import (
+    current_meter_publications,
+    select_plant_meter,
+    unbound_observation_floors,
+)
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
@@ -117,7 +120,6 @@ def history_site(
     now: datetime,
     *,
     approval: PlantSubmission | PlantConfiguration | None = None,
-    through: datetime | None = None,
 ) -> HistorySite | None:
     region = plant.region
     if region.deleted_at is not None or not qualified_zone(region.timezone):
@@ -136,8 +138,8 @@ def history_site(
     if capacity is None:
         return None
     revision, rows = capacity
-    horizon_day = through.astimezone(zone).date() if through is not None else today
-    first = max(horizon_day - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
+    approved = max(region.approved_at or now, plant.created_at).astimezone(zone).date()
+    first = max(approved - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
     facts = latest_facts_in_cell(plant.pk, region.latitude, region.longitude)
     if facts is not None:
         first = max(first, facts.history_from)
@@ -162,26 +164,6 @@ def history_site(
     )
 
 
-def _snapshot_filter(link: EpiasConnection, window: MeterEvidenceWindow, period_start: int) -> Q:
-    provider_ids = {EpiasSourceKind.REALTIME_GENERATION: link.provider_plant_id}
-    if link.settlement_plant_id is not None:
-        provider_ids[EpiasSourceKind.SETTLEMENT_INJECTION] = link.settlement_plant_id
-    return reduce(
-        or_,
-        (
-            Q(source_kind=kind, provider_plant__id=provider_id, job__provider_plant__id=provider_id)
-            for kind, provider_id in provider_ids.items()
-        ),
-    ) & Q(
-        job__connection=link,
-        job__connection_revision__range=(period_start, link.revision),
-        job__configuration_id=window.configuration_id,
-        provider_plant__eic=link.eic,
-        job__provider_plant__eic=link.eic,
-        target_date__range=(window.first, window.today),
-    )
-
-
 def _job_days(
     windows: Mapping[int, MeterEvidenceWindow],
     links: Mapping[int, tuple[EpiasConnection, int]],
@@ -194,16 +176,26 @@ def _job_days(
         if site.configuration_id is None or site.measurement_basis != MeasurementBasis.NET_EXPORT:
             continue
         requested[plant_id] = DeliveryWindow(site.configuration_id, site.first, site.today)
-        measured |= _snapshot_filter(link, site, period_start)
+        measured |= Q(
+            connection=link,
+            job__plant_id=link.plant_id,
+            configuration_id=site.configuration_id,
+            job__connection_revision__range=(period_start, link.revision),
+            target_date__range=(site.first, site.today),
+        )
     days = batched_expected_meter_delivery_days(requested, links, now)
     if not days:
         return days
-    for connection_id, day in (
-        EpiasSnapshot.objects.filter(measured, complete=True)
-        .values_list("job__connection_id", "target_date")
+    complete = list(
+        current_meter_publications(now)
+        .filter(measured, complete=True)
+        .values_list("connection_id", "target_date", "meter_publication_id")
         .distinct()
-    ):
-        days[connection_id].add(day)
+    )
+    notices = MeterWithdrawal.by_publication({pk for _, _, pk in complete if pk is not None}, now)
+    for connection_id, day, publication in complete:
+        if not any(w.overlaps_day(day) for w in notices.get(publication or 0, [])):
+            days[connection_id].add(day)
     return days
 
 
@@ -222,10 +214,13 @@ def batched_meter_evidence(
 ) -> dict[int, MeterEvidence]:
     if not windows:
         return {}
+    floors = unbound_observation_floors([pk for pk, w in windows.items() if w.code_run > 1], now)
     scope = reduce(
         or_,
         (
-            manual_observation_scope(pk, w.measurement_basis, w.code_run)
+            manual_observation_scope(
+                pk, w.measurement_basis, w.code_run, unbound_floor=floors.get(pk)
+            )
             & Q(starts_at__lt=w.end, ends_at__gt=w.start)
             for pk, w in windows.items()
         ),

@@ -54,7 +54,6 @@ from pyracast.notifications.operations import configure_reminders, recipient_lim
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.kinds import METHOD_ISSUE, OUTAGE_DETECTION
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.method_outlook import method_outlook
@@ -67,6 +66,7 @@ from pyracast.regions.operations import (
     request_location_change,
 )
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter
 from tests.support.method_email import issue
 from tests.support.method_issues import (

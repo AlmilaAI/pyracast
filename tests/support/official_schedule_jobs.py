@@ -13,6 +13,7 @@ from pyracast.epias import (
     EpiasScheduleUnit,
     OfficialKgupDay,
     OfficialKgupHour,
+    PublicationProof,
 )
 from pyracast.metering import official_schedules
 from pyracast.metering.models import OfficialScheduleMapping
@@ -23,6 +24,7 @@ from pyracast.metering.official_schedules import (
 )
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
+from tests.support.official_schedule import single_page_kgup_day
 from tests.support.plant_operations import make_plant
 
 if TYPE_CHECKING:
@@ -52,6 +54,7 @@ class JobProvider(EpiasClient):
         self.retrieved_at = NOW
         self.result = Decimal("0")
         self.available_hours = 24
+        self.proof: PublicationProof | None = None
         self.before_reply: Callable[[], None] = lambda: None
         self.error: EpiasError | None = None
         self.catalog_error: EpiasError | None = None
@@ -125,7 +128,7 @@ class JobProvider(EpiasClient):
         if self.error is not None:
             raise self.error
         midnight = datetime.combine(target_date, datetime.min.time(), TIMEZONE).astimezone(UTC)
-        return OfficialKgupDay(
+        return single_page_kgup_day(
             organization_id,
             uevcb_id,
             target_date,
@@ -134,6 +137,7 @@ class JobProvider(EpiasClient):
                 OfficialKgupHour(midnight + timedelta(hours=hour), self.result)
                 for hour in range(self.available_hours)
             ),
+            proof=self.proof,
         )
 
     def _record_call(self, call: str, target_date: date) -> None:

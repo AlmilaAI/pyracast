@@ -26,8 +26,7 @@ from pyracast.epias import EpiasClient
 from pyracast.forecasts.models import HistoricalReferenceImport, RequestAttempt
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.code_state import plant_code_state
-from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_priority import DIRECTORY
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -58,6 +57,7 @@ from tests.support.admin_setup import (
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, FakeAdapter, System
 from tests.support.historical_reference_import import system_for_import
+from tests.support.market_directory import check_proposal
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
 from tests.support.metering_settlement import link_settlement
 from tests.support.plant_operations import make_plant
@@ -201,8 +201,7 @@ def test_connecting_and_disconnecting_epias_store_the_connection_and_return_to_t
     assert b"Checking EIC" in pending.content
     assert b'id="production-data-title" tabindex="-1"' in pending.content
     assert not EpiasConnection.objects.filter(plant=plant).exists()
-    assert reserve(timezone.now(), "look_up_eic") == ("look_up_eic", lookup.pk)
-    run_eic_lookup(lookup.pk, client=cast(EpiasClient, FixtureClient()))
+    check_proposal(lookup.pk, client=cast(EpiasClient, FixtureClient()))
     assert not EpiasConnection.objects.filter(plant=plant).exists()
     confirm = client.post(
         url,
@@ -243,8 +242,9 @@ def test_rejected_production_retry_shows_only_operator_facing_errors(
     assert PROVIDER_PLANT.eic is not None
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
     lookup = PlantCodeProposal.objects.open().get(plant=plant)
-    lookup.outcome = "failed"
-    lookup.save(update_fields=("outcome",))
+    lookup.outcome = "matched"
+    lookup.provider_plant_id = 7
+    lookup.save(update_fields=("outcome", "provider_plant_id"))
     client, _ = verified_admin()
     url = plant_url(system.region)
     action = "epias_retry"
@@ -260,7 +260,7 @@ def test_rejected_production_retry_shows_only_operator_facing_errors(
     assert b"__all__" not in panel
     assert b"<li>expected_version" not in panel
     lookup.refresh_from_db()
-    assert lookup.outcome == "failed"
+    assert (lookup.outcome, lookup.provider_plant_id, lookup.epias_name) == ("matched", 7, "")
 
 
 def test_the_overview_names_market_pause_and_production_checks_needing_attention(
@@ -269,7 +269,7 @@ def test_the_overview_names_market_pause_and_production_checks_needing_attention
     assert PROVIDER_PLANT.eic is not None
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic)
     lookup = PlantCodeProposal.objects.open().get(plant=plant)
-    lookup.outcome = "failed"
+    lookup.outcome = "not_found"
     lookup.save(update_fields=("outcome",))
     pause_until = timezone.now() + timedelta(minutes=15)
     MarketAccount.objects.update_or_create(pk=1, defaults={"provider_pause_until": pause_until})
@@ -286,7 +286,7 @@ def test_the_overview_names_market_pause_and_production_checks_needing_attention
     assert pause_until.isoformat() in panel
     assert "Needs attention" in panel
     assert f'href="{plant_url(system.region)}#production-data-title">{plant.name}</a>' in panel
-    assert "· EIC check failed" in strip_tags(panel)
+    assert "· EIC not found" in strip_tags(panel)
     assert "Production jobs waiting" not in panel
     assert "EIC checks waiting" not in panel
 
@@ -612,17 +612,17 @@ def test_read_pages_answer_without_storing_anything() -> None:
 
 
 def test_weather_history_cannot_be_loaded_by_management_command() -> None:
-    with pytest.raises(CommandError, match=r"""Unknown command: ['"]load_weather_history['"]"""):
-        call_command("load_weather_history")
+    with pytest.raises(CommandError, match=r"""Unknown command: ['"]deliver_weather_feed['"]"""):
+        call_command("deliver_weather_feed")
 
 
 @pytest.mark.parametrize(
     ("kind", "running", "expired", "has_target", "message", "links"),
     [
-        ("look_up_eic", True, False, True, "Market request running", True),
-        ("look_up_eic", False, False, True, "Market request waiting for a worker", True),
-        ("look_up_eic", False, True, True, "", False),
-        ("look_up_eic", True, False, False, "Market request running", False),
+        (DIRECTORY, True, False, True, "Market request running", False),
+        (DIRECTORY, False, False, True, "Market request waiting for a worker", False),
+        (DIRECTORY, False, True, True, "", False),
+        (DIRECTORY, True, False, False, "Market request running", False),
         ("collect_first_kgup", False, False, True, "Market request waiting for a worker", False),
     ],
 )
@@ -662,3 +662,28 @@ def test_the_overview_identifies_the_current_market_request(
         assert "Market request waiting" not in panel
         assert "Market request running" not in panel
     assert (f"{plant_url(system.region)}#production-data-title" in panel) is links
+
+
+def test_current_meter_request_links_to_its_own_plant(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.metering.market_priority import METER
+
+    linked = link_settlement(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=linked).earliest("pk")
+    MarketAccount.objects.update_or_create(
+        pk=1,
+        defaults={
+            "kind": METER,
+            "work_id": job.pk,
+            "reserved_until": timezone.now() + timedelta(minutes=1),
+        },
+    )
+    client, _ = verified_admin()
+    response = client.get(reverse("admin:index"))
+    assert response.status_code == 200
+    panel = (
+        response.content.split(b'id="market-production-title"', 1)[1]
+        .split(b"</section>", 1)[0]
+        .decode()
+    )
+    assert "Market request waiting for a worker" in panel
+    assert f"{plant_url(linked.plant.region)}#production-data-title" in panel

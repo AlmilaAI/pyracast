@@ -16,19 +16,96 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobStatus,
+    EpiasMeterEvidence,
     EpiasSnapshot,
 )
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, seed_binding
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
+from tests.support.provisional_measurements import hourly_readings
 
 CODE = PROVIDER_PLANT.eic or ""
 OTHER_CODE = "40W000000000123R"
+
+
+def seed_activation(connection: EpiasConnection) -> None:
+    seed_meter_evidence(
+        EpiasConnectionRevision.objects.create(
+            connection=connection,
+            revision=connection.revision,
+            meter_period_start=connection.revision,
+            code_run_start=1,
+            provider_plant_id=connection.provider_plant_id,
+            eic=connection.eic,
+            connected_at=connection.updated_at,
+        )
+    )
+
+
+def seed_meter_evidence(revision: EpiasConnectionRevision) -> EpiasMeterEvidence:
+    identifier = revision.connection.settlement_plant_id
+    return EpiasMeterEvidence.objects.create(
+        connection=revision.connection,
+        connection_revision=revision,
+        entry_kind="opening",
+        source="activation",
+        outcome="established" if identifier else "absent",
+        settlement_plant_id=identifier,
+        observed_at=revision.connected_at,
+        known_at=revision.connected_at,
+        effective_at=revision.connected_at,
+        operator=revision.connection.connected_by,
+    )
+
+
+def record_settlement_identity(
+    linked: EpiasConnection, identifier: int, *, at: datetime | None = None
+) -> None:
+    EpiasConnection.objects.filter(pk=linked.pk).update(settlement_plant_id=identifier)
+    linked.refresh_from_db()
+    revision = EpiasConnectionRevision.objects.get(connection=linked)
+    stamp = at or revision.connected_at
+    EpiasMeterEvidence.objects.create(
+        connection=linked,
+        connection_revision=revision,
+        source="scheduled_settlement",
+        entry_kind="update",
+        outcome="established",
+        settlement_plant_id=identifier,
+        observed_at=stamp,
+        effective_at=stamp,
+        known_at=stamp,
+    )
+
+
+def meter_source(plant: Plant, actor: User, *, name: str = "Plant") -> EpiasConnection:
+    connection = EpiasConnection.objects.create(
+        plant=plant,
+        provider_plant_id=2,
+        settlement_plant_id=77,
+        eic="40X000000000001R",
+        name=name,
+        connected_by=actor,
+    )
+    configuration = plant.current_configuration
+    assert configuration
+    seed_meter_evidence(
+        EpiasConnectionRevision.objects.create(
+            connection=connection,
+            revision=connection.revision,
+            meter_period_start=1,
+            code_run_start=1,
+            provider_plant_id=connection.provider_plant_id,
+            eic=connection.eic,
+            connected_at=configuration.created_at,
+        )
+    )
+    return connection
 
 
 class Meter(FixtureClient):
@@ -167,6 +244,8 @@ def snapshot_of(
     readings: list[dict[str, Any]] | None = None,
     attempt: int = 1,
 ) -> EpiasSnapshot:
+    if readings is None:
+        readings = hourly_readings(["1"] * 24, day) if complete else []
     return EpiasSnapshot.objects.create(
         job=job,
         attempt=attempt,
@@ -178,7 +257,7 @@ def snapshot_of(
         collected_at=at,
         available_at=at,
         raw_payload={},
-        readings=[] if readings is None else readings,
+        readings=readings,
         content_sha256="0" * 64,
         complete=complete,
     )
@@ -228,7 +307,7 @@ def job_for(
         if status == EpiasJobStatus.RUNNING
         else {}
     )
-    return EpiasCollectionJob.objects.create(
+    job = EpiasCollectionJob.objects.create(
         **lease,
         connection=connection,
         plant_id=connection.plant_id,
@@ -251,3 +330,55 @@ def job_for(
         retry_until=retry_until,
         attempts=attempts,
     )
+    if status == EpiasJobStatus.PENDING and retry_until is not None:
+        from pyracast.epias import TIMEZONE
+        from pyracast.metering.collection_models import OPEN
+        from pyracast.metering.market_calendar import entry_floor
+        from pyracast.metering.meter_periods import meter_period_start
+        from pyracast.metering.models import (
+            MeterCollection,
+            MeterPeriod,
+            MeterRequirement,
+            MeterSubscription,
+        )
+
+        market_day = at.astimezone(TIMEZONE).date()
+        feed, _ = MeterCollection.objects.get_or_create(
+            eic=connection.eic,
+            provider_plant_id=job.provider_plant["id"],
+            source_kind=kind,
+            defaults={"opened_at": at},
+        )
+        sub, _ = MeterSubscription.objects.get_or_create(
+            connection=connection,
+            source_kind=kind,
+            meter_period_start=meter_period_start(connection),
+            defaults={
+                "plant_id": connection.plant_id,
+                "collection": feed,
+                "entered_at": at,
+                "entry_market_day": market_day,
+                "entry_floor_day": entry_floor(market_day, settlement=settlement),
+            },
+        )
+        period, _ = MeterPeriod.objects.get_or_create(
+            collection=feed,
+            period_start=day,
+            period_end=period_end_day or day,
+        )
+        MeterRequirement.objects.filter(period=period, status__in=OPEN).update(
+            status="superseded", lease_token=None, lease_expires_at=None, active_meter_request=None
+        )
+        req = MeterRequirement.objects.create(
+            period=period,
+            scheduled_for=at,
+            available_at=at,
+            retry_until=retry_until,
+            reason="nightly",
+            check_key=f"manual:{period.meterrequirement_set.count()}:{at.isoformat()}",
+            background=False,
+        )
+        job.subscription = sub
+        job.requirement = req
+        job.save(update_fields=("subscription", "requirement"))
+    return job

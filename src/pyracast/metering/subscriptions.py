@@ -18,7 +18,11 @@ from pyracast.metering.collection_models import (
     MeterSubscription,
 )
 from pyracast.metering.market_calendar import entry_floor
-from pyracast.metering.meter_periods import meter_period_start
+from pyracast.metering.meter_periods import (
+    meter_period_start,
+    settlement_collection_eligible,
+    settlement_connections,
+)
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSourceKind
 from pyracast.metering.operations import locked_metering_plant
 from pyracast.metering.requirements import reopen_collection, seed_collection
@@ -30,9 +34,15 @@ REALTIME = EpiasSourceKind.REALTIME_GENERATION
 DAY = timedelta(days=1)
 
 
-def _products(link: EpiasConnection) -> dict[str, int]:
+def _products(
+    link: EpiasConnection, *, eligible_settlements: set[int] | None = None
+) -> dict[str, int]:
     products: dict[str, int] = {REALTIME: link.provider_plant_id}
-    if link.settlement_plant_id is not None:
+    if link.settlement_plant_id is not None and (
+        link.pk in eligible_settlements
+        if eligible_settlements is not None
+        else settlement_collection_eligible(link)
+    ):
         products[SETTLEMENT] = link.settlement_plant_id
     return products
 
@@ -93,19 +103,31 @@ def ensure_subscriptions(
         and (config := link.plant.current_configuration) is not None
         and configuration_is_current(config)
     ]
+    eligible_settlements = (
+        set(
+            settlement_connections()
+            .filter(pk__in=[link.pk for link, _ in eligible])
+            .values_list("pk", flat=True)
+        )
+        if eligible
+        else set()
+    )
     identities = {
-        (kind, link.eic, number) for link, _ in eligible for kind, number in _products(link).items()
+        (kind, link.eic, number)
+        for link, _ in eligible
+        for kind, number in _products(link, eligible_settlements=eligible_settlements).items()
     }
     feeds = {key: _open_feed(*key, now) for key in sorted(identities)}
     day = now.astimezone(TIMEZONE).date()
     result = []
     for link, config in eligible:
+        products = _products(link, eligible_settlements=eligible_settlements)
         start = meter_period_start(link)
         subscriptions = MeterSubscription.objects.filter(connection=link)
-        subscriptions.exclude(meter_period_start=start, source_kind__in=_products(link)).update(
+        subscriptions.exclude(meter_period_start=start, source_kind__in=products).update(
             active=False
         )
-        for kind, number in _products(link).items():
+        for kind, number in products.items():
             feed = feeds[kind, link.eic, number]
             settlement = kind == SETTLEMENT
             sub, created = MeterSubscription.objects.get_or_create(
@@ -326,6 +348,9 @@ def batched_expected_meter_delivery_days(
         collection__eic=F("connection__eic"),
         plant_id=F("connection__plant_id"),
     ).select_related("plant__current_configuration", "collection")
+    eligible_settlements = set(
+        settlement_connections().filter(pk__in=days).values_list("pk", flat=True)
+    )
     bounds: dict[int, tuple[int, date, date]] = {}
     feeds: dict[int, list[int]] = {}
     for sub in subs:
@@ -335,7 +360,8 @@ def batched_expected_meter_delivery_days(
         if (
             config is None
             or sub.collection.source_kind != sub.source_kind
-            or _products(link).get(sub.source_kind) != sub.collection.provider_plant_id
+            or _products(link, eligible_settlements=eligible_settlements).get(sub.source_kind)
+            != sub.collection.provider_plant_id
         ):
             continue
         first = max(window.first, private_start(sub, config).astimezone(TIMEZONE).date())

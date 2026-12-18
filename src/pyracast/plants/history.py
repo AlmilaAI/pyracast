@@ -32,12 +32,15 @@ def plant_outlook(
     forecast_id: int | None = None,
     mode: RequestedMode = "auto",
     prepare: Callable[[QuerySet[Plant], datetime], QuerySet[Plant]] | None = None,
+    forecast_basis: Callable[[Chosen], Mapping[str, object] | None] | None = None,
     assumed_state: Callable[[Chosen], Mapping[str, object] | None] | None = None,
     readiness: Callable[[Plant, datetime], Sequence[object]] | None = None,
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
-        region = Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
+        region = (
+            Region.objects.active().select_related("tenant").get(pk=region_id, tenant_id=tenant_id)
+        )
         plants = Plant.objects.filter(pk=plant_id, region=region)
         plant = plants.get()
         plant.region = region
@@ -62,6 +65,13 @@ def plant_outlook(
             if chosen.issue is None and target_date >= today and prepare is not None:
                 plant = with_latest_known_configuration(prepare(plants, now), now).get()
             outlook = day_outlook(plant, target_date, resolution_minutes, now, chosen=chosen)
+            outlook.update(
+                tenant_id=region.tenant_id,
+                workspace_name=region.tenant.name,
+                region_id=region.pk,
+                plant_name=plant.name,
+                forecast_basis=forecast_basis(chosen) if forecast_basis else None,
+            )
             outlook["assumed_state"] = assumed_state(chosen) if assumed_state else None
             outlook["retrospective"] = None
             if (
@@ -75,7 +85,13 @@ def plant_outlook(
                 )
                 if issue is not None:
                     try:
-                        outlook["retrospective"] = retrospective_value(issue, resolution_minutes)
+                        value = retrospective_value(issue, resolution_minutes)
+                        selected = Chosen(issue, None)
+                        outlook["retrospective"] = {
+                            **value,
+                            "forecast_basis": forecast_basis(selected) if forecast_basis else None,
+                            "assumed_state": assumed_state(selected) if assumed_state else None,
+                        }
                     except DamagedStoredDataError as damage:
                         log_fault("plant", plant.pk, target_date, "retrospective", damage)
                     else:

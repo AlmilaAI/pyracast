@@ -17,6 +17,7 @@ _CONSOLE_ONLY_CHOICES = {
             ErrorCode.INVALID_EPIAS_PLANT,
             ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
             ErrorCode.EIC_CONNECTED_ELSEWHERE,
+            ErrorCode.MARKET_EVIDENCE_STALE,
         }
     ),
     "PlantEventActionEnum": frozenset(

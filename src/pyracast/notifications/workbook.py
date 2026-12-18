@@ -19,6 +19,8 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.formats import day_text, utc_offset
 from pyracast.notifications.presentation import Figure, figure, interval_value
+from pyracast.notifications.report_notes import day_notes
+from pyracast.plants.report_identity import workbook_heading
 
 if TYPE_CHECKING:
     from pyracast.notifications.presentation import ForecastReport
@@ -120,6 +122,15 @@ def _notes(report: ForecastReport, figures: list[Figure], outage: bool) -> list[
             notes.append(_("%(date)s: data is missing for some hours; no daily total.") % values)
         elif shown.outage in ("excluded", "unknown"):
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
+    details = [" · ".join(day_notes(day, report.display_units)) for day in report.days]
+    if len(set(details)) == 1 and details[0]:
+        notes.append(details[0])
+    else:
+        notes.extend(
+            f"{day_text(day.day)}: {line}"
+            for day, line in zip(report.days, details, strict=True)
+            if line
+        )
     return notes
 
 
@@ -134,6 +145,11 @@ def _data_cell(
     )
 
 
+def _title_height(name: str) -> int:
+    lines = _lines(name, _TITLE_CHARACTERS * 4, _quarters)
+    return min(409, lines * _TITLE_LINE_POINTS + 4)
+
+
 def _top(
     sheet: Worksheet,
     report: ForecastReport,
@@ -142,12 +158,9 @@ def _top(
     shared_slot: datetime | None,
 ) -> None:
     full = len(widths)
-    title = _row(sheet, 1, widths, _WHITE, [(report.plant_name, full, "")])
+    title = _row(sheet, 1, widths, _WHITE, [(workbook_heading(report), full, "")])
     title.font = Font(size=14, bold=True, color=_INK)
-    sheet.row_dimensions[1].height = min(
-        409,
-        _lines(cast(str, title.value), _TITLE_CHARACTERS * 4, _quarters) * _TITLE_LINE_POINTS + 4,
-    )
+    sheet.row_dimensions[1].height = _title_height(cast(str, title.value))
     _row(sheet, 2, widths, _WHITE, [(_("Generation forecast · Pyracast"), full, "")])
     zone = ZoneInfo(report.timezone)
     if shared_slot is not None:
@@ -265,7 +278,7 @@ def build_workbook(report: ForecastReport) -> bytes:
     workbook = Workbook()
     workbook.properties.creator = "Pyracast"
     workbook.properties.lastModifiedBy = "Pyracast"
-    workbook.properties.title = _clean(f"{report.plant_name} {day_text(report.days[-1].day)}")
+    workbook.properties.title = workbook_heading(report, " " + day_text(report.days[-1].day))
     sheet = cast(Worksheet, workbook.active)
     sheet.title = pgettext("workbook sheet", "Forecast")
     for column, width in enumerate(widths, 1):

@@ -172,6 +172,10 @@ class EpiasConnectionForm(EpiasVersionForm):
     )
 
 
+class EpiasContradictionResolutionForm(EpiasConnectionForm):
+    contradiction_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+
+
 class EpiasProposeForm(forms.Form):
     expected_version = forms.CharField(max_length=64, widget=forms.HiddenInput)
     eic = forms.CharField(
@@ -397,31 +401,46 @@ class WorkspaceSettingsForm(forms.Form):
 
 
 class WeatherHistorySettingsForm(forms.Form):
-    calls_per_load = forms.IntegerField(
+    calls_per_point_entry = forms.IntegerField(
         min_value=1,
-        label=gettext_lazy("Call limit per load"),
-        help_text=gettext_lazy("The per-load limit cannot exceed the monthly limit."),
+        label=gettext_lazy("Initial call limit per point"),
+        help_text=gettext_lazy("The per-point initial limit cannot exceed the monthly limit."),
+    )
+    calls_per_point_repair_month = forms.IntegerField(
+        min_value=1,
+        label=gettext_lazy("Monthly repair call limit per point"),
+        help_text=gettext_lazy(
+            "The per-point monthly repair limit cannot exceed the monthly limit."
+        ),
+    )
+    expected_calls_per_point_repair_month = forms.IntegerField(
+        min_value=1, widget=forms.HiddenInput
     )
     calls_per_month = forms.IntegerField(
         min_value=1, max_value=HISTORY_MAX_MONTHLY_CALLS, label=gettext_lazy("Monthly call limit")
     )
-    expected_calls_per_load = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    expected_calls_per_point_entry = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     expected_calls_per_month = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean() or {}
-        load, month = cleaned.get("calls_per_load"), cleaned.get("calls_per_month")
-        if load is not None and month is not None:
-            try:
-                MaxValueValidator(month)(load)
-            except ValidationError as error:
-                self.add_error("calls_per_load", error)
+        month = cleaned.get("calls_per_month")
+        for field in ("calls_per_point_entry", "calls_per_point_repair_month"):
+            value = cleaned.get(field)
+            if value is not None and month is not None:
+                try:
+                    MaxValueValidator(month)(value)
+                except ValidationError as error:
+                    self.add_error(field, error)
         return cleaned
 
 
-class WeatherHistoryRetryForm(forms.Form):
-    load_id = forms.IntegerField(min_value=1)
-    reason = forms.ChoiceField(choices=(("access", "access"), ("local", "local")))
+class WeatherAccessRetryForm(forms.Form):
+    expected_generation = forms.IntegerField(min_value=1, max_value=2**63 - 1)
+
+
+class WeatherFeedRetryForm(WeatherAccessRetryForm):
+    feed_id = forms.IntegerField(min_value=1, max_value=2**63 - 1)
 
 
 class ReviewDecisionForm(forms.Form):

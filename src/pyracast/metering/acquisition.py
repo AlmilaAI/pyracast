@@ -1,7 +1,8 @@
 import logging
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from functools import partial
 from uuid import UUID
 
@@ -13,20 +14,24 @@ from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
-from pyracast.background.failures import log_failure
-from pyracast.background.lease import owns, release, take
+from pyracast.background.failures import isolate, log_failure
+from pyracast.background.lease import claimable, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.collection_window import NIGHT_RETRY_DELAY, next_attempt_start
 from pyracast.epias import (
+    BASE_URL,
     CREDENTIALS_REJECTED,
+    RESPONSE_CHANGED_CODES,
+    TIMEZONE,
     EpiasCall,
     EpiasCredentialsError,
+    EpiasDay,
     EpiasError,
     EpiasPlant,
+    SendEvent,
     response_changed,
-    trace_transmissions,
 )
-from pyracast.metering import period_store
+from pyracast.metering import period_store, periods
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.collection_models import (
     RESPONSE_FAULTS,
@@ -43,6 +48,7 @@ from pyracast.metering.collection_models import (
     RequirementState,
     TransmissionState,
 )
+from pyracast.metering.directory_models import DirectoryEntry, DirectoryHead, DirectoryScope
 from pyracast.metering.market_admission import (
     finish_permit,
     grant,
@@ -51,9 +57,16 @@ from pyracast.metering.market_admission import (
     owns_permit,
     provider_cooldown,
     refused_call,
+    request_scope,
 )
-from pyracast.metering.market_priority import METER, LiveDue, meter_priority
+from pyracast.metering.market_priority import METER, ExtraLiveDue, meter_priority
+from pyracast.metering.models import (
+    MeterReceipt,
+    MeterReceiptOutcome,
+    MeterRequest,
+)
 from pyracast.metering.period_store import Receipt, matches_period
+from pyracast.metering.periods import period_data, record_send, store_answer
 from pyracast.metering.requirements import (
     account_repair,
     open_meter_incidents,
@@ -72,6 +85,7 @@ type Admission = Callable[[int, datetime], bool]
 class Claim:
     requirement: MeterRequirement
     token: UUID
+    request: MeterRequest
 
 
 def _locked(identifier: int) -> MeterRequirement:
@@ -86,6 +100,59 @@ def _locked(identifier: int) -> MeterRequirement:
     return req
 
 
+def _directory_attestation(feed: MeterCollection) -> tuple[str, datetime | None, str]:
+    scope = (
+        DirectoryScope.SETTLEMENT
+        if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+        else DirectoryScope.REALTIME
+    )
+    head = (
+        DirectoryHead.objects.select_related("current_edition")
+        .filter(scope=scope, current_edition__isnull=False)
+        .first()
+    )
+    if head is None or head.current_edition is None:
+        return "", None, ""
+    edition = head.current_edition
+    matched = DirectoryEntry.objects.filter(
+        content_id=edition.content_id,
+        provider_plant_id=feed.provider_plant_id,
+        match_eic=feed.eic,
+    ).exists()
+    if not matched:
+        return "", None, ""
+    return feed.eic, edition.acquired_at, f"edition:{edition.pk}"
+
+
+def _bind_request(req: MeterRequirement, now: datetime) -> MeterRequest:
+    period = req.period
+    feed = period.collection
+    eic, matched_at, edition_ref = _directory_attestation(feed)
+    endpoint = (
+        "injection-quantity"
+        if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+        else "realtime-generation"
+    )
+    return MeterRequest.objects.create(
+        request_uuid=uuid.uuid4(),
+        product=feed.source_kind,
+        market_zone=TIMEZONE.key,
+        endpoint=f"{BASE_URL}/{endpoint}",
+        provider_identifier=feed.provider_plant_id,
+        wire_start_day=period.period_start,
+        wire_end_day=period.period_end,
+        period_start=datetime.combine(period.period_start, time.min, TIMEZONE).astimezone(UTC),
+        period_end=datetime.combine(
+            period.period_end + timedelta(days=1), time.min, TIMEZONE
+        ).astimezone(UTC),
+        normalization_contract=feed.contract_version,
+        eic=eic,
+        directory_matched_at=matched_at,
+        directory_edition_ref=edition_ref,
+        requested_at=now,
+    )
+
+
 def _publish(
     req: MeterRequirement, receipt: Receipt, now: datetime, tx: MeterTransmission | None
 ) -> None:
@@ -95,20 +162,31 @@ def _publish(
     supplied = sum(reading.total is not None for reading in data.readings)
     period.missing_hours = expected - supplied
     period.latest_checked_at = now
+    destructive = (
+        receipt.record.outcome == MeterReceiptOutcome.DESTRUCTIVE
+        if receipt.record is not None
+        else bool(period.latest_complete_at)
+    )
     if supplied == expected:
         req.status = RequirementState.COMPLETE
         period.coverage_state = Coverage.COMPLETE
         period.latest_complete_at = now
         period.repair_exhausted_at = None
+        if receipt.record is not None:
+            period.latest_receipt = receipt.record
     else:
         req.status = RequirementState.PARTIAL if data.readings else RequirementState.EMPTY
-        if period.latest_complete_at:
+        if destructive:
             period.coverage_state = Coverage.CONFLICT
             if tx:
                 record_fault(period, Fault.WITHDRAWAL, now, tx)
         else:
             period.coverage_state = Coverage.PARTIAL if data.readings else Coverage.EMPTY
+            if receipt.record is not None:
+                period.latest_receipt = receipt.record
     period.save()
+    req.receipt = receipt.record
+    req.active_meter_request = None
     req.last_error = req.last_call = req.last_call_status = ""
     req.attempt_ended_at = now
     release(req)
@@ -131,12 +209,18 @@ def _publish(
 
 
 def _settle_page(
-    tx: MeterTransmission, now: datetime, outcome: Outcome, status: int | None
+    tx: MeterTransmission,
+    now: datetime,
+    outcome: Outcome,
+    status: int | None,
+    *,
+    stored_receipt: MeterReceipt | None = None,
 ) -> None:
     tx.status = TransmissionState.SETTLED
     tx.outcome_code = outcome
     tx.http_status = status
     tx.settled_at = now
+    tx.stored_receipt = stored_receipt
     tx.save()
 
 
@@ -172,9 +256,13 @@ def _recover(req: MeterRequirement, now: datetime) -> bool:
         .first()
     )
     if tx and tx.status != TransmissionState.SETTLED:
-        _settle_page(tx, now, _result(receipt), 200)
+        _settle_page(tx, now, _result(receipt), 200, stored_receipt=receipt.record)
     _publish(req, receipt, now, tx)
     return True
+
+
+def pending_requirement_completion(now: datetime) -> Q:
+    return claimable(RequirementState.RUNNING, now) & Q(active_meter_request__receipt__isnull=False)
 
 
 @transaction.atomic
@@ -183,7 +271,7 @@ def claim_requirement(
     clock: Clock,
     *,
     admit: Admission | None = None,
-    extra_live_due: LiveDue | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> Claim | None:
     pending = MeterRequirement.objects.filter(pk=identifier, status=RequirementState.PENDING)
     if not pending.exists():
@@ -217,12 +305,14 @@ def claim_requirement(
     req.period.save(update_fields=("next_generation",))
     req.dispatched_at = None
     token = take(req, RequirementState.RUNNING, now, LEASE)
+    request = _bind_request(req, now)
+    req.active_meter_request = request
     req.save()
     grant(METER, identifier, token, now + LEASE)
     MeterTransmission.objects.create(
         requirement=req, token=token, generation=req.generation, reserved_at=now
     )
-    return Claim(req, token)
+    return Claim(req, token, request)
 
 
 @transaction.atomic
@@ -234,12 +324,13 @@ def _arm(claim: Claim, clock: Clock, call: EpiasCall) -> None:
         not permit
         or not owns(req, claim.token, RequirementState.RUNNING, now)
         or req.generation != claim.requirement.generation
+        or req.active_meter_request_id != claim.request.pk
         or req.period.collection.status != CollectionState.ACTIVE
         or (req.retry_until and now >= req.retry_until)
         or clock.elapsed() >= LAST_REQUEST_START.total_seconds()
     ):
         raise EpiasError("market_request_cancelled", retryable=False)
-    pages = MeterTransmission.objects.filter(token=claim.token)
+    pages = MeterTransmission.objects.filter(requirement=req, generation=req.generation)
     previous = pages.filter(status=TransmissionState.ARMED).first()
     if previous:
         sign_in = previous.call_kind == CallKind.SIGN_IN
@@ -254,6 +345,7 @@ def _arm(claim: Claim, clock: Clock, call: EpiasCall) -> None:
             generation=req.generation,
             reserved_at=now,
             call_kind=CallKind.SIGN_IN,
+            page_number=pages.filter(call_kind=CallKind.SIGN_IN).count() + 1,
         )
     else:
         tx = pages.filter(status=TransmissionState.RESERVED).first()
@@ -296,6 +388,48 @@ def _failure(error: Exception) -> Outcome:
     return Outcome.NETWORK
 
 
+def _receipt_outcome(stored: MeterReceipt) -> Outcome:
+    if stored.outcome == MeterReceiptOutcome.CONFLICT:
+        return Outcome.CHANGED
+    if stored.outcome == MeterReceiptOutcome.CREDENTIALS:
+        return Outcome.REJECTED if stored.error_code == CREDENTIALS_REJECTED else Outcome.MISSING
+    if stored.outcome == MeterReceiptOutcome.RATE_LIMITED:
+        return Outcome.RATE_LIMITED
+    if stored.error_code in (
+        "market_request_cancelled",
+        "epias_deadline_exceeded",
+        "retry_window_expired",
+    ):
+        return Outcome.DEADLINE
+    if stored.http_status:
+        return Outcome.SERVER if stored.http_status >= 500 else Outcome.CLIENT
+    if stored.call_status in ("timeout", "network", "too_large", "slow_body"):
+        return (
+            Outcome.TOO_LARGE if stored.call_status == "too_large" else Outcome(stored.call_status)
+        )
+    if stored.error_code == "unsafe_epias_response":
+        return Outcome.UNSAFE
+    if stored.error_code == "epias_response_identity_mismatch":
+        return Outcome.MISMATCH
+    if stored.error_code == "invalid_epias_pagination":
+        return Outcome.PAGINATION
+    if stored.error_code in RESPONSE_CHANGED_CODES:
+        return Outcome.CHANGED
+    return Outcome.NETWORK
+
+
+def _receipt_cause(stored: MeterReceipt) -> EpiasError:
+    if stored.outcome == MeterReceiptOutcome.CREDENTIALS:
+        return EpiasCredentialsError(stored.error_code, http_status=stored.http_status)
+    return EpiasError(
+        stored.error_code,
+        http_status=stored.http_status,
+        retry_after_seconds=stored.retry_after_seconds,
+        retryable=stored.retryable,
+        received=stored.outcome == MeterReceiptOutcome.INVALID,
+    )
+
+
 def _retry(req: MeterRequirement, now: datetime, at: datetime, *, terminal: bool = False) -> None:
     end = req.retry_until
     req.available_at = (
@@ -311,6 +445,7 @@ def _retry(req: MeterRequirement, now: datetime, at: datetime, *, terminal: bool
         req.status = RequirementState.FAILED
     else:
         req.status = RequirementState.PENDING
+    req.active_meter_request = None
     release(req)
     req.save()
     if req.status != RequirementState.PENDING:
@@ -323,9 +458,15 @@ def _settle(claim: Claim, clock: Clock, answer: Receipt | Exception) -> None:
     permitted = finish_permit(claim.token, clock.now(), error)
     req = _locked(claim.requirement.pk)
     now = clock.now()
-    pages = MeterTransmission.objects.filter(token=claim.token)
+    pages = MeterTransmission.objects.filter(
+        requirement=req, generation=claim.requirement.generation
+    )
     pages.filter(status=TransmissionState.RESERVED).update(status=TransmissionState.CANCELLED)
-    tx = pages.filter(status__in=(TransmissionState.ARMED, TransmissionState.EXPIRED)).first()
+    tx = (
+        pages.filter(status__in=(TransmissionState.ARMED, TransmissionState.EXPIRED))
+        .order_by("-page_number")
+        .first()
+    )
     outcome = _result(answer) if isinstance(answer, Receipt) else _failure(answer)
     if tx:
         status = (
@@ -335,7 +476,13 @@ def _settle(claim: Claim, clock: Clock, answer: Receipt | Exception) -> None:
             if isinstance(answer, EpiasError)
             else None
         )
-        _settle_page(tx, now, outcome, status)
+        _settle_page(
+            tx,
+            now,
+            outcome,
+            status,
+            stored_receipt=answer.record if isinstance(answer, Receipt) else None,
+        )
     if (
         not permitted
         or not owns(req, claim.token, RequirementState.RUNNING, now)
@@ -355,9 +502,20 @@ def _settle(claim: Claim, clock: Clock, answer: Receipt | Exception) -> None:
         req.attempts -= 1
     if tx and str(outcome) in RESPONSE_FAULTS:
         record_fault(req.period, Fault(outcome), now, tx)
+    cancelled = isinstance(answer, EpiasError) and answer.args[0] == "market_request_cancelled"
     at = (
         pause
         if free and pause
+        else max(
+            now,
+            next_attempt_start(
+                claim.request.requested_at,
+                claim.request.requested_at + NIGHT_RETRY_DELAY,
+                req.retry_until,
+                LEASE,
+            ),
+        )
+        if cancelled and req.retry_until is not None
         else job_retry_at(
             now, req.attempts, pause, minimum=NIGHT_RETRY_DELAY if req.retry_until else timedelta()
         )
@@ -367,6 +525,7 @@ def _settle(claim: Claim, clock: Clock, answer: Receipt | Exception) -> None:
         now,
         at,
         terminal=not free
+        and not cancelled
         and (
             str(outcome) in RESPONSE_FAULTS
             or (isinstance(answer, EpiasError) and not answer.retryable)
@@ -374,12 +533,125 @@ def _settle(claim: Claim, clock: Clock, answer: Receipt | Exception) -> None:
     )
 
 
-def _acquire(claim: Claim, clock: Clock) -> Receipt:
+def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
+    publication = (
+        periods.publish_meter_edition(stored.edition_id, stored.pk, clock.now())
+        if stored.edition_id is not None
+        else None
+    )
+    feed = claim.requirement.period.collection
+    plant = EpiasPlant(feed.provider_plant_id, feed.eic, "", "")
+    receipt: Receipt | None = None
+    if stored.outcome in (MeterReceiptOutcome.ADMITTED, MeterReceiptOutcome.DESTRUCTIVE):
+        receipt = Receipt(
+            period_data(stored, plant),
+            stored.recorded_at,
+            publication=publication,
+            record=stored,
+        )
+        if period_store.store is not None:
+            period_store.store.retain(claim.requirement, receipt)
+    with transaction.atomic(durable=True):
+        req = _locked(claim.requirement.pk)
+        now = clock.now()
+        pages = MeterTransmission.objects.filter(
+            requirement=req, generation=claim.requirement.generation
+        )
+        pages.filter(status=TransmissionState.RESERVED).update(status=TransmissionState.CANCELLED)
+        tx = (
+            pages.filter(status__in=(TransmissionState.ARMED, TransmissionState.EXPIRED))
+            .order_by("-page_number")
+            .first()
+        )
+        outcome = _result(receipt) if receipt is not None else _receipt_outcome(stored)
+        if tx:
+            _settle_page(tx, now, outcome, stored.http_status, stored_receipt=stored)
+        if (
+            not owns(req, claim.token, RequirementState.RUNNING, now)
+            or req.generation != claim.requirement.generation
+            or req.active_meter_request_id != claim.request.pk
+        ):
+            return False
+        if receipt is not None:
+            _publish(req, receipt, now, tx)
+            return req.status == RequirementState.COMPLETE
+        req.receipt = stored
+        req.last_error = outcome
+        req.last_call, req.last_call_status = stored.call_name, stored.call_status
+        req.attempt_ended_at = stored.recorded_at
+        cause = _receipt_cause(stored)
+        pause, limited = provider_cooldown(stored.recorded_at, cause)
+        req.provider_pause_until = pause
+        free = limited or stored.outcome == MeterReceiptOutcome.CREDENTIALS
+        if free or not pages.filter(armed_at__isnull=False).exists():
+            req.attempts -= 1
+        if tx and str(outcome) in RESPONSE_FAULTS:
+            record_fault(req.period, Fault(outcome), now, tx)
+        cancelled = stored.error_code == "market_request_cancelled"
+        at = (
+            pause
+            if free and pause
+            else max(
+                now,
+                next_attempt_start(
+                    claim.request.requested_at,
+                    claim.request.requested_at + NIGHT_RETRY_DELAY,
+                    req.retry_until,
+                    LEASE,
+                ),
+            )
+            if cancelled and req.retry_until is not None
+            else job_retry_at(
+                stored.recorded_at,
+                req.attempts,
+                pause,
+                minimum=NIGHT_RETRY_DELAY if req.retry_until else timedelta(),
+            )
+        )
+        _retry(
+            req,
+            now,
+            at,
+            terminal=not free
+            and not cancelled
+            and (str(outcome) in RESPONSE_FAULTS or not stored.retryable),
+        )
+        return False
+
+
+def _acquire(claim: Claim, clock: Clock) -> EpiasDay:
     period = claim.requirement.period
     feed = period.collection
     plant = EpiasPlant(feed.provider_plant_id, feed.eic, "", "")
     deadline = clock.started + LAST_REQUEST_START.total_seconds()
-    with trace_transmissions(partial(_arm, claim, clock)):
+    sequence = 0
+
+    def current() -> bool:
+        req = (
+            MeterRequirement.objects.select_related("period__collection")
+            .filter(
+                pk=claim.requirement.pk,
+                lease_token=claim.token,
+                active_meter_request_id=claim.request.pk,
+                status=RequirementState.RUNNING,
+                generation=claim.requirement.generation,
+                lease_expires_at__gt=clock.now(),
+            )
+            .first()
+        )
+        return (
+            req is not None
+            and req.period.collection.status == CollectionState.ACTIVE
+            and (req.retry_until is None or clock.now() < req.retry_until)
+        )
+
+    def sent(event: SendEvent) -> None:
+        nonlocal sequence
+        _arm(claim, clock, event.call)
+        sequence += 1
+        record_send(claim.request.pk, sequence, event, clock.now())
+
+    with request_scope(claim.token, clock, current, on_send=sent):
         client = get_epias_client()
         if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
             data = client.fetch_settlement(
@@ -387,23 +659,82 @@ def _acquire(claim: Claim, clock: Clock) -> Receipt:
             )
         else:
             data = client.fetch_day(plant, period.period_start, deadline=deadline)
-    if not matches_period(data, period):
+    if (
+        not matches_period(data, period)
+        or data.endpoint != claim.request.endpoint
+        or len(data.supplied_revision) > 150
+    ):
         raise EpiasError("epias_response_identity_mismatch", retryable=False)
-    return Receipt(data, clock.now())
+    return data
 
 
-def acquire_meter_period(identifier: int, *, admit: Admission, now: datetime | None = None) -> None:
+def _claim_requirement_recovery(req_id: int, now: datetime) -> tuple[Claim, MeterReceipt] | None:
+    with transaction.atomic(durable=True):
+        if not MeterRequirement.objects.filter(
+            pending_requirement_completion(now), pk=req_id
+        ).exists():
+            return None
+        req = _locked(req_id)
+        if (
+            req.active_meter_request_id is None
+            or not MeterRequirement.objects.filter(
+                pending_requirement_completion(now), pk=req_id
+            ).exists()
+        ):
+            return None
+        request = MeterRequest.objects.select_for_update().get(pk=req.active_meter_request_id)
+        req.lease_token = uuid.uuid4()
+        req.lease_expires_at = now + LEASE
+        req.save(update_fields=("lease_token", "lease_expires_at"))
+        return Claim(req, req.lease_token, request), request.receipt
+
+
+def recover_requirement(req_id: int, now: datetime) -> bool:
+    recovery = _claim_requirement_recovery(req_id, now)
+    if recovery is None:
+        return False
+    claim, stored = recovery
+    return _settle_stored(claim, Clock(now), stored)
+
+
+def reconcile_completed_requirements(now: datetime) -> None:
+    pending = MeterRequirement.objects.filter(pending_requirement_completion(now)).order_by("pk")
+    isolate(
+        pending.values_list("pk", flat=True),
+        lambda req_id: recover_requirement(req_id, now),
+        logger=logger,
+        event="meter_job_recovery_failed",
+        name=str,
+        back_off=lambda _: None,
+    )
+
+
+def acquire_meter_period(
+    identifier: int,
+    *,
+    admit: Admission,
+    now: datetime | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
+) -> None:
     store = period_store.store
     if store is None:
         return
     clock = Clock(now or timezone.now())
+    if MeterRequirement.objects.filter(
+        pending_requirement_completion(clock.entered), pk=identifier
+    ).exists():
+        recover_requirement(identifier, clock.now())
+        return
     claim = claim_unless_contended(
-        METER, identifier, lambda: claim_requirement(identifier, clock, admit=admit)
+        METER,
+        identifier,
+        lambda: claim_requirement(identifier, clock, admit=admit, extra_live_due=extra_live_due),
     )
     if claim is None:
         return
+    answer: EpiasDay | Exception
     try:
-        receipt = _acquire(claim, clock)
+        answer = _acquire(claim, clock)
     except Exception as error:
         if not isinstance(error, EpiasError):
             log_failure(
@@ -413,15 +744,17 @@ def acquire_meter_period(identifier: int, *, admit: Admission, now: datetime | N
                 job=identifier,
                 attempt=claim.requirement.attempts,
             )
-        _settle(claim, clock, error)
-        return
-    store.retain(claim.requirement, receipt)
-    _settle(claim, clock, receipt)
+        answer = error
+    stored = store_answer(claim.request.pk, claim.token, clock.now(), answer)
+    _settle_stored(claim, clock, stored)
 
 
 def expire_requirements(now: datetime) -> None:
     due = MeterRequirement.objects.filter(
-        Q(status=RequirementState.RUNNING, lease_expires_at__lte=now)
+        (
+            Q(status=RequirementState.RUNNING, lease_expires_at__lte=now)
+            & ~Q(active_meter_request__receipt__isnull=False)
+        )
         | Q(status=RequirementState.PENDING, retry_until__lte=now)
     )
     for identifier in due.order_by("pk").values_list("pk", flat=True)[:100]:

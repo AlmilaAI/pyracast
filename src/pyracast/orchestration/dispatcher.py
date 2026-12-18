@@ -22,10 +22,17 @@ from pyracast.background.failures import (
 from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
-from pyracast.metering.jobs import expire_meter_jobs, pending_epias_ids
+from pyracast.metering.directory_reconcile import reconcile_market_directory
+from pyracast.metering.jobs import (
+    expire_meter_jobs,
+    pending_epias_ids,
+    reconcile_completed_meter_jobs,
+)
 from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
+from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
@@ -48,7 +55,7 @@ from pyracast.orchestration.kinds import (
     REMINDER,
     RETROSPECTIVE_UNIT,
     REVALIDATION,
-    WEATHER_HISTORY,
+    WEATHER_FEED,
     register_actors,
 )
 from pyracast.orchestration.onboarding import reconcile_production
@@ -123,6 +130,9 @@ def _retention() -> PhaseOutcome:
 def _schedule_market(now: datetime) -> None:
     failed = 0
     for schedule in (
+        partial(reconcile_pending_meter_publications, now),
+        partial(reconcile_completed_meter_jobs, now),
+        partial(reconcile_market_directory, now),
         reconcile_production,
         partial(enqueue_due_epias_jobs, now=now),
         partial(enqueue_official_schedule_jobs, now),
@@ -142,11 +152,16 @@ def _schedule_market(now: datetime) -> None:
         raise ItemsFailedError(failed)
 
 
-def _publish_market(actors: Mapping[str, Actor[[int], None]], now: datetime) -> int:
+def _publish_market(
+    actors: Mapping[str, Actor[[int], None]],
+    now: datetime,
+    *,
+    extra_live_due: ExtraLiveDue | None = None,
+) -> int:
     if queue_full(actors[METERING.actor], logger):
         return 0
     published = 0
-    if chosen := reserve(now):
+    if chosen := reserve(now, extra_live_due=extra_live_due):
         kind, work_id = chosen
         actors[kind].send(work_id)
         published += 1
@@ -156,10 +171,15 @@ def _publish_market(actors: Mapping[str, Actor[[int], None]], now: datetime) -> 
     return published
 
 
-def dispatch_epias(actors: Mapping[str, Actor[[int], None]], *, now: datetime) -> int:
+def dispatch_epias(
+    actors: Mapping[str, Actor[[int], None]],
+    *,
+    now: datetime,
+    extra_live_due: ExtraLiveDue | None = None,
+) -> int:
     return publish_after_scheduling(
         partial(_schedule_market, now),
-        partial(_publish_market, actors, now),
+        partial(_publish_market, actors, now, extra_live_due=extra_live_due),
         logger=logger,
         phase="metering",
     )
@@ -221,7 +241,7 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                     dispatch_background,
                     {
                         BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
-                        BackgroundKind.WEATHER: actors[WEATHER_HISTORY.actor],
+                        BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
                         BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
                         BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
                     },

@@ -5,20 +5,26 @@ from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, Func, JSONField, OuterRef, Q
 from django.db.models.functions import TruncDate
+from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.errors import MESSAGES, ErrorCode
+from pyracast.metering.code_state import (
+    SettlementContradiction,
+    reviewed_market_code_from_review,
+)
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasJobError,
-    PlantCodeProposal,
 )
 from pyracast.metering.operations import (
     RECHECK_BLOCKED_BY_PROPOSAL,
-    proposed_settlement_id,
+    VerifiedMeter,
+    evidence_head,
+    plan_connection_write,
 )
 from pyracast.metering.plant_codes import (
     AcceptedProposal,
@@ -32,12 +38,15 @@ from pyracast.metering.plant_codes import (
     code_review,
 )
 from pyracast.metering.status import connection_reading_days
+from pyracast.plants.approval import ReviewedMarketCode
+from pyracast.plants.measurements import unbound_observation_floor
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction, ProductionObservation
 from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.operations import configuration_is_current
 
 type RecoveryAction = Literal[
     "epias_connect",
+    "epias_resolve_contradiction",
     "epias_connect_proposal",
     "epias_reconnect",
     "epias_retry",
@@ -54,6 +63,15 @@ class Recovery:
     directory: str = ""
     code: str = ""
     is_switch: bool = False
+    contradiction_id: int | None = None
+    resolution_label: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PendingReplacementSummary:
+    code: str
+    registered_name: str
+    state: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +82,8 @@ class ProductionReview:
     detail: str = ""
     recovery: tuple[Recovery, ...] = ()
     imported: str = ""
+    contradiction: SettlementContradiction | None = None
+    notice: str = ""
     error: str = ""
     reviews_connection: bool = False
     shows_connection_status: bool = False
@@ -72,9 +92,11 @@ class ProductionReview:
     can_remove_held: bool = False
     held_code: str = ""
     connection: EpiasConnection | None = None
+    approval_market_code: ReviewedMarketCode | None = None
+    pending_replacement: PendingReplacementSummary | None = None
 
 
-def _imported_days(plant: Plant) -> int:
+def _imported_days(plant: Plant, now: datetime | None = None) -> int:
     configuration = plant.current_configuration
     if configuration is None:
         return 0
@@ -88,7 +110,12 @@ def _imported_days(plant: Plant) -> int:
         )
     )
     heads = ProductionObservation.objects.filter(
-        manual_observation_scope(plant.pk, configuration.measurement_basis, configuration.code_run),
+        manual_observation_scope(
+            plant.pk,
+            configuration.measurement_basis,
+            configuration.code_run,
+            unbound_floor=unbound_observation_floor(plant.pk, now or timezone.now()),
+        ),
         is_current=True,
         is_reverted=False,
     )
@@ -198,13 +225,20 @@ def _connect_proposal_option(
         isinstance(code_state.connection, LiveConnection)
         and code_state.connection.code != proposal.code
     )
+    if proposal.realtime_id is None:
+        raise ValueError("A verified proposal needs a real-time identity.")
+    plan = plan_connection_write(
+        connection,
+        VerifiedMeter(
+            proposal.code, proposal.realtime_id, proposal.settlement_id, proposal.registered_name
+        ),
+        prior=evidence_head(connection),
+    )
     return Recovery(
         "epias_connect_proposal",
         proposal_id=proposal.id,
         realtime_id=proposal.realtime_id,
-        settlement_id=proposed_settlement_id(
-            connection, proposal.code, proposal.settlement_id, proposal.realtime_id
-        ),
+        settlement_id=plan.settlement_plant_id,
         candidate_name=proposal.registered_name,
         directory="realtime",
         code=proposal.code,
@@ -251,12 +285,6 @@ def _needs_review(
     if reason == "unnamed":
         return ProductionReview(
             _("EIC matched without a registered name"),
-            eic=proposal.code,
-            recovery=(Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),),
-        )
-    if reason == "failed":
-        return ProductionReview(
-            _("EIC check failed"),
             eic=proposal.code,
             recovery=(Recovery("epias_retry", proposal_id=proposal.id, code=proposal.code),),
         )
@@ -350,9 +378,90 @@ def _needs_review(
     )
 
 
-def _open_proposal_origin(plant: Plant) -> tuple[str, str]:
-    row = PlantCodeProposal.objects.open().filter(plant=plant).values_list("eic", "origin").first()
-    return (row[0], row[1]) if row is not None else ("", "")
+def _production_summary(
+    code_state: PlantCodeState,
+    proposal_part: ProductionReview | None,
+    detail: str,
+    connection_recovery: tuple[Recovery, ...],
+    reviews_connection: bool,
+    shows_connection_status: bool,
+) -> ProductionReview:
+    if proposal_part is not None:
+        live = code_state.connection
+        if (
+            isinstance(live, LiveConnection)
+            and live.state == "connected"
+            and proposal_part.eic != live.code
+        ):
+            pending = PendingReplacementSummary(
+                proposal_part.eic,
+                getattr(code_state.proposal, "registered_name", ""),
+                proposal_part.state,
+            )
+            proposal_part = replace(
+                proposal_part, state=_("Connected"), eic=live.code, pending_replacement=pending
+            )
+        return replace(
+            proposal_part,
+            detail=detail,
+            shows_connection_status=shows_connection_status,
+            reviews_connection=proposal_part.reviews_connection or reviews_connection,
+        )
+    if isinstance(code_state.connection, LiveConnection):
+        if code_state.connection.state == "connected":
+            state_label = (
+                _("Connected · Review EIC match") if reviews_connection else _("Connected")
+            )
+            return ProductionReview(
+                state_label,
+                eic=code_state.connection.code,
+                detail=detail,
+                recovery=connection_recovery,
+                reviews_connection=reviews_connection,
+                shows_connection_status=True,
+            )
+        else:
+            return ProductionReview(
+                _("Disconnected"),
+                eic=code_state.connection.code,
+                shows_connection_status=True,
+            )
+    return ProductionReview(_("Not connected"))
+
+
+def _resolution_options(
+    state: PlantCodeState, hold: SettlementContradiction
+) -> tuple[Recovery, ...]:
+    proposal = state.proposal
+    realtime = [hold.realtime_id]
+    settlements: list[int | None] = [row["id"] for row in hold.candidates]
+    if isinstance(proposal, CheckingProposal):
+        return ()
+    if isinstance(proposal, NeedsReviewProposal) and proposal.manual_only and proposal.candidates:
+        realtime = [row["id"] for row in proposal.candidates if row["directory"] == "realtime"]
+        settlements = [
+            row["id"] for row in proposal.candidates if row["directory"] == "settlement"
+        ] or [None]
+    current = hold.realtime_id, hold.retained_settlement_id
+    choices = dict.fromkeys([current, *((rt, st) for rt in realtime for st in settlements)])
+    return tuple(
+        Recovery(
+            "epias_resolve_contradiction",
+            realtime_id=rt,
+            settlement_id=st,
+            directory="realtime",
+            code=hold.eic,
+            contradiction_id=hold.evidence_id,
+            resolution_label=_("Verify and close hold")
+            if hold.connection_released
+            else (
+                _("Verify and keep current pair")
+                if (rt, st) == current
+                else _("Verify and switch to this pair")
+            ),
+        )
+        for rt, st in choices
+    )
 
 
 def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
@@ -390,8 +499,12 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
                     for entry in live.settlement_candidates
                 )
             if approved:
-                open_eic, open_origin = _open_proposal_origin(plant)
-                if open_eic and open_eic != live.code and open_origin != ActingRole.PLATFORM:
+                other = reviewed.proposal
+                if (
+                    other is not None
+                    and other.eic != live.code
+                    and other.origin != ActingRole.PLATFORM
+                ):
                     recheck_blocked_message = str(RECHECK_BLOCKED_BY_PROPOSAL)
                 elif not (
                     isinstance(code_state.proposal, CheckingProposal)
@@ -412,40 +525,62 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         case _:
             pass
 
-    proposal_part = _proposal_review(code_state, connection)
-    if proposal_part is not None:
-        review = replace(
-            proposal_part,
-            detail=detail,
-            shows_connection_status=shows_connection_status,
-            reviews_connection=proposal_part.reviews_connection or reviews_connection,
+    hold = code_state.contradiction
+    notice = ""
+    if hold:
+        notice = (
+            _(
+                "Settlement ID contradiction — settlement collection is paused while real-time "
+                "collection continues. Retained: %(retained)s · Found: %(found)s. "
+                "Verify both identities to resolve."
+            )
+            if connection and connection.enabled
+            else _(
+                "Settlement ID contradiction. The connection is inactive. "
+                "Retained: %(retained)s · Found: %(found)s. Verify both identities to resolve."
+            )
         )
-    elif isinstance(code_state.connection, LiveConnection):
-        if code_state.connection.state == "connected":
-            state_label = (
-                _("Connected · Review EIC match") if reviews_connection else _("Connected")
-            )
-            review = ProductionReview(
-                state_label,
-                eic=code_state.connection.code,
-                detail=detail,
-                recovery=connection_recovery,
-                reviews_connection=reviews_connection,
-                shows_connection_status=True,
-            )
-        else:
-            review = ProductionReview(
-                _("Disconnected"),
-                eic=code_state.connection.code,
-                shows_connection_status=True,
-            )
-    else:
-        review = ProductionReview(_("Not connected"))
-
+        notice = notice % {
+            "retained": hold.retained_settlement_id,
+            "found": ", ".join(str(row["id"]) for row in hold.candidates),
+        }
+        can_recheck = can_remove_held = False
+    elif (
+        isinstance(code_state.connection, LiveConnection)
+        and code_state.connection.state == "connected"
+        and code_state.connection.settlement_outcome == "absent"
+        and code_state.connection.settlement_id
+    ):
+        notice = _(
+            "Settlement collection is paused (retained ID %(retained)s is currently "
+            "absent in EPİAŞ). Real-time collection continues."
+        ) % {
+            "retained": code_state.connection.settlement_id,
+        }
+    proposal = code_state.proposal
+    resolving = hold is not None and (isinstance(proposal, NoProposal) or proposal.code == hold.eic)
+    verification_feedback = isinstance(proposal, CheckingProposal) or (
+        isinstance(proposal, NeedsReviewProposal) and proposal.manual_error
+    )
+    proposal_part = (
+        _proposal_review(code_state, connection)
+        if not resolving or (hold and hold.pending_reactivation) or verification_feedback
+        else None
+    )
+    review = _production_summary(
+        code_state,
+        proposal_part,
+        detail,
+        connection_recovery,
+        reviews_connection,
+        shows_connection_status,
+    )
     recovery = review.recovery
+    if hold and resolving:
+        recovery = () if hold.pending_reactivation else _resolution_options(code_state, hold)
     if not approved:
         recovery = tuple(choice for choice in recovery if choice.action == "epias_retry")
-    days = _imported_days(plant)
+    days = _imported_days(plant, now)
     imported = (
         ngettext("%(count)s day from file", "%(count)s days from file", days) % {"count": days}
         if days
@@ -454,8 +589,11 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     return replace(
         review,
         version=code_state.version,
+        approval_market_code=reviewed_market_code_from_review(plant, reviewed),
         recovery=recovery,
         imported=imported,
+        contradiction=hold,
+        notice=notice,
         can_recheck=can_recheck,
         recheck_blocked_message=recheck_blocked_message,
         can_remove_held=can_remove_held,

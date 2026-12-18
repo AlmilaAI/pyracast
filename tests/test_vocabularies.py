@@ -15,6 +15,7 @@ from drf_spectacular.plumbing import deep_import_string
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
+    PLANT_NOTICE_MAIL,
     OutboundMail,
     OutboundMailError,
     OutboundMailKind,
@@ -249,6 +250,9 @@ def test_the_database_stores_every_audit_action_mail_kind_and_mail_error_and_no_
         kind: stored_rows(
             mail,
             kind=kind,
+            recipient_user_id=system.member.pk if kind in PLANT_NOTICE_MAIL else None,
+            tenant_id=system.tenant.pk if kind in PLANT_NOTICE_MAIL else None,
+            audit_event_id=event.pk if kind in PLANT_NOTICE_MAIL else None,
             invitation=mail.invitation if kind == OutboundMailKind.WORKSPACE_INVITATION else None,
         )
         for kind in OutboundMailKind.values
@@ -257,7 +261,17 @@ def test_the_database_stores_every_audit_action_mail_kind_and_mail_error_and_no_
         error: stored_rows(mail, last_error=error) for error in OutboundMailError.values
     } == dict.fromkeys(OutboundMailError.values, 1)
     assert refused_by(event, action="xx") == "auditevent_action_chk"
-    assert refused_by(mail, kind="xx", invitation=None) == "outboundmail_kind_chk"
+    assert (
+        refused_by(
+            mail,
+            kind="xx",
+            invitation=None,
+            recipient_user_id=None,
+            tenant_id=None,
+            audit_event_id=None,
+        )
+        == "outboundmail_kind_chk"
+    )
     assert refused_by(mail, last_error="xx") == "outboundmail_last_error_chk"
 
 

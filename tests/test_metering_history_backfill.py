@@ -7,7 +7,7 @@ import pytest
 from django.db import close_old_connections, connections
 
 from pyracast.accounts.authorization import Member
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
+from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.scheduler import enqueue_connection, enqueue_due_epias_jobs
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.operations import revise_plant
@@ -124,12 +124,13 @@ def test_existing_seven_day_connection_backfills_once_with_concurrent_schedulers
 def test_initial_settlement_covers_twelve_complete_months_without_extending_realtime(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, plant, linked = connected(monkeypatch)
-    EpiasCollectionJob.objects.all().delete()
+    from tests.support.meter_periods import Meter, attach
+    from tests.support.metering import unconnected
+
+    system, plant = unconnected(monkeypatch)
     initial_at = datetime(2026, 5, 1, 13, tzinfo=UTC)
-    EpiasConnection.objects.filter(pk=linked.pk).update(
-        updated_at=initial_at, settlement_plant_id=7001
-    )
+    linked = attach(monkeypatch, plant, system.admin, initial_at, Meter(settlement=7001))
+    EpiasCollectionJob.objects.all().delete()
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         created_at=initial_at - timedelta(days=100), production_start=date(2025, 4, 1)

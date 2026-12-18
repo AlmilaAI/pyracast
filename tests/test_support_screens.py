@@ -17,12 +17,12 @@ from pyracast.connections.operations import create_account
 from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import Values
 from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, plant_today, seed_binding
 from tests.support.support_visits import editing_on, operator_in_visit, reads, support_headers
 from tests.support.workspace_screens import (

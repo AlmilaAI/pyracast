@@ -1,4 +1,5 @@
-from collections.abc import Callable, Sequence
+from abc import abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -38,13 +39,21 @@ class OfficialPlanHour:
         )
 
 
+class OfficialPlanConfigured(Protocol):
+    @abstractmethod
+    def __call__(self, plant: Plant, *, known_by: datetime) -> bool:
+        """Check for a link as it stood at the knowledge cutoff."""
+
+
 class OfficialPlanHours(Protocol):
+    @abstractmethod
     def __call__(
         self, plant: Plant, start: datetime, end: datetime, *, known_by: datetime
-    ) -> Sequence[OfficialPlanHour]: ...
+    ) -> Sequence[OfficialPlanHour]:
+        """Return whole hours in [start, end) using only evidence available by known_by."""
 
 
 @dataclass(frozen=True, slots=True)
 class OfficialPlanRead:
-    configured: Callable[[Plant], bool]
+    configured: OfficialPlanConfigured
     hours: OfficialPlanHours

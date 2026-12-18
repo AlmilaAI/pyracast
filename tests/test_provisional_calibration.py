@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.connections.contracts import ProviderData
-from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant, EpiasReading
+from pyracast.epias import BASE_URL, TIMEZONE, EpiasDay, EpiasPlant, EpiasReading
 from pyracast.forecasts.jobs.claim import claim
 from pyracast.forecasts.jobs.collect import persist_snapshot
 from pyracast.forecasts.models import CollectionJob
@@ -309,7 +309,8 @@ def fitted_production(
         name="Plant",
         connected_by=system.member,
     )
-    record_identity(monkeypatch, connection, NOW)
+    with monkeypatch.context() as clock:
+        record_identity(clock, connection, NOW - timedelta(days=8))
     for offset in range(8):
         day = FIRST_DAY + timedelta(days=offset)
         actual_snapshot_for(system, day)
@@ -402,6 +403,7 @@ def test_an_empty_settlement_reread_keeps_the_settled_day_and_prepares_no_run(
             "short_name": "Plant",
         },
         target_date=last_day,
+        period_end_day=last_day,
         scheduled_for=dispatch,
         available_at=dispatch,
     )
@@ -409,7 +411,14 @@ def test_an_empty_settlement_reread_keeps_the_settled_day_and_prepares_no_run(
     def fetch(provider: EpiasPlant, day: date) -> EpiasDay:
         assert not database.in_atomic_block
         return EpiasDay(
-            provider, day, (), dispatch, '{"items": []}', source_kind="settlement_injection"
+            provider,
+            day,
+            (),
+            dispatch,
+            '{"items": []}',
+            endpoint=f"{BASE_URL}/injection-quantity",
+            source_kind="settlement_injection",
+            end_day=day,
         )
 
     store = install_store(monkeypatch)

@@ -1,12 +1,42 @@
 import django.db.models.deletion
 from django.db import migrations, models
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+from django.db.migrations.state import StateApps
 
 from pyracast import schema_objects
 
 
+def _dedupe_slots_for_rollback(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    jobs = apps.get_model("metering", "EpiasCollectionJob")
+    snapshots = apps.get_model("metering", "EpiasSnapshot")
+    referenced = set(snapshots.objects.values_list("job_id", flat=True))
+    rows = list(
+        jobs.objects.values_list(
+            "id",
+            "connection_id",
+            "connection_revision",
+            "configuration_id",
+            "source_kind",
+            "target_date",
+            "scheduled_for",
+        )
+    )
+    rows.sort(key=lambda row: (row[0] in referenced, row[0]), reverse=True)
+    seen: set[tuple[object, ...]] = set()
+    removable: list[int] = []
+    for row_id, *slot in rows:
+        key = tuple(slot)
+        if key in seen:
+            removable.append(row_id)
+        else:
+            seen.add(key)
+    jobs.objects.filter(pk__in=removable).delete()
+    schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+
 class Migration(migrations.Migration):
     dependencies = (
-        ("metering", "0018_plant_code_proposal"),
+        ("metering", "0023_shared_market_directory"),
         ("plants", "0034_production_import_job"),
     )
 
@@ -78,6 +108,15 @@ class Migration(migrations.Migration):
                             ("unsafe_response", "Unsafe"),
                         ],
                         max_length=32,
+                    ),
+                ),
+                (
+                    "stored_receipt",
+                    models.ForeignKey(
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="metering.meterreceipt",
                     ),
                 ),
             ],
@@ -249,6 +288,15 @@ class Migration(migrations.Migration):
                         on_delete=django.db.models.deletion.PROTECT, to="metering.metercollection"
                     ),
                 ),
+                (
+                    "latest_receipt",
+                    models.ForeignKey(
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="metering.meterreceipt",
+                    ),
+                ),
             ],
         ),
         migrations.CreateModel(
@@ -401,9 +449,28 @@ class Migration(migrations.Migration):
                 ("attempt_ended_at", models.DateTimeField(null=True)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 (
+                    "active_meter_request",
+                    models.ForeignKey(
+                        db_index=False,
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="metering.meterrequest",
+                    ),
+                ),
+                (
                     "period",
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.PROTECT, to="metering.meterperiod"
+                    ),
+                ),
+                (
+                    "receipt",
+                    models.ForeignKey(
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to="metering.meterreceipt",
                     ),
                 ),
             ],
@@ -560,6 +627,14 @@ class Migration(migrations.Migration):
                 name="meterrequirement_due_idx",
             ),
         ),
+        migrations.AddIndex(
+            model_name="meterrequirement",
+            index=models.Index(
+                condition=models.Q(("active_meter_request__isnull", False)),
+                fields=["active_meter_request"],
+                name="meterrequirement_req_idx",
+            ),
+        ),
         migrations.AddConstraint(
             model_name="meterrequirement",
             constraint=models.CheckConstraint(
@@ -675,6 +750,15 @@ class Migration(migrations.Migration):
                     _connector="OR",
                 ),
                 name="meterrequirement_lease_chk",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="meterrequirement",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    ("status", "running"), ("active_meter_request__isnull", True), _connector="OR"
+                ),
+                name="meterrequirement_active_req_chk",
             ),
         ),
         migrations.AddConstraint(
@@ -828,6 +912,7 @@ class Migration(migrations.Migration):
                         ("http_status__isnull", True),
                         ("outcome_code", ""),
                         ("settled_at__isnull", True),
+                        ("stored_receipt__isnull", True),
                     ),
                     _connector="OR",
                 ),
@@ -888,9 +973,14 @@ class Migration(migrations.Migration):
         migrations.RemoveConstraint(
             model_name="epiascollectionjob", name="epiascollectionjob_slot_uniq"
         ),
+        migrations.RunPython(migrations.RunPython.noop, _dedupe_slots_for_rollback),
         migrations.AddConstraint(
             model_name="epiascollectionjob",
             constraint=models.UniqueConstraint(
+                condition=models.Q(
+                    ("subscription__isnull", True),
+                    models.Q(("status", "superseded"), _negated=True),
+                ),
                 fields=(
                     "connection",
                     "connection_revision",
@@ -899,9 +989,8 @@ class Migration(migrations.Migration):
                     "target_date",
                     "scheduled_for",
                 ),
-                condition=models.Q(subscription__isnull=True),
                 name="epiascollectionjob_slot_uniq",
             ),
         ),
-        *schema_objects.operations("metering", "0025_meter_collection"),
+        *schema_objects.operations("metering", "0024_meter_collection"),
     )

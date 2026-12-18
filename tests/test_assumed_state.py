@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from html import unescape
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -182,7 +183,8 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         "since": None,
         "whole_plant": False,
     }
-    assert read.forecast(offset)["assumed_state"] == expected
+    forecast = read.forecast(offset)
+    assert forecast["assumed_state"] == expected
     from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
 
     for day, count, panels in ((10, 26, 121.16), (12, 27, 122.0)):
@@ -194,7 +196,7 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         assert state.since is None
     delivery = scheduled(system, at)
     context = compose(delivery, at).context
-    assert context["assumed_state"] == expected
+    assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] == expected
     assert context["open_losses"] == ["reduced_capacity"]
     for language, line, prompt in (
         (
@@ -238,7 +240,7 @@ def test_one_open_station_loss_dates_the_forecast_and_both_mails(
     assert state["panels_mwp"] == pytest.approx(125.82)
     delivery = scheduled(system, at)
     context = compose(delivery, at).context
-    assert context["assumed_state"] == state
+    assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] == state
     for language, line in (
         (
             "en",
@@ -312,7 +314,8 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
     enrol_capacity(plant, system.admin, NOW - MINUTE, (Row(1, HISTORY_FROM, 76, 130.48, 28),))
     closed = loss(system, plant, NOW.date() - 3 * DAY, station=5, end=NOW.date() - DAY)
     latest = pinned(read.issue(1, issued_at=NOW - MINUTE), closed)
-    assert read.forecast(1)["assumed_state"]["whole_plant"] is True
+    before_stop = read.forecast(1)
+    assert before_stop["assumed_state"]["whole_plant"] is True
     stop = loss(system, plant, NOW.date())
     shown = read.forecast(1)
     assert shown["outage_scenario"]["status"] == "estimated"
@@ -328,7 +331,8 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
         ).body
         assert prefix in text
         assert forbidden not in text
-    assert read.forecast(1, forecast_id=original.pk)["assumed_state"] == whole
+    original_forecast = read.forecast(1, forecast_id=original.pk)
+    assert original_forecast["assumed_state"] == whole
     records = [
         loss(system, plant, NOW.date() - 2 * DAY, panels=110),
         loss(system, plant, NOW.date() - DAY, panels=100),
@@ -353,7 +357,8 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
         expected_revision=1,
         cancel=True,
     )
-    assert read.forecast(1)["assumed_state"] == before
+    after = read.forecast(1)
+    assert after["assumed_state"] == before
 
 
 def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
@@ -364,7 +369,8 @@ def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
     read = series_reads
     row = read.issue(1)
     caplog.clear()
-    assert read.forecast(1)["assumed_state"] is None
+    forecast = read.forecast(1)
+    assert forecast["assumed_state"] is None
     assert "forecast_read_fault" not in caplog.text
     record = loss(read.system, read.plant, NOW.date() - DAY, panels=75)
     pinned(row, record)
@@ -406,7 +412,7 @@ def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
         assert f"record=method_issue:{row.pk}" in caplog.text
         caplog.clear()
         context = compose(delivery, NOW).context
-        assert context["assumed_state"] is None
+        assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] is None
         message = render_message(delivery, context, prepared_at=NOW, stale=False)
         assert message.attachments
         assert "Assumes:" not in message.body
@@ -503,7 +509,7 @@ def test_region_without_a_plant_has_no_assumption_or_outage_question(
 
     delivery = scheduled(series_reads.system, NOW)
     context = report_context(delivery, {}, plant=None, known_at=NOW)
-    assert context["assumed_state"] is None
+    assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] is None
     assert context["open_losses"] == []
     message = render_message(delivery, context, prepared_at=NOW, stale=False)
     for body in (message.body, str(message.alternatives[0][0])):

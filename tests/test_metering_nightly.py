@@ -17,10 +17,11 @@ from pyracast.epias import (
 )
 from pyracast.metering.acquisition import Claim as EpiasLease
 from pyracast.metering.acquisition import expire_requirements
-from pyracast.metering.market_priority import due_requirements
+from pyracast.metering.directory_models import DirectoryRefresh
+from pyracast.metering.directory_reconcile import reconcile_market_directory
+from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterRequirement
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
-from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.plants.models import CalibrationRun
 from pyracast.plants.production import native_production_days, production_total
 from tests.support.meter_acquisition import Fetcher, ProductionAdmission
@@ -60,11 +61,9 @@ class MarketOperator(FixtureClient):
 
     def fetch_day(self, plant: EpiasPlant, day: date, *, deadline: float | None = None) -> EpiasDay:
         assert not connection.in_atomic_block
-        from pyracast.epias import _transmitting
+        from pyracast.epias import SendEvent, _before
 
-        arm = _transmitting.get()
-        assert arm
-        arm(EpiasCall.REALTIME_GENERATION)
+        _before(deadline, send=SendEvent(EpiasCall.REALTIME_GENERATION, 1))
         self.requests += 1
         answer = self.answers.pop(0) if self.answers else day_data
         return answer(plant, day)
@@ -754,10 +753,14 @@ def test_deadline_reached_after_claim_prevents_provider_io(
     from pyracast.metering.acquisition import claim_requirement
 
     def claim_then_delay(
-        job_id: int, clock: Clock, *, admit: ProductionAdmission | None = None
+        job_id: int,
+        clock: Clock,
+        *,
+        admit: ProductionAdmission | None = None,
+        extra_live_due: ExtraLiveDue | None = None,
     ) -> EpiasLease | None:
         nonlocal elapsed
-        lease = claim_requirement(job_id, clock, admit=admit)
+        lease = claim_requirement(job_id, clock, admit=admit, extra_live_due=extra_live_due)
         elapsed = 2.0
         return lease
 
@@ -810,12 +813,11 @@ def test_response_started_before_deadline_can_archive_after_nine(
 def test_settlement_identity_lookup_avoids_requests_outside_night_window(
     monkeypatch: pytest.MonkeyPatch, offset: int
 ) -> None:
-    _, _, linked = connected(monkeypatch)
+    connected(monkeypatch)
 
     def unexpected_client() -> None:
         pytest.fail("Settlement identity lookup must wait for the nightly window.")
 
-    monkeypatch.setattr(
-        "pyracast.metering.settlement_directory.get_epias_client", unexpected_client
-    )
-    assert not refresh_settlement_directory(linked.pk, now=NEXT_NIGHT + timedelta(minutes=offset))
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", unexpected_client)
+    reconcile_market_directory(NEXT_NIGHT + timedelta(minutes=offset))
+    assert not DirectoryRefresh.objects.exists()

@@ -58,7 +58,7 @@ from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.meter_acquisition import install_store
-from tests.support.meter_periods import collected
+from tests.support.meter_periods import collected, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import (
     capacity_of,
@@ -75,7 +75,7 @@ from tests.support.trash_operations import sibling_plant
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = timedelta(days=1)
 STEP = timedelta(seconds=1)
-WEATHER_ACTOR = "load_weather_history"
+WEATHER_ACTOR = "deliver_weather_feed"
 PRODUCTION_ACTOR = "acquire_meter_period"
 PAST_DAY_ACTOR = "compute_retrospective_unit"
 
@@ -110,7 +110,7 @@ def cycle(monkeypatch: pytest.MonkeyPatch) -> DispatchCycle:
     )
     monkeypatch.setattr(production_runtime, "datetime", SimpleNamespace(now=lambda _: value.now))
     for name, defaults in (
-        ("WeatherHistorySettings", {"calls_per_load": 2500, "calls_per_month": 10000}),
+        ("WeatherHistorySettings", {"calls_per_point_entry": 2500, "calls_per_month": 10000}),
         ("WeatherHistoryHold", {}),
     ):
         if (manager := weather_rows(name)) is not None:
@@ -118,7 +118,7 @@ def cycle(monkeypatch: pytest.MonkeyPatch) -> DispatchCycle:
     return value
 
 
-def weather_rows(name: str = "WeatherHistoryLoad") -> Manager[Model] | None:
+def weather_rows(name: str = "WeatherFeed") -> Manager[Model] | None:
     try:
         return cast("Manager[Model]", apps.get_model("hosted_weather", name)._default_manager)
     except LookupError:
@@ -218,7 +218,15 @@ def past_day(system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch) -> R
 
 
 def queued_for_plant(model: Manager[Model], plant: Plant) -> int:
-    return int(model.values_list("pk", flat=True).get(plant=plant, status="queued"))
+    from pyracast.hosted_weather.points import coordinate_decimal
+
+    return int(
+        model.values_list("pk", flat=True).get(
+            latitude=coordinate_decimal(plant.region.latitude),
+            longitude=coordinate_decimal(plant.region.longitude),
+            status="active",
+        )
+    )
 
 
 @pytest.mark.parametrize("initial_at", [NOW, NEXT_NIGHT], ids=["quiet", "nightly"])
@@ -228,6 +236,7 @@ def test_initial_production_keeps_only_the_nightly_deadline_in_the_foreground(
     system, plant = make_plant(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: initial_at)
     linked = meter(system, plant, settlement=True)
+    seed_activation(linked)
     initial_ids = enqueue_connection(linked, initial_at, initial=True)
     rows = EpiasCollectionJob.objects.filter(pk__in=initial_ids)
     assert rows.filter(source_kind="realtime_generation").count() == 90
@@ -259,6 +268,7 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     PlantConfiguration.objects.filter(pk=configuration.pk).update(created_at=NEXT_NIGHT)
     configuration.refresh_from_db()
 
+    seed_activation(linked)
     initial = enqueue_connection(linked, NEXT_NIGHT, initial=True)
     rows = EpiasCollectionJob.objects.filter(pk__in=initial)
     yesterday = rows.get(retry_until__isnull=False)
@@ -641,18 +651,12 @@ def acquisition_scopes(cycle: DispatchCycle) -> list[str]:
     ]
 
 
-def assert_same_acquisition_scope_checked_twice(cycle: DispatchCycle) -> None:
-    scopes = acquisition_scopes(cycle)
-    assert len(scopes) == 2
-    assert scopes[0] == scopes[1]
-
-
-def test_reconcile_checks_the_current_clock_and_cancels_scope_during_live_priority(
+def test_reconcile_checks_the_current_clock_and_preserves_feeds_during_live_priority(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
     system, plant = tracking_site(monkeypatch)
     seed_weather_scope(meter(system, plant, settlement=True), NOW)
-    assert_same_acquisition_scope_checked_twice(cycle)
+    assert len(acquisition_scopes(cycle)) == 1
     loads = weather_rows()
     assert loads is not None
     existing = queued_for_plant(loads, plant)
@@ -661,7 +665,8 @@ def test_reconcile_checks_the_current_clock_and_cancels_scope_during_live_priori
 
     cycle.now = datetime(2026, 11, 10, 5, 26, tzinfo=UTC)
     assert acquisition_scopes(cycle) == []
-    assert not loads.filter(plant=new).exists()
+    assert loads.count() == 1
+    assert not loads.filter(longitude=new.region.longitude).exists()
 
     cycle.now = datetime(2026, 11, 10, 5, 29, 59, tzinfo=UTC)
     captured_phase = cycle.phase("reconcile")
@@ -670,25 +675,30 @@ def test_reconcile_checks_the_current_clock_and_cancels_scope_during_live_priori
     with CaptureQueriesContext(connection) as queries:
         captured_phase()
     assert not any('FROM "hosted_weather_hostedrun"' in item["sql"] for item in queries)
-    assert loads.values_list("status", flat=True).get(pk=existing) == "cancelled"
-    assert not loads.filter(plant=new).exists()
+    assert loads.values_list("status", flat=True).get(pk=existing) == "active"
+    assert loads.count() == 1
+    assert not loads.filter(longitude=new.region.longitude).exists()
 
 
-def test_reconcile_scans_one_new_plant_per_quiet_cycle_and_rotates(
+def test_reconcile_rotates_and_consolidates_plants_at_the_same_point(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
-    monkeypatch.setattr(weather_history_reconcile, "_planner", weather_history_reconcile._Planner())
+    monkeypatch.setattr(
+        weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
+    )
     system, plant = tracking_site(monkeypatch)
     candidates = (plant, other_tracking_plant(system), other_tracking_plant(system))
     for candidate in candidates:
         seed_weather_scope(meter(system, candidate, settlement=True), NOW)
     loads = weather_rows()
     assert loads is not None
+    monkeypatch.setattr(weather_history_reconcile, "BATCH", 1)
     for number, candidate in enumerate(candidates, start=1):
-        assert_same_acquisition_scope_checked_twice(cycle)
+        assert len(acquisition_scopes(cycle)) == 1
         assert queued_for_plant(loads, candidate) > 0
-        assert loads.count() == number
-    assert acquisition_scopes(cycle) == []
+        assert loads.count() == min(number, 2)
+    assert queued_for_plant(loads, candidates[1]) == queued_for_plant(loads, candidates[2])
+    assert len(acquisition_scopes(cycle)) == 1
 
 
 def test_reconcile_skips_unchanged_held_history_until_inputs_or_publication_change(
@@ -728,22 +738,29 @@ def test_reconcile_skips_unchanged_held_history_until_inputs_or_publication_chan
     assert [len(acquisition_scopes(cycle)) for _ in range(3)] == [1, 0, 0]
     loads = weather_rows()
     assert loads is not None
-    assert not loads.exists()
+    assert loads.filter(entry_complete_at=NOW).count() == 1
 
     EpiasConnection.objects.filter(pk=linked.pk).update(revision=2)
     linked.refresh_from_db()
     seed_weather_scope(linked, NOW)
-    assert len(acquisition_scopes(cycle)) == 1
-    assert not loads.exists()
+    assert acquisition_scopes(cycle) == []
+    assert loads.filter(entry_complete_at=NOW).count() == 1
 
     cycle.now = datetime(2026, 11, 10, 0, 29, 59, tzinfo=UTC)
     projection_job(linked, cycle.now, day=NOW.date(), status="succeeded")
-    assert len(acquisition_scopes(cycle)) == 1
-    assert not loads.exists()
+    assert acquisition_scopes(cycle) == []
+    assert loads.filter(entry_complete_at=NOW).count() == 1
     assert acquisition_scopes(cycle) == []
     cycle.now += STEP
-    assert_same_acquisition_scope_checked_twice(cycle)
+    deadline = cycle.now.replace(hour=9, minute=25)
+    for hour, minute in ((0, 30), (2, 0), (5, 0), (5, 30), (6, 30), (8, 0), (9, 24)):
+        cycle.now = cycle.now.replace(hour=hour, minute=minute)
+        assert acquisition_scopes(cycle) == []
+        assert loads.values_list("next_work_at", flat=True).get() == deadline
+    cycle.now = deadline
+    assert len(acquisition_scopes(cycle)) == 1
     assert queued_for_plant(loads, plant) > 0
+    assert loads.values_list("next_work_at", flat=True).get() == deadline
 
 
 def test_recent_weather_and_initial_production_alternate_between_equally_ranked_plants(
@@ -753,7 +770,9 @@ def test_recent_weather_and_initial_production_alternate_between_equally_ranked_
     producer = sibling_plant(system)
     linked = meter(system, weather_plant, settlement=True)
     seed_weather_scope(linked, NOW)
-    same_plant = projection_job(linked, NOW, day=NOW.date() - 100 * DAY)
+    same_plant = production_job(
+        linked, NOW, day=NOW.date() - 100 * DAY, available_at=NOW + 10 * STEP
+    )
     other_link = meter(system, producer)
     second = production_job(other_link, NOW, available_at=NOW - STEP)
     fourth = production_job(other_link, NOW, day=NOW.date() - 2 * DAY)
@@ -767,11 +786,13 @@ def test_recent_weather_and_initial_production_alternate_between_equally_ranked_
     )
     monkeypatch.setattr(production_jobs, "get_epias_client", FixtureClient)
     weather = (WEATHER_ACTOR, weather_id)
+    Plant.objects.filter(pk=weather_plant.pk).update(last_background_served_at=NOW - 2 * STEP)
+    Plant.objects.filter(pk=producer.pk).update(last_background_served_at=NOW - 3 * STEP)
 
     assert take_phase(cycle, "background") == PhaseOutcome(published=1)
     assert cycle.messages("retrospective") == [weather]
     assert cycle.messages("epias") == []
-    assert not Plant.objects.filter(last_background_served_at__isnull=False).exists()
+    assert loads.values_list("last_served_at", flat=True).get(pk=weather_id) is None
     cycle.deliver(*weather)
 
     cycle.now += STEP
@@ -779,9 +800,11 @@ def test_recent_weather_and_initial_production_alternate_between_equally_ranked_
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, second.pk)]
     cycle.deliver(PRODUCTION_ACTOR, second.pk)
     served = dict(Plant.objects.values_list("pk", "last_background_served_at"))
-    weather_served, producer_served = served[weather_plant.pk], served[producer.pk]
+    assert served[weather_plant.pk] == NOW - 2 * STEP
+    weather_served = loads.values_list("last_served_at", flat=True).get(pk=weather_id)
+    producer_served = served[producer.pk]
     assert weather_served is not None
-    assert producer_served is None
+    assert producer_served == NOW - 3 * STEP
     served_feed = MeterCollection.objects.get(pk=second.period.collection_id).last_served_at
     assert served_feed
     assert NOW <= weather_served < served_feed
@@ -793,11 +816,11 @@ def test_recent_weather_and_initial_production_alternate_between_equally_ranked_
     assert len(starts) == 2
     served_again = dict(Plant.objects.values_list("pk", "last_background_served_at"))
     weather_served_again, producer_served_again = (
-        served_again[weather_plant.pk],
+        loads.values_list("last_served_at", flat=True).get(pk=weather_id),
         served_again[producer.pk],
     )
     assert weather_served_again is not None
-    assert producer_served_again is producer_served is None
+    assert producer_served_again == producer_served == NOW - 3 * STEP
     assert weather_served_again > served_feed
 
     cycle.now += STEP
@@ -842,6 +865,7 @@ def test_recent_weather_precedes_older_weather_and_older_weather_precedes_past_d
     assert loads is not None
     old_id = queued_for_plant(loads, older)
     new_id = queued_for_plant(loads, newer)
+    loads.filter(pk=old_id).update(next_work_tier=1, recent_entry_complete_at=NOW)
     recorded_access(monkeypatch, settings)
     starts = weather_transport(monkeypatch, lambda _: httpx.Response(501))
 

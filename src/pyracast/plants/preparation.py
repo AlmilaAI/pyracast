@@ -38,6 +38,7 @@ from pyracast.plants.measurements import (
     current_production_identities,
     latest_measurement_day,
     select_measurements,
+    unbound_observation_floor,
 )
 from pyracast.plants.models import (
     CalibrationError,
@@ -138,7 +139,10 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         latest = (
             ProductionObservation.objects.filter(
                 manual_observation_scope(
-                    plant.pk, configuration.measurement_basis, configuration.code_run
+                    plant.pk,
+                    configuration.measurement_basis,
+                    configuration.code_run,
+                    unbound_floor=unbound_observation_floor(plant.pk, moment),
                 ),
                 created_at__lte=moment,
                 ends_at__lte=day_start,

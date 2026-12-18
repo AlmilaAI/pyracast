@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Max, Q, QuerySet
 
 from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import PROVIDER_JOB
@@ -31,6 +31,7 @@ from pyracast.metering.market_calendar import (
     horizon,
     istanbul_nightly_window,
 )
+from pyracast.metering.models import MeterReceipt, MeterWithdrawal
 
 
 def open_meter_incidents() -> QuerySet[MeterIncident]:
@@ -210,6 +211,42 @@ def reopen_collection(feed: MeterCollection, now: datetime) -> None:
     seed_collection(feed, now, reopen=True)
 
 
+def _mark_withdrawn_periods(periods: list[MeterPeriod], now: datetime) -> None:
+    receipt_ids = [p.latest_receipt_id for p in periods if p.latest_receipt_id is not None]
+    if not receipt_ids:
+        return
+    edition_by_receipt = dict(
+        MeterReceipt.objects.filter(pk__in=receipt_ids, edition_id__isnull=False).values_list(
+            "pk", "edition_id"
+        )
+    )
+    if not edition_by_receipt:
+        return
+    withdrawn_at = dict(
+        MeterWithdrawal.objects.filter(
+            edition_id__in=edition_by_receipt.values(), effective_at__lte=now
+        )
+        .values("edition_id")
+        .annotate(latest=Max("effective_at"))
+        .values_list("edition_id", "latest")
+    )
+    for period in periods:
+        edition_id = edition_by_receipt.get(period.latest_receipt_id or 0)
+        effective = withdrawn_at.get(edition_id) if edition_id else None
+        if (
+            effective is not None
+            and period.coverage_state == Coverage.COMPLETE
+            and (period.latest_checked_at is None or period.latest_checked_at < effective)
+        ):
+            period.coverage_state = Coverage.WITHDRAWN
+            period.repair_exhausted_at = None
+            if period.repair_nights_used >= REPAIR_NIGHTS:
+                period.repair_nights_used = 0
+            period.save(
+                update_fields=("coverage_state", "repair_exhausted_at", "repair_nights_used")
+            )
+
+
 @transaction.atomic
 def schedule_night(collection_id: int, now: datetime) -> list[int]:
     window = istanbul_nightly_window(now)
@@ -221,6 +258,7 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
     start, end = window
     today = now.astimezone(TIMEZONE).date()
     periods = _periods(feed, today)
+    _mark_withdrawn_periods(periods, now)
     settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
     rolling = (3 if today.weekday() == 0 else 2) if settlement else ROLLING_DAYS
     jobs = MeterRequirement.objects.filter(period__in=periods)

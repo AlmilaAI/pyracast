@@ -370,15 +370,16 @@ class OutboundMailKind(models.TextChoices):
     PURGE_WARNING = "plant_purge_warning", "Plant deletion warning"
 
 
-# Mail about a workspace event: its context names only the row it reports (`subject_id`), and
-# the mailer renders it from that row while the recipient is still an active member.
-EVENT_MAIL = (
+PLANT_NOTICE_MAIL = (
     OutboundMailKind.PLANT_APPROVED,
     OutboundMailKind.PLANT_REJECTED,
     OutboundMailKind.PLANT_SUSPENDED,
+    OutboundMailKind.PURGE_WARNING,
+)
+EVENT_MAIL = (
+    *PLANT_NOTICE_MAIL,
     OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED,
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED,
-    OutboundMailKind.PURGE_WARNING,
 )
 CODED_MAIL = (
     OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
@@ -426,11 +427,41 @@ class OutboundMailError(models.TextChoices):
     RESTORED = "restored", "Delivery could not be confirmed after recovery"
 
 
+def _plant_notice_constraint() -> models.CheckConstraint:
+    plant_notice = models.Q(kind__in=PLANT_NOTICE_MAIL)
+    unlinked = models.Q(
+        recipient_user__isnull=True,
+        audit_event__isnull=True,
+        tenant_id__isnull=True,
+        plant__isnull=True,
+    )
+    bound = models.Q(
+        recipient_user__isnull=False, audit_event__isnull=False, tenant_id__isnull=False
+    ) & ~models.Q(recipient="")
+    scrubbed = (
+        unlinked
+        & models.Q(recipient="", finished_at__isnull=False)
+        & ~models.Q(status__in=OPEN_MAIL)
+    )
+    return models.CheckConstraint(
+        condition=(~plant_notice & unlinked & ~models.Q(recipient=""))
+        | (plant_notice & models.Q(context={}) & (bound | scrubbed)),
+        name="%(class)s_plant_notice_chk",
+    )
+
+
 class OutboundMail(models.Model):
     kind = models.CharField(max_length=48, choices=OutboundMailKind)
     # The address the request named; the daily-lock notice goes to its account's primary one.
     # As long as the account inputs accept (Django's `EmailValidator`), longer than an account's.
-    recipient = models.EmailField(max_length=320)
+    recipient = models.EmailField(max_length=320, blank=True, default="")
+    recipient_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True
+    )
+    audit_event = models.ForeignKey("regions.AuditEvent", on_delete=models.PROTECT, null=True)
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT, null=True)
+    # A tenant FK would take a key lock after the region lock, reversing workspace lock order.
+    tenant_id = models.PositiveBigIntegerField(null=True)
     invitation = models.ForeignKey(WorkspaceInvitation, on_delete=models.CASCADE, null=True)
     language = models.CharField(max_length=2, choices=Language)
     # Set when no signed-in account asked for the mail: the worker then uses the language of the
@@ -478,6 +509,7 @@ class OutboundMail(models.Model):
                 ),
                 name="%(class)s_invitation_chk",
             ),
+            _plant_notice_constraint(),
             json_shape_check("context", "object", CONTEXT_ITEMS),
         )
         indexes = (

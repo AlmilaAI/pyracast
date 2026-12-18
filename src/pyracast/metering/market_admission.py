@@ -15,15 +15,14 @@ from pyracast.background.deadlines import (
     LAST_REQUEST_START,
 )
 from pyracast.background.failures import BACK_OFF
-from pyracast.epias import EpiasCredentialsError, EpiasError, guard_requests
+from pyracast.epias import EpiasCredentialsError, EpiasError, SendEvent, guard_requests
 from pyracast.metering.market_priority import (
     CONSOLE,
+    DIRECTORY,
     DISCOVERY,
-    LOOKUP,
     METER,
     PLAN,
-    SETTLEMENT,
-    LiveDue,
+    ExtraLiveDue,
     history_allowed,
     leading,
     meter_priority,
@@ -121,7 +120,7 @@ def reserve(
     kind: str | None = None,
     *,
     background_meter_id: int | None = None,
-    extra_live_due: LiveDue | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> tuple[str, int] | None:
     account = _account()
     if account is None or _busy(account, now) or _reserved(account, now):
@@ -145,8 +144,10 @@ def reserve(
     return choice.kind, choice.work_id
 
 
-def reserve_ids(kind: str, now: datetime) -> list[int]:
-    selection = reserve(now, kind)
+def reserve_ids(
+    kind: str, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> list[int]:
+    selection = reserve(now, kind, extra_live_due=extra_live_due)
     return [selection[1]] if selection else []
 
 
@@ -170,7 +171,7 @@ def may_claim(
     now: datetime,
     *,
     require_reservation: bool = False,
-    extra_live_due: LiveDue | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> bool:
     account = _account()
     if account is None or _busy(account, now):
@@ -182,19 +183,26 @@ def may_claim(
         return False
     if reserved:
         _clear_reservation(account)
-    allowed = _claim_has_priority(kind, work_id, now, reserved, extra_live_due)
+    allowed = _claim_has_priority(kind, work_id, now, reserved, extra_live_due=extra_live_due)
     if reserved and not allowed and kind == METER:
         MeterRequirement.objects.filter(pk=work_id, background=True).update(dispatched_at=None)
     return allowed
 
 
 def _claim_has_priority(
-    kind: str, work_id: int, now: datetime, reserved: bool, extra_live_due: LiveDue | None
+    kind: str,
+    work_id: int,
+    now: datetime,
+    reserved: bool,
+    *,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> bool:
     if kind == CONSOLE:
         return True
     priority, deadline = _priority(kind, work_id, now)
-    if (priority == 5 or kind in (LOOKUP, SETTLEMENT)) and not history_allowed(now, extra_live_due):
+    if (priority == 5 or kind == DIRECTORY) and not history_allowed(
+        now, extra_live_due=extra_live_due
+    ):
         return False
     ahead = leading(now, extra_live_due=extra_live_due)
     if ahead is None or (ahead.kind, ahead.work_id) == (kind, work_id):
@@ -222,14 +230,20 @@ def owns_permit(token: UUID, now: datetime, *, lock: bool = False) -> bool:
 
 
 @contextmanager
-def request_scope(token: UUID, clock: Clock, current: Callable[[], bool]) -> Iterator[None]:
+def request_scope(
+    token: UUID,
+    clock: Clock,
+    current: Callable[[], bool],
+    *,
+    on_send: Callable[[SendEvent], None] | None = None,
+) -> Iterator[None]:
     def check() -> None:
         if not owns_permit(token, clock.now()) or not current():
             raise EpiasError("market_request_cancelled", retryable=False)
         if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
             raise EpiasError("epias_deadline_exceeded")
 
-    with guard_requests(check):
+    with guard_requests(check, on_send):
         check()
         yield
 

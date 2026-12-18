@@ -35,6 +35,7 @@ from pyracast.metering.official_schedule_status import (
     UnconfirmedPlanDays,
     basis_periods,
     confirmed_plan_days,
+    has_saved_schedule_evidence,
     latest_schedule_archive,
     needs_mapping_review,
     schedule_collection,
@@ -506,6 +507,7 @@ def official_schedules(
             {
                 **context,
                 "latest_archive": latest_schedule_archive(plant),
+                "has_saved_plans": has_saved_schedule_evidence(plant),
                 "backfill_form": backfill_form,
                 "hide_backfill_field_links": not collection.history_available,
                 "progress": progress,

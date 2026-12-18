@@ -1,15 +1,30 @@
+import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from decimal import Decimal
+from typing import Protocol, cast
 
-from pyracast.epias import EpiasDay
-from pyracast.metering.collection_models import MeterPeriod, MeterRequirement
+from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant, EpiasReading, SourceKind
+from pyracast.metering.collection_models import (
+    MeterPeriod,
+    MeterRequirement,
+    MeterTransmission,
+)
+from pyracast.metering.models import (
+    EpiasSourceKind,
+    MeterEdition,
+    MeterPublication,
+    MeterReceipt,
+    MeterReceiptOutcome,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class Receipt:
     data: EpiasDay
     available_at: datetime
+    publication: MeterPublication | None = None
+    record: MeterReceipt | None = None
 
 
 def matches_period(data: EpiasDay, period: MeterPeriod) -> bool:
@@ -34,4 +49,90 @@ class MeterPeriodStore(Protocol):
     def retain(self, requirement: MeterRequirement, receipt: Receipt) -> None: ...
 
 
-store: MeterPeriodStore | None = None
+def _receipt_for(requirement: MeterRequirement) -> MeterReceipt | None:
+    if requirement.receipt_id is not None:
+        return (
+            MeterReceipt.objects.select_related("request", "edition")
+            .filter(pk=requirement.receipt_id)
+            .first()
+        )
+    if requirement.active_meter_request_id is not None:
+        receipt = (
+            MeterReceipt.objects.select_related("request", "edition")
+            .filter(request_id=requirement.active_meter_request_id)
+            .first()
+        )
+        if receipt is not None:
+            return receipt
+    return (
+        MeterReceipt.objects.select_related("request", "edition")
+        .filter(
+            pk__in=MeterTransmission.objects.filter(
+                requirement_id=requirement.pk,
+                generation=requirement.generation,
+                stored_receipt__isnull=False,
+            )
+            .order_by("-page_number")
+            .values("stored_receipt_id")[:1]
+        )
+        .first()
+    )
+
+
+def _edition_day(receipt: MeterReceipt, edition: MeterEdition, plant: EpiasPlant) -> EpiasDay:
+    request = receipt.request
+    readings = tuple(
+        EpiasReading(
+            datetime.fromisoformat(row["period_start"]).astimezone(TIMEZONE),
+            row["hour"],
+            Decimal(row["total_mwh"]) if row["total_mwh"] is not None else None,
+            Decimal(row["sun_mwh"]) if row["sun_mwh"] is not None else None,
+            row["total_present"],
+            row["sun_present"],
+            row["echoed_identifier"],
+        )
+        for row in edition.readings
+    )
+    return EpiasDay(
+        plant,
+        request.wire_start_day,
+        readings,
+        receipt.acquired_at,
+        json.dumps({"items": edition.raw_items}),
+        request.endpoint,
+        cast(SourceKind, request.product),
+        request.wire_end_day if request.product == EpiasSourceKind.SETTLEMENT_INJECTION else None,
+        supplied_revision=receipt.supplied_revision,
+    )
+
+
+class PlatformMeterStore:
+    def held(self, requirement: MeterRequirement) -> Receipt | None:
+        receipt = _receipt_for(requirement)
+        if (
+            receipt is None
+            or receipt.outcome != MeterReceiptOutcome.ADMITTED
+            or receipt.edition_id is None
+        ):
+            return None
+        publication = (
+            MeterPublication.objects.select_related("edition")
+            .filter(edition_id=receipt.edition_id)
+            .first()
+        )
+        if publication is None:
+            return None
+        feed = requirement.period.collection
+        plant = EpiasPlant(feed.provider_plant_id, feed.eic, "", "")
+        return Receipt(
+            _edition_day(receipt, publication.edition, plant),
+            receipt.recorded_at,
+            publication=publication,
+            record=receipt,
+        )
+
+    def retain(self, requirement: MeterRequirement, receipt: Receipt) -> None:
+        pass
+
+
+store: MeterPeriodStore | None = PlatformMeterStore()

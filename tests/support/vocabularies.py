@@ -45,16 +45,27 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.metering.models import (
+    DirectoryContent,
+    DirectoryEdition,
+    DirectoryEntry,
+    DirectoryHead,
+    DirectoryNameNotice,
+    DirectoryRefresh,
     EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasMeterEvidence,
     EpiasSnapshot,
     MarketAccount,
     MeterCollection,
+    MeterEdition,
     MeterIncident,
     MeterPeriod,
+    MeterReceipt,
+    MeterRequest,
     MeterRequirement,
+    MeterSend,
     MeterSubscription,
     MeterTransmission,
     OfficialScheduleJob,
@@ -65,6 +76,8 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis,
     OfficialScheduleMapping,
+    ScheduleKnowledge,
+    ScheduleReceipt,
 )
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -390,6 +403,25 @@ def _subscription(monkeypatch: pytest.MonkeyPatch) -> MeterSubscription:
     )
 
 
+def _meter_receipt(monkeypatch: pytest.MonkeyPatch) -> MeterReceipt:
+    from tests.support.metering import day_data, run_admitted_epias_job
+
+    _, _, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=link).earliest("pk")
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=NOW)
+    return MeterReceipt.objects.get()
+
+
+def _meter_edition(monkeypatch: pytest.MonkeyPatch) -> MeterEdition:
+    receipt = _meter_receipt(monkeypatch)
+    assert receipt.edition is not None
+    return receipt.edition
+
+
+def _meter_send(monkeypatch: pytest.MonkeyPatch) -> MeterSend:
+    return MeterSend.objects.get(request=_meter_receipt(monkeypatch).request)
+
+
 def _epias_snapshot(monkeypatch: pytest.MonkeyPatch) -> EpiasSnapshot:
     return archive_source(connected(monkeypatch)[2], "realtime_generation", {0: "1"})
 
@@ -414,11 +446,73 @@ def _retired_plant_code_proposal(monkeypatch: pytest.MonkeyPatch) -> PlantCodePr
     )
 
 
+def _meter_evidence(monkeypatch: pytest.MonkeyPatch) -> EpiasMeterEvidence:
+    return EpiasMeterEvidence.objects.get(connection=connected(monkeypatch)[2])
+
+
 def _epias_connection_disabled(monkeypatch: pytest.MonkeyPatch) -> EpiasConnection:
     _, _, linked = connected(monkeypatch)
     EpiasConnection.objects.filter(pk=linked.pk).update(enabled=False)
     linked.refresh_from_db()
     return linked
+
+
+def _directory_content(_patch: pytest.MonkeyPatch) -> DirectoryContent:
+    return DirectoryContent.objects.create(
+        scope="realtime", content_sha256="a" * 64, entry_count=1, keyed_entry_count=1
+    )
+
+
+def _directory_entry(patch: pytest.MonkeyPatch) -> DirectoryEntry:
+    return DirectoryEntry.objects.create(
+        scope="realtime",
+        content=_directory_content(patch),
+        provider_plant_id=7,
+        name="Solar",
+        short_name="S",
+    )
+
+
+def _directory_edition(patch: pytest.MonkeyPatch) -> DirectoryEdition:
+    return DirectoryEdition.objects.create(
+        scope="realtime",
+        content=_directory_content(patch),
+        acquired_at=NOW,
+        published_at=NOW,
+        content_changed=True,
+    )
+
+
+def _directory_head(_patch: pytest.MonkeyPatch) -> DirectoryHead:
+    return DirectoryHead.objects.get_or_create(scope="realtime")[0]
+
+
+def _directory_notice(patch: pytest.MonkeyPatch) -> DirectoryNameNotice:
+    before = _directory_edition(patch)
+    content = DirectoryContent.objects.create(
+        scope="realtime", content_sha256="b" * 64, entry_count=1, keyed_entry_count=1
+    )
+    after = DirectoryEdition.objects.create(
+        scope="realtime",
+        content=content,
+        previous_edition=before,
+        acquired_at=NOW,
+        published_at=NOW,
+        content_changed=True,
+    )
+    return DirectoryNameNotice.objects.create(
+        scope="realtime",
+        edition=after,
+        previous_edition=before,
+        provider_plant_id=7,
+        previous_name="First",
+        new_name="Second",
+        recorded_at=NOW,
+    )
+
+
+def _directory_refresh(_patch: pytest.MonkeyPatch) -> DirectoryRefresh:
+    return DirectoryRefresh.objects.create(scope="realtime", requested_at=NOW, available_at=NOW)
 
 
 def _eic_verification(monkeypatch: pytest.MonkeyPatch) -> EicVerification:
@@ -429,7 +523,7 @@ def _eic_verification(monkeypatch: pytest.MonkeyPatch) -> EicVerification:
         action="connect",
         expected_eic=proposal.eic,
         provider_plant_id=1,
-        available_at=NOW,
+        requested_at=NOW,
     )
 
 
@@ -461,6 +555,19 @@ def _official_schedule_mapping(monkeypatch: pytest.MonkeyPatch) -> OfficialSched
     system, plant = make_plant(monkeypatch)
     return OfficialScheduleMapping.objects.create(
         plant=plant, starts_on=NOW.date(), configured_by=system.admin
+    )
+
+
+def _schedule_receipt(monkeypatch: pytest.MonkeyPatch) -> ScheduleReceipt:
+    mapping = _official_schedule_mapping(monkeypatch)
+    return ScheduleReceipt.objects.create(
+        knowledge=ScheduleKnowledge.objects.filter(plant=mapping.plant).latest("pk"),
+        mapping=mapping,
+        target_date=NOW.date(),
+        completeness="incomplete",
+        outcome="partial",
+        proof_kind="unproven",
+        retrieved_at=NOW,
     )
 
 
@@ -813,9 +920,16 @@ STORED_VOCABULARIES = (
     StoredVocabulary(RequestAttempt, "purpose", _request_attempt, retired=("operator",)),
     StoredVocabulary(RequestAttempt, "outcome", _request_attempt),
     StoredVocabulary(ForecastSnapshot, "source_kind", _forecast_snapshot),
+    StoredVocabulary(DirectoryContent, "scope", _directory_content, published=False),
+    StoredVocabulary(DirectoryEntry, "scope", _directory_entry, published=False),
+    StoredVocabulary(DirectoryEdition, "scope", _directory_edition, published=False),
+    StoredVocabulary(DirectoryNameNotice, "scope", _directory_notice, published=False),
+    StoredVocabulary(DirectoryHead, "scope", _directory_head, published=False),
+    StoredVocabulary(DirectoryRefresh, "scope", _directory_refresh, published=False),
+    StoredVocabulary(DirectoryRefresh, "status", _directory_refresh, published=False),
+    StoredVocabulary(DirectoryRefresh, "last_call", _directory_refresh, published=False),
+    StoredVocabulary(DirectoryRefresh, "last_error", _directory_refresh, published=False),
     StoredVocabulary(PlantCodeProposal, "outcome", _plant_code_proposal, published=False),
-    StoredVocabulary(PlantCodeProposal, "last_call", _plant_code_proposal, published=False),
-    StoredVocabulary(PlantCodeProposal, "manual_last_call", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "origin", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "accepted_origin", _plant_code_proposal, published=False),
     StoredVocabulary(
@@ -824,8 +938,13 @@ STORED_VOCABULARIES = (
     StoredVocabulary(
         EpiasConnection, "disconnect_cause", _epias_connection_disabled, published=False
     ),
+    StoredVocabulary(EpiasMeterEvidence, "entry_kind", _meter_evidence, published=False),
+    StoredVocabulary(EpiasMeterEvidence, "source", _meter_evidence, published=False),
+    StoredVocabulary(EpiasMeterEvidence, "outcome", _meter_evidence, published=False),
+    StoredVocabulary(
+        EpiasMeterEvidence, "local_replacement_reason", _meter_evidence, published=False
+    ),
     StoredVocabulary(EicVerification, "action", _eic_verification, published=False),
-    StoredVocabulary(EicVerification, "last_call", _eic_verification, published=False),
     StoredVocabulary(EpiasCollectionJob, "last_call", _epias_job, published=False),
     StoredVocabulary(MarketAccount, "last_call", _market_account, published=False),
     StoredVocabulary(
@@ -836,6 +955,19 @@ STORED_VOCABULARIES = (
     StoredVocabulary(
         EpiasCollectionJob, "last_error", _epias_job, published=False, retired=("upstream_error",)
     ),
+    *(
+        StoredVocabulary(
+            MeterRequest, field, lambda patch: _meter_receipt(patch).request, published=False
+        )
+        for field in ("provider", "product")
+    ),
+    *(
+        StoredVocabulary(MeterEdition, field, _meter_edition, published=False)
+        for field in ("provider", "product", "energy_unit")
+    ),
+    StoredVocabulary(MeterSend, "call_kind", _meter_send, published=False),
+    StoredVocabulary(MeterReceipt, "call_name", _meter_receipt, published=False),
+    StoredVocabulary(MeterReceipt, "outcome", _meter_receipt, published=False),
     StoredVocabulary(EpiasSnapshot, "source_kind", _epias_snapshot, published=False),
     StoredVocabulary(OfficialScheduleJob, "status", _official_schedule_job, published=False),
     StoredVocabulary(OfficialScheduleJob, "last_error", _official_schedule_job, published=False),
@@ -853,6 +985,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(
         OfficialScheduleMapping, "source", _official_schedule_mapping, published=False
     ),
+    StoredVocabulary(ScheduleReceipt, "completeness", _schedule_receipt, published=False),
+    StoredVocabulary(ScheduleReceipt, "outcome", _schedule_receipt, published=False),
+    StoredVocabulary(ScheduleReceipt, "proof_kind", _schedule_receipt, published=False),
     StoredVocabulary(OfficialScheduleBasis, "measurement_basis", _official_schedule_basis),
     StoredVocabulary(PlantSubmission, "measurement_basis", _plant_submission),
     StoredVocabulary(PlantConfiguration, "measurement_basis", _plant_configuration),
@@ -1296,13 +1431,22 @@ FREE_TEXT = frozenset(
         ("forecasts.HistoricalReferenceImport", "content_sha256"),
         ("forecasts.HistoricalReferenceImport", "source_name"),
         ("forecasts.ReferenceCapacityNormalization", "authorization_reference"),
+        ("metering.DirectoryContent", "content_sha256"),
+        ("metering.DirectoryEntry", "eic"),
+        ("metering.DirectoryEntry", "match_eic"),
+        ("metering.DirectoryEntry", "name"),
+        ("metering.DirectoryEntry", "short_name"),
+        ("metering.DirectoryRefresh", "last_call_status"),
+        ("metering.DirectoryNameNotice", "eic"),
+        ("metering.DirectoryNameNotice", "previous_name"),
+        ("metering.DirectoryNameNotice", "new_name"),
         ("metering.PlantCodeProposal", "eic"),
         ("metering.PlantCodeProposal", "epias_name"),
         ("metering.PlantCodeProposal", "accepted_version"),
-        ("metering.PlantCodeProposal", "last_call_status"),
-        ("metering.PlantCodeProposal", "manual_last_call_status"),
+        ("metering.PlantCodeProposal", "offer_registered_name"),
+        ("metering.PlantCodeProposal", "accepted_registered_name"),
+        ("metering.PlantCodeProposal", "accepted_eic"),
         ("metering.EicVerification", "expected_eic"),
-        ("metering.EicVerification", "last_call_status"),
         ("metering.MeterCollection", "provider"),
         ("metering.MeterCollection", "timezone_name"),
         ("metering.MeterCollection", "eic"),
@@ -1314,6 +1458,25 @@ FREE_TEXT = frozenset(
         ("metering.MeterRequirement", "last_call_status"),
         ("metering.MeterIncident", "required_edition"),
         ("metering.EpiasCollectionJob", "last_call_status"),
+        ("metering.MeterRequest", "market_zone"),
+        ("metering.MeterRequest", "normalization_contract"),
+        ("metering.MeterRequest", "endpoint"),
+        ("metering.MeterRequest", "eic"),
+        ("metering.MeterRequest", "directory_edition_ref"),
+        ("metering.MeterEdition", "market_zone"),
+        ("metering.MeterEdition", "normalization_contract"),
+        ("metering.MeterEdition", "edition_key"),
+        ("metering.MeterEdition", "supplied_revision"),
+        ("metering.MeterEdition", "content_sha256"),
+        ("metering.MeterReceipt", "call_status"),
+        ("metering.MeterReceipt", "error_code"),
+        ("metering.MeterReceipt", "pages_sha256"),
+        ("metering.MeterReceipt", "supplied_revision"),
+        ("metering.MeterReceipt", "candidate_content_sha256"),
+        ("metering.MeterReceipt", "quarantine_reason"),
+        ("metering.MeterWithdrawal", "notice_reference"),
+        ("metering.MeterWithdrawal", "notice_sha256"),
+        ("metering.MeterWithdrawal", "reason"),
         ("metering.MarketAccount", "kind"),
         ("metering.MarketAccount", "last_call_status"),
         ("metering.ScheduleDiscoveryJob", "last_call_status"),
@@ -1324,6 +1487,9 @@ FREE_TEXT = frozenset(
         ("metering.EpiasSnapshot", "normalization_policy"),
         ("metering.EpiasSnapshot", "content_sha256"),
         ("metering.OfficialScheduleJob", "last_call_status"),
+        ("metering.ScheduleKnowledge", "comparison_eic"),
+        ("metering.ScheduleReceipt", "proof_edition"),
+        ("metering.ScheduleReceipt", "content_sha256"),
         ("metering.OfficialScheduleMapping", "plant_eic"),
         ("metering.OfficialScheduleSnapshot", "content_sha256"),
         ("metering.OfficialScheduleUnit", "uevcb_eic"),

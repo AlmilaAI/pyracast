@@ -25,7 +25,6 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     OfficialScheduleHour,
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
     OfficialScheduleUnit,
 )
 from pyracast.metering.official_schedules import production_plant_code
@@ -70,6 +69,7 @@ from tests.support.budgets import assert_scale_invariant, query_budget
 from tests.support.domain import NOW, System, make_system
 from tests.support.method_issues import capacity_of, enroll
 from tests.support.notifications import LOCAL_MAIL, SLOT, attached_sheet, member_set
+from tests.support.official_schedule import stored_snapshot
 from tests.support.series_reads import HOUR, local_day
 
 pytestmark = pytest.mark.django_db(transaction=True, databases="__all__")
@@ -784,12 +784,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
     for idx, (day_d, day_start, noon_val) in enumerate(
         ((day1, start1, Decimal("0.560")), (day2, start2, Decimal("0.451"))), start=1
     ):
-        snapshot = OfficialScheduleSnapshot.objects.create(
-            mapping=mapping,
-            target_date=day_d,
-            retrieved_at=day_start - 12 * HOUR,
-            content_sha256=f"{idx}" * 64,
-        )
+        snapshot = stored_snapshot(mapping, day_d, day_start - 12 * HOUR, digest=f"{idx}" * 64)
         OfficialScheduleHour.objects.bulk_create(
             OfficialScheduleHour(
                 snapshot=snapshot,

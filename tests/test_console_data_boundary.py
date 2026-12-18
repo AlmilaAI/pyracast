@@ -772,7 +772,12 @@ def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
         assert page.status_code == 200
         assert holder not in page.content.decode()
         assert b'value="epias_connect"' not in page.content
-        for action in ("epias_connect", "epias_connect_proposal", "epias_reconnect"):
+        for action in (
+            "epias_connect",
+            "epias_connect_proposal",
+            "epias_reconnect",
+            "epias_resolve_contradiction",
+        ):
             response = session.post(
                 url,
                 {
@@ -790,8 +795,10 @@ def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
             ) in response.content.decode()
     assert plant_code_state(plant).proposal.state == "not_found"
 
-    proposal.outcome = "failed"
-    proposal.save(update_fields=("outcome",))
+    proposal.outcome = "matched"
+    proposal.provider_plant_id = 7
+    proposal.epias_name = ""
+    proposal.save(update_fields=("outcome", "provider_plant_id", "epias_name"))
     retry_page = client.get(url)
     assert retry_page.status_code == 200
     assert retry_page.content.count(b'value="epias_retry"') == 1

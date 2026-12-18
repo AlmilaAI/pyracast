@@ -9,7 +9,8 @@ from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE
 from pyracast.metering import period_store
-from pyracast.metering.lookup_queue import lookup_candidate
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
+from pyracast.metering.meter_periods import settlement_connections
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
@@ -19,7 +20,6 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.requirements import checks_yesterday
-from pyracast.metering.scheduler import settlement_candidate
 from pyracast.plants.models import active_plant
 from pyracast.plants.morning_work import method_work_due
 from pyracast.regions.models import approved_at_current_revision
@@ -27,11 +27,10 @@ from pyracast.update_clock import update_windows
 
 FIRST_PLAN_TIME = time(0, 5)
 METER = "acquire_meter_period"
-type LiveDue = Callable[[datetime, datetime], bool]
 PLAN = "collect_first_kgup"
 DISCOVERY = "discover_first_kgup"
-LOOKUP = "look_up_eic"
-SETTLEMENT = "refresh_settlement_directory"
+DIRECTORY = "refresh_market_directory"
+type ExtraLiveDue = Callable[[datetime, datetime], bool]
 CONSOLE = "manual_plan"
 
 
@@ -46,12 +45,12 @@ class Candidate:
         return self.priority, self.due_at, self.kind != PLAN, self.work_id, self.kind
 
 
-def history_allowed(now: datetime, extra_live_due: LiveDue | None = None) -> bool:
+def history_allowed(now: datetime, *, extra_live_due: ExtraLiveDue | None = None) -> bool:
     duration = ACTORS[METER].longest_run
     return (
         not update_windows(now, duration)
         and not method_work_due(now, now + duration)
-        and not (extra_live_due and extra_live_due(now, now + duration))
+        and (extra_live_due is None or not extra_live_due(now, now + duration))
     )
 
 
@@ -95,10 +94,14 @@ def delivery_days_open(now: datetime) -> Q:
     return Q(target_date__lte=latest)
 
 
+def pending_completion(now: datetime) -> Q:
+    return claimable(EpiasJobStatus.RUNNING, now) & Q(active_meter_request__receipt__isnull=False)
+
+
 def open_meter_jobs(now: datetime) -> QuerySet[EpiasCollectionJob]:
     return EpiasCollectionJob.objects.filter(
         Q(status=EpiasJobStatus.PENDING) | claimable(EpiasJobStatus.RUNNING, now)
-    )
+    ).exclude(pending_completion(now))
 
 
 def matching_meter_identity() -> Q:
@@ -118,9 +121,9 @@ def matching_meter_identity() -> Q:
         configuration_id=F("plant__current_configuration_id"),
         configuration__region_id=F("plant__region_id"),
         configuration__region_revision=F("plant__region__revision"),
-    ) & ~Q(
-        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
-        connection__settlement_plant_id__isnull=True,
+    ) & (
+        ~Q(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION)
+        | Q(connection_id__in=settlement_connections().values("pk"))
     )
 
 
@@ -144,8 +147,18 @@ def due_requirements(now: datetime) -> QuerySet[MeterRequirement]:
     )
 
 
+def due_directory_refreshes(now: datetime) -> QuerySet[DirectoryRefresh]:
+    return DirectoryRefresh.objects.filter(
+        Q(status=DirectoryRefreshStatus.PENDING) | claimable(DirectoryRefreshStatus.RUNNING, now),
+        available_at__lte=now,
+    )
+
+
 def leading(
-    now: datetime, *, background_meter_id: int | None = None, extra_live_due: LiveDue | None = None
+    now: datetime,
+    *,
+    background_meter_id: int | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> Candidate | None:
     plans = OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now))
     meters = due_requirements(now).filter(Q(background=False) | Q(pk=background_meter_id))
@@ -178,18 +191,11 @@ def leading(
     )
     if discovery:
         return Candidate(DISCOVERY, discovery[0], 2, discovery[1])
-    allowed = history_allowed(now, extra_live_due)
+    allowed = history_allowed(now, extra_live_due=extra_live_due)
     if allowed:
-        directories = [
-            Candidate(kind, item[1], 3, item[0])
-            for kind, item in (
-                (LOOKUP, lookup_candidate(now)),
-                (SETTLEMENT, settlement_candidate(now)),
-            )
-            if item is not None
-        ]
-        if directories:
-            return min(directories, key=Candidate.order)
+        directory = due_directory_refreshes(now).order_by("available_at", "pk").first()
+        if directory:
+            return Candidate(DIRECTORY, directory.pk, 3, directory.available_at)
     history = plans.order_by("available_at", "pk").values_list("pk", "available_at").first()
     if history:
         return Candidate(PLAN, history[0], 4, history[1])

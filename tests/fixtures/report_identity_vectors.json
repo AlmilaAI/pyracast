@@ -1,0 +1,12 @@
+[
+    ["Delta", "Ova", "delta", "ova"],
+    ["İ I ı", "I\u0307 ŞĞÜÖÇ", "i-i-i", "i-sguoc"],
+    ["Été Å", "ıŞğüöç", "ete-a", "isguoc"],
+    ["🌞", "!!!\u0001\u202e", "workspace", "plant"],
+    ["Delta", "Ova🌞GES", "delta", "ova-ges"],
+    ["=1+1", "Çam\r\nBcc: \u202eA", "1-1", "cambcc-a"],
+    ["A/B", "A B", "a-b", "a-b"],
+    ["A B", "A/B", "a-b", "a-b"],
+    ["A\u001cB\u001dC", "D\u001eE\u001fF", "a-b-c", "d-e-f"],
+    ["12345678901234567890123 tail", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "12345678901234567890123", "abcdefghijklmnopqrstuvwx"]
+]

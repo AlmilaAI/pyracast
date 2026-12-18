@@ -43,6 +43,7 @@ from tests.support.change_request_boundaries import (
     production_request,
 )
 from tests.support.domain import NOW
+from tests.support.meter_periods import record_settlement_identity
 from tests.support.metering import connect
 from tests.support.production_changes import provider, revert_token
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
@@ -917,8 +918,7 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
         ],
     )
     conn = connect(case.plant, case.system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     case.plant.refresh_from_db()
     configuration = case.plant.current_configuration
     assert configuration is not None
@@ -1115,8 +1115,7 @@ def test_member_revert_proposal_refuses_when_settlement_changes_displayed_outcom
     h15 = start + timedelta(hours=15)
 
     conn = connect(case.plant, case.system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     case.plant.refresh_from_db()
     cfg = case.plant.current_configuration
     assert cfg is not None
@@ -1332,8 +1331,7 @@ def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_ad
     h17 = start + timedelta(hours=17)
 
     conn = connect(case.plant, case.system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     case.plant.refresh_from_db()
     cfg = case.plant.current_configuration
     assert cfg is not None
@@ -1901,3 +1899,50 @@ def test_decided_requests_in_pre_release_format_return_null_revert_effective_and
     assert item["revert_effective"] is None
     assert item["proposed"]["energy_mwh"] == 3.0
     assert item["proposed"]["source_kind"] == "settlement_injection"
+
+
+def test_a_member_revert_cannot_offer_a_pre_meter_value_from_a_previous_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.meter_periods import OTHER_CODE, Meter, attach
+    from tests.support.production_changes import edit, write
+
+    case = make_request_case(monkeypatch)
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    slot = start + timedelta(hours=10)
+    plant = case.plant
+    write(case.system, plant, [edit(slot, 1)])
+    attach(monkeypatch, plant, case.system.admin, NOW, Meter(11, 21))
+    attach(monkeypatch, plant, case.system.admin, NOW, Meter(12, code=OTHER_CODE))
+    plant.refresh_from_db()
+    saved = write(case.system, plant, [edit(slot, 2)])
+    configuration = plant.current_configuration
+    assert configuration is not None
+    assert configuration.code_run == 2
+    request = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=configuration.pk,
+        unit="MWh",
+        idempotency_key=uuid4(),
+        reason="Revert correction",
+        changes=[
+            ProductionChange(
+                slot,
+                slot + timedelta(hours=1),
+                saved["ids"][0],
+                "revert",
+                expected_revert_token=revert_token(plant, slot),
+            )
+        ],
+    )
+    detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+    [item] = detail["production_items"]
+    assert item["proposed"] is None
+    assert item["revert_effective"]["intervals"] == []
+    approve_request(
+        Member(case.system.member),
+        case.system.tenant.pk,
+        request.pk,
+        review_fingerprint=detail["review_fingerprint"],
+    )
+    assert select_measurements(configuration, slot, slot + timedelta(hours=1), NOW) == ([], [])

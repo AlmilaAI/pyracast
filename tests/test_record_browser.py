@@ -39,6 +39,7 @@ def test_each_record_list_opens_for_the_operator(name: str) -> None:
     assert client.get(reverse(f"admin:{name}_changelist")).status_code == 200
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_plant_page_links_to_its_records_filtered_to_the_plant() -> None:
     system = make_system()
     other = submit_region(

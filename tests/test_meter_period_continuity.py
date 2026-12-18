@@ -27,8 +27,6 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
-from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -40,6 +38,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     PlantCodeProposal,
     ScheduleDiscoveryJob,
+    SettlementEvidenceOutcome,
 )
 from pyracast.metering.operations import disconnect_epias, reconnect_epias
 from pyracast.metering.plant_code_models import EIC_LOCK_SPACE
@@ -79,6 +78,7 @@ from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
 from tests.support.historical_production_identity import record_identity
 from tests.support.incident_calibration import incident
+from tests.support.market_directory import check_proposal
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_periods import (
     CODE,
@@ -88,6 +88,7 @@ from tests.support.meter_periods import (
     collected,
     detach,
     job_for,
+    record_settlement_identity,
     release,
     revision_rows,
     second_plant,
@@ -223,11 +224,12 @@ def test_plan_connection_write_matches_what_the_writer_records(
     from pyracast.accounts.authorization import ActedBy
     from pyracast.metering.operations import (
         ConnectionWrite,
+        EvidenceUpdateWrite,
         NewRevisionWrite,
         NoConnectionWrite,
-        SettlementEnrichmentWrite,
         VerifiedMeter,
         _apply_connection_write,
+        evidence_head,
         lock_metering_codes,
         locked_connection,
         locked_metering_plant,
@@ -287,7 +289,9 @@ def test_plan_connection_write_matches_what_the_writer_records(
             lock_metering_codes(locked, verified.eic)
             existing = locked_connection(locked)
             before = snapshot(target)
-            plan = plan_connection_write(existing, verified, replace=replace)
+            plan = plan_connection_write(
+                existing, verified, prior=evidence_head(existing), replace=replace
+            )
             run = planned_run(existing, plan)
             assert snapshot(target) == before
             written = _apply_connection_write(
@@ -305,7 +309,7 @@ def test_plan_connection_write_matches_what_the_writer_records(
                     None,
                 )
                 assert run == after_revisions[-1][2]
-            case SettlementEnrichmentWrite():
+            case EvidenceUpdateWrite():
                 assert written
                 assert after_revisions == before[1]
                 assert (plan.revision, plan.settlement_plant_id, plan.meter_period_start) == (
@@ -346,20 +350,20 @@ def test_plan_connection_write_matches_what_the_writer_records(
     assert learned == NewRevisionWrite(3, 17, 1, 1)
     for replace_flag, candidate in (
         (True, Meter(settlement=17)),
-        (True, Meter()),
         (False, Meter(settlement=29)),
         (False, Meter(realtime=8, settlement=29)),
     ):
         skipped = apply(plant, candidate, replace=replace_flag)
         assert skipped == NoConnectionWrite(3, 17)
 
+    assert apply(plant, Meter()) == EvidenceUpdateWrite(3, 17, SettlementEvidenceOutcome.ABSENT)
     assert apply(plant, Meter(settlement=29)).meter_period_start == 4
     assert apply(plant, Meter(realtime=8, settlement=29), reconnect=True).meter_period_start == 5
     assert apply(plant, Meter(settlement=29), reconnect=True).meter_period_start == 6
     assert apply(plant, Meter(code=OTHER_CODE), reconnect=True).meter_period_start == 7
     assert apply(plant, Meter(), reconnect=True).meter_period_start == 8
     enriched = apply(plant, Meter(settlement=17), replace=False)
-    assert enriched == SettlementEnrichmentWrite(8, 17)
+    assert enriched == EvidenceUpdateWrite(8, 17)
     EpiasConnection.objects.filter(plant=plant).update(revision=F("revision") + 1)
     assert apply(plant, Meter(), reconnect=True).meter_period_start == 10
 
@@ -544,9 +548,7 @@ def verify_reconnect(
         "shortName": meter.identity.short_name,
     }
     settlement_items = (
-        [{"id": meter.settlement, "eic": meter.identity.eic, "name": meter.identity.name}]
-        if meter.settlement is not None
-        else []
+        [{**realtime_item, "id": meter.settlement}] if meter.settlement is not None else []
     )
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -555,7 +557,15 @@ def verify_reconnect(
         if request.url.path.endswith("/powerplant-list"):
             return httpx.Response(200, json={"items": [realtime_item]})
         if request.url.path.endswith("/injection-quantity-powerplant-list"):
-            return httpx.Response(200, json={"items": settlement_items})
+            return httpx.Response(
+                200,
+                json={
+                    "items": settlement_items
+                    or [
+                        {"id": 33, "eic": "40W000000000788C", "name": "Other", "shortName": "Other"}
+                    ]
+                },
+            )
         raise AssertionError(f"Unexpected market URL: {request.url}")
 
     with (
@@ -564,8 +574,7 @@ def verify_reconnect(
     ):
         client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
         clock.setattr(timezone, "now", lambda: afternoon)
-        assert reserve(afternoon, "look_up_eic") == ("look_up_eic", lookup.pk)
-        run_eic_lookup(lookup.pk, client=client)
+        check_proposal(lookup.pk, client=client)
         lookup.refresh_from_db()
         if (
             lookup.retired_at is None
@@ -796,8 +805,7 @@ def test_a_month_the_activation_holds_for_another_id_or_end_is_requested_in_full
     monkeypatch: pytest.MonkeyPatch, stored: str
 ) -> None:
     _, _, linked = connected(monkeypatch)
-    EpiasConnection.objects.filter(pk=linked.pk).update(settlement_plant_id=17)
-    linked.refresh_from_db()
+    record_settlement_identity(linked, 17, at=NOW + HOUR)
     assert enqueue_settlement_backfill(linked, NOW + HOUR)
     month = EpiasCollectionJob.objects.filter(connection=linked, source_kind=SETTLEMENT).latest(
         "target_date"
@@ -827,8 +835,7 @@ def test_a_missing_initial_day_is_queued_alone_beside_months_learnt_later(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, linked = connected(monkeypatch)
-    EpiasConnection.objects.filter(pk=linked.pk).update(settlement_plant_id=17)
-    linked.refresh_from_db()
+    record_settlement_identity(linked, 17, at=NOW + HOUR)
     assert enqueue_settlement_backfill(linked, NOW + HOUR)
     hole = EpiasCollectionJob.objects.filter(connection=linked, source_kind=REALTIME).order_by(
         "-target_date"
@@ -2079,3 +2086,195 @@ def test_a_plant_measured_by_hand_is_not_held_by_an_open_meter_job(
 
     assert held_at(plant) == (LAST_DAY, DetectionDataStatus.AVAILABLE)
     assert not OutageCandidate.objects.filter(plant=plant).exists()
+
+
+@pytest.mark.parametrize("later", ["replacement", "disconnect"])
+def test_later_meter_decisions_leave_earlier_measurements_intact(
+    monkeypatch: pytest.MonkeyPatch, later: str
+) -> None:
+    from pyracast.plants.measurements import select_measurements
+
+    system, plant = unconnected(monkeypatch)
+    linked = attach(monkeypatch, plant, system.admin, NOW, Meter(11, 21))
+    config = configuration_of_plant(linked.plant)
+    start, end = local_day_bounds(SNAPSHOT_DAY, config.timezone)
+    job = EpiasCollectionJob.objects.get(
+        connection=linked, source_kind=REALTIME, target_date=SNAPSHOT_DAY
+    )
+    reading = snapshot_of(job, SNAPSHOT_DAY, NOW, readings=hourly_readings(["2"]))
+    before = select_measurements(config, start, end, NOW)
+    assert before[1] == [reading.pk]
+    assert before[0][0].energy_mwh == 2
+    if later == "replacement":
+        attach(monkeypatch, plant, system.admin, NOW + HOUR, Meter(12))
+    else:
+        detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    assert select_measurements(config, start, end, NOW) == before
+    assert select_measurements(config, start, end, NOW + HOUR) == ([], [])
+
+
+def test_a_snapshot_cannot_borrow_another_jobs_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.plants.measurements import select_measurements
+
+    _, _, linked = connected(monkeypatch)
+    config = configuration_of_plant(linked.plant)
+    start, end = local_day_bounds(SNAPSHOT_DAY, config.timezone)
+    job = EpiasCollectionJob.objects.get(
+        connection=linked, source_kind=REALTIME, target_date=SNAPSHOT_DAY
+    )
+    snapshot_of(job, SNAPSHOT_DAY, NOW, readings=hourly_readings(["2"]))
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(
+        provider_plant=job.provider_plant | {"id": 99}
+    )
+    assert select_measurements(config, start, end, NOW) == ([], [])
+
+
+@pytest.mark.parametrize("hour", [0, 12])
+def test_realtime_replacement_resets_detection_without_inheriting_settlement(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, hour: int
+) -> None:
+    site = capacity_site
+    plant, operator = site.plant, site.system.admin
+    attach(monkeypatch, plant, operator, MORNING - 30 * DAY, Meter(11, 21))
+    day = MORNING.date() - 10 * DAY
+    when = local_day_bounds(day, configuration_of(site).timezone)[0] + hour * HOUR
+    linked = attach(monkeypatch, plant, operator, when, Meter(12))
+    assert starts(linked) == [(1, 1), (2, 2)]
+    assert revision_rows(linked).get(revision=2).code_run_start == 1
+    assert linked.settlement_plant_id is None
+    assert not EpiasCollectionJob.objects.filter(
+        connection=linked, connection_revision=2, source_kind=SETTLEMENT
+    ).exists()
+    scan = new_scan(site)
+    detach(monkeypatch, plant, operator, MORNING - HOUR)
+    request_outage_rescan(Platform(operator), plant.pk, reason="Corrected readings", now=MORNING)
+    scan.refresh_from_db()
+    assert scan.processed_through == (day if hour else day - DAY)
+
+
+@pytest.mark.parametrize("when", ["before", "between"])
+def test_history_keeps_expected_delivery_through_the_publication_commit(
+    monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    from pyracast.metering.models import MeterRequirement
+    from tests.support.concurrency import committed_elsewhere
+    from tests.support.meter_acquisition import bind_projection
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW - HOUR)
+    EpiasCollectionJob.objects.filter(connection=link).delete()
+    MeterRequirement.objects.filter(period__collection__metersubscription__connection=link).delete()
+    job = job_for(link, configuration_of_plant(plant), REALTIME, HELD_DAY, NOW, status="running")
+    bind_projection(job, answered=True)
+    site = weather_site(plant, NOW.date())
+    published_once = False
+
+    def publish() -> None:
+        snapshot_of(job, HELD_DAY, NOW, readings=local_readings(HELD_DAY, range(24), ()))
+        EpiasCollectionJob.objects.filter(pk=job.pk).update(
+            status="succeeded", lease_token=None, lease_expires_at=None
+        )
+
+    def between_reads(execute: Any, sql: str, *args: Any) -> Any:
+        nonlocal published_once
+        result = execute(sql, *args)
+        if (
+            not published_once
+            and sql.startswith("SELECT")
+            and (
+                'FROM "metering_epiassnapshot"' in sql
+                or 'FROM "metering_epiascollectionjob"' in sql
+            )
+        ):
+            published_once = True
+            committed_elsewhere(publish)
+        return result
+
+    with transaction.atomic(), connection.execute_wrapper(between_reads):
+        if when == "before":
+            committed_elsewhere(publish)
+            published_once = True
+        expected = meter_evidence(plant, site, NOW).expected
+    assert published_once
+    assert expected == {HELD_DAY}
+
+
+def test_expected_days_and_measured_hours_follow_distinct_delivery_states(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import MeterRequirement
+    from pyracast.plants.measurements import select_plant_meter
+    from tests.support.meter_acquisition import bind_projection
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW - HOUR, Meter(settlement=17))
+    EpiasCollectionJob.objects.filter(connection=link).delete()
+    MeterRequirement.objects.filter(period__collection__metersubscription__connection=link).delete()
+    config = configuration_of_plant(plant)
+    site = weather_site(plant, NOW.date())
+    start, end = local_day_bounds(HELD_DAY, config.timezone)
+    for i, status in enumerate(("pending", "running")):
+        job = job_for(link, config, REALTIME, HELD_DAY, NOW - (i + 1) * MINUTE, status=status)
+        bind_projection(job, answered=True)
+        assert meter_evidence(plant, site, NOW).expected == {HELD_DAY}
+        assert select_plant_meter(plant, start, end, NOW) == ([], 0)
+        EpiasCollectionJob.objects.filter(pk=job.pk).update(
+            status="failed", lease_token=None, lease_expires_at=None
+        )
+
+    def answer(minutes: int, count: int) -> None:
+        at = NOW - minutes * MINUTE
+        job = job_for(
+            link,
+            config,
+            SETTLEMENT,
+            HELD_DAY.replace(day=1),
+            at,
+            status="awaiting_publication",
+            period_end_day=HELD_DAY,
+        )
+        snapshot_of(
+            job,
+            HELD_DAY,
+            at,
+            complete=count == 24,
+            readings=local_readings(HELD_DAY, range(count), {0}),
+        )
+
+    answer(3, 1)
+    assert not meter_evidence(plant, site, NOW).expected
+    rows, _ = select_plant_meter(plant, start, end, NOW)
+    assert [(r.starts_at, r.energy_mwh) for r in rows] == [(start, 0)]
+    answer(2, 24)
+    answer(1, 1)
+    answer(0, 0)
+    assert meter_evidence(plant, site, NOW).expected == {HELD_DAY}
+    rows, _ = select_plant_meter(plant, start, end, NOW)
+    assert [r.energy_mwh for r in rows] == [0] + [55] * 23
+
+
+def test_a_morning_only_reread_keeps_both_stops_of_a_measured_day(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    _, plant, first = measured_plant(monkeypatch, settings, partial=False)
+    EpiasCollectionJob.objects.filter(pk=first.pk).update(status="succeeded")
+    later = job_for(
+        first.connection,
+        first.configuration,
+        REALTIME,
+        HELD_DAY,
+        NOW - HOUR,
+        status="failed",
+        attempts=1,
+    )
+    snapshot_of(
+        later,
+        HELD_DAY,
+        NOW - HOUR,
+        complete=False,
+        readings=local_readings(HELD_DAY, range(14), FIRST_STOP),
+    )
+    scan_at(monkeypatch, verified_satellite_scan(plant), NOW + HOUR)
+    stops, processed, _ = published(plant)
+    assert len(stops) == 2
+    assert processed == LAST_DAY

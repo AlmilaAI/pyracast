@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.translation import override
 
 from pyracast.accounts.authorization import Member
-from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient, OfficialKgupDay
+from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient, OfficialKgupDay, PublicationProof
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
@@ -998,6 +998,9 @@ def test_plan_units_within_the_bound_alone_are_refused_when_their_sum_is_not(
     monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=day)
     provider.result = Decimal(600)
+    provider.proof = PublicationProof(
+        "dpp_first_version", day, "confirmed", ((31, 841, 1), (31, 842, 1))
+    )
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
     assert job.last_error == "epias_response_changed"

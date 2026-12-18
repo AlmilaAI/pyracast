@@ -12,7 +12,6 @@ from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.operations import create_account
 from pyracast.forecasts.validation import validate_binding
-from pyracast.plants.approval import approve_region
 from pyracast.plants.capacity import local_day
 from pyracast.plants.models import Plant
 from pyracast.plants.parameters import declaration
@@ -20,6 +19,7 @@ from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region
 from pyracast.regions.operations import submit_region
 from pyracast.regions.zones import ISTANBUL_ZONE
+from tests.support.approvals import approve_region
 
 NOW = datetime(2026, 11, 9, 13, tzinfo=UTC)
 

@@ -13,19 +13,12 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS
 from pyracast.background.failures import BACK_OFF
 from pyracast.background.lease import RELEASED, held, owns, release, take
-from pyracast.epias import (
-    TIMEZONE,
-    EpiasCall,
-    EpiasDay,
-    EpiasError,
-)
+from pyracast.epias import TIMEZONE, EpiasCall, EpiasDay, EpiasError
 from pyracast.metering import period_store
-from pyracast.metering.acquisition import expire_requirements
+from pyracast.metering.acquisition import expire_requirements, reconcile_completed_requirements
 from pyracast.metering.collection_models import ANSWERED, Coverage, MeterSubscription
-from pyracast.metering.market_priority import (
-    eligible_meter_jobs,
-    open_meter_jobs,
-)
+from pyracast.metering.market_priority import eligible_meter_jobs, open_meter_jobs
+from pyracast.metering.meter_periods import settlement_collection_eligible
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -33,7 +26,9 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterWithdrawal,
 )
+from pyracast.metering.period_store import Receipt
 from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.metering.subscriptions import matches, private_start
 from pyracast.plants.models import MeasurementBasis, Plant
@@ -87,9 +82,22 @@ def _locked_job(job_id: int) -> EpiasCollectionJob | None:
     return EpiasCollectionJob.objects.select_for_update().filter(pk=job_id).first()
 
 
-def job_collects_current_meter(job: EpiasCollectionJob, connection: EpiasConnection) -> bool:
+def job_collects_current_meter(
+    job: EpiasCollectionJob,
+    connection: EpiasConnection,
+    *,
+    eligible_settlements: set[int] | None = None,
+) -> bool:
     return (
         connection.enabled
+        and (
+            job.source_kind != EpiasSourceKind.SETTLEMENT_INJECTION
+            or (
+                connection.pk in eligible_settlements
+                if eligible_settlements is not None
+                else settlement_collection_eligible(connection)
+            )
+        )
         and connection.revision == job.connection_revision
         and job.source_kind in EpiasSourceKind.values
         and job.provider_plant.get("eic") == connection.eic
@@ -146,6 +154,7 @@ def claim_epias_job(job_id: int, now: datetime) -> EpiasLease | None:
             return None
         if not _current(job):
             job.status = EpiasJobStatus.SUPERSEDED
+            job.active_meter_request = None
             release(job)
             job.save()
             return None
@@ -212,7 +221,8 @@ def _daily_production(
     return daily
 
 
-def _write_days(job: EpiasCollectionJob, data: EpiasDay, now: datetime) -> None:
+def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> None:
+    data = receipt.data
     sub = cast(MeterSubscription, job.subscription)
     start = private_start(sub, job.configuration)
     daily = _daily_production(data, json.loads(data.raw_payload), start)
@@ -225,6 +235,7 @@ def _write_days(job: EpiasCollectionJob, data: EpiasDay, now: datetime) -> None:
     except EpiasError:
         job.status = EpiasJobStatus.FAILED
         job.last_error = EpiasJobError.RESPONSE_CHANGED
+        job.last_call = job.last_call_status = ""
         return
     prior = (
         EpiasSnapshot.objects.filter(
@@ -240,14 +251,34 @@ def _write_days(job: EpiasCollectionJob, data: EpiasDay, now: datetime) -> None:
         .distinct("target_date")
     )
     previous = {row.target_date: row for row in prior}
+    pub_ids = [
+        row.meter_publication_id
+        for row in previous.values()
+        if row.meter_publication_id is not None
+    ]
+    notices = MeterWithdrawal.by_publication(pub_ids, now) if pub_ids else {}
+    incoming_pub_id = receipt.publication.pk if receipt.publication is not None else None
     snapshots = []
     for day in daily:
         digest = hashlib.sha256(
             json.dumps(day.raw_payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         known = previous.get(day.target_date)
-        if known and (
-            not day.complete or known.content_sha256 == digest or known.readings == day.readings
+        withdrawn_replace = (
+            known is not None
+            and known.meter_publication_id is not None
+            and incoming_pub_id is not None
+            and known.meter_publication_id != incoming_pub_id
+            and any(
+                w.overlaps_day(day.target_date) for w in notices.get(known.meter_publication_id, ())
+            )
+        )
+        if (
+            known
+            and not withdrawn_replace
+            and (
+                not day.complete or known.content_sha256 == digest or known.readings == day.readings
+            )
         ):
             continue
         snapshots.append(
@@ -260,6 +291,7 @@ def _write_days(job: EpiasCollectionJob, data: EpiasDay, now: datetime) -> None:
                 source_kind=job.source_kind,
                 provider_plant=job.provider_plant,
                 endpoint=data.endpoint,
+                meter_publication=receipt.publication,
                 collected_at=data.collected_at,
                 available_at=now,
                 raw_payload=day.raw_payload,
@@ -283,7 +315,7 @@ def _write_days(job: EpiasCollectionJob, data: EpiasDay, now: datetime) -> None:
     if snapshots:
         from pyracast.plants.preparation import request_preparation
 
-        request_preparation([job.plant_id])
+        request_preparation([job.plant_id], now)
 
 
 def run_epias_job(job_id: int, *, now: datetime | None = None) -> bool:
@@ -315,10 +347,15 @@ def _publish(lease: EpiasLease, clock: Clock) -> bool:
             job.available_at = at + BACK_OFF
         else:
             job.attempt_ended_at = at
-            _write_days(job, receipt.data, at)
+            _write_days(job, receipt, at)
+        job.active_meter_request = None
         release(job)
         job.save()
         return job.status == EpiasJobStatus.SUCCEEDED
+
+
+def reconcile_completed_meter_jobs(now: datetime) -> None:
+    reconcile_completed_requirements(now)
 
 
 def pending_epias_ids(now: datetime, *, limit: int = 100) -> list[int]:
@@ -335,5 +372,5 @@ def pending_epias_ids(now: datetime, *, limit: int = 100) -> list[int]:
 def expire_meter_jobs(now: datetime) -> None:
     expire_requirements(now)
     open_meter_jobs(now).filter(requirement__status__in=("failed", "superseded")).update(
-        status=EpiasJobStatus.SUPERSEDED, **RELEASED
+        status=EpiasJobStatus.SUPERSEDED, **RELEASED, active_meter_request=None
     )

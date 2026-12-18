@@ -156,6 +156,7 @@ export const activeOutage: Outage = {
     created_at: "2026-11-09T08:00:00Z",
     updated_at: "2026-11-09T08:00:00Z",
     pending_request_id: null,
+    pending_return_request_id: null,
 };
 
 export async function serveOutages(page: Page, outages: Outage[]) {
