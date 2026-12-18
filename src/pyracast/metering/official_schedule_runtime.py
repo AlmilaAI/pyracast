@@ -59,15 +59,6 @@ from pyracast.metering.official_schedules import (
 ACTOR = "collect_first_kgup"
 PUBLICATION_RETRY = timedelta(minutes=30)
 FINAL_RETRY_MARGIN = timedelta(minutes=1)
-_CATALOGUE_CALLS = frozenset(
-    {
-        EpiasCall.PLANT_LIST,
-        EpiasCall.UNITS_BY_PLANT,
-        EpiasCall.UNITS_BY_ORG,
-        EpiasCall.ORGANIZATION_LIST,
-        EpiasCall.UNIT_CHECK,
-    }
-)
 logger = logging.getLogger(__name__)
 
 
@@ -343,8 +334,6 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
         lambda checked_at: _lease_row(lease, checked_at) is not None,
         recheck_requested_at=lease.job.recheck_requested_at,
         refresh=lease.job.recheck_requested_at is not None and lease.job.attempts == 1,
-        refresh_plan=lease.job.recheck_requested_at is not None
-        and lease.job.last_call in _CATALOGUE_CALLS,
         repair=bool(
             lease.job.repair_requested
             or lease.job.automatic_returns

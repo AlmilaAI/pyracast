@@ -124,7 +124,6 @@ class SchedulePublication:
     lock_lease: Callable[[datetime], bool]
     recheck_requested_at: datetime | None = None
     refresh: bool = False
-    refresh_plan: bool = False
     repair: bool = False
     purpose: str = "daily"
     retry_at: datetime | None = None
@@ -876,7 +875,6 @@ def collect_official_schedule(
             publication.refresh,
             publication.repair,
             observed_since=publication.recheck_requested_at,
-            refresh_plan=publication.refresh_plan,
         )
         if publication
         else Acquisition(Clock(timezone.now()), refresh=refresh)

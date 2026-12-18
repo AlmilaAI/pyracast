@@ -1545,6 +1545,61 @@ def test_recheck_demands_fresh_observation_after_catalogue_failure_and_ignores_t
     assert {row.planned_mwh for row in hours} == {Decimal("7")}
 
 
+def test_recheck_reuses_committed_sibling_after_catalogue_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.official_acquisition import Scope, demand
+    from pyracast.metering.official_evidence import as_day
+
+    first_id, second_id = UNIT.uevcb_id, MOVED_UNIT.uevcb_id
+    system, plant, provider, job = _job(monkeypatch, 0, 1)
+    assert run_official_schedule_job(job.pk, now=NOW)
+    assert provider.sent == [first_id, second_id]
+
+    later = NOW + 2 * HOUR
+    monkeypatch.setattr("django.utils.timezone.now", lambda: later)
+    assert request_official_schedule_recheck(system.admin, plant.pk, TODAY, now=later)
+
+    provider.values[first_id] = 7
+    provider.failure = "503"
+    assert not run_official_schedule_job(job.pk, now=later)
+    job.refresh_from_db()
+    assert (job.status, job.attempts, job.last_call) == ("pending", 1, EpiasCall.PLAN)
+    assert provider.sent == [first_id, second_id, first_id, second_id]
+
+    retry = job.available_at
+    monkeypatch.setattr("django.utils.timezone.now", lambda: retry)
+    catalogue = demand(
+        Scope("units_by_org", TODAY, {"organization_id": UNIT.organization_id}),
+        retry,
+        "catalogue",
+        refresh=True,
+    )
+    provider.catalog_error = refused("units_by_org", 503)
+    assert not run_official_publication(catalogue.pk, now=retry, client=provider)
+    assert not run_official_schedule_job(job.pk, now=retry)
+    job.refresh_from_db()
+    assert (job.status, job.attempts, job.last_call) == ("pending", 2, EpiasCall.UNITS_BY_ORG)
+    assert provider.sent == [first_id, second_id, first_id, second_id]
+
+    provider.catalog_error = None
+    provider.failure = ""
+    pending = OfficialRequest.objects.filter(status="pending").values_list(
+        "available_at", flat=True
+    )
+    final_at = max(job.available_at, *pending)
+    monkeypatch.setattr("django.utils.timezone.now", lambda: final_at)
+    assert run_official_publication(catalogue.pk, now=final_at, client=provider)
+    assert run_official_schedule_job(job.pk, now=final_at)
+    assert provider.sent == [first_id, second_id, first_id, second_id, second_id]
+    receipt = job.mapping.receipts.get(recheck_requested_at=later)
+    assert receipt.outcome == "withheld"
+    assert {
+        row.uevcb_id: as_day(row.edition).hours[0].planned_mwh
+        for row in receipt.inputs.select_related("edition")
+    } == {first_id: Decimal("7"), second_id: Decimal("6")}
+
+
 def test_unit_evidence_rejects_empty_multi_page_and_zero_page_non_empty_days() -> None:
     from pyracast.epias import OfficialKgupDay, OfficialKgupHour, kgup_day_bounds
     from pyracast.metering.official_evidence import UnitIdentity, unit_evidence

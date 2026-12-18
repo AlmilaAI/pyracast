@@ -472,7 +472,6 @@ class Acquisition:
     retry_at: datetime | None = None
     catalogue_since: datetime | None = None
     observed_since: datetime | None = None
-    refresh_plan: bool = False
 
     @overload
     def acquire(
@@ -507,7 +506,7 @@ class Acquisition:
             scope,
             now,
             purpose,
-            refresh=self.refresh or (self.refresh_plan and scope.product == "plan"),
+            refresh=self.refresh,
             repair=self.repair,
             observed_since=since,
         )
