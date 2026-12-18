@@ -338,8 +338,33 @@ def test_the_tracked_exceptions_are_exactly_the_reviewed_entries() -> None:
     tracked = load_exceptions(
         (ROOT / "deploy" / "image-scan-exceptions.json").read_text(encoding="utf-8")
     )
+    flaw = (
+        "Not reachable: the flaw requires a process in a CP1255 locale, while neither the image "
+        "nor Compose sets LANG or LC_*, so"
+    )
+    fix_status = (
+        "in the default C/POSIX locale, and the distroless image contains no compiled locales "
+        "under /usr/lib/locale (and no CP1255 locale). Debian 13 has no fixed libc6 package yet "
+        "(Debian bug 1157142). Rechecked 2026-12-18. End it by pinning a base image that carries "
+        "the fix."
+    )
 
-    assert tracked == []
+    assert tracked == [
+        {
+            "service": "backend",
+            "vulnerability": "CVE-2026-146838",
+            "package": "libc6",
+            "reason": f"{flaw} its Python processes run {fix_status}",
+            "expires": "2027-01-01",
+        },
+        {
+            "service": "web",
+            "vulnerability": "CVE-2026-146838",
+            "package": "libc6",
+            "reason": f"{flaw} the Node.js server runs {fix_status}",
+            "expires": "2027-01-01",
+        },
+    ]
 
 
 DOCKER_STUB = """#!/usr/bin/env bash
