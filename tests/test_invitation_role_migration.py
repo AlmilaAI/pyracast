@@ -7,6 +7,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
 from pyracast.accounts.models import Tenant, WorkspaceInvitation
+from tests.support.migrations import migrate
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -40,7 +41,7 @@ def test_invitation_role_migration_keeps_existing_invitations_as_viewer_invitati
         created_by=sender,
         expires_at=timezone.now() + timedelta(days=1),
     )
-    MigrationExecutor(connection).migrate([("accounts", "0002_workspace_names_need_not_be_unique")])
+    migrate(("accounts", "0002_workspace_names_need_not_be_unique"))
     assert "role" not in _columns()
 
     MigrationExecutor(connection).migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())

@@ -1,5 +1,5 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n %}
+{% load i18n l10n %}
 {% block title %}{% translate "Settings" %}{% endblock %}
 {% block heading %}{% translate "Settings" %}{% endblock %}
 {% block content %}
@@ -52,13 +52,50 @@
       <input type="hidden" name="action" value="save_weather_history">
       {% for field in weather_history_form.hidden_fields %}{{ field }}{{ field.errors }}{% endfor %}
       {{ weather_history_form.non_field_errors }}
-      <div class="field{% if weather_history_form.calls_per_load.errors %} field--error{% endif %}">
-        {{ weather_history_form.calls_per_load.as_field_group }}
+      <div class="field{% if weather_history_form.calls_per_point_entry.errors %} field--error{% endif %}">
+        {{ weather_history_form.calls_per_point_entry.as_field_group }}
+      </div>
+      <div class="field{% if weather_history_form.calls_per_point_repair_month.errors %} field--error{% endif %}">
+        {{ weather_history_form.calls_per_point_repair_month.as_field_group }}
       </div>
       <div class="field{% if weather_history_form.calls_per_month.errors %} field--error{% endif %}">
         {{ weather_history_form.calls_per_month.as_field_group }}
       </div>
       <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Save call limits" %}</button></div>
     </form>
+    {% if not weather_budget.remaining %}<p>{% blocktranslate with date=weather_budget.resets_at|date:"j M Y" %}Monthly limit reached · Resumes {{ date }}{% endblocktranslate %}</p>{% endif %}
+    {% if health_filter %}<h3>{{ health_filter.label }}</h3><p>{{ health_filter.help }}</p>{% endif %}
+    {% if weather_hold %}
+      <p>{% translate "The weather service refused access" %} · {{ weather_hold.access_refused_at }}</p>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="expected_generation" value="{{ weather_hold.refusal_generation|unlocalize }}">
+        <button type="submit" name="action" value="retry_weather_access" class="btn btn--quiet">{% translate "Retry weather service access" %}</button>
+      </form>
+    {% endif %}
+    <ul class="plain-list">
+    {% for point in weather_points %}
+      <li>
+        <strong>{{ point.latitude|unlocalize }}, {{ point.longitude|unlocalize }}</strong>
+        {% if point.stop_reason %}
+          <p>{{ point.reason_label }} · {{ point.stopped_at }}</p>
+          {% if not weather_hold %}
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="expected_generation" value="{{ point.stop_generation|unlocalize }}">
+              <input type="hidden" name="feed_id" value="{{ point.pk|unlocalize }}">
+              <button type="submit" name="action" value="retry_weather_feed" class="btn btn--quiet">{% translate "Retry point" %}</button>
+            </form>
+          {% endif %}
+        {% else %}
+          {% if point.entry_limit_reached %}<p>{% translate "Initial limit reached" %} · {{ point.entry_calls }} / {{ weather_budget.calls_per_point_entry }}</p>{% endif %}
+          {% if point.repair_limit_month == weather_month %}<p>{% translate "Monthly repair limit reached" %} · {{ weather_month|date:"M Y" }} · {{ point.repair_calls }} / {{ weather_budget.calls_per_point_repair_month }}</p>{% endif %}
+        {% endif %}
+        {% if point.next_trial_at %}<p>{% translate "No data" %} · {{ point.next_trial_at }}</p>{% endif %}
+      </li>
+    {% empty %}
+      {% if not weather_hold %}<li>{% translate "No weather collection point needs attention." %}</li>{% endif %}
+    {% endfor %}
+    </ul>
   </section>
 {% endblock %}

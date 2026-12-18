@@ -24,7 +24,12 @@ from pyracast.forecasts.models import (
     HistoricalReferenceImport,
     ReferenceCapacityNormalization,
 )
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasConnectionRevision
+from pyracast.metering.models import (
+    DirectoryRefresh,
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+)
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import (
     CalibrationRun,
@@ -62,6 +67,7 @@ from tests.support.invariants import (
     OBSERVATION_LINEAGE_RULE,
     OPEN_INVITATION_RULE,
     PLANT_AUTOMATION_RULE,
+    PLANT_NOTICE_RULE,
     PROVIDER_ACCOUNT_RULE,
     REJECTION_REASON_RULE,
     REMINDER_TIMES_RULE,
@@ -180,6 +186,11 @@ def reference_import_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
 def epias_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
     connected(monkeypatch)
     return EpiasCollectionJob.objects.filter(pk=EpiasCollectionJob.objects.earliest("pk").pk)
+
+
+def directory_refresh(monkeypatch: pytest.MonkeyPatch) -> Rows:
+    refresh = DirectoryRefresh.objects.create(scope="realtime", requested_at=NOW, available_at=NOW)
+    return DirectoryRefresh.objects.filter(pk=refresh.pk)
 
 
 def production_import_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
@@ -525,6 +536,7 @@ BREACHES = [
         "pending",
         {"failed-with-lease": {"status": "failed", "lease_token": TOKEN, "lease_expires_at": NOW}},
     ),
+    *lease_breaches("metering_directoryrefresh", directory_refresh, "running", "pending"),
     *lease_breaches(RUNS, calibration_run, "running", "pending"),
     *lease_breaches(
         "plants_productionimportjob",
@@ -636,8 +648,14 @@ BREACHES = [
     breach(
         "invitation-on-another-mail",
         (MAIL, MAIL_INVITATION_RULE),
-        changing(invitation_mail, kind="plant_approved"),
+        changing(invitation_mail, kind="account/email/password_changed"),
         check(MAIL, "outboundmail_invitation_chk"),
+    ),
+    breach(
+        "plant-notice-without-authority",
+        (MAIL, PLANT_NOTICE_RULE),
+        changing(invitation_mail, kind="plant_approved", invitation=None),
+        check(MAIL, "outboundmail_plant_notice_chk"),
     ),
     *(
         breach(

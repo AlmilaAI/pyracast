@@ -13,17 +13,18 @@ from django.db import connection, connections
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
 from pyracast.background.deadlines import LEASE
-from pyracast.hosted_weather.models import HostedRun, WeatherHistoryHold, WeatherHistoryLoad
+from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherHistoryHold
 from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.settlement import refuse_history_access
 from pyracast.hosted_weather.store import store_series
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotPhase
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.status import regions_with_weather_key_refusal
-from pyracast.method_forecasts.weather_history_operations import retry_weather_history
-from pyracast.method_forecasts.weather_history_planning import delivery_items, quote_weather_history
+from pyracast.method_forecasts.weather_feed_planning import delivery_items
+from pyracast.method_forecasts.weather_history_operations import retry_weather_feed
+from pyracast.method_forecasts.weather_history_planning import quote_weather_history
 from pyracast.method_forecasts.weather_history_progress import (
-    stopped_history_reasons,
     weather_history_progress,
 )
 from pyracast.method_forecasts.weather_history_spending import allowance_used
@@ -44,11 +45,13 @@ from tests.support.weather_loads import (
     TODAY,
     WeatherKey,
     WeatherScenario,
+    charged,
     complete_horizon,
     midnight,
     request_key,
     seed_held,
     weather_answer,
+    weather_feed,
 )
 from tests.support.weather_loads import weather as weather
 
@@ -83,15 +86,27 @@ def _site(
 ) -> Plant:
     weather.clock.now = min(at, SLOT) - DAY
     plant = _plant(weather, first)
-    seed_held(plant, complete_horizon(first) - set(missing), fetched_at=weather.clock.now)
+    opened = weather.feeds(plant).get()
+    seed_held(
+        plant, complete_horizon(opened.entry_first_day) - set(missing), fetched_at=weather.clock.now
+    )
+    if GATE in missing and at >= RUN:
+        # The morning and entry may compete for an already published run.
+        weather.feeds(plant).update(
+            opened_at=at,
+            forward_cursor=at,
+            next_work_at=at,
+            entry_first_day=TODAY - 365 * DAY,
+            entry_until_day=TODAY,
+        )
     weather.clock.now = at
     fake_version(weather.monkeypatch)
     return plant
 
 
-def _load(weather: WeatherScenario, plant: Plant) -> WeatherHistoryLoad:
+def _load(weather: WeatherScenario, plant: Plant) -> WeatherFeed:
     weather.reconcile()
-    return WeatherHistoryLoad.objects.get(plant=plant)
+    return weather.feeds(plant).get()
 
 
 def _sent(weather: WeatherScenario) -> list[WeatherKey]:
@@ -191,7 +206,7 @@ def _blocked(
 def test_buyers_share_one_transmission_and_issue_within_budget(
     weather: WeatherScenario, race: str
 ) -> None:
-    at = RUN + 6 * HOUR + 1500 * SECOND if race == "history" else SLOT + 900 * SECOND
+    at = RUN + 9 * HOUR + 1500 * SECOND if race == "history" else SLOT + 900 * SECOND
     a = _site(weather, GATE, at=at)
     if race == "repair":
         _seed_partial(weather, GATE, SLOT)
@@ -260,12 +275,12 @@ def test_history_evidence_and_feedback_survive_consumer_loss(
         )
 
     fields = (
-        "calls",
+        "pending_attempt_token",
         "status",
         "failures",
         "no_data_count",
         "next_trial_at",
-        "finished_at",
+        "entry_complete_at",
         "stop_reason",
         "next_attempt_at",
     )
@@ -273,8 +288,15 @@ def test_history_evidence_and_feedback_survive_consumer_loss(
         _remove(plant, weather, loss)
         if loss in ("suspend", "bin"):
             weather.reconcile()
-        before = list(weather.loads(plant).values(*fields))
-    assert list(weather.loads(plant).values(*fields)) == before
+        before = list(weather.feeds(plant).values(*fields))
+    load.refresh_from_db()
+    assert charged(load) == 1
+    if loss == "expire":
+        assert list(weather.feeds(plant).values(*fields)) == before
+    else:
+        assert load.status == "active"
+        assert load.pending_attempt_token is None
+        assert bool(load.entry_complete_at) == (status == 200)
     hold = WeatherHistoryHold.objects.get()
     if status == 200:
         assert HostedRun.objects.filter(
@@ -334,7 +356,7 @@ def test_unsent_trial_refunds_its_month_and_leaves_repair_due(
     _seed_partial(weather, GATE, SLOT)
     load = _load(weather, plant)
     previous = AS_OF - HOUR
-    WeatherHistoryLoad.objects.filter(pk=load.pk).update(no_data_count=20, next_trial_at=previous)
+    WeatherFeed.objects.filter(pk=load.pk).update(no_data_count=20, next_trial_at=previous)
     weather.clock.now = NEXT_MONTH - 61 * SECOND
     from pyracast.method_forecasts.weather_history_reservations import (
         reserve_weather_call as reserve,
@@ -360,10 +382,9 @@ def test_unsent_trial_refunds_its_month_and_leaves_repair_due(
     weather.reconcile()
     assert _sent(weather) == []
     assert allowance_used(AS_OF) == 0
-    if stage != "purge":
-        load.refresh_from_db()
-        assert (load.calls, load.next_trial_at) == (0, previous)
-        assert [item.run_time for item in delivery_items(load, plant, weather.clock.now)] == [RUN]
+    load.refresh_from_db()
+    assert (charged(load), load.next_trial_at) == (0, previous)
+    assert RUN in [item.run_time for item in delivery_items(load, weather.clock.now)]
 
 
 @pytest.mark.parametrize("answer", ["recorded", "unavailable", "wrong-domain", "wrong-run"])
@@ -383,8 +404,11 @@ def test_unverified_refusal_stops_at_the_same_item_until_repair(
     weather.answer = lambda _: httpx.Response(400, json={"error": True, "reason": reason})
     for count in (1, 2):
         if count == 2:
-            retry_weather_history(
-                Platform(weather.admin), plant.region.tenant_id, plant.pk, weather.clock.now
+            retry_weather_feed(
+                Platform(weather.admin),
+                load.pk,
+                expected_generation=load.stop_generation,
+                now=weather.clock.now,
             )
         weather.deliver(load.pk)
         assert _sent(weather) == [OLDER] * count
@@ -395,7 +419,7 @@ def test_unverified_refusal_stops_at_the_same_item_until_repair(
             0,
         )
         assert delivery_health(weather.clock.now).alarms["weather_history_stopped"] == 1
-        assert stopped_history_reasons()[plant.region_id] == "request_refused"
+        assert weather.feeds(plant).get().stop_reason == "request_refused"
         progress = weather_history_progress(plant, weather.clock.now)
         assert (progress.state, progress.stop_reason) == ("stopped", "request_refused")
         assert quote_weather_history(plant, weather.clock.now).planned == 2
@@ -416,6 +440,9 @@ def test_history_observations_outlive_the_initiating_plant(
     weather.answer = (
         _partial if case == "repair" else lambda request: weather_answer(request, empty=True)
     )
+    if case == "repair":
+        assert not delivery_items(load, AS_OF)
+        weather.clock.now = RUN + 21 * HOUR
     weather.deliver(load.pk)
     assert _sent(weather) == [key]
     _remove(a, weather, "purge")
@@ -439,7 +466,7 @@ def test_history_observations_outlive_the_initiating_plant(
         weather.deliver(other.pk)
         other.refresh_from_db()
         assert _sent(weather) == [key, key]
-        assert other.no_data_count == int(case == "young")
+        assert other.no_data_count == 1
 
 
 @pytest.mark.parametrize("barrier", ["rate", "access", "limit", "monthly"])
@@ -449,20 +476,21 @@ def test_fulfilled_work_closes_without_spending(weather: WeatherScenario, barrie
     if barrier == "rate":
         WeatherHistoryHold.objects.update(until=AS_OF + HOUR)
     elif barrier == "access":
-        WeatherHistoryHold.objects.update(access_refused=True)
+        refuse_history_access(WeatherHistoryHold.objects.get(), AS_OF)
     else:
         weather.limits(1, 1)
-        WeatherHistoryLoad.objects.update(status="limit", calls=int(barrier == "limit"))
+        weather_feed(plant, calls=int(barrier == "limit"))
         if barrier == "monthly":
             from pyracast.hosted_weather.models import WeatherHistoryAllowance
 
             WeatherHistoryAllowance.objects.create(month=AS_OF.date().replace(day=1), calls=1)
     weather.reconcile()
-    assert not weather.loads(plant).filter(status="finished").exists()
+    assert not weather.feeds(plant).get().entry_complete_at
     seed_held(plant, {OLDER})
     weather.reconcile()
     load.refresh_from_db()
-    assert load.status == "finished"
+    assert load.status == "active"
+    assert load.entry_complete_at
     assert not weather.requests
     assert allowance_used(AS_OF) == int(barrier == "monthly")
 
@@ -519,4 +547,4 @@ def test_mature_equal_repair_settles_future_history(weather: WeatherScenario) ->
     assert HostedRun.objects.filter(model=key.model, run_time=key.first_hour).count() == 1
     assert _sent(weather) == [key]
     assert quote_weather_history(plant, weather.clock.now).planned == 0
-    assert weather.loads(plant).count() == 1
+    assert weather.feeds(plant).count() == 1

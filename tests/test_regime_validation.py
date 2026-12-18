@@ -1346,6 +1346,9 @@ def test_regime_entries_never_recycle_deleted_numbers_and_approval_uses_no_code_
         provider_plant_id=12345,
         settlement_plant_id=12345,
         epias_name="Test Plant",
+        offer_realtime_id=12345,
+        offer_settlement_id=12345,
+        offer_registered_name="Test Plant",
         available_at=timezone.now(),
         looked_up_at=timezone.now(),
     )

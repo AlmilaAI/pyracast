@@ -23,8 +23,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 PREPARED_V2_SHA256 = "9a0aa4bf11417f25aa40a8d065b3a2fe08294e9afc46563c83dd39790555c60d"
 REQUESTED_V2_SHA256 = "2d8801161943c6badf5bf69b382bf711826219e85bfc15978dd734d8c5a449ec"
-PREPARED_SHA256 = "220cc2896c4e6e8b905a1c116e47164e41f948e5ab02f43e2c674ecc5566da2f"
-REQUESTED_SHA256 = "9beda8b0f28062d353f3b9840ce0370fd88d7bf23702000f8ca27fca8e6772b1"
+PREPARED_V3_SHA256 = "220cc2896c4e6e8b905a1c116e47164e41f948e5ab02f43e2c674ecc5566da2f"
+REQUESTED_V3_SHA256 = "9beda8b0f28062d353f3b9840ce0370fd88d7bf23702000f8ca27fca8e6772b1"
+
+PREPARED_SHA256 = "493f4483fcc4c0fd0c188e401883bffe1fe4505bc13abadb67dcf319a8b04477"
+REQUESTED_SHA256 = "f541545fdf5d7f48a308f63a8d1202c71b4df228f63bb7cc2641e6264934042b"
 
 
 def completion(run: CalibrationRun) -> dict[str, object]:
@@ -248,27 +251,31 @@ def test_prepared_and_requested_runs_keep_their_input_fingerprints(
     assert requested.measurement_selection_policy == MEASUREMENT_POLICY
     assert (prepared.input_sha256, requested.input_sha256) == (PREPARED_SHA256, REQUESTED_SHA256)
 
-    # Recorded v2 golden fingerprints remain reproducible for the exact same pinned rows.
     configuration = plant.current_configuration
     assert configuration is not None
-    v2_fingerprints = []
-    for run in (prepared, requested):
-        start, _ = local_day_bounds(run.window_start, configuration.timezone)
-        _, end = local_day_bounds(run.window_end, configuration.timezone)
-        rows, _ = select_measurements(
-            configuration,
-            start,
-            end,
-            run.cutoff_at,
-            observation_id_cutoff=run.observation_id_cutoff,
-            code_run=run.code_run,
-            policy=LEGACY_MEASUREMENT_POLICY,
-        )
-        v2_sha, _ = selection_fingerprint(
-            configuration, rows, run.cutoff_at, policy=LEGACY_MEASUREMENT_POLICY
-        )
-        v2_fingerprints.append(v2_sha)
-    assert tuple(v2_fingerprints) == (PREPARED_V2_SHA256, REQUESTED_V2_SHA256)
+    for policy, expected in (
+        (LEGACY_MEASUREMENT_POLICY, (PREPARED_V2_SHA256, REQUESTED_V2_SHA256)),
+        (
+            "manual-over-settlement-over-provisional-hour-v3",
+            (PREPARED_V3_SHA256, REQUESTED_V3_SHA256),
+        ),
+    ):
+        fingerprints = []
+        for run in (prepared, requested):
+            start, _ = local_day_bounds(run.window_start, configuration.timezone)
+            _, end = local_day_bounds(run.window_end, configuration.timezone)
+            rows, _ = select_measurements(
+                configuration,
+                start,
+                end,
+                run.cutoff_at,
+                observation_id_cutoff=run.observation_id_cutoff,
+                code_run=run.code_run,
+                policy=policy,
+            )
+            digest, _ = selection_fingerprint(configuration, rows, run.cutoff_at, policy=policy)
+            fingerprints.append(digest)
+        assert tuple(fingerprints) == expected
 
 
 def test_a_requested_and_a_prepared_run_wait_from_their_creation(
@@ -322,3 +329,64 @@ def test_requested_and_prepared_runs_pin_the_same_inputs_for_one_window(
         name: getattr(prepared, name) for name in pinned
     }
     assert Plant.objects.get(pk=plant.pk).current_configuration_id == requested.configuration_id
+
+
+def test_calibration_pins_a_partial_day_even_after_a_complete_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+    import json
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.plants.calibration_data import build_calibration_dataset
+    from pyracast.plants.measurements import select_measurements
+    from tests.support.plant_training import actual_snapshot_for
+    from tests.support.production_changes import provider
+    from tests.support.provisional_measurements import acquisition
+
+    system, plant = make_plant(monkeypatch)
+    config = plant.current_configuration
+    link = provider(system, plant)
+    day = date(2026, 11, 4)
+    actual_snapshot_for(system, day)
+    partial = acquisition((config, link), day=day, values=["0", "3"])
+    run = request_run(system, plant)
+    assert run.measurement_selection_policy == "manual-over-settlement-over-provisional-hour-v4"
+    assert run.production_snapshot_ids == [partial.pk]
+
+    def digest() -> str:
+        run.refresh_from_db()
+        manifest = build_calibration_dataset(run, config).manifest
+        entries = manifest["observations"]
+        assert isinstance(entries, list)
+        assert [r["production_snapshot_id"] for r in entries] == [partial.pk] * 2
+        return hashlib.sha256(
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+    original = digest()
+    full = acquisition((config, link), day=day, minute=1, complete=True)
+    assert digest() == original
+    start, end = local_day_bounds(day, config.timezone)
+    assert select_measurements(config, start, end, NOW)[1] == [full.pk]
+
+
+def test_calibration_prepares_the_same_complete_week_after_partial_rereads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.plant_training import actual_snapshot_for
+    from tests.support.production_changes import provider
+    from tests.support.provisional_measurements import acquisition
+
+    system, plant = make_plant(monkeypatch)
+    source = plant.current_configuration, provider(system, plant)
+    ids = []
+    for index in range(1, 8):
+        day = date(2026, 11, index)
+        actual_snapshot_for(system, day)
+        ids.append(acquisition(source, day=day, complete=True).pk)
+        acquisition(source, day=day, minute=1, values=["0"])
+    run = prepare_calibration(plant.pk)
+    assert run is not None
+    assert run.production_snapshot_ids == ids
+    assert run.measurement_selection_policy == "manual-over-settlement-over-provisional-hour-v4"

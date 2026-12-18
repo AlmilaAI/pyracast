@@ -15,7 +15,7 @@ from pyracast.accounts.models import Membership
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
 from pyracast.hosted_weather.contracts import contract_sha256
-from pyracast.hosted_weather.models import HostedRun, WeatherHistoryLoad
+from pyracast.hosted_weather.models import HostedRun, WeatherFeed
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.rechecks import HISTORY_RECHECK_INTERVAL
@@ -24,12 +24,10 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts import weather_history_reconcile as planner
 from pyracast.method_forecasts import weather_history_reservations as reservations
+from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
 from pyracast.method_forecasts.weather_history_planning import (
-    WeatherHistoryQuote,
     WeatherScope,
-    delivery_items,
     quote_scope,
-    remaining_work,
 )
 from pyracast.method_forecasts.weather_history_progress import weather_history_progress
 from pyracast.method_forecasts.weather_history_reservations import (
@@ -46,6 +44,7 @@ from pyracast.plants.production_changes import ObservationInput
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.production_files import enter_observations
 from tests.support.weather_loads import (
+    ANNUAL_FLOOR,
     AS_OF,
     DAY,
     HOUR,
@@ -55,8 +54,8 @@ from tests.support.weather_loads import (
     WEATHER_ACTOR,
     WeatherKey,
     WeatherScenario,
+    charged,
     complete_horizon,
-    history_load,
     history_rows,
     midnight,
     missing_weather,
@@ -64,6 +63,7 @@ from tests.support.weather_loads import (
     seed_held,
     store_answer,
     weather_answer,
+    weather_feed,
 )
 from tests.support.weather_loads import weather as weather
 
@@ -71,7 +71,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 FIRST_DAY = TODAY - 12 * DAY
 NO_DATA_ALARM = "weather_history_no_data"
-LOAD_CALLS_UPDATE = 'UPDATE "hosted_weather_weatherhistoryload" SET "calls"'
+LOAD_CALLS_UPDATE = 'UPDATE "hosted_weather_weatherpointspend" SET "entry_calls"'
 RECEIPT_TABLE = '"hosted_weather_hostedrunrecheck"'
 
 
@@ -98,7 +98,7 @@ def _plant(
 ) -> Plant:
     plant = weather.plant(first=first, longitude=longitude)
     weather.connect(plant, measured=measured)
-    seed_held(plant, complete_horizon(first).difference(missing))
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR).difference(missing))
     return plant
 
 
@@ -119,19 +119,19 @@ def _record_production(plant: Plant, day: date) -> None:
     assert result["count"] == 1
 
 
-def _load(weather: WeatherScenario, plant: Plant) -> WeatherHistoryLoad:
+def _load(weather: WeatherScenario, plant: Plant) -> WeatherFeed:
     weather.reconcile()
-    return WeatherHistoryLoad.objects.filter(plant=plant).latest("pk")
+    return weather.feeds(plant).get()
 
 
 def _sent(weather: WeatherScenario) -> list[WeatherKey]:
     return [request_key(request) for _, request in weather.requests]
 
 
-def _pinned(load: WeatherHistoryLoad, weather: WeatherScenario) -> list[WeatherKey]:
+def _pinned(load: WeatherFeed, weather: WeatherScenario) -> list[WeatherKey]:
     return [
         WeatherKey(item.model, item.window.start, item.kind)
-        for item in delivery_items(load, load.plant, weather.clock.now)
+        for item in delivery_items(load, weather.clock.now)
     ]
 
 
@@ -139,45 +139,38 @@ def _alarm(weather: WeatherScenario) -> int:
     return delivery_health(weather.clock.now).alarms.get(NO_DATA_ALARM, 0)
 
 
-def _assert_charges(weather: WeatherScenario, *loads: WeatherHistoryLoad, total: int) -> None:
-    calls = sum(WeatherHistoryLoad.objects.get(pk=load.pk).calls for load in loads)
+def _assert_charges(weather: WeatherScenario, *loads: WeatherFeed, total: int) -> None:
+    calls = sum(charged(load) for load in loads)
     assert calls == allowance_used(weather.clock.now) == total
 
 
-def _breaker(load: WeatherHistoryLoad) -> tuple[int, datetime | None]:
-    row = history_rows("WeatherHistoryLoad").get(pk=load.pk)
+def _breaker(load: WeatherFeed) -> tuple[int, datetime | None]:
+    row = history_rows("WeatherFeed").get(pk=load.pk)
     return int(row.no_data_count), row.next_trial_at
 
 
-def test_only_the_immediately_preceding_matching_load_passes_on_trial_state(
+def test_only_the_immediately_preceding_contract_at_the_point_passes_on_trial_state(
     weather: WeatherScenario,
 ) -> None:
     plant = _plant(weather, _keys(1))
     due = AS_OF + HOUR
-    history_load(plant, "finished", no_data_count=20, next_trial_at=due)
-    predecessor = history_load(plant, "finished", no_data_count=19)
-    previous = weather.loads(plant).filter(pk=predecessor.pk)
-    for field, changed in (
-        ("region_revision", plant.region.revision + 1),
-        ("longitude", 36),
-        ("mode", "free"),
-        ("status", "cancelled"),
-    ):
-        original = getattr(predecessor, field)
-        previous.update(**{field: changed})
-        candidate = _load(weather, plant)
-        assert _breaker(candidate) == (0, None)
-        candidate.delete()
-        previous.update(**{field: original})
+    predecessor = weather_feed(plant, no_data_count=20, next_trial_at=due)
+    weather.feeds(plant).update(contract_sha256="a" * 64)
+    current = _load(weather, plant)
+    assert current.pk != predecessor.pk
+    assert _breaker(current) == (20, due)
+    weather.feeds(plant).update(contract_sha256="b" * 64, no_data_count=19, next_trial_at=None)
     assert _breaker(_load(weather, plant)) == (19, None)
+    other = weather.plant("Elsewhere", longitude=36)
+    assert _breaker(_load(weather, other)) == (0, None)
 
 
 def test_database_rejects_inconsistent_weather_history_trial_state(
     weather: WeatherScenario,
 ) -> None:
     plant = weather.plant()
-    load = history_load(plant, "finished")
-    rows = weather.loads(plant).filter(pk=load.pk)
+    load = weather_feed(plant, "active")
+    rows = weather.feeds(plant).filter(pk=load.pk)
     for count, deadline in ((-1, None), (21, AS_OF), (20, None), (19, AS_OF)):
         with pytest.raises(IntegrityError), transaction.atomic():
             rows.update(no_data_count=count, next_trial_at=deadline)
@@ -207,9 +200,13 @@ def _first_misses(
     pending: int,
     *,
     measured: bool = True,
-) -> tuple[Plant, WeatherHistoryLoad, list[WeatherKey]]:
+) -> tuple[Plant, WeatherFeed, list[WeatherKey]]:
     keys = _keys(count + pending)
     plant = _plant(weather, keys, measured=measured)
+    if not measured:
+        assert EpiasCollectionJob.objects.filter(plant=plant).update(
+            available_at=weather.clock.now + HOUR, retry_until=weather.clock.now + DAY
+        )
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
     weather.answer = missing_weather
@@ -222,7 +219,7 @@ def _first_misses(
 
 def _trip(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Plant, WeatherHistoryLoad, list[WeatherKey]]:
+) -> tuple[Plant, WeatherFeed, list[WeatherKey]]:
     plant, load, keys = _first_misses(weather, monkeypatch, 20, 2)
     weather.clock.now = weather.requests[-1][0] + HOUR
     weather.requests.clear()
@@ -278,20 +275,21 @@ def test_weather_history_trials_limit_spending_until_data_returns(weather: Weath
     weather.slice(load.pk)
     assert _sent(weather)[22:] == keys[21:]
     load.refresh_from_db()
-    assert (load.status, load.failures, load.attempts) == ("finished", 0, 4)
+    assert load.entry_complete_at is not None
+    assert (load.status, load.failures, load.attempts) == ("active", 0, 4)
     _assert_charges(weather, load, neighbor_load, total=24)
     assert weather_history_progress(plant, weather.clock.now).ready == ready_before + 2
 
 
-def test_finished_twentieth_miss_delays_the_next_load(weather: WeatherScenario) -> None:
+def test_finished_twentieth_miss_preserves_the_breaker_for_forward_work(
+    weather: WeatherScenario,
+) -> None:
     initial = _keys(20)
-    additional = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - 10 * DAY))
+    additional = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY + DAY))
     keys = [*initial, additional]
     production_days = sorted({key.first_hour.date() + DAY for key in initial})
-    plant = weather.plant(
-        first=FIRST_DAY, reference_days=(*production_days, additional.first_hour.date())
-    )
-    seed_held(plant, complete_horizon(FIRST_DAY).difference(keys))
+    plant = weather.plant(first=FIRST_DAY, reference_days=(*production_days, TODAY - DAY))
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR).difference(keys))
     for day in production_days:
         _record_production(plant, day)
     load = _load(weather, plant)
@@ -299,34 +297,40 @@ def test_finished_twentieth_miss_delays_the_next_load(weather: WeatherScenario) 
     weather.answer = missing_weather
     weather.slice(load.pk)
     load.refresh_from_db()
-    assert (load.status, load.attempts, load.calls, load.failures) == ("finished", 1, 20, 0)
+    assert load.entry_complete_at is not None
+    assert (load.status, load.attempts, charged(load), load.failures) == ("active", 1, 20, 0)
     assert load.lease_token is None
     due = weather.requests[-1][0] + HOUR
     assert _alarm(weather) == 1
     assert _breaker(load) == (20, due)
 
     weather.clock.advance(SECOND)
-    _record_production(plant, additional.first_hour.date())
+    _record_production(plant, TODAY - DAY)
     successor = _load(weather, plant)
-    assert successor.pk != load.pk
-    assert _pinned(successor, weather) == [additional]
+    assert successor == load
+    assert _pinned(successor, weather) == []
     assert _breaker(successor) == (20, due)
     weather.clock.now = due - SECOND
     assert weather.publish() == []
     weather.deliver(successor.pk)
-    _assert_charges(weather, load, successor, total=20)
-
-    weather.clock.now = due
+    _assert_charges(weather, load, total=20)
+    weather.clock.now = AS_OF.replace(hour=10) + DAY
+    seed_held(
+        plant,
+        complete_horizon(ANNUAL_FLOOR, TODAY + DAY) - complete_horizon(ANNUAL_FLOOR) - {additional},
+    )
+    assert _pinned(successor, weather) == [additional]
     weather.answer = weather_answer
     weather.slice(successor.pk)
     assert _sent(weather) == keys
     assert _alarm(weather) == 0
-    _assert_charges(weather, load, successor, total=21)
+    assert charged(successor) == 20
+    assert allowance_used(weather.clock.now) == 21
 
 
 @pytest.mark.parametrize("positive_after_nineteen", [False, True], ids=["trips", "resets"])
-def test_single_key_loads_share_the_weather_history_response_count(
-    weather: WeatherScenario, positive_after_nineteen: bool
+def test_single_request_slices_share_the_weather_history_response_count(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, positive_after_nineteen: bool
 ) -> None:
     first = date(2026, 4, 4)
     first_named = date(2026, 9, 1)
@@ -337,16 +341,18 @@ def test_single_key_loads_share_the_weather_history_response_count(
         *(WeatherKey(Model.ICON_GLOBAL, midnight(day)) for day in production_days[1:]),
     ]
     plant = weather.plant(first=first, reference_days=tuple(production_days))
-    seed_held(plant, complete_horizon(first).difference(sequence))
-    loads: list[WeatherHistoryLoad] = []
+    sequence.reverse()
+    seed_held(plant, complete_horizon(ANNUAL_FLOOR).difference(sequence))
+    original = weather.feeds(plant).get()
 
     for index, (key, day) in enumerate(zip(sequence, production_days, strict=True), 1):
         if index > 1:
             weather.clock.advance(SECOND)
         _record_production(plant, day)
         load = _load(weather, plant)
-        loads.append(load)
-        assert _pinned(load, weather) == [key]
+        assert load == original
+        assert _pinned(load, weather) == sequence[index - 1 :]
+        assert sequence[index - 1] == key
         if index == 20 and positive_after_nineteen:
             weather.answer = weather_answer
         elif index % 2 == 0:
@@ -356,16 +362,17 @@ def test_single_key_loads_share_the_weather_history_response_count(
         if index == 21 and not positive_after_nineteen:
             assert weather.publish() == []
             break
-        weather.slice(load.pk)
+        _short_claim(weather, monkeypatch, load.pk, 1)
         load.refresh_from_db()
-        assert (load.status, load.calls, load.failures) == ("finished", 1, 0)
+        assert (load.entry_complete_at is not None) == (index == 21)
+        assert (load.status, charged(load), load.failures) == ("active", index, 0)
         assert _sent(weather) == sequence[:index]
         assert _alarm(weather) == int(index == 20 and not positive_after_nineteen)
         assert _breaker(load)[0] == (
             index if index <= 19 or not positive_after_nineteen else index - 20
         )
 
-    _assert_charges(weather, *loads, total=21 if positive_after_nineteen else 20)
+    _assert_charges(weather, original, total=21 if positive_after_nineteen else 20)
 
 
 def test_short_claims_across_days_trip_before_buying_the_next_key(
@@ -376,7 +383,9 @@ def test_short_claims_across_days_trip_before_buying_the_next_key(
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
     weather.answer = missing_weather
-
+    seed_held(
+        plant, complete_horizon(ANNUAL_FLOOR, TODAY + 4 * DAY) - complete_horizon(ANNUAL_FLOOR)
+    )
     for sent in (6, 12, 18, 19):
         _short_claim(weather, monkeypatch, load.pk, 1 if sent == 19 else 6)
         assert _sent(weather) == keys[:sent]
@@ -424,7 +433,10 @@ def test_due_rechecks_that_miss_leave_the_response_count_alone(weather: WeatherS
     weather.slice(load.pk)
     assert _sent(weather) == keys
     load.refresh_from_db()
-    assert (load.status, load.calls, load.failures) == ("finished", 22, 0)
+    assert load.entry_complete_at is not None
+    assert (load.status, charged(load), load.failures) == ("active", 0, 0)
+    assert history_rows("WeatherPointRepairAllowance").get().calls == 22
+    assert allowance_used(weather.clock.now) == 22
     assert _breaker(load) == (0, None)
     assert _alarm(weather) == 0
     renewed = _receipt_rows(plant).filter(recorded_at__gt=weather.clock.now - DAY)
@@ -436,7 +448,7 @@ def test_recheck_misses_between_first_misses_neither_add_nor_reset(
 ) -> None:
     keys = _keys(23)
     plant = _plant(weather, keys)
-    _due_named_receipts(plant, keys[19:22], weather.clock.now)
+    _due_named_receipts(plant, keys[19:], weather.clock.now)
     load = _load(weather, plant)
     assert _pinned(load, weather) == keys
     weather.answer = missing_weather
@@ -448,6 +460,16 @@ def test_recheck_misses_between_first_misses_neither_add_nor_reset(
 
     weather.slice(load.pk)
     assert _sent(weather) == keys
+    assert _breaker(load) == (19, None)
+    assert charged(load) == 19
+    assert history_rows("WeatherPointRepairAllowance").get().calls == 4
+    weather.clock.now = AS_OF.replace(hour=10) + 2 * DAY
+    seed_held(
+        plant,
+        complete_horizon(ANNUAL_FLOOR, TODAY + 2 * DAY)
+        - complete_horizon(ANNUAL_FLOOR, TODAY + DAY),
+    )
+    weather.slice(load.pk)
     assert _breaker(load) == (20, weather.requests[-1][0] + HOUR)
     assert _alarm(weather) == 1
 
@@ -459,11 +481,8 @@ def test_first_load_after_the_upgrade_does_not_trip_on_converted_fixed_markers(
     fixed = [key for key in complete_horizon(first) if key.kind == "fixed_24h"][:22]
     plant = _plant(weather, fixed, first=first)
     converted_at = (AS_OF - 40 * DAY + HISTORY_RECHECK_INTERVAL).isoformat()
-    predecessor = history_load(
-        plant,
-        "finished",
-        finished_at=AS_OF - 40 * DAY,
-    )
+    predecessor = weather_feed(plant)
+    weather.feeds(plant).update(contract_sha256="f" * 64)
     _due_named_receipts(plant, fixed, datetime.fromisoformat(converted_at))
     history_rows("HostedRunRecheck").update(cause="legacy_ambiguous_recheck")
     load = _load(weather, plant)
@@ -476,7 +495,9 @@ def test_first_load_after_the_upgrade_does_not_trip_on_converted_fixed_markers(
     assert len(_sent(weather)) == len(fixed)
     assert set(_sent(weather)) == set(fixed)
     load.refresh_from_db()
-    assert (load.status, load.calls) == ("finished", 22)
+    assert load.entry_complete_at is not None
+    assert (load.status, charged(load)) == ("active", 0)
+    assert history_rows("WeatherPointRepairAllowance").get().calls == 22
     assert _breaker(load) == (0, None)
     assert _alarm(weather) == 0
 
@@ -525,6 +546,7 @@ def test_weather_faults_preserve_their_longer_retry_and_scope(
         weather.limits(1, 10000)
         weather.slice(load.pk)
         weather.limits(2500, 10000)
+        weather.reconcile()
         assert _alarm(weather) == 0
     weather.answer = lambda _: httpx.Response(status, headers={"Retry-After": "7200"})
     fault_at = weather.clock.now
@@ -532,8 +554,8 @@ def test_weather_faults_preserve_their_longer_retry_and_scope(
     load.refresh_from_db()
     due = fault_at + 2 * HOUR
     expected_calls = 21 if tripped else 2
-    assert (load.status, load.calls, load.failures, load.next_attempt_at) == (
-        "queued",
+    assert (load.status, charged(load), load.failures, load.next_attempt_at) == (
+        "active",
         expected_calls,
         1,
         due,
@@ -565,7 +587,7 @@ def test_validated_held_response_clears_no_data_count_but_not_a_transient_streak
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plant, load, (held, transient) = _first_misses(weather, monkeypatch, 1, 2)
-    weather.loads(plant).filter(pk=load.pk).update(failures=5)
+    weather.feeds(plant).filter(pk=load.pk).update(failures=5)
 
     def answer(request: httpx.Request) -> httpx.Response:
         if request_key(request) == held:
@@ -592,7 +614,7 @@ def test_young_trial_defers_its_key_and_preserves_the_hourly_delay(
     young = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY))
     (mature,) = _keys(1)
     plant = _plant(weather, [young, mature])
-    history_load(plant, "finished", no_data_count=20, next_trial_at=observed)
+    weather_feed(plant, "active", no_data_count=20, next_trial_at=observed)
     load = _load(weather, plant)
     assert _pinned(load, weather) == [young, mature]
     weather.answer = missing_weather
@@ -602,7 +624,7 @@ def test_young_trial_defers_its_key_and_preserves_the_hourly_delay(
     due = observed + HOUR
     assert _breaker(load) == (20, due)
     load.refresh_from_db()
-    assert (load.status, load.failures, load.lease_token) == ("queued", 0, None)
+    assert (load.status, load.failures, load.lease_token) == ("active", 0, None)
     assert (
         history_rows("HostedRunRecheck").get(cause="young_deferral").due_at
         == young.first_hour + DAY + 5 * HOUR
@@ -617,7 +639,9 @@ def test_young_trial_defers_its_key_and_preserves_the_hourly_delay(
     weather.slice(load.pk)
     assert _sent(weather) == [young, mature]
     load.refresh_from_db()
-    assert (load.status, load.failures) == ("finished", 0)
+    assert load.entry_complete_at is None
+    assert not _pinned(load, weather)
+    assert (load.status, load.failures) == ("active", 0)
     assert _breaker(load) == (0, None)
     _assert_charges(weather, load, total=2)
 
@@ -630,18 +654,21 @@ def test_refused_item_stays_settled_when_cap_interrupts_the_load(weather: Weathe
     weather.answer = missing_weather
     weather.slice(load.pk)
     load.refresh_from_db()
-    assert (load.status, load.calls) == ("limit", 1)
+    assert (load.status, charged(load)) == ("active", 1)
+    assert load.entry_limit_reached
     assert _sent(weather) == keys[:1]
     _assert_charges(weather, load, total=1)
 
     weather.limits(2500, 10000)
+    weather.reconcile()
     weather.clock.advance(HOUR)
     weather.slice(load.pk)
     assert _sent(weather) == keys
     load.refresh_from_db()
-    assert (load.status, load.failures, load.attempts) == ("finished", 0, 2)
+    assert load.entry_complete_at is not None
+    assert (load.status, load.failures, load.attempts) == ("active", 0, 2)
     _assert_charges(weather, load, total=2)
-    assert weather.loads(plant).count() == 1
+    assert weather.feeds(plant).count() == 1
 
 
 def _interrupt() -> None:
@@ -697,7 +724,8 @@ def test_refusal_receipt_commit_controls_redelivery(
     weather.slice(load.pk)
     assert _sent(weather) == (keys if committed else [keys[0], *keys])
     load.refresh_from_db()
-    assert (load.status, load.attempts, load.failures) == ("finished", 2, 0)
+    assert load.entry_complete_at is not None
+    assert (load.status, load.attempts, load.failures) == ("active", 2, 0)
     assert _breaker(load) == (2, None)
     _assert_charges(weather, load, total=2 if committed else 3)
     assert _receipt_rows(plant).count() == 2
@@ -717,12 +745,13 @@ def test_trip_and_final_disposition_survive_a_crash_after_the_twentieth_receipt(
         weather.slice(load.pk)
 
     load.refresh_from_db()
-    assert load.status == "loading"
+    assert load.status == "collecting"
     assert load.pending_attempt_token
     weather.clock.now = observed + LEASE
     weather.reconcile()
     load.refresh_from_db()
-    assert (load.status, load.calls, load.attempts, load.lease_token) == ("finished", 20, 2, None)
+    assert load.entry_complete_at is not None
+    assert (load.status, charged(load), load.attempts, load.lease_token) == ("active", 20, 2, None)
     assert _breaker(load) == (20, observed + HOUR)
     assert _alarm(weather) == 1
     assert (
@@ -742,24 +771,25 @@ def test_lease_expiring_during_remaining_work_check_rolls_back_the_trip(
 ) -> None:
     plant, load, (key,) = _first_misses(weather, monkeypatch, 19, 1)
 
-    def check_remaining_work(
-        scope: WeatherScope, candidate: WeatherHistoryLoad, now: datetime, first: date
-    ) -> Any:
-        work = remaining_work(scope, candidate, now, first)
+    def check_remaining_work(candidate: WeatherFeed, now: datetime) -> Any:
+        refresh_progress(candidate, now)
         assert _sent(weather)[-1] == key
-        assert not work.outstanding
+        assert candidate.entry_complete_at
         assert _receipt_rows(plant).count() == 20
         assert _breaker(load) == (20, now + HOUR)
         assert candidate.lease_expires_at is not None
         weather.clock.now = candidate.lease_expires_at
-        return work
 
     with monkeypatch.context() as query:
-        query.setattr(delivery, "remaining_work", check_remaining_work)
+        query.setattr(delivery, "refresh_progress", check_remaining_work)
         weather.slice(load.pk)
 
     load.refresh_from_db()
-    assert (load.status, load.attempts, load.lease_expires_at) == ("loading", 2, weather.clock.now)
+    assert (load.status, load.attempts, load.lease_expires_at) == (
+        "collecting",
+        2,
+        weather.clock.now,
+    )
     assert _breaker(load) == (19, None)
     assert _alarm(weather) == 0
     assert _receipt_rows(plant).count() == 20
@@ -767,7 +797,8 @@ def test_lease_expiring_during_remaining_work_check_rolls_back_the_trip(
     observed = weather.requests[-1][0]
     weather.reconcile()
     load.refresh_from_db()
-    assert (load.status, load.attempts, load.lease_token) == ("finished", 2, None)
+    assert load.entry_complete_at is not None
+    assert (load.status, load.attempts, load.lease_token) == ("active", 2, None)
     assert _sent(weather) == _keys(20)
     assert _breaker(load) == (20, observed + HOUR)
     assert _receipt_rows(plant).count() == 20
@@ -789,8 +820,8 @@ def test_two_trial_reservations_share_one_hourly_slot(
     _, load, keys = _trip(weather, monkeypatch)
     trial_at = weather.clock.now
     token = uuid4()
-    WeatherHistoryLoad.objects.filter(pk=load.pk).update(
-        status="loading", lease_token=token, lease_expires_at=trial_at + LEASE
+    WeatherFeed.objects.filter(pk=load.pk).update(
+        status="collecting", lease_token=token, lease_expires_at=trial_at + LEASE
     )
 
     def reserve(key: WeatherKey) -> ReservedCall | BusyItem | ReservationDecision:
@@ -828,7 +859,7 @@ def test_only_an_armed_trial_preserves_its_charge_and_defers_redelivery(
 
     write = (
         _interrupt_at_write(
-            WeatherHistoryLoad._meta.db_table,
+            "hosted_weather_weatherpointspend",
             LOAD_CALLS_UPDATE,
             committed=True,
             interrupt=reach_actor_deadline if interruption == "actor-deadline" else _interrupt,
@@ -844,7 +875,7 @@ def test_only_an_armed_trial_preserves_its_charge_and_defers_redelivery(
 
     if interruption == "actor-deadline":
         load.refresh_from_db()
-        assert (load.status, load.lease_token) == ("queued", None)
+        assert (load.status, load.lease_token) == ("active", None)
     if before_http:
         assert _sent(weather) == []
         weather.clock.now = trial_at + LEASE
@@ -1015,7 +1046,8 @@ def test_contended_history_reservation_rechecks_committed_evidence(
     assert _sent(weather) == _keys(expected)
     _assert_charges(weather, load, total=expected)
     load.refresh_from_db()
-    assert load.status == ("loading" if expires else "finished")
+    assert load.status == ("collecting" if expires else "active")
+    assert (load.entry_complete_at is None) == expires
     if collision == "acquisition":
         assert not rows.exists()
         assert list(_held_for(plant, key).values_list("fetched_at", "version")) == [(recorded, 1)]
@@ -1033,7 +1065,9 @@ def test_platform_observation_survives_lost_production_coverage(
     plant, load, (key,) = _first_misses(weather, monkeypatch, 1, 1, measured=False)
     deadline = weather.clock.now + SECOND
     jobs = EpiasCollectionJob.objects.filter(plant=plant)
-    assert jobs.update(status=EpiasJobStatus.PENDING, available_at=deadline, retry_until=deadline)
+    assert jobs.update(
+        status=EpiasJobStatus.PENDING, background=True, available_at=deadline, retry_until=deadline
+    )
     table = RECEIPT_TABLE if answer == "refusal" else f'"{HostedRun._meta.db_table}"'
 
     def expire_meter_evidence(
@@ -1056,19 +1090,20 @@ def test_platform_observation_survives_lost_production_coverage(
     assert jobs.filter(status=EpiasJobStatus.FAILED).exists()
     assert _sent(weather) == _keys(2)
     load.refresh_from_db()
-    assert load.status == "loading"
-    assert load.lease_expires_at is not None
-    assert weather.clock.now < load.lease_expires_at
+    assert load.status == "active"
+    assert load.lease_expires_at is None
+    assert weather.clock.now == deadline
     assert _pinned(load, weather) == []
-    assert _breaker(load) == (1, None)
+    assert _breaker(load) == (2 if answer == "refusal" else 0, None)
     assert _receipt_rows(plant).count() == (2 if answer == "refusal" else 1)
     assert _held_for(plant, key).exists() == (answer == "acquisition")
     _assert_charges(weather, load, total=2)
 
-    weather.clock.now = load.lease_expires_at
-    weather.slice(load.pk)
+    weather.clock.advance(LEASE)
+    assert weather.publish() == []
     load.refresh_from_db()
-    assert (load.status, load.lease_token) == ("finished", None)
+    assert load.entry_complete_at is not None
+    assert (load.status, load.lease_token) == ("active", None)
     assert _sent(weather) == _keys(2)
     _assert_charges(weather, load, total=2)
 
@@ -1079,10 +1114,8 @@ def test_concurrently_held_data_skips_a_due_trial_without_consuming_it(
     plant, load, keys = _trip(weather, monkeypatch)
     trial_at = weather.clock.now
 
-    def fill_first_after_listing(
-        candidate: WeatherHistoryLoad, site: Plant, now: datetime
-    ) -> tuple[HistoryItem, ...]:
-        items = delivery_items(candidate, site, now)
+    def fill_first_after_listing(candidate: WeatherFeed, now: datetime) -> tuple[HistoryItem, ...]:
+        items = delivery_items(candidate, now)
         if not weather.requests:
             committed_elsewhere(lambda: seed_held(plant, keys[:1]))
         return items
@@ -1102,53 +1135,50 @@ def _reconcile_phase(weather: WeatherScenario) -> str:
     return dict(phases(weather.actors, weather.clock.now))["reconcile"]().error
 
 
-def test_empty_pinned_candidate_backs_off_without_creating_a_load(
+def test_discovery_failure_backs_off_without_opening_a_feed(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     keys = _keys(1)
     affected = _plant(weather, keys)
     healthy = _plant(weather, keys, longitude=36)
-    monkeypatch.setattr(planner, "_planner", planner._Planner())
+    weather.feeds(affected).delete()
+    monkeypatch.setattr(planner, "_admissions", planner._Rotation())
     checks: list[datetime] = []
 
-    def narrowed(load: WeatherHistoryLoad, plant: Plant, now: datetime) -> tuple[HistoryItem, ...]:
-        if plant.pk == affected.pk:
-            checks.append(now)
-            return ()
-        return delivery_items(load, plant, now)
+    def unavailable(plant: Plant, now: datetime) -> bool:
+        assert plant.pk == affected.pk
+        checks.append(now)
+        raise RuntimeError("failed qualification")
 
     with monkeypatch.context() as mismatch:
-        mismatch.setattr(planner, "delivery_items", narrowed, raising=False)
+        mismatch.setattr(planner, "qualifying_feed_site", unavailable)
         with pytest.raises(ItemsFailedError) as error:
             _reconcile_phase(weather)
-        assert not weather.loads(affected).exists()
-        assert weather.publish() == []
+        assert not weather.feeds(affected).exists()
         assert error.value.count == 1
-        assert "weather_history_plan_failed" in caplog.text
-
+        assert "weather_feed_reconcile_failed" in caplog.text
         assert _reconcile_phase(weather) == ""
-        healthy_load = weather.loads(healthy).get()
+        healthy_load = weather.feeds(healthy).get()
         weather.slice(healthy_load.pk)
+        assert weather.publish() == []
         for elapsed in (SECOND, BACK_OFF - SECOND):
             weather.clock.now = AS_OF + elapsed
             assert _reconcile_phase(weather) == ""
             assert weather.publish() == []
-        assert not weather.loads(affected).exists()
+        assert not weather.feeds(affected).exists()
         assert checks == [AS_OF]
         assert allowance_used(weather.clock.now) == 1
-
     weather.clock.now = AS_OF + BACK_OFF
     assert _reconcile_phase(weather) == ""
-    load = weather.loads(affected).get()
+    load = weather.feeds(affected).get()
     weather.slice(load.pk)
-    assert weather.loads(affected).count() == 1
-    assert (weather.loads(affected).get().status, allowance_used(weather.clock.now)) == (
-        "finished",
-        2,
-    )
+    assert weather.feeds(affected).count() == 1
+    load.refresh_from_db()
+    assert load.entry_complete_at is not None
+    assert (load.status, allowance_used(weather.clock.now)) == ("active", 2)
 
 
-@pytest.mark.parametrize("already_created", [False, True], ids=["planning", "queued"])
+@pytest.mark.parametrize("already_created", [False, True], ids=["planning", "active"])
 def test_concurrent_fill_resolves_an_empty_weather_scope_without_planning_failure(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, already_created: bool
 ) -> None:
@@ -1159,55 +1189,56 @@ def test_concurrent_fill_resolves_an_empty_weather_scope_without_planning_failur
         committed_elsewhere(lambda: seed_held(plant, keys))
         weather.slice(load.pk)
         load.refresh_from_db()
-        assert (load.status, load.calls) == ("finished", 0)
+        assert load.entry_complete_at is not None
+        assert (load.status, charged(load)) == ("active", 0)
     else:
-        quote_times: list[datetime] = []
+        checks: list[datetime] = []
 
-        def quote(scope: WeatherScope, now: datetime) -> WeatherHistoryQuote:
-            quote_times.append(now)
-            return quote_scope(scope, now)
+        def fill(load: WeatherFeed, now: datetime) -> None:
+            checks.append(now)
+            refresh_progress(load, now)
+            if len(checks) == 1:
+                assert load.entry_complete_at is None
+                committed_elsewhere(lambda: seed_held(plant, keys))
 
-        def fill(load: WeatherHistoryLoad, plant: Plant, now: datetime) -> tuple[HistoryItem, ...]:
-            assert load._state.adding
-            committed_elsewhere(lambda: seed_held(plant, keys))
-            weather.clock.advance(SECOND)
-            return delivery_items(load, plant, now)
-
-        monkeypatch.setattr(planner, "quote_scope", quote)
-        monkeypatch.setattr(planner, "delivery_items", fill, raising=False)
+        monkeypatch.setattr(planner, "refresh_progress", fill)
         assert _reconcile_phase(weather) == ""
-        assert not weather.loads(plant).exists()
-        assert quote_times == [AS_OF, AS_OF]
-
+        assert weather.feeds(plant).get().entry_complete_at is None
+        assert _reconcile_phase(weather) == ""
+        assert weather.feeds(plant).get().entry_complete_at == AS_OF
+        assert checks == [AS_OF, AS_OF]
     weather.reconcile()
     assert weather.publish() == []
     assert not weather.requests
     assert allowance_used(weather.clock.now) == 0
 
 
-def test_reconcile_does_not_save_a_load_when_quiet_time_ends_during_its_quote(
+def test_reconcile_does_not_open_a_feed_when_quiet_time_ends_during_qualification(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     weather.clock.now = AS_OF.replace(hour=5, minute=24, second=59)
     plant = _plant(weather, _keys(1))
 
-    def quote_at_quiet_boundary(scope: WeatherScope, now: datetime) -> WeatherHistoryQuote:
-        quote = quote_scope(scope, now)
-        assert quote.planned == 1
+    weather.feeds(plant).delete()
+    from pyracast.method_forecasts.weather_feeds import qualifying_feed_site as qualify
+
+    def qualify_at_quiet_boundary(candidate: Plant, now: datetime) -> bool:
+        eligible = qualify(candidate, now)
+        assert eligible
         weather.clock.advance(SECOND)
-        return quote
+        return eligible
 
     with monkeypatch.context() as advancing:
-        advancing.setattr(planner, "quote_scope", quote_at_quiet_boundary)
+        advancing.setattr(planner, "qualifying_feed_site", qualify_at_quiet_boundary)
         assert _reconcile_phase(weather) == ""
-    assert not weather.loads(plant).exists()
+    assert not weather.feeds(plant).exists()
     assert weather.publish() == []
     assert not weather.requests
     assert allowance_used(weather.clock.now) == 0
 
     weather.clock.now = AS_OF
     load = _load(weather, plant)
-    assert load.planned == 1
+    assert len(delivery_items(load, weather.clock.now)) == 1
 
 
 def _irradiance_gap(request: httpx.Request, *, wind: bool) -> httpx.Response:
@@ -1300,8 +1331,8 @@ def test_history_needs_no_purchase_when_two_young_versions_cover_opposite_days(
     assert quote.keys == ()
     assert quote.ready == quote.total
     token = uuid4()
-    WeatherHistoryLoad.objects.filter(pk=load.pk).update(
-        status="loading", lease_token=token, lease_expires_at=AS_OF + LEASE
+    WeatherFeed.objects.filter(pk=load.pk).update(
+        status="collecting", lease_token=token, lease_expires_at=AS_OF + LEASE
     )
     assert (
         reservations.reserve_weather_call(load.pk, token, item, now=lambda: AS_OF)
@@ -1316,21 +1347,23 @@ def test_history_needs_no_purchase_when_two_young_versions_cover_opposite_days(
 def test_late_lower_weather_id_invalidates_an_idle_history_plan(weather: WeatherScenario) -> None:
     from tests.support.concurrency import behind_open_transaction
 
-    plant = _plant(weather, [])
     lower = WeatherKey(Model.ICON_GLOBAL, midnight(FIRST_DAY - 4 * DAY))
     higher = WeatherKey(Model.ICON_GLOBAL, midnight(FIRST_DAY - 3 * DAY))
 
+    plant = _plant(weather, [lower, higher])
+
     def plan() -> object:
         seed_held(plant, [higher])
-        planner.reconcile_weather_history(AS_OF)
-        return planner._planner.no_work[plant.pk]
+        planner.reconcile_weather_feeds(AS_OF)
+        return weather.feeds(plant).get().entry_complete_at
 
     _, cached = behind_open_transaction(
         lambda: seed_held(plant, [lower]), plan, expect_waiter="returns"
     )
     assert _held_for(plant, lower).get().pk < _held_for(plant, higher).get().pk
-    planner.reconcile_weather_history(AS_OF)
-    assert planner._planner.no_work[plant.pk] != cached
+    planner.reconcile_weather_feeds(AS_OF)
+    assert cached is None
+    assert weather.feeds(plant).get().entry_complete_at == AS_OF
 
 
 @pytest.mark.parametrize("case", ["night", "altitude", "zeros"])
@@ -1338,7 +1371,7 @@ def test_only_usable_daylight_closes_a_young_trial(weather: WeatherScenario, cas
     now = weather.clock.now
     key = WeatherKey(Model.ICON_GLOBAL, midnight(TODAY))
     plant = _plant(weather, [key])
-    history_load(plant, "finished", no_data_count=20, next_trial_at=now)
+    weather_feed(plant, "active", no_data_count=20, next_trial_at=now)
     load = _load(weather, plant)
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -1379,15 +1412,15 @@ def test_a_held_run_after_the_cutoff_cannot_trigger_a_duplicate_purchase(
     plant = _plant(weather, [key])
     now = weather.clock.now
     seed_held(plant, [key], fetched_at=now + SECOND)
-    planner.reconcile_weather_history(now)
-    assert not weather.loads(plant).exists()
-    assert planner._planner.no_work[plant.pk].reconsider_at == now
+    planner.reconcile_weather_feeds(now)
+    assert not weather.feeds(plant).get().entry_complete_at
+    assert weather.feeds(plant).get().next_work_at == now + SECOND
     pending = quote_weather_history(plant, now)
     assert pending.ready + 1 == pending.total
     assert not pending.keys
     weather.clock.advance(SECOND)
-    planner.reconcile_weather_history(weather.clock.now)
-    assert planner._planner.no_work[plant.pk].reconsider_at > weather.clock.now
+    planner.reconcile_weather_feeds(weather.clock.now)
+    assert weather.feeds(plant).filter(next_work_at__gt=weather.clock.now).exists()
     assert quote_weather_history(plant, weather.clock.now).ready == pending.total
     assert not weather.requests
 
@@ -1421,7 +1454,8 @@ def test_summer_history_counts_a_complete_run_after_its_permanent_leading_gap(
     plant = weather.plant(first=day)
     weather.connect(plant)
     keys = complete_horizon(day, day + 2 * DAY)
-    seed_held(plant, keys - {key}, fetched_at=weather.clock.now)
+    annual = complete_horizon(weather.feeds(plant).get().entry_first_day, day + 2 * DAY)
+    seed_held(plant, annual - {key}, fetched_at=weather.clock.now)
     weather.answer = recorded_history
     weather.slice(_load(weather, plant).pk)
 

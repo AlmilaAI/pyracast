@@ -7,10 +7,10 @@ from pyracast import schema_objects
 
 
 class Migration(migrations.Migration):
-    dependencies: ClassVar = [("metering", "0018_plant_code_proposal")]
+    dependencies: ClassVar = [("metering", "0023_shared_market_directory")]
 
     operations: ClassVar[list[Operation]] = [
-        *schema_objects.operations("metering", "0019_independent_connections"),
+        *schema_objects.operations("metering", "0024_independent_connections"),
         migrations.RemoveConstraint(
             model_name="epiasconnection",
             name="epiasconnection_held_code_uniq",

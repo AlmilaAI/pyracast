@@ -1,16 +1,23 @@
+from datetime import datetime, timedelta
+from typing import cast
+
 import psycopg
 import pytest
 from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
+from pyracast.epias import EpiasClient, EpiasPlant
 from pyracast.metering.code_state import workspace_code_state
+from pyracast.metering.directory_models import DirectoryEdition, DirectoryHead, DirectoryScope
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasMeterEvidence,
     PlantCodeProposal,
 )
 from pyracast.orchestration.dispatcher import _schedule_market
@@ -21,13 +28,36 @@ from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change
 from pyracast.trash import trash_region
 from tests.support.domain import NOW, System
+from tests.support.market_directory import UNRELATED, publish
 from tests.support.meter_periods import CODE, Meter, attach, detach
 from tests.support.migrations import forward, migrate
 from tests.support.plant_operations import make_plant
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("leaf")]
 
-BEFORE = ("metering", "0018_plant_code_proposal")
+BEFORE = ("metering", "0023_shared_market_directory")
+
+
+class _DirectoryStub:
+    def __init__(self, realtime: tuple[EpiasPlant, ...]) -> None:
+        self._realtime = realtime
+
+    def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        return self._realtime
+
+    def list_settlement_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+        return (UNRELATED,)
+
+
+def _publish_editions(
+    realtime: tuple[EpiasPlant, ...], now: datetime
+) -> tuple[DirectoryEdition, DirectoryEdition]:
+    client = cast(EpiasClient, _DirectoryStub(realtime))
+    rt = publish(DirectoryScope.REALTIME, client, now).published_edition
+    st = publish(DirectoryScope.SETTLEMENT, client, now).published_edition
+    assert rt is not None
+    assert st is not None
+    return rt, st
 
 
 def _inventory() -> dict[str, list[object]]:
@@ -40,6 +70,9 @@ def _inventory() -> dict[str, list[object]]:
             PlantConfiguration,
             EpiasConnection,
             EpiasConnectionRevision,
+            EpiasMeterEvidence,
+            DirectoryHead,
+            DirectoryEdition,
             PlantCodeProposal,
             EicVerification,
         )
@@ -130,20 +163,36 @@ def test_cutover_preserves_every_connection_disposition_and_reverses(
     _cutover()
 
 
-def _confirmed(system: System, plant: Plant, code: str = CODE) -> PlantCodeProposal:
+def _confirmed(
+    system: System,
+    plant: Plant,
+    code: str = CODE,
+    *,
+    provider_plant_id: int = 7,
+    realtime: DirectoryEdition | None = None,
+    settlement: DirectoryEdition | None = None,
+) -> PlantCodeProposal:
     proposal = PlantCodeProposal.objects.create(
         plant=plant,
         eic=code,
         outcome="matched",
         epias_name="Solar",
-        provider_plant_id=7,
+        provider_plant_id=provider_plant_id,
         proposed_by=system.member,
         proposed_at=NOW,
         origin="workspace",
+        requested_at=NOW,
         available_at=NOW,
         looked_up_at=NOW,
+        realtime_edition=realtime,
+        settlement_edition=settlement,
     )
+    proposal.freeze_offer()
+    proposal.save()
     proposal.accepted_version = workspace_code_state(plant).version
+    proposal.accepted_eic = code
+    proposal.accepted_realtime_id = provider_plant_id
+    proposal.accepted_registered_name = "Solar"
     proposal.accepted_by = system.member
     proposal.accepted_origin = "workspace"
     proposal.accepted_at = NOW
@@ -198,7 +247,9 @@ def test_zero_and_duplicate_revisions_are_refused_before_and_after_cutover(
 def test_first_dispatch_cannot_overwrite_history_ahead_of_the_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     migrate(BEFORE)
+    rt, st = _publish_editions((EpiasPlant(7, CODE, "Solar", "Solar"), UNRELATED), NOW)
     system, plant = make_plant(monkeypatch, label="ahead")
     meter = EpiasConnection.objects.create(
         plant=plant,
@@ -220,8 +271,8 @@ def test_first_dispatch_cannot_overwrite_history_ahead_of_the_connection(
             connected_at=NOW,
         )
     history = list(revisions.values())
-    proposal = _confirmed(system, plant)
-    waiting = _confirmed(*make_plant(monkeypatch, label="waiting"))
+    proposal = _confirmed(system, plant, realtime=rt, settlement=st)
+    waiting = _confirmed(*make_plant(monkeypatch, label="waiting"), realtime=rt, settlement=st)
     _cutover()
 
     with pytest.raises(ItemsFailedError) as failed:
@@ -241,6 +292,7 @@ def test_first_dispatch_cannot_overwrite_history_ahead_of_the_connection(
 def test_first_dispatch_only_connects_current_confirmations_including_missing_tails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     migrate(BEFORE)
     live, primary = make_plant(monkeypatch, label="live")
     attach(monkeypatch, primary, live.admin, NOW)
@@ -267,22 +319,31 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
                 connected_at=NOW,
             )
         legacy.append((system, meter, _confirmed(system, plant)))
-    held = {}
+    held: dict[str, Plant] = {}
+    extra_entries: list[EpiasPlant] = []
     restrictions: dict[str, dict[str, object]] = {
-        "pending": {"outcome": "pending"},
-        "failed": {"outcome": "failed"},
+        "pending": {"outcome": "pending", "requested_at": NOW + timedelta(seconds=1)},
         "ambiguous": {"outcome": "ambiguous"},
         "not_found": {"outcome": "not_found"},
         "unnamed": {"epias_name": " "},
         "manual_error": {"manual_error": "epias_plant_identity_mismatch"},
         "manual_only": {"manual_only": True},
         "verified_choice": {"operator_verified": True},
-        "stale": {"accepted_version": "0" * 64},
+        "stale": {"provider_plant_id": 9},
     }
     for reason, flags in restrictions.items():
-        proposal = _confirmed(*make_plant(monkeypatch, label=reason))
+        system, plant = make_plant(monkeypatch, label=reason)
+        code = f"40X{plant.pk:013d}" if reason in ("ambiguous", "not_found") else CODE
+        proposal = _confirmed(system, plant, code)
         PlantCodeProposal.objects.filter(pk=proposal.pk).update(**flags)
-        held[reason] = proposal
+        if reason == "ambiguous":
+            extra_entries.extend(
+                (
+                    EpiasPlant(700 + plant.pk, code, "Solar A", "A"),
+                    EpiasPlant(800 + plant.pk, code, "Solar B", "B"),
+                )
+            )
+        held[reason] = plant
     for status in ("pending", "suspended", "binned", "verification", "unconfirmed"):
         system, plant = make_plant(monkeypatch, label=f"excluded-{status}")
         proposal = _confirmed(system, plant)
@@ -292,8 +353,8 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
                 action="connect",
                 operator=system.admin,
                 expected_eic=CODE,
-                provider_plant_id=7,
-                available_at=NOW,
+                provider_plant_id=999,
+                requested_at=NOW + timedelta(seconds=1),
             )
         elif status == "unconfirmed":
             proposal.clear_acceptance()
@@ -301,20 +362,29 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
             trash_region(Member(system.member), system.tenant.pk, plant.region_id)
         else:
             Region.objects.filter(pk=plant.region_id).update(status=status)
-    for reason in ("stopped_by_pyracast", "identity_differs"):
+    for offset, reason in enumerate(("stopped_by_pyracast", "identity_differs"), start=1):
         system, plant = make_plant(monkeypatch, label=reason)
         code = f"40X{plant.pk:013d}"
+        provider_id = 1000 + offset
         EpiasConnection.objects.create(
             plant=plant,
-            provider_plant_id=7 if reason == "stopped_by_pyracast" else 8,
+            provider_plant_id=provider_id if reason == "stopped_by_pyracast" else provider_id + 10,
             enabled=False,
             reconnect_required=True,
             disconnect_cause="operator",
             eic=code,
         )
-        held[reason] = _confirmed(system, plant, code)
-    late = _confirmed(*make_plant(monkeypatch, label="late"))
+        _confirmed(system, plant, code, provider_plant_id=provider_id)
+        extra_entries.append(EpiasPlant(provider_id, code, "Solar", "Solar"))
+        held[reason] = plant
+    late_system, late_plant = make_plant(monkeypatch, label="late")
+    late = _confirmed(late_system, late_plant)
     PlantCodeProposal.objects.filter(pk=late.pk).update(epias_name="")
+    rt, st = _publish_editions(
+        (EpiasPlant(7, CODE, "Solar", "Solar"), UNRELATED, *extra_entries),
+        NOW,
+    )
+    PlantCodeProposal.objects.open().update(realtime_edition=rt, settlement_edition=st)
     before = _inventory()
     forward()
     assert _inventory() == before
@@ -324,11 +394,12 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
         assert set(
             EpiasConnection.objects.filter(enabled=True).values_list("plant_id", flat=True)
         ) == {primary.pk, waiting.plant_id, *(meter.plant_id for _, meter, _ in legacy)}
-        for reason, proposal in [*held.items(), ("unnamed", late)]:
-            proposal.refresh_from_db()
-            assert proposal.accepted_at is None
-            assert proposal.retired_at is None
-            state = workspace_code_state(proposal.plant).proposal
+        for reason, target in [*held.items(), ("unnamed", late_plant)]:
+            current = PlantCodeProposal.objects.open().get(plant=target)
+            if reason in ("unnamed", "stale", "stopped_by_pyracast", "identity_differs"):
+                assert current.accepted_at is None
+            assert current.retired_at is None
+            state = workspace_code_state(target).proposal
             expected = {"pending": "checking", "not_found": "not_found", "stale": "found"}.get(
                 reason, "needs_review"
             )
@@ -338,7 +409,7 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
                     "verified_choice" if reason == "manual_only" else reason
                 )
                 assert (
-                    PlantCodeProposal.objects.open().needs_review().filter(pk=proposal.pk).exists()
+                    PlantCodeProposal.objects.open().needs_review().filter(pk=current.pk).exists()
                 )
     for system, meter, proposal in legacy:
         meter.refresh_from_db()

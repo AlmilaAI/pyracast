@@ -12,6 +12,8 @@ A platform administrator opens one workspace from the console for a fixed time a
 - In Settings, a support visit sees the workspace administrator's EIC code panel: reads pass, writes pass only
   while editing is on and are refused with `SUPPORT_READ_ONLY` otherwise. Ordinary code changes on an approved
   plant happen in an editing visit, never confirming a mistyped-looking code.
+- Retrying confirmation checks current visit access and editing permission under lock before returning
+  a previous result. A replay records no second change.
 - During a visit, console connection and reconnection actions are blocked in every session of that
   operator. Workspace confirmation applies only to the selected plant and requires editing.
 - Editing needs an enrolled passkey and a passkey confirmation inside the confirmation window.

@@ -11,6 +11,7 @@ import {
     ForecastIntervals,
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
+import { ForecastBasisLine } from "./panel/forecast-basis";
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
@@ -33,7 +34,7 @@ export function ForecastPanel({
     const config = useTranslations("PlantConfiguration");
     const onboarding = useTranslations("PlantOnboarding");
     const canWrite = useWorkspaceCapabilities().write;
-    const intervalText = useTranslations("ForecastIntervals");
+    const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const [showFullDay, setShowFullDay] = useState(false);
     const day = shownDay(forecast);
@@ -59,7 +60,7 @@ export function ForecastPanel({
                             />
                         ))
                     ) : (
-                        <p>{t("no_forecast_for_this_day_yet")}</p>
+                        <p>{freshness("missing")}</p>
                     )}
                 </ForecastHeading>
                 {afterSummary}
@@ -68,6 +69,7 @@ export function ForecastPanel({
     const figure = day.kind === "issued" ? day.result : day.value;
     const scenario =
         day.kind === "issued" ? (forecast.outage_scenario ?? null) : null;
+    const explanation = day.kind === "issued" ? forecast : day.value;
     const affectedRows: Interval[] = scenario?.result.intervals ?? [];
     const intervals: Interval[] = figure.intervals ?? [];
     const allRows = scenarioIntervals(intervals, scenario && affectedRows);
@@ -106,25 +108,30 @@ export function ForecastPanel({
                 onChange={setShowFullDay}
             />
             {rows.length > 0 && (
-                <>
-                    <ForecastChart
-                        rows={rows}
-                        outlined={day.kind === "retrospective"}
-                        names={names}
-                        time={time}
-                    />
-                    <ForecastIntervals
-                        rows={rows}
-                        names={names}
-                        valueLabel={
-                            day.kind === "retrospective"
-                                ? intervalText("model_forecast")
-                                : undefined
-                        }
-                        label={t("hourly_values")}
-                        formatTime={time}
-                    />
-                </>
+                <ForecastChart
+                    rows={rows}
+                    outlined={day.kind === "retrospective"}
+                    names={names}
+                    time={time}
+                />
+            )}
+            <ForecastBasisLine
+                basis={explanation.forecast_basis}
+                state={explanation.assumed_state}
+                stopped={scenario?.status === "estimated"}
+            />
+            {rows.length > 0 && (
+                <ForecastIntervals
+                    rows={rows}
+                    names={names}
+                    valueLabel={
+                        day.kind === "retrospective"
+                            ? t("model_forecast")
+                            : undefined
+                    }
+                    label={t("hourly_values")}
+                    formatTime={time}
+                />
             )}
         </>
     );

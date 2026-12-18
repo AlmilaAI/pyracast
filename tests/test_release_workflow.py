@@ -261,6 +261,7 @@ def test_matrices_keep_every_concrete_part_independent() -> None:
 def test_each_part_count_is_written_once_in_its_matrix() -> None:
     text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     jobs = ci_jobs()
+    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 12
     for suite in ("python", "web"):
         part = jobs[f"{suite}_part"]
         parts = part["strategy"]["matrix"]["part"]
@@ -303,8 +304,10 @@ def test_part_limits_nest_from_test_to_job() -> None:
     assert pytest_settings["timeout_method"] == "thread"
     assert pytest_settings["faulthandler_timeout"] < test_limit
     (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
+    assert int(session) == 1920
+    assert tests["timeout-minutes"] == 39
     assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
-    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 38
+    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 44
     assert jobs["static"]["timeout-minutes"] == 15
     assert jobs["browser_scenarios"]["timeout-minutes"] == 15
 
@@ -314,7 +317,7 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
     assert [entry["run"] for entry in steps_running(python, "scripts/check.py")] == [
         "uv run --locked --no-sync --no-build python scripts/check.py --tests-only "
         "--shard ${{ matrix.part }}/${{ strategy.job-total }} "
-        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1560'
+        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1920'
     ]
     (tests,) = steps_running(python, "scripts/check.py")
     assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4", "PYRACAST_DEAD_PEER_TEST": "1"}
@@ -361,7 +364,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
             "same_tree",
         )
     } == {
-        "python_part": 38,
+        "python_part": 44,
         "web_part": 35,
         "python_coverage": 10,
         "web_coverage": 10,
@@ -2949,7 +2952,7 @@ def test_the_longest_chain_of_job_limits_on_a_merge_group_ends_inside_the_merge_
     chain = longest_chain_of_job_limits(jobs, "ci_result")
 
     assert chain <= MERGE_QUEUE_CHECK_TIMEOUT_MINUTES - RUNNER_PICKUP_MINUTES
-    assert chain == 68
+    assert chain == 74
 
 
 def test_nothing_dispatches_the_release_and_an_operator_dispatch_names_no_run() -> None:
@@ -3114,7 +3117,7 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
         **dict.fromkeys(("audit", "python_coverage", "web_coverage"), 10),
         **dict.fromkeys(("static", "browser_scenarios"), 15),
         **dict.fromkeys(("deployment", "web_part"), 35),
-        "python_part": 38,
+        "python_part": 44,
         "web_production": 45,
         "scientific": 20,
         "sonar": 15,

@@ -40,16 +40,18 @@ def test_missing_due_job_waits_only_to_fixed_deadline_then_sends_honest_unavaila
     schedule.save(update_fields=("times",))
     delivery_id = enqueue_due(MORNING)[0]
     deadline = MORNING + PREPARATION_GRACE
-    assert not process_notification(delivery_id, deadline - timedelta(seconds=1))
+    delivered = process_notification(delivery_id, deadline - timedelta(seconds=1))
+    assert not delivered
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert delivery.available_at == deadline
-    assert process_notification(delivery_id, deadline)
+    delivered = process_notification(delivery_id, deadline)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.snapshot_id is None
     assert delivery.region_revision == system.region.revision
     assert isinstance(delivery.prepared_message, dict)
     assert delivery.forecast_kind == "unavailable"
-    assert mail.outbox[0].subject.endswith(": no forecast for Wed 11 Nov")
+    assert mail.outbox[0].subject == "Site: no forecast for Wed 11 Nov · Tenant"
     assert "This email contains no figures." in mail.outbox[0].body
     assert "Forecast data" not in mail.outbox[0].body
     assert not mail.outbox[0].attachments
@@ -65,7 +67,8 @@ def test_credentials_rotated_or_auth_failed_preserves_approved_archived_email(
         credential_revision=2, authentication_failed_revision=2
     )
     delivery_id = enqueue_due(SLOT)[0]
-    assert process_notification(delivery_id, SLOT)
+    delivered = process_notification(delivery_id, SLOT)
+    assert delivered
     assert NotificationDelivery.objects.get(pk=delivery_id).method_issue_id == selected.pk
 
 
@@ -94,7 +97,8 @@ def test_shared_recipients_and_retries_keep_the_same_prepared_content(
         raise NotSentError
 
     with replying(fail):
-        assert not process_notification(delivery_id, SLOT)
+        delivered = process_notification(delivery_id, SLOT)
+        assert not delivered
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     original = delivery.prepared_message
     assert original is not None
@@ -102,7 +106,8 @@ def test_shared_recipients_and_retries_keep_the_same_prepared_content(
     assert attempted[0].bcc == ["default@example.com", "second@example.com"]
     issue(facts, TOMORROW, SLOT - timedelta(minutes=1), 75)
     Region.objects.filter(pk=system.region.pk).update(name="Changed after preparation")
-    assert process_notification(delivery.pk, delivery.available_at)
+    delivered = process_notification(delivery.pk, delivery.available_at)
+    assert delivered
     delivery.refresh_from_db()
     assert delivery.method_issue_id == old.pk
     assert delivery.prepared_message == original
@@ -122,7 +127,8 @@ def test_delivery_api_separates_complete_and_unavailable_forecasts(
         facts = enroll_reminder(system, monkeypatch)
         issue(facts, TOMORROW, NOW - timedelta(hours=1), 50)
     delivery_id = enqueue_due(SLOT)[0]
-    assert process_notification(delivery_id, SLOT)
+    delivered = process_notification(delivery_id, SLOT)
+    assert delivered
     payload = reminder_schedule_payload(schedule, SLOT)["deliveries"]
     assert isinstance(payload, list)
     assert payload[0]["forecast_status"] == ("saved_complete" if complete else "unavailable")
@@ -149,11 +155,13 @@ def test_morning_waits_without_an_explicit_provider_schedule(
     enqueue_due(slot)
     delivery = NotificationDelivery.objects.get(schedule__region=system.region, scheduled_for=slot)
     assert not CollectionJob.objects.filter(binding=system.binding, scheduled_for=slot).exists()
-    assert not process_notification(delivery.pk, slot)
+    delivered = process_notification(delivery.pk, slot)
+    assert not delivered
     delivery.refresh_from_db()
     assert delivery.prepared_message is None
     assert delivery.attempts == 0
-    assert process_notification(delivery.pk, slot + PREPARATION_GRACE)
+    delivered = process_notification(delivery.pk, slot + PREPARATION_GRACE)
+    assert delivered
 
 
 def test_notification_settings_remain_editable_after_provider_credentials_rotate() -> None:
@@ -184,7 +192,8 @@ def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
     facts = enroll_reminder(system, monkeypatch)
     issue(facts, TOMORROW, MORNING, 50, delay=timedelta(minutes=2))
     delivery_id = enqueue_due(SLOT)[0]
-    assert process_notification(delivery_id, SLOT)
+    delivered = process_notification(delivery_id, SLOT)
+    assert delivered
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     prepared_at = delivery.prepared_at
     assert prepared_at is not None
@@ -232,10 +241,11 @@ def test_two_clocks_a_day_send_two_editions_each_naming_its_own_clock(
     )
     for slot in (SLOT, SLOT + timedelta(hours=2)):
         delivery_id = enqueue_due(slot)[-1]
-        assert process_notification(delivery_id, slot)
+        delivered = process_notification(delivery_id, slot)
+        assert delivered
     morning, noon = mail.outbox
-    assert morning.subject.endswith(": forecast for Wed 11 Nov (10:00 edition)")
-    assert noon.subject.endswith(": forecast for Wed 11 Nov (12:00 edition)")
+    assert morning.subject == "Site: forecast for Wed 11 Nov · Tenant (10:00 edition)"
+    assert noon.subject == "Site: forecast for Wed 11 Nov · Tenant (12:00 edition)"
     assert morning.attachments[0][0].endswith("-2026-11-11-1000.xlsx")
     assert noon.attachments[0][0].endswith("-2026-11-11-1200.xlsx")
     assert morning.extra_headers["Message-ID"] != noon.extra_headers["Message-ID"]
@@ -261,10 +271,10 @@ def _schedule(system: System, recipients: list[str], times: list[str], now: date
         (
             ["default@example.com", "second@example.com"],
             ["10:00", "12:00"],
-            ["Wed 11 Nov (10:00 edition)", "Wed 11 Nov (12:00 edition)"],
+            ["Wed 11 Nov · Tenant (10:00 edition)", "Wed 11 Nov · Tenant (12:00 edition)"],
             ["-2026-11-11-1000.xlsx", "-2026-11-11-1200.xlsx"],
         ),
-        (["default@example.com"], ["12:00"], ["Wed 11 Nov"], ["-2026-11-11.xlsx"]),
+        (["default@example.com"], ["12:00"], ["Wed 11 Nov · Tenant"], ["-2026-11-11.xlsx"]),
     ],
     ids=["recipient added", "morning clock removed"],
 )
@@ -283,12 +293,13 @@ def test_a_send_queued_before_an_edit_counts_among_the_days_sends_while_it_can_b
     process_notification(morning_id, SLOT + timedelta(minutes=2))
     noon = SLOT + timedelta(hours=2)
     (noon_id,) = enqueue_due(noon)
-    assert process_notification(noon_id, noon)
+    delivered = process_notification(noon_id, noon)
+    assert delivered
     assert [message.subject for message in mail.outbox] == [
         f"Site: forecast for {day}" for day in subjects
     ]
     assert [message.attachments[0][0] for message in mail.outbox] == [
-        f"pyracast-site{end}" for end in files
+        f"pyracast-w{system.tenant.pk}-tenant-p{system.region.pk}-site{end}" for end in files
     ]
 
 
@@ -311,7 +322,8 @@ def test_a_clock_before_the_schedule_took_effect_does_not_make_the_only_send_an_
     )
     noon = SLOT + timedelta(hours=2)
     (delivery_id,) = enqueue_due(noon)
-    assert process_notification(delivery_id, noon)
+    delivered = process_notification(delivery_id, noon)
+    assert delivered
     (message,) = mail.outbox
-    assert message.subject.endswith(": forecast for Wed 11 Nov")
+    assert message.subject == "Site: forecast for Wed 11 Nov · Tenant"
     assert message.attachments[0][0].endswith("-2026-11-11.xlsx")

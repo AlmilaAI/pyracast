@@ -151,19 +151,28 @@ def issued_days(
 
 
 def issue_options(
-    plant_id: int, target_dates: Collection[date], *, known_by: datetime, today: date
+    plant_id: int,
+    target_dates: Collection[date],
+    *,
+    known_by: datetime,
+    today: date,
+    include_retrospective: bool = False,
 ) -> dict[date, tuple[ForecastOption, ...]]:
     hourly = KeyTransform("60", "payloads")
-    issues = (
-        _eligible_issues(plant_id, known_by)
-        .select_related("configuration")
-        .filter(
-            (Q(target_date__gte=today) & issue_at_current_location())
-            | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
-            version__in=METHOD_SERIES,
-            target_date__in=target_dates,
+    candidates = _eligible_issues(plant_id, known_by).filter(
+        (Q(target_date__gte=today) & issue_at_current_location())
+        | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
+        version__in=METHOD_SERIES,
+    )
+    if include_retrospective and target_dates:
+        candidates |= _retrospective_issues(
+            plant_id, min(target_dates), max(target_dates), today, known_by=known_by
         )
+    issues = (
+        candidates.select_related("configuration")
+        .filter(target_date__in=target_dates)
         .only(
+            "origin",
             "target_date",
             "slot_at",
             "issued_at",
@@ -182,6 +191,11 @@ def issue_options(
     by_day: defaultdict[date, list[ForecastOption]] = defaultdict(list)
     for issue in issues:
         day = issue.target_date
+        if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
+            by_day[day].append(
+                ForecastOption(issue.pk, issue.issued_at, day_ahead=True, slot_at=issue.slot_at)
+            )
+            continue
         try:
             total = _option_total(issue)
         except DamagedStoredDataError as damage:
@@ -359,23 +373,12 @@ def retrospective_days(
     plant_id: int, first: date, last: date, today: date
 ) -> dict[date, MethodIssue]:
     issues = (
-        _retrospective_issues(plant_id, first, last, today)
-        .only("target_date", "slot_at", "issued_at", "payloads")
+        _with_capacity(_retrospective_issues(plant_id, first, last, today))
+        .select_related("configuration")
+        .defer("steps", "stages", "outage_scenarios")
         .distinct("target_date")
     )
     return {issue.target_date: issue for issue in issues}
-
-
-def retrospective_options(
-    plant_id: int, first: date, last: date, today: date, *, known_by: datetime
-) -> dict[date, tuple[ForecastOption, ...]]:
-    slots = _retrospective_issues(plant_id, first, last, today, known_by=known_by).values_list(
-        "target_date", "pk", "slot_at", "issued_at"
-    )
-    by_day: defaultdict[date, list[ForecastOption]] = defaultdict(list)
-    for day, pk, slot_at, issued_at in slots:
-        by_day[day].append(ForecastOption(pk, issued_at, day_ahead=True, slot_at=slot_at))
-    return {day: tuple(options) for day, options in by_day.items()}
 
 
 def _retrospective_issues(

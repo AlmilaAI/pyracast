@@ -50,6 +50,7 @@ from pyracast.metering.official_schedules import (
 from pyracast.plants.models import Plant
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, System
+from tests.support.official_schedule import single_page_kgup_day, stored_snapshot
 from tests.support.official_schedule_jobs import MIDNIGHT
 from tests.support.plant_operations import make_plant
 
@@ -135,7 +136,7 @@ class AutomaticCatalog(EpiasClient):
             OfficialKgupHour(midnight(target_date) + timedelta(hours=hour), Decimal(8))
             for hour in range(24)
         )
-        return OfficialKgupDay(organization_id, uevcb_id, target_date, NOW, hours)
+        return single_page_kgup_day(organization_id, uevcb_id, target_date, NOW, hours)
 
 
 @pytest.fixture
@@ -200,9 +201,7 @@ def midnight(day: date) -> datetime:
 def archive(
     mapping: OfficialScheduleMapping, day: date, planned_mwh: int
 ) -> OfficialScheduleSnapshot:
-    snapshot = OfficialScheduleSnapshot.objects.create(
-        mapping=mapping, target_date=day, retrieved_at=NOW, content_sha256="0" * 64
-    )
+    snapshot = stored_snapshot(mapping, day, NOW, digest="0" * 64)
     OfficialScheduleHour.objects.create(
         snapshot=snapshot, interval_start=midnight(day), planned_mwh=Decimal(planned_mwh)
     )

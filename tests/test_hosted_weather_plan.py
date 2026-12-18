@@ -113,3 +113,60 @@ def test_the_recorded_public_answers_have_no_credential_and_fit_the_fixture_budg
         assert detail["params"]["longitude"] == "35.0"
         assert detail["sha256"] == hashlib.sha256(files[name]).hexdigest()
     assert b"apikey" not in files["manifest.json"].lower()
+
+
+def test_entry_coordinates_and_publications_are_fixed_at_opening() -> None:
+    from pyracast.hosted_weather.plan import DAY, feed_entry_plan, forward_published_items
+
+    zone = ZoneInfo("Europe/Istanbul")
+    opened = datetime(2026, 12, 14, 12, tzinfo=UTC)
+    today = opened.astimezone(zone).date()
+    with pytest.raises(ValueError, match="nonempty interval"):
+        feed_entry_plan(today, today, zone, opened)
+    items = feed_entry_plan(today - 365 * DAY, today, zone, opened)
+    assert len(set(items)) == len(items) == 1992
+    fixed = [item for item in items if item.kind == "fixed_24h"]
+    assert len(fixed) == 113 * 4
+    assert {item.window.start for item in fixed} == {
+        datetime(2025, 12, 13, tzinfo=UTC) + offset * DAY for offset in range(113)
+    }
+    assert all(item.window.end == item.window.start + DAY for item in fixed)
+    named = [item for item in items if item.kind == "single_run"]
+    assert min(i.window.start for i in named) == datetime(2026, 4, 2, tzinfo=UTC)
+    assert all(item.window.end == item.window.start + 3 * DAY for item in named)
+    assert {i.model for i in named if i.window.start == opened - timedelta(hours=12)} == set(Model)
+    assert not set(items).intersection(i for _, i in forward_published_items(opened, opened + DAY))
+    after = opened + timedelta(hours=12)
+    publications = forward_published_items(after, after + DAY)
+    assert [at - after for at, _ in publications] == [
+        timedelta(minutes=minute) for minute in (30, 120, 300, 330, 390, 480)
+    ]
+    for at, item in publications:
+        assert forward_published_items(at - datetime.resolution, at) == ((at, item),)
+        assert forward_published_items(at, at) == ()
+
+
+@pytest.mark.parametrize(("local", "hours"), [(date(2026, 3, 29), 23), (date(2025, 10, 26), 25)])
+def test_entry_covers_exact_utc_dates_over_clock_changes(local: date, hours: int) -> None:
+    from pyracast.hosted_weather.plan import DAY, feed_entry_plan
+
+    zone = ZoneInfo("Europe/Berlin")
+    first = datetime.combine(local, datetime.min.time(), zone).astimezone(UTC)
+    end = datetime.combine(local + DAY, datetime.min.time(), zone).astimezone(UTC)
+    assert end - first == timedelta(hours=hours)
+    items = feed_entry_plan(local, local + DAY, zone, end)
+    assert {item.window.start.date() for item in items} == {local - DAY, local}
+    assert len(items) == 8
+    assert all(item.window.start < end and item.window.end > first for item in items)
+
+
+def test_january_entry_excludes_the_new_local_day() -> None:
+    from pyracast.hosted_weather.plan import DAY, feed_entry_plan
+
+    end = date(2026, 1, 15)
+    items = feed_entry_plan(
+        end - 365 * DAY, end, ZoneInfo("Europe/Istanbul"), datetime(2026, 1, 15, 18, tzinfo=UTC)
+    )
+    assert len(items) == 366 * 4
+    assert min(i.window.start for i in items) == datetime(2025, 1, 14, tzinfo=UTC)
+    assert max(i.window.start for i in items) == datetime(2026, 1, 14, tzinfo=UTC)

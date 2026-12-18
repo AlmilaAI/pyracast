@@ -41,6 +41,7 @@ from pyracast.plants.capacity import (
     local_day,
 )
 from pyracast.plants.events import record_plant_event
+from pyracast.plants.measurements import unbound_observation_floor
 from pyracast.plants.models import (
     COMPARED_CONFIGURATION_FIELDS,
     CalibrationRun,
@@ -200,10 +201,12 @@ def activate_configuration(
 
 def _enqueue_initial_metering(plant: Plant, previous_configuration: int | None) -> None:
     from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
-    from pyracast.metering.scheduler import enqueue_initial_backfill
+    from pyracast.metering.scheduler import enqueue_initial_backfill, record_knowledge
 
     if previous_configuration is not None:
         EpiasCollectionJob.supersede_configuration(previous_configuration)
+    else:
+        record_knowledge(plant.pk)
     connection = EpiasConnection.objects.filter(plant=plant, enabled=True).first()
     if connection is not None:
         enqueue_initial_backfill(connection, timezone.now())
@@ -464,7 +467,10 @@ def request_calibration(
         watermark = (
             ProductionObservation.objects.filter(
                 manual_observation_scope(
-                    plant.pk, configuration.measurement_basis, configuration.code_run
+                    plant.pk,
+                    configuration.measurement_basis,
+                    configuration.code_run,
+                    unbound_floor=unbound_observation_floor(plant.pk, now),
                 ),
                 created_at__lte=now,
             ).aggregate(last=Max("pk"))["last"]

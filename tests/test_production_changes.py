@@ -4,6 +4,7 @@ from dataclasses import replace as dc_replace
 from datetime import date, datetime, timedelta
 from threading import Barrier
 from typing import Any, Self, cast
+from uuid import uuid4
 
 import pytest
 from django.contrib.auth.models import User
@@ -14,6 +15,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.change_requests.operations import submit_production, withdraw_request
 from pyracast.epias import EpiasPlant
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.operations import finish_incident
@@ -50,10 +52,17 @@ from pyracast.plants.production_changes import (
     prepare_production_changes,
     production_change_warnings,
 )
+from tests.support.change_request_boundaries import make_request_case, review_fingerprint
 from tests.support.domain import NOW, System, declared_start
 from tests.support.errors import raises_code
 from tests.support.incident_calibration import incident
-from tests.support.meter_periods import OTHER_CODE, Meter, attach, release
+from tests.support.meter_periods import (
+    OTHER_CODE,
+    Meter,
+    attach,
+    record_settlement_identity,
+    release,
+)
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
 from tests.support.production_changes import edit, provider, revert_token, write
@@ -81,7 +90,16 @@ def test_correction_survives_imports_and_revert_uses_latest_provider(
     assert row["effective"]["energy_mwh"] == 3.5
     assert row["effective"]["source_kind"] == "manual"
     assert row["provider_originals"][0]["energy_mwh"] == 30
-    assert row["provider_originals"][0]["snapshot_id"] == newer.pk
+    assert row["provider_originals"] == [
+        {
+            "starts_at": slot,
+            "ends_at": slot + timedelta(hours=1),
+            "energy_mwh": 30,
+            "quality": "valid",
+            "source_kind": "realtime_generation",
+            "provisional": True,
+        }
+    ]
     assert ProductionObservation.objects.get(pk=first).recorded_by_id == system.member.pk
     assert row["can_edit"]
     assert row["can_revert"]
@@ -173,6 +191,177 @@ def _post(client: Client, path: str, body: dict[str, Any]) -> dict[str, Any]:
     response = client.post(path, body, content_type="application/json")
     assert response.status_code == 200, response.json()
     return cast(dict[str, Any], response.json())
+
+
+def test_settlement_original_wins_once_per_hour(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    source = _current_cfg(plant), provider(system, plant)
+    settled = acquisition(source, "settlement_injection", values=["12"] * 24)
+    acquisition(source, minute=1)
+    start, end = local_day_bounds(DAY, system.binding.timezone)
+    selected, _ = select_measurements(source[0], start, end, NOW)
+    assert len(selected) == 24
+    assert all(row.snapshot == settled for row in selected)
+    history = production_history(plant, start_date=DAY, end_date=DAY)
+    client, base = _production_api(system, plant)
+    public = client.get(base, {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()}).json()
+    for result in (history, public):
+        assert len(result["intervals"]) == 24
+        for interval in result["intervals"]:
+            assert interval["provider_originals"] == [
+                {
+                    "starts_at": interval["starts_at"],
+                    "ends_at": interval["ends_at"],
+                    "energy_mwh": 12,
+                    "quality": "valid",
+                    "source_kind": "settlement_injection",
+                    "provisional": False,
+                }
+            ]
+
+
+@pytest.mark.parametrize("change", ["equal", "energy", "quality", "settled", "revision"])
+def test_review_and_reversal_follow_visible_meter_results(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    case = make_request_case(monkeypatch)
+    system, plant = case.system, case.plant
+    config = _current_cfg(plant)
+    source = config, provider(system, plant)
+    first = acquisition(source)
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    slot = start + timedelta(hours=10)
+    hour = timedelta(hours=1)
+    revision = write(system, plant, [edit(slot, 3)])["ids"][0]
+    proposal = submit_production(
+        *case.scope(case.proposer),
+        configuration_id=config.pk,
+        unit="MWh",
+        changes=[edit(slot + hour, 4)],
+        reason="Meter correction",
+        idempotency_key=uuid4(),
+    )
+    fingerprint = review_fingerprint(case, proposal)
+    client, base = _production_api(system, plant)
+    dates = {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()}
+    before = client.get(base, dates)
+    assert before.status_code == 200
+    action = base + "changes/"
+    approval = case.detail_path(proposal) + "approve/"
+    correction = {
+        "starts_at": (slot - hour).isoformat(),
+        "ends_at": slot.isoformat(),
+        "action": "set",
+        "energy": 2,
+        "expected_revision_id": None,
+    }
+    undo = {
+        "starts_at": slot.isoformat(),
+        "ends_at": (slot + hour).isoformat(),
+        "action": "revert",
+        "expected_revision_id": revision,
+    }
+    batch = {"configuration_id": config.pk, "unit": "MWh", "changes": [correction, undo]}
+    preview = _post(client, action + "preview/", batch)
+    token = preview["changes"][1]["revert_effective"]["token"]
+    assert token == _shown(client, base, slot)["revert_effective"]["token"]
+    payload: dict[str, Any] = batch | {
+        "changes": [correction, undo | {"expected_revert_token": token}]
+    }
+    if change == "quality":
+        incident(system, plant, slot, slot + 2 * hour)
+    elif change == "revision":
+        write(system, plant, [edit(slot, 5, revision_id=revision), edit(slot + hour, 6)])
+    else:
+        second = acquisition(
+            source,
+            "settlement_injection" if change == "settled" else "realtime_generation",
+            minute=7,
+            values=["30" if change == "energy" else "26"] * 24,
+            raw_payload={"batch": 2},
+            content_sha256="b" * 64,
+        )
+        assert first.pk != second.pk
+        assert first.collected_at < second.collected_at
+        assert first.available_at < second.available_at
+    after = client.get(base, dates)
+    assert after.status_code == 200
+    rows = ProductionObservation.objects.filter(plant=plant)
+    count = rows.count()
+    if change != "equal":
+        for url, body, code in (
+            (action, payload, "production_revision_changed"),
+            (approval, {"review_fingerprint": fingerprint}, "review_context_changed"),
+        ):
+            response = client.post(url, body, content_type="application/json")
+            assert response.status_code == 409, response.content
+            assert response.json()["code"] == code
+            assert rows.count() == count
+        refreshed = _shown(client, base, slot)
+        payload["changes"][1].update(
+            expected_revision_id=refreshed["revision_id"],
+            expected_revert_token=refreshed["revert_effective"]["token"],
+        )
+        fingerprint = review_fingerprint(case, proposal)
+    else:
+        assert _post(client, action + "preview/", batch) == preview
+        assert review_fingerprint(case, proposal) == fingerprint
+    applied = _post(client, action, payload)
+    assert applied["created"] == 2
+    assert _post(client, action, payload)["ids"] == applied["ids"]
+    assert rows.count() == count + 2
+    if change == "revision":
+        withdraw_request(Member(case.proposer), system.tenant.pk, proposal.pk)
+        head = _shown(client, base, slot + hour)["revision_id"]
+        proposal = submit_production(
+            *case.scope(case.proposer),
+            configuration_id=config.pk,
+            unit="MWh",
+            changes=[edit(slot + hour, 4, revision_id=head)],
+            reason="Updated correction",
+            idempotency_key=uuid4(),
+        )
+        approval = case.detail_path(proposal) + "approve/"
+        fingerprint = review_fingerprint(case, proposal)
+    _post(client, approval, {"review_fingerprint": fingerprint})
+    assert rows.count() == count + 3
+    if change == "equal":
+        assert before.content == after.content
+
+
+def test_correction_checks_the_manual_revision_after_a_meter_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    config = _current_cfg(plant)
+    source = config, provider(system, plant)
+    acquisition(source)
+    client, base = _production_api(system, plant)
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    hour = timedelta(hours=1)
+    row = {
+        "action": "set",
+        "starts_at": start.isoformat(),
+        "ends_at": (start + hour).isoformat(),
+        "expected_revision_id": _shown(client, base, start)["revision_id"],
+        "energy": 4,
+    }
+    payload = {"configuration_id": config.pk, "unit": "MWh", "changes": [row]}
+    acquisition(source, minute=9, values=["30"] * 24)
+    url = base + "changes/"
+    [revision] = _post(client, url, payload)["ids"]
+    changes = [
+        row | {"starts_at": (start + hour).isoformat(), "ends_at": (start + 2 * hour).isoformat()},
+        row | {"energy": 5},
+    ]
+    write(system, plant, [edit(start, 6, revision_id=revision)])
+    changes[1]["expected_revision_id"] = revision
+    stale = client.post(url, payload | {"changes": changes}, content_type="application/json")
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "production_revision_changed"
+    assert ProductionObservation.objects.filter(plant=plant).count() == 2
+    changes[1]["expected_revision_id"] = _shown(client, base, start)["revision_id"]
+    assert _post(client, url, payload | {"changes": changes})["created"] == 2
 
 
 def _upload(
@@ -1412,8 +1601,7 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
         ],
     )
     conn = connect(plant, system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     plant.refresh_from_db()
     cfg = _current_cfg(plant)
     assert cfg.code_run == 1
@@ -1907,8 +2095,7 @@ def test_direct_undo_refuses_when_settlement_changes_displayed_outcome_and_prese
     h11 = start + timedelta(hours=11)
 
     conn = connect(plant, system.admin)
-    conn.settlement_plant_id = 77
-    conn.save(update_fields=("settlement_plant_id",))
+    record_settlement_identity(conn, 77)
     plant.refresh_from_db()
     cfg = _current_cfg(plant)
 

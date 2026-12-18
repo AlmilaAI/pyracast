@@ -28,6 +28,7 @@ from pyracast.plants.measurements import (
     revert_outcome,
     select_measurements,
     select_provider_measurements,
+    unbound_observation_floor,
 )
 from pyracast.plants.models import Plant, PlantCapacity, PlantConfiguration
 from pyracast.plants.observations import manual_observation_scope
@@ -339,7 +340,12 @@ def review_context(
             overlaps |= Q(starts_at__lt=item.ends_at, ends_at__gt=item.starts_at)
         context["heads"] = list(
             plant.productionobservation_set.filter(
-                manual_observation_scope(plant.pk, target.measurement_basis, target.code_run),
+                manual_observation_scope(
+                    plant.pk,
+                    target.measurement_basis,
+                    target.code_run,
+                    unbound_floor=unbound_observation_floor(plant.pk, timezone.now()),
+                ),
                 overlaps,
                 is_current=True,
             )

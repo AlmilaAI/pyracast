@@ -10,28 +10,51 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Q, QuerySet
-from django.db.models.functions import Coalesce
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.collection_window import nightly_window
-from pyracast.metering.meter_periods import meter_period_jobs
+from pyracast.metering.meter_periods import (
+    meter_period_jobs,
+    settlement_collection_eligible,
+)
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
+    MeterWithdrawal,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.operations import locked_metering_plant
 from pyracast.plants.models import PlantConfiguration, active_plant
 from pyracast.plants.operations import configuration_is_current
-from pyracast.regions.models import approved_at_current_revision
+
+__all__ = [
+    "HISTORY_DAYS",
+    "HORIZON_DAYS",
+    "INITIAL_SETTLEMENT_MONTHS",
+    "MARKET_ZONE",
+    "REPAIRS_PER_NIGHT",
+    "REPAIR_NIGHTS",
+    "ROLLING_DAYS",
+    "ROLLING_MONTHS",
+    "ProductionRange",
+    "enqueue_connection",
+    "enqueue_due_epias_jobs",
+    "enqueue_initial_backfill",
+    "enqueue_settlement_backfill",
+    "production_range",
+    "provider_plant",
+    "record_knowledge",
+    "repair_connection",
+    "uncollected_initial_slots",
+]
 
 MARKET_ZONE = ZoneInfo("Europe/Istanbul")
 INITIAL_SETTLEMENT_MONTHS = 12
-SETTLEMENT_RECHECK = timedelta(days=1)
 HISTORY_DAYS = 366
 HORIZON_DAYS = 90
 ROLLING_DAYS = 7
@@ -193,17 +216,20 @@ def _initial_batch(
     now: datetime,
 ) -> tuple[ProductionRange, set[tuple[str, date]]]:
     """The initial range without the slots the meter period collected or the activation holds
-    at another time, and the slots among them the activation already holds at `slot` (any job
-    there, since the slot key admits no second one)."""
+    at another time. Only non-superseded jobs occupy the activation slot."""
     if slot > now:
         return ProductionRange(), set()
     eligible = _initial_range(connection, slot, now)
-    if connection.settlement_plant_id is None:
+    if not settlement_collection_eligible(connection):
         eligible = ProductionRange(eligible.realtime_days)
     oldest = _oldest_target(eligible)
     if oldest is None:
         return eligible, set()
-    jobs = _connection_jobs(connection, configuration).filter(target_date__gte=oldest)
+    jobs = (
+        _connection_jobs(connection, configuration)
+        .filter(target_date__gte=oldest)
+        .exclude(status=EpiasJobStatus.SUPERSEDED)
+    )
     activation = jobs.filter(connection_revision=connection.revision)
     at_slot = _job_slots(activation.filter(scheduled_for=slot))
     elsewhere = _whole_slots_of_the_meter(connection, activation.exclude(scheduled_for=slot))
@@ -288,7 +314,7 @@ def enqueue_connection(
     days = eligible.realtime_days if initial else eligible.realtime_days[:ROLLING_DAYS]
     for day in days:
         deadline = retry_until if not initial or day == yesterday else None
-        job, _ = EpiasCollectionJob.objects.get_or_create(
+        job, _ = EpiasCollectionJob.objects.exclude(status=EpiasJobStatus.SUPERSEDED).get_or_create(
             connection=connection,
             plant=plant,
             connection_revision=connection.revision,
@@ -308,18 +334,17 @@ def enqueue_connection(
                 background=False, retry_until=deadline, dispatched_at=None
             )
         jobs.append(job.pk)
-    if connection.settlement_plant_id is not None:
-        month_limit = INITIAL_SETTLEMENT_MONTHS if initial else 3 if today.weekday() == 0 else 2
-        jobs.extend(
-            _enqueue_settlement_months(
-                connection,
-                configuration,
-                eligible.settlement_months[:month_limit],
-                scheduled_for,
-                now,
-                None if initial else retry_until,
-            )
+    month_limit = INITIAL_SETTLEMENT_MONTHS if initial else 3 if today.weekday() == 0 else 2
+    jobs.extend(
+        _enqueue_settlement_months(
+            connection,
+            configuration,
+            eligible.settlement_months[:month_limit],
+            scheduled_for,
+            now,
+            None if initial else retry_until,
         )
+    )
     return jobs
 
 
@@ -331,9 +356,11 @@ def _enqueue_settlement_months(
     now: datetime,
     retry_until: datetime | None,
 ) -> list[int]:
+    if not settlement_collection_eligible(connection):
+        return []
     jobs = []
     for month_start, month_end in months:
-        job, _ = EpiasCollectionJob.objects.get_or_create(
+        job, _ = EpiasCollectionJob.objects.exclude(status=EpiasJobStatus.SUPERSEDED).get_or_create(
             connection=connection,
             plant_id=connection.plant_id,
             connection_revision=connection.revision,
@@ -359,7 +386,7 @@ def _horizon(connection: EpiasConnection, today: date) -> dict[tuple[str, date],
         (EpiasSourceKind.REALTIME_GENERATION, day): None
         for day in eligible.realtime_days[ROLLING_DAYS:]
     }
-    if connection.settlement_plant_id is not None:
+    if settlement_collection_eligible(connection):
         for month_start, month_end in eligible.settlement_months[ROLLING_MONTHS:]:
             slots[(EpiasSourceKind.SETTLEMENT_INJECTION, month_start)] = month_end
     return slots
@@ -402,7 +429,11 @@ def repair_connection(
     if not horizon:
         return []
     oldest = min(target for _, target in horizon)
-    jobs = _connection_jobs(connection, configuration).filter(target_date__gte=oldest)
+    jobs = (
+        _connection_jobs(connection, configuration)
+        .filter(target_date__gte=oldest)
+        .exclude(status=EpiasJobStatus.SUPERSEDED)
+    )
     kinds_and_dates = ("source_kind", "target_date")
     tonight = set(_slots(jobs.filter(scheduled_for=slot).values_list(*kinds_and_dates)))
     busy = set(
@@ -412,13 +443,25 @@ def repair_connection(
             )
         )
     )
-    collected = set(
-        _slots(
-            EpiasSnapshot.objects.filter(
-                job__in=jobs.values("pk"), target_date__gte=oldest
-            ).values_list(*kinds_and_dates)
-        )
+    snapshots = list(
+        EpiasSnapshot.objects.filter(
+            job__in=jobs.values("pk"), target_date__gte=oldest
+        ).values_list("source_kind", "target_date", "meter_publication_id", "available_at")
     )
+    notices = MeterWithdrawal.by_publication(
+        {pk for _, _, pk, _ in snapshots if pk is not None}, now
+    )
+    last_read: dict[tuple[str, date], datetime] = {}
+    withdrawn: dict[tuple[str, date], datetime] = {}
+    for kind, day, publication, available in snapshots:
+        key = _slot(kind, day)
+        last_read[key] = max(last_read.get(key, available), available)
+        for notice in notices.get(publication or 0, []):
+            if notice.overlaps_day(day):
+                withdrawn[key] = max(withdrawn.get(key, notice.effective_at), notice.effective_at)
+    collected = {
+        key for key, at in last_read.items() if key not in withdrawn or at >= withdrawn[key]
+    }
     failures = _failed_repairs(connection, jobs)
     candidates = sorted(
         (
@@ -430,7 +473,7 @@ def repair_connection(
         reverse=True,
     )
     for kind, target in candidates[: max(REPAIRS_PER_NIGHT - len(tonight & horizon.keys()), 0)]:
-        EpiasCollectionJob.objects.get_or_create(
+        EpiasCollectionJob.objects.exclude(status=EpiasJobStatus.SUPERSEDED).get_or_create(
             connection=connection,
             plant_id=connection.plant_id,
             connection_revision=connection.revision,
@@ -477,74 +520,11 @@ def enqueue_due_epias_jobs(*, now: datetime | None = None) -> list[int]:
     return list(dict.fromkeys(chain.from_iterable(batches)))
 
 
-def settlement_check_due(connection: EpiasConnection, now: datetime) -> bool:
-    configuration = connection.plant.current_configuration
-    return (
-        configuration is not None
-        and _settlement_window_due(connection, now)
-        and configuration_is_current(configuration)
-    )
-
-
-def _settlement_window_due(connection: EpiasConnection, now: datetime) -> bool:
-    return (
-        connection.enabled
-        and connection.settlement_plant_id is None
-        and (
-            connection.settlement_checked_at is None
-            or connection.settlement_checked_at <= now - SETTLEMENT_RECHECK
-        )
-        and _daily_window(connection, now) is not None
-    )
-
-
-def due_settlement_connections(now: datetime, limit: int) -> list[EpiasConnection]:
-    rows = EpiasConnection.objects.filter(
-        active_plant("plant__"),
-        approved_at_current_revision("plant__region__"),
-        Q(settlement_checked_at__isnull=True)
-        | Q(settlement_checked_at__lte=now - SETTLEMENT_RECHECK),
-        enabled=True,
-        settlement_plant_id__isnull=True,
-        plant__current_configuration__region_revision=F("plant__region__approved_revision"),
-        plant__current_configuration__region_id=F("plant__region_id"),
-        plant__current_configuration__plant_id=F("plant_id"),
-    )
-    zones = rows.order_by().values_list("plant__region__timezone", flat=True).distinct()
-    active_windows = Q()
-    for zone in zones:
-        window = _open_night(zone, now)
-        if window is not None:
-            active_windows |= Q(plant__region__timezone=zone, updated_at__lte=window[0])
-    if not active_windows:
-        return []
-    return list(
-        rows.filter(active_windows)
-        .select_related("plant__region", "plant__current_configuration")
-        .order_by(Coalesce(F("settlement_checked_at") + SETTLEMENT_RECHECK, "updated_at"), "pk")[
-            :limit
-        ]
-    )
-
-
-def settlement_candidate(now: datetime) -> tuple[datetime, int] | None:
-    candidates = due_settlement_connections(now, 1)
-    if not candidates:
-        return None
-    row = candidates[0]
-    due_at = (
-        row.settlement_checked_at + SETTLEMENT_RECHECK
-        if row.settlement_checked_at
-        else row.updated_at
-    )
-    return due_at, row.pk
-
-
 def enqueue_settlement_backfill(connection: EpiasConnection, now: datetime) -> list[int]:
     configuration = connection.plant.current_configuration
     if (
         configuration is None
-        or connection.settlement_plant_id is None
+        or not settlement_collection_eligible(connection)
         or not configuration_is_current(configuration)
     ):
         return []

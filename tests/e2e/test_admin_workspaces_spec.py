@@ -9,15 +9,16 @@ from tests.support.browser import run_spec, seed_accounts, seed_forecast_days, s
 from tests.support.gateway import Gateway
 from tests.support.hosted_weather import refuse_socket
 from tests.support.weather_loads import (
+    ANNUAL_FLOOR,
     AS_OF,
     DAY,
     HOUR,
     TODAY,
     WeatherScenario,
     complete_horizon,
-    history_load,
     missing_weather,
     seed_held,
+    weather_feed,
 )
 from tests.support.weather_loads import weather as weather
 
@@ -71,7 +72,7 @@ def test_weather_history_preparation_reflows_in_both_languages(
     plant = weather.plant("Weather history plant")
     weather.connect(plant)
     assert 'id="weather-history"' in weather.page(plant)
-    history_load(plant, "stopped", calls=6, failures=6, stop_reason="provider_unavailable")
+    weather_feed(plant, "stopped", calls=6, failures=6, stop_reason="provider_unavailable")
 
     first = TODAY - 7 * DAY
     horizon = complete_horizon(first)
@@ -81,9 +82,11 @@ def test_weather_history_preparation_reflows_in_both_languages(
     def settle_history(name: str, longitude: float, count: int) -> Plant:
         tracked = weather.plant(name, longitude=longitude, first=first)
         weather.connect(tracked)
-        seed_held(tracked, horizon - set(oldest[:count]), fetched_at=AS_OF - HOUR)
+        seed_held(
+            tracked, complete_horizon(ANNUAL_FLOOR) - set(oldest[:count]), fetched_at=AS_OF - HOUR
+        )
         weather.reconcile()
-        load = weather.loads(tracked).get()
+        load = weather.feeds(tracked).get()
         weather.slice(load.pk)
         return tracked
 

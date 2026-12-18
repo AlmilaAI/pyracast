@@ -4,7 +4,6 @@ from decimal import Decimal
 from importlib import import_module
 from typing import Any, cast
 
-import httpx
 import pytest
 from django.apps import apps
 from django.contrib.auth.models import User
@@ -13,9 +12,9 @@ from django.db.migrations.loader import MigrationLoader
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.epias import TIMEZONE, EpiasClient
+from pyracast.epias import TIMEZONE
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.lookup import run_eic_lookup
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -36,7 +35,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production import production_history
 from tests.support.domain import NOW
-from tests.support.epias import PASSWORD, USERNAME
 from tests.support.metering import connected
 from tests.support.migrations import (
     clear_migration_rows,
@@ -320,6 +318,7 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
     obs_mgr = hist_apps.get_model("plants", "ProductionObservation")._default_manager
     map_mgr = hist_apps.get_model("metering", "OfficialScheduleMapping")._default_manager
     basis_mgr = hist_apps.get_model("metering", "OfficialScheduleBasis")._default_manager
+    unit_mgr = hist_apps.get_model("metering", "OfficialScheduleUnit")._default_manager
     osnap_mgr = hist_apps.get_model("metering", "OfficialScheduleSnapshot")._default_manager
     ohour_mgr = hist_apps.get_model("metering", "OfficialScheduleHour")._default_manager
 
@@ -414,6 +413,9 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         measurement_basis=MeasurementBasis.NET_EXPORT,
         confirmed_by_id=admin.pk,
         confirmed_at=NOW,
+    )
+    unit_mgr.create(
+        mapping_id=m1.pk, organization_id=31, uevcb_id=841, uevcb_eic="40W000000000841Z"
     )
     os1 = osnap_mgr.create(
         mapping_id=m1.pk, target_date=day3, retrieved_at=NOW, content_sha256="b" * 64
@@ -781,6 +783,9 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
         confirmed_by_id=admin.pk,
         confirmed_at=NOW,
     )
+    unit_mgr.create(
+        mapping_id=m11.pk, organization_id=31, uevcb_id=851, uevcb_eic="40W000000000851Z"
+    )
     os11 = osnap_mgr.create(
         mapping_id=m11.pk, target_date=day3, retrieved_at=NOW, content_sha256="c" * 64
     )
@@ -1053,22 +1058,14 @@ def test_p13_classification_migration_plan_parity_and_production_parity(
             else:
                 assert post_val == pre_p13[(day, h)], (day, h, pre_p13[(day, h)], post_val)
 
-    # Late look_up_eic message for L1 makes no HTTP request and writes nothing.
-    calls: list[str] = []
-
-    def fail_http(request: httpx.Request) -> httpx.Response:
-        calls.append(str(request.url))
-        raise AssertionError(f"Unexpected HTTP call: {request.url}")
-
-    run_eic_lookup(
-        l1.pk,
-        client=EpiasClient(
-            httpx.Client(transport=httpx.MockTransport(fail_http)),
-            username=USERNAME,
-            password=PASSWORD,
-        ),
-    )
-    assert calls == []
+    before = proposal_mgr.values().get(pk=l1.pk)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            "pyracast.metering.market_directory.get_epias_client",
+            lambda: pytest.fail("Local matching must not contact the market."),
+        )
+        reconcile_market_directory(NOW)
+    assert proposal_mgr.values().get(pk=l1.pk) == before
     assert proposal_mgr.get(pk=l1.pk).resolution == "connected"
 
 

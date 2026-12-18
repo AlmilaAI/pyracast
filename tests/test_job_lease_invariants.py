@@ -16,7 +16,7 @@ from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
-from pyracast.metering.models import EpiasCollectionJob
+from pyracast.metering.models import DirectoryRefresh, EpiasCollectionJob
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants import training
@@ -38,6 +38,7 @@ CLEAN = dict.fromkeys(
     (
         "forecasts_collectionjob",
         "metering_epiascollectionjob",
+        "metering_directoryrefresh",
         "plants_calibrationrun",
         "plants_productionimportjob",
         "notifications_notificationdelivery",
@@ -58,6 +59,10 @@ UNAVAILABLE = {
 def _collection_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     make_system(approved=True)
     return CollectionJob.objects.get()
+
+
+def _directory_refresh(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    return DirectoryRefresh.objects.create(scope="realtime", requested_at=NOW, available_at=NOW)
 
 
 def _epias_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -88,6 +93,7 @@ def _prepared(delivery: NotificationDelivery) -> NotificationDelivery:
 
 ROWS: list[tuple[Callable[[pytest.MonkeyPatch], models.Model], str, str]] = [
     (_collection_job, "running", "collectionjob_lease_chk"),
+    (_directory_refresh, "running", "directoryrefresh_lease_chk"),
     (_epias_job, "running", "epiascollectionjob_lease_chk"),
     (_calibration_run, "running", "calibrationrun_lease_chk"),
     (_delivery, "sending", "notificationdelivery_lease_chk"),
