@@ -25,7 +25,7 @@ from pyracast.forecasts.models import (
     RequestAttempt,
     RequestPurpose,
 )
-from pyracast.metering.models import EpiasCollectionJob
+from pyracast.metering.models import EpiasCollectionJob, OfficialIncident, OfficialResource
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.orchestration.dispatcher import record_dispatch_phase
@@ -552,7 +552,15 @@ def test_a_filtered_operations_page_reads_only_the_list_it_shows(
 
     paged.clear()
     client.get("/admin/operations/")
-    assert set(paged) == {CollectionJob, NotificationDelivery, EpiasCollectionJob, CalibrationRun}
+    assert len(paged) == 6
+    assert set(paged) == {
+        CollectionJob,
+        NotificationDelivery,
+        EpiasCollectionJob,
+        CalibrationRun,
+        OfficialIncident,
+        OfficialResource,
+    }
 
 
 def test_the_dispatch_check_lists_no_work_and_so_offers_no_window(

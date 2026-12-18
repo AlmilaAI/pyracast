@@ -5,8 +5,12 @@ from functools import partial
 from dramatiq import Actor
 
 from pyracast.background.failures import publish_after
-from pyracast.metering.jobs import ProductionAdmission, pending_epias_ids, run_epias_job
-from pyracast.metering.market_priority import ExtraLiveDue
+from pyracast.metering.jobs import (
+    ProjectionAdmission,
+    ProjectionClassifier,
+    pending_epias_ids,
+    run_epias_job,
+)
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 
 logger = logging.getLogger(__name__)
@@ -15,10 +19,10 @@ logger = logging.getLogger(__name__)
 def deliver_epias(
     job_id: int,
     *,
-    admit_background: ProductionAdmission | None = None,
-    extra_live_due: ExtraLiveDue | None = None,
+    admit_background: ProjectionAdmission | None = None,
+    classify: ProjectionClassifier | None = None,
 ) -> None:
-    run_epias_job(job_id, admit_background=admit_background, extra_live_due=extra_live_due)
+    run_epias_job(job_id, admit_background=admit_background, classify=classify)
 
 
 def dispatch_epias(actor: Actor[[int], None]) -> int:

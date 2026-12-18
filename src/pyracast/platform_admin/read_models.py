@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 from zoneinfo import ZoneInfo
 
 from django.core.paginator import Paginator
-from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery, TextChoices
+from django.db.models import Count, Exists, Max, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
@@ -30,6 +30,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.json_transforms import KT
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
+from pyracast.metering.market_controls import RECHECK_WAIT
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -38,6 +39,8 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     LookupOutcome,
     MarketAccount,
+    OfficialRequest,
+    OfficialResource,
     PlantCodeProposal,
 )
 from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
@@ -145,7 +148,7 @@ class PlantSummary:
 
 PLANT_SCOPES: frozenset[Scope] = frozenset({"plants"})
 OPERATION_SCOPES: frozenset[Scope] = frozenset(
-    {"collections", "deliveries", "metering", "calibrations"}
+    {"collections", "deliveries", "metering", "calibrations", "official_schedules"}
 )
 LISTED_BECAUSE = {
     "meter_identity_contradictions": gettext_lazy(
@@ -160,6 +163,7 @@ LISTED_BECAUSE = {
     ),
     "blocked_provider_credentials": gettext_lazy("The provider rejected the current key."),
     "weather_key_refused": gettext_lazy("The weather data key was refused at the latest update."),
+    "official_schedule_capacity_refused": PRESENTATION["official_schedule_capacity_refused"].help,
     "market_response_changed": gettext_lazy(
         "The latest market answer did not match what the collection reads."
     ),
@@ -1179,6 +1183,46 @@ def provider_request_rows(requests: tuple[BindingRequests, ...]) -> list[dict[st
     ]
 
 
+def _official_operations(selected: Check | None, now: datetime, query: QueryDict) -> dict[str, Any]:
+    incidents = (
+        listed(selected, Window(now, DISPATCH_LAG))
+        if selected
+        else TABLES["official_schedules"]().filter(status="open")
+    )
+    outstanding = OfficialRequest.objects.filter(
+        scope_key=OuterRef("scope_key"), status__in=("pending", "running")
+    )
+    incidents = (
+        incidents.select_related("last_attempt__request")
+        .annotate(rechecking=Exists(outstanding))
+        .order_by("-last_seen_at", "-pk")
+    )
+    resources = (
+        OfficialResource.objects.select_related("stopped_by", "reopened_by")
+        .annotate(
+            active_plant_count=Count(
+                "subscriptions__mapping__plant_id",
+                filter=Q(subscriptions__active=True),
+                distinct=True,
+            ),
+            latest_day=Max("officialedition__target_date"),
+            incident_count=Count(
+                "officialincident", filter=Q(officialincident__status="open"), distinct=True
+            ),
+        )
+        .order_by("uevcb_eic", "pk")
+    )
+    result: dict[str, Any] = {"show_official_schedules": True, "recheck_before": now - RECHECK_WAIT}
+    for key, table in (("official_incidents", incidents), ("official_units", resources)):
+        page = Paginator(table, WORK_PAGE_SIZE).get_page(query.get(key))
+        result[key] = page
+        result[key + "_links"] = {
+            "previous": _page_url(query, key, page.number - 1) if page.has_previous() else "",
+            "next": _page_url(query, key, page.number + 1) if page.has_next() else "",
+        }
+    return result
+
+
 def _claimed_turns() -> list[tuple[str, int, int]]:
     totals: dict[str, list[int]] = {}
     for row in ServiceCursor.objects.filter(workspace_id=0).exclude(scope__startswith="reconcile:"):
@@ -1244,6 +1288,11 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
         ],
         "broker": health.broker,
         "provider_requests": provider_request_rows(health.requests[:20]),
+        **(
+            _official_operations(selected, now, query or QueryDict())
+            if not section or section == "official_schedules"
+            else {}
+        ),
         **work_pages(selected, section, now, query if query is not None else QueryDict()),
     }
 

@@ -10,10 +10,12 @@ from django.db import close_old_connections, connections
 
 from pyracast.collection_window import nightly_window
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
-from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
+from pyracast.metering.jobs import expire_meter_jobs
+from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterRequirement
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
+from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.metering import NEXT_NIGHT, connected, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, link_settlement, month_data
 
@@ -39,7 +41,36 @@ def window(moment: datetime) -> tuple[datetime, datetime]:
     return bounds
 
 
+def fail_repairs(target: date) -> None:
+    from uuid import uuid4
+
+    from pyracast.metering.models import MeterTransmission
+    from pyracast.metering.requirements import account_repair
+
+    for req in MeterRequirement.objects.filter(
+        period__period_start=target, reason="repair", status="pending"
+    ):
+        MeterTransmission.objects.create(
+            requirement=req,
+            token=uuid4(),
+            generation=1,
+            reserved_at=req.scheduled_for,
+            armed_at=req.scheduled_for,
+            claim_expires_at=req.scheduled_for + timedelta(minutes=5),
+            status="settled",
+            settled_at=req.scheduled_for + timedelta(seconds=1),
+            outcome_code="network",
+        )
+        req.status = "failed"
+        req.attempts = 3
+        req.save()
+        account_repair(req, req.scheduled_for + timedelta(hours=1))
+
+
 def fail(days: Iterable[date]) -> None:
+    MeterRequirement.objects.filter(period__period_start__in=days, status="pending").update(
+        status="failed", attempts=3
+    )
     EpiasCollectionJob.objects.filter(target_date__in=list(days)).update(
         status="failed", attempts=3, last_error="attempts_exhausted"
     )
@@ -94,10 +125,10 @@ def test_repair_stays_inside_the_horizon_and_skips_collected_or_rolling_days(
 
     identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT)
 
-    assert len(identifiers) == 7
-    assert repairs(NEXT_NIGHT) == []
+    assert len(identifiers) == 8
+    assert repairs(NEXT_NIGHT) == [partial_day]
     assert EpiasCollectionJob.objects.filter(target_date=date(2026, 8, 11)).count() == 1
-    assert EpiasCollectionJob.objects.filter(target_date=partial_day).count() == 1
+    assert EpiasCollectionJob.objects.filter(target_date=partial_day).count() == 2
 
 
 def test_a_day_that_keeps_failing_is_repaired_on_three_nights_and_then_left_failed(
@@ -109,6 +140,7 @@ def test_a_day_that_keeps_failing_is_repaired_on_three_nights_and_then_left_fail
     for offset in range(REPAIR_NIGHTS):
         enqueue_due_epias_jobs(now=night(offset))
         assert repairs(night(offset)) == [day]
+        fail_repairs(day)
         fail([day])
 
     enqueue_due_epias_jobs(now=night(REPAIR_NIGHTS))
@@ -158,6 +190,9 @@ def test_repair_nights_that_sent_no_request_are_not_counted(
     for offset in range(REPAIR_NIGHTS):
         enqueue_due_epias_jobs(now=night(offset))
         assert repairs(night(offset)) == [day]
+        MeterRequirement.objects.filter(period__period_start=day, status="pending").update(
+            status="failed", attempts=0, last_error="credentials_missing"
+        )
         EpiasCollectionJob.objects.filter(
             target_date=day, scheduled_for=window(night(offset))[0]
         ).update(status="failed", attempts=0, last_error="epias_credentials_missing")
@@ -211,6 +246,12 @@ def settlement(month: date) -> EpiasCollectionJob:
 
 
 def fail_months(months: Iterable[date]) -> None:
+    months = tuple(months)
+    MeterRequirement.objects.filter(
+        period__collection__source_kind="settlement_injection",
+        period__period_start__in=months,
+        status="pending",
+    ).update(status="failed", attempts=3)
     EpiasCollectionJob.objects.filter(
         source_kind="settlement_injection", target_date__in=list(months)
     ).update(status="failed", attempts=3, last_error="attempts_exhausted")
@@ -255,6 +296,7 @@ def test_settlement_months_four_to_twelve_back_without_a_snapshot_are_repaired(
 
     assert settlement_repairs(NEXT_NIGHT) == [
         (NEWEST_REPAIRABLE_MONTH, date(2026, 7, 31)),
+        (date(2026, 3, 1), date(2026, 3, 31)),
         (OLDEST_REPAIRABLE_MONTH, date(2025, 11, 30)),
     ]
     assert EpiasCollectionJob.objects.filter(target_date=date(2026, 8, 1)).count() == 1
@@ -280,6 +322,7 @@ def test_a_settlement_month_that_keeps_failing_is_repaired_on_three_nights(
     for offset in range(REPAIR_NIGHTS):
         enqueue_due_epias_jobs(now=night(offset))
         assert settlement_repairs(night(offset)) == [(month, date(2025, 11, 30))]
+        fail_repairs(month)
         fail_months([month])
 
     enqueue_due_epias_jobs(now=night(REPAIR_NIGHTS))
@@ -297,3 +340,109 @@ def test_a_suspended_plant_is_not_repaired(monkeypatch: pytest.MonkeyPatch) -> N
 
     assert enqueue_due_epias_jobs(now=NEXT_NIGHT) == []
     assert repairs(NEXT_NIGHT) == []
+
+
+def test_partial_snapshot_outside_rolling_window_remains_eligible_for_bounded_repair(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connected(monkeypatch)
+    day = date(2026, 10, 20)
+    job = EpiasCollectionJob.objects.get(target_date=day)
+
+    def partial(plant: EpiasPlant, target: date) -> EpiasDay:
+        answer = day_data(plant, target)
+        return replace(answer, readings=answer.readings[:12])
+
+    assert not run_admitted_epias_job(job.pk, fetch=partial, now=NOW)
+    assert EpiasSnapshot.objects.filter(job=job, complete=False).exists()
+    fail([day])
+    enqueue_due_epias_jobs(now=NEXT_NIGHT)
+    assert repairs(NEXT_NIGHT) == [day]
+
+
+def abandon_repair(day: date, at: datetime) -> None:
+    slot, deadline = window(at)
+    nightly = EpiasCollectionJob.objects.filter(scheduled_for=slot)
+    urgent = nightly.get(target_date=at.date() - timedelta(days=1))
+    assert run_admitted_epias_job(urgent.pk, fetch=day_data, now=at)
+    assert claim_epias_job(nightly.get(target_date=day).pk, at) is not None
+    expire_meter_jobs(deadline)
+
+
+def test_claimed_repair_abandoned_before_send_and_expired_at_09_spends_zero_repair_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connected(monkeypatch)
+    day = date(2026, 10, 20)
+    fail([day])
+    for offset in range(3):
+        enqueue_due_epias_jobs(now=night(offset))
+        assert day in repairs(night(offset))
+        abandon_repair(day, night(offset))
+    enqueue_due_epias_jobs(now=night(3))
+    assert day in repairs(night(3))
+
+
+def test_withdrawing_a_complete_edition_resets_an_exhausted_repair_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering import acquisition, period_store
+    from pyracast.metering.models import MeterPeriod
+    from pyracast.metering.periods import withdraw_meter_edition
+    from tests.support.meter_acquisition import FixtureMeter
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    system, _, _ = connected(monkeypatch)
+    day = OLDEST_REPAIRABLE + timedelta(days=REPAIR_NIGHTS + 1)
+    fail([day])
+    for offset in range(REPAIR_NIGHTS):
+        enqueue_due_epias_jobs(now=night(offset))
+        assert repairs(night(offset)) == [day]
+        fail_repairs(day)
+        fail([day])
+    enqueue_due_epias_jobs(now=night(REPAIR_NIGHTS))
+    assert repairs(night(REPAIR_NIGHTS)) == []
+
+    period = MeterPeriod.objects.get(period_start=day)
+    assert (period.repair_nights_used, period.repair_exhausted_at is not None) == (
+        REPAIR_NIGHTS,
+        True,
+    )
+    recheck_at = window(night(REPAIR_NIGHTS))[1] + timedelta(hours=1)
+    recheck = MeterRequirement.objects.create(
+        period=period,
+        check_key=f"incident:recheck:{day.isoformat()}",
+        reason="incident_recheck",
+        scheduled_for=recheck_at,
+        available_at=recheck_at,
+    )
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(day_data))
+    acquisition.acquire_meter_period(recheck.pk, admit=lambda *_: True, now=recheck_at)
+    period.refresh_from_db()
+    assert period.coverage_state == "complete"
+    assert period.repair_nights_used == REPAIR_NIGHTS
+    assert period.latest_receipt is not None
+    edition = period.latest_receipt.edition
+    assert edition is not None
+
+    withdraw_meter_edition(
+        system.admin.pk,
+        edition_id=edition.pk,
+        expected_content_sha256=edition.content_sha256,
+        starts_at=edition.period_start,
+        ends_at=edition.period_end,
+        notice_reference="reset-budget-withdrawal",
+        notice_sha256="b" * 64,
+        reason="Recalled after manual recheck",
+        now=recheck_at + timedelta(hours=1),
+    )
+
+    next_night = night(REPAIR_NIGHTS + 1)
+    enqueue_due_epias_jobs(now=next_night)
+    period.refresh_from_db()
+    assert (period.coverage_state, period.repair_nights_used, period.repair_exhausted_at) == (
+        "withdrawn",
+        0,
+        None,
+    )
+    assert day in repairs(next_night)

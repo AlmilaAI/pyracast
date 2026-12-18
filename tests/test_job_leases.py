@@ -11,6 +11,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import OutboundMail
+from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LEASE
 from pyracast.connections.contracts import ProviderData
 from pyracast.epias import EpiasDay, EpiasPlant
@@ -19,7 +20,7 @@ from pyracast.forecasts.jobs.collect import persist_snapshot
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob, CollectionJobError
 from pyracast.metering import jobs as metering_jobs
-from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
+from pyracast.metering.jobs import claim_epias_job, pending_epias_ids
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.notifications import outbox
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
@@ -32,6 +33,8 @@ from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
 from tests.support.invariants import lease_violations
+from tests.support.meter_acquisition import install_store, ready_projection
+from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import connected, day_data, foreground_jobs_ready_at
 from tests.support.notification_transmission import OpeningBackend, replying
 from tests.support.notifications import SLOT, candidates, member_set, ready
@@ -101,6 +104,9 @@ def epias_jobs(
 ) -> tuple[System, EpiasCollectionJob, EpiasCollectionJob]:
     system, _, linked = connected(monkeypatch)
     first, second = foreground_jobs_ready_at(linked, NOW)[:2]
+    store = install_store(monkeypatch)
+    for item in (first, second):
+        ready_projection(store, item, answer(item), NOW)
     return system, first, second
 
 
@@ -136,7 +142,7 @@ def test_an_interrupted_epias_job_is_reclaimed_and_its_first_owner_is_ignored(
 
     assert second is not None
     assert second.token != first.token
-    assert not metering_jobs._publish(first, answer(stored), EXPIRED)
+    assert not metering_jobs._publish(first, Clock(EXPIRED))
     assert lease_of(job) == ("running", 2, second.token)
     assert expires_one_lease_after(job, EXPIRED)
     assert not EpiasSnapshot.objects.exists()
@@ -156,7 +162,7 @@ def test_trash_supersedes_the_waiting_and_running_epias_jobs_of_its_region(
         return day_data(plant, day)
 
     assert not run_epias_job(waiting.pk, fetch=fetch, now=NOW)
-    assert not metering_jobs._publish(lease, answer(running), NOW)
+    assert not metering_jobs._publish(lease, Clock(NOW))
 
     assert requested == []
     assert lease_of(EpiasCollectionJob.objects.filter(pk=waiting.pk)) == ("superseded", 0, None)

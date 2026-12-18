@@ -30,9 +30,19 @@ from pyracast.forecasts.models import (
 )
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
+from pyracast.metering.collection_models import ANSWERED
 from pyracast.metering.meter_periods import unresolved_contradictions
-from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
-from pyracast.metering.status import regions_with_changed_market_responses
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasJobStatus,
+    MeterRequirement,
+    OfficialIncident,
+)
+from pyracast.metering.requirements import open_meter_incidents
+from pyracast.metering.status import (
+    regions_with_capacity_refused_official_schedules,
+    regions_with_changed_market_responses,
+)
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
@@ -77,7 +87,17 @@ STALE_FORECAST_AFTER = timedelta(hours=26)
 REQUEST_DAYS = 7
 
 type Scope = Literal[
-    "grid", "weather", "plants", "collections", "deliveries", "mail", "metering", "calibrations"
+    "grid",
+    "weather",
+    "plants",
+    "collections",
+    "deliveries",
+    "mail",
+    "metering",
+    "calibrations",
+    "market_incidents",
+    "market_acquisitions",
+    "official_schedules",
 ]
 
 
@@ -132,11 +152,18 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "grid": grid_change_queryset,
     "weather": current_point_feeds,
     "plants": _plants,
+    "market_incidents": open_meter_incidents,
+    "market_acquisitions": lambda: MeterRequirement.objects.filter(
+        period__collection__status="active"
+    ),
     "collections": lambda: CollectionJob.objects.filter(active_region("binding__region__")),
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
         active_region("schedule__region__")
     ),
     "mail": scoped_mail,
+    "official_schedules": lambda: OfficialIncident.objects.select_related(
+        "resource", "resource__stopped_by"
+    ),
     "metering": lambda: EpiasCollectionJob.objects.filter(active_plant("plant__")),
     "calibrations": lambda: CalibrationRun.objects.filter(active_plant("plant__")),
 }
@@ -300,6 +327,43 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: Q(pk__in=regions_with_changed_market_responses(window.recent)),
     ),
+    Check(
+        "open_market_incidents",
+        "market_incidents",
+        lambda _: Q(collection__status__in=("active", "blocked_directory")),
+    ),
+    Check(
+        "paused_market_incidents",
+        "market_incidents",
+        lambda _: Q(collection__status="stopped"),
+        alarm=False,
+    ),
+    Check(
+        "overdue_market_acquisitions",
+        "market_acquisitions",
+        lambda w: Q(background=False, status="pending", available_at__lt=w.cutoff),
+    ),
+    Check(
+        "interrupted_market_acquisitions",
+        "market_acquisitions",
+        lambda w: claimable("running", w.now),
+    ),
+    Check(
+        "official_schedule_incidents",
+        "official_schedules",
+        lambda _: Q(status="open") & (Q(resource__isnull=True) | Q(resource__state="active")),
+    ),
+    Check(
+        "stopped_official_schedule_incidents",
+        "official_schedules",
+        lambda _: Q(status="open", resource__state="stopped"),
+        alarm=False,
+    ),
+    Check(
+        "official_schedule_capacity_refused",
+        "plants",
+        lambda _: Q(pk__in=regions_with_capacity_refused_official_schedules()),
+    ),
     Check(waiting.CHECK_KEY, "plants", _steps_waiting),
     Check("regions_without_recent_forecasts", "plants", _stale),
     Check(
@@ -414,7 +478,10 @@ CHECKS: tuple[Check, ...] = (
         "overdue_metering",
         "metering",
         lambda window: Q(
-            background=False, status__in=metering_jobs.WAITING, available_at__lt=window.cutoff
+            Q(requirement__isnull=True) | Q(requirement__status__in=ANSWERED),
+            background=False,
+            status__in=metering_jobs.WAITING,
+            available_at__lt=window.cutoff,
         ),
     ),
     Check(
@@ -486,6 +553,13 @@ def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
     # independent of other scopes while reading them in one statement.
     counts: dict[str, int] = {}
     scopes = []
+    platform_scopes = (
+        "weather",
+        "grid",
+        "official_schedules",
+        "market_incidents",
+        "market_acquisitions",
+    )
     for scope, table in TABLES.items():
         conditions = {item: item.condition(window) for item in CHECKS if item.scope == scope}
         if scope == "weather":
@@ -502,7 +576,7 @@ def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
             )
             for item, condition in conditions.items()
         }
-        if scope != "grid":
+        if scope not in platform_scopes:
             totals.update(
                 {
                     f"internal_{item.key}": Count(
@@ -528,7 +602,7 @@ def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
         {
             item.key: counts[f"internal_{item.key}"]
             for item in CHECKS
-            if item.scope not in ("weather", "grid")
+            if item.scope not in platform_scopes
         },
     )
 

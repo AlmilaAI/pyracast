@@ -6,13 +6,9 @@ from django.db.models import Q, QuerySet
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import claimable, holding
-from pyracast.hosted_weather.models import (
-    WeatherFeed,
-    WeatherFeedStatus,
-)
-from pyracast.metering.jobs import due_background_epias_jobs
-from pyracast.metering.market_priority import ExtraLiveDue
-from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus
+from pyracast.metering.collection_models import MeterRequirement, RequirementState
+from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.plants.models import (
     Plant,
     ProductionImportJob,
@@ -40,9 +36,9 @@ class BackgroundKind(StrEnum):
 def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None = None) -> bool:
     recently_dispatched = Q(dispatched_at__gt=now - DISPATCH_RESERVATION)
     units = RetrospectiveUnit.objects.filter(holding(UnitStatus.RUNNING, now) | recently_dispatched)
-    production = EpiasCollectionJob.objects.filter(
-        holding(EpiasJobStatus.RUNNING, now)
-        | (recently_dispatched & Q(status=EpiasJobStatus.PENDING)),
+    production = MeterRequirement.objects.filter(
+        holding(RequirementState.RUNNING, now)
+        | (recently_dispatched & Q(status=RequirementState.PENDING)),
         background=True,
     )
     weather = WeatherFeed.objects.filter(
@@ -100,10 +96,14 @@ def weather_allowed(now: datetime) -> bool:
     return bool(background_allowance(now).endpoints)
 
 
+def due_background_epias_jobs(now: datetime) -> QuerySet[MeterRequirement]:
+    return due_requirements(now).filter(background=True)
+
+
 def ordinary_background_due(now: datetime) -> bool:
     return (
         ready_production_imports(now).filter(plant__region__tenant__is_internal=False).exists()
-        or due_background_epias_jobs(now).filter(plant__region__tenant__is_internal=False).exists()
+        or due_background_epias_jobs(now).exists()
         or due_units(now).filter(request__plant__region__tenant__is_internal=False).exists()
         or (ready_weather(now).exists() and weather_allowed(now))
     )
@@ -118,17 +118,16 @@ def may_claim_background(
         or (extra_live_due and extra_live_due(now, now + LEASE))
     ):
         return False
-    if kind == BackgroundKind.WEATHER:
+    if kind in (BackgroundKind.WEATHER, BackgroundKind.PRODUCTION):
         return True
     if kind == BackgroundKind.PAST_DAY:
         internal = RetrospectiveUnit.objects.filter(
             pk=job_id, request__plant__region__tenant__is_internal=True
         ).exists()
     else:
-        model = (
-            ProductionImportJob if kind == BackgroundKind.PRODUCTION_IMPORT else EpiasCollectionJob
-        )
-        internal = model.objects.filter(pk=job_id, plant__region__tenant__is_internal=True).exists()
+        internal = ProductionImportJob.objects.filter(
+            pk=job_id, plant__region__tenant__is_internal=True
+        ).exists()
     return not internal or not ordinary_background_due(now)
 
 
@@ -141,6 +140,20 @@ def admit_production(job_id: int, now: datetime) -> bool:
     return may_claim_background(now, BackgroundKind.PRODUCTION, job_id) and not in_update_window(
         clock.now()
     )
+
+
+def background_projections_allowed(
+    now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
+    return not live_priority(now) and not (
+        extra_live_due is not None and extra_live_due(now, now + LEASE)
+    )
+
+
+def admit_background_projection(
+    _job_id: int, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
+    return background_projections_allowed(Clock(now).now(), extra_live_due=extra_live_due)
 
 
 def mark_background_served(plant_id: int, now: datetime) -> None:

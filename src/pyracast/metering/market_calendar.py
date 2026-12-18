@@ -1,0 +1,55 @@
+from calendar import monthrange
+from datetime import date, datetime, timedelta
+
+from pyracast.collection_window import nightly_window
+from pyracast.epias import TIMEZONE
+
+INITIAL_SETTLEMENT_MONTHS = 12
+HISTORY_DAYS = 366
+HORIZON_DAYS = 90
+ROLLING_DAYS = 7
+ROLLING_MONTHS = 3
+# A slot whose repairs keep failing after a request is repaired on at most this many nights, so a
+# deterministic failure ends visibly; each repair job ends after three requests.
+REPAIR_NIGHTS = 3
+REPAIRS_PER_NIGHT = 31
+
+
+def prior_day(today: date, offset: int) -> date:
+    return today - timedelta(days=offset)
+
+
+def recent_days(today: date, count: int) -> tuple[date, ...]:
+    return tuple(prior_day(today, offset) for offset in range(1, count + 1))
+
+
+def calendar_month(day: date) -> tuple[date, date]:
+    return day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
+
+
+def _completed_month(today: date, offset: int) -> tuple[date, date]:
+    year, month_index = divmod(today.year * 12 + today.month - 1 - offset, 12)
+    return calendar_month(date(year, month_index + 1, 1))
+
+
+def completed_months(today: date, count: int) -> tuple[tuple[date, date], ...]:
+    return tuple(_completed_month(today, offset) for offset in range(1, count + 1))
+
+
+def istanbul_nightly_window(now: datetime) -> tuple[datetime, datetime] | None:
+    window = nightly_window(now.astimezone(TIMEZONE).date(), TIMEZONE.key)
+    return window if window and window[0] <= now < window[1] else None
+
+
+def horizon(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:
+    if settlement:
+        return completed_months(today, INITIAL_SETTLEMENT_MONTHS)
+    return tuple((day, day) for day in recent_days(today, HORIZON_DAYS))
+
+
+def entry_floor(today: date, *, settlement: bool) -> date:
+    if settlement:
+        return max(
+            _completed_month(today, INITIAL_SETTLEMENT_MONTHS)[0], prior_day(today, HISTORY_DAYS)
+        )
+    return prior_day(today, HORIZON_DAYS)

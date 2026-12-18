@@ -47,3 +47,15 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   the first forecast collection ([solcast-collection](solcast-collection.md)).
 - Reject and suspend need a reason the customer reads. Each decision mails the workspace administrators; a
   repeated one records and mails nothing.
+- Approval forms identify connected meters or qualifying proposals by code, registered name,
+  real-time and settlement IDs, with connection revision or customer confirmation; production data
+  and approval summaries list pending replacements separately.
+- Workspace administrators confirm the registered name of one unrestricted real-time match with at
+  most one settlement result. Local evidence drives approval and confirmation; versions cover
+  visible state, receipts identify submissions and private evidence pins code, name and IDs.
+  Withdrawal ends consent; changed or lost matches replace offers; equivalent checks, delayed
+  refreshes and learned settlement IDs keep it. Pending retries pause activation; manual refusal
+  alone keeps matching offers.
+- Plant review displays Licence and sales rows, regulatory warnings, derived 10-year unlicensed
+  phase, consumption sites and workspace market participant details; platform administrators record
+  documentary regime evidence and correct unlicensed grid levels there.

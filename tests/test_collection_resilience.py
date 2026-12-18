@@ -208,23 +208,34 @@ def test_validation_authentication_error_blocks_other_requests() -> None:
 
 
 @pytest.mark.parametrize("nightly", [False, True])
+@pytest.mark.parametrize(("status", "outcome"), [(None, "network"), (403, "http_4xx")])
 @pytest.mark.django_db(transaction=True)
 def test_epias_permanent_authentication_failure_never_retries(
-    monkeypatch: pytest.MonkeyPatch, nightly: bool
+    monkeypatch: pytest.MonkeyPatch, nightly: bool, status: int | None, outcome: str
 ) -> None:
     connected(monkeypatch)
     job = EpiasCollectionJob.objects.first()
     assert job is not None
+    req = job.requirement
+    assert req
     if nightly:
-        job.retry_until = NOW + timedelta(hours=6)
-        job.save(update_fields=("retry_until",))
+        req.retry_until = NOW + timedelta(hours=6)
+        req.background = False
+        req.save()
+
+    calls = []
 
     def fail(plant: EpiasPlant, day: date) -> EpiasDay:
-        raise EpiasError("private", retryable=False)
+        calls.append(day)
+        raise EpiasError("private", retryable=False, http_status=status)
 
     assert not run_admitted_epias_job(job.pk, fetch=fail, now=NOW)
+    assert not run_admitted_epias_job(job.pk, fetch=fail, now=NOW + timedelta(hours=1))
+    assert calls == [job.target_date]
     job.refresh_from_db()
-    assert (job.status, job.attempts, job.last_error) == ("failed", 1, "epias_provider_failure")
+    req.refresh_from_db()
+    assert (req.status, req.attempts, req.last_error) == ("failed", 1, outcome)
+    assert (job.status, job.attempts) == ("superseded", 0)
 
 
 @pytest.mark.parametrize(("authentication", "expected"), [(True, False), (False, True)])

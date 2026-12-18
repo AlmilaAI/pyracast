@@ -3,20 +3,32 @@ from collections.abc import Callable
 from datetime import datetime
 
 from django.db import models, transaction
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Window
+from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from pyracast.accounts.authorization import ActedBy, lock_platform_operator
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
+from pyracast.epias import TIMEZONE
 from pyracast.errors import ErrorCode
+from pyracast.metering.collection_models import (
+    CollectionState,
+    EpiasSourceKind,
+    Fault,
+    MeterCollection,
+    MeterRequirement,
+    RequirementState,
+)
 from pyracast.metering.directory_models import (
     DirectoryEdition,
     DirectoryEntry,
     DirectoryHead,
+    DirectoryRefresh,
+    DirectoryRefreshStatus,
     DirectoryScope,
 )
 from pyracast.metering.market_directory import (
+    NEGATIVE_RECHECK,
     edition_is_fresh_for_positive,
     edition_proves_absence,
     entries,
@@ -52,19 +64,127 @@ from pyracast.metering.plant_codes import (
     automatic_result,
     record_proposal_result,
 )
+from pyracast.metering.requirements import open_meter_incidents, seed_collection
 from pyracast.metering.scheduler import _open_night
 from pyracast.plants.models import Plant, active_plant
 from pyracast.regions.models import approved_at_current_revision
 
 RT = DirectoryScope.REALTIME
 ST = DirectoryScope.SETTLEMENT
+DIRECTORY_FAULTS = (Fault.OMITTED, Fault.AMBIGUOUS, Fault.CONTRADICTION)
+SCOPE_KIND = {
+    RT: EpiasSourceKind.REALTIME_GENERATION,
+    ST: EpiasSourceKind.SETTLEMENT_INJECTION,
+}
 LOCAL_VERIFICATION_BATCH = 25
 LOCAL_PROPOSAL_BATCH = 50
 LOCAL_CONNECTION_BATCH = 50
+OMISSION_RECHECK_LIMIT = 3
 logger = logging.getLogger(__name__)
 _proposal_errors = Deferrals(BACK_OFF)
 _connection_errors = Deferrals(BACK_OFF)
+_feed_errors = Deferrals(BACK_OFF)
 type Heads = dict[DirectoryScope, DirectoryEdition]
+
+
+def feed_directory_fault(
+    edition: DirectoryEdition, eic: str, provider_plant_id: int
+) -> Fault | None:
+    matched = entries(edition, eic)
+    if len(matched) == 1 and matched[0].id == provider_plant_id:
+        return None
+    by_id = (
+        DirectoryEntry.objects.filter(
+            content_id=edition.content_id,
+            provider_plant_id=provider_plant_id,
+        )
+        .values_list("match_eic", flat=True)
+        .first()
+    )
+    if by_id is not None and by_id != eic:
+        return Fault.CONTRADICTION
+    if len(matched) > 1:
+        return Fault.AMBIGUOUS
+    if len(matched) == 1:
+        return Fault.CONTRADICTION
+    return Fault.OMITTED
+
+
+def block_feed_for_directory(feed: MeterCollection, fault: Fault, now: datetime) -> None:
+    if feed.status != CollectionState.BLOCKED_DIRECTORY or feed.block_reason != fault:
+        feed.status = CollectionState.BLOCKED_DIRECTORY
+        feed.block_reason = fault
+        feed.stopped_at = None
+        feed.stopped_reason = ""
+        feed.state_version += 1
+        feed.save(
+            update_fields=(
+                "status",
+                "block_reason",
+                "stopped_at",
+                "stopped_reason",
+                "state_version",
+            )
+        )
+    MeterRequirement.objects.filter(
+        period__collection=feed, status=RequirementState.PENDING, dispatched_at__isnull=False
+    ).update(dispatched_at=None)
+    incidents = open_meter_incidents().filter(
+        collection=feed,
+        period__isnull=True,
+        required_edition=feed.public_scope_key,
+        fault_kind__in=DIRECTORY_FAULTS,
+    )
+    incidents.exclude(fault_kind=fault).update(resolved_at=now)
+    incidents.get_or_create(
+        collection=feed,
+        period=None,
+        required_edition=feed.public_scope_key,
+        fault_kind=fault,
+        defaults={"opened_at": now},
+    )
+
+
+@transaction.atomic
+def _reconcile_feed(feed: MeterCollection) -> None:
+    scope = ST if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION else RT
+    heads = lock_directory_heads_for_share()
+    now = timezone.now()
+    edition = _fresh(heads, now).get(scope)
+    locked = (
+        MeterCollection.objects.select_for_update()
+        .filter(
+            pk=feed.pk,
+            status__in=(CollectionState.ACTIVE, CollectionState.BLOCKED_DIRECTORY),
+        )
+        .first()
+        if edition is not None
+        else None
+    )
+    if edition is None or locked is None:
+        return
+    fault = feed_directory_fault(edition, locked.eic, locked.provider_plant_id)
+    if fault is not None:
+        block_feed_for_directory(locked, fault, now)
+        return
+    incidents = open_meter_incidents().filter(
+        collection=locked,
+        period__isnull=True,
+        required_edition=locked.public_scope_key,
+        fault_kind__in=DIRECTORY_FAULTS,
+    )
+    if locked.status == CollectionState.BLOCKED_DIRECTORY:
+        cutoff = incidents.aggregate(latest=Max("opened_at"))["latest"] or locked.opened_at
+        if edition.acquired_at <= cutoff:
+            return
+        locked.status = CollectionState.ACTIVE
+        locked.block_reason = ""
+        locked.state_version += 1
+        locked.save(update_fields=("status", "block_reason", "state_version"))
+        incidents.update(resolved_at=now)
+        seed_collection(locked, now, reopen=True)
+    else:
+        incidents.filter(opened_at__lt=edition.acquired_at).update(resolved_at=now)
 
 
 def _fresh(heads: Heads, now: datetime) -> Heads:
@@ -184,6 +304,34 @@ def _needs_recheck(heads: Heads) -> Q:
     )
 
 
+def _omission_recheck_scopes(now: datetime, heads: Heads) -> dict[DirectoryScope, datetime]:
+    omitted = (
+        open_meter_incidents()
+        .filter(
+            period__isnull=True,
+            fault_kind=Fault.OMITTED,
+            collection__status=CollectionState.BLOCKED_DIRECTORY,
+            collection__block_reason=Fault.OMITTED,
+        )
+        .values("collection__source_kind")
+        .annotate(latest_opened=Max("opened_at"))
+    )
+    due: dict[DirectoryScope, datetime] = {}
+    for row in omitted:
+        scope = ST if row["collection__source_kind"] == EpiasSourceKind.SETTLEMENT_INJECTION else RT
+        opened_at = row["latest_opened"]
+        editions_after = DirectoryEdition.objects.filter(
+            scope=scope, acquired_at__gt=opened_at
+        ).count()
+        failed_after = DirectoryRefresh.objects.filter(
+            scope=scope, status=DirectoryRefreshStatus.FAILED, requested_at__gte=opened_at
+        ).count()
+        if editions_after + failed_after < OMISSION_RECHECK_LIMIT:
+            head = heads.get(scope)
+            due[scope] = max(now, head.acquired_at + NEGATIVE_RECHECK) if head is not None else now
+    return due
+
+
 def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
     fresh = _fresh(heads, now)
     demand: set[DirectoryScope] = set()
@@ -211,6 +359,19 @@ def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
                     if scope not in fresh
                     and (scope not in heads or heads[scope].acquired_at < window[0])
                 )
+        if market_window := _open_night(TIMEZONE.key, now):
+            feed_kinds = set(
+                MeterCollection.objects.filter(
+                    status=CollectionState.BLOCKED_DIRECTORY
+                ).values_list("source_kind", flat=True)
+            )
+            demand.update(
+                scope
+                for scope, kind in SCOPE_KIND.items()
+                if kind in feed_kinds
+                and scope not in fresh
+                and (scope not in heads or heads[scope].acquired_at < market_window[0])
+            )
     if RT not in fresh:
         if _proposals().filter(_needs_decision()).exists():
             demand.add(RT)
@@ -236,6 +397,9 @@ def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
             demand.add(ST)
     if demand:
         request_directory_refresh(demand, now, observed=heads)
+    for scope, ready_at in _omission_recheck_scopes(now, heads).items():
+        if scope not in demand:
+            request_directory_refresh((scope,), now, observed=heads, available_at=ready_at)
 
 
 def _fair[M: models.Model](rows: QuerySet[M], limit: int, order: str) -> list[M]:
@@ -550,6 +714,17 @@ def reconcile_market_directory(now: datetime) -> None:
         if row.current_edition is not None
     }
     fresh = _fresh(heads, now)
+    failed = 0
+    if fresh:
+        feed_rows = list(
+            MeterCollection.objects.filter(
+                source_kind__in=[SCOPE_KIND[scope] for scope in fresh],
+                status__in=(CollectionState.ACTIVE, CollectionState.BLOCKED_DIRECTORY),
+            )
+            .exclude(pk__in=_feed_errors.active(now))
+            .order_by("pk")
+        )
+        failed += _batch(feed_rows, _reconcile_feed, _feed_errors, now)
     available = _actionable(fresh)
     invalid = (
         ~Q(
@@ -569,7 +744,7 @@ def reconcile_market_directory(now: datetime) -> None:
         LOCAL_VERIFICATION_BATCH,
         "verification__requested_at",
     )
-    failed = _batch(intents, _apply_proposal, _proposal_errors, now)
+    failed += _batch(intents, _apply_proposal, _proposal_errors, now)
     if RT in fresh:
         automatic = (
             available.filter(verification__isnull=True)

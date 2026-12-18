@@ -31,7 +31,8 @@ def test_existing_three_month_settlement_bootstrap_upgrades_once_without_more_re
     identifiers = enqueue_due_epias_jobs(now=NOW + timedelta(minutes=1))
     all_ids = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
     assert len(all_ids - original) == 9
-    assert len(identifiers) == 102
+    assert identifiers == []
+    assert len(all_ids) == 102
     assert EpiasCollectionJob.objects.filter(source_kind="realtime_generation").count() == 90
     assert EpiasCollectionJob.objects.filter(source_kind="settlement_injection").count() == 12
     assert enqueue_due_epias_jobs(now=NOW + timedelta(minutes=2)) == []
@@ -113,13 +114,11 @@ def test_existing_seven_day_connection_backfills_once_with_concurrent_schedulers
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: dispatch(), range(2)))
-    assert EpiasCollectionJob.objects.count() == 96
-    assert len(set().union(*map(set, results))) == 96
-    assert not EpiasCollectionJob.objects.filter(
-        target_date=NOW.date() - timedelta(days=90)
-    ).exists()
+    assert EpiasCollectionJob.objects.count() == 97
+    assert len(set().union(*map(set, results))) == 7
+    assert EpiasCollectionJob.objects.filter(target_date=NOW.date() - timedelta(days=90)).exists()
     assert len(enqueue_due_epias_jobs(now=dispatch_at + timedelta(minutes=1))) == 7
-    assert EpiasCollectionJob.objects.count() == 96
+    assert EpiasCollectionJob.objects.count() == 97
 
 
 def test_initial_settlement_covers_twelve_complete_months_without_extending_realtime(

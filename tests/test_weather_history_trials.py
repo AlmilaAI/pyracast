@@ -20,7 +20,7 @@ from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.rechecks import HISTORY_RECHECK_INTERVAL
 from pyracast.metering.jobs import expire_meter_jobs
-from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus, MeterRequirement
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts import weather_history_reconcile as planner
 from pyracast.method_forecasts import weather_history_reservations as reservations
@@ -1050,6 +1050,8 @@ def test_platform_observation_survives_lost_production_coverage(
     plant, load, (key,) = _first_misses(weather, monkeypatch, 1, 1, measured=False)
     deadline = weather.clock.now + SECOND
     jobs = EpiasCollectionJob.objects.filter(plant=plant)
+    checks = MeterRequirement.objects.filter(epiascollectionjob__in=jobs)
+    assert checks.update(status="pending", available_at=deadline, retry_until=deadline)
     assert jobs.update(
         status=EpiasJobStatus.PENDING, background=True, available_at=deadline, retry_until=deadline
     )
@@ -1072,7 +1074,8 @@ def test_platform_observation_survives_lost_production_coverage(
     with connection.execute_wrapper(expire_meter_evidence):
         weather.slice(load.pk)
 
-    assert jobs.filter(status=EpiasJobStatus.FAILED).exists()
+    assert checks.filter(status="failed").exists()
+    assert jobs.filter(status=EpiasJobStatus.SUPERSEDED).exists()
     assert _sent(weather) == _keys(2)
     load.refresh_from_db()
     assert load.status == "active"

@@ -208,7 +208,7 @@ def test_a_job_lets_requests_start_only_inside_its_time_limit(
             deadlines.append(deadline)
             raise EpiasError("epias_deadline_exceeded")
 
-    monkeypatch.setattr("pyracast.metering.jobs.get_epias_client", lambda: Interrupted())
+    monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", lambda: Interrupted())
     before = time.monotonic()
     assert not run_admitted_epias_job(job.pk, now=NOW)
     after = time.monotonic()
@@ -217,5 +217,7 @@ def test_a_job_lets_requests_start_only_inside_its_time_limit(
     assert deadline is not None
     assert before + LAST_REQUEST_START_SECONDS <= deadline <= after + LAST_REQUEST_START_SECONDS
     job.refresh_from_db()
-    assert (job.status, job.attempts) == ("pending", 1)
+    assert job.requirement
+    assert (job.requirement.status, job.requirement.attempts) == ("pending", 0)
+    assert job.requirement.generation == 1
     assert not EpiasSnapshot.objects.filter(job=job).exists()

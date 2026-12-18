@@ -104,6 +104,10 @@ ADDED: dict[str, dict[str, object]] = {
     "accounts_tenant": {"is_internal": False, "designation_revision": 1},
     "forecasts_requestattempt": {"http_status": None},
     "metering_epiascollectionjob": {
+        "requirement_id": None,
+        "receipt_id": None,
+        "subscription_id": None,
+        "status": "superseded",
         "background": True,
         "dispatched_at": None,
         "last_call": "",
@@ -747,7 +751,43 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         ("realtime", None),
         ("settlement", None),
     ]
+    collections = after.pop("metering_metercollection")
+    periods = after.pop("metering_meterperiod")
+    requirements = after.pop("metering_meterrequirement")
+    subscriptions = after.pop("metering_metersubscription")
+    assert len(collections) == 1
+    assert len(periods) == 90
+    assert len(requirements) == 90
+    assert len(subscriptions) == 1
+    assert (
+        collections[0]["source_kind"],
+        collections[0]["eic"],
+        collections[0]["provider_plant_id"],
+        collections[0]["status"],
+    ) == (
+        "realtime_generation",
+        before["metering_epiasconnection"][0]["eic"],
+        before["metering_epiasconnection"][0]["provider_plant_id"],
+        "active",
+    )
+    assert (
+        subscriptions[0]["collection_id"],
+        subscriptions[0]["connection_id"],
+        subscriptions[0]["plant_id"],
+        subscriptions[0]["meter_period_start"],
+        subscriptions[0]["source_kind"],
+        subscriptions[0]["active"],
+    ) == (
+        collections[0]["id"],
+        before["metering_epiasconnection"][0]["id"],
+        plant_id,
+        1,
+        "realtime_generation",
+        True,
+    )
     for table in (
+        "metering_metertransmission",
+        "metering_meterincident",
         "metering_directorycontent",
         "metering_directoryentry",
         "metering_directoryedition",
@@ -768,6 +808,15 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
         "metering_officialschedulemapping",
         "metering_officialschedulesnapshot",
         "metering_officialscheduleunit",
+        "metering_officialattempt",
+        "metering_officialedition",
+        "metering_officialincident",
+        "metering_officialinput",
+        "metering_officialreceipt",
+        "metering_officialrequest",
+        "metering_officialresource",
+        "metering_marketdispatchcleanup",
+        "metering_officialsubscription",
         "metering_schedulereceipt",
         "metering_schedulestate",
         *RECIPIENT_TABLES,

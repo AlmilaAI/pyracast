@@ -128,14 +128,6 @@ def current_configuration(plant: Plant) -> PlantConfiguration:
     return configuration
 
 
-def _save_configuration(
-    actor: User, plant: Plant, region: Region, parameters: PlantParameters
-) -> None:
-    previous_configuration = plant.current_configuration_id
-    activate_configuration(actor, plant, region, parameters)
-    _enqueue_initial_metering(plant, previous_configuration)
-
-
 def _changed_fields(
     previous: PlantConfiguration | None, configuration: PlantConfiguration
 ) -> list[str]:
@@ -401,11 +393,21 @@ def _submit(actor: User, plant: Plant, parameters: PlantParameters) -> None:
     )
 
 
+def set_region_metering(region_id: int, *, suspended: bool = False) -> None:
+    from pyracast.metering.scheduler import ensure_region_metering
+
+    ensure_region_metering(region_id, timezone.now(), suspended=suspended)
+
+
 def activate_submitted_plants(actor: User, region: Region) -> None:
+    from pyracast.metering.models import EpiasCollectionJob
+    from pyracast.metering.scheduler import record_knowledge
+
     for plant in (
         Plant.objects.select_for_update(of=("self",))
         .select_related("submission", "current_configuration")
         .filter(region=region)
+        .order_by("pk")
     ):
         record = declaration(plant)
         if record is None:
@@ -416,7 +418,13 @@ def activate_submitted_plants(actor: User, region: Region) -> None:
         ):
             continue
         parameters = PlantParameters.of(plant.name, record)
-        _save_configuration(actor, plant, region, parameters)
+        previous = plant.current_configuration_id
+        activate_configuration(actor, plant, region, parameters)
+        if previous:
+            EpiasCollectionJob.supersede_configuration(previous)
+        else:
+            record_knowledge(plant.pk)
+    set_region_metering(region.pk)
 
 
 def request_calibration(

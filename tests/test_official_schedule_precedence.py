@@ -12,6 +12,7 @@ from pytest_django.fixtures import DjangoAssertNumQueries
 from pyracast.epias import (
     TIMEZONE,
     EpiasClient,
+    EpiasPmsPlant,
     EpiasScheduleUnit,
     OfficialKgupDay,
     OfficialKgupHour,
@@ -47,6 +48,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
     revoke_official_schedule,
 )
+from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.plants.models import Plant
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, System
@@ -66,11 +68,10 @@ class ManualCatalog(EpiasClient):
     def __init__(self) -> None:
         pass
 
-    def pms_plant_id(
-        self, plant_eic: str, target_date: date, *, deadline: float | None = None
-    ) -> int:
-        assert plant_eic == PLANT_EIC
-        return 921
+    def pms_plants(
+        self, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasPmsPlant, ...]:
+        return (EpiasPmsPlant(921, PLANT_EIC),)
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
@@ -90,11 +91,10 @@ class AutomaticCatalog(EpiasClient):
         self.during_reply = during_reply
         self.unit = EpiasScheduleUnit(AUTO.uevcb_id, AUTO.uevcb_eic, None)
 
-    def pms_plant_id(
-        self, plant_eic: str, target_date: date, *, deadline: float | None = None
-    ) -> int:
-        assert plant_eic == PLANT_EIC
-        return 921
+    def pms_plants(
+        self, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasPmsPlant, ...]:
+        return (EpiasPmsPlant(921, PLANT_EIC),)
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
@@ -346,6 +346,7 @@ def test_an_inflight_automatic_reply_cannot_publish_after_manual_override(
     original = automatic(revision, target)
     job = OfficialScheduleJob.objects.create(mapping=original, target_date=target, available_at=NOW)
 
+    reconcile_subscriptions(NOW)
     verified, requested = Event(), Event()
     check_units = official_schedules._reject_shared_units
 
@@ -361,7 +362,7 @@ def test_an_inflight_automatic_reply_cannot_publish_after_manual_override(
 
     def override() -> OfficialScheduleMapping:
         try:
-            return manual(system, plant, target, target + DAY)
+            return manual(system, plant, target - DAY, target + DAY)
         finally:
             connections.close_all()
 

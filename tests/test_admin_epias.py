@@ -1315,3 +1315,210 @@ def test_code_wait_keeps_the_holder_on_a_separate_operator_page(
     attach(monkeypatch, b, other.admin, NOW)
     detach(monkeypatch, b, other.admin, NOW)
     inspect("Pyracast taraf\u0131ndan durduruldu" if tr else "Held by Pyracast")
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    from django.contrib.admin.models import LogEntry
+
+    from pyracast.metering.models import (
+        MeterCollection,
+        MeterIncident,
+        MeterPeriod,
+        MeterRequirement,
+    )
+    from pyracast.orchestration.delivery_health import delivery_health
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    client, operator = verified_admin()
+    page = "/admin/market-collection/"
+    headers = {"Accept-Language": language}
+    tr = language == "tr"
+    empty = client.get(page, headers=headers)
+    assert empty.status_code == 200
+    assert (
+        "Henüz sayaç ak\u0131ş\u0131 yok." if tr else "No meter feeds yet."
+    ) in empty.content.decode()
+    assert PROVIDER_PLANT.eic
+    feed = MeterCollection.objects.create(
+        eic=PROVIDER_PLANT.eic,
+        provider_plant_id=7,
+        source_kind="realtime_generation",
+        opened_at=NOW,
+    )
+    day = NOW.date() - timedelta(days=1)
+    period = MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day)
+    incident = MeterIncident.objects.create(
+        collection=feed, period=period, fault_kind="response_changed", opened_at=NOW
+    )
+    stop = f"{page}{feed.pk}/stop/"
+    reopen = f"{page}{feed.pk}/reopen/"
+    check = f"{page}incidents/{incident.pk}/recheck/"
+    body = client.get(page, headers=headers).content.decode()
+    assert ("Aç\u0131k sorunlar" if tr else "Open incidents") in body
+    assert ("Yeniden kontrol et" if tr else "Check again") in body
+    assert ("Eksik kalan dönemler" if tr else "Remaining gaps") in body
+    assert ("Yan\u0131t biçimi değişti." if tr else "The response format changed.") in body
+    assert stop in body
+    assert reopen not in body
+    assert feed.eic in body
+    assert delivery_health(NOW).counts["open_market_incidents"] == 1
+    for invalid in (" ", "x" * 501):
+        assert client.post(stop, {"reason": invalid, "expected_version": 1}).status_code == 400
+    action = {"reason": "maintenance", "expected_version": 1}
+    assert client.post(f"{page}99999999/stop/", action).status_code == 404
+    assert client.post(f"{page}incidents/99999999/recheck/").status_code == 404
+    assert client.post(stop, {**action, "expected_version": "invalid"}).status_code == 409
+    already_active = client.post(reopen, action, headers=headers)
+    assert already_active.status_code == 409
+    assert ("Toplama zaten etkin." if tr else "Collection is already active.") in (
+        already_active.content.decode()
+    )
+    assert client.post(stop, action).status_code == 302
+    assert client.post(stop, action).status_code == 409
+    already_stopped = client.post(stop, {**action, "expected_version": 2}, headers=headers)
+    assert already_stopped.status_code == 409
+    assert ("Toplama zaten durdurulmuş." if tr else "Collection is already stopped.") in (
+        already_stopped.content.decode()
+    )
+    assert client.post(check).status_code == 409
+    assert delivery_health(NOW).counts["open_market_incidents"] == 0
+    assert delivery_health(NOW).counts["paused_market_incidents"] == 1
+    body = client.get(page, headers=headers).content.decode()
+    assert reopen in body
+    assert check not in body
+    assert stop not in body
+    assert client.post(reopen, action).status_code == 409
+    assert client.post(reopen, {**action, "expected_version": 2}).status_code == 302
+    assert delivery_health(NOW).counts["open_market_incidents"] == 1
+    assert MeterRequirement.objects.filter(period=period).count() == 1
+    assert client.post(check).status_code == 302
+    assert MeterRequirement.objects.filter(period=period).count() == 1
+    MeterRequirement.objects.filter(period=period).update(status="failed")
+    assert client.post(check).status_code == 302
+    MeterRequirement.objects.filter(period=period).update(status="failed")
+    assert client.post(check).status_code == 302
+    assert MeterRequirement.objects.filter(period=period, reason="incident_recheck").count() == 1
+    incident.refresh_from_db()
+    assert not incident.resolved_at
+    entries = LogEntry.objects.filter(user=operator)
+    assert entries.count() == 3
+    assert {entry.object_repr for entry in entries} == {f"{feed.eic} realtime_generation 7"}
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(hours=1))
+    assert client.post(check).status_code == 302
+    assert MeterRequirement.objects.filter(period=period, reason="incident_recheck").count() == 2
+    incident.resolved_at = NOW + timedelta(hours=1)
+    incident.save(update_fields=("resolved_at",))
+    assert client.post(check).status_code == 409
+    assert delivery_health(NOW + timedelta(hours=1)).counts["open_market_incidents"] == 0
+
+
+def test_market_collection_refuses_active_subscriptions_visits_and_workspace_roles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.core.exceptions import PermissionDenied
+
+    from pyracast.metering.collection_controls import set_collection_active
+    from pyracast.metering.models import MeterCollection
+    from tests.support.metering import connected
+    from tests.support.support_visits import operator_in_visit
+
+    system, plant, link = connected(monkeypatch)
+    feed = MeterCollection.objects.get(eic=link.eic)
+    page = "/admin/market-collection/"
+    stop = f"{page}{feed.pk}/stop/"
+    action = {"reason": "maintenance", "expected_version": 1}
+    client, _ = verified_admin()
+    body = client.get(page).content.decode()
+    assert stop not in body
+    assert link.eic in body
+    assert client.post(stop, action).status_code == 409
+    unconfirmed, _ = verified_admin(confirmed=False)
+    assert unconfirmed.post(stop, action).status_code == 403
+    visitor, _ = operator_in_visit(system.tenant)
+    assert visitor.get(page).status_code == 200
+    assert visitor.post(stop, action).status_code == 409
+    customer = Client()
+    assert customer.get(page).headers["Location"] == f"/admin/login/?next={page}"
+    assert customer.post(stop, action).headers["Location"] == f"/admin/login/?next={stop}"
+    customer.force_login(system.member)
+    assert customer.get(page).status_code == 302
+    assert customer.post(stop, action).status_code == 302
+    assert customer.post(f"{page}{plant.pk}/stop/", action).status_code == 302
+    with pytest.raises(PermissionDenied):
+        set_collection_active(
+            system.member.pk, feed.pk, active=False, expected_version=1, reason="Stop"
+        )
+    feed.refresh_from_db()
+    assert feed.status == "active"
+    assert feed.state_version == 1
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("status", [503, None])
+def test_market_incident_identifies_the_failed_request(
+    language: str,
+    status: int | None,
+) -> None:
+    from uuid import uuid4
+
+    from pyracast.metering.models import (
+        MeterCollection,
+        MeterIncident,
+        MeterPeriod,
+        MeterRequirement,
+        MeterTransmission,
+    )
+
+    client, _ = verified_admin()
+    assert PROVIDER_PLANT.eic
+    feed = MeterCollection.objects.create(
+        eic=PROVIDER_PLANT.eic,
+        provider_plant_id=7,
+        source_kind="realtime_generation",
+        opened_at=NOW,
+    )
+    day = NOW.date() - timedelta(days=1)
+    period = MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day)
+    req = MeterRequirement.objects.create(
+        period=period,
+        reason="repair",
+        check_key="repair",
+        status="failed",
+        available_at=NOW,
+        scheduled_for=NOW,
+        last_call="realtime_generation",
+    )
+    cause = MeterTransmission.objects.create(
+        requirement=req,
+        generation=1,
+        token=uuid4(),
+        reserved_at=NOW,
+        armed_at=NOW,
+        claim_expires_at=NOW + timedelta(minutes=5),
+        settled_at=NOW + timedelta(seconds=1),
+        status="settled",
+        outcome_code="http_5xx" if status else "timeout",
+        http_status=status,
+    )
+    MeterIncident.objects.create(
+        collection=feed,
+        period=period,
+        fault_kind="repair_exhausted",
+        opened_at=NOW,
+        causal_transmission=cause,
+    )
+    page = "/admin/market-collection/"
+    headers = {"Accept-Language": language}
+    body = client.get(page, headers=headers).content.decode()
+    assert ("Son istek" if language == "tr" else "Last request") in body
+    assert cause.outcome_code in body
+    assert ("HTTP 503" in body) == bool(status)
+    directory = MeterIncident.objects.create(
+        collection=feed, fault_kind="directory_omitted", opened_at=NOW
+    )
+    refused = client.post(f"{page}incidents/{directory.pk}/recheck/", headers=headers)
+    assert refused.status_code == 409
+    assert ("Dizin" if language == "tr" else "Directory") in refused.content.decode()

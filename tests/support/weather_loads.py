@@ -330,7 +330,17 @@ class WeatherScenario:
         provider = WeatherPlantMeter(plant, settlement=settlement)
         link = connect(plant, self.admin, provider, identity=provider.identity)
         if measured:
+            from pyracast.metering.models import MeterPeriod, MeterRequirement
+
             collected(EpiasCollectionJob.objects.filter(connection=link), self.clock.now)
+            MeterPeriod.objects.filter(collection__metersubscription__connection=link).update(
+                coverage_state="complete",
+                latest_checked_at=self.clock.now,
+                latest_complete_at=self.clock.now,
+            )
+            MeterRequirement.objects.filter(
+                period__collection__metersubscription__connection=link, status="pending"
+            ).update(status="completed", lease_token=None, lease_expires_at=None, generation=1)
         return link
 
     def phase(self, phase: str) -> None:
@@ -434,7 +444,7 @@ def weather(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Iterable
             transport or httpx.MockTransport(scenario.transport), **hooks
         ),
     )
-    for module in ("jobs", "market_directory", "official_schedules"):
+    for module in ("acquisition", "market_directory", "official_schedules"):
         monkeypatch.setattr(f"pyracast.metering.{module}.get_epias_client", refuse_socket)
     try:
         yield scenario
