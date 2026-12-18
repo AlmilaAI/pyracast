@@ -1,3 +1,4 @@
+import functools
 import json
 import time
 from collections.abc import Callable
@@ -1079,7 +1080,7 @@ def test_partial_data_and_rate_limit_retries_clear_active_request_reclaim_and_ex
             period_id=job.requirement.period_id, status="pending"
         ).latest("pk")
         with monkeypatch.context() as client:
-            client.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(fetch))
+            client.setattr(acquisition, "get_epias_client", functools.partial(FixtureMeter, fetch))
             acquisition.acquire_meter_period(
                 req.pk, admit=allow_background_production, now=req.available_at
             )

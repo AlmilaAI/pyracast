@@ -3252,6 +3252,7 @@ def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applican
                 assert set(editions.values_list("source_kind", "complete")) == expected_products
             else:
                 assert not editions.exists()
+                assert link.settlement_plant_id is not None
                 assert (
                     set(
                         MeterEdition.objects.filter(
