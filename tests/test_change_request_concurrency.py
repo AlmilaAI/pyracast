@@ -13,6 +13,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Authority, Member, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
+from pyracast.background.clock import Clock
 from pyracast.change_requests import operations, preparation, queries
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.errors import ConflictError
@@ -31,7 +32,8 @@ from tests.support.change_request_boundaries import (
     review_fingerprint,
 )
 from tests.support.domain import NOW
-from tests.support.metering import FixtureClient, allow_background_production, connect, day_data
+from tests.support.meter_acquisition import install_store, ready_projection
+from tests.support.metering import FixtureClient, connect, day_data
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -263,10 +265,11 @@ def test_provider_publication_winning_plant_lock_invalidates_waiting_review_cont
     linked = connect(case.plant, case.system.admin)
     job = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date").first()
     assert job is not None
-    lease = metering_jobs.claim_epias_job(job.pk, NOW, admit_background=allow_background_production)
+    data = day_data(FixtureClient().list_plants()[0], job.target_date)
+    ready_projection(install_store(monkeypatch), job, data, NOW)
+    lease = metering_jobs.claim_epias_job(job.pk, NOW)
     assert lease is not None
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
-    data = day_data(FixtureClient().list_plants()[0], job.target_date)
     reading = data.readings[0]
     assert case.plant.current_configuration_id is not None
     proposal = operations.submit_production(
@@ -294,7 +297,7 @@ def test_provider_publication_winning_plant_lock_invalidates_waiting_review_cont
     def publish() -> bool:
         connections.close_all()
         try:
-            return metering_jobs._publish(lease, data, NOW)
+            return metering_jobs._publish(lease, Clock(NOW))
         finally:
             connections.close_all()
 
@@ -334,10 +337,11 @@ def test_detail_read_allows_publication_and_binds_fingerprint_to_returned_values
     linked = connect(case.plant, case.system.admin)
     job = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date").first()
     assert job is not None
-    lease = metering_jobs.claim_epias_job(job.pk, NOW, admit_background=allow_background_production)
+    data = day_data(FixtureClient().list_plants()[0], job.target_date)
+    ready_projection(install_store(monkeypatch), job, data, NOW)
+    lease = metering_jobs.claim_epias_job(job.pk, NOW)
     assert lease is not None
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
-    data = day_data(FixtureClient().list_plants()[0], job.target_date)
     reading = data.readings[0]
     assert case.plant.current_configuration_id is not None
     proposal = operations.submit_production(
@@ -371,7 +375,7 @@ def test_detail_read_allows_publication_and_binds_fingerprint_to_returned_values
     def publish() -> bool:
         connections.close_all()
         try:
-            return metering_jobs._publish(lease, data, NOW)
+            return metering_jobs._publish(lease, Clock(NOW))
         finally:
             connections.close_all()
 

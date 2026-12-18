@@ -158,7 +158,7 @@ def _current_meter_identity() -> Q:
     )
 
 
-def _published_snapshots(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
+def published_meter_snapshots(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
     return EpiasSnapshot.objects.filter(
         carries_reading(),
         available_at__lte=cutoff,
@@ -171,7 +171,7 @@ def _published_snapshots(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
 
 
 def current_meter_publications(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
-    return _published_snapshots(cutoff).filter(
+    return published_meter_snapshots(cutoff).filter(
         _current_meter_identity(),
         connection__enabled=True,
         job__connection_revision__gte=Coalesce(
@@ -209,7 +209,7 @@ def _current_meter_snapshots(
             ),
             source_kind="settlement_injection",
         )
-    return _published_snapshots(cutoff).filter(
+    return published_meter_snapshots(cutoff).filter(
         valid,
         configuration__in=net_export,
         configuration__plant_id=plant_id,
@@ -1084,7 +1084,7 @@ def _latest_meter_snapshots(
         )
         if not eligible:
             return grouped
-        snapshots = _published_snapshots(cutoff).filter(
+        snapshots = published_meter_snapshots(cutoff).filter(
             configuration__in=eligible,
             source_kind__in=kinds,
             pk__in=production_snapshot_ids,
@@ -1096,6 +1096,37 @@ def _latest_meter_snapshots(
     return grouped
 
 
+SNAPSHOT_PARTITION = ("configuration_id", "target_date", "source_kind")
+
+
+def rank_meter_snapshots(
+    snapshots: QuerySet[EpiasSnapshot],
+    first_day: date,
+    last_day: date,
+    *,
+    prefer_complete: bool = True,
+) -> QuerySet[EpiasSnapshot]:
+    priority = ("-complete",) if prefer_complete else ()
+    return (
+        snapshots.filter(target_date__gte=first_day, target_date__lte=last_day)
+        .order_by(*SNAPSHOT_PARTITION, *priority, "-collected_at", "-available_at", "-pk")
+        .select_related("job", "meter_publication")
+        .defer("raw_payload")
+    )
+
+
+def winning_meter_snapshots(
+    snapshots: QuerySet[EpiasSnapshot],
+    first_day: date,
+    last_day: date,
+    *,
+    prefer_complete: bool = True,
+) -> QuerySet[EpiasSnapshot]:
+    return rank_meter_snapshots(
+        snapshots, first_day, last_day, prefer_complete=prefer_complete
+    ).distinct(*SNAPSHOT_PARTITION)
+
+
 def _effective_snapshots(
     snapshots: QuerySet[EpiasSnapshot],
     start: datetime,
@@ -1105,18 +1136,13 @@ def _effective_snapshots(
     pinned_ids: list[int] | None,
     evidence: MeterEvidence | None,
 ) -> list[EpiasSnapshot]:
-    partition = ("configuration_id", "target_date", "source_kind")
-    priority = ("-complete",) if prefers_complete_meter_snapshots(policy) else ()
-    ranked = (
-        snapshots.filter(
-            target_date__gte=start.astimezone(TIMEZONE).date(),
-            target_date__lte=(end - timedelta(microseconds=1)).astimezone(TIMEZONE).date(),
-        )
-        .order_by(*partition, *priority, "-collected_at", "-available_at", "-pk")
-        .select_related("job", "meter_publication")
-        .defer("raw_payload")
+    first_day = start.astimezone(TIMEZONE).date()
+    last_day = (end - timedelta(microseconds=1)).astimezone(TIMEZONE).date()
+    prefer_complete = prefers_complete_meter_snapshots(policy)
+    ranked = rank_meter_snapshots(snapshots, first_day, last_day, prefer_complete=prefer_complete)
+    winners = list(
+        winning_meter_snapshots(snapshots, first_day, last_day, prefer_complete=prefer_complete)
     )
-    winners = list(ranked.distinct(*partition))
     publications = {s.meter_publication_id for s in winners if s.meter_publication_id is not None}
     if not publications:
         return winners

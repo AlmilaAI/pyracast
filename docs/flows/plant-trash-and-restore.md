@@ -6,6 +6,9 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   retiring open code work. The deletion record identifies any interrupted proposal and any confirmation
   still valid for it. An operator check alone supplies neither. Enabled meters keep their codes reserved.
   Operator stops and voluntary removals survive restoration.
+- Trashing deactivates official unit subscriptions. Suspension and renewed review keep them.
+  Purge removes private links, inputs and totals. Shared catalogues, unit editions, incidents and
+  collection continue even after the final purge until a platform administrator stops collection.
 - Deleting cancels pending review notices. Restoring cancels pending deletion warnings. Mail already in
   transmission stays uncertain and keeps its lease for the original sender's result.
 - The bin shows coordinates alongside the deletion time so operators can tell plants with the
@@ -17,7 +20,7 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   ([backups](host-supervision-and-alerting.md#backups)). Restore revives no stale work.
   Email restarts from the restore, the Solcast site is validated again,
   and the interrupted proposal takes precedence over a reserved code, even before the first connection.
-  Only an uninterrupted first match can carry confirmation ([epias-collection](epias-collection.md)).
+  Only an uninterrupted first match can carry confirmation.
   A reserved meter needs the connected proposal for that plant and revision. An interrupted replacement
   needs its own recorded confirmation. The code, real-time ID, registered name and known settlement IDs
   must agree. Earlier connected rows supply their recorded identity directly. Newer rows must also agree
@@ -25,6 +28,12 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   replay receipt. A later match requires fresh confirmation.
 - A restored reservation stays private and inactive during revalidation and corrections. Trying another
   code keeps the reservation until activation, withdrawal of the open proposal, or purge.
+- Restore rechecks interrupted codes; changed, missing or ambiguous evidence ends consent across
+  retries and restores, and activation needs approval. Restoring a plant reserves its code while
+  automatic reconnection awaits operator verification of both IDs: confirmation resumes the meter,
+  and replacement starts a new period. After workspace code removal, verification closes the hold
+  without reconnecting; new workspace requests for that code stay and verified activation closes the
+  hold.
 - The purge starts at the instant restore refuses; once it has started, restore stays refused. A warning to
   the administrators goes ahead of it (`src/pyracast/purge_warning.py`); the purge never waits for it.
 - The purge deletes children before parents without Django cascades; a forgotten child fails at commit on a

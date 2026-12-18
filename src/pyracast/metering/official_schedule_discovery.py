@@ -18,10 +18,9 @@ from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
 from pyracast.metering import official_schedules
 from pyracast.metering.market_admission import (
+    claim_schedule,
     finish_permit,
-    grant,
     job_retry_at,
-    may_claim,
     provider_cooldown,
     refused_call,
     request_scope,
@@ -58,6 +57,7 @@ class DiscoveryLease:
     connection_id: int
     revision: int
     token: UUID
+    repair: bool
 
 
 def _revisions() -> QuerySet[EpiasConnectionRevision]:
@@ -129,14 +129,23 @@ def _save_outcome(
     job.save()
 
 
-@transaction.atomic
 def _claim(
     job_id: int, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
 ) -> DiscoveryLease | None:
-    if not may_claim(DISCOVERY_ACTOR, job_id, now, extra_live_due=extra_live_due):
-        return None
+    return claim_schedule(
+        DISCOVERY_ACTOR,
+        job_id,
+        now,
+        ACTORS[DISCOVERY_ACTOR].lease,
+        _claim_private,
+        extra_live_due=extra_live_due,
+    )
+
+
+@transaction.atomic
+def _claim_private(job_id: int, now: datetime, token: UUID) -> DiscoveryLease | None:
     job = (
-        ScheduleDiscoveryJob.objects.select_for_update(of=("self",))
+        ScheduleDiscoveryJob.objects.select_for_update(of=("self",), skip_locked=True)
         .select_related("connection_revision__connection")
         .filter(provider_pause_ended(now), pk=job_id)
         .first()
@@ -160,11 +169,13 @@ def _claim(
     elif PROVIDER_JOB.exhausted(job.attempts):
         _save_outcome(job, EpiasJobStatus.FAILED, OfficialScheduleDiscoveryError.PROVIDER_FAILURE)
     else:
-        token = take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
+        take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
+        job.lease_token = token
         job.save()
-        grant(DISCOVERY_ACTOR, job_id, token, now + ACTORS[DISCOVERY_ACTOR].lease)
         mark_market_served(DISCOVERY_ACTOR, job_id, 2, now)
-        return DiscoveryLease(job.pk, revision.pk, revision.connection_id, revision.revision, token)
+        return DiscoveryLease(
+            job.pk, revision.pk, revision.connection_id, revision.revision, token, job.attempts > 1
+        )
     return None
 
 
@@ -177,12 +188,18 @@ def _leased_job(lease: DiscoveryLease, now: datetime) -> ScheduleDiscoveryJob | 
     return None
 
 
-@transaction.atomic
 def _finish(
     lease: DiscoveryLease, now: datetime, *, verified: bool, error: Exception | None
 ) -> bool:
     if not finish_permit(lease.token, now, error):
         return False
+    return _finish_private(lease, now, error=error, verified=verified)
+
+
+@transaction.atomic
+def _finish_private(
+    lease: DiscoveryLease, now: datetime, *, verified: bool, error: Exception | None
+) -> bool:
     job = _leased_job(lease, now)
     if job is None:
         return False
@@ -273,6 +290,7 @@ def run_official_schedule_discovery(
                         lease.token,
                         clock,
                         lambda checked_at: _leased_job(lease, checked_at) is not None,
+                        repair=lease.repair,
                     ),
                 )
                 is not None

@@ -22,22 +22,34 @@ from pyracast.metering.models import (
     OfficialScheduleSource,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_publication_runtime import seed_official_requests
 from pyracast.metering.official_schedule_knowledge import (
     complete_receipts,
     reconcile_official_schedule_availability,
+)
+from pyracast.metering.official_schedule_policy import (
+    DAILY_RETRY as DAILY_RETRY,
+)
+from pyracast.metering.official_schedule_policy import (
+    DAY as DAY,
+)
+from pyracast.metering.official_schedule_policy import (
+    HISTORY_DAYS as HISTORY_DAYS,
+)
+from pyracast.metering.official_schedule_policy import (
+    PUBLICATION_DEADLINE as PUBLICATION_DEADLINE,
+)
+from pyracast.metering.official_schedule_policy import (
+    RETURN_PAUSES as RETURN_PAUSES,
 )
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
     preferred_schedule_mappings,
 )
+from pyracast.metering.official_subscriptions import verified_by_current_meter
 from pyracast.plants.models import Plant, active_plant
 from pyracast.regions.models import Region, approved_at_current_revision
 
-DAY = timedelta(days=1)
-DAILY_RETRY = timedelta(days=1, hours=9)
-PUBLICATION_DEADLINE = DAILY_RETRY + 2 * DAY
-RETURN_PAUSES = (timedelta(hours=1), timedelta(hours=6), DAY)
-HISTORY_DAYS = 366
 HISTORY_PER_CYCLE = 24
 HISTORY_PER_MAPPING = 3
 RECHECK_WAIT = timedelta(hours=1)
@@ -63,17 +75,6 @@ def eligible_mappings() -> QuerySet[OfficialScheduleMapping]:
 
 def verified_by(revision: int | OuterRef) -> Q:
     return Q(verified_revision_id=revision)
-
-
-def verified_by_current_meter() -> Q:
-    return Q(
-        verified_revision__connection__enabled=True,
-        verified_revision__connection__plant_id=F("plant_id"),
-        verified_revision__connection__revision=F("verified_revision__revision"),
-        verified_revision__connection__provider_plant_id=F("verified_revision__provider_plant_id"),
-        verified_revision__connection__eic=F("plant_eic"),
-        verified_revision__eic=F("plant_eic"),
-    )
 
 
 def removed_under(revision: int | OuterRef) -> Q:
@@ -213,6 +214,7 @@ def _history_jobs(
 
 def enqueue_official_schedule_jobs(now: datetime) -> None:
     reconcile_official_schedule_availability()
+    seed_official_requests(now)
     today = now.astimezone(TIMEZONE).date()
     available_at = _collection_available_at(today, now)
     expires_at = _daily_retry_until(today)
@@ -352,6 +354,7 @@ def retry_missed_official_schedules(actor: User, plant_id: int, *, now: datetime
     return jobs.filter(pk__in=locked).update(
         status=EpiasJobStatus.PENDING,
         attempts=0,
+        repair_requested=True,
         last_error="",
         dispatched_at=None,
         available_at=now,
@@ -435,6 +438,7 @@ def queue_official_schedule_backfill(
     reset = existing.filter(pk__in=retry).update(
         status=EpiasJobStatus.PENDING,
         attempts=0,
+        repair_requested=True,
         last_error="",
         dispatched_at=None,
         retry_until=None,
@@ -448,6 +452,8 @@ def queue_official_schedule_backfill(
             mapping, first, last, now, limit=HISTORY_DAYS, preferred_dates=dates[mapping.pk]
         )
     ]
+    for job in new:
+        job.repair_requested = True
     OfficialScheduleJob.objects.bulk_create(new, ignore_conflicts=True)
     return reset + len(new)
 

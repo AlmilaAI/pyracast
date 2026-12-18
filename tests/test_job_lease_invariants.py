@@ -15,7 +15,7 @@ from pyracast.forecasts.jobs.claim import LEASE_DURATION, claim
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.scheduler import enqueue_due
-from pyracast.metering.jobs import claim_epias_job, pending_epias_ids, run_epias_job
+from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.models import DirectoryRefresh, EpiasCollectionJob
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -27,6 +27,8 @@ from pyracast.trash import trash_region
 from tests.support.domain import NOW, FakeAdapter, make_system
 from tests.support.invariants import lease_violations
 from tests.support.jobs import calculate, collect
+from tests.support.meter_acquisition import claim_market_job as claim_epias_job
+from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import connected, day_data, disconnect, foreground_jobs_ready_at
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, ready
@@ -72,6 +74,13 @@ def _epias_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return job
 
 
+def _public_check(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    from pyracast.metering.models import MeterRequirement
+
+    connected(monkeypatch)
+    return MeterRequirement.objects.earliest("pk")
+
+
 def _calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return request_run(*make_plant(monkeypatch))
 
@@ -95,6 +104,7 @@ ROWS: list[tuple[Callable[[pytest.MonkeyPatch], models.Model], str, str]] = [
     (_collection_job, "running", "collectionjob_lease_chk"),
     (_directory_refresh, "running", "directoryrefresh_lease_chk"),
     (_epias_job, "running", "epiascollectionjob_lease_chk"),
+    (_public_check, "running", "meterrequirement_lease_chk"),
     (_calibration_run, "running", "calibrationrun_lease_chk"),
     (_delivery, "sending", "notificationdelivery_lease_chk"),
     (_outbound_mail, "sending", "outboundmail_lease_chk"),
@@ -232,13 +242,19 @@ def test_metering_lease_writers_keep_the_lease_with_the_running_status(
     assert not run_epias_job(second.pk, fetch=fail, now=NOW)
     assert lease_violations() == CLEAN
     assert claim_epias_job(third.pk, NOW) is not None
-    EpiasCollectionJob.objects.filter(pk=third.pk).update(retry_until=EXPIRED)
+    from pyracast.metering.acquisition import expire_requirements
+    from pyracast.metering.models import MeterRequirement
+
+    assert third.requirement_id is not None
+    MeterRequirement.objects.filter(pk=third.requirement_id).update(retry_until=EXPIRED)
+    expire_requirements(EXPIRED)
     assert third.pk not in pending_epias_ids(EXPIRED)
     third.refresh_from_db()
-    assert third.status == "failed"
+    assert third.requirement
+    assert third.requirement.status == "failed"
     assert lease_violations() == CLEAN
 
-    assert claim_epias_job(fourth.pk, NOW) is not None
+    assert claim_epias_job(fourth.pk, EXPIRED) is not None
     disconnect(plant, system.admin)
     fourth.refresh_from_db()
     assert fourth.status == "superseded"

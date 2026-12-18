@@ -26,6 +26,7 @@ from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.epias_api import archive_source, connected_source
+from tests.support.meter_acquisition import bind_projection
 from tests.support.plant_api import setup_plant
 from tests.support.plant_operations import make_plant
 from tests.support.support_visits import operator_in_visit, support_headers
@@ -118,7 +119,7 @@ class DailyJob:
         scheduled = DAILY_UPDATE_TIME + self.scheduled_offset
         configuration_id = connection.plant.current_configuration_id
         assert configuration_id is not None
-        EpiasCollectionJob.objects.create(
+        projection = EpiasCollectionJob.objects.create(
             plant_id=connection.plant_id,
             connection=connection,
             configuration_id=configuration_id,
@@ -134,6 +135,16 @@ class DailyJob:
             status=self.status,
             last_error=self.last_error,
         )
+        if connection.enabled and self.current_identity:
+            req = bind_projection(projection, answered=self.status != EpiasJobStatus.PENDING)
+            if self.scheduled_offset:
+                req.check_key = "initial"
+                req.reason = "initial"
+            if self.last_error == EpiasJobError.PROVIDER_FAILURE:
+                req.status = "superseded" if self.status == EpiasJobStatus.SUPERSEDED else "failed"
+                projection.status = EpiasJobStatus.SUPERSEDED
+                projection.save()
+            req.save()
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,557 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Any, overload
+from uuid import UUID
+
+from django.db import transaction
+
+from pyracast.background.clock import Clock
+from pyracast.background.deadlines import LEASE
+from pyracast.background.lease import owns, release, take
+from pyracast.background.retry_policy import PROVIDER_JOB
+from pyracast.epias import (
+    CREDENTIALS_MISSING,
+    CREDENTIALS_REJECTED,
+    RESPONSE_CHANGED_CODES,
+    TIMEZONE,
+    EpiasCall,
+    EpiasCredentialsError,
+    EpiasError,
+    publication_digest,
+    response_changed,
+)
+from pyracast.metering.market_admission import (
+    finish_permit,
+    grant,
+    job_retry_at,
+    may_claim,
+    owns_permit,
+    probe_reserved,
+    provider_cooldown,
+    refused_call,
+)
+from pyracast.metering.market_priority import PUBLICATION
+from pyracast.metering.official_evidence import Evidence, UnitIdentity
+from pyracast.metering.official_publication_models import (
+    CONTRACT,
+    MARKET_ZONE,
+    OPEN_REQUESTS,
+    PROVIDER,
+    OfficialAttempt,
+    OfficialEdition,
+    OfficialIncident,
+    OfficialReceipt,
+    OfficialRequest,
+    OfficialResource,
+)
+from pyracast.metering.official_schedule_policy import (
+    DAILY_RETRY,
+    HISTORY_DAYS,
+    PUBLICATION_DEADLINE,
+    RETURN_PAUSES,
+)
+
+GAPS = ("epias_official_schedule_partial", "unpublished_data")
+IDENTITY = "epias_schedule_identity_mismatch"
+CONFLICT = "epias_revision_conflict"
+PUBLIC_ERRORS = RESPONSE_CHANGED_CODES | {
+    *GAPS,
+    IDENTITY,
+    CONFLICT,
+    CREDENTIALS_MISSING,
+    CREDENTIALS_REJECTED,
+    "market_request_cancelled",
+    "market_account_unavailable",
+    "epias_deadline_exceeded",
+    "epias_schedule_discovery_ambiguous",
+    "epias_schedule_not_solar_only",
+    "epias_response_too_large",
+    "invalid_epias_json",
+    "invalid_epias_ticket",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Scope:
+    product: str
+    day: date
+    params: dict[str, Any]
+    resource_id: int | None = None
+
+    @property
+    def key(self) -> str:
+        return publication_digest(
+            [PROVIDER, MARKET_ZONE, CONTRACT, self.product, self.day, self.params]
+        )
+
+    @classmethod
+    def plan(cls, resource: OfficialResource, day: date) -> Scope:
+        return cls("plan", day, {"uevcb_eic": resource.uevcb_eic}, resource.pk)
+
+
+def _locked_resource(resource_id: int | None) -> OfficialResource | None:
+    if resource_id is None:
+        return None
+    return OfficialResource.objects.select_for_update().get(pk=resource_id)
+
+
+def _cancelled() -> EpiasError:
+    return EpiasError("market_request_cancelled", retryable=False)
+
+
+def owns_permit_for_request(row: OfficialRequest, now: datetime) -> bool:
+    permit = (
+        OfficialAttempt.objects.filter(request=row, status="started")
+        .values_list("permit_token", flat=True)
+        .first()
+    )
+    return bool(permit and owns_permit(permit, now))
+
+
+def abandon(row: OfficialRequest, now: datetime) -> None:
+    if OfficialRequest.objects.filter(
+        pk=row.pk, lease_token=row.lease_token, status="running"
+    ).update(
+        status="pending",
+        lease_token=None,
+        lease_expires_at=None,
+        available_at=now,
+        dispatched_at=None,
+    ):
+        OfficialAttempt.objects.filter(request=row, status="started").update(
+            status="uncertain", finished_at=now
+        )
+
+
+def _reusable_result(row: OfficialRequest, repair: bool, observed_since: datetime | None) -> bool:
+    if row.status != "succeeded":
+        return not repair
+    return (
+        observed_since is None
+        or OfficialAttempt.objects.filter(
+            request=row, status="succeeded", started_at__gte=observed_since
+        ).exists()
+    )
+
+
+@transaction.atomic
+def demand(
+    scope: Scope,
+    now: datetime,
+    purpose: str,
+    *,
+    refresh: bool = False,
+    repair: bool = False,
+    observed_since: datetime | None = None,
+) -> OfficialRequest:
+    resource = _locked_resource(scope.resource_id)
+    previous = OfficialRequest.objects.filter(scope_key=scope.key).order_by("-pk").first()
+    if (
+        resource
+        and resource.state == "stopped"
+        and not (
+            previous
+            and previous.status == "pending"
+            and previous.purpose == "recheck"
+            and purpose == "recheck"
+        )
+    ):
+        raise _cancelled()
+    if previous and previous.status == "running":
+        if previous.lease_expires_at and previous.lease_expires_at <= now:
+            recover_expired(now)
+            previous.refresh_from_db()
+        elif not owns_permit_for_request(previous, now):
+            abandon(previous, now)
+            previous.refresh_from_db()
+    if previous and previous.status != "superseded":
+        if previous.status in ("pending", "running"):
+            return previous
+        if not refresh and _reusable_result(previous, repair, observed_since):
+            return previous
+        if previous.status == "awaiting_publication":
+            OfficialRequest.objects.filter(pk=previous.pk, status="awaiting_publication").update(
+                status="superseded"
+            )
+    daily = purpose == "daily"
+    request, _ = OfficialRequest.objects.filter(status__in=OPEN_REQUESTS).get_or_create(
+        scope_key=scope.key,
+        defaults={
+            "resource": resource,
+            "product": scope.product,
+            "target_date": scope.day,
+            "scope_params": scope.params,
+            "purpose": purpose,
+            "available_at": now,
+            "retry_until": datetime.combine(scope.day, time.min, TIMEZONE) + DAILY_RETRY
+            if daily
+            else None,
+        },
+    )
+    return request
+
+
+def recover_expired(now: datetime) -> None:
+    with transaction.atomic():
+        expired = OfficialRequest.objects.filter(status="running", lease_expires_at__lte=now)
+        ids = list(
+            expired.select_for_update(skip_locked=True)
+            .order_by("pk")
+            .values_list("pk", flat=True)[:100]
+        )
+        OfficialAttempt.objects.filter(request_id__in=ids, status="started").update(
+            status="uncertain", finished_at=now
+        )
+        expired.filter(pk__in=ids).update(
+            status="pending",
+            dispatched_at=None,
+            lease_token=None,
+            lease_expires_at=None,
+            available_at=now,
+        )
+
+
+def _ready_at(row: OfficialRequest, purpose: str, now: datetime) -> datetime:
+    # A console read can spend the scheduled catalogue's next try, never a provider pause.
+    available = now if purpose == "console" and row.purpose == "catalogue" else row.available_at
+    return max(available, row.provider_pause_until or available)
+
+
+def _begin(
+    request: OfficialRequest,
+    token: UUID | None,
+    now: datetime,
+    unit: UnitIdentity | None,
+    purpose: str,
+) -> OfficialAttempt:
+    skipped = probe_reserved(PUBLICATION, request.pk, now) if token is None else None
+    error: EpiasError | None = None
+    attempt: OfficialAttempt | None = None
+    with transaction.atomic():
+        if token is None:
+            if not may_claim(PUBLICATION, request.pk, now, skipped=skipped):
+                error = EpiasError("market_account_unavailable", retryable=False)
+        elif not owns_permit(token, now, lock=True):
+            error = _cancelled()
+        if error is None:
+            resource = _locked_resource(request.resource_id)
+            locked = OfficialRequest.objects.select_for_update().get(pk=request.pk)
+            if (
+                locked.status != "pending"
+                or _ready_at(locked, purpose, now) > now
+                or (resource and resource.state == "stopped" and locked.purpose != "recheck")
+            ):
+                error = _cancelled()
+            else:
+                lease = take(locked, "running", now, LEASE)
+                locked.save()
+                if token is None:
+                    token = lease
+                    grant(PUBLICATION, locked.pk, token, now + LEASE)
+                attempt = OfficialAttempt.objects.create(
+                    request=locked,
+                    permit_token=token,
+                    started_at=now,
+                    organization_id=unit.organization_id if unit else None,
+                    uevcb_id=unit.uevcb_id if unit else None,
+                )
+    if error is not None or attempt is None:
+        raise error or _cancelled()
+    return attempt
+
+
+def _incident(attempt: OfficialAttempt, kind: str, now: datetime) -> None:
+    row = attempt.request
+    incident, created = OfficialIncident.objects.select_for_update().get_or_create(
+        scope_key=row.scope_key,
+        kind=kind,
+        status="open",
+        defaults={
+            "resource_id": row.resource_id,
+            "product": row.product,
+            "target_date": row.target_date,
+            "opened_at": now,
+            "first_attempt": attempt,
+            "last_seen_at": now,
+            "last_attempt": attempt,
+            "last_error": row.last_error,
+            "last_call": row.last_call,
+            "last_call_status": row.last_call_status,
+        },
+    )
+    if not created:
+        incident.last_attempt = attempt
+        incident.last_seen_at = now
+        incident.occurrence_count += 1
+        incident.last_error = row.last_error
+        incident.last_call, incident.last_call_status = row.last_call, row.last_call_status
+        incident.save()
+
+
+def _store(
+    attempt: OfficialAttempt, evidence: Evidence, resource: OfficialResource | None, now: datetime
+) -> OfficialEdition | None:
+    row = attempt.request
+    editions = OfficialEdition.objects.filter(scope_key=row.scope_key)
+    latest = editions.order_by("-edition_number").first()
+    digest = evidence.content_hash
+    if (
+        evidence.revision
+        and editions.filter(provider_revision_token=evidence.revision)
+        .exclude(content_sha256=digest)
+        .exists()
+    ):
+        attempt.quarantine_payload = {"content_sha256": digest, "items": evidence.payload}
+        return None
+    if latest and (
+        latest.content_sha256,
+        latest.provider_revision_token,
+        latest.coherence_proof,
+    ) == (digest, evidence.revision, evidence.proof):
+        edition = latest
+    else:
+        edition = OfficialEdition.objects.create(
+            resource=resource,
+            product=row.product,
+            scope_key=row.scope_key,
+            target_date=row.target_date,
+            edition_number=latest.edition_number + 1 if latest else 1,
+            content_sha256=digest,
+            page_count=len(evidence.digests),
+            page_digests=list(evidence.digests),
+            provider_revision_token=evidence.revision,
+            coherence_proof=evidence.proof,
+            organization_id=attempt.organization_id,
+            uevcb_id=attempt.uevcb_id,
+            uevcb_eic=resource.uevcb_eic if resource else "",
+            payload=evidence.payload,
+            retrieved_at=evidence.retrieved_at,
+            attempt=attempt,
+        )
+    OfficialReceipt.objects.create(edition=edition, attempt=attempt, observed_at=now)
+    OfficialIncident.objects.filter(scope_key=row.scope_key, status="open").update(
+        status="resolved", resolved_at=now, resolved_by_attempt=attempt, resolved_by_edition=edition
+    )
+    if resource and (
+        resource.last_identity_date is None or resource.last_identity_date <= row.target_date
+    ):
+        resource.last_org_id = attempt.organization_id
+        resource.last_uevcb_id = attempt.uevcb_id
+        resource.last_identity_date = row.target_date
+        resource.save()
+    return edition
+
+
+def _retry(row: OfficialRequest, now: datetime, gap: bool) -> bool:
+    if row.purpose == "recheck":
+        return False
+    deadline = row.retry_until
+    if deadline and now >= deadline:
+        row.retry_until = None
+        row.attempts = 1
+    if row.retry_until or (not row.automatic_returns and not PROVIDER_JOB.exhausted(row.attempts)):
+        at = job_retry_at(
+            now, row.attempts, row.provider_pause_until, minimum=timedelta(minutes=30)
+        )
+        if row.retry_until:
+            final = row.retry_until - timedelta(minutes=1)
+            if now < final < at and (row.provider_pause_until or now) <= final:
+                at = final
+    elif row.automatic_returns < len(RETURN_PAUSES) and row.purpose != "repair":
+        at = job_retry_at(
+            now, 0, row.provider_pause_until, minimum=RETURN_PAUSES[row.automatic_returns]
+        )
+        if (at.astimezone(TIMEZONE).date() - row.target_date).days >= HISTORY_DAYS:
+            return False
+        if (
+            gap
+            and at >= datetime.combine(row.target_date, time.min, TIMEZONE) + PUBLICATION_DEADLINE
+        ):
+            return False
+        row.automatic_returns += 1
+    else:
+        return False
+    row.available_at = at
+    return True
+
+
+def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None:
+    row = attempt.request
+    row.last_call, row.last_call_status = refused_call(error)
+    attempt.last_call, attempt.last_call_status = row.last_call, row.last_call_status
+    row.provider_pause_until, limited = provider_cooldown(now, error)
+    code = str(error)
+    if code not in PUBLIC_ERRORS:
+        code = "epias_request_failed"
+    row.last_error = attempt.error_code = code
+    row.status = "failed"
+    attempt.status = "failed"
+    if row.purpose == "console":
+        # A console query has no scheduled consumer. Only its caller needs the refusal.
+        row.status = "superseded"
+    elif isinstance(error, EpiasCredentialsError) or limited:
+        row.attempts -= 1
+        row.available_at = row.provider_pause_until or now
+        row.status = "pending"
+    elif code in (
+        "market_request_cancelled",
+        "market_account_unavailable",
+        "epias_deadline_exceeded",
+    ):
+        row.attempts -= 1
+        row.available_at = now
+        row.status = "pending"
+    elif code == CONFLICT:
+        attempt.status = "contradiction"
+        _incident(attempt, "revision_conflict", now)
+    elif response_changed(error):
+        attempt.quarantine_payload = {"error": code}
+        _incident(attempt, "response_changed", now)
+    elif code in (IDENTITY, "epias_schedule_discovery_ambiguous"):
+        _incident(attempt, "identity_broken", now)
+    elif code in GAPS or (
+        row.retry_until
+        and now < row.retry_until
+        and error.call == EpiasCall.PLAN
+        and error.http_status == 400
+    ):
+        attempt.status = "partial" if code == GAPS[0] else "unpublished"
+        row.status = "pending" if _retry(row, now, True) else "awaiting_publication"
+    elif error.retryable and _retry(row, now, False):
+        row.status = "pending"
+    else:
+        _incident(attempt, "collection_failed", now)
+
+
+@transaction.atomic
+def _finish(
+    attempt: OfficialAttempt,
+    now: datetime,
+    evidence: Evidence | None,
+    error: EpiasError | None,
+    *,
+    standalone: bool,
+) -> OfficialEdition | None:
+    permit = attempt.permit_token
+    lease = attempt.request.lease_token
+    if not permit or not lease or not owns_permit(permit, now, lock=True):
+        raise error or _cancelled()
+    resource = _locked_resource(attempt.request.resource_id)
+    row = OfficialRequest.objects.select_for_update().get(pk=attempt.request_id)
+    if not owns(row, lease, "running", now):
+        raise error or _cancelled()
+    attempt.request = row
+    if evidence is not None:
+        attempt.page_count = len(evidence.digests)
+        attempt.page_digests = list(evidence.digests)
+        attempt.provider_revision_token = evidence.revision
+        row.result_edition = _store(attempt, evidence, resource, now)
+        if row.result_edition is None:
+            error = EpiasError(CONFLICT, retryable=False)
+    if error is not None:
+        _failure(attempt, error, now)
+    else:
+        row.status = attempt.status = "succeeded"
+        row.last_error = row.last_call = row.last_call_status = ""
+    if (
+        resource
+        and resource.state == "stopped"
+        and row.status == "pending"
+        and row.purpose != "recheck"
+    ):
+        row.status = "superseded"
+    attempt.finished_at = now
+    attempt.save()
+    release(row)
+    row.dispatched_at = None
+    row.finished_at = None if row.status == "pending" else now
+    row.save()
+    if standalone:
+        finish_permit(permit, now, error)
+    return row.result_edition
+
+
+@dataclass(slots=True)
+class Acquisition:
+    clock: Clock
+    token: UUID | None = None
+    refresh: bool = False
+    repair: bool = False
+    retry_at: datetime | None = None
+    catalogue_since: datetime | None = None
+    observed_since: datetime | None = None
+
+    @overload
+    def acquire(
+        self,
+        scope: Scope,
+        purpose: str,
+        read: Callable[[], Evidence],
+        unit: None = None,
+    ) -> OfficialEdition: ...
+
+    @overload
+    def acquire(
+        self,
+        scope: Scope,
+        purpose: str,
+        read: Callable[[], Evidence | None],
+        unit: UnitIdentity | None = None,
+    ) -> OfficialEdition | None: ...
+
+    def acquire(
+        self,
+        scope: Scope,
+        purpose: str,
+        read: Callable[[], Evidence | None],
+        unit: UnitIdentity | None = None,
+    ) -> OfficialEdition | None:
+        now = self.clock.now()
+        since = self.observed_since
+        if purpose == "catalogue" and self.catalogue_since is not None:
+            since = max(since, self.catalogue_since) if since is not None else self.catalogue_since
+        request = demand(
+            scope,
+            now,
+            purpose,
+            refresh=self.refresh,
+            repair=self.repair,
+            observed_since=since,
+        )
+        if request.status == "succeeded":
+            return request.result_edition
+        ready = _ready_at(request, purpose, now)
+        if request.status != "pending" or ready > now:
+            if request.status == "pending":
+                self.retry_at = max(self.retry_at or ready, ready)
+            if request.last_error == "unpublished_data":
+                return None
+            raise EpiasError(
+                request.last_error or "market_account_unavailable",
+                retryable=request.status != "failed",
+                call=EpiasCall(request.last_call or scope.product),
+                received=request.last_error in RESPONSE_CHANGED_CODES,
+                http_status=int(request.last_call_status)
+                if request.last_call_status.isdigit()
+                else None,
+            )
+        attempt = _begin(request, self.token, now, unit, purpose)
+        error = None
+        evidence = None
+        try:
+            evidence = read()
+            if evidence is None:
+                error = EpiasError("unpublished_data")
+        except EpiasError as failure:
+            error = failure
+        edition = _finish(attempt, self.clock.now(), evidence, error, standalone=self.token is None)
+        if attempt.request.status == "pending":
+            self.retry_at = max(self.retry_at or now, attempt.request.available_at)
+        if error:
+            if str(error) == "unpublished_data":
+                return None
+            raise error
+        if edition is None:
+            raise EpiasError(CONFLICT, retryable=False)
+        return edition

@@ -42,7 +42,8 @@ from pyracast.plants.training import pending_calibration_ids
 from pyracast.regions.models import Region
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
-from tests.support.metering import connected, foreground_jobs_ready_at
+from tests.support.meter_acquisition import install_store, ready_projection
+from tests.support.metering import PROVIDER_PLANT, connected, day_data, foreground_jobs_ready_at
 from tests.support.notifications import SLOT, ready
 from tests.support.plant_operations import make_plant, request_run
 
@@ -189,6 +190,9 @@ def test_a_metering_delivery_behind_a_held_region_lock_ends_without_claiming(
     system, _, linked = connected(monkeypatch)
     job = foreground_jobs_ready_at(linked, NOW).first()
     assert job is not None
+    ready_projection(
+        install_store(monkeypatch), job, day_data(PROVIDER_PLANT, job.target_date), NOW
+    )
     before = state(EpiasCollectionJob, job.pk)
 
     with row_locked_elsewhere(Region, system.region.pk), short_lock_timeout():

@@ -96,6 +96,7 @@ from pyracast.metering.directory_models import (
     DirectoryRefresh,
     DirectoryScope,
 )
+from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -104,12 +105,17 @@ from pyracast.metering.models import (
     EpiasMeterEvidence,
     EpiasSnapshot,
     MarketAccount,
+    MeterCollection,
     MeterEdition,
     MeterPublication,
     MeterReceipt,
     MeterRequest,
+    MeterRequirement,
     MeterSend,
     MeterWithdrawal,
+    OfficialEdition,
+    OfficialRequest,
+    OfficialResource,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSnapshot,
@@ -123,7 +129,14 @@ from pyracast.method_forecasts import (
     weather_extension_discovery,
     weather_history_reconcile,
 )
+from pyracast.method_forecasts.background_admission import (
+    BackgroundKind,
+    background_projections_allowed,
+)
+from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
+from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.notifications.models import (
@@ -132,8 +145,8 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.openmeteo.series import Point
-from pyracast.orchestration.dispatcher import dispatch_cycle, phases
-from pyracast.orchestration.kinds import METERING, METHOD_ISSUE, register_actors
+from pyracast.orchestration.dispatcher import dispatch_cycle
+from pyracast.orchestration.kinds import METER_ACQUISITION, METERING, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import (
@@ -2145,9 +2158,22 @@ LIVE_METER_DAYS = 4
 
 
 def sample_meter_horizon(patch: pytest.MonkeyPatch) -> None:
-    from pyracast.metering import scheduler
+    from pyracast.metering import market_calendar, requirements
 
-    patch.setattr(scheduler, "HORIZON_DAYS", LIVE_METER_DAYS)
+    original = market_calendar.horizon
+
+    def sampled(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:
+        if settlement:
+            return original(today, settlement=True)
+        return tuple((day, day) for day in market_calendar.recent_days(today, LIVE_METER_DAYS))
+
+    patch.setattr(requirements, "horizon", sampled)
+
+
+def meter_horizon_sampled() -> bool:
+    from pyracast.metering import market_calendar, requirements
+
+    return vars(requirements)["horizon"] is not market_calendar.horizon
 
 
 def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
@@ -2172,7 +2198,6 @@ def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
         }
 
     patch.setattr(weather_feed_planning, "_entry", sample)
-    sample_meter_horizon(patch)
 
 
 def start_weather(patch: pytest.MonkeyPatch | None = None) -> None:
@@ -2201,24 +2226,77 @@ def start_weather(patch: pytest.MonkeyPatch | None = None) -> None:
 
 
 def archived_realtime(plant: Plant, now: datetime, identity: int) -> None:
+    from pyracast.metering.models import MeterPeriod
     from tests.support.meter_periods import snapshot_of
-    from tests.support.provisional_measurements import hourly_readings
 
-    jobs = EpiasCollectionJob.objects.filter(
-        plant=plant,
-        source_kind="realtime_generation",
-        status="pending",
-        target_date__lt=now.date() - timedelta(days=1),
+    jobs = list(
+        EpiasCollectionJob.objects.filter(
+            plant=plant,
+            source_kind="realtime_generation",
+            status="pending",
+            target_date__lt=now.date() - timedelta(days=1),
+        ).order_by("target_date")
     )
-    assert jobs.exists()
+    assert jobs
+    checks = MeterRequirement.objects.filter(
+        pk__in=[job.requirement_id for job in jobs if job.requirement_id]
+    )
+    MeterPeriod.objects.filter(pk__in=checks.values("period_id")).update(
+        coverage_state="complete", latest_checked_at=now, latest_complete_at=now
+    )
+    checks.update(
+        status="completed",
+        attempt_ended_at=now,
+        lease_token=None,
+        lease_expires_at=None,
+        generation=1,
+    )
+    sample = jobs[0]
+    if meter_horizon_sampled():
+        configuration = plant.current_configuration
+        assert configuration is not None
+        day = configuration.production_start
+        extra = []
+        while day < sample.target_date:
+            extra.append(
+                EpiasCollectionJob(
+                    connection_id=sample.connection_id,
+                    plant_id=sample.plant_id,
+                    configuration_id=sample.configuration_id,
+                    connection_revision=sample.connection_revision,
+                    provider_plant=sample.provider_plant,
+                    source_kind="realtime_generation",
+                    target_date=day,
+                    scheduled_for=sample.scheduled_for,
+                    available_at=now,
+                    status="succeeded",
+                    attempts=1,
+                )
+            )
+            day += timedelta(days=1)
+        if extra:
+            jobs.extend(EpiasCollectionJob.objects.bulk_create(extra))
     for job in jobs:
         assert job.provider_plant["id"] == identity
         start = datetime.combine(job.target_date, time.min, TIMEZONE)
-        values: list[str | None] = [
-            str(round(_sun(start + timedelta(hours=h)) * 60, 3)) for h in range(24)
-        ]
-        snapshot_of(job, job.target_date, now, readings=hourly_readings(values, job.target_date))
-    jobs.update(status="succeeded", attempts=1)
+        readings: list[dict[str, Any]] = []
+        for hour in range(24):
+            at = start + timedelta(hours=hour)
+            value = str(round(_sun(at) * 60, 3))
+            readings.append(
+                {
+                    "provider_timestamp": at.isoformat(),
+                    "hour": f"{hour:02}:00",
+                    "period_start": at.isoformat(),
+                    "period_end": (at + timedelta(hours=1)).isoformat(),
+                    "total_mwh": value,
+                    "sun_mwh": value,
+                }
+            )
+        snapshot_of(job, job.target_date, now, readings=readings)
+    EpiasCollectionJob.objects.filter(pk__in=[job.pk for job in jobs]).update(
+        status="succeeded", attempts=1
+    )
 
 
 def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
@@ -2562,18 +2640,57 @@ def changed_market(endpoint: str, body: dict[str, Any], now: datetime) -> httpx.
 @dataclass
 class Market:
     clock: Clock
+    opening: datetime = CONNECTION_TIME
     during: Callable[[], None] | None = None
     added: bool = False
     renamed: bool = False
     settlement_id: int | None = None
     calls: list[tuple[int | None, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
+    missing_unit: int | None = None
+    schedule_calls: list[tuple[str, date, int | None, int | None, int]] = field(
+        default_factory=list
+    )
     settlement_downloads: list[SettlementDownload] = field(default_factory=list)
     scenario: MarketScenario | None = None
     plan_market: PlanMarket | None = None
     settlement_directory: Mapping[int, str] = field(default_factory=lambda: DIRECTORY.copy())
     replies: dict[tuple[str, int, date], MarketReply] = field(default_factory=dict)
     production_responses: list[bytes] = field(default_factory=list)
+
+    def schedule_response(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        body = json.loads(request.content)
+        endpoint = request.url.path.rsplit("/", 1)[1]
+        day = date.fromisoformat(body["startDate"][:10])
+        page = body.get("page", {"number": 1})
+        unit = body.get("uevcbId")
+        self.schedule_calls.append(
+            (endpoint, day, body.get("organizationId"), unit, page["number"])
+        )
+        units = [{"id": n, "eic": f"40W000000000{n}Z", "name": "Solar"} for n in (841, 999)]
+        if endpoint == "power-plant-list-by-organization-id":
+            return httpx.Response(
+                200, json={"items": [{"id": i, "eic": code} for i, code in DIRECTORY.items()]}
+            )
+        if endpoint == "uevcb-list-by-power-plant-id":
+            return httpx.Response(
+                200, json={"items": units if body["powerPlantId"] == 71 else units[:1]}
+            )
+        assert body["organizationId"] == 31
+        if endpoint == "uevcb-list":
+            return httpx.Response(200, json={"items": units})
+        assert endpoint == "dpp-first-version"
+        items = (
+            []
+            if unit == self.missing_unit
+            else [
+                {"date": body["startDate"], "time": f"{hour:02}:00", "toplam": 4, "gunes": 4}
+                for hour in range(24)
+            ]
+        )
+        return httpx.Response(200, json={"items": items, "page": {**page, "total": len(items)}})
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         now = self.clock.now
@@ -2623,10 +2740,17 @@ class Market:
             ).get(pk=account.work_id)
             plant_id = discovery.connection_revision.connection.plant_id
             attempt = discovery.attempts
+        elif account.kind == "collect_official_publication":
+            request_row = OfficialRequest.objects.get(pk=account.work_id)
+            plant_id = None
+            attempt = request_row.attempts
         else:
-            assert account.kind == "collect_epias"
-            job = EpiasCollectionJob.objects.get(pk=account.work_id)
-            plant_id = job.plant_id
+            assert account.kind == "acquire_meter_period"
+            job = MeterRequirement.objects.select_related("period__collection").get(
+                pk=account.work_id
+            )
+            assert job.period.collection.provider_plant_id == identity
+            plant_id = None
             attempt = job.attempts
             opportunity = job.scheduled_for
         call = Attempt(
@@ -2701,6 +2825,52 @@ def _market_answer(
             for i, code in listing.items()
         ]
         return httpx.Response(200, json={"items": items}), "directory"
+    if endpoint == "uevcb-list":
+        org = body.get("organizationId")
+        units = (
+            {
+                17: [{"id": 29, "eic": "40W0123456789ABC", "name": "Solar 29"}],
+                31: [{"id": 841, "eic": "40W000000000841Z", "name": "Solar 841"}],
+            }.get(org, [])
+            if isinstance(org, int)
+            else []
+        )
+        return httpx.Response(200, json={"items": units}), "directory"
+    if endpoint == "uevcb-list-by-power-plant-id":
+        return httpx.Response(200, json={"items": []}), "directory"
+    if endpoint == "organization-list":
+        return (
+            httpx.Response(200, json={"items": [{"organizationId": 17}, {"organizationId": 31}]}),
+            "directory",
+        )
+    if endpoint == "uevcb-list-bulk":
+        return (
+            httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {"id": 29, "eic": "40W0123456789ABC", "name": "Solar 29", "orgId": 17},
+                        {"id": 841, "eic": "40W000000000841Z", "name": "Solar 841", "orgId": 31},
+                    ]
+                },
+            ),
+            "directory",
+        )
+    if endpoint == "dpp-first-version":
+        start = datetime.fromisoformat(body["startDate"])
+        rows = [
+            {
+                "date": (start + timedelta(hours=hour)).isoformat(),
+                "time": f"{hour:02}:00",
+                "gunes": 4,
+                "toplam": 4,
+                "organizationId": body["organizationId"],
+                "uevcbId": body["uevcbId"],
+            }
+            for hour in range(24)
+        ]
+        page = body.get("page", {"number": 1, "size": 24})
+        return httpx.Response(200, json={"items": rows, "page": {**page, "total": 24}}), "complete"
     assert endpoint in ("realtime-generation", "injection-quantity")
     settlement = endpoint == "injection-quantity"
     assert identity is not None
@@ -2719,7 +2889,7 @@ def _market_answer(
     if reply is None:
         if settlement:
             return _settlement_page(identity, body), "complete"
-        reply = _realtime_reply(identity, first, market.clock.now)
+        reply = _realtime_reply(identity, first, market.clock.now, market.opening)
     if isinstance(reply, int):
         return httpx.Response(reply), f"http_{reply}"
     page = body["page"]
@@ -2744,17 +2914,17 @@ def _market_answer(
     return httpx.Response(200, json=result), outcome
 
 
-def _realtime_reply(identity: int, first: datetime, now: datetime) -> MarketReply:
-    if (
-        identity == 71
-        and first.date() == MORNING.date() - timedelta(days=1)
-        and now == CONNECTION_TIME
-    ):
+def _realtime_reply(
+    identity: int, first: datetime, now: datetime, opening: datetime = CONNECTION_TIME
+) -> MarketReply:
+    if identity == 71 and first.date() == MORNING.date() - timedelta(days=1) and now == opening:
         return 503
+    age = (MORNING.date() - first.date()).days
+    incomplete = (identity == 82 and (age <= 8 or age == 90)) or identity == 83
     return {
         hour: round(_sun(first + timedelta(hours=hour)) * (60 if identity in (71, 72) else 20), 3)
         for hour in range(24)
-        if identity not in (82, 83) or hour != 11
+        if not incomplete or hour != 11
     }
 
 
@@ -2827,12 +2997,19 @@ def copied_history(
 
 
 def _run_queued(
-    broker: StubBroker, actors: Mapping[str, QueueActor[[int], None]], clock: Clock
+    broker: StubBroker,
+    actors: Mapping[str, QueueActor[[int], None]],
+    clock: Clock,
+    seen: set[int],
 ) -> list[str]:
     work: list[str] = []
     for queue in broker.queues.values():
         while not queue.empty():
             message = Message.decode(queue.get_nowait())
+            if message.actor_name == METER_ACQUISITION.actor:
+                assert message.args[0] not in seen
+                seen.add(message.args[0])
+                assert len(seen) <= 3 * 105
             if message.actor_name == METHOD_ISSUE.actor:
                 deliver_method_issue(message.args[0], monotonic=clock.monotonic)
             elif message.actor_name == "collect_morning_weather":
@@ -2843,26 +3020,40 @@ def _run_queued(
                 deliver_weather_feed(message.args[0], monotonic=clock.monotonic, sleep=clock.sleep)
             else:
                 actors[message.actor_name](*message.args)
+            if message.actor_name == METER_ACQUISITION.actor:
+                # The first background turn went through dispatch. Every subsequent
+                # claim at this frozen instant rechecks admission and account priority.
+                if MeterRequirement.objects.filter(pk=message.args[0], background=True).exists():
+                    candidate = next(ranked_background_candidates(clock.now), None)
+                    if candidate and candidate.kind == BackgroundKind.PRODUCTION:
+                        actors[METER_ACQUISITION.actor].send(candidate.job_id)
+                elif chosen := reserve(clock.now, extra_live_due=morning_opportunity_open):
+                    kind, work_id = chosen
+                    actors[kind].send(work_id)
             queue.task_done()
             work.append(message.actor_name)
+            if queue.empty() and message.actor_name in (METERING.actor, METER_ACQUISITION.actor):
+                allow_background = background_projections_allowed(
+                    clock.now, extra_live_due=morning_opportunity_open
+                )
+                for job_id in pending_epias_ids(
+                    clock.now,
+                    limit=10,
+                    include_background=allow_background,
+                    classify=projection_priorities,
+                ):
+                    actors[METERING.actor].send(job_id)
     return work
 
 
 def drain(clock: Clock) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
-    background = dict(phases(actors, clock.now))["background"]
-    work: list[str] = []
+    # Up to three 90-day feeds plus monthly settlement can run at one clock tick.
+    seen: set[int] = set()
     for _ in range(150):
-        # Backfill admits one day at a time. Always check a full cycle before declaring idle.
-        outcome = background() if work == [METERING.actor] else None
-        if outcome is not None:
-            assert not outcome.error
-            if outcome.published:
-                work = _run_queued(broker, actors, clock)
-                continue
         assert not dispatch_cycle(actors, clock.now)
-        work = _run_queued(broker, actors, clock)
+        work = _run_queued(broker, actors, clock, seen)
         if not work:
             reservation = reserve(clock.now)
             assert reservation is None
@@ -3117,9 +3308,45 @@ def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applican
             job_for(link, config, "realtime_generation", failure_day, now, retry_until=deadline)
         drain(market.clock)
         editions = EpiasSnapshot.objects.filter(connection=link, target_date=day, available_at=now)
-        assert set(editions.values_list("source_kind", "complete")) == {
-            (kind, index in (6, 54)) for kind in ("settlement_injection", "realtime_generation")
-        }
+        if index in (6, 54):
+            expected_products = {
+                (kind, True) for kind in ("settlement_injection", "realtime_generation")
+            }
+            if config.measurement_basis == "net_export":
+                expected_projected = (
+                    {("settlement_injection", True)} if index == 54 else expected_products
+                )
+                assert set(editions.values_list("source_kind", "complete")) == expected_projected
+                if index == 54:
+                    assert EpiasCollectionJob.objects.filter(
+                        connection=link,
+                        source_kind="realtime_generation",
+                        target_date=day,
+                        status="pending",
+                    ).exists()
+            else:
+                assert not editions.exists()
+            assert link.settlement_plant_id is not None
+            assert (
+                set(
+                    MeterEdition.objects.filter(
+                        provider_identifier__in=(
+                            link.provider_plant_id,
+                            link.settlement_plant_id,
+                        ),
+                        wire_end_day=day,
+                    ).values_list("product", "period_complete")
+                )
+                == expected_products
+            )
+        else:
+            assert not editions.exists()
+            assert (
+                MeterReceipt.objects.filter(
+                    outcome="quarantined_destructive", recorded_at=now
+                ).count()
+                >= 2
+            )
     market.production_responses.append(a.responses_for_day(day)["production/"])
 
 
@@ -3472,6 +3699,47 @@ class Comparison:
 
     def snapshot(self) -> dict[str, list[Record]]:
         result = {}
+        identities = (
+            "provider",
+            "source_kind",
+            "eic",
+            "provider_plant_id",
+            "timezone_name",
+            "public_scope_key",
+            "contract_version",
+        )
+        feeds = {row[0]: row[1:] for row in MeterCollection.objects.values_list("pk", *identities)}
+        checks = {
+            pk: (feeds[feed], start.isoformat(), end.isoformat(), key)
+            for pk, feed, start, end, key in MeterRequirement.objects.values_list(
+                "pk",
+                "period__collection_id",
+                "period__period_start",
+                "period__period_end",
+                "check_key",
+            )
+        }
+        receipts = {
+            pk: (
+                outcome,
+                product,
+                provider_id,
+                start.isoformat() if start else None,
+                end.isoformat() if end else None,
+                sha,
+            )
+            for pk, outcome, product, provider_id, start, end, sha in (
+                MeterReceipt.objects.values_list(
+                    "pk",
+                    "outcome",
+                    "edition__product",
+                    "edition__provider_identifier",
+                    "edition__wire_start_day",
+                    "edition__wire_end_day",
+                    "edition__content_sha256",
+                )
+            )
+        }
         for model, records in sorted(self.rows.items(), key=lambda pair: pair[0]._meta.label):
             pk = _primary_key(model)
             for row in records:
@@ -3481,9 +3749,23 @@ class Comparison:
                     value = row[column]
                     if value is None or target in (HostedRun, HostedRunRecheck):
                         continue
-                    if target is DirectoryEdition:
+                    if target is MeterCollection:
+                        row[column] = feeds[value]
+                    elif target is MeterRequirement:
+                        row[column] = checks[value]
+                    elif target is MeterReceipt:
+                        row[column] = receipts[value]
+                    elif target is DirectoryEdition:
                         row[column] = DirectoryEdition.objects.values_list(
                             "scope", "content__content_sha256"
+                        ).get(pk=value)
+                    elif target is OfficialEdition:
+                        row[column] = OfficialEdition.objects.values_list(
+                            "scope_key", "content_sha256"
+                        ).get(pk=value)
+                    elif target is OfficialResource:
+                        row[column] = OfficialResource.objects.values_list(
+                            "provider", "market_zone", "contract_version", "uevcb_eic"
                         ).get(pk=value)
                     elif target is User and value == self.operator.pk:
                         row[column] = "operator"
@@ -3495,6 +3777,33 @@ class Comparison:
 
 def comparison_for(a: Applicant, operator: User) -> Comparison:
     return Comparison(operator, _workspace_rows(a))
+
+
+def retained_market_rows() -> str:
+    from django.contrib.admin.models import LogEntry
+    from django.core.serializers.json import DjangoJSONEncoder
+
+    from pyracast.metering.models import (
+        MeterIncident,
+        MeterPeriod,
+        MeterTransmission,
+    )
+
+    return json.dumps(
+        {
+            model._meta.label: list(model.objects.order_by("pk").values())
+            for model in (
+                MeterCollection,
+                MeterPeriod,
+                MeterRequirement,
+                MeterTransmission,
+                MeterIncident,
+                LogEntry,
+            )
+        },
+        cls=DjangoJSONEncoder,
+        sort_keys=True,
+    )
 
 
 def _withdrawal_neighbour(patch: pytest.MonkeyPatch, run: HostedRun, now: datetime) -> Plant:
@@ -3797,7 +4106,7 @@ def _plan_history(
         code, (entry.units[0][0], 842, "40W000000000842Z"), pms_id=entry.pms_id
     )
     with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
-        collect_official_schedule(override.pk, day)
+        collect_official_schedule(override.pk, day + timedelta(days=1), refresh=True)
     assert official_schedule_hours(plant, *bounds) == []
     assert revoke_official_schedule(override.pk, actor=operator)
     transport.catalogue.catalogue[code] = entry
@@ -3848,6 +4157,11 @@ def exercise_plan_decisions(
         b.confirm()
         b.approve(operator)
         assert reconcile_production() == [proposal.pk]
+        EpiasCollectionJob.objects.filter(plant=b.plant).delete()
+        MeterRequirement.objects.filter(
+            period__collection__metersubscription__plant=b.plant
+        ).delete()
+        ScheduleDiscoveryJob.objects.filter(connection_revision__connection__plant=b.plant).delete()
         b.plant.refresh_from_db()
         _plan_history(b.plant, operator, market, OTHER_CODE, OTHER_UNIT)
         denied(a, b.plant)
@@ -3865,8 +4179,13 @@ def exercise_plan_decisions(
     _plan_history(a.plant, operator, market, CODE, UNIT)
     neighbor("last")
     health = delivery_health(clock.now)
-    calls = [call[1:] for call in transport.calls if call[0] == a.plant.pk]
-    assert sum(call[0] == "dpp-first-version" for call in calls) == 3
+    shared = {"power-plant-list-by-organization-id", "organization-list", "uevcb-list-bulk"}
+    assert sum(call[1] == "organization-list" for call in transport.calls) == 2
+    assert sum(call[1] == "uevcb-list-bulk" for call in transport.calls) == 2
+    calls = [
+        call[1:] for call in transport.calls if call[0] == a.plant.pk and call[1] not in shared
+    ]
+    assert sum(call[0] == "dpp-first-version" for call in calls) == 1
     return {
         "calls": calls,
         "alarms": tuple(

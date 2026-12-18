@@ -18,7 +18,6 @@ from pyracast.epias import (
     EpiasScheduleUnit,
     OfficialKgupDay,
     OfficialKgupHour,
-    PublicationProof,
 )
 from pyracast.errors import ForbiddenError
 from pyracast.metering import official_schedules
@@ -28,12 +27,14 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     OfficialScheduleUnit,
 )
+from pyracast.metering.official_schedule_publication import validated_plan_publication
 from pyracast.metering.official_schedules import (
     OfficialScheduleUnitInput,
     collect_official_schedule,
     configure_official_schedule,
     official_schedule_configured,
     official_schedule_hours,
+    read_official_schedule,
     revoke_official_schedule,
 )
 from pyracast.plants.models import MeasurementBasis, Plant
@@ -59,11 +60,11 @@ REPLACEMENT = OfficialScheduleUnitInput(35, 941, FIRST.uevcb_eic)
 class ScheduleProvider(EpiasClient):
     def __init__(self, units: tuple[OfficialScheduleUnitInput, ...] = (FIRST, SECOND)) -> None:
         self.units = units
-        self.proof: PublicationProof | None = None
         self.values = {FIRST.uevcb_id: Decimal("1.375"), SECOND.uevcb_id: Decimal("2.750")}
         self.requests: list[tuple[int, int, date]] = []
         self.catalogs: list[tuple[int, date]] = []
         self.retrieved_at = NOW
+        self.revision: str | None = None
         self.arrive: Callable[[], None] = lambda: None
         self.catalog_arrive: Callable[[], None] = lambda: None
         self.name = "Confirmed unit"
@@ -107,7 +108,7 @@ class ScheduleProvider(EpiasClient):
             target_date,
             self.retrieved_at,
             hours,
-            proof=self.proof,
+            revision=self.revision,
         )
 
 
@@ -197,25 +198,20 @@ def test_multi_unit_publication_requires_common_proof_through_corrections_and_re
     site: tuple[System, Plant],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     _, plant = site
-    from pyracast.epias import PublicationProof
-
-    proof = PublicationProof("dpp_first_version", DAY, "first", ((31, 841, 1), (31, 842, 1)))
     provider = ScheduleProvider()
+    provider.revision = "first"
     original = provider.first_kgup
-    editions: dict[int, PublicationProof | None] = {}
-    times: dict[int, datetime] = {}
+    editions: dict[int, str | None] = {}
 
     def response(
         org: int, unit: int, day: date, *, deadline: float | None = None
     ) -> OfficialKgupDay:
         result = original(org, unit, day, deadline=deadline)
-        stamp = times.get(unit, result.retrieved_at)
         return replace(
             result,
-            retrieved_at=stamp,
-            pages=tuple(replace(page, retrieved_at=stamp) for page in result.pages),
-            publication_proof=editions.get(unit, proof),
+            provider_revision_token=editions.get(unit, result.provider_revision_token),
         )
 
     monkeypatch.setattr(provider, "first_kgup", response)
@@ -223,11 +219,12 @@ def test_multi_unit_publication_requires_common_proof_through_corrections_and_re
     mapping = configure(site, provider, units=(SECOND, FIRST))
     first = collect_official_schedule(mapping.pk, DAY, client=provider)
     assert first is not None
-    assert provider.catalogs == [(FIRST.organization_id, DAY)] * 2
+    assert provider.catalogs == [(FIRST.organization_id, DAY)]
     assert provider.requests == [
         (unit.organization_id, unit.uevcb_id, DAY) for unit in (FIRST, SECOND)
     ]
     assert first.proof_kind == "attested_edition"
+    assert first.inputs.count() == 2
     assert first.snapshot is not None
     assert [unit["uevcb_eic"] for unit in first.snapshot.unit_series] == [
         FIRST.uevcb_eic,
@@ -244,11 +241,12 @@ def test_multi_unit_publication_requires_common_proof_through_corrections_and_re
 
     provider.values[FIRST.uevcb_id] = Decimal("1.375000")
     provider.retrieved_at += timedelta(minutes=1)
-    repeated = collect_official_schedule(mapping.pk, DAY, client=provider)
+    repeated = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert repeated is not None
     assert repeated.pk == first.pk
     provider.values[FIRST.uevcb_id] = Decimal("2")
-    corrected = collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.revision = "corrected"
+    corrected = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert corrected is not None
     assert corrected.pk != first.pk
     assert {hour.planned_mwh for hour in official_schedule_hours(plant, START, END)} == {
@@ -256,27 +254,31 @@ def test_multi_unit_publication_requires_common_proof_through_corrections_and_re
     }
     assert official_schedule_hours(plant, START, END, known_by=NOW) == hours
 
-    times[841] = NOW
-    provider.retrieved_at += timedelta(minutes=1)
-    provider.values[841] = Decimal("7")
-    regressed = collect_official_schedule(mapping.pk, DAY, client=provider)
-    assert regressed == corrected
-    times.clear()
-    provider.retrieved_at = corrected.retrieved_at
-    assert collect_official_schedule(mapping.pk, DAY, client=provider) == corrected
+    # A newer committed edition with a rolled-back / equal provider timestamp still wins by
+    # knowledge sequence and does not collide with an earlier snapshot's retrieved_at.
     provider.retrieved_at = NOW
     provider.values[FIRST.uevcb_id] = Decimal("9")
-    stale = collect_official_schedule(mapping.pk, DAY, client=provider)
-    assert stale is not None
-    assert stale.pk == corrected.pk
-    provider.retrieved_at += timedelta(minutes=2)
+    provider.revision = "clock-rollback"
+    rollback_now = corrected.knowledge.available_at or (NOW + timedelta(minutes=2))
+    monkeypatch.setattr(timezone, "now", lambda: rollback_now + timedelta(minutes=1))
+    rolled_back = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
+    assert rolled_back is not None
+    assert rolled_back.pk != corrected.pk
+    assert rolled_back.retrieved_at == NOW
+    assert {hour.planned_mwh for hour in official_schedule_hours(plant, START, END)} == {
+        Decimal("11.75")
+    }
+    assert official_schedule_hours(plant, START, END, known_by=NOW) == hours
+    monkeypatch.setattr(timezone, "now", lambda: provider.retrieved_at)
+    provider.retrieved_at = corrected.retrieved_at + timedelta(minutes=2)
     provider.values[FIRST.uevcb_id] = Decimal("1.375")
-    reverted = collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.revision = "reverted"
+    reverted = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert reverted is not None
     assert reverted.content_sha256 == first.content_sha256
-    assert reverted.pk not in {first.pk, corrected.pk}
-    assert OfficialScheduleSnapshot.objects.count() == 3
-    assert OfficialScheduleHour.objects.count() == 72
+    assert reverted.pk not in {first.pk, corrected.pk, rolled_back.pk}
+    assert OfficialScheduleSnapshot.objects.count() == 4
+    assert OfficialScheduleHour.objects.count() == 96
     assert [
         hour.interval_start
         for hour in official_schedule_hours(
@@ -284,23 +286,16 @@ def test_multi_unit_publication_requires_common_proof_through_corrections_and_re
         )
     ] == [START + timedelta(hours=4)]
 
-    for invalid in (
-        None,
-        replace(proof, edition="other"),
-        replace(proof, edition=" "),
-        replace(proof, product="other"),
-        replace(proof, target_date=DAY + timedelta(days=1)),
-        replace(proof, unit_pages=((31, 841, 1),)),
-        replace(proof, unit_pages=((31, 841, 2), (31, 842, 1))),
-    ):
+    for invalid in (None, "other", " ", "x" * 129):
         editions[842] = invalid
         provider.retrieved_at += timedelta(minutes=1)
-        withheld = collect_official_schedule(mapping.pk, DAY, client=provider)
+        withheld = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
         assert withheld is not None
         assert withheld.outcome == "withheld"
+        assert withheld.inputs.count() == 2
         assert official_schedule_hours(plant, START, END, known_by=provider.retrieved_at) == []
         assert official_schedule_hours(plant, START, END, known_by=NOW) == hours
-    assert OfficialScheduleSnapshot.objects.count() == 3
+    assert OfficialScheduleSnapshot.objects.count() == 4
 
     outside = Tenant.objects.create(name="Other")
     outside_region = Region.objects.create(
@@ -312,7 +307,10 @@ def test_multi_unit_publication_requires_common_proof_through_corrections_and_re
 
 def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_archive(
     site: tuple[System, Plant],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    now = NOW
+    monkeypatch.setattr(timezone, "now", lambda: now)
     system, plant = site
     provider = ScheduleProvider()
     mapping = configure(site, provider, units=(FIRST, SECOND))
@@ -322,29 +320,34 @@ def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_ar
     ):
         collect_official_schedule(mapping.pk, DAY, client=provider, publication=publication)
     assert OfficialScheduleSnapshot.objects.count() == 0
-    provider.proof = PublicationProof(
-        "dpp_first_version", DAY, "baseline", ((31, 841, 1), (31, 842, 1))
-    )
-    assert collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.revision = "baseline"
+    assert collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     provider.present = set()
-    assert collect_official_schedule(mapping.pk, DAY, client=provider) is None
+    assert collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True) is None
+    now += timedelta(hours=2)
     provider.present = {FIRST.uevcb_id}
     with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
-        collect_official_schedule(mapping.pk, DAY, client=provider)
+        collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     provider.present = None
+    now += timedelta(hours=2)
     provider.partial = SECOND.uevcb_id
     with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
-        collect_official_schedule(mapping.pk, DAY, client=provider)
+        collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     provider.partial = None
+    now += timedelta(hours=2)
     provider.response_unit = 999
     with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
-        collect_official_schedule(mapping.pk, DAY, client=provider)
+        collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
-        collect_official_schedule(mapping.pk, DAY, client=ScheduleProvider((SECOND, REPLACEMENT)))
+        collect_official_schedule(
+            mapping.pk, DAY, client=ScheduleProvider((SECOND, REPLACEMENT)), refresh=True
+        )
     assert OfficialScheduleSnapshot.objects.count() == 1
     assert OfficialScheduleHour.objects.count() == 24
     with pytest.raises(EpiasError, match="invalid_epias_schedule_period"):
-        collect_official_schedule(mapping.pk, NOW.date() + timedelta(days=1), client=provider)
+        collect_official_schedule(
+            mapping.pk, NOW.date() + timedelta(days=1), client=provider, refresh=True
+        )
     provider.response_unit = None
 
     def revoke_while_fetching() -> None:
@@ -353,7 +356,7 @@ def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_ar
 
     provider.arrive = revoke_while_fetching
     with pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"):
-        collect_official_schedule(mapping.pk, DAY, client=provider)
+        collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert OfficialScheduleSnapshot.objects.count() == 1
     assert not official_schedule_configured(plant)
     assert official_schedule_hours(plant, START, END) == []
@@ -361,6 +364,14 @@ def test_missing_or_superseded_evidence_cannot_publish_an_incomplete_or_wrong_ar
 
 def test_concurrent_reads_publish_the_same_snapshot_once(site: tuple[System, Plant]) -> None:
     mapping = configure(site, ScheduleProvider())
+    with (
+        permit_without_job_lease(site[0].admin, NOW) as publication,
+        pytest.raises(EpiasError, match="epias_schedule_mapping_unavailable"),
+    ):
+        collect_official_schedule(
+            mapping.pk, DAY, client=ScheduleProvider(), publication=publication
+        )
+    assert not OfficialScheduleSnapshot.objects.exists()
     fetched = Barrier(2)
 
     def deliver() -> int:
@@ -567,18 +578,35 @@ def test_absurd_unit_metadata_and_aggregate_energy_do_not_publish(
     provider = ScheduleProvider()
     provider.name = "a" * 301
     with pytest.raises(EpiasError, match="invalid_epias_schema"):
-        configure(site, provider)
+        configure(site, provider, starts_on=DAY - timedelta(days=1))
     assert OfficialScheduleMapping.objects.count() == 0
     provider.name = "Confirmed unit"
     mapping = configure(site, provider, units=(FIRST, SECOND))
-    provider.proof = PublicationProof(
-        "dpp_first_version", DAY, "unbounded", ((31, 841, 1), (31, 842, 1))
-    )
+    provider.revision = "unbounded"
     provider.values = {FIRST.uevcb_id: Decimal("500000000"), SECOND.uevcb_id: Decimal("500000000")}
     with pytest.raises(EpiasError, match="invalid_epias_energy"):
         collect_official_schedule(mapping.pk, DAY, client=provider)
     assert OfficialScheduleSnapshot.objects.count() == 0
     assert OfficialScheduleHour.objects.count() == 0
+
+
+def test_direct_plan_validation_rejects_mismatched_identity_and_partial_hours(
+    site: tuple[System, Plant],
+) -> None:
+    _, plant = site
+    provider = ScheduleProvider()
+    mapping = configure(site, provider)
+    provider.response_unit = 999
+    with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
+        validated_plan_publication(
+            read_official_schedule(mapping, DAY, provider, None), plant.current_configuration
+        )
+    provider.response_unit = None
+    provider.partial = FIRST.uevcb_id
+    with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
+        validated_plan_publication(
+            read_official_schedule(mapping, DAY, provider, None), plant.current_configuration
+        )
 
 
 def test_two_unit_transfer_in_both_orders_is_withheld_without_common_proof(
@@ -609,22 +637,29 @@ def test_two_unit_transfer_in_both_orders_is_withheld_without_common_proof(
             "withheld",
             "unproven",
         )
-        assert [Decimal(item["pages"][0]["hours"][0][1]) for item in receipt.unit_evidence] == list(
-            pair
+        assert all(
+            "hours" not in item and item["page_count"] == 1 for item in receipt.unit_evidence
         )
+        assert [
+            Decimal(link.edition.payload[0][1])
+            for link in receipt.inputs.select_related("edition").order_by("uevcb_eic")
+        ] == list(pair)
         assert not run_official_schedule_job(job.pk, now=NOW)
 
 
 def test_partial_sibling_failure_retains_validated_unit_and_preserves_valid_edition(
     site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pyracast.epias import PublicationProof
+    from pyracast.metering.models import EpiasJobStatus, OfficialEdition, OfficialScheduleJob
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from pyracast.metering.official_schedule_scheduler import request_official_schedule_recheck
 
-    _, plant = site
+    system, plant = site
     provider = ScheduleProvider()
-    mapping = configure(site, provider, units=(FIRST, SECOND))
+    provider.revision = "first"
+    monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
+    monkeypatch.setattr(timezone, "now", lambda: provider.retrieved_at)
     original = provider.first_kgup
-    proof = PublicationProof("dpp_first_version", DAY, "first", ((31, 841, 1), (31, 842, 1)))
     failure = ""
 
     def response(
@@ -636,74 +671,144 @@ def test_partial_sibling_failure_retains_validated_unit_and_preserves_valid_edit
         return replace(
             answer,
             uevcb_id=999 if failure == "identity" and unit == 842 else unit,
-            publication_proof=proof,
         )
 
     monkeypatch.setattr(provider, "first_kgup", response)
-    assert collect_official_schedule(mapping.pk, DAY, client=provider)
-    before = official_schedule_hours(plant, START, END)
-    assert len(before) == 24
-    for index, failure in enumerate(("empty", "partial", "energy", "identity", "transport"), 1):
+    mapping = configure(site, provider, units=(FIRST, SECOND), starts_on=DAY - timedelta(days=5))
+    failures = ("empty", "partial", "energy", "identity", "transport")
+    baselines = {}
+    for index, _ in enumerate(failures, 1):
+        target = DAY - timedelta(days=5 - index)
+        start = datetime.combine(target, datetime.min.time(), TIMEZONE).astimezone(UTC)
+        end = start + timedelta(days=1)
+        provider.values = {841: Decimal("1.375"), 842: Decimal("2.750")}
+        provider.revision = f"base-{index}"
+        assert collect_official_schedule(mapping.pk, target, client=provider)
+        before = official_schedule_hours(plant, start, end)
+        assert len(before) == 24
+        baselines[target] = (start, end, before)
+    for index, failure in enumerate(failures, 1):
+        target = DAY - timedelta(days=5 - index)
+        start, end, before = baselines[target]
         provider.retrieved_at += timedelta(minutes=1)
+        provider.revision = f"rev-{index}"
+        provider.values[841] = Decimal(index + 2)
         provider.present = {841} if failure == "empty" else None
         provider.partial = 842 if failure == "partial" else None
         provider.values[842] = Decimal("-1" if failure == "energy" else "2")
-        with pytest.raises(EpiasError) as error:
-            collect_official_schedule(mapping.pk, DAY, client=provider)
-        receipts = mapping.receipts.filter(
-            outcome="partial", completeness="incomplete", snapshot=None
+        assert request_official_schedule_recheck(
+            system.admin, plant.pk, target, now=provider.retrieved_at
         )
-        assert receipts.count() == index
-        sibling, refused = receipts.latest("pk").unit_evidence
-        assert sibling["uevcb_id"] == 841
-        assert len(sibling["pages"][0]["hours"]) == 24
-        assert refused["uevcb_id"] == 842
-        assert refused["status"] == str(error.value)
-        assert official_schedule_hours(plant, START, END) == before
+        job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=target)
+        assert not run_official_schedule_job(job.pk, now=provider.retrieved_at)
+        job.refresh_from_db()
+        assert job.status != EpiasJobStatus.SUCCEEDED
+        assert not mapping.receipts.filter(outcome="partial").exists()
+        assert not mapping.receipts.filter(completeness="incomplete").exists()
+        sibling = (
+            OfficialEdition.objects.filter(
+                product="plan", target_date=target, uevcb_eic=FIRST.uevcb_eic
+            )
+            .order_by("-edition_number")
+            .first()
+        )
+        assert sibling is not None
+        assert sibling.provider_revision_token == f"rev-{index}"
+        assert Decimal(sibling.payload[0][1]) == Decimal(index + 2)
+        assert official_schedule_hours(plant, start, end) == before
+    # Recovery on the last day reuses the committed sibling edition and fetches only unit 842.
+    failure = ""
+    provider.present = None
+    provider.partial = None
+    provider.values[842] = Decimal("2")
+    provider.requests.clear()
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=DAY)
+    assert job.status == EpiasJobStatus.PENDING
+    provider.retrieved_at = job.available_at
+    assert run_official_schedule_job(job.pk, now=provider.retrieved_at)
+    assert provider.requests == [(SECOND.organization_id, SECOND.uevcb_id, DAY)]
+    assert {hour.planned_mwh for hour in official_schedule_hours(plant, START, END)} == {
+        Decimal("9")
+    }
 
 
 @pytest.mark.parametrize("previous_pages", [1, 2])
-def test_an_overlapping_page_cannot_displace_a_later_complete_publication(
+def test_a_superseded_edition_cannot_displace_a_later_complete_publication(
     site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch, previous_pages: int
 ) -> None:
-    from pyracast.epias import OfficialKgupPage, kgup_page_digest
+    from pyracast.epias import kgup_items, publication_digest
 
     _, plant = site
     provider = ScheduleProvider()
+    provider.revision = "original"
     mapping = configure(site, provider)
     original = provider.first_kgup
-    minute = timedelta(minutes=1)
-    stamps: tuple[datetime, ...] = (NOW,) if previous_pages == 1 else (NOW - 2 * minute, NOW)
-    provider.proof = PublicationProof(
-        "dpp_first_version", DAY, "original", ((31, 841, previous_pages),)
-    )
+    page_count = previous_pages
 
     def response(
         org: int, unit: int, day: date, *, deadline: float | None = None
     ) -> OfficialKgupDay:
         answer = original(org, unit, day, deadline=deadline)
-        size = 24 // len(stamps)
-        pages = []
-        for i, stamp in enumerate(stamps):
-            hours = answer.hours[i * size : (i + 1) * size]
-            pages.append(OfficialKgupPage(i + 1, size, 24, stamp, hours, kgup_page_digest(hours)))
-        return replace(answer, retrieved_at=max(stamps), pages=tuple(pages))
+        size = 24 // page_count
+        digests = tuple(
+            publication_digest(kgup_items(answer.hours[i * size : (i + 1) * size]))
+            for i in range(page_count)
+        )
+        return replace(answer, page_count=page_count, page_digests=digests)
 
     monkeypatch.setattr(provider, "first_kgup", response)
+    monkeypatch.setattr(timezone, "now", lambda: provider.retrieved_at)
     first = collect_official_schedule(mapping.pk, DAY, client=provider)
     assert first is not None
     assert first.outcome == "coherent"
+    assert first.inputs.count() == 1
     before = official_schedule_hours(plant, START, END)
     assert len(before) == 24
-    provider.proof = None
-    stamps = (NOW - minute, NOW + minute)
-    if previous_pages == 1:
-        stamps = tuple(reversed(stamps))
-    assert collect_official_schedule(mapping.pk, DAY, client=provider) == first
-    assert mapping.receipts.count() == 1
-    assert official_schedule_hours(plant, START, END) == before
-    stamps = (NOW + minute, NOW + 2 * minute)
-    fresh = collect_official_schedule(mapping.pk, DAY, client=provider)
+    provider.revision = None
+    page_count = 2
+    provider.retrieved_at += timedelta(minutes=1)
+    fresh = collect_official_schedule(mapping.pk, DAY, client=provider, refresh=True)
     assert fresh is not None
     assert fresh.outcome == "withheld"
+    assert fresh.inputs.count() == 1
+    assert fresh.inputs.get().edition.edition_number == 2
     assert official_schedule_hours(plant, START, END) == []
+    first.knowledge.refresh_from_db()
+    assert (
+        official_schedule_hours(plant, START, END, known_by=first.knowledge.available_at) == before
+    )
+
+
+def test_second_collect_without_refresh_reuses_shared_editions_without_upstream_calls(
+    site: tuple[System, Plant],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import OfficialEdition
+
+    _, plant = site
+    provider = ScheduleProvider()
+    monkeypatch.setattr(timezone, "now", lambda: provider.retrieved_at)
+    mapping = configure(site, provider)
+    first = collect_official_schedule(mapping.pk, DAY, client=provider)
+    assert first is not None
+    assert first.outcome == "coherent"
+    assert provider.requests == [(FIRST.organization_id, FIRST.uevcb_id, DAY)]
+
+    second_transport = ScheduleProvider()
+    second_transport.values[FIRST.uevcb_id] = Decimal("5.5")
+    second_transport.retrieved_at = NOW + timedelta(minutes=1)
+    provider.retrieved_at = second_transport.retrieved_at
+    reused = collect_official_schedule(mapping.pk, DAY, client=second_transport)
+    assert reused == first
+    assert second_transport.catalogs == []
+    assert second_transport.requests == []
+    assert OfficialEdition.objects.filter(product="plan").count() == 1
+
+    refreshed = collect_official_schedule(mapping.pk, DAY, client=second_transport, refresh=True)
+    assert refreshed is not None
+    assert refreshed.pk != first.pk
+    assert second_transport.requests == [(FIRST.organization_id, FIRST.uevcb_id, DAY)]
+    assert OfficialEdition.objects.filter(product="plan").count() == 2
+    assert {hour.planned_mwh for hour in official_schedule_hours(plant, START, END)} == {
+        Decimal("5.5")
+    }

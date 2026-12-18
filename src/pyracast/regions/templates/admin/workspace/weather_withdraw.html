@@ -54,7 +54,7 @@
       <form method="post" class="form">
         {% csrf_token %}{{ form.preview_token }}
         {% include "admin/workspace/field.html" with field=form.reason %}
-        <label>{{ form.confirm }} {{ form.confirm.label }}</label>{{ form.confirm.errors }}
+        <label for="{{ form.confirm.id_for_label }}">{{ form.confirm }} {{ form.confirm.label }}</label>{{ form.confirm.errors }}
         <div class="form-actions"><button class="btn btn--danger">{% translate "Withdraw observation" %}</button></div>
       </form>
     </section>

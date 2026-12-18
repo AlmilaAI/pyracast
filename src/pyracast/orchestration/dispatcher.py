@@ -23,17 +23,27 @@ from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
 from pyracast.metering.directory_reconcile import reconcile_market_directory
-from pyracast.metering.jobs import expire_meter_jobs, reconcile_completed_meter_jobs
+from pyracast.metering.jobs import (
+    expire_meter_jobs,
+    pending_epias_ids,
+    reconcile_completed_meter_jobs,
+    release_epias_dispatch,
+    reserve_epias_dispatch,
+)
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
-from pyracast.method_forecasts.background_admission import BackgroundKind
+from pyracast.method_forecasts.background_admission import (
+    BackgroundKind,
+    background_projections_allowed,
+)
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
+from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
 from pyracast.notifications.outbox import requested_mail
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
@@ -42,6 +52,7 @@ from pyracast.orchestration.kinds import (
     CALIBRATION,
     COLLECTION,
     MARKET_KINDS,
+    METER_ACQUISITION,
     METERING,
     METHOD_ISSUE,
     MORNING_WEATHER,
@@ -155,14 +166,30 @@ def _publish_market(
     *,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> int:
-    live_due = morning_opportunity_open if extra_live_due is None else extra_live_due
-    if queue_full(actors[METERING.actor], logger) or not (
-        chosen := reserve(now, extra_live_due=live_due)
-    ):
+    if queue_full(actors[METERING.actor], logger):
         return 0
-    kind, work_id = chosen
-    actors[kind].send(work_id)
-    return 1
+    live_due = morning_opportunity_open if extra_live_due is None else extra_live_due
+    published = 0
+    if chosen := reserve(now, extra_live_due=live_due):
+        kind, work_id = chosen
+        actors[kind].send(work_id)
+        published += 1
+    allow_background = background_projections_allowed(now, extra_live_due=live_due)
+    for job_id in pending_epias_ids(
+        now,
+        limit=10,
+        include_background=allow_background,
+        classify=projection_priorities,
+    ):
+        if not reserve_epias_dispatch(job_id, now):
+            continue
+        try:
+            actors[METERING.actor].send(job_id)
+        except Exception:
+            release_epias_dispatch(job_id, now)
+            raise
+        published += 1
+    return published
 
 
 def dispatch_epias(
@@ -244,7 +271,7 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                     {
                         BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
                         BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
-                        BackgroundKind.PRODUCTION: actors[METERING.actor],
+                        BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
                         BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
                     },
                 )

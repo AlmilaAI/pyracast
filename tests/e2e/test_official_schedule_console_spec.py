@@ -35,14 +35,14 @@ pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth
 
 class _Catalog(EpiasClient):
     def __init__(self) -> None:
-        self.lookups = 0
+        self.lookups: list[date] = []
 
     def schedule_units(
         self, organization_id: int, target_date: date, *, deadline: float | None = None
     ) -> tuple[EpiasScheduleUnit, ...]:
         assert organization_id == 31
-        self.lookups += 1
-        if self.lookups == 1:
+        self.lookups.append(target_date)
+        if len(self.lookups) == 1:
             raise EpiasCredentialsError(CREDENTIALS_MISSING)
         return (
             EpiasScheduleUnit(841, "40W000000000841Z", "Verified solar block"),
@@ -129,4 +129,4 @@ def test_operator_recovers_market_catalog_and_queues_bounded_history(
     assert basis.basis_confirmations.get().measurement_basis == "net_export"
     failed.refresh_from_db()
     assert failed.status == EpiasJobStatus.PENDING
-    assert catalog.lookups == 3
+    assert catalog.lookups == [first, first]

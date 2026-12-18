@@ -736,6 +736,7 @@ def test_issue_pins_equal_time_withdrawals_and_exports_replay_evidence(
     from pyracast.method_forecasts.assemble import canonical_json
     from pyracast.method_forecasts.status import export_inputs
     from tests.support.forecast_replay import replay_plant
+    from tests.support.meter_acquisition import bind_projection
     from tests.support.metering import day_data, run_admitted_epias_job
     from tests.support.method_issues import LIVE_SLOT
 
@@ -755,6 +756,7 @@ def test_issue_pins_equal_time_withdrawals_and_exports_replay_evidence(
         available_at=when,
         background=True,
     )
+    bind_projection(job)
     assert run_admitted_epias_job(job.pk, fetch=day_data, now=when)
     edition = MeterEdition.objects.get()
     if after_issue:
