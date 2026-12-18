@@ -21,9 +21,9 @@
   collection. Only the same meter retains omitted settlement IDs. Manual reviews check both
   directories. Ambiguous reconnects need operator choice and confirmation, including held codes.
 - PostgreSQL locks connections at read committed. Knowledge advances per connection.
-  Openings check the preceding revision's evidence. Absent settlement switches require activation
-  with a recorded actor. Updates need matching current revision evidence; incomplete histories need
-  authorized reconnection. Repair independent connections forward.
+  Openings check preceding revision evidence. Absent settlement switches require activation by a
+  recorded actor. Updates need matching current revision evidence; incomplete histories may need
+  repair before reconnection. Repair connections forward.
 
 ## The shared market account
 - One account serializes workspace requests. Missing or invalid credentials, 429 (Retry-After or

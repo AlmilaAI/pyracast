@@ -4353,6 +4353,8 @@ def test_a_carried_confirmation_must_still_match_its_source(
         "live_bin",
         "pre_trashed_chain",
         "pre_restored_chain",
+        "pre_restored_not_found",
+        "pre_restored_ambiguous",
         "unaccepted_bin",
         "unaccepted_lookup",
         "cycle",
@@ -4395,7 +4397,13 @@ def test_laundering_foreign_restored_consent_through_bin_and_restore_never_activ
         assert PlantCodeProposal.objects.get(pk=local_id).restored_from_id is None
     elif stage == "invalid_root_origin":
         PlantCodeProposal.objects.filter(pk=local_id).update(accepted_origin="system")
-    elif stage not in ("pre_restored_chain", "unaccepted_bin", "unaccepted_lookup"):
+    elif stage not in (
+        "pre_restored_chain",
+        "pre_restored_not_found",
+        "pre_restored_ambiguous",
+        "unaccepted_bin",
+        "unaccepted_lookup",
+    ):
         PlantCodeProposal.objects.filter(pk=local_id).update(
             accepted_version="", accepted_receipt_digest=None, restored_from_id=parent_id
         )
@@ -4409,7 +4417,7 @@ def test_laundering_foreign_restored_consent_through_bin_and_restore_never_activ
         )
     _restore_applicant(a)
     restored = PlantCodeProposal.objects.open().get(plant=a.plant)
-    if stage == "pre_restored_chain":
+    if stage in ("pre_restored_chain", "pre_restored_not_found", "pre_restored_ambiguous"):
         PlantCodeProposal.objects.filter(pk=local_id).update(
             accepted_version="", accepted_receipt_digest=None, restored_from_id=parent_id
         )
@@ -4425,16 +4433,27 @@ def test_laundering_foreign_restored_consent_through_bin_and_restore_never_activ
         assert restored.restored_from_id is None
         _restore_applicant(a)
         restored = PlantCodeProposal.objects.open().get(plant=a.plant)
-    _run_lookup(restored.pk, MarketStub())
+    if stage == "pre_restored_not_found":
+        stub = MarketStub(realtime=())
+        expected_state = "not_found"
+    elif stage == "pre_restored_ambiguous":
+        stub = MarketStub(realtime=(PLANT_A, EpiasPlant(171, CODE_A, "Duplicate Solar GES", "DUP")))
+        expected_state = "needs_review"
+    else:
+        stub = MarketStub()
+        expected_state = "found"
+    _run_lookup(restored.pk, stub)
     restored.refresh_from_db()
     assert restored.accepted_at is None
-    assert a.state()["proposal"]["state"] == "found"
+    assert a.state()["proposal"]["state"] == expected_state
     assert reconcile_production() == []
     assert not EpiasConnection.objects.filter(plant=a.plant).exists()
     if stage in (
         "live_bin",
         "pre_trashed_chain",
         "pre_restored_chain",
+        "pre_restored_not_found",
+        "pre_restored_ambiguous",
         "unaccepted_bin",
         "unaccepted_lookup",
     ):

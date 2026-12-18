@@ -46,8 +46,8 @@ from pyracast.metering.code_state import (
     plant_code_state,
     realtime_only_match,
     receipt_digest,
-    root_receipt_matches,
     stopped_by_pyracast,
+    verify_root_receipt,
     workspace_code_state,
 )
 from pyracast.metering.directory_models import DirectoryEdition, DirectoryScope
@@ -997,7 +997,13 @@ def recheck_local_consent_root(
             _clear_rejected_chain_rows(plant, _offending_local_rows(plant, parent, visited))
             return False
         node = parent
-    if root_receipt_matches(connection, node):
+    if node.accepted_receipt_digest is None and node.resolution == ProposalResolution.SUPERSEDED:
+        node = PlantCodeProposal.objects.select_for_update().get(plant=plant, pk=node.pk)
+    checked = verify_root_receipt(connection, node)
+    if checked.matches:
+        if checked.reproduced_digest is not None:
+            node.accepted_receipt_digest = checked.reproduced_digest
+            node.save(update_fields=("accepted_receipt_digest",))
         return True
     _clear_rejected_chain_rows(plant, _offending_local_rows(plant, node, visited))
     return False
@@ -1082,11 +1088,14 @@ def _carry_restored_acceptance(
     plant: Plant,
     connection: EpiasConnection | None,
     proposal: PlantCodeProposal,
-    realtime: EpiasPlant,
+    realtime: EpiasPlant | None,
 ) -> None:
-    if proposal.accepted_at is not None or not isinstance(
-        workspace_code_state(plant).proposal, FoundProposal
+    if (
+        realtime is None
+        or proposal.accepted_at is not None
+        or not isinstance(workspace_code_state(plant).proposal, FoundProposal)
     ):
+        _clear_rejected_chain_rows(plant, _offending_local_rows(plant, proposal))
         return
     proof = _restoration_source(plant, connection, proposal)
     if proof is None:
@@ -1293,7 +1302,7 @@ def _record_automatic_result(
             *OFFER_FIELDS,
         )
     )
-    if first_lookup and match is not None:
+    if first_lookup:
         _carry_restored_acceptance(plant, connection, proposal, match)
 
 

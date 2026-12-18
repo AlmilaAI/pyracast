@@ -695,12 +695,12 @@ def test_hold_resolution_requires_current_revision_evidence_on_released_meter(
     preference = UserLanguagePreference.objects.create(user=operator, language="en")
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
     expected_en = (
-        "This plant's connection history is incomplete. "
-        "The workspace must reconnect the plant to close this hold."
+        "This plant's connection history is incomplete and may need a repair "
+        "before the plant can be reconnected."
     )
     expected_tr = (
-        "Bu santralin bağlant\u0131 geçmişi eksik. "
-        "Bu bekletmeyi kapatmak için çal\u0131şma alan\u0131 santrali yeniden bağlamal\u0131."
+        "Bu santralin bağlant\u0131 geçmişi eksik; "
+        "santralin yeniden bağlanabilmesi için onar\u0131m gerekebilir."
     )
     for language, expected_text in (("en", expected_en), ("tr", expected_tr)):
         preference.language = language
@@ -709,6 +709,11 @@ def test_hold_resolution_requires_current_revision_evidence_on_released_meter(
         assert page.status_code == 200
         rendered = unescape(page.content.decode())
         assert expected_text in rendered
+        assert "The workspace must reconnect the plant to close this hold." not in rendered
+        assert (
+            "Bu bekletmeyi kapatmak için çal\u0131şma alan\u0131 santrali yeniden bağlamal\u0131."
+            not in rendered
+        )
         assert "Verify both identities to resolve." not in rendered
         assert "Çözmek için her iki kimliği doğrulay\u0131n." not in rendered
         assert 'value="epias_resolve_contradiction"' not in rendered
@@ -958,7 +963,7 @@ def test_restoration_preserves_reproducible_legacy_superseded_and_connected_root
 ) -> None:
     from pyracast.orchestration.onboarding import reconcile_production
     from pyracast.regions.models import AuditAction, AuditEvent
-    from pyracast.trash import restore_region
+    from pyracast.trash import restore_region, trash_region
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system_s, plant_s = make_plant(monkeypatch, label="superseded-legacy")
@@ -970,6 +975,7 @@ def test_restoration_preserves_reproducible_legacy_superseded_and_connected_root
 
     rt, st = _publish_editions((EpiasPlant(7, CODE, "Solar plant", "Solar"), UNRELATED), NOW)
     historical_model = apps.get_model("metering", "PlantCodeProposal")
+    superseded_ids: dict[int, int] = {}
 
     for system, plant, connection_payload in (
         (
@@ -1003,6 +1009,7 @@ def test_restoration_preserves_reproducible_legacy_superseded_and_connected_root
             realtime_edition_id=rt.pk,
             settlement_edition_id=st.pk,
         )
+        superseded_ids[plant.pk] = superseded.pk
         legit_version = _visible_version(
             connection_payload,
             {"id": superseded.pk, "code": CODE, "state": "found", "registered_name": "Solar plant"},
@@ -1067,7 +1074,8 @@ def test_restoration_preserves_reproducible_legacy_superseded_and_connected_root
     )
 
     _cutover()
-    for system, plant in ((system_s, plant_s), (system_n, plant_n), (system_c, plant_c)):
+    cases = ((system_s, plant_s), (system_n, plant_n), (system_c, plant_c))
+    for system, plant in cases:
         restore_region(Member(system.member), system.tenant.pk, plant.region_id)
     reconcile_market_directory(NOW)
     activated = reconcile_production()
@@ -1075,6 +1083,28 @@ def test_restoration_preserves_reproducible_legacy_superseded_and_connected_root
     for plant in (plant_s, plant_n, plant_c):
         meter = EpiasConnection.objects.get(plant=plant)
         assert (meter.enabled, meter.eic, meter.provider_plant_id) == (True, CODE, 7)
+
+    for system, plant in cases:
+        trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    for proposal in PlantCodeProposal.objects.filter(pk__in=activated):
+        assert proposal.accepted_at is not None
+        assert proposal.accepted_version == ""
+        assert proposal.accepted_receipt_digest is None
+    for system, plant in cases:
+        restore_region(Member(system.member), system.tenant.pk, plant.region_id)
+    reconcile_market_directory(NOW)
+    reactivated = reconcile_production()
+    assert len(reactivated) == 3
+    for plant in (plant_s, plant_n, plant_c):
+        meter = EpiasConnection.objects.get(plant=plant)
+        assert (meter.enabled, meter.eic, meter.provider_plant_id) == (True, CODE, 7)
+    for plant in (plant_s, plant_n):
+        root = PlantCodeProposal.objects.get(pk=superseded_ids[plant.pk])
+        assert root.accepted_receipt_digest is not None
+    assert PlantCodeProposal.objects.get(pk=connected.pk).accepted_receipt_digest is None
+    for proposal in PlantCodeProposal.objects.filter(pk__in=reactivated):
+        assert proposal.accepted_version == ""
+        assert proposal.accepted_receipt_digest is None
 
 
 @pytest.mark.parametrize("kind", ["update", "opening"])

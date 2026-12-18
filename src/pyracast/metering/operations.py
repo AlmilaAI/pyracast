@@ -80,8 +80,8 @@ __all__ = [
 ]
 
 HOLD_REQUIRES_RECONNECTION = _(
-    "This plant's connection history is incomplete. "
-    "The workspace must reconnect the plant to close this hold."
+    "This plant's connection history is incomplete and may need a repair "
+    "before the plant can be reconnected."
 )
 RECHECK_BLOCKED_BY_PROPOSAL = _(
     "Withdraw the open proposal for another code in a support visit "

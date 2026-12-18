@@ -545,8 +545,8 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
             notice = _(
                 "Settlement ID contradiction. The connection is inactive. "
                 "Retained: %(retained)s · Found: %(found)s. "
-                "This plant's connection history is incomplete. "
-                "The workspace must reconnect the plant to close this hold."
+                "This plant's connection history is incomplete and may need a repair "
+                "before the plant can be reconnected."
             )
         notice = notice % {
             "retained": hold.retained_settlement_id,

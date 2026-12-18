@@ -711,9 +711,17 @@ def _legacy_root_connections(connection: EpiasConnection | None) -> tuple[Connec
     return (live,)
 
 
-def root_receipt_matches(connection: EpiasConnection | None, root: PlantCodeProposal) -> bool:
+@dataclass(frozen=True)
+class RootReceiptCheck:
+    matches: bool
+    reproduced_digest: bytes | None = None
+
+
+def verify_root_receipt(
+    connection: EpiasConnection | None, root: PlantCodeProposal
+) -> RootReceiptCheck:
     if root.accepted_origin == ProposalOrigin.PLATFORM:
-        return (
+        return RootReceiptCheck(
             root.resolution == ProposalResolution.CONNECTED
             and root.accepted_receipt_digest is None
             and root.outcome == LookupOutcome.MATCHED
@@ -737,7 +745,7 @@ def root_receipt_matches(connection: EpiasConnection | None, root: PlantCodeProp
         or (root.accepted_realtime_id is not None and not intact_identity(root))
         or (root.resolution == ProposalResolution.SUPERSEDED and root.accepted_realtime_id is None)
     ):
-        return False
+        return RootReceiptCheck(False)
     displayed = FoundProposal(
         id=root.pk,
         code=root.eic,
@@ -745,15 +753,18 @@ def root_receipt_matches(connection: EpiasConnection | None, root: PlantCodeProp
         realtime_id=root.provider_plant_id,
         settlement_id=root.settlement_plant_id,
     )
+    expected = receipt_digest(root.accepted_version, displayed)
     if root.accepted_receipt_digest is not None:
-        return root.accepted_receipt_digest == receipt_digest(root.accepted_version, displayed)
+        return RootReceiptCheck(root.accepted_receipt_digest == expected)
     # Earlier connected rows predate receipt digests and may have replaced an earlier connection.
     if root.resolution == ProposalResolution.CONNECTED:
-        return True
-    return any(
+        return RootReceiptCheck(True)
+    if any(
         _legacy_version_matches(live, root, displayed)
         for live in _legacy_root_connections(connection)
-    )
+    ):
+        return RootReceiptCheck(True, reproduced_digest=expected)
+    return RootReceiptCheck(False)
 
 
 def acceptance_matches(
