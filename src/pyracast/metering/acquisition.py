@@ -318,9 +318,7 @@ def claim_requirement(
         req.period.save(update_fields=("next_generation",))
         req.dispatched_at = None
         token = take(req, RequirementState.RUNNING, now, LEASE)
-        request = _bind_request(
-            req, now, eic=eic, matched_at=matched_at, edition_ref=edition_ref
-        )
+        request = _bind_request(req, now, eic=eic, matched_at=matched_at, edition_ref=edition_ref)
         req.active_meter_request = request
         req.save()
         grant(METER, identifier, token, now + LEASE)

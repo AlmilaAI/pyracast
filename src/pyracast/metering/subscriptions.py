@@ -84,8 +84,8 @@ def replacement_floors(subscriptions: Iterable[MeterSubscription]) -> dict[int, 
     }
     floors: dict[int, datetime] = {}
     for sub in items:
-        run_start = code_runs.get((sub.connection_id, sub.meter_period_start))
-        if run_start is not None and (effective := by_run.get((sub.connection_id, run_start))):
+        start_rev = code_runs.get((sub.connection_id, sub.meter_period_start))
+        if start_rev is not None and (effective := by_run.get((sub.connection_id, start_rev))):
             floors[sub.pk] = effective
     return floors
 
@@ -111,7 +111,7 @@ def private_start(
     subscription: MeterSubscription,
     configuration: PlantConfiguration,
     *,
-    replacement_at: datetime | None | object = _UNSET,
+    replacement_at: datetime | object | None = _UNSET,
 ) -> datetime:
     local_start = datetime.combine(
         configuration.production_start, time.min, ZoneInfo(configuration.timezone)

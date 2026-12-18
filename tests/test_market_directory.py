@@ -2019,15 +2019,30 @@ def test_renumbered_realtime_and_settlement_resolve_through_contradiction_hold(
         .exclude(status="superseded")
         .exists()
     )
+    from pyracast.metering.collection_models import MeterCollection, MeterIncident
+
+    old_realtime_feed = MeterCollection.objects.get(
+        source_kind="realtime_generation", eic=CODE, provider_plant_id=70
+    )
+    assert (old_realtime_feed.status, old_realtime_feed.block_reason) == (
+        "blocked_directory",
+        "directory_contradiction",
+    )
+    assert MeterIncident.objects.filter(
+        collection=old_realtime_feed,
+        period__isnull=True,
+        fault_kind="directory_contradiction",
+        resolved_at__isnull=True,
+    ).exists()
     realtime_job = EpiasCollectionJob.objects.filter(
         connection=linked, source_kind="realtime_generation", status="pending"
     ).earliest("target_date")
-    assert run_admitted_epias_job(
+    assert not run_admitted_epias_job(
         realtime_job.pk,
-        fetch=lambda identity, day: day_data(identity, day),
+        fetch=lambda identity, day: pytest.fail("Contradicted realtime feed must not fetch."),
         now=market.now,
     )
-    assert EpiasSnapshot.objects.filter(job=realtime_job).exists()
+    assert not EpiasSnapshot.objects.filter(job=realtime_job).exists()
 
     access = Platform(system.admin)
     with pytest.raises(DomainError) as refused:
@@ -2066,6 +2081,15 @@ def test_renumbered_realtime_and_settlement_resolve_through_contradiction_hold(
     assert unresolved_contradictions().filter(connection=linked).count() == 0
     assert delivery_health(market.now).counts["meter_identity_contradictions"] == 0
     assert settlement_collection_eligible(linked)
+    new_realtime_job = EpiasCollectionJob.objects.filter(
+        connection=linked, source_kind="realtime_generation", status="pending"
+    ).earliest("target_date")
+    assert run_admitted_epias_job(
+        new_realtime_job.pk,
+        fetch=lambda identity, day: day_data(identity, day),
+        now=market.now,
+    )
+    assert EpiasSnapshot.objects.filter(job=new_realtime_job).exists()
 
 
 def test_blank_realtime_name_publishes_without_name_notice_and_retires_offer(

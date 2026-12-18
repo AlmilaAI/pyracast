@@ -718,8 +718,8 @@ def test_standalone_acquisition_priority_refusal_commits_reservation_cleanup() -
     assert not called
     account = MarketAccount.objects.get(pk=1)
     assert (account.kind, account.work_id, account.reserved_until) == ("", None, None)
-    target.refresh_from_db()
-    assert target.dispatched_at is None
+    refreshed_target = OfficialRequest.objects.get(pk=target.pk)
+    assert refreshed_target.dispatched_at is None
     assert not MarketDispatchCleanup.objects.exists()
 
 

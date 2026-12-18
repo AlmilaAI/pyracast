@@ -955,7 +955,7 @@ def test_complete_to_partial_and_empty_rereads_quarantine_without_withdrawal(
             assert job.requirement is not None
             from pyracast.metering.acquisition import _bind_request
 
-            probe = _bind_request(job.requirement, at)
+            probe = _bind_request(job.requirement, at, eic="", matched_at=None, edition_ref="")
             assert store_answer(probe.pk, uuid4(), at, data).outcome == "quarantined_destructive"
         assert (
             MeterReceipt.objects.filter(

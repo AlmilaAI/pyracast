@@ -1264,8 +1264,8 @@ def test_morning_0837_restart_projects_yesterday_ahead_of_held_history_before_cu
 
     # Worker projects yesterday before 08:40 and clears its sent mark.
     cycle.deliver("collect_epias", yesterday_job.pk)
-    yesterday_job.refresh_from_db()
-    assert (yesterday_job.status, yesterday_job.dispatched_at) == ("succeeded", None)
+    refreshed_job = EpiasCollectionJob.objects.get(pk=yesterday_job.pk)
+    assert (refreshed_job.status, refreshed_job.dispatched_at) == ("succeeded", None)
     assert EpiasSnapshot.objects.get(job=yesterday_job).complete
 
 
@@ -1336,7 +1336,9 @@ def test_held_history_projections_mark_sent_once_and_yield_to_0855_morning_work(
     take_phase(cycle, "metering")
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, urgent_req.pk)]
     assert (
-        EpiasCollectionJob.objects.filter(pk__in=dispatched_ids, dispatched_at__isnull=False).count()
+        EpiasCollectionJob.objects.filter(
+            pk__in=dispatched_ids, dispatched_at__isnull=False
+        ).count()
         == 0
     )
 

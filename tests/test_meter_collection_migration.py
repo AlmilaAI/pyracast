@@ -1500,7 +1500,7 @@ def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_
             assert (period.latest_receipt_id, period.coverage_state) == (receipt.pk, "complete")
             assert not MeterRequirement.objects.filter(period=period).exists()
 
-        # Post-cutover projection delivers both committed legacy receipts, including outside horizon.
+        # Post-cutover projection delivers committed legacy receipts, including outside horizon.
         project_at = cutover_now + timedelta(minutes=1)
         reconcile_projections(feed.pk, project_at)
         for job_id in pending_epias_ids(project_at, limit=100):
@@ -1517,9 +1517,9 @@ def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_
 
         # Pin that migration seeding and requirements._hydrate_held_publications agree identically.
         expected_held = dict(
-            MeterPeriod.objects.filter(collection=feed, latest_receipt_id__isnull=False).values_list(
-                "period_start", "latest_receipt_id"
-            )
+            MeterPeriod.objects.filter(
+                collection=feed, latest_receipt_id__isnull=False
+            ).values_list("period_start", "latest_receipt_id")
         )
         mirror = MeterCollection.objects.create(
             source_kind=RT,

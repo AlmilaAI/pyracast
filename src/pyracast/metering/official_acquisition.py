@@ -256,9 +256,8 @@ def _begin(
                     organization_id=unit.organization_id if unit else None,
                     uevcb_id=unit.uevcb_id if unit else None,
                 )
-    if error is not None:
-        raise error
-    assert attempt is not None
+    if error is not None or attempt is None:
+        raise error or _cancelled()
     return attempt
 
 

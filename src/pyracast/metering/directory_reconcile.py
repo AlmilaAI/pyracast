@@ -331,7 +331,7 @@ def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
         if market_window := _open_night(TIMEZONE.key, now):
             feed_kinds = set(
                 MeterCollection.objects.filter(
-                    status__in=(CollectionState.ACTIVE, CollectionState.BLOCKED_DIRECTORY)
+                    status=CollectionState.BLOCKED_DIRECTORY
                 ).values_list("source_kind", flat=True)
             )
             demand.update(

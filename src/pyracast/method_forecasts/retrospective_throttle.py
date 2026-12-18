@@ -82,7 +82,8 @@ def live_work_open(now: datetime) -> bool:
         )
         .exists()
         or EpiasCollectionJob.objects.filter(
-            Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
+            Q(requirement__status__in=ANSWERED)
+            | Q(requirement__isnull=True, receipt__isnull=False),
             subscription__active=True,
             background=False,
             plant__region__tenant__is_internal=False,

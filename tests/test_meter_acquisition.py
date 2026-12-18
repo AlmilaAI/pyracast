@@ -1315,7 +1315,10 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
         == attested.pk
     )
     withdrawn_period = MeterPeriod.objects.get(collection=feed, period_start=withdrawn_latest_day)
-    assert (withdrawn_period.latest_receipt_id, withdrawn_period.coverage_state) == (None, "unknown")
+    assert (withdrawn_period.latest_receipt_id, withdrawn_period.coverage_state) == (
+        None,
+        "unknown",
+    )
     assert MeterRequirement.objects.filter(period=withdrawn_period, reason="initial").exists()
 
 
@@ -1336,6 +1339,7 @@ def test_projection_equality_guard_compares_against_readers_effective_winner(
     from tests.support.provisional_measurements import hourly_readings
 
     system, plant = unconnected(monkeypatch)
+    MarketAccount.objects.get_or_create(pk=1)
     link = connect(plant, system.admin)
     config = plant.current_configuration
     assert config is not None
@@ -1454,7 +1458,7 @@ def test_projection_equality_guard_compares_against_readers_effective_winner(
     after_rows, _ = select_plant_meter(plant, start, end, t4 + timedelta(seconds=1))
     assert [r.energy_mwh for r in after_rows] == [1.0] * 24
 
-    # Minimal existing snapshots without an explicit "hour" key must compare cleanly without KeyError.
+    # Minimal snapshots without an explicit "hour" key must compare cleanly without KeyError.
     minimal_day = TARGET - 3 * DAY
     min_job = EpiasCollectionJob.objects.get(connection=link, target_date=minimal_day)
     snapshot_of(min_job, minimal_day, t2, readings=hourly_readings(["1.5"] * 24, minimal_day))
@@ -1601,9 +1605,7 @@ def test_dated_replacement_evidence_bounds_projection_and_expected_delivery(
     # Genuine EIC replacement dated yesterday at 10:30 Istanbul on a plant with older start.
     replacement_day = TARGET - DAY
     replacement_at = datetime.combine(replacement_day, time(10, 30), TIMEZONE)
-    replaced = attach(
-        monkeypatch, plant, system.admin, replacement_at, Meter(88, code=OTHER_CODE)
-    )
+    replaced = attach(monkeypatch, plant, system.admin, replacement_at, Meter(88, code=OTHER_CODE))
     plant.refresh_from_db()
     replaced_config = plant.current_configuration
     assert replaced_config is not None
@@ -1672,12 +1674,18 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
 
     matched_row = EpiasPlant(feed.provider_plant_id, feed.eic, "Plant", "PLT")
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    assert publish(
-        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), NOW
-    ).status == "succeeded"
-    assert publish(
-        DirectoryScope.SETTLEMENT, cast(EpiasClient, Directory((matched_row, UNRELATED))), NOW
-    ).status == "succeeded"
+    assert (
+        publish(
+            DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), NOW
+        ).status
+        == "succeeded"
+    )
+    assert (
+        publish(
+            DirectoryScope.SETTLEMENT, cast(EpiasClient, Directory((matched_row, UNRELATED))), NOW
+        ).status
+        == "succeeded"
+    )
 
     # Collect and project one historical day so we can verify held history stays intact.
     respond(monkeypatch, httpx.Response(200, json={"items": items(held_day, 24)}))
@@ -1691,9 +1699,12 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
     t1 = NOW + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: t1)
     reassigned = EpiasPlant(feed.provider_plant_id, OTHER_CODE, "Other", "OTH")
-    assert publish(
-        DirectoryScope.REALTIME, cast(EpiasClient, Directory((reassigned, UNRELATED))), t1
-    ).status == "succeeded"
+    assert (
+        publish(
+            DirectoryScope.REALTIME, cast(EpiasClient, Directory((reassigned, UNRELATED))), t1
+        ).status
+        == "succeeded"
+    )
     reconcile_market_directory(t1)
     feed.refresh_from_db()
     assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_contradiction")
@@ -1706,9 +1717,12 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
     # Newer verified evidence resumes the feed and resolves the incident.
     t2 = t1 + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: t2)
-    assert publish(
-        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t2
-    ).status == "succeeded"
+    assert (
+        publish(
+            DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t2
+        ).status
+        == "succeeded"
+    )
     reconcile_market_directory(t2)
     feed.refresh_from_db()
     incident.refresh_from_db()
@@ -1719,9 +1733,10 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
     # 2. Omission: numeric ID disappears and worker attempts claim before reconcile runs.
     t3 = t2 + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: t3)
-    assert publish(
-        DirectoryScope.REALTIME, cast(EpiasClient, Directory((UNRELATED,))), t3
-    ).status == "succeeded"
+    assert (
+        publish(DirectoryScope.REALTIME, cast(EpiasClient, Directory((UNRELATED,))), t3).status
+        == "succeeded"
+    )
     next_req = (
         MeterRequirement.objects.filter(period__collection=feed, status="pending")
         .order_by("pk")
@@ -1739,9 +1754,12 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
     # Resume from newer verified evidence.
     t4 = t3 + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: t4)
-    assert publish(
-        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t4
-    ).status == "succeeded"
+    assert (
+        publish(
+            DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t4
+        ).status
+        == "succeeded"
+    )
     reconcile_market_directory(t4)
     feed.refresh_from_db()
     omit_incident.refresh_from_db()
@@ -1752,9 +1770,12 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
     t5 = t4 + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: t5)
     duplicate = EpiasPlant(feed.provider_plant_id + 99, feed.eic, "Duplicate", "DUP")
-    assert publish(
-        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, duplicate))), t5
-    ).status == "succeeded"
+    assert (
+        publish(
+            DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, duplicate))), t5
+        ).status
+        == "succeeded"
+    )
     reconcile_market_directory(t5)
     feed.refresh_from_db()
     assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_ambiguous")
@@ -1763,9 +1784,12 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
 
     t6 = t5 + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: t6)
-    assert publish(
-        DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t6
-    ).status == "succeeded"
+    assert (
+        publish(
+            DirectoryScope.REALTIME, cast(EpiasClient, Directory((matched_row, UNRELATED))), t6
+        ).status
+        == "succeeded"
+    )
     reconcile_market_directory(t6)
     feed.refresh_from_db()
     ambig_incident.refresh_from_db()
@@ -1784,7 +1808,9 @@ def test_same_night_deduplication_requires_complete_acquisition_made_that_night(
 
     monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
     feed = feed_of()
-    before_midnight = datetime.combine(NEXT_NIGHT.astimezone(TIMEZONE).date() - DAY, time(23, 59), TIMEZONE)
+    before_midnight = datetime.combine(
+        NEXT_NIGHT.astimezone(TIMEZONE).date() - DAY, time(23, 59), TIMEZONE
+    )
     seed_collection(feed, before_midnight)
     today_night = NEXT_NIGHT.astimezone(TIMEZONE).date()
     recovered_day = today_night - 2 * DAY
