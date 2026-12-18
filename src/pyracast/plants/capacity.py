@@ -426,8 +426,11 @@ def covering[T: Dated](rows: Sequence[T], day: date) -> T:
     return row
 
 
-def history_start(history_from: date, capacity: PlantCapacity) -> date:
-    return max(history_from, capacity_rows(capacity)[0].first_day)
+def history_start(
+    history_from: date, capacity: PlantCapacity, *, rows: Sequence[Row] | None = None
+) -> date:
+    held = capacity_rows(capacity) if rows is None else rows
+    return max(history_from, held[0].first_day)
 
 
 def limit_changes(rows: Sequence[Row]) -> tuple[Row, ...]:

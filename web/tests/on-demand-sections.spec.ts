@@ -776,6 +776,7 @@ test("the open-loss prompt loads on demand on Forecast while Outages stays separ
                                   stations_out: [],
                                   ends_at: null,
                                   pending_request_id: null,
+                                  pending_return_request_id: null,
                               },
                           ],
                 ),

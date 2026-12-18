@@ -12,6 +12,15 @@ How every mail leaves the system; the code is in `src/pyracast/mail` and `src/py
 - Just before sending, the worker checks the intent again and skips a mail that expired or no longer applies.
   Mail goes out [at most once](../ARCHITECTURE.md#background-work); a transient non-send retries with backoff
   until its attempt limit or deadline (`src/pyracast/background/retry_policy.py`); a refusal fails at once.
+- A review or deletion notice names the decision or deletion, workspace, plant if present, original
+  administrator and address. The worker locks the account, workspace, location, plant and notice before
+  recording transmission. It requires the same active administrator and verified address, a current
+  decision or deletion and the same deadline. Later decisions supersede earlier ones even at the same
+  instant. A rename uses the current name. Reassigning the role never forwards a notice.
+- Purge removes identifying details without reopening an uncertain send. Account erasure follows the
+  original person even if another person now holds the address.
+- A database rollback leaves sender locks in place. Even an interrupted attempt to take them needs
+  cleanup. If the worker cannot confirm every release, it closes the session.
 - The worker caps the notices that keep answers from revealing accounts
   ([accounts-and-sign-in.md](accounts-and-sign-in.md)) per hour and skips the rest.
 - `PYRACAST_EMAIL_BACKEND` chooses SMTP, Gmail or, in debug only, the console; the deployment check refuses

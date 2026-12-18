@@ -15,6 +15,7 @@ from dramatiq.common import xq_name
 
 from pyracast.accounts.models import (
     EVENT_MAIL,
+    PLANT_NOTICE_MAIL,
     Membership,
     OutboundMail,
     OutboundMailError,
@@ -538,9 +539,9 @@ def ended_event_mail(status: OutboundMailStatus, error: OutboundMailError) -> No
     for kind in EVENT_MAIL:
         OutboundMail.objects.create(
             kind=kind,
-            recipient="administrator@example.com",
+            recipient="" if kind in PLANT_NOTICE_MAIL else "administrator@example.com",
             language="en",
-            context={"subject_id": "1"},
+            context={} if kind in PLANT_NOTICE_MAIL else {"subject_id": "1"},
             status=status,
             last_error=error,
             created_at=NOW - timedelta(hours=1),

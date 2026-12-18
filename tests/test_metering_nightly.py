@@ -8,6 +8,8 @@ import pytest
 from django.db import close_old_connections, connection, connections
 
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasDay, EpiasError, EpiasPlant
+from pyracast.metering.directory_models import DirectoryRefresh
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import (
     EpiasLease,
     Fetcher,
@@ -16,10 +18,9 @@ from pyracast.metering.jobs import (
     pending_epias_ids,
     run_epias_job,
 )
-from pyracast.metering.market_priority import LiveDue
+from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
-from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.plants.models import CalibrationRun
 from pyracast.plants.production import native_production_days, production_total
 from tests.support.metering import (
@@ -670,7 +671,7 @@ def test_deadline_reached_after_claim_prevents_provider_io(
         now: datetime,
         *,
         admit_background: ProductionAdmission | None = None,
-        extra_live_due: LiveDue | None = None,
+        extra_live_due: ExtraLiveDue | None = None,
     ) -> EpiasLease | None:
         nonlocal elapsed
         lease = claim_epias_job(
@@ -726,12 +727,11 @@ def test_response_started_before_deadline_can_archive_after_nine(
 def test_settlement_identity_lookup_avoids_requests_outside_night_window(
     monkeypatch: pytest.MonkeyPatch, offset: int
 ) -> None:
-    _, _, linked = connected(monkeypatch)
+    connected(monkeypatch)
 
     def unexpected_client() -> None:
         pytest.fail("Settlement identity lookup must wait for the nightly window.")
 
-    monkeypatch.setattr(
-        "pyracast.metering.settlement_directory.get_epias_client", unexpected_client
-    )
-    assert not refresh_settlement_directory(linked.pk, now=NEXT_NIGHT + timedelta(minutes=offset))
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", unexpected_client)
+    reconcile_market_directory(NEXT_NIGHT + timedelta(minutes=offset))
+    assert not DirectoryRefresh.objects.exists()

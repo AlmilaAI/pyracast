@@ -27,6 +27,7 @@ from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.management.operator import OPERATOR_LOCK
 from pyracast.accounts.models import (
     MAIL_ADDRESS_KEYS,
+    PLANT_NOTICE_MAIL,
     AuthenticationCacheEntry,
     Membership,
     OutboundMail,
@@ -215,7 +216,10 @@ def _forget_mail(account_id: int, addresses: Collection[str], changes: Counter[s
     # Mail before its invitation, each in id order: the order of the mail worker. Each delete
     # applies the guards again: a lock statement that waited for a row still decides on the
     # addresses held when it began.
-    named = _naming(account_id, addresses) | Q(invitation__in=invitations)
+    plant_notice = Q(kind__in=PLANT_NOTICE_MAIL)
+    named = (plant_notice & Q(recipient_user_id=account_id)) | (
+        ~plant_notice & (_naming(account_id, addresses) | Q(invitation__in=invitations))
+    )
     mail = _locked(_mail().filter(named))
     _count(changes, _mail().filter(named, pk__in=mail).delete())
     # An invitation whose mail was queued after that lock stays: deleting it would delete the

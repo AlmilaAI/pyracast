@@ -369,6 +369,70 @@ _METER_PERIOD_GUARD_BEFORE_CODE_RUN = """
             END;
             """
 
+_METER_EVIDENCE_GUARD = """
+            DECLARE
+                activation metering_epiasconnectionrevision%ROWTYPE;
+                previous metering_epiasmeterevidence%ROWTYPE;
+                item jsonb;
+            BEGIN
+                PERFORM 1 FROM metering_epiasconnection WHERE id = NEW.connection_id FOR UPDATE;
+                SELECT * INTO activation FROM metering_epiasconnectionrevision
+                WHERE id = NEW.connection_revision_id AND connection_id = NEW.connection_id;
+                IF NOT FOUND OR NEW.effective_at < activation.connected_at
+                    OR (NEW.entry_kind = 'opening' AND NEW.effective_at <> activation.connected_at)
+                    OR (NEW.local_replacement_reason <> '' AND
+                        (activation.revision <= 1
+                         OR activation.meter_period_start <> activation.revision
+                         OR (NEW.local_replacement_reason = 'eic_changed'
+                             AND activation.code_run_start <> activation.revision)))
+                THEN
+                    RAISE EXCEPTION 'Invalid meter evidence boundary' USING ERRCODE = '23514';
+                END IF;
+                SELECT * INTO previous FROM metering_epiasmeterevidence
+                WHERE connection_revision_id = NEW.connection_revision_id
+                ORDER BY known_at DESC, id DESC LIMIT 1;
+                IF NEW.entry_kind = 'update' AND (
+                    NOT FOUND OR NEW.known_at < previous.known_at OR NEW.id <= previous.id
+                    OR NEW.effective_at < previous.effective_at
+                    OR (previous.settlement_plant_id IS NOT NULL AND
+                        NEW.settlement_plant_id IS DISTINCT FROM previous.settlement_plant_id)
+                    OR (NEW.outcome = 'contradicted' AND previous.settlement_plant_id IS NULL)
+                    OR (NEW.outcome <> 'established' AND
+                        NEW.settlement_plant_id IS DISTINCT FROM previous.settlement_plant_id)
+                ) THEN
+                    RAISE EXCEPTION 'Invalid settlement evidence update' USING ERRCODE = '23514';
+                END IF;
+                IF NEW.resolves_id IS NOT NULL AND (
+                    NEW.outcome = 'contradicted' OR NOT EXISTS (
+                        SELECT 1 FROM metering_epiasmeterevidence
+                        WHERE id = NEW.resolves_id AND outcome = 'contradicted'
+                            AND connection_id = NEW.connection_id AND known_at <= NEW.known_at
+                    )
+                ) THEN
+                    RAISE EXCEPTION 'Invalid meter contradiction resolution'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF jsonb_typeof(NEW.settlement_candidates) <> 'array'
+                    OR (NEW.outcome = 'ambiguous'
+                        AND jsonb_array_length(NEW.settlement_candidates) < 2)
+                THEN
+                    RAISE EXCEPTION 'Invalid settlement candidates' USING ERRCODE = '23514';
+                END IF;
+                FOR item IN SELECT value FROM jsonb_array_elements(NEW.settlement_candidates) LOOP
+                    IF jsonb_typeof(item) <> 'object'
+                        OR NOT (item ?& ARRAY['directory','id','name'])
+                        OR jsonb_typeof(item->'id') <> 'number'
+                        OR (item->>'id') !~ '^[1-9][0-9]*$'
+                        OR jsonb_typeof(item->'name') <> 'string'
+                        OR item->>'directory' IS DISTINCT FROM 'settlement'
+                    THEN
+                        RAISE EXCEPTION 'Invalid settlement candidate' USING ERRCODE = '23514';
+                    END IF;
+                END LOOP;
+                RETURN NEW;
+            END;
+            """
+
 _METER_PERIOD_GUARD = """
             DECLARE
                 previous metering_epiasconnectionrevision%ROWTYPE;
@@ -1162,6 +1226,56 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             ),
         ),
     ),
+    CompositeForeignKey(
+        "meterpublication_receipt_edition_fk",
+        "metering_meterpublication",
+        ("receipt_id", "edition_id"),
+        "metering_meterreceipt",
+        ("id", "edition_id"),
+        ("metering", "0020_meter_editions"),
+    ),
+    RowTrigger(
+        "meterwithdrawal_period_guard",
+        "metering_meterwithdrawal",
+        "BEFORE INSERT",
+        "guard_meterwithdrawal_period",
+        """
+            BEGIN
+                IF date_trunc('hour', NEW.starts_at, 'UTC') <> NEW.starts_at
+                   OR date_trunc('hour', NEW.ends_at, 'UTC') <> NEW.ends_at
+                   OR NOT EXISTS (
+                       SELECT 1 FROM metering_meteredition WHERE id = NEW.edition_id
+                       AND period_start <= NEW.starts_at AND period_end >= NEW.ends_at
+                   ) THEN
+                    RAISE EXCEPTION 'Invalid meter withdrawal interval' USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("metering", "0020_meter_editions"),
+    ),
+    *(
+        RowTrigger(
+            f"{table}_immutable",
+            f"metering_{table}",
+            "BEFORE DELETE OR UPDATE",
+            f"refuse_{table}_change",
+            """
+            BEGIN
+                RAISE EXCEPTION 'Meter evidence is immutable' USING ERRCODE = '23514';
+            END;
+            """,
+            ("metering", "0020_meter_editions"),
+        )
+        for table in (
+            "meterrequest",
+            "metersend",
+            "meteredition",
+            "meterreceipt",
+            "meterpublication",
+            "meterwithdrawal",
+        )
+    ),
     _immutable(
         "metering_epiassnapshot",
         "Stored EPIAS snapshots",
@@ -1198,10 +1312,104 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             ),
         ),
     ),
+    CompositeForeignKey(
+        "epiasmeterevidence_revision_connection_fk",
+        "metering_epiasmeterevidence",
+        ("connection_revision_id", "connection_id"),
+        "metering_epiasconnectionrevision",
+        ("id", "connection_id"),
+        ("metering", "0022_meter_evidence"),
+    ),
+    CompositeForeignKey(
+        "epiasmeterevidence_resolves_connection_fk",
+        "metering_epiasmeterevidence",
+        ("resolves_id", "connection_id"),
+        "metering_epiasmeterevidence",
+        ("id", "connection_id"),
+        ("metering", "0022_meter_evidence"),
+    ),
+    _immutable(
+        "metering_epiasmeterevidence",
+        "Recorded EPIAS meter evidence",
+        ("metering", "0022_meter_evidence"),
+    ),
+    RowTrigger(
+        "epiasmeterevidence_insert_guard",
+        "metering_epiasmeterevidence",
+        "BEFORE INSERT",
+        "guard_epiasmeterevidence_insert",
+        _METER_EVIDENCE_GUARD,
+        ("metering", "0022_meter_evidence"),
+    ),
+    CompositeForeignKey(
+        "directoryentry_content_scope_fk",
+        "metering_directoryentry",
+        ("content_id", "scope"),
+        "metering_directorycontent",
+        ("id", "scope"),
+        ("metering", "0023_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directorycontent",
+        "Market directory content records",
+        ("metering", "0023_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directoryentry",
+        "Market directory entry records",
+        ("metering", "0023_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directoryedition",
+        "Market directory edition records",
+        ("metering", "0023_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directorynamenotice",
+        "Market directory namenotice records",
+        ("metering", "0023_shared_market_directory"),
+    ),
     _immutable(
         "metering_epiasconnectionrevision",
         "Recorded EPIAS meter revisions",
         ("metering", "0015_meter_periods"),
+    ),
+    RowTrigger(
+        "scheduleknowledge_immutable",
+        "metering_scheduleknowledge",
+        "BEFORE INSERT OR UPDATE",
+        "guard_scheduleknowledge_immutable",
+        """
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW.basis_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM metering_officialschedulebasis b
+                        JOIN metering_officialschedulemapping m ON m.id = b.mapping_id
+                        WHERE b.id = NEW.basis_id AND m.plant_id = NEW.plant_id
+                    ) THEN
+                        RAISE EXCEPTION 'The basis must belong to this plant'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSIF OLD.available_at IS NOT NULL OR NEW.available_at IS NULL
+                    OR NEW.available_at < OLD.recorded_at
+                    OR to_jsonb(NEW) - 'available_at' <> to_jsonb(OLD) - 'available_at' THEN
+                    RAISE EXCEPTION 'Schedule knowledge is immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """,
+        ("metering", "0019_official_schedule_knowledge"),
+    ),
+    _immutable(
+        "metering_schedulestate",
+        "Schedule states",
+        ("metering", "0019_official_schedule_knowledge"),
+    ),
+    _immutable(
+        "metering_schedulereceipt",
+        "Schedule receipts",
+        ("metering", "0019_official_schedule_knowledge"),
     ),
     _immutable(
         "metering_officialschedulebasis",

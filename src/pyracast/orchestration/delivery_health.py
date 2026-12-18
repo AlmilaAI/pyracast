@@ -30,6 +30,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
+from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.metering.status import regions_with_changed_market_responses
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
@@ -211,7 +212,14 @@ def _failed_method_jobs(window: Window) -> Q:
     )
 
 
+def _meter_identity_contradictions(_window: Window) -> Q:
+    return Q(
+        Exists(unresolved_contradictions().filter(connection__plant__region_id=OuterRef("pk")))
+    )
+
+
 CHECKS: tuple[Check, ...] = (
+    Check("meter_identity_contradictions", "plants", _meter_identity_contradictions),
     Check(
         "invalid_reminder_recipients",
         "plants",

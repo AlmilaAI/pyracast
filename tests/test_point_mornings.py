@@ -19,7 +19,6 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
     WeatherService,
 )
-from pyracast.metering import market_priority
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
@@ -331,9 +330,12 @@ def test_service_delay_covers_the_point_but_leaves_other_points_free(morning: Mo
 def test_upcoming_empty_point_check_protects_live_work(
     point: WeatherFeed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from pyracast.metering.directory_models import DirectoryScope
+    from pyracast.metering.market_directory import request_directory_refresh
+
     now: datetime
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(market_priority, "settlement_candidate", lambda at: (at, 42))
+    request_directory_refresh([DirectoryScope.SETTLEMENT], WINDOW[-1])
     weather_transport(monkeypatch, lambda _: httpx.Response(503))
     now = WINDOW[-1] + TICK
     dispatch(now)

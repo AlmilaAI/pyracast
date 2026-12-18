@@ -54,7 +54,7 @@ from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
-from tests.support.meter_periods import collected
+from tests.support.meter_periods import collected, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import (
     capacity_of,
@@ -229,6 +229,7 @@ def test_initial_production_keeps_only_the_nightly_deadline_in_the_foreground(
     system, plant = make_plant(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: initial_at)
     linked = meter(system, plant, settlement=True)
+    seed_activation(linked)
     initial_ids = enqueue_connection(linked, initial_at, initial=True)
     rows = EpiasCollectionJob.objects.filter(pk__in=initial_ids)
     assert rows.filter(source_kind="realtime_generation").count() == 90
@@ -260,6 +261,7 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     PlantConfiguration.objects.filter(pk=configuration.pk).update(created_at=NEXT_NIGHT)
     configuration.refresh_from_db()
 
+    seed_activation(linked)
     initial = enqueue_connection(linked, NEXT_NIGHT, initial=True)
     rows = EpiasCollectionJob.objects.filter(pk__in=initial)
     yesterday = rows.get(retry_until__isnull=False)

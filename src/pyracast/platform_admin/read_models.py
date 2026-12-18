@@ -29,7 +29,8 @@ from pyracast.forecasts.models import (
     SnapshotSourceKind,
 )
 from pyracast.json_transforms import KT
-from pyracast.metering.market_priority import LOOKUP, METER
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
+from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -147,6 +148,10 @@ OPERATION_SCOPES: frozenset[Scope] = frozenset(
     {"collections", "deliveries", "metering", "calibrations"}
 )
 LISTED_BECAUSE = {
+    "meter_identity_contradictions": gettext_lazy(
+        "Settlement ID changed in EPİAŞ; settlement collection is paused until both identities "
+        "are verified."
+    ),
     "invalid_reminder_recipients": gettext_lazy(
         "A saved forecast email recipient is not a valid address."
     ),
@@ -523,6 +528,7 @@ def summarize_plant(
         review_url=reverse(
             "admin:workspace_plant",
             args=(region.pk,),
+            fragment="production-data-title" if issue == "meter_identity_contradictions" else None,
         ),
         issue_reasons=issue_reasons,
         issue_time=issue_time,
@@ -661,15 +667,10 @@ def _market_request(account: MarketAccount | None, now: datetime) -> tuple[str, 
         state = _("Market request waiting for a worker")
     else:
         return "", ""
-    work_by_kind: dict[str, QuerySet[EpiasCollectionJob] | QuerySet[PlantCodeProposal]] = {
-        METER: EpiasCollectionJob.objects.all(),
-        LOOKUP: PlantCodeProposal.objects.all(),
-    }
-    work = work_by_kind.get(account.kind)
-    if work is None:
+    if account.kind != METER:
         return state, ""
     region_id = (
-        work.filter(active_plant("plant__"), pk=account.work_id)
+        EpiasCollectionJob.objects.filter(active_plant("plant__"), pk=account.work_id)
         .values_list("plant__region_id", flat=True)
         .first()
     )
@@ -680,7 +681,6 @@ def _production_attention(
     lookups: PlantCodeProposalQuerySet[PlantCodeProposal],
 ) -> tuple[MarketProductionAttention, ...]:
     reasons: dict[str, str] = {
-        LookupOutcome.FAILED: _("EIC check failed"),
         LookupOutcome.NOT_FOUND: _("EIC not found"),
         LookupOutcome.AMBIGUOUS: _("EIC matches several plants"),
         LookupOutcome.MATCHED: _("EIC needs review"),
@@ -717,15 +717,18 @@ def _market_totals(now: datetime, *, internal: bool) -> dict[str, int]:
         active_plant("plant__"), plant__region__tenant__is_internal=internal
     )
     live = Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
-    running = Q(lease_expires_at__gt=now) | Q(verification__lease_expires_at__gt=now)
-    check_counts = lookups.filter(live).aggregate(
-        running=Count("pk", filter=running), waiting=Count("pk", filter=~running)
+    running = (
+        0
+        if internal
+        else DirectoryRefresh.objects.filter(
+            status=DirectoryRefreshStatus.RUNNING, lease_expires_at__gt=now
+        ).count()
     )
     return {
         "production_waiting": production["waiting"],
         "production_running": production["running"],
-        "eic_waiting": check_counts["waiting"],
-        "eic_running": check_counts["running"],
+        "eic_waiting": lookups.filter(live).count(),
+        "eic_running": running,
     }
 
 

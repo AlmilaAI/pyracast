@@ -9,7 +9,7 @@ from django.test import Client
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest, ChangeRequestStatus
-from pyracast.change_requests.operations import reject_request, submit_incident
+from pyracast.change_requests.operations import reject_request, submit_incident, withdraw_request
 from pyracast.change_requests.policy import PENDING_LIMIT
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
@@ -25,7 +25,9 @@ from tests.support.change_request_boundaries import (
     production_request,
 )
 from tests.support.domain import NOW, System, plant_today
+from tests.support.method_issues import count_stations
 from tests.support.notification_groups import second_workspace
+from tests.support.outage_scan import local_midnight
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -370,3 +372,63 @@ def test_a_second_outage_proposal_keeps_both_pending_and_the_marker_names_the_la
 
     assert _pending_ids() == {first.pk, latest.pk}
     assert [row["pending_request_id"] for row in rows] == [latest.pk]
+
+
+def test_lists_and_conflicts_distinguish_returns_from_edits_and_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    count_stations(case.plant, case.system.admin, NOW)
+    values = {
+        **incident_values(),
+        "effect": "stations_out",
+        "stations_out": [4],
+        "starts_at": local_midnight(case.plant, NOW.date() - timedelta(days=3)),
+    }
+    admin = case.scope(case.system.member)
+    incident = save_incident(*admin, **values)
+    client = _client(case.proposer)
+    end = local_midnight(case.plant, NOW.date())
+
+    def propose(action: str, **edits: Any) -> int:
+        return submit_incident(
+            *case.scope(case.proposer),
+            action=action,
+            incident_id=incident.pk,
+            expected_revision=1,
+            idempotency_key=uuid4(),
+            values={**values, **edits} if action == "update" else None,
+            ends_at=end if action == "resolve" else None,
+        ).pk
+
+    def markers(general: int, proposed_return: int | None) -> None:
+        for scope in ("all", "open_partial"):
+            (row,) = client.get(_outages(case), {"scope": scope}).json()["results"]
+            assert row["pending_request_id"] == general
+            assert row["pending_return_request_id"] == proposed_return
+
+    markers(propose("update", title="Repairs"), None)
+    markers(propose("update", notes="Under inspection"), None)
+    markers(propose("cancel"), None)
+    first = propose("resolve")
+    markers(first, first)
+    latest = propose("update", ends_at=end)
+    markers(latest, latest)
+    edit = propose("update", title="New title")
+    markers(edit, latest)
+    withdraw_request(Member(case.proposer), case.system.tenant.pk, latest)
+    markers(edit, first)
+    save_incident(
+        *admin, incident_id=incident.pk, expected_revision=1, **{**values, "notes": "New"}
+    )
+    conflict = _stale_proposal(client, case, incident)
+    assert conflict.status_code == 409, conflict.content
+    assert conflict.json()["current"] == client.get(_outages(case)).json()["results"][0]
+    markers(edit, first)
+    colleague = User.objects.create_user(username="colleague")
+    Membership.objects.create(user=colleague, tenant=case.system.tenant)
+    other = _stale_proposal(_client(colleague), case, incident)
+    assert other.status_code == 409, other.content
+    assert other.json()["current"]["pending_return_request_id"] is None
+    reject_request(Member(case.system.member), case.system.tenant.pk, first, reason="Still out")
+    markers(edit, None)

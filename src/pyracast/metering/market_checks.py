@@ -31,21 +31,27 @@ from pyracast.epias import (
 from pyracast.metering.client import build_epias_client
 from pyracast.metering.market_admission import manual_request
 from pyracast.metering.market_priority import leading
-from pyracast.metering.meter_periods import meter_period_jobs
+from pyracast.metering.meter_periods import meter_period_jobs, settlement_collection_eligible
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasSnapshot,
     EpiasSourceKind,
     MarketAccount,
+    MeterWithdrawal,
     OfficialScheduleHour,
     OfficialScheduleMapping,
-    OfficialScheduleSnapshot,
+    ScheduleReceipt,
+)
+from pyracast.metering.official_schedule_knowledge import latest_receipts, mapping_units
+from pyracast.metering.official_schedule_publication import (
+    CoherentPlan,
+    PlanPublication,
+    WithheldPlan,
+    validated_plan_publication,
 )
 from pyracast.metering.official_schedules import (
     current_schedule_mapping,
-    mapping_units,
     read_official_schedule,
-    validated_plan_hours,
 )
 from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.metering.scheduler import provider_plant
@@ -73,7 +79,7 @@ def _json_type(value: object) -> str:
         return "null"
     if isinstance(value, bool):
         return "boolean"
-    if isinstance(value, int | float):
+    if isinstance(value, int | float | Decimal):
         return "number"
     if isinstance(value, str):
         return "string"
@@ -347,19 +353,26 @@ def stored_meter_hours(
     last: date,
     before: datetime | None,
 ) -> Hours:
-    newest: dict[date, EpiasSnapshot] = {}
-    for snapshot in EpiasSnapshot.objects.filter(
-        meter_period_jobs(connection, prefix="job__"),
-        stored_earlier("collected_at", before),
-        source_kind=kind,
-        provider_plant__id=provider_plant(connection, kind)["id"],
-        target_date__range=(first, last),
-        complete=True,
-    ).order_by("collected_at", "pk"):
-        newest[snapshot.target_date] = snapshot
+    snapshots = list(
+        EpiasSnapshot.objects.filter(
+            meter_period_jobs(connection, prefix="job__"),
+            stored_earlier("collected_at", before),
+            source_kind=kind,
+            provider_plant__id=provider_plant(connection, kind)["id"],
+            target_date__range=(first, last),
+            complete=True,
+        ).order_by("collected_at", "pk")
+    )
+    notices = MeterWithdrawal.by_publication(
+        {s.meter_publication_id for s in snapshots if s.meter_publication_id is not None},
+        before or timezone.now(),
+    )
     hours: Hours = {}
-    for snapshot in newest.values():
-        hours |= reading_hours(snapshot)
+    for snapshot in snapshots:
+        excluded = notices.get(snapshot.meter_publication_id or 0, [])
+        for hour, value in reading_hours(snapshot).items():
+            if not any(w.starts_at <= hour < w.ends_at for w in excluded):
+                hours[hour] = value
     return hours
 
 
@@ -407,7 +420,16 @@ def read_meter(
 ) -> list[Line]:
     call = EpiasCall(kind)
     read = meter_read(meter_plant(connection, kind), kind, first, last, plant.current_configuration)
-    attempt = session.call(read)
+    attempt = session.call(
+        read,
+        lambda: (
+            session.current()
+            and (
+                kind != EpiasSourceKind.SETTLEMENT_INJECTION
+                or settlement_collection_eligible(connection)
+            )
+        ),
+    )
     if attempt.value is None:
         return attempt_lines(attempt, call)
     shape = attempt.shapes.get(call)
@@ -420,19 +442,15 @@ def read_meter(
 
 
 def stored_plan_hours(mapping_id: int, day: date, before: datetime | None) -> Hours:
-    snapshot = (
-        OfficialScheduleSnapshot.objects.filter(
+    latest = latest_receipts(
+        ScheduleReceipt.objects.filter(
             stored_earlier("retrieved_at", before), mapping_id=mapping_id, target_date=day
         )
-        .order_by("-retrieved_at", "-pk")
-        .first()
     )
-    if snapshot is None:
-        return {}
     return dict(
-        OfficialScheduleHour.objects.filter(snapshot=snapshot).values_list(
-            "interval_start", "planned_mwh"
-        )
+        OfficialScheduleHour.objects.filter(
+            snapshot_id__in=latest.filter(outcome="coherent").values("snapshot_id")
+        ).values_list("interval_start", "planned_mwh")
     )
 
 
@@ -458,18 +476,19 @@ def read_plan(
 
     configuration = plant.current_configuration
 
-    def body(client: EpiasClient) -> Hours:
-        return validated_plan_hours(
+    def body(client: EpiasClient) -> PlanPublication:
+        return validated_plan_publication(
             read_official_schedule(mapping, day, client, None), configuration
         )
 
     attempt = session.call(body, linked)
     if attempt.value is None:
         lines += attempt_lines(attempt, EpiasCall.PLAN)
+    elif isinstance(attempt.value, WithheldPlan):
+        lines += attempt_lines(attempt, EpiasCall.PLAN, "withheld", None)
     else:
-        outcome, compared = compare(
-            stored_plan_hours(mapping.pk, day, before), attempt.value, len(attempt.value)
-        )
+        hours = attempt.value.hours if isinstance(attempt.value, CoherentPlan) else {}
+        outcome, compared = compare(stored_plan_hours(mapping.pk, day, before), hours, len(hours))
         lines += attempt_lines(attempt, EpiasCall.PLAN, outcome, compared)
     shape_only_reads(session, mapping, connection, day, linked, lines, _exercised_calls(attempt))
 
@@ -701,7 +720,10 @@ def settlement_corrections(
             lines.append(f"{label}: no baseline")
             continue
         kind = EpiasSourceKind.SETTLEMENT_INJECTION
-        attempt = session.call(meter_read(identity, kind, first, last, configuration))
+        attempt = session.call(
+            meter_read(identity, kind, first, last, configuration),
+            lambda: session.current() and settlement_collection_eligible(connection),
+        )
         if attempt.value is None:
             completed = False
             lines.append(f"{label}: {outcome_of(attempt.error or cancelled())}")

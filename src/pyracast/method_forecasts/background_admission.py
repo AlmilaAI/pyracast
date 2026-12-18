@@ -11,7 +11,7 @@ from pyracast.hosted_weather.models import (
     WeatherFeedStatus,
 )
 from pyracast.metering.jobs import due_background_epias_jobs
-from pyracast.metering.market_priority import LiveDue
+from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.plants.models import (
     Plant,
@@ -110,7 +110,7 @@ def ordinary_background_due(now: datetime) -> bool:
 
 
 def may_claim_background(
-    now: datetime, kind: BackgroundKind, job_id: int, *, extra_live_due: LiveDue | None = None
+    now: datetime, kind: BackgroundKind, job_id: int, *, extra_live_due: ExtraLiveDue | None = None
 ) -> bool:
     if (
         live_priority(now)

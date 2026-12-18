@@ -863,9 +863,11 @@ test("a plant in the recycle bin at the entered location is offered for restore 
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const offer = page.getByRole("group", {
-        name: "Old plant is in the recycle bin",
+        name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
     });
-    await expect(offer).toContainText("Restore it to keep its saved data");
+    await expect(offer).toContainText(
+        "Restoring a plant keeps its settings, production history and forecast history. A new plant at the same location cannot recover them.",
+    );
     await expect(
         offer.getByRole("button", { name: "Restore Old plant" }),
     ).toBeFocused();
@@ -874,7 +876,9 @@ test("a plant in the recycle bin at the entered location is offered for restore 
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page
-        .getByRole("group", { name: "Old plant is in the recycle bin" })
+        .getByRole("group", {
+            name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
+        })
         .getByRole("button", { name: "Restore Old plant" })
         .click();
     await expect(page).toHaveURL("/app/w/1/plants/15/forecast/");
@@ -1205,7 +1209,7 @@ test("the bin offer names the most recently deleted plant at the place and says 
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const offer = page.getByRole("group", {
-        name: "Newer plant is in the recycle bin",
+        name: "Newer plant in Sunfield Energy (#1) is in the recycle bin",
     });
     await expect(offer).toContainText(
         "1 more plant from this location is in the recycle bin.",
@@ -1832,7 +1836,7 @@ test("a failed restore in the wizard returns focus to the restore button", async
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const offer = page.getByRole("group", {
-        name: "Old plant is in the recycle bin",
+        name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
     });
     const restore = offer.getByRole("button", { name: "Restore Old plant" });
     await restore.click();
@@ -1906,4 +1910,82 @@ test("a viewer sees the current location without coordinate editors", async ({
     ).toHaveCount(0);
     await expect(page.getByLabel("Latitude (°)")).toHaveCount(0);
     await expect(page.getByLabel("Longitude (°)")).toHaveCount(0);
+});
+
+test("registration names the workspace and refreshes a failed restore offer", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    let failed = false;
+    const row = binned(15, "Old plant", "2026-11-10T12:00:00Z");
+    await page.route("**/trash/regions/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...row,
+                    ...(failed
+                        ? {
+                              purge_after: "2027-02-08T12:00:00Z",
+                              restore_blocker: "location_already_exists",
+                          }
+                        : {}),
+                },
+                { ...row, id: 16, latitude: 42 },
+            ]),
+        }),
+    );
+    await page.route("**/regions/15/restore/", (route) => {
+        failed = true;
+        return route.fulfill({
+            status: 503,
+            json: errorBody("busy", "Try again."),
+        });
+    });
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const offer = page
+        .getByRole("group")
+        .filter({ hasText: "Old plant" })
+        .last();
+    await expect(offer).toContainText("Sunfield Energy (#1)");
+    await expect(offer).toContainText("Old plant (#15)");
+    await expect(offer).toContainText(/Permanent deletion:.*2026/);
+    await offer.getByRole("button", { name: /Restore/ }).click();
+    await expect(offer).toContainText(/Permanent deletion:.*2027/);
+    await expect(offer).toContainText(/another plant|another location/i);
+    await expect(offer.getByRole("button", { name: /Restore/ })).toHaveCount(0);
+});
+
+test("registration offers no new plant at an occupied location after a restore refusal", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const row = binned(15, "Old plant", "2026-11-10T12:00:00Z");
+    let occupied = false;
+    await page.route("**/trash/regions/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...row,
+                    restore_blocker: occupied
+                        ? "location_already_exists"
+                        : null,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/regions/15/restore/", (route) => {
+        occupied = true;
+        return route.fulfill({
+            status: 409,
+            json: errorBody("location_already_exists", "Occupied."),
+        });
+    });
+    await openWizard(page);
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const offer = page.getByRole("group", { name: /Old plant/ });
+    await offer.getByRole("button", { name: "Restore Old plant" }).click();
+    await expect(offer.getByRole("alert")).toContainText(/another plant/i);
+    await expect(offer.getByRole("button")).toHaveCount(0);
+    await expect(offer).not.toContainText("Restoring a plant");
 });

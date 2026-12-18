@@ -13,13 +13,13 @@ from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.selection import evaluate_held_weather, summaries, summary
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.metering.market_admission import may_claim
-from pyracast.metering.market_priority import LOOKUP, METER, SETTLEMENT
+from pyracast.metering.market_priority import DIRECTORY, METER
 from pyracast.metering.models import MarketAccount
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open, opportunity
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.series import HourWindow, Model, ModelSeries
-from pyracast.orchestration.kinds import EIC_LOOKUP, METERING, SETTLEMENT_DIRECTORY
+from pyracast.orchestration.kinds import MARKET_DIRECTORY, METERING
 from tests.support.hosted_weather import POINT
 from tests.support.late_morning import plant_at_the_same_point
 from tests.support.morning import (
@@ -44,7 +44,7 @@ from tests.support.weather_acquisitions import purchase
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("kind", [METER, LOOKUP, SETTLEMENT])
+@pytest.mark.parametrize("kind", [METER, DIRECTORY])
 def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
     kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -59,7 +59,7 @@ def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
         )
     assert MarketAccount.objects.get().reserved_until is None
     monkeypatch.setattr(timezone, "now", lambda: at)
-    actor = next(job for job in (EIC_LOOKUP, METERING, SETTLEMENT_DIRECTORY) if job.actor == kind)
+    actor = next(job for job in (METERING, MARKET_DIRECTORY) if job.actor == kind)
     MarketAccount.objects.filter(pk=1).update(kind=kind, work_id=5, reserved_until=at + TICK)
     with CaptureQueriesContext(connection) as queries:
         actor.deliver(5)

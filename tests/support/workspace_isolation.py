@@ -3,16 +3,19 @@ import hashlib
 import json
 import math
 import re
+from base64 import b64decode
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import cache
+from io import BytesIO
 from itertools import batched, count
 from types import SimpleNamespace
 from typing import Any, Literal, Self
 from uuid import UUID, uuid4
+from zipfile import ZipFile
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -26,6 +29,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, connections, models, transaction
 from django.test import Client
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
+from django.urls import reverse
 from django.utils import timezone
 from dramatiq import Actor as QueueActor
 from dramatiq import Message
@@ -36,18 +40,22 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import RESEND
 from pyracast.accounts.models import (
+    PLANT_NOTICE_MAIL,
     Membership,
     OutboundMail,
+    OutboundMailKind,
     SupportChange,
     SupportRead,
     SupportVisit,
     Tenant,
+    WorkspaceAdminChange,
     WorkspaceInvitation,
     WorkspaceRole,
 )
 from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
+from pyracast.connections.models import SiteBinding
 from pyracast.epias import AUTH_URL, TIMEZONE
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.hosted_weather.contracts import contract_sha256
@@ -78,16 +86,38 @@ from pyracast.hosted_weather.models import (
 from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import create_incident
-from pyracast.metering.code_state import workspace_code_state
+from pyracast.metering.code_state import reviewed_market_code, workspace_code_state
+from pyracast.metering.directory_models import (
+    DirectoryContent,
+    DirectoryEdition,
+    DirectoryEntry,
+    DirectoryHead,
+    DirectoryNameNotice,
+    DirectoryRefresh,
+    DirectoryScope,
+)
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
+    EpiasConnection,
     EpiasConnectionRevision,
+    EpiasMeterEvidence,
     EpiasSnapshot,
     MarketAccount,
+    MeterEdition,
+    MeterPublication,
+    MeterReceipt,
+    MeterRequest,
+    MeterSend,
+    MeterWithdrawal,
+    OfficialScheduleJob,
+    OfficialScheduleMapping,
+    OfficialScheduleSnapshot,
     PlantCodeProposal,
     ScheduleDiscoveryJob,
+    ScheduleReceipt,
 )
+from pyracast.metering.official_schedule_knowledge import record_knowledge, record_mapping_state
 from pyracast.method_forecasts import (
     retrospective_reconcile,
     weather_extension_discovery,
@@ -121,7 +151,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_changes import change_production
 from pyracast.plants.regime import latest_regime, regime_rows
-from pyracast.platform_admin.plant_review import _has_verified_market_code
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
 from pyracast.trash import restore_region, trash_region
@@ -129,10 +158,11 @@ from tests.support.approvals import approve_region
 from tests.support.domain import NOW, address, labelled
 from tests.support.epias import TICKET
 from tests.support.hosted_weather import seed_hosted_runs
-from tests.support.meter_periods import CODE, OTHER_CODE
+from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
-from tests.support.production_changes import edit
+from tests.support.plan_link import MarketServer
+from tests.support.production_changes import edit, revert_token
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 from tests.support.weather_acquisitions import platform_observations
@@ -151,6 +181,8 @@ A_ONLY_ROW = Row(3, date(2026, 12, 31), 76, 100)
 # A site of A's at a point where B has none.
 A_ONLY_POINT = (38.9, 31.9)
 METERED_DAY = -2
+# The row scan treats every integer in a *_id column as a record reference.
+ORGANIZATION_ID_BASE = 9_000_000_000_000
 
 
 @dataclass(frozen=True)
@@ -410,7 +442,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
             )
     participant = MarketParticipant.objects.create(
         tenant=screens.tenant,
-        organization_id=9101 if canary else 9102,
+        organization_id=ORGANIZATION_ID_BASE + (1 if canary else 2),
         name=labelled("Workspace Energy Co", canary),
         revision=2 if canary else 1,
         field_sources={"organization_id": "declared", "name": "declared"},
@@ -495,7 +527,8 @@ def build_pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
     start = _next_id_above_every_sequence()
     a = workspace_objects(monkeypatch, canary=f"canary-a-{uuid4().hex}")
     for member in (a.screens.admin, a.screens.viewer):
-        assert client_for(member).get("/api/session/").status_code == 200
+        session = client_for(member).get("/api/session/")
+        assert session.status_code == 200
     stop = _next_id_above_every_sequence()
     a_rows = frozenset(set(database_fingerprint()) - before)
     return WorkspacePair(a, b, clients, visit, range(start, stop), a_rows)
@@ -716,7 +749,9 @@ def _measured_in_report(body: Any) -> MeasuredDays:
 
 
 def _measured_in_workbook(workbook: Any) -> MeasuredDays:
-    daily, hourly = workbook["sheets"]
+    daily, hourly, basis = workbook["sheets"]
+    assert basis[0][1]
+    assert basis[1][1]
     return _by_day(
         ((row[0].date().isoformat(), row[1]) for row in daily[1:]),
         ((row[0].date().isoformat(), row[2]) for row in hourly[1:]),
@@ -1257,7 +1292,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                 "expected_revision": MarketParticipant.objects.get(
                     tenant_id=pair.b.tenant_id
                 ).revision,
-                "organization_id": "9202",
+                "organization_id": str(ORGANIZATION_ID_BASE + 3),
                 "name": "Updated Workspace Energy Co",
             }
         ),
@@ -2097,7 +2132,8 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
     )
     drain(clock)
     assert MethodIssue.objects.filter(plant=plant, origin="retrospective", status="issued").exists()
-    assert decide_review(operator, region.pk, "suspend", reason="Check readings")
+    suspended = decide_review(operator, region.pk, "suspend", reason="Check readings")
+    assert suspended
     approve_region(operator, region.pk, None, clock.now, verified_market_code=False)
     trash_region(access, system.tenant.pk, region.pk)
     restore_region(access, system.tenant.pk, region.pk)
@@ -2159,9 +2195,34 @@ def start_weather(patch: pytest.MonkeyPatch | None = None) -> None:
     assert not HostedRun.objects.filter(latitude=POINT[0], longitude=POINT[1]).exists()
 
 
-def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
-    from pyracast.hosted_weather.models import WeatherHistorySettings
+def archived_realtime(plant: Plant, now: datetime, identity: int) -> None:
+    from tests.support.meter_periods import snapshot_of
+    from tests.support.provisional_measurements import hourly_readings
 
+    jobs = EpiasCollectionJob.objects.filter(
+        plant=plant,
+        source_kind="realtime_generation",
+        status="pending",
+        target_date__lt=now.date() - timedelta(days=1),
+    )
+    assert jobs.exists()
+    for job in jobs:
+        assert job.provider_plant["id"] == identity
+        start = datetime.combine(job.target_date, time.min, TIMEZONE)
+        values: list[str | None] = [
+            str(round(_sun(start + timedelta(hours=h)) * 60, 3)) for h in range(24)
+        ]
+        snapshot_of(job, job.target_date, now, readings=hourly_readings(values, job.target_date))
+    jobs.update(status="succeeded", attempts=1)
+
+
+def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
+    from pyracast.hosted_weather.capacity import lock_service
+    from pyracast.hosted_weather.models import WeatherHistorySettings
+    from pyracast.openmeteo.access import configured_access
+    from tests.support.weather_accounts import seed_services
+
+    seed_services()
     WeatherHistorySettings.objects.get_or_create(pk=1)
     first = min(first, CONNECTION_TIME.date() - timedelta(days=367))
     rows = []
@@ -2202,6 +2263,8 @@ def held_weather(first: date = FIRST_DAY, final: date | None = None) -> None:
     # The seeded account deadline predates both workspace histories.
     weather_history_reconcile.reconcile_weather_feeds(timezone.now())
     assert WeatherService.objects.get(mode="paid").rate_limited_until is None
+    with transaction.atomic():
+        lock_service("paid", configured_access())
     sample = rows[0]
     HostedRunRecheck.objects.create(
         contract_sha256=contract_sha256(sample.mode, sample.model, sample.kind),
@@ -2400,9 +2463,8 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
 
     patch.setattr("uuid.uuid4", identifier)
     for module in (
-        "metering.lookup",
+        "metering.market_directory",
         "metering.market_admission",
-        "metering.settlement_directory",
         "hosted_weather.coordination",
         "method_forecasts.outage_runtime",
         "accounts.authorization",
@@ -2420,18 +2482,93 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
 @dataclass(frozen=True)
 class Attempt:
     endpoint: str
-    identity: int | None
+    identity: int | tuple[int, int] | None
     period: tuple[str, str] | None
     retry: bool
     at: datetime
     status: int
+    page: int | None = None
+    kind: str = ""
+    attempt: int = 1
+    opportunity: datetime | None = None
+    outcome: str = ""
+
+
+# Offsets from the first requested market hour, or an HTTP failure status.
+type MarketReply = Mapping[int, float | None] | int
+
+
+@dataclass(frozen=True)
+class SettlementDownload:
+    trigger: int
+    plants: tuple[int, ...]
+    at: datetime
+    endpoint: str
+    status: int
+    items: int
+
+
+type MarketScenario = Callable[[str, dict[str, Any], datetime], httpx.Response | None]
+
+
+def changed_market(endpoint: str, body: dict[str, Any], now: datetime) -> httpx.Response | None:
+    if now.date() < MORNING.date() + timedelta(days=3):
+        return None
+    unit = {"id": 841, "name": "Solar unit", "eic": "40W000000000841Z"}
+    if endpoint == "power-plant-list-by-organization-id":
+        return httpx.Response(200, json={"items": [{"id": 82, "eic": OTHER_CODE}]})
+    if endpoint in ("uevcb-list-by-power-plant-id", "uevcb-list"):
+        return httpx.Response(200, json={"items": [unit]})
+    if endpoint == "organization-list":
+        return httpx.Response(200, json={"items": [{"organizationId": 31}]})
+    if endpoint == "uevcb-list-bulk":
+        return httpx.Response(200, json={"items": [unit | {"orgId": 31}]})
+    if endpoint == "dpp-first-version":
+        start = datetime.fromisoformat(body["startDate"])
+        rows = [
+            {
+                "date": (start + timedelta(hours=h)).isoformat(),
+                "time": f"{h:02}:00",
+                "gunes": 1.5,
+                "toplam": 1.5,
+                "organizationId": 31,
+                "uevcbId": 841,
+            }
+            for h in range(24)
+        ]
+        return httpx.Response(200, json={"items": rows, "page": {**body["page"], "total": 24}})
+    if endpoint == "powerplant-list":
+        directory = {72: CODE, 83: OTHER_CODE}
+    elif endpoint == "injection-quantity-powerplant-list":
+        directory = {31: CODE, 22: OTHER_CODE}
+    else:
+        return None
+    return httpx.Response(
+        200,
+        json={
+            "items": [
+                {"id": key, "eic": code, "name": f"Solar {key}", "shortName": str(key)}
+                for key, code in directory.items()
+            ]
+        },
+    )
 
 
 @dataclass
 class Market:
     clock: Clock
-    calls: list[tuple[int, Attempt]] = field(default_factory=list)
+    during: Callable[[], None] | None = None
+    added: bool = False
+    renamed: bool = False
+    settlement_id: int | None = None
+    calls: list[tuple[int | None, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
+    settlement_downloads: list[SettlementDownload] = field(default_factory=list)
+    scenario: MarketScenario | None = None
+    plan_market: PlanMarket | None = None
+    settlement_directory: Mapping[int, str] = field(default_factory=lambda: DIRECTORY.copy())
+    replies: dict[tuple[str, int, date], MarketReply] = field(default_factory=dict)
+    production_responses: list[bytes] = field(default_factory=list)
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         now = self.clock.now
@@ -2440,75 +2577,180 @@ class Market:
             return httpx.Response(201, text=TICKET)
         endpoint = request.url.path.rsplit("/", 1)[1]
         body = json.loads(request.content) if request.content else {}
-        identity = body.get("powerPlantId")
-        period = (body["startDate"], body["endDate"]) if identity is not None else None
-        answer = _market_answer(endpoint, identity, body, now)
+        if self.plan_market is not None and endpoint not in (
+            "powerplant-list",
+            "injection-quantity-powerplant-list",
+        ):
+            return self.plan_market.respond(request, endpoint, body, now)
+        identity = body.get("powerplantId" if endpoint == "injection-quantity" else "powerPlantId")
+        period = (body["startDate"], body["endDate"]) if "endDate" in body else None
+        scenario_answer = self.scenario(endpoint, body, now) if self.scenario else None
+        if scenario_answer is not None:
+            answer = scenario_answer
+            outcome = "directory" if endpoint.endswith("powerplant-list") else "complete"
+        else:
+            answer, outcome = _market_answer(self, endpoint, identity, body)
         account = MarketAccount.objects.get(pk=1)
         assert account.work_id is not None
         assert account.lease_token is not None
-        retry = False
-        if account.kind == "look_up_eic":
-            proposal = PlantCodeProposal.objects.get(pk=account.work_id)
-            plant_id = proposal.plant_id
-            retry = proposal.attempts > 1
+        attempt = 1
+        opportunity = None
+        plant_id: int | None
+        if account.kind == "refresh_market_directory":
+            refresh = DirectoryRefresh.objects.get(pk=account.work_id)
+            assert endpoint == (
+                "powerplant-list"
+                if refresh.scope == "realtime"
+                else "injection-quantity-powerplant-list"
+            )
+            plant_id = None
+            attempt = refresh.attempts
+            if self.during:
+                action, self.during = self.during, None
+                action()
+        elif account.kind == "collect_first_kgup":
+            job_plan = OfficialScheduleJob.objects.select_related("mapping").get(pk=account.work_id)
+            plant_id = job_plan.mapping.plant_id
+            attempt = job_plan.attempts
         elif account.kind == "discover_first_kgup":
             discovery = ScheduleDiscoveryJob.objects.select_related(
                 "connection_revision__connection"
             ).get(pk=account.work_id)
             plant_id = discovery.connection_revision.connection.plant_id
-            retry = discovery.attempts > 1
+            attempt = discovery.attempts
         else:
             assert account.kind == "collect_epias"
             job = EpiasCollectionJob.objects.get(pk=account.work_id)
             plant_id = job.plant_id
-            retry = job.attempts > 1
-        self.calls.append(
-            (plant_id, Attempt(endpoint, identity, period, retry, now, answer.status_code))
+            attempt = job.attempts
+            opportunity = job.scheduled_for
+        call = Attempt(
+            endpoint,
+            identity,
+            period,
+            attempt > 1,
+            now,
+            answer.status_code,
+            page=body.get("page", {}).get("number"),
+            kind=account.kind,
+            attempt=attempt,
+            opportunity=opportunity,
+            outcome=outcome,
         )
+        self.calls.append((plant_id, call))
         return answer
 
 
-def _market_answer(
-    endpoint: str, identity: int | None, body: dict[str, Any], now: datetime
-) -> httpx.Response:
-    if endpoint == "powerplant-list":
-        return httpx.Response(
-            200,
-            json={
-                "items": [
-                    {"id": i, "eic": code, "name": f"Solar {i}", "shortName": str(i)}
-                    for i, code in DIRECTORY.items()
-                ]
-            },
+def _settlement_page(identity: int, body: dict[str, Any]) -> httpx.Response:
+    start = datetime.fromisoformat(body["startDate"])
+    end = datetime.fromisoformat(body["endDate"])
+    total = (end - start) // timedelta(hours=1) + 1
+    page = body["page"]
+    first = (page["number"] - 1) * page["size"]
+    rows = []
+    for index in range(first, min(first + page["size"], total)):
+        at = start + timedelta(hours=index)
+        rows.append(
+            {
+                "date": at.isoformat(),
+                "hour": at.hour,
+                "powerplantId": identity,
+                "total": round(_sun(at) * (59 if identity == 71 else 19), 3),
+            }
         )
-    if endpoint in ("injection-quantity-powerplant-list", "power-plant-list-by-organization-id"):
-        return httpx.Response(200, json={"items": []})
-    assert endpoint == "realtime-generation"
-    assert identity in DIRECTORY
+    return httpx.Response(200, json={"items": rows, "page": {**page, "total": total}})
+
+
+def _market_answer(
+    market: Market, endpoint: str, identity: int | None, body: dict[str, Any]
+) -> tuple[httpx.Response, str]:
+    if endpoint in (
+        "powerplant-list",
+        "injection-quantity-powerplant-list",
+        "power-plant-list-by-organization-id",
+    ):
+        if endpoint == "powerplant-list":
+            listing = dict(DIRECTORY)
+            if market.added:
+                listing[83] = "40W0000000000014"
+        elif endpoint == "injection-quantity-powerplant-list":
+            if market.settlement_id is not None:
+                listing = {
+                    market.settlement_id: CODE,
+                    92: OTHER_CODE,
+                    93: "40W0000000000014",
+                }
+            elif market.settlement_directory:
+                listing = dict(market.settlement_directory)
+            else:
+                listing = {90567: "40W000000000788C"}
+        else:
+            listing = {}
+        items = [
+            {
+                "id": i,
+                "eic": code,
+                "name": "Renamed" if i == 71 and market.renamed else f"Solar {i}",
+                "shortName": str(i),
+            }
+            for i, code in listing.items()
+        ]
+        return httpx.Response(200, json={"items": items}), "directory"
+    assert endpoint in ("realtime-generation", "injection-quantity")
+    settlement = endpoint == "injection-quantity"
+    assert identity is not None
+    allowed = (
+        {*market.settlement_directory, 31, 22, 91, 92, 93, 94}
+        if settlement
+        else {*DIRECTORY, 72, 83}
+    )
+    assert identity in allowed
     first = datetime.fromisoformat(body["startDate"])
-    assert datetime.fromisoformat(body["endDate"]) == first + timedelta(hours=23)
+    last = datetime.fromisoformat(body["endDate"])
+    hours = (last - first) // timedelta(hours=1) + 1
+    if not settlement:
+        assert last == first + timedelta(hours=23)
+    reply = market.replies.get((endpoint, identity, first.date()))
+    if reply is None:
+        if settlement:
+            return _settlement_page(identity, body), "complete"
+        reply = _realtime_reply(identity, first, market.clock.now)
+    if isinstance(reply, int):
+        return httpx.Response(reply), f"http_{reply}"
+    page = body["page"]
+    size = page["size"]
+    offset = (page["number"] - 1) * size
+    readings = []
+    for hour, value in sorted(reply.items())[offset : offset + size]:
+        at = first + timedelta(hours=hour)
+        readings.append(
+            {
+                "date": at.isoformat(),
+                "hour": at.hour if settlement else at.strftime("%H:%M"),
+                "powerplantId" if settlement else "powerPlantId": identity,
+                "total": value,
+                "sun": value,
+            }
+        )
+    total = None if settlement and not reply else len(reply)
+    result = {"items": readings, "page": {**page, "total": total}}
+    complete = len(reply) == hours and None not in reply.values()
+    outcome = "complete" if complete else "partial" if reply else "empty"
+    return httpx.Response(200, json=result), outcome
+
+
+def _realtime_reply(identity: int, first: datetime, now: datetime) -> MarketReply:
     if (
         identity == 71
         and first.date() == MORNING.date() - timedelta(days=1)
         and now == CONNECTION_TIME
     ):
-        return httpx.Response(503)
-    items = []
-    for hour in range(24):
-        at = first + timedelta(hours=hour)
-        if identity == 82 and hour == 11:
-            continue
-        value = round(_sun(at) * (60 if identity == 71 else 20), 3)
-        items.append(
-            {
-                "date": at.isoformat(),
-                "hour": at.strftime("%H:%M"),
-                "powerPlantId": identity,
-                "total": value,
-                "sun": value,
-            }
-        )
-    return httpx.Response(200, json={"items": items, "page": {**body["page"], "total": len(items)}})
+        return 503
+    return {
+        hour: round(_sun(first + timedelta(hours=hour)) * (60 if identity in (71, 72) else 20), 3)
+        for hour in range(24)
+        if identity not in (82, 83) or hour != 11
+    }
 
 
 @contextmanager
@@ -2533,6 +2775,7 @@ def copied_history(market: Market) -> Iterator[None]:
                 patch.setattr(market.clock, "seconds", market.clock.seconds)
                 patch.setattr(market, "calls", market.calls.copy())
                 patch.setattr(market, "sign_ins", market.sign_ins.copy())
+                patch.setattr(market, "settlement_downloads", market.settlement_downloads.copy())
                 patch.setattr(mail, "outbox", mail.outbox.copy())
                 for rotation in WEATHER_ROTATIONS:
                     patch.setattr(
@@ -2594,7 +2837,8 @@ def drain(clock: Clock) -> None:
         assert not dispatch_cycle(actors, clock.now)
         work = _run_queued(broker, actors, clock)
         if not work:
-            assert reserve(clock.now) is None
+            reservation = reserve(clock.now)
+            assert reservation is None
             account = MarketAccount.objects.get(pk=1)
             assert account.reserved_until is None
             assert account.lease_token is None
@@ -2655,7 +2899,7 @@ class Applicant:
             self.plant.region_id,
             None,
             timezone.now(),
-            verified_market_code=_has_verified_market_code(self.plant),
+            verified_market_code=reviewed_market_code(self.plant),
         )
         self.plant.refresh_from_db()
 
@@ -2705,7 +2949,7 @@ class Applicant:
             serialized[path] = response.content
         return serialized
 
-    def enter_older_days(self, first: date) -> None:
+    def enter_older_days(self, first: date, *, exclude_day: date | None = None) -> None:
         # Keep the overlapping recent days, partial response and retry on the live meter path.
         start = datetime.combine(first, time.min, TIMEZONE)
         hours = ((MORNING.date() - first).days - LIVE_METER_DAYS) * 24
@@ -2713,6 +2957,9 @@ class Applicant:
         assert configuration is not None
         starts = (start + timedelta(hours=i) for i in range(hours))
         for batch in batched(starts, 31 * 24, strict=False):
+            selected = [at for at in batch if at.astimezone(TIMEZONE).date() != exclude_day]
+            if not selected:
+                continue
             result = change_production(
                 Member(self.member),
                 self.tenant.pk,
@@ -2720,9 +2967,9 @@ class Applicant:
                 self.plant.pk,
                 configuration_id=configuration,
                 unit="MWh",
-                changes=[edit(at, round(_sun(at) * 60, 3)) for at in batch],
+                changes=[edit(at, round(_sun(at) * 60, 3)) for at in selected],
             )
-            assert result["created"] == len(batch)
+            assert result["created"] == len(selected)
 
     def correct(self) -> None:
         start = CONNECTION_TIME.replace(minute=0, hour=10) - timedelta(days=2)
@@ -2749,12 +2996,112 @@ class Applicant:
         restore_region(Member(self.member), self.tenant.pk, self.plant.region_id)
 
 
-def applicant(label: str, code: str, start: date) -> Applicant:
+def _revert_neighbor_correction(space: Applicant) -> None:
+    row = ProductionObservation.objects.filter(plant=space.plant).latest("pk")
+    assert row.measurement_basis == "ac_generation"
+    change_production(
+        Member(space.member),
+        space.tenant.pk,
+        space.plant.region_id,
+        space.plant.pk,
+        configuration_id=row.configuration_id,
+        unit="MWh",
+        changes=[
+            edit(
+                row.starts_at,
+                0,
+                action="revert",
+                revision_id=row.pk,
+                expected_revert_token=revert_token(space.plant, row.starts_at),
+            )
+        ],
+    )
+    assert ProductionObservation.objects.filter(plant=space.plant, is_reverted=True).exists()
+
+
+def _meter_replies(market: Market, link: EpiasConnection, index: int, day: date) -> None:
+    first = day.replace(day=1)
+    offset = (day.day - 1) * 24
+    settled: dict[int, float | None] = {}
+    realtime: dict[int, float | None] = {}
+    if index in (6, 54):
+        start = datetime.combine(first, time.min, TIMEZONE)
+        settled = {h: round(_sun(start + timedelta(hours=h)) * 20, 3) for h in range(day.day * 24)}
+        value = 1.5 if index == 6 else 2.25
+        settled.update(dict.fromkeys(range(offset, offset + 24), value))
+        realtime = dict.fromkeys(range(24), value - 0.3)
+    elif index == 8:
+        settled = {offset: 0, offset + 1: None}
+        realtime = {0: 0, 1: None}
+    assert link.settlement_plant_id is not None
+    market.replies["injection-quantity", link.settlement_plant_id, first] = settled
+    market.replies["realtime-generation", link.provider_plant_id, day] = realtime
+
+
+def reconcile_directory_at(now: datetime) -> None:
+    from pyracast.metering.directory_reconcile import reconcile_market_directory
+    from pyracast.metering.market_directory import run_market_directory_refresh
+    from pyracast.metering.market_priority import DIRECTORY
+
+    reconcile_market_directory(now)
+    while (work := reserve(now, DIRECTORY)) is not None:
+        assert run_market_directory_refresh(work[1], now=now, require_reservation=True)
+        reconcile_market_directory(now)
+
+
+def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applicant | None) -> None:
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    now = market.clock.now
+    day = now.date().replace(day=1) - timedelta(days=1)
+    if index == 6:
+        market.settlement_directory = {701: CODE, 802: OTHER_CODE}
+        if b is not None:
+            assert b.plant.current_configuration_id is not None
+            PlantConfiguration.objects.filter(pk=b.plant.current_configuration_id).update(
+                measurement_basis="ac_generation"
+            )
+        request_directory_refresh([DirectoryScope.SETTLEMENT], now)
+        reconcile_directory_at(now)
+    if b is not None and index == 8:
+        _revert_neighbor_correction(b)
+    for space in [a, b] if b is not None else [a]:
+        link = EpiasConnection.objects.select_related("plant__current_configuration").get(
+            plant=space.plant
+        )
+        config = link.plant.current_configuration
+        assert config is not None
+        _meter_replies(market, link, index, day)
+        deadline = now + timedelta(hours=1)
+        if index != 6:
+            job_for(
+                link,
+                config,
+                "settlement_injection",
+                day.replace(day=1),
+                now,
+                period_end_day=day,
+                retry_until=deadline,
+            )
+        job_for(link, config, "realtime_generation", day, now, retry_until=deadline)
+        if space is b and index == 8:
+            failure_day = day - timedelta(days=1)
+            market.replies["realtime-generation", link.provider_plant_id, failure_day] = 503
+            job_for(link, config, "realtime_generation", failure_day, now, retry_until=deadline)
+        drain(market.clock)
+        editions = EpiasSnapshot.objects.filter(connection=link, target_date=day, available_at=now)
+        assert set(editions.values_list("source_kind", "complete")) == {
+            (kind, index in (6, 54)) for kind in ("settlement_injection", "realtime_generation")
+        }
+    market.production_responses.append(a.responses_for_day(day)["production/"])
+
+
+def applicant(label: str, code: str, start: date, *, display_name: str | None = None) -> Applicant:
     user = User.objects.create(
         username=label, email=f"{label}@example.com", date_joined=timezone.now()
     )
     EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
-    tenant = Tenant.objects.create(name=label)
+    tenant = Tenant.objects.create(name=display_name or label)
     Membership.objects.create(tenant=tenant, user=user, role=WorkspaceRole.ADMIN)
     client = Client()
     sessions = count(1)
@@ -2767,7 +3114,7 @@ def applicant(label: str, code: str, start: date) -> Applicant:
     response = client.post(
         f"/api/tenants/{tenant.pk}/sites/",
         {
-            "name": label,
+            "name": display_name or label,
             "latitude": POINT[0],
             "longitude": POINT[1],
             "mount_card": "tracker",
@@ -2791,6 +3138,21 @@ def applicant(label: str, code: str, start: date) -> Applicant:
 type Record = dict[str, Any]
 type Table = type[models.Model]
 type Rows = dict[Table, list[Record]]
+
+
+def directory_digests() -> dict[tuple[str, str], str]:
+    tables = {
+        model._meta.db_table
+        for model in (
+            DirectoryContent,
+            DirectoryEntry,
+            DirectoryEdition,
+            DirectoryHead,
+            DirectoryRefresh,
+            DirectoryNameNotice,
+        )
+    }
+    return {key: value for key, value in database_fingerprint().items() if key[0] in tables}
 
 
 def observation_digests() -> dict[tuple[str, str], str]:
@@ -2819,6 +3181,12 @@ def observation_digests() -> dict[tuple[str, str], str]:
             WeatherFeed,
             WeatherPointSpend,
             WeatherPointRepairAllowance,
+            MeterRequest,
+            MeterSend,
+            MeterReceipt,
+            MeterEdition,
+            MeterPublication,
+            MeterWithdrawal,
         )
     }
     return {key: digest for key, digest in database_fingerprint().items() if key[0] in shared}
@@ -2838,8 +3206,29 @@ def _references(model: Table) -> dict[str, Table]:
     }
 
 
+_SUBJECTS: dict[str, Table] = {
+    OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED: WorkspaceAdminChange,
+    OutboundMailKind.WORKSPACE_ADMIN_RELEASED: WorkspaceAdminChange,
+}
+
+
+def _workspace_mail(a: Applicant, row: Record, selected: dict[Table, set[int]]) -> bool:
+    kind = row["kind"]
+    if kind in PLANT_NOTICE_MAIL:
+        return (
+            row["tenant_id"] == a.tenant.pk
+            or row["audit_event_id"] in selected.get(AuditEvent, ())
+            or row["plant_id"] in selected.get(Plant, ())
+        )
+    if subject := _SUBJECTS.get(kind):
+        return int(row["context"]["subject_id"]) in selected.get(subject, ())
+    if kind == OutboundMailKind.WORKSPACE_INVITATION:
+        return row["invitation_id"] in selected.get(WorkspaceInvitation, ())
+    return False
+
+
 def _workspace_rows(a: Applicant) -> Rows:
-    roots = (a.member, a.tenant, a.plant.region, a.plant)
+    roots = (a.tenant, a.plant.region, a.plant)
     selected: dict[Table, set[int]] = {type(obj): {obj.pk} for obj in roots}
     rows: Rows = {}
     with connection.cursor() as cursor:
@@ -2847,7 +3236,7 @@ def _workspace_rows(a: Applicant) -> Rows:
             if (
                 not model._meta.managed
                 or model._meta.proxy
-                or (not _references(model) and model not in selected)
+                or (not _references(model) and model not in selected and model is not User)
             ):
                 continue
             cursor.execute(
@@ -2869,12 +3258,18 @@ def _workspace_rows(a: Applicant) -> Rows:
                 key = record[_primary_key(model)]
                 if key in selected.get(model, ()):
                     continue
-                if (model is OutboundMail and record["recipient"] == a.member.email) or any(
-                    record[column] in selected.get(target, ())
-                    for column, target in references.items()
-                ):
+                if model is OutboundMail:
+                    owned = _workspace_mail(a, record, selected)
+                else:
+                    owned = any(
+                        record[column] in selected.get(target, ())
+                        for column, target in references.items()
+                    )
+                if owned:
                     selected.setdefault(model, set()).add(key)
                     pending = True
+    # Members are endpoints. Following a person back to memberships crosses workspaces.
+    selected[User] = {row["user_id"] for row in rows[Membership] if row["tenant_id"] == a.tenant.pk}
     return {
         model: [row for row in rows[model] if row[_primary_key(model)] in keys]
         for model, keys in selected.items()
@@ -2894,17 +3289,29 @@ class Comparison:
             for model, records in self.rows.items()
         }
 
+        publications = {
+            row["meter_publication_id"]
+            for row in self.rows.get(EpiasSnapshot, [])
+            if row["meter_publication_id"] is not None
+        }
+        self.ranks[MeterPublication] = {pk: i for i, pk in enumerate(sorted(publications), 1)}
+        notices = MeterWithdrawal.objects.filter(
+            edition__publication__pk__in=publications
+        ).order_by("pk")
+        self.ranks[MeterWithdrawal] = {row.pk: i for i, row in enumerate(notices, 1)}
+
     def rank(self, model: Table, key: int) -> int:
         assert key in self.ranks.get(model, {}), (model, key)
         return self.ranks[model][key]
 
     def response(self, body: bytes) -> bytes:
         tables: dict[bytes, Table] = {
+            b'"tenant_id":': Tenant,
+            b'"region_id":': Region,
             b'"plant_id":': Plant,
             b'"configuration_id":': PlantConfiguration,
             b'"configuration":{"id":': PlantConfiguration,
             b'"forecast_id":': MethodIssue,
-            b'"snapshot_id":': EpiasSnapshot,
         }
 
         def identifier(match: re.Match[bytes]) -> bytes:
@@ -2914,11 +3321,36 @@ class Comparison:
         fields = b"|".join(map(re.escape, tables))
         return re.sub(rb"(" + fields + rb")(\d+)", identifier, body)
 
+    def workbook(self, content: bytes) -> dict[str, str]:
+        # Compare every package part, including literal cells, formats and document properties.
+        with ZipFile(BytesIO(content)) as archive:
+            return {name: self.text(archive.read(name).decode()) for name in archive.namelist()}
+
     def text(self, text: str) -> str:
         def identifier(match: re.Match[str]) -> str:
             key = str(UUID(match[0]))
             return f"uuid-{self.identifiers.setdefault(key, len(self.identifiers) + 1)}"
 
+        def tag(match: re.Match[str]) -> str:
+            tenant, region = match.groups()
+            return f"(#{self.rank(Tenant, int(tenant))}/#{self.rank(Region, int(region))})"
+
+        def stem(match: re.Match[str]) -> str:
+            tenant, workspace, region = match.groups()
+            owner = self.rank(Tenant, int(tenant))
+            return f"pyracast-w{owner}-{workspace}-p{self.rank(Region, int(region))}-"
+
+        def number(match: re.Match[str]) -> str:
+            key = int(match[1])
+            ranks = {
+                table[key] for table in (self.ranks[Tenant], self.ranks[Region]) if key in table
+            }
+            assert len(ranks) == 1, (key, ranks)
+            return f"(#{ranks.pop()})"
+
+        text = re.sub(r"\(#(\d+)/#(\d+)\)", tag, text)
+        text = re.sub(r"pyracast-w(\d+)-([a-z0-9-]+)-p(\d+)-(?=[a-z0-9])", stem, text)
+        text = re.sub(r"\(#(\d+)\)", number, text)
         paths = {"/app/w/": Tenant, "/plants/": Region, "/proposals/": PlantCodeProposal}
 
         def link(match: re.Match[str]) -> str:
@@ -2933,8 +3365,13 @@ class Comparison:
         target: Table
         if model is MethodIssue:
             manifest = row["inputs"]
+            if "meter_evidence_id_cutoff" in manifest:
+                manifest["meter_evidence_id_cutoff"] = self.rank(
+                    EpiasMeterEvidence, manifest["meter_evidence_id_cutoff"]
+                )
             for key, target in (
                 ("meter_snapshot_ids", EpiasSnapshot),
+                ("meter_withdrawal_ids", MeterWithdrawal),
                 ("incident_revision_ids", IncidentRevision),
             ):
                 if key in manifest:
@@ -2949,7 +3386,17 @@ class Comparison:
                     EpiasConnectionRevision, checkpoint["meter_identity"]
                 )
         if model is NotificationDelivery and row["prepared_message"]:
-            context = row["prepared_message"]["report_context"]
+            message = row["prepared_message"]
+            if message["format"] == "plain":
+                return
+            if "attachment_base64" in message:
+                message["attachment_base64"] = {
+                    name: part.encode().hex()
+                    for name, part in self.workbook(b64decode(message["attachment_base64"])).items()
+                }
+            context = message["report_context"]
+            context["tenant_id"] = self.rank(Tenant, context["tenant_id"])
+            context["region_id"] = self.rank(Region, context["region_id"])
             context["plant_id"] = self.rank(Plant, context["plant_id"])
             for day in context["days"]:
                 if day["issue_id"] is not None:
@@ -2961,20 +3408,40 @@ class Comparison:
                     if day[kind]:
                         configuration = day[kind]["configuration"]
                         configuration["id"] = self.rank(PlantConfiguration, configuration["id"])
+        if (
+            model is AuditEvent
+            and (market := row["details"].get("market_code"))
+            and "proposal_id" in market
+        ):
+            market["proposal_id"] = self.rank(PlantCodeProposal, market["proposal_id"])
         if model is PlantEvent:
             details = row["details"]
             for key, target in (
                 ("configuration_id", PlantConfiguration),
                 ("proposal_id", PlantCodeProposal),
+                ("mapping_id", OfficialScheduleMapping),
                 ("accepted_by", User),
                 ("restored_from", PlantCodeProposal),
             ):
                 if details.get(key) is not None:
                     details[key] = self.rank(target, details[key])
-        if model is OutboundMail and "subject_id" in row["context"]:
-            row["context"]["subject_id"] = str(
-                self.rank(AuditEvent, int(row["context"]["subject_id"]))
-            )
+        if model is AuditEvent:
+            details = row["details"]
+            for key, target in (
+                ("interrupted_proposal_id", PlantCodeProposal),
+                ("acceptance_source_id", PlantCodeProposal),
+                ("binding_id", SiteBinding),
+                ("request_id", RegionLocationChangeRequest),
+            ):
+                if details.get(key) is not None:
+                    details[key] = self.rank(target, details[key])
+        if model is OutboundMail:
+            if row["tenant_id"] is not None:
+                row["tenant_id"] = self.rank(Tenant, row["tenant_id"])
+            if subject := _SUBJECTS.get(row["kind"]):
+                row["context"]["subject_id"] = str(
+                    self.rank(subject, int(row["context"]["subject_id"]))
+                )
 
     def snapshot(self) -> dict[str, list[Record]]:
         result = {}
@@ -2987,7 +3454,11 @@ class Comparison:
                     value = row[column]
                     if value is None or target in (HostedRun, HostedRunRecheck):
                         continue
-                    if target is User and value == self.operator.pk:
+                    if target is DirectoryEdition:
+                        row[column] = DirectoryEdition.objects.values_list(
+                            "scope", "content__content_sha256"
+                        ).get(pk=value)
+                    elif target is User and value == self.operator.pk:
                         row[column] = "operator"
                     else:
                         row[column] = self.rank(target, value)
@@ -3160,3 +3631,222 @@ def withdrawal_twin(
             "repair": decision.replacement_state,
             "purchases": len(scenario.received),
         }
+
+
+@transaction.atomic
+def record_plan_receipt(snapshot: OfficialScheduleSnapshot) -> None:
+    knowledge = record_knowledge(snapshot.mapping.plant_id)
+    record_mapping_state(knowledge, snapshot.mapping)
+    ScheduleReceipt.objects.create(
+        knowledge=knowledge,
+        mapping=snapshot.mapping,
+        snapshot=snapshot,
+        target_date=snapshot.target_date,
+        retrieved_at=snapshot.retrieved_at,
+        content_sha256=snapshot.content_sha256,
+        completeness="complete",
+        outcome="coherent",
+        proof_kind="single_response",
+    )
+
+
+@dataclass
+class PlanMarket:
+    catalogue: MarketServer
+    owner: int
+    calls: list[tuple[int, str, str, datetime, bool, int]] = field(default_factory=list)
+
+    def respond(
+        self, request: httpx.Request, endpoint: str, body: dict[str, Any], now: datetime
+    ) -> httpx.Response:
+        account = MarketAccount.objects.get(pk=1)
+        retry = False
+        if account.kind == "collect_first_kgup" and account.work_id is not None:
+            job = OfficialScheduleJob.objects.get(pk=account.work_id)
+            assert job.mapping.plant_id == self.owner
+            assert account.lease_token is not None
+            retry = job.attempts > 1
+        if endpoint == "dpp-first-version":
+            day = body["startDate"][:10]
+            noon = {841: 28, 851: 14}[body["uevcbId"]]
+            items = [
+                {
+                    "date": f"{day}T{hour:02d}:00:00+03:00",
+                    "time": f"{hour:02d}:00",
+                    "gunes": noon if hour == 12 else 0,
+                    "toplam": noon if hour == 12 else 0,
+                }
+                for hour in range(24)
+            ]
+            response = httpx.Response(
+                200, json={"items": items, "page": {**body["page"], "total": 24}}
+            )
+        else:
+            response = self.catalogue.respond(request)
+        self.calls.append(
+            (
+                self.owner,
+                endpoint,
+                json.dumps(body, sort_keys=True),
+                now,
+                retry,
+                response.status_code,
+            )
+        )
+        return response
+
+
+def purge_plan_owner(plant: Plant) -> None:
+    from pyracast import trash
+
+    tenant = plant.region.tenant_id
+    member = Membership.objects.get(tenant_id=tenant, role=WorkspaceRole.ADMIN).user
+    trash_region(Member(member), tenant, plant.region_id)
+    expired = timezone.now() + timedelta(days=31)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trash, "PURGE_CHUNK_SIZE", 1)
+        patch.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
+        assert trash.purge_expired(expired)["plants"] == 0
+    assert trash.purge_expired(expired)["plants"] == 1
+    assert not Plant.objects.filter(pk=plant.pk).exists()
+
+
+def _plan_history(
+    plant: Plant, operator: User, market: Market, code: str, unit: tuple[int, str]
+) -> None:
+    from pyracast.epias import EpiasError, kgup_day_bounds
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from pyracast.metering.official_schedules import (
+        OfficialScheduleUnitInput,
+        collect_official_schedule,
+        configure_official_schedule,
+        confirm_official_schedule_basis,
+        discover_official_schedule_mapping,
+        official_schedule_hours,
+        revoke_official_schedule,
+    )
+    from pyracast.plants.models import MeasurementBasis
+
+    transport = market.plan_market
+    assert transport is not None
+    transport.owner = plant.pk
+    conn = EpiasConnection.objects.get(plant=plant)
+    now = market.clock.now
+    day = MORNING.date() + timedelta(days=1)
+    bounds = kgup_day_bounds(day)
+    auto = discover_official_schedule_mapping(conn.pk, conn.revision, now=now)
+    assert auto is not None
+    confirm_official_schedule_basis(
+        auto.pk, actor=operator, starts_on=None, measurement_basis=MeasurementBasis.NET_EXPORT
+    )
+    job = OfficialScheduleJob.objects.create(
+        mapping=auto,
+        target_date=day,
+        available_at=now,
+        retry_until=datetime.combine(day + timedelta(days=1), time(9), TIMEZONE),
+    )
+    assert run_official_schedule_job(job.pk, now=now)
+    original = official_schedule_hours(plant, *bounds, known_by=now)
+    assert len(original) == 24
+    market.clock.advance(timedelta(minutes=1))
+    assert revoke_official_schedule(auto.pk, actor=operator)
+    assert discover_official_schedule_mapping(conn.pk, conn.revision, now=market.clock.now) is None
+    assert official_schedule_hours(plant, *bounds) == []
+    entry = transport.catalogue.catalogue[code]
+
+    def manual() -> OfficialScheduleMapping:
+        return configure_official_schedule(
+            plant.pk,
+            actor=operator,
+            starts_on=day,
+            ends_before=None,
+            units=[OfficialScheduleUnitInput(entry.units[0][0], *unit)],
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+        )
+
+    override = manual()
+    assert collect_official_schedule(override.pk, day)
+    transport.catalogue.plant_units(
+        code, (entry.units[0][0], 842, "40W000000000842Z"), pms_id=entry.pms_id
+    )
+    with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
+        collect_official_schedule(override.pk, day)
+    assert official_schedule_hours(plant, *bounds) == []
+    assert revoke_official_schedule(override.pk, actor=operator)
+    transport.catalogue.catalogue[code] = entry
+    assert collect_official_schedule(manual().pk, day)
+    assert len(official_schedule_hours(plant, *bounds)) == 24
+    assert official_schedule_hours(plant, *bounds, known_by=now) == original
+
+
+def exercise_plan_decisions(
+    a: Applicant, operator: User, market: Market, order: str, *, purge: bool
+) -> dict[str, Any]:
+    from pyracast.orchestration.delivery_health import (
+        CHECKS,
+        DISPATCH_LAG,
+        Window,
+        delivery_health,
+        listed,
+    )
+    from pyracast.orchestration.onboarding import reconcile_production
+    from tests.support.plan_link import OTHER_UNIT, UNIT
+
+    catalogue = MarketServer(catalogue={})
+    catalogue.plant_units(CODE, (502, *UNIT), pms_id=71)
+    catalogue.plant_units(OTHER_CODE, (503, *OTHER_UNIT), pms_id=82)
+    transport = PlanMarket(catalogue, a.plant.pk)
+    market.plan_market = transport
+    clock = market.clock
+
+    def denied(caller: Applicant, target: Plant | None) -> None:
+        plant_id = target.pk if target else caller.plant.pk + 1
+        region_id = target.region_id if target else caller.plant.region_id + 1
+        url = caller.url.rsplit("plants/", 1)[0] + f"plants/{plant_id}/performance/"
+        assert caller.client.get(url).status_code == 404
+        denied_page = caller.client.get(
+            reverse("admin:workspace_official_schedules", args=(region_id,))
+        )
+        assert denied_page.status_code == 302
+        assert denied_page["Location"].startswith("/admin/login/")
+
+    def neighbor(position: str) -> None:
+        if order != position:
+            clock.advance(timedelta(minutes=1))
+            denied(a, None)
+            return
+        b = applicant("South", OTHER_CODE, FIRST_DAY)
+        proposal = PlantCodeProposal.objects.open().get(plant=b.plant)
+        reconcile_directory_at(clock.now)
+        b.confirm()
+        b.approve(operator)
+        assert reconcile_production() == [proposal.pk]
+        b.plant.refresh_from_db()
+        _plan_history(b.plant, operator, market, OTHER_CODE, OTHER_UNIT)
+        denied(a, b.plant)
+        denied(b, a.plant)
+        b.bin()
+        b.restore()
+        if purge:
+            purge_plan_owner(b.plant)
+            assert not ScheduleReceipt.objects.filter(mapping__plant_id=b.plant.pk).exists()
+            assert OTHER_UNIT[1] not in json.dumps(
+                list(ScheduleReceipt.objects.values_list("unit_evidence", flat=True))
+            )
+
+    neighbor("first")
+    _plan_history(a.plant, operator, market, CODE, UNIT)
+    neighbor("last")
+    health = delivery_health(clock.now)
+    calls = [call[1:] for call in transport.calls if call[0] == a.plant.pk]
+    assert sum(call[0] == "dpp-first-version" for call in calls) == 3
+    return {
+        "calls": calls,
+        "alarms": tuple(
+            item.key
+            for item in CHECKS
+            if item.scope == "plants"
+            and item.key in health.alarms
+            and listed(item, Window(clock.now, DISPATCH_LAG)).filter(pk=a.plant.region_id).exists()
+        ),
+    }

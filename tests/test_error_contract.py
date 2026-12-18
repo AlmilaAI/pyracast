@@ -528,8 +528,8 @@ CASES: dict[str, Case] = {
     ),
     "trash_retention_expired": Case(
         400,
-        "The 30-day restore period has ended.",
-        "30 günlük geri yükleme süresi doldu.",
+        "The restore period has ended.",
+        "Geri yükleme süresi doldu.",
         domain("DomainError", "trash_retention_expired"),
     ),
     "date_out_of_range": Case(
@@ -549,6 +549,12 @@ CASES: dict[str, Case] = {
         "The EPİAŞ plant ID and EIC did not match. Check both identifiers.",
         "EPİAŞ santral kimliği ile EIC eşleşmedi. Her iki kimliği denetleyin.",
         domain("DomainError", "epias_plant_identity_mismatch"),
+    ),
+    "market_evidence_stale": Case(
+        400,
+        "Market directory evidence is being refreshed. Try again shortly.",
+        "Piyasa dizini kan\u0131t\u0131 yenileniyor. K\u0131sa süre sonra tekrar deneyin.",
+        domain("DomainError", "market_evidence_stale"),
     ),
     "eic_connected_elsewhere": Case(
         400,
@@ -995,7 +1001,8 @@ def test_nested_serializer_errors_name_the_item_path() -> None:
         items = Item(many=True)
 
     payload = Payload(data={"items": [{"value": 1}, {"value": "x"}]})
-    assert not payload.is_valid()
+    valid = payload.is_valid()
+    assert not valid
     error = api_error(serializers.ValidationError(payload.errors), None, "-")
     assert error.code == "invalid_request"
     assert error.fields == {"items.1.value": "A valid integer is required."}
@@ -1459,6 +1466,7 @@ def test_error_vocabulary_and_body_are_exported_to_openapi() -> None:
         ErrorCode.INVALID_EPIAS_PLANT,
         ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
         ErrorCode.EIC_CONNECTED_ELSEWHERE,
+        ErrorCode.MARKET_EVIDENCE_STALE,
     }
     assert components["ErrorCode"]["enum"] == [
         code.value for code in ErrorCode if code not in console_only

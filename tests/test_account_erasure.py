@@ -139,6 +139,7 @@ ERASED = frozenset(
         "accounts.Membership.user",
         "accounts.UserLanguagePreference.user",
         "accounts.WorkspaceInvitation.accepted_by",
+        "notifications.OutboundMail.recipient_user",
     }
 )
 KEPT = {
@@ -188,7 +189,9 @@ KEPT = {
     "metering.EicVerification.operator": "the worker rechecks operator authority before connecting",
     "metering.PlantCodeProposal.proposed_by": HISTORY,
     "metering.PlantCodeProposal.accepted_by": HISTORY,
+    "metering.MeterWithdrawal.recorded_by": HISTORY,
     "metering.EpiasConnection.connected_by": HISTORY,
+    "metering.EpiasMeterEvidence.operator": HISTORY,
     "metering.EpiasConnection.disconnected_by": HISTORY,
     "metering.OfficialScheduleBasis.confirmed_by": HISTORY,
     "metering.OfficialScheduleMapping.configured_by": HISTORY,
@@ -2077,3 +2080,32 @@ def test_an_erased_grid_operator_remains_support_on_the_immutable_disposition() 
     page = client.get(f"/admin/weather-grid/{change.pk}/")
     assert page.context["change"].disposition.actor_label == "Support"
     assert actor.username not in page.content.decode()
+
+
+@pytest.mark.parametrize("erase_original", [True, False])
+def test_erasure_removes_plant_notices_by_person_and_preserves_reused_address_notices(
+    erase_original: bool,
+) -> None:
+    from pyracast.plants.approval import decide_review
+
+    owners = []
+    notices = []
+    for label in ("first", "second"):
+        system = make_system(label=label)
+        user = system.member
+        user.email = PRIMARY
+        user.save(update_fields=["email"])
+        EmailAddress.objects.create(user=user, email=PRIMARY, verified=True, primary=True)
+        assert decide_review(system.admin, system.region.pk, "reject", reason="Correction needed")
+        notices.append(OutboundMail.objects.latest("pk").pk)
+        owners.append(user)
+        Membership.objects.filter(user=user).update(role=WorkspaceRole.VIEWER)
+        if label == "first":
+            EmailAddress.objects.filter(user=user).update(email=SECONDARY)
+            User.objects.filter(pk=user.pk).update(email=SECONDARY)
+    index = 0 if erase_original else 1
+    erase_account(owners[index].pk, execute=True)
+    assert list(
+        OutboundMail.objects.filter(kind="plant_rejected").values_list("pk", flat=True)
+    ) == [notices[1 - index]]
+    assert "notifications.OutboundMail.recipient_user" in relations_to_accounts()

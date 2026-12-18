@@ -434,7 +434,7 @@ def weather(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Iterable
             transport or httpx.MockTransport(scenario.transport), **hooks
         ),
     )
-    for module in ("jobs", "lookup", "official_schedules", "settlement_directory"):
+    for module in ("jobs", "market_directory", "official_schedules"):
         monkeypatch.setattr(f"pyracast.metering.{module}.get_epias_client", refuse_socket)
     try:
         yield scenario

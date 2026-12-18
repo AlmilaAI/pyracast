@@ -797,3 +797,76 @@ def test_a_standing_restore_hold_is_the_first_health_item(
     assert first.action_url.endswith("#dispatch-title")
     page = overview.content.decode()
     assert escape(label) in page
+
+
+@pytest.mark.parametrize(
+    ("language", "label", "help_text", "waiting"),
+    [
+        (
+            "en",
+            "Market response changed",
+            "EPİAŞ answered in a form or with values this plant cannot use, so its values "
+            "were not updated. Run the market response check on the host and check the "
+            "plant's capacity.",
+            "Waiting for production readings",
+        ),
+        (
+            "tr",
+            "Piyasa yan\u0131t\u0131 değişti",
+            "EPİAŞ bu santralin kullanamad\u0131ğ\u0131 bir biçimde ya da değerlerle "
+            "yan\u0131t verdi; santralin değerleri güncellenmedi. Sunucuda "
+            "piyasa yan\u0131t\u0131 denetimini "
+            "çal\u0131şt\u0131r\u0131n ve santralin kapasitesini kontrol edin.",
+            "Üretim verisi bekleniyor",
+        ),
+    ],
+)
+def test_market_response_changed_alarm_renders_updated_help_and_links_affected_plant(
+    monkeypatch: pytest.MonkeyPatch, language: str, label: str, help_text: str, waiting: str
+) -> None:
+    from dataclasses import replace
+    from datetime import date
+    from decimal import Decimal
+
+    from pyracast.epias import EpiasDay, EpiasPlant
+    from pyracast.metering.models import MeterEdition
+    from pyracast.metering.periods import withdraw_meter_edition
+    from tests.support.domain import NOW as COLLECTED
+    from tests.support.metering import day_data, run_admitted_epias_job
+
+    system, plant, link = connected(monkeypatch)
+    first, second = EpiasCollectionJob.objects.filter(connection=link).order_by("-target_date")[:2]
+
+    def refused(identity: EpiasPlant, day: date) -> EpiasDay:
+        data = day_data(identity, day)
+        return replace(data, readings=(replace(data.readings[0], total=Decimal("1001")),))
+
+    assert run_admitted_epias_job(first.pk, fetch=day_data, now=COLLECTED)
+    assert not run_admitted_epias_job(second.pk, fetch=refused, now=COLLECTED)
+    now = COLLECTED + timedelta(minutes=1)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    client, _ = verified_admin()
+    headers = {"Accept-Language": language}
+    url = "/admin/plants/?issue=market_response_changed"
+    overview = client.get("/admin/", headers=headers)
+    assert overview.context["health"].counts["market_response_changed"] == 1
+    page = overview.content.decode()
+    assert label in page
+    assert escape(help_text) in page
+    assert url in page
+    filtered = client.get(url, headers=headers)
+    assert [row.id for row in filtered.context["plants"]] == [plant.region_id]
+    detail = reverse("admin:workspace_plant", args=(plant.region_id,))
+    assert waiting not in client.get(detail, headers=headers).content.decode()
+    edition = MeterEdition.objects.get(wire_start_day=first.target_date)
+    withdraw_meter_edition(
+        system.admin.pk,
+        edition_id=edition.pk,
+        expected_content_sha256=edition.content_sha256,
+        starts_at=edition.period_start,
+        ends_at=edition.period_end,
+        notice_reference="withdrawn day",
+        notice_sha256="1" * 64,
+        reason="Recalled",
+    )
+    assert waiting in client.get(detail, headers=headers).content.decode()

@@ -7,11 +7,9 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
-    EpiasConnectionRevision,
     EpiasSnapshot,
 )
 from pyracast.plants.models import PlantConfiguration
-from tests.support.domain import NOW
 from tests.support.plant_operations import make_plant
 
 DAY = date(2026, 11, 1)
@@ -23,24 +21,9 @@ def source(monkeypatch: pytest.MonkeyPatch) -> tuple[PlantConfiguration, EpiasCo
     system, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
-    connection = EpiasConnection.objects.create(
-        plant=plant,
-        provider_plant_id=2,
-        settlement_plant_id=77,
-        eic=SAMPLE_EIC,
-        name="Plant",
-        connected_by=system.member,
-    )
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=NOW,
-    )
-    return configuration, connection
+    from tests.support.production_changes import provider
+
+    return configuration, provider(system, plant)
 
 
 def acquisition(

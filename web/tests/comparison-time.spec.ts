@@ -164,7 +164,7 @@ for (const language of ["en", "tr"] as const) {
                 "09:50",
                 "08:50",
             ]);
-            const filename = `pyracast-2026-11-10-2026-11-11-${words.suffix}.xlsx`;
+            const filename = `pyracast-w1-sunfield-energy-p11-east-array-2026-11-10-2026-11-11-${words.suffix}.xlsx`;
             expect(await fileName()).toBe(filename);
             expect(exports).toEqual([
                 "?start_date=2026-11-10&end_date=2026-11-11&plan_mode=automatic",

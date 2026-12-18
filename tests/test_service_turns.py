@@ -238,7 +238,17 @@ def test_approval_already_queued_is_suppressed_after_designation(site_free: Site
     with lock_order() as order:
         assert not send_outbound_mail(event.pk, APPROVED_AT)
     assert order.late == []
-    assert order.row_locks == [["accounts_tenant", "notifications_outboundmail"]] * 2
+    assert order.row_locks == [
+        ["accounts_tenant", "notifications_outboundmail"],
+        [
+            "account_emailaddress",
+            "auth_user",
+            "accounts_tenant",
+            "regions_region",
+            "plants_plant",
+            "notifications_outboundmail",
+        ],
+    ]
     event.refresh_from_db()
     assert event.last_error == "recipient_unavailable"
     assert not mail.outbox

@@ -23,7 +23,7 @@ from pyracast.db import (
     provenance_check,
 )
 from pyracast.epias import MAX_MARKET_ID
-from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
+from pyracast.plants.measurement_policy import V3_MEASUREMENT_POLICY
 from pyracast.regions.models import NAME_MAX_LENGTH, active_region
 
 
@@ -960,7 +960,8 @@ class CalibrationRun(models.Model):
     code_run = models.PositiveIntegerField(null=True)
     observation_id_cutoff = models.PositiveBigIntegerField(null=True)
     production_snapshot_ids = models.JSONField(default=list)
-    measurement_selection_policy = models.CharField(max_length=80, default=MEASUREMENT_POLICY)
+    # Keep the plants.0033 default. calibration_runs stamps the policy used for each new run.
+    measurement_selection_policy = models.CharField(max_length=80, default=V3_MEASUREMENT_POLICY)
     reference_snapshot_ids = models.JSONField(null=True, default=None)
     incident_revision_ids = models.JSONField(default=list)
     input_sha256 = models.CharField(max_length=64, default="")

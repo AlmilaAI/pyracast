@@ -61,7 +61,8 @@ def issue_figures(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[str, 
 def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
     delivery = NotificationDelivery.objects.get(schedule__region_id=region_id, scheduled_for=when)
     with CaptureQueriesContext(connection) as queries:
-        assert process_notification(delivery.pk, when)
+        delivered = process_notification(delivery.pk, when)
+        assert delivered
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.prepared_message is not None
@@ -82,6 +83,7 @@ def sent_message(when: datetime, region_id: int) -> dict[str, Any]:
     }
 
 
+@pytest.mark.django_db(transaction=True, reset_sequences=True)
 def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> None:
     morning.hold_previous()
     fake_version(morning.monkeypatch)
@@ -215,6 +217,7 @@ def _crossing_result(settings: LazySettings, order: str) -> dict[str, Any]:
         assert len(scene.received) == 5
         ids = {pk: pk for pk in HostedRun.objects.values_list("pk", flat=True)}
         return {
+            "checks": list(scene.checks().values("check_at", "runs", "issued", "late_days")),
             "calls": list(
                 WeatherPurchaseAttempt.objects.order_by("pk").values_list(
                     "item__latitude",
@@ -233,7 +236,6 @@ def _crossing_result(settings: LazySettings, order: str) -> dict[str, Any]:
                     "check_at", "snapshot_at", "runs", "weather_ids", "outcomes"
                 )
             ),
-            "checks": list(scene.checks().values("check_at", "runs", "issued", "late_days")),
             "issues": [issue_figures(row, ids) for row in rows],
             "message": message,
             "attachments": mail.outbox[-1].attachments,
@@ -248,3 +250,24 @@ def test_partial_crossing_preserves_every_private_issue_and_mail_byte(
         together = _crossing_result(settings, order)
         for surface, expected in alone.items():
             assert together[surface] == expected, (order, surface)
+
+
+def test_each_prepared_day_carries_its_issued_basis(morning: Morning) -> None:
+    morning.hold_previous()
+    fake_version(morning.monkeypatch)
+    morning.cycle(REFERENCE + TICK, deliver=False)
+    deliver_method_issue(morning.job().pk)
+    when = REFERENCE + 20 * MINUTE
+    morning.cycle(when)
+    sent_message(when, morning.system.region.pk)
+    delivery = NotificationDelivery.objects.get(
+        schedule__region=morning.system.region, scheduled_for=when
+    )
+    assert delivery.prepared_message
+    report = delivery.prepared_message["report_context"]
+    assert report["tenant_id"] == morning.system.tenant.pk
+    assert "assumed_state" not in report
+    for day in report["days"]:
+        assert day["issue_id"]
+        assert day["assumed_state"]
+        assert day["forecast_basis"]["limit_mw"] == day["normal"]["limit_mw"]

@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
@@ -12,16 +12,20 @@ from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.account_mail import mail_time
+from pyracast.accounts.event_mail import reachable_members
 from pyracast.accounts.models import (
+    PLANT_NOTICE_MAIL,
     Membership,
     OutboundMail,
     OutboundMailError,
     OutboundMailKind,
     WorkspaceAdminChange,
+    WorkspaceRole,
 )
 from pyracast.notifications.links import plant_url, workspace_url
 from pyracast.plants.models import Plant
-from pyracast.regions.models import AuditAction, AuditEvent, Region
+from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus, purge_due_of
+from pyracast.regions.review import REVIEW_DECISIONS
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrPromise
@@ -80,18 +84,56 @@ def _plant_details(plant: str, region: Region) -> tuple[tuple[str, str], ...]:
     return (str(_("Plant")), plant), (str(_("Workspace")), region.tenant.name)
 
 
-def _subject(mail: OutboundMail) -> int:
-    return int(mail.context["subject_id"])
+REVIEW_SUBJECTS: dict[str, tuple[AuditAction, RegionStatus]] = {
+    OutboundMailKind.PLANT_APPROVED: (AuditAction.REGION_APPROVED, RegionStatus.APPROVED),
+    OutboundMailKind.PLANT_REJECTED: (AuditAction.REGION_REJECTED, RegionStatus.REJECTED),
+    OutboundMailKind.PLANT_SUSPENDED: (AuditAction.REGION_SUSPENDED, RegionStatus.SUSPENDED),
+}
+BIN_TRANSITIONS = (AuditAction.REGION_TRASHED, AuditAction.REGION_RESTORED)
+REVIEW_TRANSITIONS = (
+    *REVIEW_DECISIONS,
+    *BIN_TRANSITIONS,
+    AuditAction.REGION_RESUBMITTED,
+    AuditAction.LOCATION_CHANGE_APPROVED,
+)
+
+
+def _plant_subject(
+    mail: OutboundMail, action: AuditAction, transitions: tuple[AuditAction, ...]
+) -> tuple[AuditEvent, Region, str] | None:
+    if mail.audit_event_id is None or mail.tenant_id is None:
+        return None
+    event = (
+        AuditEvent.objects.select_related("region__tenant")
+        .filter(pk=mail.audit_event_id, action=action, region__tenant_id=mail.tenant_id)
+        .first()
+    )
+    if event is None or event.region is None:
+        return None
+    region = event.region
+    # Region writers hold the same lock. Event ids order even simultaneous decisions.
+    if AuditEvent.objects.filter(region=region, pk__gt=event.pk, action__in=transitions).exists():
+        return None
+    plant = Plant.objects.filter(region=region).first()
+    if mail.plant_id != (plant.pk if plant else None):
+        return None
+    return event, region, plant.name if plant else region.name
 
 
 def _review(mail: OutboundMail) -> EventMessage | None:
-    event_id = _subject(mail)
-    event = AuditEvent.objects.filter(pk=event_id).first()
-    region = Region.objects.active().select_related("tenant").filter(auditevent=event_id).first()
-    if event is None or region is None:
+    action, status = REVIEW_SUBJECTS[mail.kind]
+    subject = _plant_subject(mail, action, REVIEW_TRANSITIONS)
+    if subject is None:
         return None
-    plant = plant_name(region)
-    text = REVIEW_TEXTS[AuditAction(event.action)]
+    event, region, plant = subject
+    if (
+        region.deleted_at is not None
+        or region.status != status
+        or region.revision != event.revision
+        or (status == RegionStatus.APPROVED and region.approved_revision != event.revision)
+    ):
+        return None
+    text = REVIEW_TEXTS[action]
     reason = str(event.details.get("reason", ""))
     return EventMessage(
         region.tenant_id,
@@ -110,7 +152,11 @@ def _review(mail: OutboundMail) -> EventMessage | None:
 
 
 def _role(mail: OutboundMail, *, assigned: bool) -> EventMessage | None:
-    change = WorkspaceAdminChange.objects.select_related("tenant").filter(pk=_subject(mail)).first()
+    change = (
+        WorkspaceAdminChange.objects.select_related("tenant")
+        .filter(pk=int(mail.context["subject_id"]))
+        .first()
+    )
     if change is None:
         return None
     values = {"workspace": change.tenant.name}
@@ -146,19 +192,17 @@ def _role(mail: OutboundMail, *, assigned: bool) -> EventMessage | None:
 def _purge_warning(mail: OutboundMail) -> EventMessage | None:
     """A warning outlived by a restore, or by a newer warning after the plant was trashed
     again, is not sent."""
-    region = (
-        Region.objects.trashed()
-        .select_related("tenant")
-        .filter(
-            pk=_subject(mail),
-            purge_started_at__isnull=True,
-            purge_warning_sent_at__lte=mail.created_at,
-        )
-        .first()
-    )
-    if region is None:
+    subject = _plant_subject(mail, AuditAction.REGION_TRASHED, BIN_TRANSITIONS)
+    if subject is None:
         return None
-    plant = plant_name(region)
+    _event, region, plant = subject
+    if (
+        region.deleted_at is None
+        or region.purge_started_at is not None
+        or region.purge_warning_sent_at != mail.created_at
+        or purge_due_of(region) != mail.expires_at
+    ):
+        return None
     return EventMessage(
         region.tenant_id,
         region.tenant.name,
@@ -168,7 +212,7 @@ def _purge_warning(mail: OutboundMail) -> EventMessage | None:
         workspace_url(region.tenant_id, "trash/"),
         (
             *_plant_details(plant, region),
-            (str(_("Deleted at")), plant_time(cast(datetime, region.deleted_at), region)),
+            (str(_("Deleted at")), plant_time(region.deleted_at, region)),
             # The warning expires when the purge is due.
             (str(_("Deleted permanently at")), plant_time(mail.expires_at, region)),
         ),
@@ -186,12 +230,25 @@ COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
 }
 
 
-def _still_member(tenant_id: int, address: str) -> bool:
+def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
+    if mail.kind in PLANT_NOTICE_MAIL:
+        if mail.recipient_user_id is None:
+            return False
+        return (
+            reachable_members(tenant_id)
+            .filter(
+                tenant__is_internal=False,
+                user_id=mail.recipient_user_id,
+                role=WorkspaceRole.ADMIN,
+                user__email__iexact=mail.recipient,
+            )
+            .exists()
+        )
     return Membership.objects.filter(
         tenant_id=tenant_id,
         tenant__is_internal=False,
         user__is_active=True,
-        user__email__iexact=address,
+        user__email__iexact=mail.recipient,
     ).exists()
 
 
@@ -202,7 +259,7 @@ def compose_event_mail(mail: OutboundMail) -> EmailMultiAlternatives | OutboundM
         message = COMPOSERS[mail.kind](mail)
         if message is None:
             return OutboundMailError.SUBJECT_UNAVAILABLE
-        if not _still_member(message.tenant_id, mail.recipient):
+        if not _eligible_recipient(message.tenant_id, mail):
             return OutboundMailError.RECIPIENT_UNAVAILABLE
         context = {
             "title": message.subject,

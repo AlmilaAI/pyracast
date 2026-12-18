@@ -15,17 +15,16 @@ from pyracast.background.deadlines import (
     LAST_REQUEST_START,
 )
 from pyracast.background.failures import BACK_OFF
-from pyracast.epias import EpiasCredentialsError, EpiasError, guard_requests
+from pyracast.epias import EpiasCredentialsError, EpiasError, SendEvent, guard_requests
 from pyracast.metering.market_priority import (
     CONSOLE,
+    DIRECTORY,
     DISCOVERY,
     JOBS,
-    LOOKUP,
     METER,
     PLAN,
-    SETTLEMENT,
     Candidate,
-    LiveDue,
+    ExtraLiveDue,
     history_allowed,
     internal_job,
     leading,
@@ -123,7 +122,7 @@ def _clear_reservation(account: MarketAccount) -> bool:
 
 def _unlocked_leader(
     now: datetime,
-    extra_live_due: LiveDue | None,
+    extra_live_due: ExtraLiveDue | None,
     *,
     background_meter_id: int | None = None,
     dispatch: bool = False,
@@ -144,7 +143,7 @@ def _unlocked_leader(
             background_meter_id,
         ):
             return None
-        if choice.kind == SETTLEMENT:
+        if choice.kind == DIRECTORY:
             return choice
         if dispatch and choice.kind in SCHEDULE_JOBS:
             if _set_dispatch_time(choice.kind, choice.work_id, now):
@@ -163,7 +162,7 @@ def reserve(
     kind: str | None = None,
     *,
     background_meter_id: int | None = None,
-    extra_live_due: LiveDue | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> tuple[str, int] | None:
     account = _account()
     if account is None or _busy(account, now) or _reserved(account, now):
@@ -186,8 +185,10 @@ def reserve(
     return choice.kind, choice.work_id
 
 
-def reserve_ids(kind: str, now: datetime) -> list[int]:
-    selection = reserve(now, kind)
+def reserve_ids(
+    kind: str, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> list[int]:
+    selection = reserve(now, kind, extra_live_due=extra_live_due)
     return [selection[1]] if selection else []
 
 
@@ -211,7 +212,7 @@ def may_claim(
     now: datetime,
     *,
     require_reservation: bool = False,
-    extra_live_due: LiveDue | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> bool:
     account = _account()
     if account is None or _busy(account, now):
@@ -223,21 +224,26 @@ def may_claim(
         return False
     if reserved and not _clear_reservation(account):
         return False
-    allowed = _claim_has_priority(kind, work_id, now, reserved, extra_live_due)
+    allowed = _claim_has_priority(kind, work_id, now, reserved, extra_live_due=extra_live_due)
     if reserved and not allowed and kind == METER:
         EpiasCollectionJob.objects.filter(pk=work_id, background=True).update(dispatched_at=None)
     return allowed
 
 
 def _claim_has_priority(
-    kind: str, work_id: int, now: datetime, reserved: bool, extra_live_due: LiveDue | None
+    kind: str,
+    work_id: int,
+    now: datetime,
+    reserved: bool,
+    *,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> bool:
     if kind == CONSOLE:
         return True
     priority, deadline = _priority(kind, work_id, now)
     internal = internal_job(kind, work_id)
-    if (internal or priority == 5 or kind in (LOOKUP, SETTLEMENT)) and not history_allowed(
-        now, extra_live_due
+    if (internal or priority == 5 or kind == DIRECTORY) and not history_allowed(
+        now, extra_live_due=extra_live_due
     ):
         return False
     ahead = (
@@ -272,14 +278,20 @@ def owns_permit(token: UUID, now: datetime, *, lock: bool = False) -> bool:
 
 
 @contextmanager
-def request_scope(token: UUID, clock: Clock, current: Callable[[], bool]) -> Iterator[None]:
+def request_scope(
+    token: UUID,
+    clock: Clock,
+    current: Callable[[], bool],
+    *,
+    on_send: Callable[[SendEvent], None] | None = None,
+) -> Iterator[None]:
     def check() -> None:
         if not owns_permit(token, clock.now()) or not current():
             raise EpiasError("market_request_cancelled", retryable=False)
         if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
             raise EpiasError("epias_deadline_exceeded")
 
-    with guard_requests(check):
+    with guard_requests(check, on_send):
         check()
         yield
 

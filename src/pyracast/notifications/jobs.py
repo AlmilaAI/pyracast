@@ -367,7 +367,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
             return NotificationDeliveryStatus.RETRY, retry_at
         return NotificationDeliveryStatus.FAILED, now
 
-    with sender_at_work() as at_work:
+    with sender_at_work(delivery_id=delivery_id) as at_work:
 
         def before_send() -> bool:
             nonlocal transmitting

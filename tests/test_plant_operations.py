@@ -18,7 +18,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.validation import validate_binding
-from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import EpiasConnection, PlantCodeProposal
 from pyracast.metering.plant_codes import propose_code, remove_code
 from pyracast.plants.activation import activate_calibration, reset_calibration
@@ -962,7 +962,7 @@ def test_a_workspace_code_removal_disconnects_the_meter_with_its_cause_and_perso
 
     system, plant = make_plant(monkeypatch, eic=PROVIDER_PLANT.eic or "")
     connect(plant, system.admin)
-    version = plant_code_state(plant).version
+    version = workspace_code_state(plant).version
 
     def fail_later(*_arguments: Any, **_kwargs: Any) -> None:
         raise RuntimeError("after the events")
@@ -1152,7 +1152,7 @@ def test_the_writer_refuses_a_mistyped_new_code_before_it_locks_any_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    version = plant_code_state(plant).version
+    version = workspace_code_state(plant).version
     monkeypatch.setattr("pyracast.metering.plant_codes.lock_metering_codes", refuse_any_code_lock)
 
     with pytest.raises(DomainError) as refused:
@@ -1178,7 +1178,7 @@ def test_only_the_platform_administrator_confirms_a_plant_code_as_registered(
     from pyracast.errors import ForbiddenError
 
     system, plant = make_plant(monkeypatch)
-    version = plant_code_state(plant).version
+    version = workspace_code_state(plant).version
     if role == ActingRole.WORKSPACE:
         access: Member | Support = Member(system.member)
     else:

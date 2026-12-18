@@ -19,9 +19,11 @@ from pyracast.accounts.models import OutboundMail
 from pyracast.epias import AUTH_URL, BASE_URL, TIMEZONE, EpiasClient, EpiasDay, EpiasPlant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.directory_models import DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import METER
+from pyracast.metering.market_priority import DIRECTORY, METER, due_directory_refreshes
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -36,9 +38,7 @@ from pyracast.metering.scheduler import (
     enqueue_connection,
     enqueue_due_epias_jobs,
     repair_connection,
-    settlement_candidate,
 )
-from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import Row, Values
@@ -52,6 +52,8 @@ from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.market_directory import UNRELATED, publish
+from tests.support.meter_periods import seed_meter_evidence
 from tests.support.metering import PROVIDER_PLANT, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, month_data
 from tests.support.method_issues import enroll
@@ -124,14 +126,16 @@ def enabled_feed(
         name=PROVIDER_PLANT.name,
         connected_by=system.admin,
     )
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=connection.revision,
-        meter_period_start=connection.revision,
-        code_run_start=connection.revision,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=now,
+    seed_meter_evidence(
+        EpiasConnectionRevision.objects.create(
+            connection=connection,
+            revision=connection.revision,
+            meter_period_start=connection.revision,
+            code_run_start=connection.revision,
+            provider_plant_id=connection.provider_plant_id,
+            eic=connection.eic,
+            connected_at=now,
+        )
     )
     return system, connection
 
@@ -269,14 +273,16 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
         name="Other provider plant",
         connected_by=system.admin,
     )
-    EpiasConnectionRevision.objects.create(
-        connection=second,
-        revision=second.revision,
-        meter_period_start=second.revision,
-        code_run_start=second.revision,
-        provider_plant_id=second.provider_plant_id,
-        eic=second.eic,
-        connected_at=AFTERNOON,
+    seed_meter_evidence(
+        EpiasConnectionRevision.objects.create(
+            connection=second,
+            revision=second.revision,
+            meter_period_start=second.revision,
+            code_run_start=second.revision,
+            provider_plant_id=second.provider_plant_id,
+            eic=second.eic,
+            connected_at=AFTERNOON,
+        )
     )
     complete_plan_discovery(first, second)
     second_match = EpiasPlant(7002, second.eic, second.name, "Other")
@@ -288,6 +294,12 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     calls: list[datetime] = []
 
     class Directory:
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return tuple(
+                EpiasPlant(item.provider_plant_id, item.eic, item.name, "RT")
+                for item in (first, second)
+            )
+
         def list_settlement_plants(
             self, *, deadline: float | None = None
         ) -> tuple[EpiasPlant, ...]:
@@ -318,17 +330,21 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     metering = dict(dispatcher.phases(actors, night))["metering"]
     assert metering().error == ""
     assert calls == []
-    assert "refresh_settlement_directory" in actors
+    assert DIRECTORY in actors
     queue = broker.queues["epias"]
     [message] = [Message.decode(queue.get_nowait()) for _ in range(queue.qsize())]
-    assert message.actor_name == "refresh_settlement_directory"
+    assert message.actor_name == DIRECTORY
+    actors[message.actor_name](*message.args)
+    actors[message.actor_name](*message.args)
+    assert calls == []
+    assert metering().error == ""
+    message = Message.decode(queue.get_nowait())
+    assert message.actor_name == DIRECTORY
     actors[message.actor_name](*message.args)
     actors[message.actor_name](*message.args)
     assert calls == [night]
     assert metering().error == ""
-    assert all(
-        Message.decode(data).actor_name != "refresh_settlement_directory" for data in queue.queue
-    )
+    assert all(Message.decode(data).actor_name != DIRECTORY for data in queue.queue)
 
     first.refresh_from_db()
     second.refresh_from_db()
@@ -379,9 +395,15 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
         if request.method == "GET":
+            if str(request.url) == f"{BASE_URL}/powerplant-list":
+                return httpx.Response(
+                    200, json={"items": [{**match, "id": linked.provider_plant_id}]}
+                )
             assert str(request.url) == f"{BASE_URL}/injection-quantity-powerplant-list"
             directory_requests.append(now)
-            items = [match] if initial_match or now >= next_check else []
+            items = (
+                [match] if initial_match or now >= next_check else [{**match, "eic": UNRELATED.eic}]
+            )
             return httpx.Response(200, json={"items": items})
         assert (request.method, str(request.url)) == ("POST", f"{BASE_URL}/injection-quantity")
         body = json.loads(request.content)
@@ -397,10 +419,15 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         )
 
     def check_directory() -> None:
-        assert reserve(now) == ("refresh_settlement_directory", linked.pk)
-        assert refresh_settlement_directory(linked.pk, now=now, require_reservation=True)
+        reconcile_market_directory(now)
+        for scope in DirectoryScope:
+            refresh = publish(scope, provider, now)
+            assert refresh.status == "succeeded"
+        reconcile_market_directory(now)
         linked.refresh_from_db()
-        assert linked.settlement_checked_at == now
+        assert linked.settlement_checked_at == (night if initial_match else now)
+        assert refresh.published_edition is not None
+        assert refresh.published_edition.acquired_at == now
 
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     settlement = jobs.filter(source_kind=SETTLEMENT_INJECTION)
@@ -420,12 +447,10 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         )
         assert response.status_code == 200
         assert response.json() == {"connected": True, "update_failed": False}
-        assert settlement_candidate(next_check - timedelta(microseconds=1)) is None
+        reconcile_market_directory(night + timedelta(hours=1))
+        assert not due_directory_refreshes(next_check - timedelta(microseconds=1)).exists()
         now = next_check
-        if initial_match:
-            assert reserve(now) is None
-        else:
-            check_directory()
+        check_directory()
         assert linked.settlement_plant_id == SETTLEMENT.id
         assert not settlement.exists()
         assert not EpiasSnapshot.objects.filter(connection=linked).exists()
@@ -436,7 +461,7 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         assert (job.target_date, job.period_end_day) == (start, date(2026, 12, 31))
         assert reserve(now) == (METER, job.pk)
         assert run_epias_job(job.pk, now=now)
-    assert directory_requests == ([night] if initial_match else [night, next_check])
+    assert directory_requests == [night, next_check]
     assert reading_pages == list(range(1, 9))
     snapshots = EpiasSnapshot.objects.filter(job=job, complete=True).order_by("target_date")
     assert list(snapshots.values_list("target_date", flat=True)) == sorted(
@@ -826,3 +851,58 @@ def test_moving_the_start_later_supersedes_pending_and_delayed_jobs_at_save(
 
     assert set(jobs.values_list("pk", flat=True)) == old_job_ids
     assert set(jobs.values_list("status", flat=True)) == {EpiasJobStatus.SUPERSEDED}
+
+
+def test_settlement_keeps_the_complete_part_of_the_first_market_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.weather_history_eligibility import (
+        MeterEvidenceWindow,
+        batched_meter_evidence,
+    )
+    from pyracast.plants.measurements import select_plant_meter
+    from tests.support.meter_periods import job_for
+
+    day = date(2026, 6, 15)
+    _, link = enabled_feed(monkeypatch, day, first_capacity=day)
+    config = link.plant.current_configuration
+    assert config is not None
+    PlantConfiguration.objects.filter(pk=config.pk).update(timezone="UTC")
+    config.refresh_from_db()
+    start, end = local_day_bounds(day, "Europe/Istanbul")
+    window = MeterEvidenceWindow(config.pk, "net_export", config.code_run, day, day, start, end)
+    month = month_data(SETTLEMENT, JUNE, JUNE_END)
+    first = (day.day - 1) * 24
+    for i, readings in enumerate((month.readings, month.readings[first : first + 8], ())):
+        at = AFTERNOON + timedelta(minutes=i)
+        job = job_for(
+            link,
+            config,
+            SETTLEMENT_INJECTION,
+            JUNE,
+            at,
+            period_end_day=JUNE_END,
+            retry_until=at + timedelta(hours=1),
+        )
+        data = replace(
+            month,
+            collected_at=at,
+            readings=readings,
+            raw_payload=json.dumps(
+                {"items": [{"date": r.timestamp.isoformat(), "total": 1.5} for r in readings]}
+            ),
+        )
+        assert run_admitted_epias_job(job.pk, fetch=lambda *_, answer=data: answer, now=at) == (
+            i == 0
+        )
+        snapshot = EpiasSnapshot.objects.get(job=job, target_date=day)
+        assert (snapshot.complete, len(snapshot.readings)) == (i == 0, (21, 5, 0)[i])
+        if not i:
+            original_id = snapshot.pk
+    cutoff = AFTERNOON + timedelta(hours=1)
+    evidence = batched_meter_evidence({link.plant_id: window}, cutoff, {link.plant_id: link.plant})
+    assert evidence[link.plant_id].expected == {day}
+    rows, ids = select_measurements(config, start, end, cutoff)
+    assert [r.starts_at for r in rows] == [start + timedelta(hours=h) for h in range(3, 24)]
+    assert ids == [original_id]
+    assert select_plant_meter(link.plant, start, end, cutoff) == (rows, 0)

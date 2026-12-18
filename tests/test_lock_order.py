@@ -13,6 +13,7 @@ from django.db import connection, transaction
 from django.db.models import BooleanField, Case, Q, Value, When
 from django.db.models.expressions import RawSQL
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from psycopg.pq import TransactionStatus
 
@@ -25,9 +26,9 @@ from pyracast.accounts.retention import reclaim_signup
 from pyracast.epias import EpiasClient
 from pyracast.erasure import erase_account
 from pyracast.hosted_weather.models import WeatherIncident
-from pyracast.metering.code_state import plant_code_state
-from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
+from pyracast.metering.code_state import plant_code_state, workspace_code_state
+from pyracast.metering.directory_models import DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.models import LookupOutcome, PlantCodeProposal
 from pyracast.metering.operations import connect_epias
 from pyracast.metering.plant_codes import connect_accepted_proposal, connect_proposal
@@ -51,6 +52,7 @@ from tests.support.lock_order import (
     LockOrder,
     lock_order,
 )
+from tests.support.market_directory import publish
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected, disconnect
 from tests.support.morning import Morning
 from tests.support.morning import morning as morning
@@ -164,6 +166,16 @@ def acceptance(
     return lambda: accept_workspace_invitation(guest, "guest-token")
 
 
+def _shared_heads_after_workspace(queries: CaptureQueriesContext) -> None:
+    locks = [q["sql"] for q in queries if "FOR UPDATE" in q["sql"] or "FOR SHARE" in q["sql"]]
+    (share,) = [i for i, sql in enumerate(locks) if "FOR SHARE" in sql]
+    assert "metering_directoryhead ORDER BY scope FOR SHARE" in locks[share]
+    assert any("plants_plant" in sql for sql in locks[:share])
+    assert not any(
+        "metering_marketaccount" in sql or "metering_directoryrefresh" in sql for sql in locks
+    )
+
+
 def test_connection_writers_lock_the_operator_before_the_workspace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -181,10 +193,22 @@ def test_connection_writers_lock_the_operator_before_the_workspace(
             expected_version=plant_code_state(plant).version,
             provider_plant_id=PROVIDER_PLANT.id,
         )
-    assert reserve(NOW) == ("look_up_eic", lookup.pk)
+    with lock_order() as published, CaptureQueriesContext(connection) as queries:
+        for scope in DirectoryScope:
+            assert (
+                publish(scope, cast(EpiasClient, FixtureClient()), timezone.now()).status
+                == "succeeded"
+            )
+    assert not published.locked & (WORKSPACE | {PERSON})
+    locks = [q["sql"] for q in queries if "FOR UPDATE" in q["sql"]]
+    for index, sql in enumerate(locks):
+        if "metering_directoryhead" in sql:
+            assert "metering_marketaccount" in locks[index - 1]
+            assert "metering_directoryrefresh" in locks[index + 1]
+    assert sum("metering_directoryhead" in sql for sql in locks) == 2
     with lock_order() as verified:
-        run_eic_lookup(lookup.pk, client=cast(EpiasClient, FixtureClient()))
-    with lock_order() as connected_order:
+        reconcile_market_directory(timezone.now())
+    with lock_order() as connected_order, CaptureQueriesContext(connection) as statements:
         connect_proposal(
             Platform(system.admin),
             system.tenant.pk,
@@ -193,6 +217,7 @@ def test_connection_writers_lock_the_operator_before_the_workspace(
             proposal_id=lookup.pk,
             expected_version=plant_code_state(plant).version,
         )
+    _shared_heads_after_workspace(statements)
     for order in (queued, verified, connected_order):
         assert PERSON in order.locked
         assert order.locked & WORKSPACE
@@ -210,17 +235,25 @@ def test_automatic_connection_locks_the_workspace_without_a_person(
         outcome=LookupOutcome.MATCHED,
         provider_plant_id=PROVIDER_PLANT.id,
         epias_name=PROVIDER_PLANT.name,
+        offer_realtime_id=PROVIDER_PLANT.id,
+        offer_registered_name=PROVIDER_PLANT.name,
         looked_up_at=NOW,
     )
-    version = plant_code_state(plant).version
+    version = workspace_code_state(plant).version
     PlantCodeProposal.objects.filter(pk=lookup.pk).update(
+        accepted_eic=lookup.eic,
+        accepted_realtime_id=PROVIDER_PLANT.id,
+        accepted_registered_name=PROVIDER_PLANT.name,
         accepted_by=system.member,
         accepted_at=NOW,
         accepted_origin="workspace",
         accepted_version=version,
     )
-    with lock_order() as order:
+    for scope in DirectoryScope:
+        publish(scope, cast(EpiasClient, FixtureClient()), timezone.now())
+    with lock_order() as order, CaptureQueriesContext(connection) as statements:
         assert connect_accepted_proposal(lookup.pk)
+    _shared_heads_after_workspace(statements)
     assert PERSON not in order.locked
     assert order.locked & WORKSPACE
     assert order.late == []
@@ -1131,6 +1164,64 @@ def test_replacements_lock_the_workspace_before_units_without_locking_people(
     ] == list(tables) * 2
 
 
+def test_directory_and_resolution_lock_the_workspace_before_the_meter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.metering.operations import resolve_settlement_contradiction
+    from tests.support.meter_periods import Meter, attach
+    from tests.support.metering import NEXT_NIGHT
+    from tests.support.metering_settlement import SETTLEMENT, SettlementClient
+
+    def meter_locks(queries: CaptureQueriesContext) -> list[str]:
+        return [
+            match[1]
+            for row in queries
+            if (
+                match := re.search(
+                    r'FROM "(regions_region|plants_plant|metering_epiasconnection)" .*FOR UPDATE',
+                    row["sql"],
+                )
+            )
+        ]
+
+    system, plant = make_plant(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(settlement=21))
+    attach(monkeypatch, plant, system.admin, NOW, Meter())
+    night = NEXT_NIGHT + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: night)
+    for scope in DirectoryScope:
+        assert publish(scope, cast(EpiasClient, SettlementClient()), night).status == "succeeded"
+    with lock_order() as scheduled, CaptureQueriesContext(connection) as applied:
+        reconcile_market_directory(night)
+    expected = ["regions_region", "plants_plant", "metering_epiasconnection"]
+    assert meter_locks(applied) == expected
+    assert PERSON not in scheduled.locked
+    assert scheduled.locked & WORKSPACE
+    assert scheduled.late == []
+    state = plant_code_state(plant)
+    assert state.contradiction
+    with lock_order() as queued, CaptureQueriesContext(connection) as requested:
+        assert resolve_settlement_contradiction(
+            plant.pk,
+            access=Platform(system.admin),
+            expected_version=state.version,
+            contradiction_id=state.contradiction.evidence_id,
+            provider_plant_id=link.provider_plant_id,
+            settlement_plant_id=SETTLEMENT.id,
+        )
+    assert meter_locks(requested) == expected
+    with lock_order() as verified, CaptureQueriesContext(connection) as finished:
+        reconcile_market_directory(night)
+    assert meter_locks(finished) == [*expected, "plants_plant", "plants_plant"]
+    for order in (queued, verified):
+        assert PERSON in order.locked
+        assert order.locked & WORKSPACE
+        assert order.late == []
+    assert plant_code_state(plant).contradiction is None
+
+
 def test_raising_point_limits_takes_the_feed_and_its_counters_before_settings(
     weather: WeatherScenario,
 ) -> None:
@@ -1180,3 +1271,52 @@ def test_withdrawal_and_site_validity_obey_weather_lock_order(weather: WeatherSc
         )
     assert any(1 in row and 3 in row for row in locks)
     assert any(0 in row and 1 in row and 3 in row for row in locks)
+
+
+@pytest.mark.parametrize("warning", [False, True])
+def test_plant_notice_waits_for_authority_and_observes_a_committed_demotion(
+    warning: bool,
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.notifications.outbox import send_outbound_mail
+    from pyracast.plants.approval import decide_review
+    from pyracast.purge_warning import warn_before_purge
+    from pyracast.trash import purge_due_of, trash_region
+    from tests.support.concurrency import behind_open_transaction
+
+    system = make_system()
+    person = system.member
+    person.email = "original@example.com"
+    person.save(update_fields=["email"])
+    EmailAddress.objects.create(user=person, email=person.email, primary=True, verified=True)
+    Plant.objects.create(region=system.region, name="North")
+    if warning:
+        region = trash_region(Member(person), system.tenant.pk, system.region.pk)
+        now = purge_due_of(region) - timedelta(days=1)
+        assert warn_before_purge(now) == 1
+    else:
+        assert decide_review(system.admin, system.region.pk, "reject", reason="Check position")
+        now = timezone.now()
+    notice = OutboundMail.objects.get()
+
+    def demote() -> None:
+        Tenant.objects.select_for_update().get(pk=system.tenant.pk)
+        Membership.objects.filter(user=person, tenant=system.tenant).update(
+            role=WorkspaceRole.VIEWER
+        )
+
+    def send() -> bool:
+        with lock_order() as order:
+            sent = send_outbound_mail(notice.pk, now)
+        assert order.late == []
+        assert {PERSON, *WORKSPACE} <= order.locked
+        return sent
+
+    _, sent = behind_open_transaction(demote, send, expect_waiter="blocks")
+    assert not sent
+    notice.refresh_from_db()
+    assert (notice.status, notice.last_error, notice.transmit_started_at) == (
+        "skipped",
+        "recipient_unavailable",
+        None,
+    )

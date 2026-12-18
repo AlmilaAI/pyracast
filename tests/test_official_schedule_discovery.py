@@ -173,7 +173,9 @@ def test_discovery_archives_dated_plant_evidence_and_audits_basis_separately(
         assert server.calls == []
         server.pms_units[0]["id"] = 941
         server.bulk_rows[0]["id"] = 941
-        snapshot = collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
+        receipt = collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
+        assert receipt is not None
+        snapshot = receipt.snapshot
         assert snapshot is not None
         assert snapshot.unit_series[0]["pms_plant_id"] == 92
         assert snapshot.unit_series[0]["uevcb_id"] == 941

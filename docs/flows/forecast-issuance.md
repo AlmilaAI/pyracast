@@ -57,6 +57,8 @@ per plant for today and the following two days.
   (`layout_sha256`, checked on replay when present) and outage revisions known at the meter cutoff
   (live slot or estimate request time). A station count change alone adds no dated fact. Replays read
   pinned outage revisions or, for older issues without pins, the records known at the cutoff.
+  Issues using meter editions pin withdrawals too, including an empty set. Later notices cannot change
+  replay. The input export includes meter lineage and weather availability.
 - Every check, retry and reclaim reads the same outage revisions: claims and outage writers lock the plant row
   (`lock_incident_plant`) so no revision stamped by the slot appears after the first claim. A capacity save
   takes the same lock, as it is checked against partial outages. A writer that skips that lock breaks this.

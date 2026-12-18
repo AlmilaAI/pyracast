@@ -6,6 +6,7 @@ from django.db.models.functions import Cast
 
 from pyracast.accounts.models import (
     EVENT_MAIL,
+    PLANT_NOTICE_MAIL,
     OutboundMail,
     Tenant,
     WorkspaceAdminChange,
@@ -16,7 +17,7 @@ from pyracast.accounts.models import (
 from pyracast.background.lease import claimable
 from pyracast.json_transforms import KT
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
-from pyracast.regions.models import AuditEvent, Region, active_region
+from pyracast.regions.models import AuditEvent, active_region
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
@@ -41,29 +42,21 @@ def scoped_mail() -> QuerySet[ScopedMail]:
         OutboundMail.objects.alias(event_key=Cast(KT("context__subject_id"), BigIntegerField()))
         .annotate(
             region_key=Case(
-                When(kind=Kind.PURGE_WARNING, then=F("event_key")),
                 When(
-                    kind__in=(Kind.PLANT_APPROVED, Kind.PLANT_REJECTED, Kind.PLANT_SUSPENDED),
-                    then=Subquery(AuditEvent.objects.filter(pk=subject).values("region_id")),
+                    kind__in=PLANT_NOTICE_MAIL,
+                    then=Subquery(
+                        AuditEvent.objects.filter(pk=OuterRef("audit_event_id")).values("region_id")
+                    ),
                 ),
                 output_field=BigIntegerField(),
             ),
             workspace_key=Case(
                 When(kind=Kind.WORKSPACE_INVITATION, then=F("invitation__tenant_id")),
-                When(
-                    kind=Kind.PURGE_WARNING,
-                    then=Subquery(Region.objects.filter(pk=subject).values("tenant_id")),
-                ),
+                When(kind__in=PLANT_NOTICE_MAIL, then=F("tenant_id")),
                 When(
                     kind__in=(Kind.WORKSPACE_ADMIN_ASSIGNED, Kind.WORKSPACE_ADMIN_RELEASED),
                     then=Subquery(
                         WorkspaceAdminChange.objects.filter(pk=subject).values("tenant_id")
-                    ),
-                ),
-                When(
-                    kind__in=EVENT_MAIL,
-                    then=Subquery(
-                        AuditEvent.objects.filter(pk=subject).values("region__tenant_id")
                     ),
                 ),
                 output_field=BigIntegerField(),
