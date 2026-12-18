@@ -13,28 +13,39 @@ from pyracast.epias import AUTH_URL, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import market_admission, official_schedules
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.directory_reconcile import reconcile_market_directory
-from pyracast.metering.market_admission import grant, may_claim, next_unit_turn, reserve
+from pyracast.metering.market_admission import (
+    finish_permit,
+    grant,
+    may_claim,
+    next_unit_turn,
+    reserve,
+)
 from pyracast.metering.market_directory import run_market_directory_refresh
 from pyracast.metering.market_priority import DISCOVERY, PLAN, PUBLICATION
 from pyracast.metering.models import (
     DirectoryRefresh,
     EpiasCollectionJob,
     MarketAccount,
+    OfficialEdition,
     OfficialRequest,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_acquisition import Scope, demand
 from pyracast.metering.official_publication_runtime import run_official_publication
 from pyracast.metering.official_schedule_discovery import (
     enqueue_discovery,
     run_official_schedule_discovery,
 )
-from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+from pyracast.metering.official_schedule_runtime import (
+    claim_official_schedule,
+    run_official_schedule_job,
+)
 from pyracast.metering.official_schedules import configure_official_schedule
 from pyracast.metering.plant_codes import propose_code
 from pyracast.trash import RETENTION, purge_expired, trash_region
-from tests.support.concurrency import paused_in
+from tests.support.concurrency import behind_open_transaction, paused_in, row_locked_elsewhere
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
@@ -258,3 +269,88 @@ def test_next_unit_turn_refuses_expired_or_replaced_permit_without_touching_succ
     assert not replaced.value.retryable
     account = MarketAccount.objects.get(pk=1)
     assert (account.work_id, account.lease_token) == (2, successor)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_reserved_plan_claims_when_five_leading_plans_are_locked_elsewhere(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    mapping = manual_mapping(system, plant)
+    reserved = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=TODAY - timedelta(days=5),
+        available_at=NOW,
+        retry_until=NOW + timedelta(minutes=25),
+    )
+    assert reserve(NOW, PLAN) == (PLAN, reserved.pk)
+    ahead = [
+        OfficialScheduleJob.objects.create(
+            mapping=mapping,
+            target_date=TODAY - timedelta(days=i),
+            available_at=NOW,
+            retry_until=NOW + timedelta(minutes=10),
+        )
+        for i in range(5)
+    ]
+    ahead_ids = [job.pk for job in ahead]
+    _, lease = behind_open_transaction(
+        lambda: list(OfficialScheduleJob.objects.filter(pk__in=ahead_ids).select_for_update()),
+        lambda: claim_official_schedule(reserved.pk, NOW),
+        expect_waiter="returns",
+    )
+    assert lease is not None
+    assert lease.job.pk == reserved.pk
+    assert finish_permit(lease.token, NOW)
+    account = MarketAccount.objects.get(pk=1)
+    assert (account.kind, account.work_id, account.lease_token, account.reserved_until) == (
+        "",
+        None,
+        None,
+        None,
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_reserved_publication_skips_locked_leaders_and_runs_after_probe_budget() -> None:
+    provider = JobProvider()
+    target = demand(Scope("plant_list", TODAY, {}), NOW, "catalogue")
+    assert reserve(NOW, PUBLICATION) == (PUBLICATION, target.pk)
+    ahead = [
+        demand(
+            Scope("plant_list", TODAY - timedelta(days=i + 1), {}),
+            NOW - timedelta(minutes=5 - i),
+            "catalogue",
+        )
+        for i in range(5)
+    ]
+    ahead_ids = [row.pk for row in ahead]
+    _, collected = behind_open_transaction(
+        lambda: list(OfficialRequest.objects.filter(pk__in=ahead_ids).select_for_update()),
+        lambda: run_official_publication(target.pk, now=NOW, client=provider),
+        expect_waiter="returns",
+    )
+    assert collected is True
+    target.refresh_from_db()
+    assert target.status == "succeeded"
+    assert (
+        list(OfficialRequest.objects.filter(pk__in=ahead_ids).values_list("status", flat=True))
+        == ["pending"] * 5
+    )
+
+    with row_locked_elsewhere(OfficialRequest, ahead[0].pk):
+        assert reserve(NOW, PUBLICATION) == (PUBLICATION, ahead[1].pk)
+        assert run_official_publication(ahead[1].pk, now=NOW, client=provider)
+    ahead[1].refresh_from_db()
+    assert ahead[1].status == "succeeded"
+    assert OfficialRequest.objects.get(pk=ahead[0].pk).status == "pending"
+    assert provider.calls == [("plant_list", TODAY), ("plant_list", TODAY - timedelta(days=2))]
+    assert OfficialEdition.objects.count() == 2
+    account = MarketAccount.objects.get(pk=1)
+    assert (account.kind, account.work_id, account.lease_token, account.reserved_until) == (
+        "",
+        None,
+        None,
+        None,
+    )

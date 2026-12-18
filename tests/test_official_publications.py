@@ -637,7 +637,9 @@ def test_concurrent_catalogue_claims_share_one_request_and_one_observation() -> 
     assert first == second
     provider = JobProvider()
     public = OfficialPublications(provider, Acquisition(Clock(NOW)))
-    assert public.catalogue(scope, None) == public.catalogue(scope, None)
+    observed = public.catalogue(scope, None)
+    reused = public.catalogue(scope, None)
+    assert reused == observed
     assert provider.calls == [("units_by_org", TODAY)]
     assert OfficialAttempt.objects.get().request_id == first
     assert OfficialReceipt.objects.count() == 1
