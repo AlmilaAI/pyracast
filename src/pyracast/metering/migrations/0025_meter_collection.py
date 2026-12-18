@@ -1,9 +1,58 @@
+from calendar import monthrange
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
 import django.db.models.deletion
 from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.state import StateApps
+from django.db.models import Exists, F, OuterRef, Q
+from django.utils import timezone
 
 from pyracast import schema_objects
+from pyracast.db import fire_deferred_checks
+
+_ISTANBUL = ZoneInfo("Europe/Istanbul")
+_REALTIME = "realtime_generation"
+_SETTLEMENT = "settlement_injection"
+_CONTRACT = "hour-start-istanbul-v1"
+_HORIZON_DAYS = 90
+_SETTLEMENT_MONTHS = 12
+_HISTORY_DAYS = 366
+
+
+def _calendar_month(day: date) -> tuple[date, date]:
+    return day.replace(day=1), day.replace(day=monthrange(day.year, day.month)[1])
+
+
+def _completed_month(today: date, offset: int) -> tuple[date, date]:
+    year, month_index = divmod(today.year * 12 + today.month - 1 - offset, 12)
+    return _calendar_month(date(year, month_index + 1, 1))
+
+
+def _horizon(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:
+    if settlement:
+        return tuple(_completed_month(today, offset) for offset in range(1, _SETTLEMENT_MONTHS + 1))
+    return tuple(
+        (day, day) for offset in range(1, _HORIZON_DAYS + 1) for day in (today - timedelta(offset),)
+    )
+
+
+def _entry_floor(day: date, *, settlement: bool) -> date:
+    if settlement:
+        return max(
+            _completed_month(day, _SETTLEMENT_MONTHS)[0],
+            day - timedelta(days=_HISTORY_DAYS),
+        )
+    return day - timedelta(days=_HORIZON_DAYS)
+
+
+def _nightly_window(now: datetime) -> tuple[datetime, datetime] | None:
+    today = now.astimezone(_ISTANBUL).date()
+    start = datetime.combine(today, time(0, 0), _ISTANBUL).astimezone(UTC)
+    end = datetime.combine(today, time(9, 0), _ISTANBUL).astimezone(UTC)
+    return (start, end) if start <= now < end else None
 
 
 def _dedupe_slots_for_rollback(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -13,6 +62,7 @@ def _dedupe_slots_for_rollback(apps: StateApps, schema_editor: BaseDatabaseSchem
     rows = list(
         jobs.objects.values_list(
             "id",
+            "subscription_id",
             "connection_id",
             "connection_revision",
             "configuration_id",
@@ -21,17 +71,328 @@ def _dedupe_slots_for_rollback(apps: StateApps, schema_editor: BaseDatabaseSchem
             "scheduled_for",
         )
     )
-    rows.sort(key=lambda row: (row[0] in referenced, row[0]), reverse=True)
+    rows.sort(key=lambda row: (row[0] in referenced, row[1] is None, -row[0]), reverse=True)
     seen: set[tuple[object, ...]] = set()
     removable: list[int] = []
-    for row_id, *slot in rows:
+    for row_id, subscription_id, *slot in rows:
         key = tuple(slot)
-        if key in seen:
+        if key in seen and subscription_id is not None and row_id not in referenced:
             removable.append(row_id)
         else:
             seen.add(key)
     jobs.objects.filter(pk__in=removable).delete()
-    schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    fire_deferred_checks(schema_editor)
+
+
+def _seed_feed(
+    apps: StateApps,
+    kind: str,
+    eic: str,
+    provider_id: int,
+    now: datetime,
+    today: date,
+    window: tuple[datetime, datetime] | None,
+) -> Any:
+    MeterCollection = apps.get_model("metering", "MeterCollection")
+    MeterPeriod = apps.get_model("metering", "MeterPeriod")
+    MeterPublication = apps.get_model("metering", "MeterPublication")
+    MeterRequirement = apps.get_model("metering", "MeterRequirement")
+    MeterWithdrawal = apps.get_model("metering", "MeterWithdrawal")
+
+    feed, _ = MeterCollection.objects.get_or_create(
+        provider="epias",
+        source_kind=kind,
+        timezone_name=_ISTANBUL.key,
+        eic=eic,
+        provider_plant_id=provider_id,
+        public_scope_key="",
+        contract_version=_CONTRACT,
+        defaults={"status": "active", "opened_at": now},
+    )
+    settlement = kind == _SETTLEMENT
+    pub_query = MeterPublication.objects.select_related("edition", "receipt").filter(
+        edition__provider="epias",
+        edition__product=kind,
+        edition__market_zone=_ISTANBUL.key,
+        edition__provider_identifier=provider_id,
+        edition__normalization_contract=_CONTRACT,
+        available_at__lte=now,
+        receipt__outcome="admitted",
+        receipt__edition_id=F("edition_id"),
+        receipt__request__eic=eic,
+    )
+    if not settlement:
+        pub_query = pub_query.filter(edition__wire_end_day=F("edition__wire_start_day"))
+    publications = list(pub_query.order_by("available_at", "pk"))
+    withdrawn: set[int] = set()
+    if publications:
+        withdrawn = set(
+            MeterWithdrawal.objects.filter(
+                edition_id__in=[pub.edition_id for pub in publications],
+                effective_at__lte=now,
+            ).values_list("edition_id", flat=True)
+        )
+    held: dict[tuple[date, date], Any] = {}
+    for pub in publications:
+        edition = pub.edition
+        slot = (edition.wire_start_day, edition.wire_end_day)
+        if edition.pk in withdrawn:
+            held.pop(slot, None)
+        else:
+            held[slot] = pub
+
+    slots = _horizon(today, settlement=settlement)
+    to_create = []
+    for slot in sorted(set(slots) | set(held), reverse=True):
+        pub = held.get(slot)
+        if pub is not None:
+            edition = pub.edition
+            missing = max(0, edition.expected_hours - edition.reported_hours)
+            coverage = (
+                "complete"
+                if edition.period_complete
+                else ("empty" if edition.reported_hours == 0 else "partial")
+            )
+            to_create.append(
+                MeterPeriod(
+                    collection=feed,
+                    period_start=slot[0],
+                    period_end=slot[1],
+                    coverage_state=coverage,
+                    missing_hours=missing,
+                    latest_receipt_id=pub.receipt_id,
+                    latest_complete_at=pub.available_at if edition.period_complete else None,
+                    latest_checked_at=pub.available_at,
+                )
+            )
+        else:
+            to_create.append(
+                MeterPeriod(
+                    collection=feed,
+                    period_start=slot[0],
+                    period_end=slot[1],
+                    coverage_state="unknown",
+                )
+            )
+    by_slot = {
+        (period.period_start, period.period_end): period
+        for period in MeterPeriod.objects.bulk_create(to_create)
+    }
+
+    requirements = []
+    for slot in slots:
+        if slot in held:
+            continue
+        period = by_slot[slot]
+        urgent = window is not None and kind == _REALTIME and slot == slots[0]
+        requirements.append(
+            MeterRequirement(
+                period=period,
+                check_key="initial",
+                reason="initial",
+                background=not urgent,
+                status="pending",
+                scheduled_for=now,
+                available_at=now,
+                retry_until=window[1] if urgent and window is not None else None,
+            )
+        )
+    MeterRequirement.objects.bulk_create(requirements)
+    return feed
+
+
+def cutover_existing_connections(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    MarketAccount = apps.get_model("metering", "MarketAccount")
+    EpiasCollectionJob = apps.get_model("metering", "EpiasCollectionJob")
+    EpiasConnection = apps.get_model("metering", "EpiasConnection")
+    EpiasConnectionRevision = apps.get_model("metering", "EpiasConnectionRevision")
+    EpiasMeterEvidence = apps.get_model("metering", "EpiasMeterEvidence")
+    MeterSubscription = apps.get_model("metering", "MeterSubscription")
+
+    now = timezone.now()
+    today = now.astimezone(_ISTANBUL).date()
+    window = _nightly_window(now)
+
+    MarketAccount.objects.filter(kind="collect_epias").filter(
+        Q(lease_token__isnull=False)
+        | Q(lease_expires_at__isnull=False)
+        | Q(reserved_until__isnull=False)
+    ).update(
+        kind="",
+        work_id=None,
+        reserved_until=None,
+        lease_token=None,
+        lease_expires_at=None,
+    )
+    EpiasCollectionJob.objects.filter(subscription__isnull=True).filter(
+        Q(status__in=("pending", "awaiting_publication", "running"))
+        | Q(lease_token__isnull=False)
+        | Q(lease_expires_at__isnull=False)
+    ).update(
+        status="superseded",
+        lease_token=None,
+        lease_expires_at=None,
+        dispatched_at=None,
+        active_meter_request_id=None,
+    )
+
+    candidates = list(
+        EpiasConnection.objects.filter(
+            enabled=True,
+            provider_plant_id__gte=1,
+            plant__region__deleted_at__isnull=True,
+            plant__region__status="approved",
+            plant__region__approved_revision__isnull=False,
+            plant__region__revision=F("plant__region__approved_revision"),
+            plant__current_configuration__isnull=False,
+            plant__current_configuration__plant_id=F("plant_id"),
+            plant__current_configuration__region_id=F("plant__region_id"),
+            plant__current_configuration__region_revision=F("plant__region__approved_revision"),
+        )
+        .select_related("plant")
+        .order_by("pk")
+    )
+    if not candidates:
+        fire_deferred_checks(schema_editor)
+        return
+
+    contradicted_ids = set(
+        EpiasMeterEvidence.objects.filter(
+            connection_id__in=[link.pk for link in candidates],
+            outcome="contradicted",
+        )
+        .filter(~Exists(EpiasMeterEvidence.objects.filter(resolves_id=OuterRef("pk"))))
+        .values_list("connection_id", flat=True)
+    )
+
+    eligible: list[tuple[Any, Any, dict[str, int]]] = []
+    for link in candidates:
+        current_rev = EpiasConnectionRevision.objects.filter(
+            connection_id=link.pk,
+            revision=link.revision,
+            eic=link.eic,
+            provider_plant_id=link.provider_plant_id,
+        ).first()
+        if current_rev is None:
+            continue
+        products: dict[str, int] = {_REALTIME: link.provider_plant_id}
+        if (
+            link.settlement_plant_id is not None
+            and link.settlement_plant_id >= 1
+            and link.pk not in contradicted_ids
+        ):
+            latest_ev = (
+                EpiasMeterEvidence.objects.filter(
+                    connection_id=link.pk,
+                    connection_revision_id=current_rev.pk,
+                )
+                .order_by("-effective_at", "-known_at", "-pk")
+                .first()
+            )
+            if (
+                latest_ev is not None
+                and latest_ev.outcome == "established"
+                and latest_ev.settlement_plant_id == link.settlement_plant_id
+            ):
+                products[_SETTLEMENT] = link.settlement_plant_id
+        eligible.append((link, current_rev, products))
+
+    identities = sorted(
+        {
+            (kind, link.eic, number)
+            for link, _, products in eligible
+            for kind, number in products.items()
+        }
+    )
+    feeds = {key: _seed_feed(apps, *key, now, today, window) for key in identities}
+
+    for link, current_rev, products in eligible:
+        period_start = current_rev.meter_period_start
+        first_rev = (
+            EpiasConnectionRevision.objects.filter(
+                connection_id=link.pk,
+                revision=period_start,
+            ).first()
+            or current_rev
+        )
+
+        def earliest_scheduled(
+            conn_id: int,
+            start_rev: int,
+            end_rev: int,
+            eic: str,
+            kind: str,
+            number: int,
+            *,
+            fallback: datetime,
+        ) -> datetime:
+            found = (
+                EpiasCollectionJob.objects.filter(
+                    connection_id=conn_id,
+                    connection_revision__gte=start_rev,
+                    connection_revision__lte=end_rev,
+                    source_kind=kind,
+                    provider_plant__id=number,
+                    provider_plant__eic=eic,
+                )
+                .order_by("scheduled_for")
+                .values_list("scheduled_for", flat=True)
+                .first()
+            )
+            return found if found is not None else fallback
+
+        rt_entered = earliest_scheduled(
+            link.pk,
+            period_start,
+            link.revision,
+            link.eic,
+            _REALTIME,
+            products[_REALTIME],
+            fallback=first_rev.connected_at,
+        )
+        rt_day = rt_entered.astimezone(_ISTANBUL).date()
+        MeterSubscription.objects.get_or_create(
+            connection=link,
+            meter_period_start=period_start,
+            source_kind=_REALTIME,
+            defaults={
+                "collection": feeds[_REALTIME, link.eic, products[_REALTIME]],
+                "plant_id": link.plant_id,
+                "entered_at": rt_entered,
+                "entry_market_day": rt_day,
+                "entry_floor_day": _entry_floor(rt_day, settlement=False),
+                "settlement_enriched_at": None,
+                "active": True,
+            },
+        )
+        if _SETTLEMENT in products:
+            st_id = products[_SETTLEMENT]
+            st_entered = earliest_scheduled(
+                link.pk,
+                period_start,
+                link.revision,
+                link.eic,
+                _SETTLEMENT,
+                st_id,
+                fallback=now,
+            )
+            st_day = st_entered.astimezone(_ISTANBUL).date()
+            MeterSubscription.objects.get_or_create(
+                connection=link,
+                meter_period_start=period_start,
+                source_kind=_SETTLEMENT,
+                defaults={
+                    "collection": feeds[_SETTLEMENT, link.eic, st_id],
+                    "plant_id": link.plant_id,
+                    "entered_at": st_entered,
+                    "entry_market_day": st_day,
+                    "entry_floor_day": _entry_floor(st_day, settlement=True),
+                    "settlement_enriched_at": st_entered if st_entered > rt_entered else None,
+                    "active": True,
+                },
+            )
+
+    fire_deferred_checks(schema_editor)
 
 
 class Migration(migrations.Migration):
@@ -484,6 +845,16 @@ class Migration(migrations.Migration):
                 to="metering.meterrequirement",
             ),
         ),
+        migrations.AddField(
+            model_name="epiascollectionjob",
+            name="receipt",
+            field=models.ForeignKey(
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="+",
+                to="metering.meterreceipt",
+            ),
+        ),
         migrations.CreateModel(
             name="MeterSubscription",
             fields=[
@@ -541,9 +912,21 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="epiascollectionjob",
             constraint=models.UniqueConstraint(
-                condition=models.Q(("subscription__isnull", False)),
+                condition=models.Q(("requirement__isnull", False), ("subscription__isnull", False)),
                 fields=("subscription", "connection_revision", "configuration", "requirement"),
                 name="epiascollectionjob_projection_uniq",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="epiascollectionjob",
+            constraint=models.UniqueConstraint(
+                condition=models.Q(
+                    ("receipt__isnull", False),
+                    ("requirement__isnull", True),
+                    ("subscription__isnull", False),
+                ),
+                fields=("subscription", "connection_revision", "configuration", "receipt"),
+                name="epiascollectionjob_receipt_uniq",
             ),
         ),
         migrations.AddField(
@@ -993,4 +1376,5 @@ class Migration(migrations.Migration):
             ),
         ),
         *schema_objects.operations("metering", "0025_meter_collection"),
+        migrations.RunPython(cutover_existing_connections, migrations.RunPython.noop),
     )

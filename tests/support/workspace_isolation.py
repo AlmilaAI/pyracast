@@ -3657,6 +3657,27 @@ class Comparison:
                 "check_key",
             )
         }
+        receipts = {
+            pk: (
+                outcome,
+                product,
+                provider_id,
+                start.isoformat() if start else None,
+                end.isoformat() if end else None,
+                sha,
+            )
+            for pk, outcome, product, provider_id, start, end, sha in (
+                MeterReceipt.objects.values_list(
+                    "pk",
+                    "outcome",
+                    "edition__product",
+                    "edition__provider_identifier",
+                    "edition__wire_start_day",
+                    "edition__wire_end_day",
+                    "edition__content_sha256",
+                )
+            )
+        }
         for model, records in sorted(self.rows.items(), key=lambda pair: pair[0]._meta.label):
             pk = _primary_key(model)
             for row in records:
@@ -3670,6 +3691,8 @@ class Comparison:
                         row[column] = feeds[value]
                     elif target is MeterRequirement:
                         row[column] = checks[value]
+                    elif target is MeterReceipt:
+                        row[column] = receipts[value]
                     elif target is DirectoryEdition:
                         row[column] = DirectoryEdition.objects.values_list(
                             "scope", "content__content_sha256"

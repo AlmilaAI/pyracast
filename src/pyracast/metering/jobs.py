@@ -2,10 +2,12 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import TypedDict, cast
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -13,10 +15,15 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS
 from pyracast.background.failures import BACK_OFF
 from pyracast.background.lease import RELEASED, held, owns, release, take
-from pyracast.epias import TIMEZONE, EpiasCall, EpiasDay, EpiasError
+from pyracast.epias import TIMEZONE, EpiasCall, EpiasDay, EpiasError, canonical_decimal
 from pyracast.metering import period_store
 from pyracast.metering.acquisition import expire_requirements, reconcile_completed_requirements
-from pyracast.metering.collection_models import ANSWERED, Coverage, MeterSubscription
+from pyracast.metering.collection_models import (
+    ANSWERED,
+    Coverage,
+    MeterPeriod,
+    MeterSubscription,
+)
 from pyracast.metering.market_priority import eligible_meter_jobs, open_meter_jobs
 from pyracast.metering.meter_periods import settlement_collection_eligible
 from pyracast.metering.models import (
@@ -113,23 +120,38 @@ def job_collects_current_meter(
 
 def _current(job: EpiasCollectionJob) -> bool:
     sub = job.subscription
+    if (
+        sub is None
+        or job.source_kind != sub.source_kind
+        or job.configuration.measurement_basis != MeasurementBasis.NET_EXPORT
+        or job.plant_id != sub.plant_id
+        or not matches(sub, job.connection)
+        or not eligible_meter_jobs().filter(pk=job.pk).exists()
+    ):
+        return False
     req = job.requirement
+    if req is not None:
+        return (
+            req.status in ANSWERED
+            and sub.collection_id == req.period.collection_id
+            and req.period.coverage_state != Coverage.CONFLICT
+            and not req.period.meterrequirement_set.filter(
+                status__in=ANSWERED, generation__gt=req.generation
+            ).exists()
+            and job.target_date == req.period.period_start
+            and (job.period_end_day or job.target_date) == req.period.period_end
+        )
     return (
-        sub is not None
-        and req is not None
-        and req.status in ANSWERED
-        and sub.collection_id == req.period.collection_id
-        and req.period.coverage_state != Coverage.CONFLICT
-        and not req.period.meterrequirement_set.filter(
-            status__in=ANSWERED, generation__gt=req.generation
-        ).exists()
-        and job.target_date == req.period.period_start
-        and (job.period_end_day or job.target_date) == req.period.period_end
-        and job.source_kind == sub.source_kind
-        and job.configuration.measurement_basis == MeasurementBasis.NET_EXPORT
-        and job.plant_id == sub.plant_id
-        and matches(sub, job.connection)
-        and eligible_meter_jobs().filter(pk=job.pk).exists()
+        job.receipt_id is not None
+        and MeterPeriod.objects.filter(
+            collection_id=sub.collection_id,
+            period_start=job.target_date,
+            period_end=job.period_end_day or job.target_date,
+            latest_receipt_id=job.receipt_id,
+        )
+        .exclude(coverage_state=Coverage.CONFLICT)
+        .exclude(meterrequirement__status__in=ANSWERED)
+        .exists()
     )
 
 
@@ -221,6 +243,32 @@ def _daily_production(
     return daily
 
 
+def _canonical_value(value: object) -> str | None:
+    if value is None:
+        return None
+    return canonical_decimal(Decimal(str(value)))
+
+
+def _normalized_readings(
+    readings: list[dict[str, object]],
+) -> list[tuple[datetime, datetime, str, str | None, str | None, bool]]:
+    return [
+        (
+            datetime.fromisoformat(str(row["period_start"])).astimezone(UTC),
+            datetime.fromisoformat(str(row["period_end"])).astimezone(UTC),
+            str(row["hour"]),
+            _canonical_value(row.get("total_mwh")),
+            _canonical_value(row.get("sun_mwh")),
+            bool(row.get("reported", True)),
+        )
+        for row in readings
+    ]
+
+
+def _readings_equal(existing: list[dict[str, object]], incoming: list[dict[str, object]]) -> bool:
+    return existing == incoming or _normalized_readings(existing) == _normalized_readings(incoming)
+
+
 def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> None:
     data = receipt.data
     sub = cast(MeterSubscription, job.subscription)
@@ -242,6 +290,10 @@ def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> Non
             connection_id=job.connection_id,
             configuration_id=job.configuration_id,
             source_kind=job.source_kind,
+            provider_plant__id=data.plant.id,
+            provider_plant__eic=data.plant.eic,
+            job__provider_plant__id=data.plant.id,
+            job__provider_plant__eic=data.plant.eic,
             job__connection_revision__gte=sub.meter_period_start,
             job__connection_revision__lte=job.connection_revision,
             target_date__range=(data.day, data.end_day or data.day),
@@ -277,7 +329,9 @@ def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> Non
             known
             and not withdrawn_replace
             and (
-                not day.complete or known.content_sha256 == digest or known.readings == day.readings
+                not day.complete
+                or known.content_sha256 == digest
+                or _readings_equal(known.readings, day.readings)
             )
         ):
             continue
@@ -328,24 +382,45 @@ def run_epias_job(job_id: int, *, now: datetime | None = None) -> bool:
     return _publish(lease, clock)
 
 
+def _job_period_and_receipt(
+    job: EpiasCollectionJob, store: period_store.MeterPeriodStore
+) -> tuple[MeterPeriod, Receipt] | None:
+    req = job.requirement
+    if req is not None:
+        receipt = store.held(req)
+        return (req.period, receipt) if receipt is not None else None
+    sub = cast(MeterSubscription, job.subscription)
+    receipt_id = cast(int, job.receipt_id)
+    period = MeterPeriod.objects.select_related("collection").get(
+        collection_id=sub.collection_id,
+        period_start=job.target_date,
+        period_end=job.period_end_day or job.target_date,
+        latest_receipt_id=receipt_id,
+    )
+    receipt = period_store.held_receipt(receipt_id, period.collection)
+    return (period, receipt) if receipt is not None else None
+
+
 def _publish(lease: EpiasLease, clock: Clock) -> bool:
     with transaction.atomic():
         job = _locked_job(lease.job.pk)
         at = clock.now()
         if job is None or not owns(job, lease.token, EpiasJobStatus.RUNNING, at):
             return False
-        req = job.requirement
-        if not _current(job) or req is None:
+        if not _current(job):
             job.status = EpiasJobStatus.SUPERSEDED
         elif (
             period_store.store is None
-            or (receipt := period_store.store.held(req)) is None
-            or receipt.available_at > at
-            or not period_store.matches_period(receipt.data, req.period)
+            or (resolved := _job_period_and_receipt(job, period_store.store)) is None
+            or resolved[1].available_at > at
+            or not period_store.matches_period(resolved[1].data, resolved[0])
         ):
             job.status = EpiasJobStatus.PENDING
             job.available_at = at + BACK_OFF
         else:
+            _, receipt = resolved
+            if receipt.record is not None:
+                job.receipt = receipt.record
             job.attempt_ended_at = at
             _write_days(job, receipt, at)
         job.active_meter_request = None
@@ -363,7 +438,12 @@ def pending_epias_ids(now: datetime, *, limit: int = 100) -> list[int]:
         return []
     return list(
         open_meter_jobs(now)
-        .filter(subscription__active=True, requirement__status__in=ANSWERED, available_at__lte=now)
+        .filter(
+            Q(requirement__status__in=ANSWERED)
+            | Q(requirement__isnull=True, receipt__isnull=False),
+            subscription__active=True,
+            available_at__lte=now,
+        )
         .order_by("available_at", "pk")
         .values_list("pk", flat=True)[:limit]
     )

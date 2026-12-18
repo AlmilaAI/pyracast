@@ -25,16 +25,16 @@ which reading counts.
 
 ## Meter readings
 - Each provider, EIC, product, numeric ID, public scope, zone and hour contract shares one feed.
-  First subscription opens 90 completed real-time days or 12 full settlement months; collection
-  outlives the last plant. Reconnecting or editing active feeds projects held answers only.
-- Istanbul time governs market labels and 00:00–09:00 collection
-  ([IRRADIANCE.md](../IRRADIANCE.md)). Nightly work refreshes seven days and two completed months
-  (three on Mondays) and repairs up to 31 older gaps newest first. Sent pages count unless refused
-  for credentials or rate limits; three charged nights without valid answers open an incident, while
-  valid incomplete answers leave visible gaps. Ordinary checks allow three attempts; yesterday
-  retries half-hourly through 08:55, in-flight calls finish after 09:00, older rolling days allow
-  three publication checks and settlement waits for scheduled collection. Reopening restores
-  unfinished checks.
+  Opening seeds promoted non-withdrawn editions and requests remaining 90 real-time days or 12
+  settlement months; feeds outlive the last plant. Projection pins receipts, skips equal complete
+  snapshots and serves reconnects or edits from held answers.
+- Istanbul time governs labels and 00:00–09:00 collection ([IRRADIANCE.md](../IRRADIANCE.md)).
+  Nightly work refreshes seven days and two completed months (three on Mondays) unless answered
+  that night, repairing 31 older gaps newest first. Sent pages count unless refused for credentials
+  or rate limits; three charged nights without valid answers open an incident; incomplete valid
+  answers leave gaps. Ordinary checks allow three attempts; yesterday retries half-hourly through
+  08:55, in-flight calls finish after 09:00, older rolling days get three publication checks and
+  settlement waits for scheduled runs. Reopening restores unfinished checks.
 - Acquisition logs sends before transmission and commits whole days and months with permit
   settlement; publication stamps commit separately, and reconciliation recovers missing stamps and
   unfinished settlements without resending. Identical answers share an edition; conflicting

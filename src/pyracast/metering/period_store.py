@@ -6,6 +6,7 @@ from typing import Protocol, cast
 
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant, EpiasReading, SourceKind
 from pyracast.metering.collection_models import (
+    MeterCollection,
     MeterPeriod,
     MeterRequirement,
     MeterTransmission,
@@ -106,30 +107,36 @@ def _edition_day(receipt: MeterReceipt, edition: MeterEdition, plant: EpiasPlant
     )
 
 
+def receipt_from_record(receipt: MeterReceipt, feed: MeterCollection) -> Receipt | None:
+    if receipt.outcome != MeterReceiptOutcome.ADMITTED or receipt.edition_id is None:
+        return None
+    publication = (
+        MeterPublication.objects.select_related("edition")
+        .filter(edition_id=receipt.edition_id)
+        .first()
+    )
+    if publication is None:
+        return None
+    plant = EpiasPlant(feed.provider_plant_id, feed.eic, "", "")
+    return Receipt(
+        _edition_day(receipt, publication.edition, plant),
+        receipt.recorded_at,
+        publication=publication,
+        record=receipt,
+    )
+
+
+def held_receipt(receipt_id: int, feed: MeterCollection) -> Receipt | None:
+    receipt = (
+        MeterReceipt.objects.select_related("request", "edition").filter(pk=receipt_id).first()
+    )
+    return receipt_from_record(receipt, feed) if receipt is not None else None
+
+
 class PlatformMeterStore:
     def held(self, requirement: MeterRequirement) -> Receipt | None:
         receipt = _receipt_for(requirement)
-        if (
-            receipt is None
-            or receipt.outcome != MeterReceiptOutcome.ADMITTED
-            or receipt.edition_id is None
-        ):
-            return None
-        publication = (
-            MeterPublication.objects.select_related("edition")
-            .filter(edition_id=receipt.edition_id)
-            .first()
-        )
-        if publication is None:
-            return None
-        feed = requirement.period.collection
-        plant = EpiasPlant(feed.provider_plant_id, feed.eic, "", "")
-        return Receipt(
-            _edition_day(receipt, publication.edition, plant),
-            receipt.recorded_at,
-            publication=publication,
-            record=receipt,
-        )
+        return receipt_from_record(receipt, requirement.period.collection) if receipt else None
 
     def retain(self, requirement: MeterRequirement, receipt: Receipt) -> None:
         pass

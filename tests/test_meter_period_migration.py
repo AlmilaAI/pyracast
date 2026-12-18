@@ -334,6 +334,18 @@ def test_another_plants_connection_event_without_its_revision_keeps_the_code_apa
     matched_pair = second_plant(system, monkeypatch, name="Matched pair")
     reconnected_twice(monkeypatch, matched_pair, admin, NOW - 9 * HOUR, matched_code)
 
+    covered_before_cutover: set[tuple[int, str, date]] = set()
+    for link in EpiasConnection.objects.filter(enabled=True).select_related("plant"):
+        covered_before_cutover.update(
+            EpiasCollectionJob.objects.filter(
+                connection=link,
+                configuration_id=link.plant.current_configuration_id,
+            )
+            .filter(Q(connection_revision=link.revision) | Q(status=EpiasJobStatus.SUCCEEDED))
+            .exclude(status=EpiasJobStatus.SUPERSEDED)
+            .values_list("connection_id", "source_kind", "target_date")
+        )
+
     try:
         printed = record_periods(capsys)
         assert stored_starts(stray_pair) == [(1, 1), (2, 2)]
@@ -371,6 +383,18 @@ def test_a_skipped_connection_event_between_two_revisions_keeps_them_apart(
             NOW - hours * HOUR,
             code,
             skipped=skipped.get(name),
+        )
+
+    covered_before_cutover: set[tuple[int, str, date]] = set()
+    for link in EpiasConnection.objects.filter(enabled=True).select_related("plant"):
+        covered_before_cutover.update(
+            EpiasCollectionJob.objects.filter(
+                connection=link,
+                configuration_id=link.plant.current_configuration_id,
+            )
+            .filter(Q(connection_revision=link.revision) | Q(status=EpiasJobStatus.SUCCEEDED))
+            .exclude(status=EpiasJobStatus.SUPERSEDED)
+            .values_list("connection_id", "source_kind", "target_date")
         )
 
     try:
@@ -424,6 +448,18 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
     rowless.delete()
     candidate(plants["Listed evidence"], admin, [latest["Listed evidence"].pk])
 
+    covered_before_cutover: set[tuple[int, str, date]] = set()
+    for link in EpiasConnection.objects.filter(enabled=True).select_related("plant"):
+        covered_before_cutover.update(
+            EpiasCollectionJob.objects.filter(
+                connection=link,
+                configuration_id=link.plant.current_configuration_id,
+            )
+            .filter(Q(connection_revision=link.revision) | Q(status=EpiasJobStatus.SUCCEEDED))
+            .exclude(status=EpiasJobStatus.SUPERSEDED)
+            .values_list("connection_id", "source_kind", "target_date")
+        )
+
     try:
         printed = record_periods(capsys)
         starts = {name: stored_starts(plant) for name, plant in plants.items()}
@@ -448,48 +484,53 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
     assert "EPIAS meter periods: 1 joined, 5 kept apart." in printed
 
 
-def restore_test_calendars(now: datetime) -> list[int]:
+def restore_test_calendars(
+    now: datetime, covered_before_cutover: set[tuple[int, str, date]]
+) -> list[int]:
     from pyracast.metering.market_calendar import entry_floor
-    from pyracast.metering.meter_periods import meter_period_jobs, meter_period_start
+    from pyracast.metering.meter_periods import meter_period_start
     from pyracast.metering.models import MeterCollection, MeterRequirement, MeterSubscription
     from pyracast.metering.requirements import seed_collection
     from pyracast.metering.subscriptions import project_held
 
-    # Rolling back to the continuity migration drops the public calendars. Recreate the
-    # fixture's outstanding periods from the revisions proven by that migration.
+    # Align the cutover calendars with the fixture's pre-cutover coverage before projecting.
     queued: list[int] = []
     for link in EpiasConnection.objects.filter(enabled=True).select_related("plant"):
         day = link.updated_at.astimezone(TIMEZONE).date()
-        jobs = EpiasCollectionJob.objects.filter(
-            meter_period_jobs(link),
-            Q(connection_revision=link.revision) | Q(status=EpiasJobStatus.SUCCEEDED),
-            configuration_id=link.plant.current_configuration_id,
-        )
         for kind, number in (
             (REALTIME, link.provider_plant_id),
             (SETTLEMENT, link.settlement_plant_id),
         ):
             if number is None:
                 continue
-            feed = MeterCollection.objects.create(
-                eic=link.eic, source_kind=kind, provider_plant_id=number, opened_at=link.updated_at
+            feed, created = MeterCollection.objects.get_or_create(
+                eic=link.eic,
+                source_kind=kind,
+                provider_plant_id=number,
+                defaults={"opened_at": link.updated_at},
             )
-            seed_collection(feed, link.updated_at)
+            if created:
+                seed_collection(feed, link.updated_at)
+            covered_days = {
+                target
+                for conn_id, job_kind, target in covered_before_cutover
+                if conn_id == link.pk and job_kind == kind
+            }
             MeterRequirement.objects.filter(
+                Q(period__period_start__in=covered_days) | Q(period__period_start__gte=day),
                 period__collection=feed,
-                period__period_start__in=jobs.filter(source_kind=kind)
-                .exclude(status=EpiasJobStatus.SUPERSEDED)
-                .values("target_date"),
             ).update(status="superseded")
-            sub = MeterSubscription.objects.create(
+            sub, _ = MeterSubscription.objects.get_or_create(
                 connection=link,
-                plant_id=link.plant_id,
-                collection=feed,
                 source_kind=kind,
                 meter_period_start=meter_period_start(link),
-                entered_at=link.updated_at,
-                entry_market_day=day,
-                entry_floor_day=entry_floor(day, settlement=kind == SETTLEMENT),
+                defaults={
+                    "plant_id": link.plant_id,
+                    "collection": feed,
+                    "entered_at": link.updated_at,
+                    "entry_market_day": day,
+                    "entry_floor_day": entry_floor(day, settlement=kind == SETTLEMENT),
+                },
             )
             queued.extend(project_held(sub.pk, now))
     return queued
@@ -565,6 +606,18 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     held = second_plant(system, monkeypatch, name="Held")
     earlier_decision, earlier_stop, held_scan = held_with_earlier_facts(monkeypatch, system, held)
 
+    covered_before_cutover: set[tuple[int, str, date]] = set()
+    for link in EpiasConnection.objects.filter(enabled=True).select_related("plant"):
+        covered_before_cutover.update(
+            EpiasCollectionJob.objects.filter(
+                connection=link,
+                configuration_id=link.plant.current_configuration_id,
+            )
+            .filter(Q(connection_revision=link.revision) | Q(status=EpiasJobStatus.SUCCEEDED))
+            .exclude(status=EpiasJobStatus.SUPERSEDED)
+            .values_list("connection_id", "source_kind", "target_date")
+        )
+
     try:
         printed = record_periods(capsys)
         assert stored_starts(replaced) == [(1, 1), (2, 1), (3, 3), (4, 3)]
@@ -621,11 +674,15 @@ def test_the_migration_joins_only_revisions_the_stored_evidence_proves_continuou
     for module in ("acquisition", "market_directory", "official_schedules"):
         monkeypatch.setattr(f"pyracast.metering.{module}.get_epias_client", lambda: market)
     superseded = EpiasCollectionJob.objects.get(
-        plant=live, connection_revision=2, source_kind=SETTLEMENT, status=EpiasJobStatus.SUPERSEDED
+        plant=live,
+        connection_revision=2,
+        source_kind=SETTLEMENT,
+        target_date=date(2026, 8, 1),
+        status=EpiasJobStatus.SUPERSEDED,
     )
     assert superseded.target_date == date(2026, 8, 1)
     identifiers = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
-    queued = restore_test_calendars(after_release)
+    queued = restore_test_calendars(after_release, covered_before_cutover)
     superseded.refresh_from_db()
     assert superseded.status == EpiasJobStatus.SUPERSEDED
     added = EpiasCollectionJob.objects.exclude(pk__in=identifiers)
@@ -724,9 +781,23 @@ def test_migration_dates_only_what_the_connection_head_proves(
     pre_collection_fields = [
         f.attname
         for f in EpiasCollectionJob._meta.concrete_fields
-        if f.attname not in ("subscription_id", "requirement_id")
+        if f.attname not in ("subscription_id", "requirement_id", "receipt_id")
     ]
-    jobs = list(EpiasCollectionJob.objects.order_by("pk").values(*pre_collection_fields))
+    jobs = [
+        {
+            **row,
+            "status": "superseded",
+            "lease_token": None,
+            "lease_expires_at": None,
+            "dispatched_at": None,
+            "active_meter_request_id": None,
+        }
+        if row["status"] in ("pending", "awaiting_publication", "running")
+        or row["lease_token"] is not None
+        or row["lease_expires_at"] is not None
+        else row
+        for row in EpiasCollectionJob.objects.order_by("pk").values(*pre_collection_fields)
+    ]
     stamp = NOW + 4 * HOUR
     monkeypatch.setattr(timezone, "now", lambda: stamp)
     try:

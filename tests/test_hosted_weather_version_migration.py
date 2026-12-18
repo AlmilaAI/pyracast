@@ -228,10 +228,10 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
         if not account_released:
             expected_account = {
                 "id": 1,
-                "kind": "collect_epias",
-                "work_id": leased.pk,
-                "lease_token": leased.lease_token,
-                "lease_expires_at": leased.lease_expires_at,
+                "kind": "",
+                "work_id": None,
+                "lease_token": None,
+                "lease_expires_at": None,
                 "reserved_until": None,
                 "provider_pause_until": market.provider_pause_until,
                 "last_call": "plan",
@@ -270,10 +270,14 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
                 "last_call": "",
                 "last_call_status": "",
                 **job,
+                "status": "superseded",
+                "lease_token": None,
+                "lease_expires_at": None,
                 "background": classifications[job["id"]],
                 "dispatched_at": None,
                 "attempt_ended_at": None,
                 "requirement_id": None,
+                "receipt_id": None,
                 "subscription_id": None,
                 "active_meter_request_id": None,
             }
@@ -294,7 +298,8 @@ def test_background_upgrade_preserves_acquisitions_and_running_system_state(
         assert MarketAccount.objects.values().get() == expected_account
         assert not DispatcherStatus.objects.filter(pk="reconcile").exists()
         assert list(HostedRun.objects.order_by("pk").values()) == old_weather
-        assert list(EpiasCollectionJob.objects.order_by("pk").values()) == expected_jobs
+        replayed_jobs = [{**job, "background": False} for job in expected_jobs]
+        assert list(EpiasCollectionJob.objects.order_by("pk").values()) == replayed_jobs
         assert OfficialScheduleJob.objects.values().get(pk=market.pk) == migrated_market
     finally:
         forward()

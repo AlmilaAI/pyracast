@@ -1,13 +1,14 @@
 from datetime import date, datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Max, Q, QuerySet
+from django.db.models import F, Max, Q, QuerySet
 
 from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.collection_window import NIGHT_RETRY_DELAY, next_attempt_start
 from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import (
+    ANSWERED,
     OPEN,
     CallKind,
     CheckReason,
@@ -31,7 +32,12 @@ from pyracast.metering.market_calendar import (
     horizon,
     istanbul_nightly_window,
 )
-from pyracast.metering.models import MeterReceipt, MeterWithdrawal
+from pyracast.metering.models import (
+    MeterPublication,
+    MeterReceipt,
+    MeterReceiptOutcome,
+    MeterWithdrawal,
+)
 
 
 def open_meter_incidents() -> QuerySet[MeterIncident]:
@@ -133,8 +139,65 @@ def _periods(feed: MeterCollection, today: date) -> list[MeterPeriod]:
     return [known[slot] for slot in slots]
 
 
+def _hydrate_held_publications(feed: MeterCollection, now: datetime) -> None:
+    settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+    query = MeterPublication.objects.select_related("edition", "receipt").filter(
+        edition__provider=feed.provider,
+        edition__product=feed.source_kind,
+        edition__market_zone=feed.timezone_name,
+        edition__provider_identifier=feed.provider_plant_id,
+        edition__normalization_contract=feed.contract_version,
+        available_at__lte=now,
+        receipt__outcome=MeterReceiptOutcome.ADMITTED,
+        receipt__edition_id=F("edition_id"),
+        receipt__request__eic=feed.eic,
+    )
+    if not settlement:
+        query = query.filter(edition__wire_end_day=F("edition__wire_start_day"))
+    publications = list(query.order_by("available_at", "pk"))
+    if not publications:
+        return
+    withdrawn = set(
+        MeterWithdrawal.objects.filter(
+            edition_id__in=[pub.edition_id for pub in publications],
+            effective_at__lte=now,
+        ).values_list("edition_id", flat=True)
+    )
+    held: dict[tuple[date, date], MeterPublication] = {}
+    for pub in publications:
+        edition = pub.edition
+        slot = (edition.wire_start_day, edition.wire_end_day)
+        if edition.pk in withdrawn:
+            held.pop(slot, None)
+        else:
+            held[slot] = pub
+    MeterPeriod.objects.bulk_create(
+        [
+            MeterPeriod(
+                collection=feed,
+                period_start=slot[0],
+                period_end=slot[1],
+                coverage_state=(
+                    Coverage.COMPLETE
+                    if pub.edition.period_complete
+                    else (Coverage.EMPTY if pub.edition.reported_hours == 0 else Coverage.PARTIAL)
+                ),
+                missing_hours=max(0, pub.edition.expected_hours - pub.edition.reported_hours),
+                latest_receipt_id=pub.receipt_id,
+                latest_complete_at=pub.available_at if pub.edition.period_complete else None,
+                latest_checked_at=pub.available_at,
+            )
+            for slot in sorted(held, reverse=True)
+            for pub in (held[slot],)
+        ],
+        ignore_conflicts=True,
+    )
+
+
 @transaction.atomic
 def seed_collection(feed: MeterCollection, now: datetime, *, reopen: bool = False) -> None:
+    if not reopen:
+        _hydrate_held_publications(feed, now)
     today = now.astimezone(TIMEZONE).date()
     periods = _periods(feed, today)
     window = istanbul_nightly_window(now)
@@ -262,15 +325,23 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
     settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
     rolling = (3 if today.weekday() == 0 else 2) if settlement else ROLLING_DAYS
     jobs = MeterRequirement.objects.filter(period__in=periods)
-    # A cold urgent check already has the nightly deadline. Background seeds and
-    # operator checks do not occupy a calendar slot.
+    # A cold urgent check already has the nightly deadline, and an initial or reopen
+    # check that already answered during this nightly window satisfies the same night.
     tonight = jobs.filter(
         Q(reason__in=(CheckReason.NIGHTLY, CheckReason.REPAIR))
         | Q(reason__in=(CheckReason.INITIAL, CheckReason.REOPEN), retry_until=end),
         scheduled_for__gte=start,
         scheduled_for__lt=end,
     ).exclude(status=RequirementState.SUPERSEDED)
-    scheduled = set(tonight.values_list("period_id", flat=True))
+    answered_tonight = set(
+        jobs.filter(
+            reason__in=(CheckReason.INITIAL, CheckReason.REOPEN),
+            status__in=ANSWERED,
+            attempt_ended_at__gte=start,
+            attempt_ended_at__lt=end,
+        ).values_list("period_id", flat=True)
+    )
+    scheduled = set(tonight.values_list("period_id", flat=True)) | answered_tonight
     active = {
         r.period_id: r for r in jobs.select_for_update().filter(status__in=OPEN).order_by("pk")
     }

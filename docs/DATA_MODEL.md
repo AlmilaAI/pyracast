@@ -1825,6 +1825,7 @@ erDiagram
         timestamp_with_time_zone attempt_ended_at "nullable"
         bigint active_meter_request_id FK "nullable; references metering_meterrequest.id"
         bigint requirement_id FK "nullable; references metering_meterrequirement.id"
+        bigint receipt_id FK "nullable; references metering_meterreceipt.id"
         bigint subscription_id FK "nullable; references metering_metersubscription.id"
     }
     metering_epiasconnection {
@@ -2413,6 +2414,7 @@ erDiagram
     metering_epiasconnection ||--o{ metering_epiascollectionjob : "connection_id"
     metering_meterrequest |o--o{ metering_epiascollectionjob : "active_meter_request_id"
     metering_meterrequirement |o--o{ metering_epiascollectionjob : "requirement_id"
+    metering_meterreceipt |o--o{ metering_epiascollectionjob : "receipt_id"
     metering_metersubscription |o--o{ metering_epiascollectionjob : "subscription_id"
     auth_user |o--o{ metering_epiasconnection : "connected_by_id"
     plants_plant ||--o| metering_epiasconnection : "plant_id"
@@ -2585,7 +2587,8 @@ erDiagram
 - `epiascollectionjob_last_error_chk`: `CHECK ("last_error" IN ('', 'capacity_refused', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data', 'epias_response_changed'))`
 - `epiascollectionjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `epiascollectionjob_period_end_day_chk`: `CHECK (("period_end_day" IS NULL OR "period_end_day" >= ("target_date")))`
-- `epiascollectionjob_projection_uniq`: `UNIQUE INDEX ("subscription_id", "connection_revision", "configuration_id", "requirement_id") WHERE "subscription_id" IS NOT NULL`
+- `epiascollectionjob_projection_uniq`: `UNIQUE INDEX ("subscription_id", "connection_revision", "configuration_id", "requirement_id") WHERE ("requirement_id" IS NOT NULL AND "subscription_id" IS NOT NULL)`
+- `epiascollectionjob_receipt_uniq`: `UNIQUE INDEX ("subscription_id", "connection_revision", "configuration_id", "receipt_id") WHERE ("receipt_id" IS NOT NULL AND "requirement_id" IS NULL AND "subscription_id" IS NOT NULL)`
 - `epiascollectionjob_req_idx`: `INDEX ("active_meter_request_id") WHERE "active_meter_request_id" IS NOT NULL`
 - `epiascollectionjob_slot_uniq`: `UNIQUE INDEX ("connection_id", "connection_revision", "configuration_id", "source_kind", "target_date", "scheduled_for") WHERE ("subscription_id" IS NULL AND NOT ("status" = 'superseded'))`
 - `epiascollectionjob_source_kind_chk`: `CHECK ("source_kind" IN ('realtime_generation', 'settlement_injection'))`

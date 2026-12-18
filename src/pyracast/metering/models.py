@@ -839,6 +839,7 @@ class MeterWithdrawal(models.Model):
 class EpiasCollectionJob(models.Model):
     subscription = models.ForeignKey(MeterSubscription, null=True, on_delete=models.PROTECT)
     requirement = models.ForeignKey(MeterRequirement, null=True, on_delete=models.PROTECT)
+    receipt = models.ForeignKey(MeterReceipt, null=True, on_delete=models.PROTECT, related_name="+")
     active_meter_request = models.ForeignKey(
         MeterRequest, null=True, on_delete=models.PROTECT, db_index=False
     )
@@ -878,8 +879,17 @@ class EpiasCollectionJob(models.Model):
             *refusal_constraints(),
             models.UniqueConstraint(
                 fields=("subscription", "connection_revision", "configuration", "requirement"),
-                condition=Q(subscription__isnull=False),
+                condition=Q(subscription__isnull=False, requirement__isnull=False),
                 name="%(class)s_projection_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("subscription", "connection_revision", "configuration", "receipt"),
+                condition=Q(
+                    subscription__isnull=False,
+                    requirement__isnull=True,
+                    receipt__isnull=False,
+                ),
+                name="%(class)s_receipt_uniq",
             ),
             models.UniqueConstraint(
                 fields=(

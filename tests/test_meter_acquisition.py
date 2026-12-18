@@ -882,3 +882,327 @@ def test_expiry_waiting_for_settlement_cannot_reopen_a_completed_check(
     req.refresh_from_db()
     assert (req.status, req.attempts) == ("completed", 1)
     assert MeterTransmission.objects.get().expired_at is None
+
+
+def test_schedule_night_does_not_requeue_rolling_periods_already_answered_during_initial_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_store(monkeypatch)
+    feed = feed_of()
+    seed_collection(feed, NEXT_NIGHT)
+    rolling = list(
+        MeterRequirement.objects.filter(period__collection=feed).order_by("-period__period_start")[
+            :7
+        ]
+    )
+    assert len(rolling) == 7
+    # Complete days 1..6 and return partial on day 7 during initial open inside the night window.
+    respond(
+        monkeypatch,
+        *(
+            httpx.Response(200, json={"items": items(r.period.period_start, 24)})
+            for r in rolling[:6]
+        ),
+        httpx.Response(200, json={"items": items(rolling[6].period.period_start, 12)}),
+    )
+    for req in rolling:
+        acquire(req, NEXT_NIGHT)
+    recheck = MeterRequirement.objects.get(
+        period=rolling[6].period, reason="publication_recheck", status="pending"
+    )
+
+    schedule_night(feed.pk, NEXT_NIGHT)
+
+    assert not MeterRequirement.objects.filter(
+        period__in=[r.period for r in rolling[1:]], reason="nightly"
+    ).exists()
+    recheck.refresh_from_db()
+    assert recheck.status == "pending"
+
+
+def test_held_receipt_projection_pins_receipt_skips_equal_snapshot_and_projects_corrections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.jobs import pending_epias_ids
+    from pyracast.metering.models import MeterReceipt
+    from pyracast.metering.subscriptions import project_held
+
+    system, plant = unconnected(monkeypatch)
+    link = connect(plant, system.admin)
+    config = link.plant.current_configuration
+    assert config is not None
+    sub = MeterSubscription.objects.get(connection=link, source_kind="realtime_generation")
+    feed = sub.collection
+    equal_day = TARGET - DAY
+    corrected_day = TARGET - 2 * DAY
+    mismatch_day = TARGET - 3 * DAY
+
+    def acquire_day(day: date, value: float) -> MeterReceipt:
+        req = MeterRequirement.objects.get(period__collection=feed, period__period_start=day)
+        day_items = [
+            {
+                "date": datetime.combine(day, datetime.min.time(), TIMEZONE)
+                .replace(hour=h)
+                .isoformat(),
+                "hour": f"{h:02}:00",
+                "total": value,
+            }
+            for h in range(24)
+        ]
+        respond(monkeypatch, httpx.Response(200, json={"items": day_items}))
+        acquire(req, NOW)
+        assert req.receipt is not None
+        return req.receipt
+
+    equal_receipt = acquire_day(equal_day, 1.5)
+    corrected_receipt = acquire_day(corrected_day, 2.5)
+    mismatch_receipt = acquire_day(mismatch_day, 1.5)
+
+    # Clear requirements on these three periods to simulate cutover-held periods with receipts only.
+    EpiasCollectionJob.objects.filter(
+        connection=link, target_date__in=(equal_day, corrected_day, mismatch_day)
+    ).delete()
+    MeterTransmission.objects.filter(
+        requirement__period__period_start__in=(equal_day, corrected_day, mismatch_day)
+    )
+    MeterPeriod.objects.filter(
+        collection=feed, period_start__in=(equal_day, corrected_day, mismatch_day)
+    ).update(latest_checked_at=NOW)
+    MeterRequirement.objects.filter(
+        period__collection=feed, period__period_start__in=(equal_day, corrected_day, mismatch_day)
+    ).update(status="superseded")
+
+    # Seed pre-existing complete snapshots: legacy "1.50" equal, differing "1.5", empty identity.
+    def legacy_snap(day: date, value: str, provider_plant: dict[str, object]) -> EpiasSnapshot:
+        legacy_job = EpiasCollectionJob.objects.create(
+            plant=plant,
+            connection=link,
+            configuration=config,
+            connection_revision=link.revision,
+            source_kind="realtime_generation",
+            provider_plant=provider_plant,
+            target_date=day,
+            scheduled_for=NOW - DAY,
+            available_at=NOW - DAY,
+            status="succeeded",
+            attempts=1,
+        )
+        start = datetime.combine(day, datetime.min.time(), TIMEZONE)
+        readings = [
+            {
+                "provider_timestamp": (start + timedelta(hours=h)).isoformat(),
+                "hour": f"{h:02}:00",
+                "period_start": (start + timedelta(hours=h)).isoformat(),
+                "period_end": (start + timedelta(hours=h + 1)).isoformat(),
+                "total_mwh": value,
+                "sun_mwh": None,
+            }
+            for h in range(24)
+        ]
+        return EpiasSnapshot.objects.create(
+            job=legacy_job,
+            attempt=1,
+            connection=link,
+            configuration=config,
+            target_date=day,
+            source_kind="realtime_generation",
+            provider_plant=provider_plant,
+            endpoint="https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation",
+            collected_at=NOW - DAY,
+            available_at=NOW - DAY,
+            raw_payload={"items": [], "extra": True},
+            readings=readings,
+            content_sha256="a" * 64,
+            complete=True,
+        )
+
+    identity: dict[str, object] = {
+        "id": PROVIDER_PLANT.id,
+        "eic": PROVIDER_PLANT.eic,
+        "name": link.name,
+    }
+    equal_snap = legacy_snap(equal_day, "1.50", identity)
+    corrected_snap = legacy_snap(corrected_day, "1.5", identity)
+    mismatch_snap = legacy_snap(mismatch_day, "1.5", {})
+
+    projection_at = NOW + timedelta(minutes=10)
+    queued = project_held(sub.pk, projection_at)
+    held_jobs = EpiasCollectionJob.objects.filter(
+        pk__in=queued, requirement__isnull=True, receipt__isnull=False
+    )
+    assert set(held_jobs.values_list("target_date", "receipt_id")) == {
+        (equal_day, equal_receipt.pk),
+        (corrected_day, corrected_receipt.pk),
+        (mismatch_day, mismatch_receipt.pk),
+    }
+    assert set(held_jobs.values_list("pk", flat=True)) <= set(
+        pending_epias_ids(projection_at, limit=100)
+    )
+    for job_id in list(held_jobs.order_by("pk").values_list("pk", flat=True)):
+        assert run_epias_job(job_id, now=projection_at)
+
+    assert list(
+        EpiasSnapshot.objects.filter(connection=link, target_date=equal_day).values_list(
+            "pk", flat=True
+        )
+    ) == [equal_snap.pk]
+    corrected_snaps = list(
+        EpiasSnapshot.objects.filter(connection=link, target_date=corrected_day).order_by("pk")
+    )
+    assert len(corrected_snaps) == 2
+    assert corrected_snaps[0].pk == corrected_snap.pk
+    assert corrected_snaps[1].available_at >= projection_at
+    assert (
+        corrected_snaps[1].available_at
+        == EpiasCollectionJob.objects.get(pk=corrected_snaps[1].job_id).attempt_ended_at
+    )
+    assert corrected_snaps[1].readings[0]["total_mwh"] == "2.5"
+    mismatch_snaps = list(
+        EpiasSnapshot.objects.filter(connection=link, target_date=mismatch_day).order_by("pk")
+    )
+    assert len(mismatch_snaps) == 2
+    assert mismatch_snaps[0].pk == mismatch_snap.pk
+    assert mismatch_snaps[1].available_at >= projection_at
+    assert (
+        mismatch_snaps[1].available_at
+        == EpiasCollectionJob.objects.get(pk=mismatch_snaps[1].job_id).attempt_ended_at
+    )
+    orphan = EpiasCollectionJob.objects.create(
+        subscription=sub,
+        requirement=None,
+        receipt=None,
+        plant=plant,
+        connection=link,
+        configuration=config,
+        connection_revision=link.revision,
+        source_kind="realtime_generation",
+        provider_plant=identity,
+        target_date=mismatch_day,
+        scheduled_for=projection_at,
+        available_at=projection_at,
+    )
+    assert not run_epias_job(orphan.pk, now=projection_at)
+    orphan.refresh_from_db()
+    assert orphan.status == "superseded"
+
+
+def test_seed_collection_hydrates_promoted_non_withdrawn_publications_as_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC
+    from decimal import Decimal
+    from uuid import uuid4
+
+    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.metering.models import MarketAccount, MeterEdition, MeterRequest, MeterWithdrawal
+    from pyracast.metering.periods import publish_meter_edition, store_answer
+
+    system, _ = unconnected(monkeypatch)
+    MarketAccount.objects.get_or_create(pk=1)
+    eic = "40X000000000099Z"
+    provider_id = 777
+    complete_day = TARGET - DAY
+    partial_day = TARGET - 2 * DAY
+    empty_day = TARGET - 3 * DAY
+    withdrawn_day = TARGET - 4 * DAY
+    other_eic_day = TARGET - 5 * DAY
+    plant_id = EpiasPlant(provider_id, eic, "Hydrated", "")
+    endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
+    )
+
+    def seed_pub(day: date, hours: int, *, req_eic: str = eic) -> MeterEdition:
+        day_start = datetime.combine(day, datetime.min.time(), TIMEZONE)
+        day_end = datetime.combine(day + DAY, datetime.min.time(), TIMEZONE)
+        req = MeterRequest.objects.create(
+            request_uuid=uuid4(),
+            product="realtime_generation",
+            market_zone=TIMEZONE.key,
+            endpoint=endpoint,
+            provider_identifier=provider_id,
+            wire_start_day=day,
+            wire_end_day=day,
+            period_start=day_start.astimezone(UTC),
+            period_end=day_end.astimezone(UTC),
+            normalization_contract="hour-start-istanbul-v1",
+            eic=req_eic,
+            directory_matched_at=NOW - DAY,
+            directory_edition_ref="edition:1",
+            requested_at=NOW - DAY,
+        )
+        readings = tuple(
+            EpiasReading(day_start + timedelta(hours=h), f"{h:02}:00", Decimal("1.5"), None)
+            for h in range(hours)
+        )
+        answer = EpiasDay(
+            plant_id,
+            day,
+            readings,
+            NOW - DAY,
+            '{"items": []}',
+            endpoint,
+            "realtime_generation",
+        )
+        receipt = store_answer(req.pk, uuid4(), NOW - DAY, answer)
+        assert receipt.edition is not None
+        publish_meter_edition(receipt.edition.pk, receipt.pk, NOW - DAY)
+        return receipt.edition
+
+    seed_pub(complete_day, 24)
+    seed_pub(partial_day, 12)
+    seed_pub(empty_day, 0)
+    seed_pub(other_eic_day, 24, req_eic="40X000000000000X")
+    withdrawn = seed_pub(withdrawn_day, 24)
+    MeterWithdrawal.objects.create(
+        edition=withdrawn,
+        starts_at=withdrawn.period_start,
+        ends_at=withdrawn.period_end,
+        notice_reference="seed-withdrawn",
+        notice_sha256="9" * 64,
+        reason="Cancelled",
+        effective_at=NOW - timedelta(hours=1),
+        recorded_by=system.admin,
+    )
+
+    feed = MeterCollection.objects.create(
+        source_kind="realtime_generation",
+        eic=eic,
+        provider_plant_id=provider_id,
+        opened_at=NOW,
+    )
+    seed_collection(feed, NOW)
+
+    assert MeterPeriod.objects.get(collection=feed, period_start=complete_day).coverage_state == (
+        "complete"
+    )
+    assert MeterPeriod.objects.get(collection=feed, period_start=partial_day).coverage_state == (
+        "partial"
+    )
+    assert MeterPeriod.objects.get(collection=feed, period_start=empty_day).coverage_state == (
+        "empty"
+    )
+    assert MeterPeriod.objects.get(collection=feed, period_start=withdrawn_day).coverage_state == (
+        "unknown"
+    )
+    assert MeterPeriod.objects.get(collection=feed, period_start=other_eic_day).coverage_state == (
+        "unknown"
+    )
+    assert not MeterRequirement.objects.filter(
+        period__collection=feed, period__period_start__in=(complete_day, partial_day, empty_day)
+    ).exists()
+    assert MeterRequirement.objects.filter(
+        period__collection=feed, period__period_start=withdrawn_day, reason="initial"
+    ).exists()
+    assert MeterRequirement.objects.filter(
+        period__collection=feed, period__period_start=other_eic_day, reason="initial"
+    ).exists()
+
+    # Also verify settlement feed hydration takes the settlement product branch cleanly.
+    st_feed = MeterCollection.objects.create(
+        source_kind="settlement_injection",
+        eic=eic,
+        provider_plant_id=90777,
+        opened_at=NOW,
+    )
+    seed_collection(st_feed, NOW)
+    assert MeterPeriod.objects.filter(collection=st_feed).count() == 12

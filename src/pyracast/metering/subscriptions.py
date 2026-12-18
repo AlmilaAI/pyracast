@@ -14,6 +14,7 @@ from pyracast.metering.collection_models import (
     CollectionState,
     Coverage,
     MeterCollection,
+    MeterPeriod,
     MeterRequirement,
     MeterSubscription,
 )
@@ -23,7 +24,13 @@ from pyracast.metering.meter_periods import (
     settlement_collection_eligible,
     settlement_connections,
 )
-from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSourceKind
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasSourceKind,
+    MeterReceipt,
+    MeterReceiptOutcome,
+)
 from pyracast.metering.operations import locked_metering_plant
 from pyracast.metering.requirements import reopen_collection, seed_collection
 from pyracast.plants.models import MeasurementBasis, PlantConfiguration
@@ -190,6 +197,46 @@ def _needed(
     return candidates.exclude(Exists(covered)).exclude(Exists(delivered))
 
 
+def _needed_held_periods(
+    sub: MeterSubscription, link: EpiasConnection, config: PlantConfiguration
+) -> QuerySet[MeterPeriod]:
+    if config.measurement_basis != MeasurementBasis.NET_EXPORT:
+        return MeterPeriod.objects.none()
+    start = private_start(sub, config).astimezone(TIMEZONE).date()
+    feed = sub.collection
+    answered = MeterRequirement.objects.filter(period_id=OuterRef("pk"), status__in=ANSWERED)
+    existing = EpiasCollectionJob.objects.filter(
+        subscription=sub,
+        configuration=config,
+        connection_revision=link.revision,
+        requirement__isnull=True,
+        receipt_id=OuterRef("latest_receipt_id"),
+    ).exclude(status="superseded")
+    delivered = EpiasCollectionJob.objects.filter(
+        target_date=OuterRef("period_start"),
+        provider_plant__id=feed.provider_plant_id,
+        provider_plant__eic=feed.eic,
+        period_end_day=OuterRef("period_end") if sub.source_kind == SETTLEMENT else None,
+        subscription=sub,
+        configuration=config,
+        requirement__isnull=True,
+        receipt_id=OuterRef("latest_receipt_id"),
+        status="succeeded",
+    )
+    return (
+        MeterPeriod.objects.filter(
+            collection=feed,
+            period_end__gte=start,
+            latest_receipt__outcome=MeterReceiptOutcome.ADMITTED,
+            latest_receipt__edition__publication__isnull=False,
+        )
+        .exclude(coverage_state=Coverage.CONFLICT)
+        .exclude(Exists(answered))
+        .exclude(Exists(existing))
+        .exclude(Exists(delivered))
+    )
+
+
 def _queue(
     sub: MeterSubscription,
     link: EpiasConnection,
@@ -210,12 +257,19 @@ def _queue(
     existing.filter(status="superseded", requirement__in=candidates).update(
         status="pending", available_at=now
     )
+    provider = {
+        "id": feed.provider_plant_id,
+        "eic": feed.eic,
+        "name": link.name,
+        "short_name": "",
+    }
     jobs = []
     for req in candidates.select_related("period").order_by("-period__period_start")[:128]:
         jobs.append(
             EpiasCollectionJob(
                 subscription=sub,
                 requirement=req,
+                receipt_id=req.receipt_id,
                 plant_id=link.plant_id,
                 connection=link,
                 connection_revision=link.revision,
@@ -231,14 +285,38 @@ def _queue(
                 available_at=now,
                 background=req.background,
                 retry_until=req.retry_until,
-                provider_plant={
-                    "id": feed.provider_plant_id,
-                    "eic": feed.eic,
-                    "name": link.name,
-                    "short_name": "",
-                },
+                provider_plant=provider,
             )
         )
+    if requirement_id is None and len(jobs) < 128:
+        held = _needed_held_periods(sub, link, config)
+        existing.filter(
+            requirement__isnull=True,
+            status="superseded",
+            receipt_id__in=held.values("latest_receipt_id"),
+        ).update(status="pending", available_at=now)
+        remaining = 128 - len(jobs)
+        for period in held.select_related("latest_receipt").order_by("-period_start")[:remaining]:
+            receipt = cast(MeterReceipt, period.latest_receipt)
+            jobs.append(
+                EpiasCollectionJob(
+                    subscription=sub,
+                    requirement=None,
+                    receipt_id=receipt.pk,
+                    plant_id=link.plant_id,
+                    connection=link,
+                    connection_revision=link.revision,
+                    configuration=config,
+                    source_kind=feed.source_kind,
+                    target_date=period.period_start,
+                    period_end_day=period.period_end if feed.source_kind == SETTLEMENT else None,
+                    scheduled_for=max(receipt.recorded_at, config.created_at, link.updated_at),
+                    available_at=now,
+                    background=True,
+                    retry_until=None,
+                    provider_plant=provider,
+                )
+            )
     return [job.pk for job in EpiasCollectionJob.objects.bulk_create(jobs)]
 
 
@@ -303,7 +381,10 @@ def reconcile_projections(
                 <= requirement.period.period_end
             ):
                 project_held(sub.pk, now, requirement.pk)
-        elif _needed(sub, sub.connection, config).exists():
+        elif (
+            _needed(sub, sub.connection, config).exists()
+            or _needed_held_periods(sub, sub.connection, config).exists()
+        ):
             project_held(sub.pk, now)
 
 
@@ -379,12 +460,12 @@ def batched_expected_meter_delivery_days(
             current += DAY
 
     private = EpiasCollectionJob.objects.filter(
+        Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
         subscription_id__in=bounds,
         configuration_id=F("plant__current_configuration_id"),
         connection_id=F("subscription__connection_id"),
         connection_revision=F("connection__revision"),
         status__in=OPEN,
-        requirement__status__in=ANSWERED,
     ).values_list("subscription__pk", "target_date", "period_end_day")
     for sub_id, target, end in private:
         include(sub_id, target, end or target)
