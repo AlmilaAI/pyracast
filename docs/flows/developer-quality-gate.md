@@ -6,10 +6,13 @@
   continue after failures. Only local runs skip web checks when `web/node_modules` is missing.
   Select stages with `--static-only`, `--tests-only`, `--changed-coverage` or pytest arguments after `--`.
 - Python parts run one xdist worker per vCPU. Reduce the part count if jobs wait for runners.
-  `scripts/pytest_shard.py` assigns whole modules, longest first, to the lightest part. Unmeasured
-  modules get the mean time per measured test multiplied by their test count. When
-  `Python coverage` reports uneven parts or missing modules, refresh `tests/support/test-durations.json`
-  from a passing run's `test-durations` artifact.
+  `scripts/pytest_shard.py` weights each collected module by its recorded seconds, or by the mean
+  time per measured test multiplied by its test count when unmeasured, and takes the mean part load
+  from those collected weights divided by the part count. Measured modules above that mean are
+  divided into the fewest equal-share pieces at or below it; other measured modules and unmeasured
+  modules stay whole; all pieces are placed longest first onto the lightest part. When
+  `Python coverage` reports uneven parts or missing modules, refresh
+  `tests/support/test-durations.json` from a passing run's `test-durations` artifact.
 - Ordinary tests have a 360 s limit in `pyproject.toml`. In `tests/conftest.py`, the `migration` marker on
   `test_*_migration.py` and `test_*_migrations.py` modules gives each test 900 s unless it has its own
   `timeout` marker or you set `--timeout`, `PYTEST_TIMEOUT` or `-o timeout=...`. The fault handler dumps
