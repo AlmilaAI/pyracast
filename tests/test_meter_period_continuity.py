@@ -409,15 +409,25 @@ def stored(connection: EpiasConnection, revision: int, start: int, **values: Any
 
 
 @pytest.mark.parametrize(
-    ("period", "run", "identifier", "reason"),
+    ("period", "run", "identifier", "reason", "outcome", "source", "with_hold", "accepted"),
     [
-        (2, 1, 10, ""),
-        (2, 1, 10, "settlement_changed"),
-        (1, 1, 20, ""),
-        (1, 1, 20, "settlement_changed"),
-        (2, 1, 20, ""),
-        (2, 2, 20, "settlement_changed"),
-        (1, 1, None, ""),
+        (2, 1, 10, "", "established", "activation", False, False),
+        (2, 1, 10, "settlement_changed", "established", "activation", False, False),
+        (1, 1, 20, "", "established", "activation", False, False),
+        (1, 1, 20, "settlement_changed", "established", "activation", False, False),
+        (2, 1, 20, "", "established", "activation", False, False),
+        (2, 2, 20, "settlement_changed", "established", "activation", False, False),
+        (1, 1, None, "", "absent", "activation", False, False),
+        (2, 1, None, "settlement_changed", "absent", "activation", False, False),
+        (2, 1, 10, "settlement_changed", "absent", "activation", False, False),
+        (1, 1, 20, "settlement_changed", "absent", "activation", False, False),
+        (2, 1, 20, "", "absent", "activation", False, False),
+        (2, 2, 20, "settlement_changed", "absent", "activation", False, False),
+        (2, 1, 20, "settlement_changed", "absent", "contradiction_resolution", True, False),
+        (2, 1, 20, "settlement_changed", "established", "activation", False, True),
+        (2, 1, 20, "settlement_changed", "established", "contradiction_resolution", True, True),
+        (2, 1, 20, "settlement_changed", "absent", "activation", False, True),
+        (2, 1, 20, "settlement_changed", "absent", "activation", True, True),
     ],
     ids=[
         "split",
@@ -427,50 +437,89 @@ def stored(connection: EpiasConnection, revision: int, start: int, **values: Any
         "missing-reason",
         "wrong-code-run",
         "lost-id",
+        "retained-dropped-id",
+        "retained-same-id-split",
+        "retained-continuation",
+        "retained-missing-reason",
+        "retained-wrong-code-run",
+        "contradiction-resolution-absent",
+        "verified-settlement-switch",
+        "contradiction-resolution-verified-switch",
+        "confirmed-retry-retained-settlement",
+        "confirmed-retry-retained-settlement-with-hold",
     ],
 )
 def test_opening_evidence_must_agree_with_the_enriched_predecessor(
-    monkeypatch: pytest.MonkeyPatch, period: int, run: int, identifier: int | None, reason: str
+    monkeypatch: pytest.MonkeyPatch,
+    period: int,
+    run: int,
+    identifier: int | None,
+    reason: str,
+    outcome: str,
+    source: str,
+    with_hold: bool,
+    accepted: bool,
 ) -> None:
+    from pyracast.metering.meter_periods import settlement_collection_eligible
+
     system, plant = unconnected(monkeypatch)
     meter = attach(monkeypatch, plant, system.admin, NOW, Meter())
     record_settlement_identity(meter, 10, at=NOW + HOUR)
+    hold_id: int | None = None
+    if with_hold:
+        hold_at = NOW + 90 * MINUTE
+        hold_id = EpiasMeterEvidence.objects.create(
+            connection=meter,
+            connection_revision=revision_rows(meter).get(revision=1),
+            entry_kind="update",
+            source="scheduled_settlement",
+            outcome="contradicted",
+            settlement_plant_id=10,
+            settlement_candidates=[{"directory": "settlement", "id": 20, "name": "New"}],
+            effective_at=hold_at,
+            observed_at=hold_at,
+            known_at=hold_at,
+        ).pk
     EpiasConnection.objects.filter(pk=meter.pk).update(revision=2, settlement_plant_id=identifier)
+    meter.refresh_from_db()
     at = NOW + 2 * HOUR
 
-    def write(
-        target_period: int, target_run: int, target_id: int | None, target_reason: str
-    ) -> None:
+    def write() -> None:
         with transaction.atomic():
             revision = EpiasConnectionRevision.objects.create(
                 connection=meter,
                 revision=2,
                 provider_plant_id=7,
                 eic=CODE,
-                meter_period_start=target_period,
-                code_run_start=target_run,
+                meter_period_start=period,
+                code_run_start=run,
                 connected_at=at,
             )
             EpiasMeterEvidence.objects.create(
                 connection=meter,
                 connection_revision=revision,
                 entry_kind="opening",
-                source="activation",
-                outcome="established" if target_id else "absent",
-                settlement_plant_id=target_id,
-                local_replacement_reason=target_reason,
+                source=source,
+                outcome=outcome,
+                settlement_plant_id=identifier,
+                local_replacement_reason=reason,
+                resolves_id=hold_id,
                 effective_at=at,
                 observed_at=at,
                 known_at=at,
             )
 
-    with pytest.raises(IntegrityError) as error:
-        write(period, run, identifier, reason)
-    assert refused(error) == "23514"
-    EpiasConnection.objects.filter(pk=meter.pk).update(settlement_plant_id=20)
-    write(2, 1, 20, "settlement_changed")
+    if not accepted:
+        with pytest.raises(IntegrityError) as error:
+            write()
+        assert refused(error) == "23514"
+        if source == "contradiction_resolution":
+            assert "Unconfirmed settlement switch requires activation" in str(error.value)
+        return
+    write()
     assert starts(meter) == [(1, 1), (2, 2)]
     assert revision_rows(meter).get(revision=2).code_run_start == 1
+    assert settlement_collection_eligible(meter) is (outcome == "established")
 
 
 @pytest.mark.parametrize("immediate", [False, True])

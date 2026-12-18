@@ -517,6 +517,10 @@ _METER_EVIDENCE_GUARD = """
                                 RAISE EXCEPTION 'Missing retained settlement ID'
                                     USING ERRCODE = '23514';
                             END IF;
+                            IF NEW.outcome <> 'established' AND NEW.source <> 'activation' THEN
+                                RAISE EXCEPTION 'Unconfirmed settlement switch requires activation'
+                                    USING ERRCODE = '23514';
+                            END IF;
                             reason := 'settlement_changed';
                         END IF;
                     END IF;

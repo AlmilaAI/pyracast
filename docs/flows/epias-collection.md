@@ -10,7 +10,7 @@
 - One complete platform directory per source serves all workspaces: positives last six hours from
   acquisition, absence needs acquisition since the request, earlier misses share a five-minute
   recheck, newly listed codes check settlement and incomplete answers decide nothing.
-- Withdrawal ends consent; changed or lost matches replace offers; equivalent checks, delayed
+- Withdrawal ends consent; changed/lost matches replace offers; equivalent checks, delayed
   refreshes and learned settlement IDs keep consent. Pending retries pause activation; manual
   refusal alone keeps matching offers.
 - Only fresh matches qualify for activation each cycle (30s). Activation locks both editions,
@@ -21,9 +21,9 @@
 - Platform disconnects hold codes until resolution or replacement; live rechecks stay private while
   collecting. Omitted settlement IDs carry only for the same meter. Manual reviews check both
   directories. Ambiguous reconnects need operator choice and confirmation, including held codes.
-- PostgreSQL locks connections at read committed. Revisions require opening evidence consistent
-  with prior settlement updates. Only current revisions accept enrichment. Missing revisions
-  await activation. Independent connections require forward repair.
+- PostgreSQL locks connections at read committed. Revisions require opening evidence matching
+  prior settlement updates (absent switches on activation only). Only current revisions enrich;
+  missing ones await activation. Independent connections repair forward.
 
 ## The shared market account
 - One account serializes requests across workspaces. Missing/invalid credentials, 429 (at least one
@@ -32,7 +32,7 @@
 - Morning-due work (plans, yesterday's readings) goes first (`src/pyracast/metering/market_priority.py`).
 
 ## Meter readings
-- Market days and hours use Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)); nightly windows are
+- Market days/hours use Istanbul time ([IRRADIANCE.md](../IRRADIANCE.md)); nightly windows are
   region-local. Settlement arrives next month; empty means unpublished, never zero. Partial/empty
   rereads keep complete days.
 - Nightly jobs retry half-hourly until 09:00 region-local (including lost claims); retries past
@@ -46,18 +46,19 @@
 - Identical answers share an edition; conflicting revisions and lost hours stay quarantined. Only
   confirmed `withdraw_meter_edition` notices withdraw hours.
 - Collection, repair, selection and outages follow the **meter period**
-  (`src/pyracast/metering/meter_periods.py`). Local gaps or changed EIC, realtime or established
-  settlement ID start a period, hiding older readings and backfilling up to 90 realtime days and 12
-  settlement months (skipping complete matching periods). Superseded jobs leave slots open.
+  (`src/pyracast/metering/meter_periods.py`). Local gaps or changed EIC, realtime or settlement ID
+  (established, or a confirmed retry's retained absent ID) start a period, hiding older readings
+  and backfilling up to 90 realtime days and 12 settlement months (skipping complete matching
+  periods). Superseded jobs leave slots open.
 - Configurations, entries and calibration follow the **code run** (`src/pyracast/metering/code_runs.py`):
   only local gaps or EIC changes break it. First connection updates a compatible run-zero
   configuration in place (`src/pyracast/metering/plant_codes.py`); later runs append. Renumbering
   keeps configuration, entries and calibration.
-- Immutable evidence records effective and knowledge times; migration dates current heads only. New
-  realtime IDs never inherit settlement. Missing/ambiguous settlement pauses reads, keeps history
-  and rechecks daily until confirmed. Changed established settlement IDs hold settlement until
-  [operator verification](platform-console.md) of both IDs; realtime changes need private review
-  while live.
+- Immutable evidence records effective/knowledge times; migration dates current heads only. New
+  realtime IDs never inherit settlement. Absent/ambiguous settlement pauses reads, keeps history
+  and rechecks daily until confirmed, resuming the period. Changed established settlement IDs hold
+  settlement until [operator verification](platform-console.md) of both IDs; realtime changes need
+  private review while live.
 - Schema failures create no edition; values over 10x ceiling
   (`src/pyracast/metering/plausibility.py`) block plant updates. Both raise `market_response_changed`
   until success or a day after failure; transport, JSON and unpublished errors keep retry rules.
@@ -66,7 +67,7 @@
   even after reconfirmation.
 
 ## Production plans
-- Plant and unit EICs identify links across renumbering and reconnection when every intervening
+- Plant/unit EICs identify links across renumbering and reconnection when every intervening
   local revision holds that EIC, regardless of timestamps. Dated manual links win and check the
   dated catalogue on save/read: missing passes, ambiguity/failure blocks, contradictions block
   saving or mask covered days (and shadowed automatic links) until revoked.

@@ -3922,11 +3922,16 @@ def test_accepted_proposal_survives_retry_failure_and_settlement_enrichment(
 def test_a_removed_connection_cannot_overrule_a_new_settlement_match_on_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.metering.meter_periods import settlement_collection_eligible
+    from pyracast.metering.models import EpiasMeterEvidence
+    from pyracast.metering.scheduler import enqueue_due_epias_jobs, enqueue_settlement_backfill
+
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     a = _applicant("north")
     meter = attach(monkeypatch, a.plant, a.system.admin, NOW, Meter(71, 81, CODE_A))
     assert a.post("remove", a.state()).status_code == 200
-    answer = MarketStub(settlement=(EpiasPlant(82, CODE_A, "New", "S"),))
+    settlement = EpiasPlant(82, CODE_A, "New", "S")
+    answer = MarketStub(settlement=(settlement,))
     found = _match_code(a, CODE_A, answer)
     assert a.post("connect", found).status_code == 200
     confirmed = a.state()
@@ -3937,7 +3942,61 @@ def test_a_removed_connection_cannot_overrule_a_new_settlement_match_on_retry(
     assert a.state() == confirmed
     assert reconcile_production() == [found["proposal"]["id"]]
     meter.refresh_from_db()
-    assert meter.settlement_plant_id == 82
+    assert (meter.revision, meter.settlement_plant_id) == (2, 82)
+    revision = EpiasConnectionRevision.objects.get(connection=meter, revision=2)
+    assert (revision.meter_period_start, revision.code_run_start) == (2, 1)
+    opening = EpiasMeterEvidence.objects.get(connection_revision=revision)
+    assert (
+        opening.entry_kind,
+        opening.source,
+        opening.outcome,
+        opening.settlement_plant_id,
+        opening.local_replacement_reason,
+    ) == ("opening", "activation", "absent", 82, "settlement_changed")
+    assert not settlement_collection_eligible(meter)
+    settlement_jobs = EpiasCollectionJob.objects.filter(
+        connection=meter, connection_revision=2, source_kind=EpiasSourceKind.SETTLEMENT_INJECTION
+    )
+    assert not settlement_jobs.exists()
+    assert enqueue_settlement_backfill(meter, NOW) == []
+
+    later = NOW + timedelta(hours=7)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    for scope in DirectoryScope:
+        assert publish(scope, MarketStub(settlement=()).client(), later).status == "succeeded"
+    reconcile_market_directory(later)
+    meter.refresh_from_db()
+    assert not settlement_collection_eligible(meter)
+    assert not settlement_jobs.exists()
+
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
+    enqueue_due_epias_jobs(now=NEXT_NIGHT)
+    assert not settlement_jobs.exists()
+    assert EpiasCollectionJob.objects.filter(
+        connection=meter, connection_revision=2, source_kind=EpiasSourceKind.REALTIME_GENERATION
+    ).exists()
+
+    _confirm_settlement_directory(monkeypatch, meter, settlement)
+    meter.refresh_from_db()
+    assert (meter.revision, meter.settlement_plant_id) == (2, 82)
+    assert list(
+        EpiasConnectionRevision.objects.filter(connection=meter)
+        .order_by("revision")
+        .values_list("revision", "meter_period_start", "code_run_start")
+    ) == [(1, 1, 1), (2, 2, 1)]
+    established = (
+        EpiasMeterEvidence.objects.filter(connection_revision=revision).order_by("pk").last()
+    )
+    assert established is not None
+    assert (
+        established.entry_kind,
+        established.source,
+        established.outcome,
+        established.settlement_plant_id,
+    ) == ("update", "scheduled_settlement", "established", 82)
+    assert settlement_collection_eligible(meter)
+    assert settlement_jobs.exists()
+    assert set(settlement_jobs.values_list("provider_plant__id", flat=True)) == {82}
 
 
 @pytest.mark.parametrize("route", ["removed", "reserved", "same"])
