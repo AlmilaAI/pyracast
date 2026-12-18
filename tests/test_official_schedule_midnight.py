@@ -4,7 +4,6 @@ from uuid import uuid4
 import pytest
 from django.utils import timezone
 
-from pyracast import provider_retry
 from pyracast.background.clock import Clock
 from pyracast.epias import TIMEZONE, EpiasCall, EpiasError
 from pyracast.metering.models import (
@@ -51,7 +50,7 @@ JITTER = timedelta(seconds=30)
 @pytest.fixture(autouse=True)
 def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    monkeypatch.setattr(provider_retry.secrets, "randbelow", lambda _: 30)
+    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
 
 
 def _run_for_day(

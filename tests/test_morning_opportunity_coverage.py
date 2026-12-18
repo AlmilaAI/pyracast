@@ -125,8 +125,7 @@ def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
             0,
             None,
         )
-        schedule_job.dispatched_at = at
-        schedule_job.save(update_fields=("dispatched_at",))
+        type(schedule_job).objects.filter(pk=schedule_job.pk).update(dispatched_at=at)
     MarketAccount.objects.filter(pk=1).update(kind=kind, work_id=work_id, reserved_until=at + TICK)
     with CaptureQueriesContext(connection) as queries:
         actor.deliver(work_id)
@@ -143,8 +142,7 @@ def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
         )
         MorningOpportunity.objects.filter(pk=row.pk).update(status="superseded")
         assert not morning_opportunity_open(at, at + TICK)
-        schedule_job.dispatched_at = at
-        schedule_job.save(update_fields=("dispatched_at",))
+        type(schedule_job).objects.filter(pk=schedule_job.pk).update(dispatched_at=at)
         MarketAccount.objects.filter(pk=1).update(
             kind=kind, work_id=work_id, reserved_until=at + TICK
         )

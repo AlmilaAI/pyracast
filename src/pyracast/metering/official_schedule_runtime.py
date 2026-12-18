@@ -359,9 +359,7 @@ def run_official_schedule_job(
     return _finish(lease, clock.now(), error, collected=collected)
 
 
-def deliver_official_schedule(
-    job_id: int, *, extra_live_due: ExtraLiveDue | None = None
-) -> None:
+def deliver_official_schedule(job_id: int, *, extra_live_due: ExtraLiveDue | None = None) -> None:
     run_official_schedule_job(job_id, extra_live_due=extra_live_due)
 
 

@@ -5,7 +5,7 @@ import httpx
 import pytest
 from django.db import IntegrityError, transaction
 
-from pyracast import epias, provider_retry
+from pyracast import epias
 from pyracast.background.clock import Clock
 from pyracast.epias import EpiasClient, EpiasError
 from pyracast.metering import official_schedules
@@ -30,7 +30,7 @@ JITTER = timedelta(seconds=30)
 @pytest.fixture(autouse=True)
 def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    monkeypatch.setattr(provider_retry.secrets, "randbelow", lambda _: 30)
+    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
 
 
 def _failure_lines(caplog: pytest.LogCaptureFixture) -> list[str]:

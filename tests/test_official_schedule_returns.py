@@ -10,7 +10,6 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateformat import format as format_date
 
-from pyracast import provider_retry
 from pyracast.accounts.models import OutboundMail
 from pyracast.background.clock import Clock
 from pyracast.epias import (
@@ -64,7 +63,7 @@ UNAVAILABLE = EpiasError("epias_request_failed", http_status=503)
 @pytest.fixture(autouse=True)
 def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    monkeypatch.setattr(provider_retry.secrets, "randbelow", lambda _: 30)
+    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
 
 
 def _job(mapping: OfficialScheduleMapping, day: date, *, attempts: int = 0) -> OfficialScheduleJob:
