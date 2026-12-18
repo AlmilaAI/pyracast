@@ -72,7 +72,7 @@ MARKET_DIRECTORY = JobKind(
 OFFICIAL_PUBLICATION = JobKind(
     "collect_official_publication",
     METERING.queue,
-    deliver_official_publication,
+    partial(deliver_official_publication, extra_live_due=morning_opportunity_open),
     priority=10,
 )
 OFFICIAL_SCHEDULE = JobKind(
@@ -141,6 +141,9 @@ def _market_deliver(extra_live_due: ExtraLiveDue) -> dict[str, Callable[[int], N
             deliver_epias, admit_background=admit_production, extra_live_due=extra_live_due
         ),
         MARKET_DIRECTORY.actor: partial(deliver_market_directory, extra_live_due=extra_live_due),
+        OFFICIAL_PUBLICATION.actor: partial(
+            deliver_official_publication, extra_live_due=extra_live_due
+        ),
         OFFICIAL_SCHEDULE.actor: partial(deliver_official_schedule, extra_live_due=extra_live_due),
         OFFICIAL_SCHEDULE_DISCOVERY.actor: partial(
             deliver_official_schedule_discovery, extra_live_due=extra_live_due
