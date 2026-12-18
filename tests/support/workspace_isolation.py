@@ -4,7 +4,7 @@ import json
 import math
 import re
 from base64 import b64decode
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -56,7 +56,7 @@ from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
 from pyracast.connections.models import SiteBinding
-from pyracast.epias import AUTH_URL, TIMEZONE
+from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
@@ -2144,9 +2144,14 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
 LIVE_METER_DAYS = 4
 
 
+def sample_meter_horizon(patch: pytest.MonkeyPatch) -> None:
+    from pyracast.metering import scheduler
+
+    patch.setattr(scheduler, "HORIZON_DAYS", LIVE_METER_DAYS)
+
+
 def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
     from pyracast.hosted_weather.plan import DAY, HistoryItem
-    from pyracast.metering import scheduler
     from pyracast.method_forecasts import weather_feed_planning
     from pyracast.openmeteo.series import Model
 
@@ -2167,7 +2172,7 @@ def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
         }
 
     patch.setattr(weather_feed_planning, "_entry", sample)
-    patch.setattr(scheduler, "HORIZON_DAYS", LIVE_METER_DAYS)
+    sample_meter_horizon(patch)
 
 
 def start_weather(patch: pytest.MonkeyPatch | None = None) -> None:
@@ -2754,13 +2759,20 @@ def _realtime_reply(identity: int, first: datetime, now: datetime) -> MarketRepl
 
 
 @contextmanager
-def copied_history(market: Market) -> Iterator[None]:
+def copied_history(
+    market: Market,
+    *,
+    provider: EpiasClient | None = None,
+    weather_calls: list[tuple[object, ...]] | None = None,
+    clients: Sequence[Client] = (),
+) -> Iterator[None]:
     # Both mornings need real commits and fresh worker connections. A savepoint cannot
     # isolate them. PostgreSQL requires an idle source database while copying it.
     source = connection.settings_dict["NAME"]
     assert source.startswith("test_")
     name = f"{source.removeprefix('test_')[:24]}_history_{uuid4().hex[:16]}"
     target = sql.Identifier(name)
+    prior_weather = list(weather_calls) if weather_calls is not None else None
     connections.close_all()
     with connection._nodb_cursor() as cursor:
         cursor.execute(
@@ -2773,10 +2785,23 @@ def copied_history(market: Market) -> Iterator[None]:
                         patch.setitem(database.settings_dict, "NAME", name)
                 patch.setattr(market.clock, "now", market.clock.now)
                 patch.setattr(market.clock, "seconds", market.clock.seconds)
+                patch.setattr(market, "during", market.during)
+                patch.setattr(market, "added", market.added)
+                patch.setattr(market, "renamed", market.renamed)
+                patch.setattr(market, "settlement_id", market.settlement_id)
                 patch.setattr(market, "calls", market.calls.copy())
                 patch.setattr(market, "sign_ins", market.sign_ins.copy())
                 patch.setattr(market, "settlement_downloads", market.settlement_downloads.copy())
+                patch.setattr(market, "replies", market.replies.copy())
+                patch.setattr(market, "production_responses", market.production_responses.copy())
+                patch.setattr(market, "plan_market", market.plan_market)
                 patch.setattr(mail, "outbox", mail.outbox.copy())
+                if provider is not None:
+                    patch.setattr(provider, "_ticket", provider._ticket)
+                    patch.setattr(provider, "_ticket_expires", provider._ticket_expires)
+                    patch.setattr(provider, "_rejected", provider._rejected)
+                for client in clients:
+                    patch.setattr(client, "cookies", deepcopy(client.cookies))
                 for rotation in WEATHER_ROTATIONS:
                     patch.setattr(
                         weather_history_reconcile,
@@ -2795,6 +2820,8 @@ def copied_history(market: Market) -> Iterator[None]:
                 )
                 yield
         finally:
+            if weather_calls is not None and prior_weather is not None:
+                weather_calls[:] = prior_weather
             connections.close_all()
             cursor.execute(sql.SQL("DROP DATABASE {}").format(target))
 
