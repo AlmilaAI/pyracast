@@ -1,11 +1,10 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Literal, TypedDict, cast
 
-from django.db.models import QuerySet
-from django.db.models.expressions import Combinable
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models.functions import Coalesce
 
 from pyracast.forecast_method.contract import (
     Member,
@@ -18,8 +17,6 @@ from pyracast.forecast_method.contract import (
 from pyracast.forecast_method.weather_selection import RunSummary
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import (
-    coordinate_decimal,
-    coordinate_decimal_sql,
     rounded_point,
 )
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
@@ -47,10 +44,11 @@ from pyracast.plants.measurements import (
 from pyracast.plants.models import (
     MethodIssue,
     PlantCapacity,
+    PlantFactsValidity,
     PlantMethodFacts,
     active_plant,
 )
-from pyracast.regions.models import Region
+from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 
 from .assemble import (
     HistoryCoverageRefusal,
@@ -69,6 +67,7 @@ from .assemble import (
     history_refusal as assemble_history_refusal,
 )
 from .gate import HOUR, cycle_at, history_candidates
+from .models import RetrospectiveRequest
 
 _ISSUE_DIGESTS = ("history_sha256", "meter_sha256")
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
@@ -99,43 +98,81 @@ class Prepared:
     meter_sources: tuple[Measurement, ...] = ()
 
 
-def recorded_in_cell(facts: PlantMethodFacts, latitude: float, longitude: float) -> bool:
-    return rounded_point(facts.latitude, facts.longitude) == rounded_point(latitude, longitude)
+def site_changes(region_id: int | OuterRef) -> QuerySet[RegionLocationChangeRequest]:
+    return RegionLocationChangeRequest.objects.filter(
+        region_id=region_id, status=LocationChangeStatus.APPROVED
+    ).order_by("-pk")
 
 
-def facts_in_cell_queryset(
-    latitude: float | Decimal | Combinable,
-    longitude: float | Decimal | Combinable,
-) -> QuerySet[PlantMethodFacts]:
-    lat = coordinate_decimal(latitude) if isinstance(latitude, float) else latitude
-    lon = coordinate_decimal(longitude) if isinstance(longitude, float) else longitude
+def current_site_location_change_id(region_id: int) -> int | None:
+    return site_changes(region_id).values_list("pk", flat=True).first()
+
+
+def site_epoch_facts_queryset() -> QuerySet[PlantMethodFacts]:
+    changes = site_changes(OuterRef("plant__region_id"))
     return PlantMethodFacts.objects.alias(
-        cell_latitude=coordinate_decimal_sql("latitude"),
-        cell_longitude=coordinate_decimal_sql("longitude"),
-    ).filter(cell_latitude=lat, cell_longitude=lon)
+        recorded_change=Coalesce("site_location_change_id", Value(0)),
+        current_change=Coalesce(Subquery(changes.values("pk")[:1]), Value(0)),
+    ).filter(
+        recorded_change=F("current_change"),
+        latitude=F("plant__region__latitude"),
+        longitude=F("plant__region__longitude"),
+    )
 
 
-def latest_facts_in_cell(
+def valid_site_facts_queryset(
+    as_of: datetime | None = None, *, withdrawal_as_of: datetime | None = None
+) -> QuerySet[PlantMethodFacts]:
+    rows = site_epoch_facts_queryset()
+    cutoff = withdrawal_as_of or as_of
+    if as_of is not None:
+        enrolled = rows.filter(plant_id=OuterRef("plant_id"), recorded_at__lte=as_of)
+        rows = rows.filter(
+            Q(recorded_at__lte=as_of, effective_from__isnull=True)
+            | Q(Exists(enrolled), effective_from__lte=cutoff, recorded_at__lte=cutoff)
+        )
+    valid = Q(source_run__withdrawal__isnull=True)
+    confirmed = PlantFactsValidity.objects.filter(facts_id=OuterRef("pk"))
+    if cutoff is not None:
+        valid |= Q(source_run__withdrawal__withdrawn_at__gt=cutoff)
+        confirmed = confirmed.filter(confirmed_at__lte=cutoff)
+    return rows.filter(valid | Exists(confirmed.filter(valid)))
+
+
+def automatic_retrospective_facts_queryset(
+    as_of: datetime, *, retained_id: int | OuterRef | None = None
+) -> QuerySet[PlantMethodFacts]:
+    adopted = RetrospectiveRequest.objects.filter(
+        plant_id=OuterRef("plant_id"),
+        facts_id=OuterRef("pk"),
+        withdrawal__isnull=False,
+        created_at__lte=as_of,
+    )
+    return site_epoch_facts_queryset().filter(
+        Q(effective_from__isnull=True) | Exists(adopted) | Q(pk=retained_id),
+        recorded_at__lte=as_of,
+    )
+
+
+def latest_site_facts(
     plant_id: int,
-    latitude: float,
-    longitude: float,
+    region: Region,
     *,
     as_of: datetime | None = None,
+    withdrawal_as_of: datetime | None = None,
     max_revision: int | None = None,
 ) -> PlantMethodFacts | None:
-    rows = facts_in_cell_queryset(latitude, longitude).filter(plant_id=plant_id)
-    if as_of is not None:
-        rows = rows.filter(recorded_at__lte=as_of)
+    rows = valid_site_facts_queryset(as_of, withdrawal_as_of=withdrawal_as_of).filter(
+        plant_id=plant_id, plant__region=region
+    )
     if max_revision is not None:
         rows = rows.filter(revision__lte=max_revision)
     return rows.order_by("-revision").first()
 
 
-def has_facts_in_cell(region: Region) -> bool:
+def has_valid_site_facts(region: Region) -> bool:
     return (
-        facts_in_cell_queryset(region.latitude, region.longitude)
-        .filter(active_plant("plant__"), plant__region_id=region.pk)
-        .exists()
+        valid_site_facts_queryset().filter(active_plant("plant__"), plant__region=region).exists()
     )
 
 
@@ -244,6 +281,7 @@ def history_refusal(
     thresholds: HistoryThresholds,
     *,
     as_of: datetime,
+    weather_ids: list[int] | None = None,
 ) -> dict[date, HistoryCoverageRefusal] | None:
     if not target_days:
         return None
@@ -262,7 +300,9 @@ def history_refusal(
         policy=MEASUREMENT_POLICY,
     )
     meter_starts = tuple(row.starts_at for row in rows)
-    weather = visible_weather_snapshot(site, as_of=as_of) if meter_starts else ()
+    weather = (
+        visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids) if meter_starts else ()
+    )
     return assemble_history_refusal(
         site.plant, site.slot, first, weather, meter_starts, target_days, thresholds, as_of=as_of
     )

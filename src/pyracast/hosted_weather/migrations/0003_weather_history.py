@@ -15,9 +15,9 @@ def seed_settings(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     stored_rows(apps, schema_editor, "hosted_weather.WeatherHistorySettings").create(
         key=1, calls_per_load=2_500, calls_per_month=10_000
     )
-    apps.get_model("hosted_weather", "WeatherHistoryHold")._default_manager.using(database).create(
-        key=1
-    )
+    apps.get_registered_model("hosted_weather", "WeatherHistoryHold")._default_manager.using(
+        database
+    ).create(key=1)
 
 
 class Migration(migrations.Migration):

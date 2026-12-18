@@ -14,7 +14,7 @@ from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.collection_window import INTRADAY_HISTORY_WINDOW, NIGHT_RETRY_DELAY
 from pyracast.connections.currency import binding_is_current
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.jobs.ready import cleared_cooldown
+from pyracast.forecasts.jobs.ready import cleared_cooldown, ready_jobs
 from pyracast.forecasts.models import (
     CollectionEndpoint,
     CollectionJob,
@@ -134,6 +134,11 @@ def claim(job_id: int, now: datetime) -> Lease | None:
         if job is None:
             return None
         now = clock.now()
+        if (
+            job.binding.region.tenant.is_internal
+            and ready_jobs(now).filter(binding__region__tenant__is_internal=False).exists()
+        ):
+            return None
         ready_early = (
             job.status == CollectionJobStatus.RETRY
             and job.last_error == CollectionJobError.PROVIDER_THROTTLED

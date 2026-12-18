@@ -6,7 +6,15 @@ from math import isfinite
 import httpx
 
 from pyracast.openmeteo.access import Access, Mode
-from pyracast.openmeteo.client import Endpoint, OpenMeteoError, get_json, open_client
+from pyracast.openmeteo.client import (
+    Endpoint,
+    ExchangeKind,
+    ExchangeMeter,
+    ExchangeSpec,
+    OpenMeteoError,
+    get_json,
+    open_client,
+)
 
 SATELLITE_SOURCE = "dwd_mtg_open_meteo"
 SATELLITE_MODEL = "dwd_sis_europe_africa_v4"
@@ -42,6 +50,7 @@ def fetch_satellite(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
+    meter: ExchangeMeter | None = None,
 ) -> SatelliteSeries:
     if access.mode != Mode.PAID:
         raise OpenMeteoError("paid_mode_required", retryable=False)
@@ -63,8 +72,24 @@ def fetch_satellite(
         ("models", SATELLITE_MODEL),
         ("hourly", GHI_VARIABLE),
     )
-    with open_client(transport) as client:
-        payload, record = get_json(client, access, Endpoint.SATELLITE, "/v1/archive", params, now)
+    with open_client(transport, meter=meter) as client:
+        payload, record = get_json(
+            client,
+            access,
+            Endpoint.SATELLITE,
+            "/v1/archive",
+            params,
+            now,
+            meter=meter,
+            spec=ExchangeSpec(
+                access.mode,
+                Endpoint.SATELLITE,
+                ExchangeKind.SATELLITE,
+                "/v1/archive",
+                1,
+                (request.end - request.start) // HOUR,
+            ),
+        )
     return _decode(payload, request, record.fetched_at)
 
 

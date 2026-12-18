@@ -289,7 +289,8 @@ def health_check(broker: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.django_db
+# The child process needs to see the migrated weather service rows after a fixture flush.
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("broker", ["unreachable", "answering"])
 def test_the_watchdog_reads_the_health_report_from_the_check_stdout(broker: str) -> None:
     result = health_check(broker)

@@ -10,6 +10,7 @@ from pyracast.openmeteo.series import HOUR, HourWindow, Model, ModelSeries, Poin
 
 from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256, evidence_values
 from .coordination import Clock
+from .grid_changes import lock_grid_series
 from .models import (
     RUN_UNIQUE,
     AttemptOutcome,
@@ -38,7 +39,7 @@ def physical_runs(item: HostedRunRecheck, *, compare_values: bool = False) -> li
             kind=item.kind,
             first_hour=item.first_hour,
         )
-        .select_related("evidence")
+        .select_related("evidence", "withdrawal")
         .defer("request", *(() if compare_values else VALUE_ARRAYS))
         .order_by("-version")
     )
@@ -137,6 +138,18 @@ def _retain(attempt: WeatherPurchaseAttempt, row: HostedRun, kind: ConflictKind)
 
 
 def admit_answer(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -> bool | None:
+    # A rollback to the retry savepoint must not release the series lock.
+    item = attempt.item
+    lock_grid_series(
+        item.latitude,
+        item.longitude,
+        item.mode,
+        CONTRACT_VERSION,
+        item.contract_sha256,
+        item.model,
+        item.kind,
+        item.first_hour,
+    )
     # A direct import can fill the physical slot without owning a purchase.
     retries = 2
     while True:
@@ -159,6 +172,10 @@ def _admit(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -
     matching = [row for row in rows if compatible(row, item)]
     for row in matching:
         if candidate.sha256 == row.sha256 and _same_grid(candidate, row):
+            if hasattr(row, "withdrawal"):
+                attempt.quality_decision = QualityDecision.WITHDRAWN_REPEAT
+                attempt.outcome = AttemptOutcome.WITHDRAWN_REPEAT
+                return False
             attempt.stored_run = row
             attempt.quality_decision = QualityDecision.REUSED_EQUAL
             attempt.outcome = AttemptOutcome.REUSED_EQUAL
@@ -179,7 +196,7 @@ def _admit(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -
                 generation__gt=attempt.generation, stored_run__isnull=False
             ).values_list("stored_run_id", flat=True)
         )
-        incumbents = [r for r in matching if r.pk in newer]
+        incumbents = [r for r in matching if r.pk in newer and not hasattr(r, "withdrawal")]
     if any(not _strict_gain(candidate, row) for row in incumbents):
         _retain(attempt, candidate, ConflictKind.UNORDERED_NAMED_CONFLICT)
         attempt.quality_decision = QualityDecision.WITHHELD_CONFLICT

@@ -1,26 +1,35 @@
 import logging
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
-from pyracast.background.deadlines import PROVIDER_REQUEST
 from pyracast.background.failures import log_failure
 from pyracast.openmeteo.series import Point
 
+from .accounting import ARMED_CLAIM_TTL as ARMED_CLAIM_TTL
+from .accounting import PRE_SEND_CLAIM_TTL as PRE_SEND_CLAIM_TTL
+from .accounting import (
+    arm_receipt,
+    expire_armed,
+    expire_standalone_receipt,
+    lock_receipt,
+    refund_unsent,
+)
+from .capacity import reservation_current
 from .contracts import contract_sha256
+from .extension_evidence import record_extension_result
 from .models import (
     ACTIVE_CLAIMS,
     AttemptBuyer,
     AttemptPurpose,
     AttemptStatus,
     HostedRunRecheck,
-    WeatherHistoryAllowance,
-    WeatherLiveFeedback,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
 )
 from .plan import HistoryItem
 from .points import coordinate_decimal
@@ -29,8 +38,6 @@ logger = logging.getLogger(__name__)
 
 type Clock = Callable[[], datetime]
 type PointKey = tuple[Decimal, Decimal, str]
-PRE_SEND_CLAIM_TTL = timedelta(seconds=10)
-ARMED_CLAIM_TTL = PROVIDER_REQUEST + PRE_SEND_CLAIM_TTL
 
 
 def lock_item(point: Point, mode: str, item: HistoryItem) -> HostedRunRecheck:
@@ -45,20 +52,6 @@ def lock_item(point: Point, mode: str, item: HistoryItem) -> HostedRunRecheck:
     )
     HostedRunRecheck.objects.bulk_create([HostedRunRecheck(**key)], ignore_conflicts=True)
     return HostedRunRecheck.objects.select_for_update().get(**key)
-
-
-def lock_allowance(month: date) -> WeatherHistoryAllowance:
-    WeatherHistoryAllowance.objects.bulk_create(
-        [WeatherHistoryAllowance(month=month)], ignore_conflicts=True
-    )
-    return WeatherHistoryAllowance.objects.select_for_update().get(month=month)
-
-
-def lock_feedback(mode: str, slot: datetime) -> WeatherLiveFeedback:
-    WeatherLiveFeedback.objects.bulk_create(
-        [WeatherLiveFeedback(mode=mode, slot_at=slot)], ignore_conflicts=True
-    )
-    return WeatherLiveFeedback.objects.select_for_update().get(mode=mode, slot_at=slot)
 
 
 def reserve_attempt(
@@ -116,11 +109,11 @@ def release_claim(attempt: WeatherPurchaseAttempt) -> None:
         item.save(update_fields=("active_claim_token", "active_claim_expires_at"))
 
 
-def _end_unsent(attempt: WeatherPurchaseAttempt, now: datetime, status: AttemptStatus) -> None:
+def _end_unsent(
+    attempt: WeatherPurchaseAttempt, receipt: WeatherReceipt, now: datetime, status: AttemptStatus
+) -> None:
+    refund_unsent(receipt, now, status)
     if attempt.debit_month is not None:
-        allowance = WeatherHistoryAllowance.objects.get(month=attempt.debit_month)
-        allowance.calls -= 1
-        allowance.save(update_fields=("calls",))
         attempt.charge_refunded_at = now
     attempt.status = status
     attempt.settled_at = now
@@ -128,12 +121,15 @@ def _end_unsent(attempt: WeatherPurchaseAttempt, now: datetime, status: AttemptS
     release_claim(attempt)
 
 
-def arm_attempt(attempt: WeatherPurchaseAttempt, now: datetime, *, allowed: bool) -> bool:
+def arm_attempt(
+    attempt: WeatherPurchaseAttempt, now: datetime, *, receipt: WeatherReceipt, allowed: bool
+) -> bool:
     if attempt.status != AttemptStatus.RESERVED or attempt.item.active_claim_token != attempt.token:
         return False
-    if not allowed or now >= attempt.claim_expires_at:
-        _end_unsent(attempt, now, AttemptStatus.CANCELLED_UNSENT)
+    if not allowed or now >= attempt.claim_expires_at or not reservation_current(receipt, now):
+        _end_unsent(attempt, receipt, now, AttemptStatus.CANCELLED_UNSENT)
         return False
+    arm_receipt(receipt, now)
     attempt.status = AttemptStatus.ARMED
     attempt.armed_at = now
     attempt.claim_expires_at = now + ARMED_CLAIM_TTL
@@ -147,19 +143,20 @@ def expire_weather_claim(attempt_id: int, *, clock: Clock) -> bool:
     # Leave the buyer transaction before taking a possibly different month's lock.
     with transaction.atomic(durable=True):
         current = WeatherPurchaseAttempt.objects.get(pk=attempt_id)
-        if current.status == AttemptStatus.RESERVED and current.debit_month is not None:
-            lock_allowance(current.debit_month)
+        receipt = lock_receipt(current.token, refund=True)
         attempt = lock_attempt(current.token)
         now = clock()
         if attempt.status not in ACTIVE_CLAIMS or attempt.claim_expires_at > now:
             return False
         attempt.expired_at = now
         if attempt.status == AttemptStatus.RESERVED:
-            _end_unsent(attempt, now, AttemptStatus.ABANDONED_UNSENT)
+            _end_unsent(attempt, receipt, now, AttemptStatus.ABANDONED_UNSENT)
         else:
+            expire_armed(receipt, now)
             attempt.status = AttemptStatus.EXPIRED_IN_FLIGHT
             attempt.save(update_fields=("status", "expired_at"))
             release_claim(attempt)
+            record_extension_result(attempt, now)
         return True
 
 
@@ -168,16 +165,33 @@ def sweep_expired_weather_claims(
 ) -> frozenset[PointKey]:
     now = clock or timezone.now
     due = (
-        WeatherPurchaseAttempt.objects.filter(status__in=ACTIVE_CLAIMS, claim_expires_at__lte=now())
-        .order_by("claim_expires_at", "id")
-        .values_list("pk", "item__latitude", "item__longitude", "item__mode")[:limit]
+        WeatherReceipt.objects.filter(status__in=ACTIVE_CLAIMS, expires_at__lte=now())
+        .select_related("attempt__item")
+        .order_by("expires_at", "id")
+        .only(
+            "token",
+            "attempt__id",
+            "attempt__item__id",
+            "attempt__item__latitude",
+            "attempt__item__longitude",
+            "attempt__item__mode",
+        )[:limit]
     )
     affected: set[PointKey] = set()
-    for pk, lat, lon, mode in due:
+    for receipt in due:
+        attempt = receipt.attempt
+        if attempt is None:
+            try:
+                expire_standalone_receipt(receipt.token, now)
+            except Exception as error:
+                log_failure(logger, "weather_receipt_expiry_failed", error)
+                close_old_connections()
+            continue
+        item = attempt.item
         try:
-            if expire_weather_claim(pk, clock=now):
-                affected.add((lat, lon, mode))
+            if expire_weather_claim(attempt.pk, clock=now):
+                affected.add((item.latitude, item.longitude, item.mode))
         except Exception as error:
-            log_failure(logger, "weather_claim_expiry_failed", error, attempt=pk)
+            log_failure(logger, "weather_claim_expiry_failed", error, attempt=attempt.pk)
             close_old_connections()
     return frozenset(affected)

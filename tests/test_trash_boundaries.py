@@ -118,7 +118,7 @@ def test_dispatch_runs_method_notifications_collection_calibration_retention_met
         calls.append("dispatch")
         return PhaseOutcome()
 
-    def method(_actor: object, **_kwargs: object) -> PhaseOutcome:
+    def method(_weather: object, _actor: object, **_kwargs: object) -> PhaseOutcome:
         calls.append("dispatch_method_issues")
         return PhaseOutcome()
 

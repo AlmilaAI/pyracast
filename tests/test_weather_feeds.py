@@ -19,7 +19,6 @@ from pyracast.hosted_weather.models import (
     HostedRun,
     HostedRunRecheck,
     WeatherFeed,
-    WeatherHistoryAllowance,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
@@ -44,6 +43,7 @@ from pyracast.method_forecasts.weather_history_reservations import (
     arm_history,
     reserve_weather_call,
 )
+from pyracast.method_forecasts.weather_history_spending import allowance_used
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.series import Model
 from pyracast.orchestration.delivery_health import delivery_health
@@ -58,6 +58,7 @@ from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import make_system
 from tests.support.production_files import import_file
+from tests.support.weather_accounts import confirm_point_fix, history_calls, seed_calls
 from tests.support.weather_acquisitions import NAMED, POINT, purchase, series
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
@@ -274,7 +275,7 @@ def test_repair_settled_during_inventory_is_not_offered_again(weather: WeatherSc
     )
     assert NAMED not in items
     assert HostedRunRecheck.objects.get().due_at is None
-    assert WeatherHistoryAllowance.objects.get().calls == 1
+    assert history_calls() == 1
 
 
 def test_raising_entry_limits_preserves_a_stop_and_an_exhausted_point(
@@ -322,7 +323,7 @@ def test_caps_close_independently_and_raising_them_wakes_only_the_blocked_point(
     assert feed.repair_limit_month == TODAY.replace(day=1)
     assert charged(feed) == 1
     assert WeatherPointRepairAllowance.objects.get().calls == 10
-    assert WeatherHistoryAllowance.objects.get().calls == 2
+    assert history_calls() == 2
     assert weather.publish() == []
     seed_held(plant, remaining)
     weather.reconcile()
@@ -368,7 +369,7 @@ def test_unsent_requests_refund_only_their_own_counter(
     assert feed.pending_attempt_bucket == bucket
     assert charged(feed) == int(bucket == "entry")
     assert WeatherPointRepairAllowance.objects.get().calls == int(bucket == "repair")
-    assert WeatherHistoryAllowance.objects.get().calls == 1
+    assert history_calls() == 1
     if expires:
         attempt = WeatherPurchaseAttempt.objects.get()
         assert expire_weather_claim(attempt.pk, clock=lambda: attempt.claim_expires_at)
@@ -379,12 +380,7 @@ def test_unsent_requests_refund_only_their_own_counter(
             arm_history(feed.pk, token, item, reservation, lambda: now, lambda: False)
     feed.refresh_from_db()
     assert feed.pending_attempt_token is None
-    assert (
-        charged(feed)
-        == WeatherPointRepairAllowance.objects.get().calls
-        == WeatherHistoryAllowance.objects.get().calls
-        == 0
-    )
+    assert charged(feed) == WeatherPointRepairAllowance.objects.get().calls == history_calls() == 0
     assert weather.requests == []
 
 
@@ -465,9 +461,7 @@ def test_delivery_stops_when_another_consumer_has_applied_the_response(
     )
     feed.refresh_from_db()
     assert feed.pending_attempt_token is None
-    assert (
-        len(weather.requests) == charged(feed) == WeatherHistoryAllowance.objects.get().calls == 1
-    )
+    assert len(weather.requests) == charged(feed) == history_calls() == 1
     assert WeatherPurchaseAttempt.objects.get().outcome == "stored_usable"
 
 
@@ -551,7 +545,7 @@ def test_reservation_consumes_a_refusal_before_debiting_again(weather: WeatherSc
     feed.refresh_from_db()
     assert feed.status == "stopped"
     assert feed.pending_attempt_token is None
-    assert charged(feed) == WeatherHistoryAllowance.objects.get().calls == 1
+    assert charged(feed) == history_calls() == 1
     assert WeatherPurchaseAttempt.objects.count() == 1
 
 
@@ -563,8 +557,9 @@ def test_replacement_locks_point_spend_before_refunding_a_repair(
     from django.test.utils import CaptureQueriesContext
 
     plant = weather.plant()
-    old = purchase(NAMED, AS_OF - (30 * DAY if previous_month else HOUR), arm=False)
-    assert expire_weather_claim(old.pk, clock=lambda: AS_OF)
+    old = purchase(
+        NAMED, AS_OF - (30 * DAY if previous_month else HOUR), arm=False, bucket="repair"
+    )
     assert old.debit_month is not None
     WeatherPointRepairAllowance.objects.create(
         latitude=39, longitude=35, mode="paid", month=old.debit_month, calls=1
@@ -579,16 +574,23 @@ def test_replacement_locks_point_spend_before_refunding_a_repair(
         pending_attempt_bucket="repair",
         pending_attempt_recheck=True,
     )
+    with CaptureQueriesContext(connection) as expiry:
+        assert expire_weather_claim(old.pk, clock=lambda: AS_OF)
+    assert WeatherPointRepairAllowance.objects.get(month=old.debit_month).calls == 0
     with CaptureQueriesContext(connection) as queries:
         replacement = reserve_weather_call(feed.pk, token, NAMED, now=lambda: AS_OF)
     assert isinstance(replacement, ReservedCall)
-    locks = [
-        sql.split('FROM "')[1].split('"')[0]
-        for query in queries
-        if "FOR UPDATE" in (sql := query["sql"]) and 'FROM "hosted_weather_weatherpoint' in sql
-    ]
-    assert locks[0] == WeatherPointSpend._meta.db_table
-    assert locks[1:] == [WeatherPointRepairAllowance._meta.db_table] * (1 + int(previous_month))
+    for statements in (expiry, queries):
+        locks = [
+            sql.split('FROM "')[1].split('"')[0]
+            for query in statements
+            if "FOR UPDATE" in (sql := query["sql"]) and 'FROM "hosted_weather_weatherpoint' in sql
+        ]
+        assert locks == [
+            WeatherPointSpend._meta.db_table,
+            WeatherPointRepairAllowance._meta.db_table,
+        ]
+    assert WeatherPointRepairAllowance.objects.count() == 1 + int(previous_month)
     assert WeatherPointRepairAllowance.objects.get(month=old.debit_month).calls == 0
     assert charged(feed) == 1
 
@@ -658,7 +660,7 @@ def test_forward_waits_without_dispatch_until_the_next_eligible_opportunity(
     weather.answer = weather_answer
     weather.slice(feed.pk)
     assert [request_key(r) for _, r in weather.requests] == [FUTURE, FUTURE]
-    assert WeatherHistoryAllowance.objects.get().calls == 2
+    assert history_calls() == 2
     assert charged(feed) == 0
     assert not has_background_candidates()
 
@@ -710,6 +712,7 @@ def test_a_stale_retry_and_an_old_contract_cannot_clear_or_revive_a_stop(
     feed.refresh_from_db()
     assert (feed.stop_reason, feed.stop_generation, feed.no_data_count) == ("request_refused", 1, 0)
     access = Platform(weather.admin)
+    confirm_point_fix(weather.admin)
     assert retry_weather_feed(access, feed.pk, expected_generation=1, now=AS_OF)
     weather.slice(feed.pk)
     before = LogEntry.objects.count()
@@ -722,6 +725,8 @@ def test_a_stale_retry_and_an_old_contract_cannot_clear_or_revive_a_stop(
         second = ensure_weather_feed(39, 35, feed.timezone, AS_OF + HOUR)
     assert (second.status, second.stop_generation, second.no_data_count) == ("stopped", 2, 0)
     assert not retry_weather_feed(access, feed.pk, expected_generation=2, now=AS_OF + HOUR)
+    assert delivery_health(AS_OF).counts["weather_history_stopped"] == 2
+    confirm_point_fix(weather.admin)
     assert delivery_health(AS_OF).counts["weather_history_stopped"] == 1
     assert retry_weather_feed(access, second.pk, expected_generation=2, now=AS_OF + HOUR)
     WeatherFeed.objects.filter(pk=second.pk).update(contract_sha256="c" * 64)
@@ -792,7 +797,7 @@ def test_identical_transport_after_the_last_plant_leaves_or_more_arrive(
     assert sent[1:] == pending[:20]
     assert charged(feed) == 1
     assert weather.feeds(weather.plant("New approval")).get() == feed
-    assert WeatherHistoryAllowance.objects.get(month=TODAY.replace(day=1)).calls == 1
+    assert allowance_used(AS_OF) == 1
 
 
 @pytest.mark.parametrize("finish", ["expiry", "handoff", "sweep"])
@@ -837,7 +842,7 @@ def test_retiring_a_contract_preserves_the_pending_debit_and_delay(
     weather.reconcile()
     successor.refresh_from_db()
     assert successor.pending_attempt_token is None
-    assert charged(successor) == WeatherHistoryAllowance.objects.get().calls == 0
+    assert charged(successor) == history_calls() == 0
     assert len(weather.requests) == 0
 
 
@@ -851,7 +856,7 @@ def test_plant_panel_exposes_only_local_coverage_and_links_each_exhausted_guard(
     feed = weather.feeds(plant).get()
     before = weather_history_progress(plant, AS_OF)
     assert (before.ready, before.total) == (0, 1984)
-    WeatherHistoryAllowance.objects.create(month=TODAY.replace(day=1), calls=10000)
+    seed_calls(month=TODAY.replace(day=1), calls=10000)
     assert weather.publish() == []
     for entry, repair, expected in (
         (False, None, "month_limit"),
@@ -867,7 +872,7 @@ def test_plant_panel_exposes_only_local_coverage_and_links_each_exhausted_guard(
             page = weather.page(plant, language)
             assert 'href="/admin/settings/#weather-history"' in page
             assert 'value="retry_weather_feed"' not in page
-    assert WeatherHistoryAllowance.objects.get().calls == 10000
+    assert history_calls() == 10000
     assert weather.requests == []
 
 

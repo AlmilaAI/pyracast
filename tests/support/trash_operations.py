@@ -66,6 +66,8 @@ PURGED = frozenset(
         "plants.CalibrationRun",
         "plants.ForecastIssuance",
         "plants.MethodIssue",
+        "plants.PlantFactsValidity",
+        "plants.WithdrawalIssueImpact",
         "plants.Plant",
         "plants.PlantCapacity",
         "plants.PlantCapacityArray",

@@ -4,7 +4,18 @@ from datetime import datetime
 import httpx
 
 from .access import Access
-from .client import FIXED_PARAMS, FORECAST_PATH, Endpoint, RequestRecord, get_json, open_client
+from .client import (
+    FIXED_PARAMS,
+    FORECAST_PATH,
+    Endpoint,
+    ExchangeKind,
+    ExchangeMeter,
+    ExchangeSpec,
+    OpenMeteoError,
+    RequestRecord,
+    get_json,
+    open_client,
+)
 from .series import (
     HOUR,
     VARIABLES,
@@ -36,11 +47,14 @@ def fetch_newest(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
+    meter: ExchangeMeter | None = None,
 ) -> ModelSeries:
-    with open_client(transport) as client:
-        before, before_requests = _metadata(client, access, model, now)
-        weather, record = _weather(client, access, Endpoint.FORECAST, model, point, window, now)
-        after, after_requests = _metadata(client, access, model, now)
+    with open_client(transport, meter=meter) as client:
+        before, before_requests = _metadata(client, access, model, now, meter)
+        weather, record = _weather(
+            client, access, Endpoint.FORECAST, model, point, window, now, meter=meter
+        )
+        after, after_requests = _metadata(client, access, model, now, meter)
     runs = tuple(compare_runs(domain, before[domain], after[domain]) for domain in model.domains)
     return _series(
         access, model, window, weather, (*before_requests, record, *after_requests), runs=runs
@@ -56,11 +70,12 @@ def fetch_by_lead(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
+    meter: ExchangeMeter | None = None,
     before_send: Callable[[], None] | None = None,
 ) -> ModelSeries:
     if type(lead_days) is not int or not 1 <= lead_days <= 7:
         raise ValueError("The forecast lead must be between 1 and 7 days.")
-    with open_client(transport, before_send=before_send) as client:
+    with open_client(transport, before_send=before_send, meter=meter) as client:
         weather, record = _weather(
             client,
             access,
@@ -69,6 +84,7 @@ def fetch_by_lead(
             point,
             window,
             now,
+            meter=meter,
             suffix=f"_previous_day{lead_days}",
         )
     return _series(access, model, window, weather, (record,), lead_days=lead_days)
@@ -83,27 +99,40 @@ def fetch_run(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
+    meter: ExchangeMeter | None = None,
     before_send: Callable[[], None] | None = None,
 ) -> ModelSeries:
     validate_utc_hour(run)
     if run > window.start:
         raise ValueError("The run must start at or before the first requested hour.")
     validate_hour_count((window.end - run) // HOUR + 1)
-    with open_client(transport, before_send=before_send) as client:
+    with open_client(transport, before_send=before_send, meter=meter) as client:
         weather, record = _weather(
-            client, access, Endpoint.SINGLE_RUNS, model, point, window, now, run=run
+            client, access, Endpoint.SINGLE_RUNS, model, point, window, now, meter=meter, run=run
         )
     return _series(access, model, window, weather, (record,), run=run)
 
 
 def _metadata(
-    client: httpx.Client, access: Access, model: Model, now: Callable[[], datetime]
+    client: httpx.Client,
+    access: Access,
+    model: Model,
+    now: Callable[[], datetime],
+    meter: ExchangeMeter | None,
 ) -> tuple[dict[str, _Observation], tuple[RequestRecord, ...]]:
     observations = {}
     requests = []
     for domain in model.domains:
+        path = f"/data/{domain}/static/meta.json"
         payload, record = get_json(
-            client, access, Endpoint.FORECAST, f"/data/{domain}/static/meta.json", (), now
+            client,
+            access,
+            Endpoint.FORECAST,
+            path,
+            (),
+            now,
+            meter=meter,
+            spec=ExchangeSpec(access.mode, Endpoint.FORECAST, ExchangeKind.METADATA, path, 0, 0),
         )
         observations[domain] = decode_metadata(payload)
         requests.append(record)
@@ -139,6 +168,7 @@ def _weather(
     window: HourWindow,
     now: Callable[[], datetime],
     *,
+    meter: ExchangeMeter | None,
     suffix: str = "",
     run: datetime | None = None,
 ) -> tuple[_Weather, RequestRecord]:
@@ -150,9 +180,23 @@ def _weather(
         FORECAST_PATH,
         params,
         now,
+        meter=meter,
+        spec=ExchangeSpec(
+            access.mode,
+            endpoint,
+            ExchangeKind(endpoint.value),
+            FORECAST_PATH,
+            len(VARIABLES),
+            (window.end - first_stamp) // HOUR + 1,
+        ),
         expected_run_absence=(model.run_refusal_domains, run) if run else None,
     )
-    return decode_forecast(payload, window, first_stamp, suffix), record
+    try:
+        return decode_forecast(payload, window, first_stamp, suffix), record
+    except OpenMeteoError as error:
+        error.reported_cost = record.reported_cost
+        error.reported_cost_invalid = record.reported_cost_invalid
+        raise
 
 
 def _series(

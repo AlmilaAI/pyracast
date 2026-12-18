@@ -29,6 +29,7 @@ from pyracast.hosted_weather.models import (
     WeatherFeed,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem, Kind
 from pyracast.metering.models import (
@@ -41,6 +42,7 @@ from pyracast.metering.models import (
 from pyracast.method_forecasts import weather_feed_planning
 from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
 from pyracast.method_forecasts.weather_feeds import point_fields
+from pyracast.method_forecasts.weather_history_spending import allowance_used
 from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import METHOD_ISSUE
@@ -72,6 +74,15 @@ from tests.support.method_issues import enrol_capacity, fake_version
 from tests.support.openmeteo import body
 from tests.support.production_changes import edit
 from tests.support.production_files import enter_observations
+from tests.support.weather_accounts import (
+    confirm_point_fix,
+    deny_access,
+    history_usage,
+    proof,
+    refused,
+    seed_calls,
+    seed_services,
+)
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -183,14 +194,7 @@ def _new_load(weather: WeatherScenario, plant: Plant) -> WeatherFeed:
 
 
 def _allowance(now: datetime) -> int:
-    month = now.astimezone(UTC).date().replace(day=1)
-    return (
-        history_rows("WeatherHistoryAllowance")
-        .filter(month=month)
-        .values_list("calls", flat=True)
-        .first()
-        or 0
-    )
+    return allowance_used(now)
 
 
 @pytest.mark.parametrize(
@@ -788,7 +792,7 @@ def test_weather_monthly_allowance_matches_every_send_and_resets_at_utc_month(
     assert charged(one) + charged(two) == _allowance(AS_OF) == len(weather.requests) == 150
     assert (one.status, two.status) == ("active", "active")
     assert not weather.publish()
-    assert history_rows("WeatherHistoryAllowance").count() == 1
+    assert history_usage().count() == 1
     weather.clock.now = datetime(2027, 1, 1, tzinfo=UTC)
     weather.answer = weather_answer
     for _ in range(2):
@@ -802,7 +806,7 @@ def test_history_waits_through_the_final_minute_of_the_utc_month(weather: Weathe
     load = _new_load(weather, _annual_plant(weather))
     midnight_utc = datetime(2027, 1, 1, tzinfo=UTC)
     weather.clock.now = midnight_utc - timedelta(seconds=60)
-    weather.slice(load.pk)
+    assert weather.publish() == []
     load.refresh_from_db()
     assert (load.status, charged(load), _allowance(weather.clock.now)) == ("active", 0, 0)
     assert weather.requests == []
@@ -849,9 +853,9 @@ def test_history_admission_rechecks_the_month_while_spending(
     next_month = datetime(2027, 1, 1, tzinfo=UTC)
     before_guard = next_month - 61 * SECOND
     weather.clock.now = before_guard
-    allowances = history_rows("WeatherHistoryAllowance")
+    allowances = history_usage()
     if boundary == "full-new-month":
-        allowances.create(month=next_month.date(), calls=1)
+        seed_calls(month=next_month.date(), calls=1)
 
     def advance_during_admission(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
@@ -860,14 +864,25 @@ def test_history_admission_rechecks_the_month_while_spending(
         if (
             weather.clock.now == before_guard
             and sql.startswith(statement)
-            and allowances.model._meta.db_table in sql
+            and (
+                WeatherService._meta.db_table
+                if statement == "SELECT"
+                else allowances.model._meta.db_table
+            )
+            in sql
             and (statement == "UPDATE" or "FOR UPDATE" in sql)
         ):
             weather.clock.advance(SECOND if boundary == "guard" else 61 * SECOND)
         return result
 
+    (message,) = weather.publish()
+    assert (message.actor_name, tuple(message.args), message.kwargs) == (
+        "deliver_weather_feed",
+        (load.pk,),
+        {},
+    )
     with database.execute_wrapper(advance_during_admission):
-        weather.slice(load.pk)
+        weather.deliver(load.pk)
     load.refresh_from_db()
     assert _allowance(before_guard) == 0
     assert _allowance(next_month) == (0 if boundary == "guard" else 1)
@@ -933,7 +948,7 @@ def test_weather_reservation_skips_keys_outside_the_purchase_inventory(
     load.refresh_from_db()
     assert charged(load) == 0
     assert _allowance(AS_OF) == 0
-    assert not history_rows("WeatherHistoryAllowance").exists()
+    assert not history_usage().exists()
     assert weather.requests == []
 
 
@@ -962,7 +977,7 @@ def test_weather_dispatchers_share_one_first_month_reservation(weather: WeatherS
     assert message.args[0] in {first.pk, other.pk}
     weather.deliver(message.args[0])
     _settle_caps(weather)
-    assert [row.calls for row in history_rows("WeatherHistoryAllowance")] == [1]
+    assert [row.calls for row in history_usage()] == [1]
     assert len(weather.requests) == 1
 
 
@@ -988,13 +1003,11 @@ def test_weather_reservation_serializes_distinct_plant_leases_in_one_utc_month(
     weather.limits(min(100, monthly_limit), monthly_limit)
     first = _new_load(weather, _annual_plant(weather, name="West plant"))
     second = _new_load(weather, _annual_plant(weather, name="East plant", longitude=36))
-    allowances = history_rows("WeatherHistoryAllowance")
+    allowances = history_usage()
     if prior_month_full:
-        allowances.create(
-            month=(admission_time - SECOND).date().replace(day=1), calls=monthly_limit
-        )
+        seed_calls(month=(admission_time - SECOND).date().replace(day=1), calls=monthly_limit)
     if used := sum(starting_calls):
-        allowances.create(month=admission_time.date().replace(day=1), calls=used)
+        seed_calls(month=admission_time.date().replace(day=1), calls=used)
     leases = [(first.pk, uuid4()), (second.pk, uuid4())]
     for (identifier, token), calls in zip(leases, starting_calls, strict=True):
         WeatherPointSpend.objects.filter(
@@ -1032,12 +1045,12 @@ def test_weather_reservation_serializes_distinct_plant_leases_in_one_utc_month(
     second.refresh_from_db()
     if second_delay:
         assert (charged(first), charged(second)) == (1, 1)
-        assert list(allowances.order_by("month").values_list("month", "calls")) == [
-            (at.date().replace(day=1), 1) for at in times
+        assert list(allowances.order_by("utc_date").values_list("utc_date", "calls")) == [
+            (at.date(), 1) for at in times
         ]
         assert weather.requests == []
         return
-    assert allowances.count() == (2 if prior_month_full else 1)
+    assert allowances.dates("utc_date", "month").count() == (2 if prior_month_full else 1)
     if prior_month_full:
         assert _allowance(admission_time - SECOND) == monthly_limit
     assert (
@@ -1064,6 +1077,8 @@ def _retry(weather: WeatherScenario, plant: Plant) -> None:
         "Expose the authorized weather history Retry operation."
     )
     feed = weather.feeds(plant).get()
+    if feed.stop_reason == "request_refused":
+        confirm_point_fix(weather.admin)
     assert import_module(name).retry_weather_feed(
         Platform(weather.admin),
         feed.pk,
@@ -1170,7 +1185,7 @@ def test_weather_429_holds_existing_and_new_loads_until_retry_after(
     weather.answer = lambda _: httpx.Response(429, headers={"Retry-After": "120"})
     weather.slice(first.pk)
     third = _new_load(weather, _annual_plant(weather, name="Later plant", longitude=37))
-    assert history_rows("WeatherHistoryHold").get().until == AS_OF + 120 * SECOND
+    assert WeatherService.objects.get(mode="paid").rate_limited_until == AS_OF + 120 * SECOND
     weather.clock.now += 119 * SECOND
     assert weather.publish() == []
     assert len(weather.requests) == _allowance(AS_OF) == 1
@@ -1180,13 +1195,15 @@ def test_weather_429_holds_existing_and_new_loads_until_retry_after(
 
     def shorter_limit(_: httpx.Request) -> httpx.Response:
         committed_elsewhere(
-            lambda: history_rows("WeatherHistoryHold").update(until=AS_OF + 300 * SECOND)
+            lambda: WeatherService.objects.filter(mode="paid").update(
+                rate_limited_until=AS_OF + 300 * SECOND
+            )
         )
         return httpx.Response(429, headers={"Retry-After": "15"})
 
     weather.answer = shorter_limit
     _dispatch_slice(weather)
-    assert history_rows("WeatherHistoryHold").get().until == AS_OF + 300 * SECOND
+    assert WeatherService.objects.get(mode="paid").rate_limited_until == AS_OF + 300 * SECOND
     assert _allowance(AS_OF) == 2
 
 
@@ -1227,13 +1244,17 @@ def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
     assert weather.publish() == []
     assert _allowance(AS_OF) == 1
     url = reverse("admin:workspace_settings")
-    action = "retry_weather_access"
-    payload = form_fields(weather.client.get(url).content, action) | {"action": action}
+    action = "resolve_weather_incident"
+    payload = (
+        form_fields(weather.client.get(url).content, action)
+        | {"action": action}
+        | proof(auth=status == 401)
+    )
     for _ in range(2):
         response = weather.client.post(url, payload)
         assert response.status_code == 302
         assert response.headers["Location"].endswith("#weather-history")
-        assert not history_rows("WeatherHistoryHold").get().access_refused
+        assert not refused()
         assert _allowance(AS_OF) == 1
     weather.limits(2, 2)
     weather.answer = weather_answer
@@ -1257,13 +1278,14 @@ def test_weather_local_access_failure_holds_paid_history_without_spending(
     with override_settings(DEBUG=debug, PYRACAST_OPENMETEO_API_KEY=key):
         assert _quote(plant, AS_OF).planned == 1984
         load = _new_load(weather, plant)
-        weather.slice(load.pk)
+        assert weather.publish() == []
+        weather.deliver(load.pk)
     load.refresh_from_db()
-    assert history_rows("WeatherHistoryHold").get().access_refused
+    assert not refused()
     assert (charged(load), _allowance(AS_OF)) == (0, 0)
     assert weather.requests == []
     assert not HostedRun.objects.exists()
-    assert weather.publish() == []
+    assert len(weather.publish()) == 1
 
 
 def _morning_check(weather: WeatherScenario, plant: Plant, at: datetime) -> dict[WeatherKey, str]:
@@ -1271,7 +1293,13 @@ def _morning_check(weather: WeatherScenario, plant: Plant, at: datetime) -> dict
 
     weather.clock.now = at
     weather.phase("method")
-    (message,) = weather.messages(METHOD_ISSUE.queue)
+    messages = weather.messages(METHOD_ISSUE.queue)
+    if weather.feeds(plant).exists():
+        point, message = messages
+        assert point.actor_name == "collect_morning_weather"
+        weather.actors[point.actor_name](*point.args)
+    else:
+        (message,) = messages
     assert message.actor_name == METHOD_ISSUE.actor
     (identifier,) = message.args
     weather.actors[message.actor_name](identifier)
@@ -1330,7 +1358,7 @@ def test_a_full_history_allowance_leaves_the_morning_forecast_requests_open(
     _prepare_next_day(weather, plant)
     morning = GATE_DAY + DAY + 5 * HOUR + timedelta(minutes=40)
     weather.limits(1, 1)
-    history_rows("WeatherHistoryAllowance").create(month=morning.date().replace(day=1), calls=1)
+    seed_calls(month=morning.date().replace(day=1), calls=1)
     outcomes = _morning_check(weather, plant, morning)
     assert len(weather.requests) == 4
     assert all(outcomes[request_key(request)] == "complete" for _, request in weather.requests)
@@ -1368,7 +1396,7 @@ def test_forward_collection_preserves_the_morning_request_sequence(
         _prepare_next_day(weather, plant)
         outcomes = _morning_check(weather, plant, gate)
         requested = [request_key(request) for _, request in weather.requests]
-        assert len(requested) == 4
+        assert len(requested) == (4 if with_feed else 0)
         assert all(outcomes[key] == "complete" for key in requested)
         assert _allowance(AS_OF) == 0
         if with_feed:
@@ -1395,12 +1423,13 @@ def test_forward_collection_preserves_the_morning_request_sequence(
             assert [request_key(r) for _, r in weather.requests] == [*requested, ifs, aifs]
         return requested
 
-    expected = morning(False)
+    assert morning(False) == []
     call_command("flush", interactive=False, verbosity=0)
-    history_rows("WeatherHistoryHold").get_or_create()
+    seed_services()
+    WeatherService.objects.get(mode="paid")
     history_rows("WeatherHistorySettings").get_or_create()
     weather.client, weather.admin = verified_admin()
-    assert morning(True) == expected
+    assert len(morning(True)) == 4
 
 
 @pytest.mark.parametrize("another_plant_fills_a_gap", [False, True])
@@ -2489,7 +2518,7 @@ def test_only_validated_recovery_suppresses_another_delivery(
         assert weather.requests == []
         raise InterruptedDeliveryError
 
-    allowance_table = history_rows("WeatherHistoryAllowance").model._meta.db_table
+    allowance_table = history_usage().model._meta.db_table
 
     def interrupt_reservation(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
@@ -2719,10 +2748,10 @@ def test_expired_weather_lease_only_applies_shared_feedback(
     weather.answer = late_error
     weather.slice(load.pk)
     load.refresh_from_db()
-    hold = history_rows("WeatherHistoryHold").get()
+    hold = WeatherService.objects.filter(mode="paid").get()
     assert (load.status, load.failures, load.stop_reason, charged(load)) == ("collecting", 0, "", 1)
-    assert hold.access_refused == (status in (401, 403))
-    assert hold.until == (weather.clock.now + 60 * SECOND if status == 429 else None)
+    assert refused() == (status in (401, 403))
+    assert hold.rate_limited_until == (weather.clock.now + 900 * SECOND if status == 429 else None)
     assert not HostedRunRecheck.objects.filter(due_at__isnull=False).exists()
     assert _allowance(AS_OF) == len(weather.requests) == 1
 
@@ -2733,7 +2762,7 @@ def test_expiry_while_locking_the_provider_hold_preserves_feedback(
 ) -> None:
     load = _new_load(weather, _annual_plant(weather))
     weather.answer = lambda _: httpx.Response(status)
-    table = history_rows("WeatherHistoryHold").model._meta.db_table
+    table = WeatherService._meta.db_table
 
     def expire_during_hold_lock(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
@@ -2746,9 +2775,9 @@ def test_expiry_while_locking_the_provider_hold_preserves_feedback(
     with database.execute_wrapper(expire_during_hold_lock):
         weather.slice(load.pk)
     load.refresh_from_db()
-    hold = history_rows("WeatherHistoryHold").get()
-    assert hold.access_refused == (status in (401, 403))
-    assert hold.until == (AS_OF + 60 * SECOND if status == 429 else None)
+    hold = WeatherService.objects.filter(mode="paid").get()
+    assert refused() == (status in (401, 403))
+    assert hold.rate_limited_until == (weather.clock.now + 900 * SECOND if status == 429 else None)
     assert (load.status, charged(load), load.failures) == ("collecting", 1, 0)
 
 
@@ -2803,7 +2832,7 @@ def test_delayed_weather_message_observes_the_committed_load_state(
     load = _new_load(weather, plant)
     assert [tuple(message.args) for message in weather.publish()] == [(load.pk,)]
     if change == "pause":
-        history_rows("WeatherHistoryHold").update(until=AS_OF + HOUR)
+        WeatherService.objects.filter(mode="paid").update(rate_limited_until=AS_OF + HOUR)
     elif change == "suspend":
         Region.objects.filter(pk=plant.region_id).update(status=RegionStatus.SUSPENDED)
     else:
@@ -2855,9 +2884,7 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     elif change == "retired-scope":
         rows.update(contract_sha256="e" * 64)
     elif change == "provider-hold":
-        from pyracast.hosted_weather.settlement import refuse_history_access
-
-        refuse_history_access(history_rows("WeatherHistoryHold").get(), AS_OF)
+        deny_access(AS_OF)
     elif change == "recheck-not-due":
         _observe_missing_run(plant, WeatherKey(item.model, item.window.start), AS_OF - DAY)
 
@@ -2868,7 +2895,7 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
     ) -> Any:
         result = execute(sql, params, many, context)
-        if "hosted_weather_weatherhistoryallowance" in sql and "FOR UPDATE" in sql:
+        if "hosted_weather_weatherservice" in sql and "FOR UPDATE" in sql:
             committed_elsewhere(
                 lambda: EpiasCollectionJob.objects.filter(
                     plant=plant,
@@ -2978,7 +3005,7 @@ def test_weather_load_resumes_through_its_existing_retry_or_queued_schedule(
     )
     other = _annual_plant(weather, name="Still stopped", longitude=36)
     other_load = weather_feed(other, "stopped", calls=1, stop_reason="request_refused")
-    history_rows("WeatherHistoryAllowance").create(month=AS_OF.date().replace(day=1), calls=20)
+    seed_calls(month=AS_OF.date().replace(day=1), calls=20)
     audit = LogEntry.objects.filter(
         user=weather.admin, content_type__model="weatherfeed", object_id=str(load.pk)
     )

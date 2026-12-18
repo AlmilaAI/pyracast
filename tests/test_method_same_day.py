@@ -6,6 +6,7 @@ import pytest
 
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
+from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue, runtime
 from pyracast.method_forecasts.inputs import Prepared, WeatherSite, prepare
@@ -131,7 +132,7 @@ def test_a_failed_same_day_stage_keeps_ahead_rows_and_retries_held_inputs(
     morning.monkeypatch.setattr(runtime, "prepare", prepare_input)
     morning.monkeypatch.setattr(issue, "forecast", compute)
     sent = morning.cycle(REFERENCE + TICK, deliver=False)
-    assert sent["method"] == [morning.job().pk]
+    assert sent["method"] == [MorningOpportunity.objects.get().pk, morning.job().pk]
     runtime.deliver_method_issue(morning.job().pk, monotonic=elapsed)
     job = morning.job()
     assert (job.status, job.attempts) == ("retry", 1)

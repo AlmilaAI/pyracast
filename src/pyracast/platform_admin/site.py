@@ -27,12 +27,14 @@ from pyracast.accounts.security import (
 from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
     access,
+    grid_review,
     layout_views,
     pages,
     passkeys,
     plant_review,
     provider_accounts,
     tenant_views,
+    weather_withdrawal,
 )
 from pyracast.platform_admin.failures import contained
 from pyracast.platform_admin.forms import ConfirmationForm
@@ -142,8 +144,24 @@ class PlatformAdminSite(admin.AdminSite):
     def get_urls(self) -> list[URLPattern | URLResolver]:
         console = (
             ("plants/", partial(pages.plants, site=self), "workspace_plants"),
+            ("weather-grid/", partial(grid_review.index, site=self), "workspace_weather_grid"),
+            (
+                "weather-grid/<int:change_id>/",
+                partial(grid_review.detail, site=self),
+                "workspace_weather_grid_change",
+            ),
             ("operations/", partial(pages.operations, site=self), "workspace_operations"),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
+            (
+                "settings/weather/",
+                partial(weather_withdrawal.observations, site=self),
+                "workspace_weather_runs",
+            ),
+            (
+                "settings/weather/runs/<int:run_id>/withdraw/",
+                partial(weather_withdrawal.withdraw, site=self),
+                "workspace_weather_withdraw",
+            ),
             ("language/", access.language, "workspace_language"),
             ("passkeys/", partial(passkeys.index, site=self), "workspace_passkeys"),
             (PLANT, partial(plant_review.plant, site=self), "workspace_plant"),
@@ -191,6 +209,11 @@ class PlatformAdminSite(admin.AdminSite):
                 "workspace_tenant_new",
             ),
             (WORKSPACE, partial(tenant_views.workspace, site=self), "workspace_tenant"),
+            (
+                f"{WORKSPACE}designation/",
+                partial(tenant_views.workspace_designation, site=self),
+                "workspace_tenant_designation",
+            ),
             (
                 f"{WORKSPACE}name/",
                 partial(tenant_views.workspace_name, site=self),

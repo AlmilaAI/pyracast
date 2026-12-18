@@ -1171,7 +1171,7 @@ def _seed_guard_tracker_with_net_export_history(
     return member, tenant, plant, facts
 
 
-def test_morning_guard_refuses_without_request_when_only_earlier_basis_values_exist(
+def test_earlier_basis_values_leave_the_plant_short_without_extra_point_requests(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -1222,7 +1222,7 @@ def test_morning_guard_refuses_without_request_when_only_earlier_basis_values_ex
         deliver_method_issue(job.pk)
         job.refresh_from_db()
 
-    assert received == []
+    assert len(received) == 4
     assert job.status == SlotStatus.SUCCEEDED
     rows = list(
         MethodIssue.objects.filter(plant=plant, slot_at=_GUARD_REFERENCE).order_by("target_date")
@@ -1290,6 +1290,43 @@ def test_history_refusal_respects_explicit_site_measurement_basis(
         _GUARD_TOMORROW: MethodIssueStatus.SHORT_METER_HISTORY
     }
     assert set(refusals[_GUARD_TOMORROW].member_meter_counts) == {(0, 0)}
+
+
+def test_basis_switch_does_not_withhold_point_weather(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from tests.support.method_issues import weather_transport
+    from tests.support.morning import weather
+
+    recorded_access(monkeypatch, settings)
+    member, tenant, plant, _ = _seed_guard_tracker_with_net_export_history(
+        monkeypatch, "switch-weather"
+    )
+    now = _GUARD_REFERENCE - HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    revise_plant(
+        Member(member),
+        tenant.pk,
+        plant.region_id,
+        plant.pk,
+        PlantParameters(
+            production_start=_GUARD_START,
+            name=plant.name,
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+    received = weather_transport(monkeypatch, weather)
+    for minutes in (0, 5, 10, 15, 45):
+        now = _GUARD_REFERENCE + timedelta(minutes=minutes) + _GUARD_TICK
+        actors = register_actors(StubBroker())
+        assert not dict(phases(actors, now))["method"]().error
+        deliver_method_issue(MethodSlotJob.objects.get(plant=plant, slot_at=_GUARD_REFERENCE).pk)
+        assert len(received) == 4
+    assert {r.url.params["models"] for r in received} == set(Model)
+    assert (
+        list(MethodIssue.objects.filter(plant=plant).values_list("status", flat=True))
+        == [MethodIssueStatus.SHORT_METER_HISTORY] * 3
+    )
 
 
 @pytest.mark.parametrize("basis", [MeasurementBasis.NET_EXPORT, MeasurementBasis.AC_GENERATION])

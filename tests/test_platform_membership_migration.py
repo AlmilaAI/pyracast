@@ -6,7 +6,13 @@ from django.db import IntegrityError
 from django.utils import timezone
 
 from pyracast.accounts.models import Membership, SupportVisit, Tenant, WorkspaceRole
-from tests.support.migrations import migrate, reset_to_leaf, triggers
+from tests.support.migrations import (
+    historical_rows,
+    historical_state,
+    migrate,
+    reset_to_leaf,
+    triggers,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -21,10 +27,11 @@ def test_migration_reports_platform_memberships_and_rolls_back() -> None:
         actor = User.objects.create_user(
             username="private-operator", email="private@example.com", is_staff=True
         )
-        viewer = Tenant.objects.create(name="Private viewer workspace")
-        administrator = Tenant.objects.create(name="Private administrator workspace")
-        Membership.objects.create(tenant=viewer, user=actor)
-        Membership.objects.create(tenant=administrator, user=actor, role=WorkspaceRole.ADMIN)
+        tenants = historical_rows(historical_state(PREVIOUS), Tenant)
+        viewer = tenants.create(name="Private viewer workspace")
+        administrator = tenants.create(name="Private administrator workspace")
+        Membership.objects.create(tenant_id=viewer.pk, user=actor)
+        Membership.objects.create(tenant_id=administrator.pk, user=actor, role=WorkspaceRole.ADMIN)
 
         with pytest.raises(
             RuntimeError, match="Remove these memberships before this release"

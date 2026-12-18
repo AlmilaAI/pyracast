@@ -24,7 +24,7 @@ from pyracast.accounts.models import (
     WorkspaceMemberRemoval,
     WorkspaceRole,
 )
-from pyracast.accounts.operations import remove_workspace_member
+from pyracast.accounts.operations import remove_workspace_member, set_workspace_designation
 from pyracast.accounts.processes import confirmation
 from pyracast.accounts.security import (
     CONFIRMATION,
@@ -43,6 +43,7 @@ from pyracast.platform_admin.forms import (
 from pyracast.platform_admin.tenants import (
     InvitationForm,
     WorkspaceAdministratorForm,
+    WorkspaceDesignationForm,
     WorkspaceForm,
     WorkspaceRenameForm,
     member_label,
@@ -70,6 +71,7 @@ def workspaces(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse
     context = tenant_list_context(
         request.GET.get("q", "").strip()[:200],
         request.GET.get("page", "1"),
+        kind=request.GET.get("type", "all"),
         needs_administrator=request.GET.get("needs_administrator") == "1",
     )
     return site.workspace_response(request, "tenants", _("Workspaces"), context)
@@ -117,6 +119,7 @@ def _workspace_page(
     passkey_proof = latest_passkey_confirmation(request) if passkey else None
     context = workspace_context(tenant) | {
         "confirmation_next": reverse("admin:workspace_tenant", args=(tenant.pk,)),
+        "can_designate": not support.has_live_support_visit(_actor(request).pk),
         "support_return": visit is not None and visit.tenant_id == tenant.pk,
         "support_entry": entry,
         "support_proof": proof,
@@ -340,4 +343,45 @@ def member_removal(
         },
         status=400 if errors else 200,
         template="member_removal",
+    )
+
+
+@require_http_methods(["GET", "POST"])
+def workspace_designation(
+    request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite
+) -> HttpResponse:
+    tenant = get_object_or_404(Tenant, pk=tenant_id)
+    form = WorkspaceDesignationForm(
+        form_data(request),
+        initial={
+            "is_internal": str(int(tenant.is_internal)),
+            "expected_revision": tenant.designation_revision,
+        },
+    )
+
+    def save() -> HttpResponse:
+        result = set_workspace_designation(
+            Platform(_actor(request)), tenant_id, **form.cleaned_data
+        )
+        if result.changed:
+            notice = (
+                _("%(name)s is now marked as an internal workspace.")
+                if result.tenant.is_internal
+                else _("%(name)s is now marked as an ordinary workspace.")
+            )
+            messages.success(request, notice % {"name": result.tenant.name})
+        else:
+            messages.info(
+                request,
+                _("Workspace type is already %(kind)s.")
+                % {"kind": _("Internal") if result.tenant.is_internal else _("Ordinary")},
+            )
+        return _workspace_section(tenant_id, "settings-title")
+
+    return submitted(request, form, save) or form_page(
+        site,
+        request,
+        "workspace_designation",
+        _("Change workspace type"),
+        {"form": form, "tenant": tenant},
     )

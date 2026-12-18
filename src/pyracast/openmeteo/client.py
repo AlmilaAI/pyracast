@@ -1,11 +1,14 @@
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from enum import StrEnum
 from time import monotonic
+from typing import Protocol
 
 import httpx
 
@@ -45,6 +48,48 @@ HOSTS: Mapping[tuple[Mode, Endpoint], str] = {
 }
 
 
+class ExchangeKind(StrEnum):
+    FORECAST = "forecast"
+    PREVIOUS_RUNS = "previous_runs"
+    SINGLE_RUNS = "single_runs"
+    METADATA = "metadata"
+    SATELLITE = "satellite"
+
+
+@dataclass(frozen=True)
+class ExchangeSpec:
+    mode: Mode
+    endpoint: Endpoint
+    kind: ExchangeKind
+    path: str
+    variable_count: int
+    hour_count: int
+    model_count: int = 1
+    location_count: int = 1
+
+
+@dataclass
+class ExchangeOutcome:
+    status_code: int | None = None
+    reported_cost: Decimal | None = None
+    reported_cost_invalid: bool = False
+    retry_after_seconds: int | None = None
+    error_code: str = ""
+
+
+class ExchangeHandle(Protocol):
+    def before_send(self) -> None:
+        """Recheck the reservation at the transport boundary and raise to prevent a send."""
+
+    def finish(self, outcome: ExchangeOutcome, received_at: datetime) -> None:
+        """Settle the exchange even when transport failed without a response."""
+
+
+class ExchangeMeter(Protocol):
+    def prepare(self, spec: ExchangeSpec, at: datetime) -> ExchangeHandle:
+        """Reserve capacity for one physical request before it can be sent."""
+
+
 class RequestNotSentError(Exception):
     pass
 
@@ -79,6 +124,9 @@ class OpenMeteoError(Exception):
         self.status_code = status_code
         self.reason = reason
         self.refusal_reason_class = refusal_reason_class
+        self.quota_exceeded = code == "provider_quota_exceeded"
+        self.reported_cost: Decimal | None = None
+        self.reported_cost_invalid = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +139,8 @@ class RequestRecord:
     fetched_at: datetime
     received_at: datetime
     call_weight: float
+    reported_cost: Decimal | None = None
+    reported_cost_invalid: bool = False
 
 
 def call_weight(variables: int, hours: int) -> float:
@@ -131,8 +181,13 @@ def _detach_redirect_target(response: httpx.Response) -> None:
 
 
 def open_client(
-    transport: httpx.BaseTransport | None, *, before_send: Callable[[], None] | None = None
+    transport: httpx.BaseTransport | None,
+    *,
+    before_send: Callable[[], None] | None = None,
+    meter: ExchangeMeter | None = None,
 ) -> httpx.Client:
+    if transport is None and before_send is None and meter is None:
+        raise OpenMeteoError("admission_required", retryable=False)
     return httpx.Client(
         timeout=TIMEOUT,
         follow_redirects=False,
@@ -154,6 +209,8 @@ def get_json(
     now: Callable[[], datetime],
     *,
     expected_run_absence: ExpectedRun | None = None,
+    meter: ExchangeMeter | None = None,
+    spec: ExchangeSpec | None = None,
 ) -> tuple[object, RequestRecord]:
     fetched_at = now()
     if fetched_at.tzinfo != UTC:
@@ -168,20 +225,68 @@ def get_json(
         fetched_at,
         1.0,
     )
-    result = _exchange(
-        client, access, record, expected_run_absence if endpoint == Endpoint.SINGLE_RUNS else None
-    )
+    outcome = ExchangeOutcome()
+    handle = None
+    if meter is not None:
+        if spec is None:
+            raise ValueError("Missing exchange specification.")
+        handle = meter.prepare(spec, fetched_at)
+
+        def arm(request: httpx.Request) -> None:
+            handle.before_send()
+
+        client.event_hooks["request"].append(arm)
+    try:
+        result = _exchange(
+            client,
+            access,
+            record,
+            expected_run_absence if endpoint == Endpoint.SINGLE_RUNS else None,
+            outcome,
+        )
+    finally:
+        if handle is not None:
+            client.event_hooks["request"].remove(arm)
     if isinstance(result, OpenMeteoError):
+        result.reported_cost = outcome.reported_cost
+        result.reported_cost_invalid = outcome.reported_cost_invalid
+        outcome.error_code = result.code
+        outcome.retry_after_seconds = result.retry_after_seconds
+        if handle:
+            handle.finish(outcome, now())
         raise result
     received_at = now()
+    if handle:
+        handle.finish(outcome, received_at)
     if received_at.tzinfo != UTC:
         raise ValueError("The receipt clock must return UTC.")
-    return result, replace(record, received_at=max(received_at, fetched_at))
+    return result, replace(
+        record,
+        received_at=max(received_at, fetched_at),
+        reported_cost=outcome.reported_cost,
+        reported_cost_invalid=outcome.reported_cost_invalid,
+    )
+
+
+def _cost(headers: httpx.Headers, outcome: ExchangeOutcome) -> None:
+    values = headers.get_list("X-RateLimit-Cost")
+    if not values:
+        return
+    if len(values) == 1 and re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,4})?", values[0]):
+        value = Decimal(values[0])
+        if value <= 10000:
+            outcome.reported_cost = value
+            return
+    outcome.reported_cost_invalid = True
 
 
 @sensitive_variables()
 def _exchange(
-    client: httpx.Client, access: Access, record: RequestRecord, expected: ExpectedRun | None
+    client: httpx.Client,
+    access: Access,
+    record: RequestRecord,
+    expected: ExpectedRun | None,
+    outcome: ExchangeOutcome,
 ) -> object:
     key = access.key
     params = dict(record.params)
@@ -204,7 +309,8 @@ def _exchange(
                     )
                 ):
                     return OpenMeteoError("unsafe_provider_response", retryable=False)
-                status = response.status_code
+                status = outcome.status_code = response.status_code
+                _cost(response.headers, outcome)
                 retry_after = response.headers.get("Retry-After")
                 body = read_bounded(response, started)
         except (UnboundedResponseError, httpx.HTTPError, httpx.InvalidURL) as error:
@@ -216,6 +322,13 @@ def _exchange(
                 return OpenMeteoError("invalid_provider_schema", retryable=False)
             return OpenMeteoError("provider_request_failed", retryable=True)
 
+    return _response_body(body, status, retry_after, key, expected)
+
+
+@sensitive_variables()
+def _response_body(
+    body: bytes, status: int, retry_after: str | None, key: str, expected: ExpectedRun | None
+) -> object:
     if key and key.encode() in body:
         return OpenMeteoError("unsafe_provider_response", retryable=False)
     payload = _decode_json(body)
@@ -296,7 +409,15 @@ def _status_error(
             status_code=status,
             retry_after_seconds=seconds,
         )
-    if status in {401, 403}:
+    if status == 401:
+        return OpenMeteoError("provider_authentication_failed", retryable=False, status_code=status)
+    if status == 403:
+        if (
+            isinstance(payload, dict)
+            and payload.get("error") is True
+            and payload.get("reason") == "Your API key is over quota."
+        ):
+            return OpenMeteoError("provider_quota_exceeded", retryable=False, status_code=status)
         return OpenMeteoError("provider_access_denied", retryable=False, status_code=status)
     reason = _extract_400_reason(payload, key) if status == 400 else None
     refusal = _refusal(status, payload, expected)

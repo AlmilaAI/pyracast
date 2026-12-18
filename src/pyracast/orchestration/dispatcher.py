@@ -31,6 +31,7 @@ from pyracast.metering.official_schedule_scheduler import enqueue_official_sched
 from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.background_admission import BackgroundKind
+from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
@@ -43,6 +44,7 @@ from pyracast.orchestration.kinds import (
     MARKET_KINDS,
     METERING,
     METHOD_ISSUE,
+    MORNING_WEATHER,
     OUTAGE_DETECTION,
     OUTAGE_SHADOW,
     OUTBOUND_MAIL,
@@ -153,8 +155,9 @@ def _publish_market(
     *,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> int:
+    live_due = morning_opportunity_open if extra_live_due is None else extra_live_due
     if queue_full(actors[METERING.actor], logger) or not (
-        chosen := reserve(now, extra_live_due=extra_live_due)
+        chosen := reserve(now, extra_live_due=live_due)
     ):
         return 0
     kind, work_id = chosen
@@ -196,7 +199,15 @@ def _outages(
 
 def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Phase, ...]:
     return (
-        ("method", partial(dispatch_method_issues, actors[METHOD_ISSUE.actor], now=now)),
+        (
+            "method",
+            partial(
+                dispatch_method_issues,
+                actors[MORNING_WEATHER.actor],
+                actors[METHOD_ISSUE.actor],
+                now=now,
+            ),
+        ),
         (
             "notifications",
             _published(

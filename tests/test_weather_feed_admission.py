@@ -12,7 +12,7 @@ from django.test import Client
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.forecasts.models import CollectionJob
-from pyracast.hosted_weather.models import WeatherHistoryHold, WeatherHistorySettings
+from pyracast.hosted_weather.models import WeatherHistorySettings, WeatherService
 from pyracast.hosted_weather.plan import history_plan, run_published_at
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.orchestration.delivery_health import delivery_health
@@ -36,6 +36,7 @@ from tests.support.domain import System, make_system
 from tests.support.method_issues import TRACKING_ARRAYS
 from tests.support.production_files import import_file
 from tests.support.retrospective import held_issue
+from tests.support.weather_accounts import proof, refused, seed_services
 from tests.support.weather_loads import (
     AS_OF,
     DAY,
@@ -184,7 +185,8 @@ def test_weather_collection_continues_across_suspension_trash_restore_and_purge(
 
 def _import_requests(weather: WeatherScenario, ages: tuple[int, ...]) -> list[WeatherKey]:
     call_command("flush", interactive=False, verbosity=0)
-    WeatherHistoryHold.objects.get_or_create()
+    seed_services()
+    WeatherService.objects.get(mode="paid")
     WeatherHistorySettings.objects.get_or_create()
     weather.clock.now = AS_OF
     weather.requests.clear()
@@ -253,8 +255,10 @@ def _retry_form(client: Client) -> tuple[str, dict[str, str]]:
     assert f'href="{link}"' in page.content.decode()
     details = client.get(link).content.decode()
     plant_link = re.search(r'href="(/admin/plants/\d+/#weather-history)"', details)
-    url, values, _ = _form(client, plant_link[1] if plant_link else link, "retry_weather")
-    return url, values
+    url, values, _ = _form(
+        client, plant_link[1] if plant_link else link, "resolve_weather_incident"
+    )
+    return url, values | proof(auth=True)
 
 
 def _refuse(weather: WeatherScenario) -> None:
@@ -265,14 +269,14 @@ def _refuse(weather: WeatherScenario) -> None:
     assert message.actor_name == WEATHER_ACTOR
     weather.deliver(message.args[0])
     assert len(weather.requests) == before + 1
-    assert WeatherHistoryHold.objects.get().access_refused
+    assert refused()
 
 
 def _clear_refusal(client: Client) -> None:
     before = LogEntry.objects.count()
     url, values = _retry_form(client)
     assert client.post(url, values).status_code == 302
-    assert not WeatherHistoryHold.objects.get().access_refused
+    assert not refused()
     assert LogEntry.objects.count() == before + 1
 
 
@@ -292,7 +296,7 @@ def test_stale_access_refusal_retry_cannot_clear_a_later_refusal(weather: Weathe
     _refuse(weather)
     before = LogEntry.objects.count()
     weather.client.post(url, values)
-    assert WeatherHistoryHold.objects.get().access_refused
+    assert refused()
     assert LogEntry.objects.count() == before
     assert weather.publish() == []
 

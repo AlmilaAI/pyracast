@@ -97,6 +97,7 @@ def test_a_publish_failure_does_not_replace_the_scheduling_failure(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(runtime, "enqueue_due", MagicMock(side_effect=LookupError("scheduling")))
+    monkeypatch.setattr(runtime, "publish_outbound_mail", MagicMock(return_value=0))
     monkeypatch.setattr(runtime, "pending_notification_ids", MagicMock(return_value=[11]))
     actor = MagicMock()
     actor.send.side_effect = ConnectionError("private-broker-url")

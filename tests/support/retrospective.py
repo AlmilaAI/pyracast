@@ -23,7 +23,7 @@ def retrospective_plant(
     monkeypatch: pytest.MonkeyPatch, *, enrolled_at: datetime = ENROLLED
 ) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=enrolled_at)
+    facts = enroll(system, plant, monkeypatch, at=enrolled_at, with_feed=False)
     plant.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     return system, plant, facts

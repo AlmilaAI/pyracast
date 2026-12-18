@@ -27,7 +27,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from tests.support.domain import System
-from tests.support.method_issues import neutral_plant, pending_slot, region_point
+from tests.support.method_issues import neutral_plant, open_point_feed, pending_slot, region_point
 
 MORNING = datetime(2026, 12, 10, 5, 40, tzinfo=UTC)
 TODAY = MORNING.date()
@@ -158,6 +158,8 @@ def capacity_site(monkeypatch: pytest.MonkeyPatch) -> CapacitySite:
 
 
 def deliver(site: CapacitySite, slot: datetime) -> list[MethodIssue]:
+    facts = site.facts
+    open_point_feed(facts.latitude, facts.longitude, site.system.region.timezone, facts.recorded_at)
     deliver_method_issue(pending_slot(site.plant, slot).pk)
     return list(
         MethodIssue.objects.filter(plant=site.plant, reference_at=slot).order_by("target_date")

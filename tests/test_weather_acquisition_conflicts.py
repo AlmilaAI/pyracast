@@ -170,7 +170,7 @@ def test_an_invalid_grid_never_proves_usable_coverage() -> None:
     invalid = series(NAMED, AT)
     invalid = replace(invalid, cell=replace(invalid.cell, latitude=91))
     attempt = purchase(NAMED, AT)
-    assert not arm_attempt(attempt, AT, allowed=True)
+    assert not arm_attempt(attempt, AT, receipt=attempt.weatherreceipt, allowed=True)
     assert not expire_weather_claim(attempt.pk, clock=lambda: AT)
     result = settle_acquisition_attempt(attempt.token, invalid, clock=lambda: LATER)
     assert result.outcome == "stored_unusable"

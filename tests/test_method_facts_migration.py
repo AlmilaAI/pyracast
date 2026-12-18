@@ -97,6 +97,8 @@ def test_method_facts_origin_migration_preserves_rows_keeps_default_and_stays_im
     source_run_id = after.pop("source_run_id")
     assert origin == "person"
     assert source_run_id is None
+    for key in ("site_location_change_id", "effective_from", "reassessed_for_withdrawal_id"):
+        assert after.pop(key) is None
     assert after == before
     assert {"plantmethodfacts_origin_chk", "plantmethodfacts_source_chk"} <= checks(
         "plants_plantmethodfacts"
@@ -210,3 +212,39 @@ def test_method_facts_provenance_constraints_and_run_protection() -> None:
     with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("DELETE FROM hosted_weather_hostedrun WHERE id = %s", [run.pk])
     assert Plant.objects.filter(pk=plant.pk).exists()
+
+
+@pytest.mark.parametrize("revision", [None, 1, 3])
+def test_site_location_change_backfill_handles_moved_and_unmoved_facts_under_trigger(
+    revision: int | None,
+) -> None:
+    apps = migrate_schema(("plants", "0034_production_import_job"))
+    change_id = None
+    try:
+        plant_id, actor_id, facts_id = _seed_legacy_facts(apps, reason="Site survey")
+        region = apps.get_model("plants", "Plant").objects.get(pk=plant_id).region
+        if revision:
+            change_id = (
+                apps.get_model("regions", "RegionLocationChangeRequest")
+                .objects.create(
+                    region=region,
+                    latitude=region.latitude,
+                    longitude=region.longitude,
+                    timezone=region.timezone,
+                    base_revision=revision,
+                    status="approved",
+                    requested_by_id=actor_id,
+                    reviewed_by_id=actor_id,
+                    reviewed_at=NOW,
+                )
+                .pk
+            )
+    finally:
+        forward()
+    facts = PlantMethodFacts.objects.get(pk=facts_id)
+    assert facts.site_location_change_id == change_id
+    from pyracast.method_forecasts.inputs import latest_site_facts
+
+    assert latest_site_facts(plant_id, facts.plant.region) == facts
+    with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+        PlantMethodFacts.objects.filter(pk=facts_id).update(altitude_m=14)

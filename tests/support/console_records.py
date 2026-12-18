@@ -38,6 +38,7 @@ from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT, member_set, prepare_without_wait
 from tests.support.plant_operations import publish_snapshot, ready_run, snapshot_for
+from tests.support.weather_acquisitions import grid_change
 
 MARKER_FORECAST = 913.5827
 MARKER_METER = 0.6183
@@ -55,6 +56,7 @@ CALIBRATION_REASON = "insufficient_training_support"
 
 @dataclass(frozen=True)
 class ConsoleRecords:
+    change_id: int
     system: System
     plant: Plant
     result: ForecastResult
@@ -205,4 +207,6 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     NotificationSettings.objects.get_or_create(pk=1)
     DispatcherStatus.objects.create(phase="notifications", attempted_at=NOW, succeeded_at=NOW)
     assert CollectionJob.objects.filter(pk=result.snapshot.job_id, status="succeeded").exists()
-    return ConsoleRecords(system, plant, result, observation, calibration, delivery)
+    return ConsoleRecords(
+        grid_change().pk, system, plant, result, observation, calibration, delivery
+    )

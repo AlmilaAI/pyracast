@@ -22,6 +22,7 @@ from django.db.models.functions import Coalesce
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
+    ServiceCursor,
     Tenant,
     WorkspaceInvitation,
     WorkspaceRole,
@@ -123,6 +124,7 @@ def reclaim_signup(user_id: int, cutoff: datetime) -> bool:
             return False
         try:
             with transaction.atomic():
+                ServiceCursor.objects.filter(workspace_id__in=tenants).delete()
                 Tenant.objects.filter(pk__in=tenants).delete()
                 User.objects.filter(pk=user_id).delete()
         except ProtectedError, RestrictedError:
