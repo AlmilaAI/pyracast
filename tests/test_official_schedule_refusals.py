@@ -5,7 +5,8 @@ import httpx
 import pytest
 from django.db import IntegrityError, transaction
 
-from pyracast import epias
+from pyracast import epias, provider_retry
+from pyracast.background.clock import Clock
 from pyracast.epias import EpiasClient, EpiasError
 from pyracast.metering import official_schedules
 from pyracast.metering.models import EpiasJobError, EpiasJobStatus, OfficialScheduleJob
@@ -23,6 +24,13 @@ from tests.support.official_schedule_jobs import TODAY, UNIT, JobProvider, manua
 from tests.support.official_schedule_jobs import setup as setup
 
 pytestmark = pytest.mark.django_db(transaction=True)
+JITTER = timedelta(seconds=30)
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    monkeypatch.setattr(provider_retry.secrets, "randbelow", lambda _: 30)
 
 
 def _failure_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -74,8 +82,7 @@ def test_refused_lookup_or_plan_records_only_the_call_and_status(
         assert job.automatic_returns == 0
     else:
         assert job.automatic_returns == 1
-        earliest = NOW + timedelta(hours=1)
-        assert earliest <= job.available_at < earliest + timedelta(minutes=1)
+        assert job.available_at == NOW + timedelta(hours=1) + JITTER
     assert provider.calls[-1] == (call, day)
     [line] = _failure_lines(caplog)
     assert line.startswith(
@@ -130,8 +137,7 @@ def test_a_plan_response_with_status_600_ends_the_attempt_and_schedules_a_return
     )
     assert job.lease_token is None
     assert job.automatic_returns == 1
-    earliest = NOW + timedelta(hours=1)
-    assert earliest <= job.available_at <= earliest + timedelta(seconds=31)
+    assert job.available_at == NOW + timedelta(hours=1) + JITTER
 
 
 def test_a_plan_timeout_is_recorded_until_a_successful_attempt(
