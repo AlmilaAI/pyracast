@@ -7,14 +7,14 @@ from dramatiq import Actor, Broker
 from pyracast.background.actor import job_actor
 from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
-from pyracast.metering.lookup import run_eic_lookup
+from pyracast.metering.market_directory import deliver_market_directory
+from pyracast.metering.market_priority import DIRECTORY, ExtraLiveDue
 from pyracast.metering.official_schedule_discovery import (
     DISCOVERY_ACTOR,
     deliver_official_schedule_discovery,
 )
 from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
 from pyracast.metering.runtime import deliver_epias
-from pyracast.metering.settlement_directory import deliver_settlement_directory
 from pyracast.method_forecasts.background_admission import (
     admit_production,
     admit_production_import,
@@ -52,14 +52,7 @@ METERING = JobKind(
 )
 
 
-def deliver_lookup(lookup_id: int) -> None:
-    run_eic_lookup(lookup_id)
-
-
-EIC_LOOKUP = JobKind("look_up_eic", METERING.queue, deliver_lookup)
-SETTLEMENT_DIRECTORY = JobKind(
-    "refresh_settlement_directory", METERING.queue, deliver_settlement_directory
-)
+MARKET_DIRECTORY = JobKind(DIRECTORY, METERING.queue, deliver_market_directory)
 OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule)
 OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
     DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery
@@ -83,8 +76,7 @@ OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection
 OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow)
 MARKET_KINDS = (
     METERING,
-    EIC_LOOKUP,
-    SETTLEMENT_DIRECTORY,
+    MARKET_DIRECTORY,
     OFFICIAL_SCHEDULE,
     OFFICIAL_SCHEDULE_DISCOVERY,
 )
@@ -107,5 +99,19 @@ QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
 
 
-def register_actors(broker: Broker) -> dict[str, Actor[[int], None]]:
-    return {kind.actor: kind.make_actor(broker) for kind in KINDS}
+def register_actors(
+    broker: Broker, *, extra_live_due: ExtraLiveDue | None = None
+) -> dict[str, Actor[[int], None]]:
+    actors = {}
+    for kind in KINDS:
+        if extra_live_due is not None and kind in (METERING, MARKET_DIRECTORY):
+            deliver_job = (
+                partial(
+                    deliver_epias, admit_background=admit_production, extra_live_due=extra_live_due
+                )
+                if kind == METERING
+                else partial(deliver_market_directory, extra_live_due=extra_live_due)
+            )
+            kind = JobKind(kind.actor, kind.queue, deliver_job)
+        actors[kind.actor] = kind.make_actor(broker)
+    return actors

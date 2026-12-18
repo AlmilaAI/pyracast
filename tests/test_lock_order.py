@@ -14,6 +14,7 @@ from django.db import connection, transaction
 from django.db.models import BooleanField, Case, Q, Value, When
 from django.db.models.expressions import RawSQL
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from psycopg.pq import TransactionStatus
 
@@ -26,8 +27,8 @@ from pyracast.accounts.retention import reclaim_signup
 from pyracast.epias import EpiasClient
 from pyracast.erasure import erase_account
 from pyracast.metering.code_state import plant_code_state, workspace_code_state
-from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
+from pyracast.metering.directory_models import DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.models import LookupOutcome, PlantCodeProposal
 from pyracast.metering.operations import connect_epias
 from pyracast.metering.plant_codes import connect_accepted_proposal, connect_proposal
@@ -44,6 +45,7 @@ from pyracast.plants.preparation import prepare_requested_calibrations
 from tests.support.calibration_automation import evaluated_run, import_fit_history
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
+from tests.support.market_directory import publish
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected, disconnect
 from tests.support.morning import Morning
 from tests.support.morning import morning as morning
@@ -310,6 +312,16 @@ def acceptance(
     return lambda: accept_workspace_invitation(guest, "guest-token")
 
 
+def _shared_heads_after_workspace(queries: CaptureQueriesContext) -> None:
+    locks = [q["sql"] for q in queries if "FOR UPDATE" in q["sql"] or "FOR SHARE" in q["sql"]]
+    (share,) = [i for i, sql in enumerate(locks) if "FOR SHARE" in sql]
+    assert "metering_directoryhead ORDER BY scope FOR SHARE" in locks[share]
+    assert any("plants_plant" in sql for sql in locks[:share])
+    assert not any(
+        "metering_marketaccount" in sql or "metering_directoryrefresh" in sql for sql in locks
+    )
+
+
 def test_connection_writers_lock_the_operator_before_the_workspace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -327,10 +339,22 @@ def test_connection_writers_lock_the_operator_before_the_workspace(
             expected_version=plant_code_state(plant).version,
             provider_plant_id=PROVIDER_PLANT.id,
         )
-    assert reserve(NOW) == ("look_up_eic", lookup.pk)
+    with lock_order() as published, CaptureQueriesContext(connection) as queries:
+        for scope in DirectoryScope:
+            assert (
+                publish(scope, cast(EpiasClient, FixtureClient()), timezone.now()).status
+                == "succeeded"
+            )
+    assert not published.locked & (WORKSPACE | {PERSON})
+    locks = [q["sql"] for q in queries if "FOR UPDATE" in q["sql"]]
+    for index, sql in enumerate(locks):
+        if "metering_directoryhead" in sql:
+            assert "metering_marketaccount" in locks[index - 1]
+            assert "metering_directoryrefresh" in locks[index + 1]
+    assert sum("metering_directoryhead" in sql for sql in locks) == 2
     with lock_order() as verified:
-        run_eic_lookup(lookup.pk, client=cast(EpiasClient, FixtureClient()))
-    with lock_order() as connected_order:
+        reconcile_market_directory(timezone.now())
+    with lock_order() as connected_order, CaptureQueriesContext(connection) as statements:
         connect_proposal(
             Platform(system.admin),
             system.tenant.pk,
@@ -339,6 +363,7 @@ def test_connection_writers_lock_the_operator_before_the_workspace(
             proposal_id=lookup.pk,
             expected_version=plant_code_state(plant).version,
         )
+    _shared_heads_after_workspace(statements)
     for order in (queued, verified, connected_order):
         assert PERSON in order.locked
         assert order.locked & WORKSPACE
@@ -370,8 +395,11 @@ def test_automatic_connection_locks_the_workspace_without_a_person(
         accepted_origin="workspace",
         accepted_version=version,
     )
-    with lock_order() as order:
+    for scope in DirectoryScope:
+        publish(scope, cast(EpiasClient, FixtureClient()), timezone.now())
+    with lock_order() as order, CaptureQueriesContext(connection) as statements:
         assert connect_accepted_proposal(lookup.pk)
+    _shared_heads_after_workspace(statements)
     assert PERSON not in order.locked
     assert order.locked & WORKSPACE
     assert order.late == []
@@ -1258,9 +1286,7 @@ def test_directory_and_resolution_lock_the_workspace_before_the_meter(
 ) -> None:
     from django.test.utils import CaptureQueriesContext
 
-    from pyracast.background.clock import Clock
     from pyracast.metering.operations import resolve_settlement_contradiction
-    from pyracast.metering.settlement_directory import refresh_settlement_directory
     from tests.support.meter_periods import Meter, attach
     from tests.support.metering import NEXT_NIGHT
     from tests.support.metering_settlement import SETTLEMENT, SettlementClient
@@ -1282,10 +1308,10 @@ def test_directory_and_resolution_lock_the_workspace_before_the_meter(
     attach(monkeypatch, plant, system.admin, NOW, Meter())
     night = NEXT_NIGHT + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: night)
-    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", SettlementClient)
+    for scope in DirectoryScope:
+        assert publish(scope, cast(EpiasClient, SettlementClient()), night).status == "succeeded"
     with lock_order() as scheduled, CaptureQueriesContext(connection) as applied:
-        assert refresh_settlement_directory(link.pk, now=night)
+        reconcile_market_directory(night)
     expected = ["regions_region", "plants_plant", "metering_epiasconnection"]
     assert meter_locks(applied) == expected
     assert PERSON not in scheduled.locked
@@ -1302,12 +1328,10 @@ def test_directory_and_resolution_lock_the_workspace_before_the_meter(
             provider_plant_id=link.provider_plant_id,
             settlement_plant_id=SETTLEMENT.id,
         )
-    lookup = PlantCodeProposal.objects.open().get(plant=plant)
-    assert reserve(night, "look_up_eic") == ("look_up_eic", lookup.pk)
     assert meter_locks(requested) == expected
     with lock_order() as verified, CaptureQueriesContext(connection) as finished:
-        run_eic_lookup(lookup.pk, client=cast(EpiasClient, SettlementClient()))
-    assert meter_locks(finished) == [*expected, *expected, "plants_plant", "plants_plant"]
+        reconcile_market_directory(night)
+    assert meter_locks(finished) == [*expected, "plants_plant", "plants_plant"]
     for order in (queued, verified):
         assert PERSON in order.locked
         assert order.locked & WORKSPACE

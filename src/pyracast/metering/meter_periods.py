@@ -81,23 +81,18 @@ def current_evidence() -> QuerySet[EpiasMeterEvidence]:
     ).order_by("-effective_at", "-known_at", "-pk")
 
 
-def settlement_connections(*, recheck: bool = False) -> QuerySet[EpiasConnection]:
+def settlement_connections() -> QuerySet[EpiasConnection]:
     latest = current_evidence()
-    connections = EpiasConnection.objects.filter(
-        ~Exists(unresolved_contradictions().filter(connection_id=OuterRef("pk"))),
-        enabled=True,
-    ).alias(settlement_outcome=Subquery(latest.values("outcome")[:1]))
-    if recheck:
-        return connections.filter(
-            settlement_outcome__in=(
-                SettlementEvidenceOutcome.UNKNOWN,
-                SettlementEvidenceOutcome.ABSENT,
-                SettlementEvidenceOutcome.AMBIGUOUS,
-            )
+    return (
+        EpiasConnection.objects.filter(
+            ~Exists(unresolved_contradictions().filter(connection_id=OuterRef("pk"))),
+            enabled=True,
         )
-    return connections.filter(
-        settlement_outcome=SettlementEvidenceOutcome.ESTABLISHED,
-        settlement_plant_id=Subquery(latest.values("settlement_plant_id")[:1]),
+        .alias(settlement_outcome=Subquery(latest.values("outcome")[:1]))
+        .filter(
+            settlement_outcome=SettlementEvidenceOutcome.ESTABLISHED,
+            settlement_plant_id=Subquery(latest.values("settlement_plant_id")[:1]),
+        )
     )
 
 

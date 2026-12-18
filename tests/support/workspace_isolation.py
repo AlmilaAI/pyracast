@@ -71,6 +71,15 @@ from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import create_incident
 from pyracast.metering.code_state import reviewed_market_code, workspace_code_state
+from pyracast.metering.directory_models import (
+    DirectoryContent,
+    DirectoryEdition,
+    DirectoryEntry,
+    DirectoryHead,
+    DirectoryNameNotice,
+    DirectoryRefresh,
+    DirectoryScope,
+)
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -93,8 +102,6 @@ from pyracast.metering.models import (
     ScheduleReceipt,
 )
 from pyracast.metering.official_schedule_knowledge import record_knowledge, record_mapping_state
-from pyracast.metering.scheduler import due_settlement_connections
-from pyracast.metering.settlement_directory import BATCH_SIZE
 from pyracast.method_forecasts import weather_history_reconcile
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -2270,9 +2277,8 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
 
     patch.setattr("uuid.uuid4", identifier)
     for module in (
-        "metering.lookup",
+        "metering.market_directory",
         "metering.market_admission",
-        "metering.settlement_directory",
         "hosted_weather.coordination",
         "method_forecasts.outage_runtime",
         "accounts.authorization",
@@ -2365,7 +2371,11 @@ def changed_market(endpoint: str, body: dict[str, Any], now: datetime) -> httpx.
 @dataclass
 class Market:
     clock: Clock
-    calls: list[tuple[int, Attempt]] = field(default_factory=list)
+    during: Callable[[], None] | None = None
+    added: bool = False
+    renamed: bool = False
+    settlement_id: int | None = None
+    calls: list[tuple[int | None, Attempt]] = field(default_factory=list)
     sign_ins: list[datetime] = field(default_factory=list)
     settlement_downloads: list[SettlementDownload] = field(default_factory=list)
     scenario: MarketScenario | None = None
@@ -2399,23 +2409,19 @@ class Market:
         assert account.lease_token is not None
         attempt = 1
         opportunity = None
-        if account.kind == "refresh_settlement_directory":
-            batch = due_settlement_connections(now, BATCH_SIZE)
-            self.settlement_downloads.append(
-                SettlementDownload(
-                    account.work_id,
-                    tuple(row.plant_id for row in batch),
-                    now,
-                    endpoint,
-                    answer.status_code,
-                    len(answer.json()["items"]) if answer.is_success else 0,
-                )
+        plant_id: int | None
+        if account.kind == "refresh_market_directory":
+            refresh = DirectoryRefresh.objects.get(pk=account.work_id)
+            assert endpoint == (
+                "powerplant-list"
+                if refresh.scope == "realtime"
+                else "injection-quantity-powerplant-list"
             )
-            return answer
-        if account.kind == "look_up_eic":
-            proposal = PlantCodeProposal.objects.get(pk=account.work_id)
-            plant_id = proposal.plant_id
-            attempt = proposal.attempts
+            plant_id = None
+            attempt = refresh.attempts
+            if self.during:
+                action, self.during = self.during, None
+                action()
         elif account.kind == "collect_first_kgup":
             job_plan = OfficialScheduleJob.objects.select_related("mapping").get(pk=account.work_id)
             plant_id = job_plan.mapping.plant_id
@@ -2472,21 +2478,46 @@ def _settlement_page(identity: int, body: dict[str, Any]) -> httpx.Response:
 def _market_answer(
     market: Market, endpoint: str, identity: int | None, body: dict[str, Any]
 ) -> tuple[httpx.Response, str]:
-    directories = {
-        "powerplant-list": DIRECTORY,
-        "injection-quantity-powerplant-list": market.settlement_directory,
-        "power-plant-list-by-organization-id": {},
-    }
-    if endpoint in directories:
+    if endpoint in (
+        "powerplant-list",
+        "injection-quantity-powerplant-list",
+        "power-plant-list-by-organization-id",
+    ):
+        if endpoint == "powerplant-list":
+            listing = dict(DIRECTORY)
+            if market.added:
+                listing[83] = "40W0000000000014"
+        elif endpoint == "injection-quantity-powerplant-list":
+            if market.settlement_id is not None:
+                listing = {
+                    market.settlement_id: CODE,
+                    92: OTHER_CODE,
+                    93: "40W0000000000014",
+                }
+            elif market.settlement_directory:
+                listing = dict(market.settlement_directory)
+            else:
+                listing = {90567: "40W000000000788C"}
+        else:
+            listing = {}
         items = [
-            {"id": i, "eic": code, "name": f"Solar {i}", "shortName": str(i)}
-            for i, code in directories[endpoint].items()
+            {
+                "id": i,
+                "eic": code,
+                "name": "Renamed" if i == 71 and market.renamed else f"Solar {i}",
+                "shortName": str(i),
+            }
+            for i, code in listing.items()
         ]
         return httpx.Response(200, json={"items": items}), "directory"
     assert endpoint in ("realtime-generation", "injection-quantity")
     settlement = endpoint == "injection-quantity"
     assert identity is not None
-    allowed = {*market.settlement_directory, 31, 22} if settlement else {*DIRECTORY, 72, 83}
+    allowed = (
+        {*market.settlement_directory, 31, 22, 91, 92, 93, 94}
+        if settlement
+        else {*DIRECTORY, 72, 83}
+    )
     assert identity in allowed
     first = datetime.fromisoformat(body["startDate"])
     last = datetime.fromisoformat(body["endDate"])
@@ -2775,8 +2806,19 @@ def _meter_replies(market: Market, link: EpiasConnection, index: int, day: date)
     market.replies["realtime-generation", link.provider_plant_id, day] = realtime
 
 
+def reconcile_directory_at(now: datetime) -> None:
+    from pyracast.metering.directory_reconcile import reconcile_market_directory
+    from pyracast.metering.market_directory import run_market_directory_refresh
+    from pyracast.metering.market_priority import DIRECTORY
+
+    reconcile_market_directory(now)
+    while (work := reserve(now, DIRECTORY)) is not None:
+        assert run_market_directory_refresh(work[1], now=now, require_reservation=True)
+        reconcile_market_directory(now)
+
+
 def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applicant | None) -> None:
-    from pyracast.metering.settlement_directory import refresh_settlement_directory
+    from pyracast.metering.market_directory import request_directory_refresh
 
     now = market.clock.now
     day = now.date().replace(day=1) - timedelta(days=1)
@@ -2787,6 +2829,8 @@ def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applican
             PlantConfiguration.objects.filter(pk=b.plant.current_configuration_id).update(
                 measurement_basis="ac_generation"
             )
+        request_directory_refresh([DirectoryScope.SETTLEMENT], now)
+        reconcile_directory_at(now)
     if b is not None and index == 8:
         _revert_neighbor_correction(b)
     for space in [a, b] if b is not None else [a]:
@@ -2795,13 +2839,6 @@ def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applican
         )
         config = link.plant.current_configuration
         assert config is not None
-        if index == 6:
-            # Make each directory check due separately, so both workspaces use real permits.
-            EpiasConnection.objects.filter(pk=link.pk).update(
-                settlement_checked_at=None, updated_at=now - timedelta(days=1)
-            )
-            assert refresh_settlement_directory(link.pk, now=now)
-            link.refresh_from_db()
         _meter_replies(market, link, index, day)
         deadline = now + timedelta(hours=1)
         if index != 6:
@@ -2869,6 +2906,21 @@ def applicant(label: str, code: str, start: date, *, display_name: str | None = 
 type Record = dict[str, Any]
 type Table = type[models.Model]
 type Rows = dict[Table, list[Record]]
+
+
+def directory_digests() -> dict[tuple[str, str], str]:
+    tables = {
+        model._meta.db_table
+        for model in (
+            DirectoryContent,
+            DirectoryEntry,
+            DirectoryEdition,
+            DirectoryHead,
+            DirectoryRefresh,
+            DirectoryNameNotice,
+        )
+    }
+    return {key: value for key, value in database_fingerprint().items() if key[0] in tables}
 
 
 def observation_digests() -> dict[tuple[str, str], str]:
@@ -3158,7 +3210,11 @@ class Comparison:
                     value = row[column]
                     if value is None or target in (HostedRun, HostedRunRecheck):
                         continue
-                    if target is User and value == self.operator.pk:
+                    if target is DirectoryEdition:
+                        row[column] = DirectoryEdition.objects.values_list(
+                            "scope", "content__content_sha256"
+                        ).get(pk=value)
+                    elif target is User and value == self.operator.pk:
                         row[column] = "operator"
                     else:
                         row[column] = self.rank(target, value)
@@ -3319,7 +3375,6 @@ def _plan_history(
 def exercise_plan_decisions(
     a: Applicant, operator: User, market: Market, order: str, *, purge: bool
 ) -> dict[str, Any]:
-    from pyracast.metering.lookup import run_eic_lookup
     from pyracast.orchestration.delivery_health import (
         CHECKS,
         DISPATCH_LAG,
@@ -3355,8 +3410,7 @@ def exercise_plan_decisions(
             return
         b = applicant("South", OTHER_CODE, FIRST_DAY)
         proposal = PlantCodeProposal.objects.open().get(plant=b.plant)
-        assert reserve(clock.now, "look_up_eic") == ("look_up_eic", proposal.pk)
-        run_eic_lookup(proposal.pk)
+        reconcile_directory_at(clock.now)
         b.confirm()
         b.approve(operator)
         assert reconcile_production() == [proposal.pk]

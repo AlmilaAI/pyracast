@@ -4,11 +4,11 @@ from django.apps import apps
 from django.conf import settings
 from django.db import connection, models
 from django.db.models import Exists, F, OuterRef, Q
+from django.utils import timezone
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.db import choices_check
 from pyracast.eic import EIC_PATTERN
-from pyracast.metering.market_calls import MarketCall
 from pyracast.plants.events import DisconnectCause
 
 EIC_LOCK_SPACE = 0x50594549
@@ -25,7 +25,6 @@ class LookupOutcome(models.TextChoices):
     MATCHED = "matched", "Matched"
     NOT_FOUND = "not_found", "Not found"
     AMBIGUOUS = "ambiguous", "Ambiguous"
-    FAILED = "failed", "Failed"
 
 
 class ProposalResolution(models.TextChoices):
@@ -46,27 +45,6 @@ class ProposalOrigin(models.TextChoices):
     SUPPORT_VISIT = ActingRole.SUPPORT_VISIT.value, "Support visit"
     PLATFORM = ActingRole.PLATFORM.value, "Platform"
     SYSTEM = ActingRole.SYSTEM.value, "System"
-
-
-def _directory_work_checks() -> tuple[models.CheckConstraint, ...]:
-    return (
-        models.CheckConstraint(
-            condition=Q(lease_token__isnull=True, lease_expires_at__isnull=True)
-            | Q(lease_token__isnull=False, lease_expires_at__isnull=False),
-            name="%(class)s_lease_chk",
-        ),
-        models.CheckConstraint(
-            condition=Q(last_call="", last_call_status="")
-            | (~Q(last_call="") & ~Q(last_call_status="")),
-            name="%(class)s_refusal_pair_chk",
-        ),
-        models.CheckConstraint(
-            condition=Q(
-                last_call_status__regex=r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
-            ),
-            name="%(class)s_refusal_status_chk",
-        ),
-    )
 
 
 class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = M](
@@ -129,7 +107,6 @@ class PlantCodeProposalQuerySet[M: PlantCodeProposal = PlantCodeProposal, Row = 
                     outcome__in=(
                         LookupOutcome.NOT_FOUND,
                         LookupOutcome.AMBIGUOUS,
-                        LookupOutcome.FAILED,
                     )
                 )
                 | Q(manual_only=True)
@@ -192,19 +169,19 @@ class PlantCodeProposal(models.Model):
     settlement_plant_id = models.PositiveBigIntegerField(null=True)
     epias_name = models.CharField(max_length=300, blank=True)
     candidates = models.JSONField(default=list)
-    attempts = models.PositiveSmallIntegerField(default=0)
     available_at = models.DateTimeField()
+    realtime_edition = models.ForeignKey(
+        "metering.DirectoryEdition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    settlement_edition = models.ForeignKey(
+        "metering.DirectoryEdition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    requested_at = models.DateTimeField(default=timezone.now)
     looked_up_at = models.DateTimeField(null=True)
     retired_at = models.DateTimeField(null=True)
-    lease_token = models.UUIDField(null=True)
-    lease_expires_at = models.DateTimeField(null=True)
-    last_call = models.CharField(max_length=24, choices=MarketCall, blank=True)
-    last_call_status = models.CharField(max_length=12, blank=True)
     manual_only = models.BooleanField(default=False)
     manual_error = models.CharField(max_length=60, blank=True)
     manual_candidates = models.JSONField(default=list)
-    manual_last_call = models.CharField(max_length=24, choices=MarketCall, blank=True)
-    manual_last_call_status = models.CharField(max_length=12, blank=True)
 
     objects = PlantCodeProposalQuerySet.as_manager()
 
@@ -243,8 +220,6 @@ class PlantCodeProposal(models.Model):
     def cancel_plant_work(cls, plant_id: int) -> None:
         EicVerification.objects.filter(lookup__plant_id=plant_id).delete()
         cls.objects.filter(plant_id=plant_id, retired_at__isnull=True).update(
-            lease_token=None,
-            lease_expires_at=None,
             manual_error="",
             manual_candidates=[],
         )
@@ -260,26 +235,14 @@ class PlantCodeProposal(models.Model):
             choices_check("origin", ProposalOrigin, blank=True),
             choices_check("accepted_origin", ProposalOrigin, blank=True),
             choices_check("resolution", ProposalResolution, blank=True),
-            choices_check("last_call", MarketCall, blank=True),
-            choices_check("manual_last_call", MarketCall, blank=True),
             models.CheckConstraint(
                 condition=Q(eic__regex=f"^{EIC_PATTERN}$"),
                 name="plantcodeproposal_eic_chk",
             ),
-            *_directory_work_checks(),
             models.CheckConstraint(
                 condition=~Q(outcome=LookupOutcome.MATCHED)
                 | Q(provider_plant_id__isnull=False, provider_plant_id__gte=1),
                 name="plantcodeproposal_matched_plant_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(manual_last_call="", manual_last_call_status="")
-                | (~Q(manual_last_call="") & ~Q(manual_last_call_status="")),
-                name="plantcodeproposal_manual_refusal_pair_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(manual_only=False) | Q(lease_token__isnull=True),
-                name="plantcodeproposal_manual_only_chk",
             ),
             models.CheckConstraint(
                 condition=Q(retired_at__isnull=True, resolution="")
@@ -374,17 +337,11 @@ class EicVerification(models.Model):
     expected_eic = models.CharField(max_length=16)
     provider_plant_id = models.PositiveBigIntegerField()
     settlement_plant_id = models.PositiveBigIntegerField(null=True)
-    attempts = models.PositiveSmallIntegerField(default=0)
-    available_at = models.DateTimeField()
-    lease_token = models.UUIDField(null=True)
-    lease_expires_at = models.DateTimeField(null=True)
-    last_call = models.CharField(max_length=24, choices=MarketCall, blank=True)
-    last_call_status = models.CharField(max_length=12, blank=True)
+    requested_at = models.DateTimeField()
 
     class Meta:
         constraints = (
             choices_check("action", VerificationAction),
-            choices_check("last_call", MarketCall, blank=True),
             models.CheckConstraint(
                 condition=Q(
                     provider_plant_id__gte=1,
@@ -404,6 +361,5 @@ class EicVerification(models.Model):
                 ),
                 name="eicverification_identity_chk",
             ),
-            *_directory_work_checks(),
         )
-        indexes = (models.Index(fields=("available_at", "id"), name="eicverification_due_idx"),)
+        indexes = (models.Index(fields=("requested_at", "id"), name="eicverification_due_idx"),)

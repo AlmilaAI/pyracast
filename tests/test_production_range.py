@@ -19,9 +19,11 @@ from pyracast.accounts.models import OutboundMail
 from pyracast.epias import AUTH_URL, BASE_URL, TIMEZONE, EpiasClient, EpiasDay, EpiasPlant
 from pyracast.forecasts.validation import validate_binding
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.directory_models import DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import METER
+from pyracast.metering.market_priority import DIRECTORY, METER, due_directory_refreshes
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -36,9 +38,7 @@ from pyracast.metering.scheduler import (
     enqueue_connection,
     enqueue_due_epias_jobs,
     repair_connection,
-    settlement_candidate,
 )
-from pyracast.metering.settlement_directory import refresh_settlement_directory
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import Row, Values
@@ -52,6 +52,7 @@ from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.market_directory import UNRELATED, publish
 from tests.support.meter_periods import seed_meter_evidence
 from tests.support.metering import PROVIDER_PLANT, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, month_data
@@ -293,6 +294,12 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     calls: list[datetime] = []
 
     class Directory:
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return tuple(
+                EpiasPlant(item.provider_plant_id, item.eic, item.name, "RT")
+                for item in (first, second)
+            )
+
         def list_settlement_plants(
             self, *, deadline: float | None = None
         ) -> tuple[EpiasPlant, ...]:
@@ -323,17 +330,21 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     metering = dict(dispatcher.phases(actors, night))["metering"]
     assert metering().error == ""
     assert calls == []
-    assert "refresh_settlement_directory" in actors
+    assert DIRECTORY in actors
     queue = broker.queues["epias"]
     [message] = [Message.decode(queue.get_nowait()) for _ in range(queue.qsize())]
-    assert message.actor_name == "refresh_settlement_directory"
+    assert message.actor_name == DIRECTORY
+    actors[message.actor_name](*message.args)
+    actors[message.actor_name](*message.args)
+    assert calls == []
+    assert metering().error == ""
+    message = Message.decode(queue.get_nowait())
+    assert message.actor_name == DIRECTORY
     actors[message.actor_name](*message.args)
     actors[message.actor_name](*message.args)
     assert calls == [night]
     assert metering().error == ""
-    assert all(
-        Message.decode(data).actor_name != "refresh_settlement_directory" for data in queue.queue
-    )
+    assert all(Message.decode(data).actor_name != DIRECTORY for data in queue.queue)
 
     first.refresh_from_db()
     second.refresh_from_db()
@@ -384,9 +395,15 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
         if request.method == "GET":
+            if str(request.url) == f"{BASE_URL}/powerplant-list":
+                return httpx.Response(
+                    200, json={"items": [{**match, "id": linked.provider_plant_id}]}
+                )
             assert str(request.url) == f"{BASE_URL}/injection-quantity-powerplant-list"
             directory_requests.append(now)
-            items = [match] if initial_match or now >= next_check else []
+            items = (
+                [match] if initial_match or now >= next_check else [{**match, "eic": UNRELATED.eic}]
+            )
             return httpx.Response(200, json={"items": items})
         assert (request.method, str(request.url)) == ("POST", f"{BASE_URL}/injection-quantity")
         body = json.loads(request.content)
@@ -402,10 +419,15 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         )
 
     def check_directory() -> None:
-        assert reserve(now) == ("refresh_settlement_directory", linked.pk)
-        assert refresh_settlement_directory(linked.pk, now=now, require_reservation=True)
+        reconcile_market_directory(now)
+        for scope in DirectoryScope:
+            refresh = publish(scope, provider, now)
+            assert refresh.status == "succeeded"
+        reconcile_market_directory(now)
         linked.refresh_from_db()
-        assert linked.settlement_checked_at == now
+        assert linked.settlement_checked_at == (night if initial_match else now)
+        assert refresh.published_edition is not None
+        assert refresh.published_edition.acquired_at == now
 
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     settlement = jobs.filter(source_kind=SETTLEMENT_INJECTION)
@@ -425,12 +447,10 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         )
         assert response.status_code == 200
         assert response.json() == {"connected": True, "update_failed": False}
-        assert settlement_candidate(next_check - timedelta(microseconds=1)) is None
+        reconcile_market_directory(night + timedelta(hours=1))
+        assert not due_directory_refreshes(next_check - timedelta(microseconds=1)).exists()
         now = next_check
-        if initial_match:
-            assert reserve(now) is None
-        else:
-            check_directory()
+        check_directory()
         assert linked.settlement_plant_id == SETTLEMENT.id
         assert not settlement.exists()
         assert not EpiasSnapshot.objects.filter(connection=linked).exists()
@@ -441,7 +461,7 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         assert (job.target_date, job.period_end_day) == (start, date(2026, 12, 31))
         assert reserve(now) == (METER, job.pk)
         assert run_epias_job(job.pk, now=now)
-    assert directory_requests == ([night] if initial_match else [night, next_check])
+    assert directory_requests == [night, next_check]
     assert reading_pages == list(range(1, 9))
     snapshots = EpiasSnapshot.objects.filter(job=job, complete=True).order_by("target_date")
     assert list(snapshots.values_list("target_date", flat=True)) == sorted(

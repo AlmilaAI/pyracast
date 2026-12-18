@@ -1254,6 +1254,34 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         _METER_EVIDENCE_GUARD,
         ("metering", "0022_meter_evidence"),
     ),
+    CompositeForeignKey(
+        "directoryentry_content_scope_fk",
+        "metering_directoryentry",
+        ("content_id", "scope"),
+        "metering_directorycontent",
+        ("id", "scope"),
+        ("metering", "0023_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directorycontent",
+        "Market directory content records",
+        ("metering", "0023_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directoryentry",
+        "Market directory entry records",
+        ("metering", "0023_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directoryedition",
+        "Market directory edition records",
+        ("metering", "0023_shared_market_directory"),
+    ),
+    _immutable(
+        "metering_directorynamenotice",
+        "Market directory namenotice records",
+        ("metering", "0023_shared_market_directory"),
+    ),
     _immutable(
         "metering_epiasconnectionrevision",
         "Recorded EPIAS meter revisions",

@@ -30,7 +30,8 @@ from pyracast.forecasts.models import (
     SnapshotSourceKind,
 )
 from pyracast.json_transforms import KT
-from pyracast.metering.market_priority import LOOKUP, METER
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
+from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobError,
@@ -707,15 +708,10 @@ def _market_request(account: MarketAccount | None, now: datetime) -> tuple[str, 
         state = _("Market request waiting for a worker")
     else:
         return "", ""
-    work_by_kind: dict[str, QuerySet[EpiasCollectionJob] | QuerySet[PlantCodeProposal]] = {
-        METER: EpiasCollectionJob.objects.all(),
-        LOOKUP: PlantCodeProposal.objects.all(),
-    }
-    work = work_by_kind.get(account.kind)
-    if work is None:
+    if account.kind != METER:
         return state, ""
     region_id = (
-        work.filter(active_plant("plant__"), pk=account.work_id)
+        EpiasCollectionJob.objects.filter(active_plant("plant__"), pk=account.work_id)
         .values_list("plant__region_id", flat=True)
         .first()
     )
@@ -726,7 +722,6 @@ def _production_attention(
     lookups: PlantCodeProposalQuerySet[PlantCodeProposal],
 ) -> tuple[MarketProductionAttention, ...]:
     reasons: dict[str, str] = {
-        LookupOutcome.FAILED: _("EIC check failed"),
         LookupOutcome.NOT_FOUND: _("EIC not found"),
         LookupOutcome.AMBIGUOUS: _("EIC matches several plants"),
         LookupOutcome.MATCHED: _("EIC needs review"),
@@ -760,15 +755,14 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
     )
     lookups = PlantCodeProposal.objects.open().filter(active_plant("plant__"))
     live = Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
-    running = Q(lease_expires_at__gt=now) | Q(verification__lease_expires_at__gt=now)
-    check_counts = lookups.filter(live).aggregate(
-        running=Count("pk", filter=running), waiting=Count("pk", filter=~running)
-    )
+    running = DirectoryRefresh.objects.filter(
+        status=DirectoryRefreshStatus.RUNNING, lease_expires_at__gt=now
+    ).count()
     counts = (
         (_("Production jobs waiting"), production["waiting"]),
         (_("Production jobs running"), production["running"]),
-        (_("EIC checks waiting"), check_counts["waiting"]),
-        (_("EIC checks running"), check_counts["running"]),
+        (_("EIC checks waiting"), lookups.filter(live).count()),
+        (_("EIC checks running"), running),
     )
     pause = account.provider_pause_until if account is not None else None
     request, request_url = _market_request(account, now)

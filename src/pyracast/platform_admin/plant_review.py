@@ -510,7 +510,7 @@ def _epias(
         return operation(page.plant)
     except DomainError as error:
         target = error.field if error.field in form.fields else None
-        form.add_error(target, " ".join(error.messages))
+        form.add_error(target, error)
     except ForbiddenError as error:
         if error.code != ErrorCode.PERMISSION_DENIED:
             raise
@@ -1054,7 +1054,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "market_participant": participant,
             "market_participant_groups": market_participant_groups,
         },
-        status=400 if request.method == "POST" else 200,
+        status=400
+        if request.method == "POST"
+        and not page.epias_version_form.has_error(NON_FIELD_ERRORS, ErrorCode.MARKET_EVIDENCE_STALE)
+        else 200,
     )
 
 

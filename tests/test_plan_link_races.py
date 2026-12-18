@@ -289,6 +289,7 @@ def test_a_collector_whose_permit_lapsed_cannot_publish_after_its_link_is_checke
             )
             world.clock.at(market_time(RECONNECT_DAY) + ACTORS[PLAN].lease + timedelta(minutes=1))
             world.run(LOOKUP)
+            world.verify_directory()
             proposal = PlantCodeProposal.objects.open().get(plant=world.plant)
             connect_proposal(
                 Platform(world.operator),

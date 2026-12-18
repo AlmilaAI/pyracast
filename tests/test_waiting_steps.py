@@ -732,7 +732,7 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
         expected_eic=code_b,
         provider_plant_id=82,
         operator=system.admin,
-        available_at=NOW,
+        requested_at=NOW,
     )
     assert waiting_count() == 0
     assert listed_regions() == []
@@ -846,11 +846,13 @@ def _review_case(system: System, plant: Plant, case: str) -> PlantCodeProposal:
         proposal.offer_settlement_id = 43
     elif case == "missing_pin":
         proposal.settlement_plant_id = 43
-    elif case in ("not_found", "manual_missing", "ambiguous", "failed", "pending"):
+    elif case in ("not_found", "manual_missing", "ambiguous", "pending"):
         proposal.outcome = "not_found" if case == "manual_missing" else case
         proposal.manual_only = case == "manual_missing"
         proposal.epias_name = ""
         proposal.provider_plant_id = None
+    elif case == "manual_failure":
+        proposal.manual_error = "epias_provider_failure"
     elif case == "manual":
         proposal.manual_only = True
     elif case == "verified":
@@ -864,7 +866,7 @@ def _review_case(system: System, plant: Plant, case: str) -> PlantCodeProposal:
             expected_eic=proposal.eic,
             provider_plant_id=71,
             operator=system.admin,
-            available_at=NOW,
+            requested_at=NOW,
         )
     else:
         assert case == "clean"
@@ -898,7 +900,7 @@ def _review_case(system: System, plant: Plant, case: str) -> PlantCodeProposal:
         ("not_found", "not_found"),
         ("manual_missing", "needs_review"),
         ("ambiguous", "needs_review"),
-        ("failed", "needs_review"),
+        ("manual_failure", "needs_review"),
         ("pending", "checking"),
         ("verification", "checking"),
     ],

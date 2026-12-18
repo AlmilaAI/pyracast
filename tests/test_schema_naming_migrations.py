@@ -115,6 +115,8 @@ ADDED: dict[str, dict[str, object]] = {
         "disconnect_cause": "",
         "disconnected_by_id": None,
         "reconnect_required": False,
+        "realtime_edition_id": None,
+        "settlement_edition_id": None,
         "settlement_candidates": [],
     },
     "plants_plantconfiguration": {"code_run": 0},
@@ -716,7 +718,17 @@ def test_upgrade_keeps_every_row_and_builds_the_fresh_catalog(
             "last_call_status": "",
         }
     ]
+    heads = after.pop("metering_directoryhead")
+    assert sorted((row["scope"], row["current_edition_id"]) for row in heads) == [
+        ("realtime", None),
+        ("settlement", None),
+    ]
     for table in (
+        "metering_directorycontent",
+        "metering_directoryentry",
+        "metering_directoryedition",
+        "metering_directorynamenotice",
+        "metering_directoryrefresh",
         "metering_plantcodeproposal",
         "metering_eicverification",
         "metering_meterrequest",

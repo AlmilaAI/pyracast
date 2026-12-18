@@ -550,6 +550,12 @@ CASES: dict[str, Case] = {
         "EPİAŞ santral kimliği ile EIC eşleşmedi. Her iki kimliği denetleyin.",
         domain("DomainError", "epias_plant_identity_mismatch"),
     ),
+    "market_evidence_stale": Case(
+        400,
+        "Market directory evidence is being refreshed. Try again shortly.",
+        "Piyasa dizini kan\u0131t\u0131 yenileniyor. K\u0131sa süre sonra tekrar deneyin.",
+        domain("DomainError", "market_evidence_stale"),
+    ),
     "eic_connected_elsewhere": Case(
         400,
         "EIC connected to another plant.",
@@ -1460,6 +1466,7 @@ def test_error_vocabulary_and_body_are_exported_to_openapi() -> None:
         ErrorCode.INVALID_EPIAS_PLANT,
         ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
         ErrorCode.EIC_CONNECTED_ELSEWHERE,
+        ErrorCode.MARKET_EVIDENCE_STALE,
     }
     assert components["ErrorCode"]["enum"] == [
         code.value for code in ErrorCode if code not in console_only

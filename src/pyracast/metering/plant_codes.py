@@ -49,6 +49,13 @@ from pyracast.metering.code_state import (
     stopped_by_pyracast,
     workspace_code_state,
 )
+from pyracast.metering.directory_models import DirectoryEdition, DirectoryScope
+from pyracast.metering.market_directory import (
+    edition_is_fresh_for_positive,
+    entries,
+    lock_directory_heads_for_share,
+    request_directory_refresh,
+)
 from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, MeterEvidenceSource
 from pyracast.metering.official_schedule_knowledge import record_knowledge
@@ -146,10 +153,26 @@ class DirectoryMatches:
     realtime: tuple[EpiasPlant, ...]
     settlement: tuple[EpiasPlant, ...] = ()
 
+    @property
+    def unambiguous(self) -> bool:
+        return len(self.realtime) == 1 and len(self.settlement) <= 1
+
     def single_match(self) -> EpiasPlant | None:
-        if len(self.realtime) == 1 and len(self.settlement) <= 1:
+        if self.unambiguous:
             return self.realtime[0]
         return None
+
+    def confirms(self, proposal: PlantCodeProposal) -> bool:
+        if not proposal.operator_verified and not self.unambiguous:
+            return False
+        if not any(
+            row.id == proposal.provider_plant_id and row.name == proposal.epias_name
+            for row in self.realtime
+        ):
+            return False
+        if proposal.settlement_plant_id is None or realtime_only_match(proposal):
+            return not self.settlement
+        return any(row.id == proposal.settlement_plant_id for row in self.settlement)
 
     def candidates(self) -> list[DirectoryCandidate]:
         return [
@@ -258,6 +281,9 @@ def _replace_open_proposal(
     origin: str,
     restored_from: PlantCodeProposal | None = None,
     manual_only: bool = False,
+    requested_at: datetime | None = None,
+    realtime_edition: DirectoryEdition | None = None,
+    settlement_edition: DirectoryEdition | None = None,
 ) -> PlantCodeProposal:
     if current is not None:
         _retire_proposal(current, ProposalResolution.REPLACED, now)
@@ -269,7 +295,10 @@ def _replace_open_proposal(
         origin=origin,
         restored_from=restored_from,
         manual_only=manual_only,
+        requested_at=requested_at or now,
         available_at=now,
+        realtime_edition=realtime_edition,
+        settlement_edition=settlement_edition,
     )
 
 
@@ -460,6 +489,7 @@ def connect_proposal(
 ) -> PlantCodeState:
     version = _require_expected_version(expected_version)
     is_platform = isinstance(access, Platform)
+    stale: StaleEvidence | None = None
     with transaction.atomic():
         plant = _lock_plant_target(access, tenant_id, region_id, plant_id)
         if is_platform:
@@ -508,15 +538,25 @@ def connect_proposal(
                 or not state.proposal.connectable_by_console
             ):
                 raise StalePlantCodeError(state)
-            if not _activate_if_available(plant, connection, target, by, version):
-                raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
+            match _activate_if_available(plant, connection, target, by, version):
+                case HeldElsewhere():
+                    raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
+                case ChangedEvidence():
+                    raise StalePlantCodeError(state)
+                case StaleEvidence() as evidence:
+                    stale = evidence
         else:
             if state.proposal.state != "found":
                 raise StalePlantCodeError(state)
             _record_acceptance(target, by, timezone.now(), version)
             target.save(update_fields=ACCEPTANCE_FIELDS)
-        record_support_change(access)
-        return _state_for(access, plant)
+        if not stale:
+            record_support_change(access)
+            return _state_for(access, plant)
+    transaction.on_commit(
+        lambda: request_directory_refresh(stale.scopes, timezone.now(), observed=stale.heads)
+    )
+    raise DomainError(ErrorCode.MARKET_EVIDENCE_STALE)
 
 
 def remove_code(
@@ -584,23 +624,56 @@ def _record_acceptance(
     proposal.accepted_registered_name = proposal.epias_name
 
 
+@dataclass(frozen=True)
+class StaleEvidence:
+    scopes: tuple[DirectoryScope, ...]
+    heads: dict[DirectoryScope, DirectoryEdition]
+
+
+class HeldElsewhere: ...
+
+
+class ChangedEvidence: ...
+
+
+class Activated: ...
+
+
 def _activate_if_available(
     plant: Plant,
     connection: EpiasConnection | None,
     proposal: PlantCodeProposal,
     by: ActedBy,
     version: str,
-) -> bool:
+) -> Activated | HeldElsewhere | StaleEvidence | ChangedEvidence:
     if other_code_holder(plant, proposal.eic) is not None:
-        return False
+        return HeldElsewhere()
+    heads = lock_directory_heads_for_share()
+    now = timezone.now()
+    stale = tuple(
+        scope
+        for scope in DirectoryScope
+        if not edition_is_fresh_for_positive(heads.get(scope), now)
+    )
+    if stale:
+        return StaleEvidence(stale, heads)
+    rt, st = heads[DirectoryScope.REALTIME], heads[DirectoryScope.SETTLEMENT]
+    matches = DirectoryMatches(entries(rt, proposal.eic), entries(st, proposal.eic))
+    if not matches.confirms(proposal):
+        return ChangedEvidence()
     try:
         with transaction.atomic():
+            proposal.realtime_edition = rt
+            proposal.settlement_edition = st
             _connect_proposal(plant, connection, proposal, by, accepted_version=version)
+            EpiasConnection.objects.filter(plant=plant).update(
+                realtime_edition=rt, settlement_edition=st, settlement_checked_at=now
+            )
     except IntegrityError as error:
         if violated_constraint(error) != "epiasconnection_held_code_uniq":
             raise
-        return False
-    return True
+        return HeldElsewhere()
+    return Activated()
 
 
 def _connect_proposal(
@@ -695,8 +768,6 @@ def _connect_proposal(
     proposal.retired_at = now
     proposal.resolution = ProposalResolution.CONNECTED
     proposal.connected_revision = plan.revision
-    proposal.lease_token = None
-    proposal.lease_expires_at = None
     proposal.save(
         update_fields=(
             *OFFER_FIELDS,
@@ -705,8 +776,8 @@ def _connect_proposal(
             "retired_at",
             "resolution",
             "connected_revision",
-            "lease_token",
-            "lease_expires_at",
+            "realtime_edition",
+            "settlement_edition",
         )
     )
     if changed and not released:
@@ -783,8 +854,11 @@ def connect_accepted_proposal(proposal_id: int) -> bool:
     if not isinstance(workspace_code_state(plant).proposal, AcceptedProposal):
         proposal.clear_acceptance()
         return False
-    return _activate_if_available(
-        plant, connection, proposal, ActedBy.system(), proposal.accepted_version
+    return isinstance(
+        _activate_if_available(
+            plant, connection, proposal, ActedBy.system(), proposal.accepted_version
+        ),
+        Activated,
     )
 
 
@@ -879,6 +953,9 @@ def _successor(plant: Plant, proposal: PlantCodeProposal, now: datetime) -> Plan
         proposed_at=proposal.proposed_at,
         origin=proposal.origin,
         manual_only=proposal.manual_only,
+        requested_at=proposal.requested_at,
+        realtime_edition=proposal.realtime_edition,
+        settlement_edition=proposal.settlement_edition,
     )
 
 
@@ -947,6 +1024,39 @@ def record_proposal_result(
     _record_connect_verification(plant, connection, proposal, verification, matches, now)
 
 
+@dataclass(frozen=True)
+class AutomaticResult:
+    outcome: LookupOutcome
+    provider_plant_id: int | None = None
+    settlement_plant_id: int | None = None
+    name: str = ""
+    candidates: tuple[DirectoryCandidate, ...] = ()
+
+
+def automatic_result(matches: DirectoryMatches) -> AutomaticResult:
+    if not matches.realtime:
+        return AutomaticResult(LookupOutcome.NOT_FOUND)
+    if len(matches.realtime) > 1:
+        return AutomaticResult(
+            LookupOutcome.AMBIGUOUS,
+            candidates=tuple(DirectoryMatches(matches.realtime).candidates()),
+        )
+    (realtime,) = matches.realtime
+    if len(matches.settlement) > 1:
+        return AutomaticResult(
+            LookupOutcome.AMBIGUOUS,
+            realtime.id,
+            name=realtime.name,
+            candidates=tuple(DirectoryMatches((), matches.settlement).candidates()),
+        )
+    return AutomaticResult(
+        LookupOutcome.MATCHED,
+        realtime.id,
+        matches.settlement[0].id if matches.settlement else None,
+        realtime.name,
+    )
+
+
 def _record_automatic_result(
     plant: Plant,
     connection: EpiasConnection | None,
@@ -965,10 +1075,6 @@ def _record_automatic_result(
         now,
     )
     proposal.looked_up_at = now
-    proposal.lease_token = None
-    proposal.lease_expires_at = None
-    proposal.last_call = ""
-    proposal.last_call_status = ""
     proposal.operator_verified = False
     if not matches.realtime:
         proposal.outcome = LookupOutcome.NOT_FOUND
@@ -998,10 +1104,6 @@ def _record_automatic_result(
     proposal.save(
         update_fields=(
             "looked_up_at",
-            "lease_token",
-            "lease_expires_at",
-            "last_call",
-            "last_call_status",
             "operator_verified",
             "outcome",
             "provider_plant_id",
@@ -1050,14 +1152,10 @@ def _verification_result(
         current.operator_verified = False
         current.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
         current.manual_candidates = matches.candidates()
-        current.manual_last_call = verification.last_call
-        current.manual_last_call_status = verification.last_call_status
     else:
         current.operator_verified = verification.action == VerificationAction.CONNECT
         current.manual_error = ""
         current.manual_candidates = []
-        current.manual_last_call = ""
-        current.manual_last_call_status = ""
     current.save()
 
 
@@ -1078,8 +1176,6 @@ def _save_verified_match(
     proposal.operator_verified = operator_verified
     proposal.manual_error = ""
     proposal.manual_candidates = []
-    proposal.manual_last_call = ""
-    proposal.manual_last_call_status = ""
     proposal.save(
         update_fields=(
             "outcome",
@@ -1091,27 +1187,19 @@ def _save_verified_match(
             "operator_verified",
             "manual_error",
             "manual_candidates",
-            "manual_last_call",
-            "manual_last_call_status",
         )
     )
 
 
-def _save_mismatch(
-    proposal: PlantCodeProposal, verification: EicVerification, matches: DirectoryMatches
-) -> None:
+def _save_mismatch(proposal: PlantCodeProposal, matches: DirectoryMatches) -> None:
     proposal.operator_verified = False
     proposal.manual_error = ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH
     proposal.manual_candidates = matches.candidates()
-    proposal.manual_last_call = verification.last_call
-    proposal.manual_last_call_status = verification.last_call_status
     proposal.save(
         update_fields=(
             "operator_verified",
             "manual_error",
             "manual_candidates",
-            "manual_last_call",
-            "manual_last_call_status",
         )
     )
 
@@ -1132,7 +1220,7 @@ def _record_contradiction_resolution(
         or tuple(row.id for row in matches.settlement)
         != (() if settlement is None else (settlement,))
     ):
-        _save_mismatch(proposal, verification, matches)
+        _save_mismatch(proposal, matches)
         verification.delete()
         return
     version = plant_code_state(plant).version
@@ -1145,6 +1233,10 @@ def _record_contradiction_resolution(
         accepted_version=version,
         resolves=verification.contradiction_id,
     )
+    EpiasConnection.objects.filter(plant=plant).update(
+        realtime_edition_id=proposal.realtime_edition_id,
+        settlement_edition_id=proposal.settlement_edition_id,
+    )
 
 
 def _record_reconnect_verification(
@@ -1155,14 +1247,8 @@ def _record_reconnect_verification(
     matches: DirectoryMatches,
     now: datetime,
 ) -> None:
-    if verification.settlement_plant_id is not None:
-        settlement = [
-            row for row in matches.settlement if row.id == verification.settlement_plant_id
-        ]
-        valid = len(matches.realtime) == 1 and len(settlement) == 1
-    else:
-        settlement = list(matches.settlement)
-        valid = len(matches.realtime) == 1 and len(settlement) <= 1
+    settlement_id = matches.settlement[0].id if len(matches.settlement) == 1 else None
+    valid = matches.unambiguous and verification.settlement_plant_id in (None, settlement_id)
     if not valid:
         if (
             connection is not None
@@ -1190,10 +1276,12 @@ def _record_reconnect_verification(
                 source=MeterEvidenceSource.RECONNECT,
                 now=now,
             )
+            connection.realtime_edition_id = proposal.realtime_edition_id
+            connection.settlement_edition_id = proposal.settlement_edition_id
+            connection.save(update_fields=("realtime_edition", "settlement_edition"))
         _verification_result(plant, connection, proposal, verification, matches, now, None, None)
         return
     (realtime,) = matches.realtime
-    settlement_id = settlement[0].id if settlement else None
     if connection is not None and connection.enabled and connection.eic == proposal.eic:
         meter = VerifiedMeter(proposal.eic, realtime.id, settlement_id, realtime.name)
         plan = plan_connection_write(
@@ -1209,6 +1297,9 @@ def _record_reconnect_verification(
                 source=MeterEvidenceSource.RECONNECT,
                 now=now,
             )
+            connection.realtime_edition_id = proposal.realtime_edition_id
+            connection.settlement_edition_id = proposal.settlement_edition_id
+            connection.save(update_fields=("realtime_edition", "settlement_edition"))
             _retire_proposal(proposal, ProposalResolution.SUPERSEDED, now)
             return
     _verification_result(

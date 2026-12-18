@@ -27,12 +27,14 @@ from django.urls import get_resolver, reverse
 from django.urls.resolvers import RoutePattern
 from django.utils import timezone
 from django.utils.functional import cached_property
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
 from openpyxl import load_workbook
 from rest_framework import serializers
 from rest_framework.parsers import JSONParser
 
 from pyracast.accounts import support
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import (
     Membership,
     SupportClosing,
@@ -43,9 +45,11 @@ from pyracast.accounts.models import (
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access, Policy, resource_of
 from pyracast.epias import TIMEZONE, EpiasClient
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.lookup import run_eic_lookup
-from pyracast.metering.market_admission import reserve
+from pyracast.metering.code_state import plant_code_state
+from pyracast.metering.directory_models import DirectoryNameNotice, DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.models import (
+    EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
     EpiasSnapshot,
@@ -61,6 +65,7 @@ from pyracast.metering.models import (
     PlantCodeProposal,
 )
 from pyracast.metering.official_schedules import production_plant_code
+from pyracast.metering.operations import connect_epias, reconnect_epias
 from pyracast.metering.periods import withdraw_meter_edition
 from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery
@@ -72,6 +77,8 @@ from pyracast.orchestration.delivery_health import (
     delivery_health,
     listed,
 )
+from pyracast.orchestration.dispatcher import dispatch_epias
+from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting_steps
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
@@ -92,8 +99,8 @@ from tests.support.api import verified_admin
 from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, USERNAME
 from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, release
-from tests.support.metering import FixtureClient, run_admitted_epias_job
-from tests.support.metering_settlement import month_data
+from tests.support.metering import run_admitted_epias_job
+from tests.support.metering_settlement import SettlementClient, month_data
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import recorded_access
 from tests.support.notifications import LOCAL_MAIL
@@ -124,7 +131,6 @@ from tests.support.workspace_isolation import (
     SUPPORT_READS,
     Actor,
     Applicant,
-    Attempt,
     Call,
     Comparison,
     Form,
@@ -139,10 +145,12 @@ from tests.support.workspace_isolation import (
     control_run,
     copied_history,
     database_fingerprint,
+    directory_digests,
     drain,
     enroll_at_covered_point,
     held_weather,
     observation_digests,
+    reconcile_directory_at,
     record_plan_receipt,
     row_changes,
     rows_as_json,
@@ -838,13 +846,26 @@ PENDING_HISTORIES = {
 }
 
 
+def _directory_ticks(moment: datetime) -> None:
+    broker = StubBroker()
+    actors = register_actors(broker)
+    for _ in range(6):
+        if not dispatch_epias(actors, now=moment):
+            return
+        queue = broker.queues["epias"]
+        message = Message.decode(queue.get_nowait())
+        actors[message.actor_name](*message.args)
+        queue.task_done()
+    pytest.fail("Directory work did not drain")
+
+
 def _pending_confirmation(
     monkeypatch: pytest.MonkeyPatch, history: tuple[str, ...], *, alone: bool
 ) -> list[Answer]:
     call_command("flush", verbosity=0, interactive=False)
     answers: list[Answer] = []
-    provider = FixtureClient()
-    monkeypatch.setattr("pyracast.metering.lookup.get_epias_client", lambda: provider)
+    provider = SettlementClient()
+    monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", lambda: provider)
     start = NOW.date() - timedelta(days=90)
     for index, step in enumerate(history):
         moment = NOW + timedelta(minutes=index)
@@ -886,14 +907,7 @@ def _pending_confirmation(
                     if step == "a":
                         admin, path, stale = client, url, initial["version"]
                         answers.append(_answer(response))
-        for _ in range(3):
-            work = reserve(moment)
-            if work is None:
-                break
-            assert work[0] == "look_up_eic"
-            run_eic_lookup(work[1])
-        else:
-            pytest.fail("Lookup admission did not drain")
+        _directory_ticks(moment)
         if "a" in history[: index + 1]:
             answers.append(_answer(admin.get(path)))
     state = admin.get(path).json()
@@ -1274,18 +1288,30 @@ def _run_history(
     reviews = []
     admin, operator = verified_admin()
     start = clock.now
-    extended = history == "established"
+    extended = history in ("established", "newcomer")
+    dedicated = history.startswith("directory_")
     # Finish the replacement before issuance so both histories pin the same committed attempts.
     replacement = (54,) if publications is not None else ()
     for index in (*range(15), 35, *replacement, 55, 65, 75, 76, 77, 2880):
+        if dedicated and index not in {0, 2, 3, 4, 5, 6, 35, 55, 65, 75, 77, 2880}:
+            continue
         clock.advance(start + timedelta(minutes=index) - clock.now)
+        if index == 2 and history == "connected" and publications is not None:
+            b = applicant(
+                "South",
+                OTHER_CODE,
+                MORNING.date() - timedelta(days=25),
+                display_name="North",
+            )
         if index in (0, 2, 3, 6):
             _creation_step(index)
-        if index == 0 and history in ("earlier", "connected", "former"):
+        if index == 0 and (
+            history in ("earlier", "former") or (history == "connected" and publications is None)
+        ):
             b = applicant(
                 "South",
                 OTHER_CODE if history == "connected" else CODE,
-                MORNING.date() - timedelta(days=25 if publications else 4),
+                MORNING.date() - timedelta(days=4),
                 display_name="North" if history == "connected" else None,
             )
         if index == 1 and history == "former":
@@ -1307,7 +1333,11 @@ def _run_history(
             )
             b.bin()
         if index == 2:
-            a = applicant("North", CODE, OLDER_START if extended else FIRST_DAY)
+            a = applicant(
+                "North",
+                CODE,
+                OLDER_START if extended else FIRST_DAY,
+            )
         if index == 3:
             if history == "open":
                 _while_reviewing(a, admin, operator, clock)
@@ -1343,7 +1373,7 @@ def _run_history(
         if index == 35:
             edition = MeterEdition.objects.get(
                 product="settlement_injection",
-                provider_identifier=701 if publications is not None else 71,
+                provider_identifier=91 if dedicated else 701 if publications is not None else 71,
                 wire_start_day=FIRST_DAY.replace(day=1),
             )
             assert edition.period_complete
@@ -1401,6 +1431,87 @@ def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.Monke
     assert UserSession.objects.get(user=a.member).last_seen_at == clock.now
 
 
+def _directory_history(
+    history: str, clock: Clock, market: Market, a: Applicant, operator: User
+) -> Applicant | None:
+    clock.advance(timedelta(hours=6))
+    start = clock.now
+    _creation_step(100)
+    b = None if history == "directory_alone" else applicant("South", OTHER_CODE, FIRST_DAY)
+    _creation_step(101)
+    access = Platform(operator)
+    assert connect_epias(
+        a.plant.pk,
+        access=access,
+        provider_plant_id=71,
+        expected_version=plant_code_state(a.plant).version,
+    )
+    market.renamed = True
+    if history == "directory_acquiring":
+        assert b
+        market.during = lambda: _purge_reader(b, clock)
+    before = len(market.calls)
+    _directory_ticks(start)
+    assert len([call for owner, call in market.calls[before:] if owner is None]) == 2
+    assert DirectoryNameNotice.objects.filter(provider_plant_id=71, new_name="Renamed").count() == 1
+    assert PlantCodeProposal.objects.open().get(plant=a.plant).operator_verified
+    if history == "directory_published":
+        assert b
+        assert b.code()["proposal"]["state"] == "found"
+        _purge_reader(b, clock)
+    count = len(market.calls)
+    assert reconnect_epias(
+        a.plant.pk, access=access, expected_version=plant_code_state(a.plant).version
+    )
+    reconcile_market_directory(clock.now)
+    assert not EicVerification.objects.filter(lookup__plant=a.plant).exists()
+    assert len(market.calls) == count
+    clock.advance(timedelta(minutes=1))
+    _creation_step(102)
+    state = a.code()
+    a.code(operation="propose", code="40W0000000000014", expected_version=state["version"])
+    _directory_ticks(clock.now)
+    assert a.code()["proposal"]["state"] == "checking"
+    assert len(market.calls) == count
+    market.added = True
+    clock.advance(timedelta(minutes=4))
+    _directory_ticks(clock.now)
+    assert a.code()["proposal"]["state"] == "found"
+    assert [call.endpoint for owner, call in market.calls[count:] if owner is None] == [
+        "powerplant-list"
+    ]
+    found = a.code()
+    a.code(
+        operation="withdraw", proposal_id=found["proposal"]["id"], expected_version=found["version"]
+    )
+    market.settlement_id = 94
+    clock.advance(timedelta(hours=6))
+    assert reconnect_epias(
+        a.plant.pk, access=access, expected_version=plant_code_state(a.plant).version
+    )
+    _directory_ticks(clock.now)
+    linked = EpiasConnection.objects.get(plant=a.plant)
+    assert linked.settlement_plant_id == 91
+    assert linked.settlement_candidates == []
+    assert a.code()["proposal"]["state"] == "none"
+    console = plant_code_state(a.plant)
+    assert console.proposal.state == "needs_review"
+    assert console.contradiction is not None
+    assert [row["id"] for row in console.contradiction.candidates] == [94]
+    return b if history == "directory_last" else None
+
+
+def _purge_reader(reader: Applicant, clock: Clock) -> None:
+    public = directory_digests()
+    assert public
+    reader.bin()
+    assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
+    assert not Plant.objects.filter(pk=reader.plant.pk).exists()
+    assert not PlantCodeProposal.objects.filter(plant=reader.plant).exists()
+    assert not EpiasConnection.objects.filter(plant=reader.plant).exists()
+    assert directory_digests() == public
+
+
 def _twin(history: str, *, publications: bool = False) -> dict[str, Any]:
     reference, result = _histories(history, publications=publications)
     assert reference is None
@@ -1413,7 +1524,13 @@ def _histories(
     call_command("flush", verbosity=0, interactive=False)
     mail.outbox.clear()
     clock = Clock(CONNECTION_TIME - timedelta(minutes=5))
-    market = Market(clock, settlement_directory={}) if publications else Market(clock)
+    market = (
+        Market(clock, settlement_id=91)
+        if history.startswith("directory_")
+        else Market(clock, settlement_directory={})
+        if publications
+        else Market(clock)
+    )
     with (
         pytest.MonkeyPatch.context() as patch,
         httpx.Client(transport=httpx.MockTransport(market.respond)) as http,
@@ -1428,6 +1545,11 @@ def _histories(
             held_weather()
         observations = observation_digests()
         a, operator, admin, reviews = _run_history(history, clock, market if publications else None)
+        last = (
+            _directory_history(history, clock, market, a, operator)
+            if history.startswith("directory_")
+            else None
+        )
 
         def snapshot(*, together: bool = False) -> dict[str, Any]:
             pages = [page.copy() for page in reviews]
@@ -1522,13 +1644,18 @@ def _histories(
             return result
 
         if history != "established":
-            return None, snapshot()
+            result = snapshot()
+            if last:
+                _purge_reader(a, clock)
+                _purge_reader(last, clock)
+                assert DirectoryNameNotice.objects.exists()
+            return None, result
         with copied_history(market):
             alone = snapshot()
         return alone, snapshot(together=True)
 
 
-def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Attempt]]:
+def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
     calls = [item for plant, item in market.calls if plant == a.plant.pk]
     assert market.sign_ins
     assert calls
@@ -1551,26 +1678,24 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, list[Atte
         assert admissions[0].identity == 82
         assert admissions[0].status == 200
         assert admissions.index(failure) > 0
-    assert [attempt.endpoint for attempt in calls if attempt.at < CONNECTION_TIME] == [
+    platform = [item for owner, item in market.calls if owner is None]
+    assert [item.endpoint for item in platform if item.at < CONNECTION_TIME] == [
         "powerplant-list",
         "injection-quantity-powerplant-list",
     ]
+    assert not any(item.endpoint.endswith("powerplant-list") for item in calls)
+    assert not any(item.at < CONNECTION_TIME for item in calls)
+    applications = list(
+        PlantCodeProposal.objects.filter(plant=a.plant, realtime_edition__isnull=False)
+        .order_by("pk")
+        .values_list("eic", "outcome", "looked_up_at")
+    )
+    assert applications
     return {
-        "directory": [call for call in calls if call.endpoint.endswith("powerplant-list")]
-        + [
-            Attempt(
-                download.endpoint,
-                None,
-                None,
-                False,
-                download.at,
-                download.status,
-                kind="refresh_settlement_directory",
-                outcome="directory",
-            )
-            for download in market.settlement_downloads
-            if a.plant.pk in download.plants
-        ],
+        "plant_period": calls,
+        "platform_directory": [(item.endpoint, item.retry, item.status) for item in platform],
+        "private_applications": applications,
+        "directory": [(item.endpoint, item.kind, item.retry, item.status) for item in platform],
         "market": [call for call in calls if not call.endpoint.endswith("powerplant-list")],
     }
 
@@ -2363,6 +2488,34 @@ def test_meter_archive_survives_both_purge_orders_without_granting_a_new_plant_a
     assert before.items() <= observation_digests().items()
 
 
+def test_directory_purchases_belong_to_the_platform_across_workspace_purges(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
+) -> None:
+    recorded_access(monkeypatch, settings)
+    settings.MAILERS = LOCAL_MAIL
+    owners: list[int | None] = []
+    respond = Market.respond
+
+    def track(market: Market, request: httpx.Request) -> httpx.Response:
+        reply = respond(market, request)
+        if request.url.path.endswith("powerplant-list"):
+            owners.append(market.calls[-1][0])
+        return reply
+
+    monkeypatch.setattr(Market, "respond", track)
+    baseline = _twin("directory_alone")
+    assert owners
+    assert set(owners) == {None}
+    assert "platform_directory" in baseline["calls"]
+    assert baseline["calls"]["platform_directory"]
+    assert baseline["calls"]["private_applications"]
+    assert baseline["calls"]["plant_period"]
+    for moment in ("acquiring", "published", "last"):
+        together = _twin(f"directory_{moment}")
+        for key, value in baseline.items():
+            assert together[key] == value, (moment, key)
+
+
 def test_meter_replacements_and_neighbor_corrections_leave_private_results_unchanged(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
 ) -> None:
@@ -2378,7 +2531,10 @@ def test_meter_replacements_and_neighbor_corrections_leave_private_results_uncha
     assert {c.identity for c in settlement} == {701}
     assert {c.outcome for c in settlement} >= {"complete", "partial", "empty"}
     assert max(c.page for c in settlement) > 1
-    assert any(c.kind == "refresh_settlement_directory" for c in alone["calls"]["directory"])
+    assert any(
+        endpoint == "injection-quantity-powerplant-list" and kind == "refresh_market_directory"
+        for endpoint, kind, _, _ in alone["calls"]["directory"]
+    )
     assert any(c.endpoint == "realtime-generation" and c.identity == 71 for c in calls)
     assert len(alone["editions"]) == 4
     for response, expected_total in zip(alone["editions"], (36, 36, 36, 54), strict=True):
@@ -2485,33 +2641,51 @@ def test_inverse_purge_of_neighbor_plan_evidence_preserves_remaining_workspace_a
 def test_one_settlement_download_is_recorded_separately_from_members(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.metering.settlement_directory import refresh_settlement_directory
+    from pyracast.metering.market_directory import request_directory_refresh
     from tests.support.meter_periods import Meter, second_plant
     from tests.support.metering import NEXT_NIGHT, connected
 
-    system, plant, link = connected(monkeypatch)
+    system, _, link = connected(monkeypatch)
     neighbour = second_plant(system, monkeypatch)
-    attach(monkeypatch, neighbour, system.admin, NOW, Meter(82, code=OTHER_CODE))
+    other = attach(monkeypatch, neighbour, system.admin, NOW, Meter(82, code=OTHER_CODE))
+    EpiasCollectionJob.objects.update(status="succeeded")
     night = NEXT_NIGHT + timedelta(days=1)
-    market = Market(Clock(night))
+    monkeypatch.setattr(timezone, "now", lambda: night)
+
+    def realtime_only(
+        endpoint: str, _body: dict[str, Any], _now: datetime
+    ) -> httpx.Response | None:
+        if endpoint != "powerplant-list":
+            return None
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {"id": 7, "eic": CODE, "name": "Solar 7", "shortName": "7"},
+                    {"id": 82, "eic": OTHER_CODE, "name": "Solar 82", "shortName": "82"},
+                ]
+            },
+        )
+
+    market = Market(Clock(night), scenario=realtime_only)
     with httpx.Client(transport=httpx.MockTransport(market.respond)) as http:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
-        monkeypatch.setattr(
-            "pyracast.metering.settlement_directory.get_epias_client", lambda: provider
-        )
-        assert refresh_settlement_directory(link.pk, now=night)
-    assert market.calls == []
-    [download] = market.settlement_downloads
-    assert download.trigger == link.pk
-    assert download.plants == (plant.pk, neighbour.pk)
-    assert download.at == night
-    assert download.status == 200
+        monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", lambda: provider)
+        request_directory_refresh([DirectoryScope.REALTIME, DirectoryScope.SETTLEMENT], night)
+        reconcile_directory_at(night)
+    assert [owner for owner, _ in market.calls] == [None, None]
+    [download] = [
+        call for _, call in market.calls if call.endpoint == "injection-quantity-powerplant-list"
+    ]
+    assert (download.at, download.status) == (night, 200)
+    link.refresh_from_db()
+    other.refresh_from_db()
+    assert (link.settlement_plant_id, other.settlement_plant_id) == (71, 82)
+    assert (link.settlement_checked_at, other.settlement_checked_at) == (night, night)
 
 
 def _meter_twin(together: bool) -> dict[str, Any]:
-    from pyracast.accounts.authorization import Platform
     from pyracast.hosted_weather.models import WeatherHistoryHold
-    from pyracast.metering.code_state import plant_code_state
     from pyracast.metering.models import (
         EpiasCollectionJob,
         EpiasConnectionRevision,
@@ -2520,7 +2694,6 @@ def _meter_twin(together: bool) -> dict[str, Any]:
     )
     from pyracast.metering.official_schedules import configure_official_schedule
     from pyracast.metering.operations import resolve_settlement_contradiction
-    from pyracast.metering.settlement_directory import deliver_settlement_directory
     from pyracast.orchestration.onboarding import reconcile_production
     from pyracast.plants.measurements import select_measurements
     from pyracast.regions.models import Region
@@ -2580,18 +2753,19 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         archived_realtime(a.plant, clock.now, 72)
         drain(clock)
         clock.advance(timedelta(days=1, hours=17))
-        batch_work = reserve(clock.now)
-        assert batch_work is not None
-        assert batch_work[0] == "refresh_settlement_directory"
-        deliver_settlement_directory(batch_work[1])
+        reconcile_directory_at(clock.now)
         for job in EpiasCollectionJob.objects.filter(
             connection=link, source_kind="settlement_injection", status="pending"
         ):
             assert run_admitted_epias_job(job.pk, now=clock.now)
         assert not weather_calls
-        [batch] = [batch for batch in market.settlement_downloads if batch.at == clock.now]
-        assert set(batch.plants) == ({a.plant.pk, b.plant.pk} if together else {a.plant.pk})
-        assert batch.items == 2
+        [batch] = [
+            (owner, call)
+            for owner, call in market.calls
+            if call.at == clock.now and call.endpoint == "injection-quantity-powerplant-list"
+        ]
+        assert batch[0] is None
+        assert batch[1].status == 200
         link.refresh_from_db()
         assert link.settlement_plant_id == 31
         assert any(item.identity == 31 for pk, item in market.calls if pk == a.plant.pk)
@@ -2610,9 +2784,7 @@ def _meter_twin(together: bool) -> dict[str, Any]:
                 provider_plant_id=83,
                 settlement_plant_id=22,
             )
-            lookup = PlantCodeProposal.objects.open().get(plant=b.plant)
-            assert reserve(clock.now) == ("look_up_eic", lookup.pk)
-            run_eic_lookup(lookup.pk)
+            reconcile_directory_at(clock.now)
             assert not alarms.exists()
             assert EpiasMeterEvidence.objects.filter(
                 connection__plant=b.plant, resolves__isnull=False, settlement_plant_id=22

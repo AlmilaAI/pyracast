@@ -11,7 +11,33 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.db import JsonPathExists, choices_check, json_shape_check, lease_check
 from pyracast.eic import EIC_PATTERN
+from pyracast.metering.directory_models import (
+    DirectoryContent as DirectoryContent,
+)
+from pyracast.metering.directory_models import (
+    DirectoryEdition as DirectoryEdition,
+)
+from pyracast.metering.directory_models import (
+    DirectoryEntry as DirectoryEntry,
+)
+from pyracast.metering.directory_models import (
+    DirectoryHead as DirectoryHead,
+)
+from pyracast.metering.directory_models import (
+    DirectoryNameNotice as DirectoryNameNotice,
+)
+from pyracast.metering.directory_models import (
+    DirectoryRefresh as DirectoryRefresh,
+)
+from pyracast.metering.directory_models import (
+    DirectoryRefreshStatus as DirectoryRefreshStatus,
+)
+from pyracast.metering.directory_models import (
+    DirectoryScope as DirectoryScope,
+)
+from pyracast.metering.market_calls import EpiasJobError as EpiasJobError
 from pyracast.metering.market_calls import MarketCall
+from pyracast.metering.market_calls import refusal_constraints as refusal_constraints
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis,
     OfficialScheduleHour,
@@ -39,6 +65,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     "SHA256",
+    "DirectoryContent",
+    "DirectoryEdition",
+    "DirectoryEntry",
+    "DirectoryHead",
+    "DirectoryNameNotice",
+    "DirectoryRefresh",
+    "DirectoryRefreshStatus",
+    "DirectoryScope",
     "EicVerification",
     "EpiasCollectionJob",
     "EpiasConnection",
@@ -117,6 +151,12 @@ class EpiasConnection(models.Model):
     plant = models.OneToOneField("plants.Plant", on_delete=models.PROTECT)
     provider_plant_id = models.PositiveBigIntegerField()
     settlement_plant_id = models.PositiveBigIntegerField(null=True)
+    realtime_edition = models.ForeignKey(
+        "metering.DirectoryEdition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    settlement_edition = models.ForeignKey(
+        "metering.DirectoryEdition", null=True, on_delete=models.PROTECT, related_name="+"
+    )
     settlement_candidates = models.JSONField(default=list)
     settlement_checked_at = models.DateTimeField(null=True)
     eic = models.CharField(max_length=100)
@@ -384,17 +424,6 @@ class EpiasMeterEvidence(models.Model):
         )
 
 
-class EpiasJobError(models.TextChoices):
-    RETRY_WINDOW_EXPIRED = "retry_window_expired", gettext_lazy("Retry window expired")
-    ATTEMPTS_EXHAUSTED = "attempts_exhausted", gettext_lazy("Attempts exhausted")
-    PROVIDER_FAILURE = "epias_provider_failure", gettext_lazy("Epias provider failure")
-    CREDENTIALS_MISSING = "epias_credentials_missing", gettext_lazy("EPIAS credentials missing")
-    CREDENTIALS_REJECTED = "epias_credentials_rejected", gettext_lazy("EPIAS credentials rejected")
-    UNPUBLISHED_DATA = "unpublished_data", gettext_lazy("Unpublished data")
-    PARTIAL_DATA = "partial_data", gettext_lazy("Partial data")
-    RESPONSE_CHANGED = "epias_response_changed", gettext_lazy("Market response changed")
-
-
 class OfficialScheduleCall(models.TextChoices):
     SIGN_IN = "sign_in", "Sign-in"
     PLANT_LIST = "plant_list", "Plant list"
@@ -406,21 +435,6 @@ class OfficialScheduleCall(models.TextChoices):
 
 
 CALL_STATUS_PATTERN = r"^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$"
-
-
-def refusal_constraints() -> tuple[models.CheckConstraint, ...]:
-    return (
-        choices_check("last_call", MarketCall, blank=True),
-        models.CheckConstraint(
-            condition=Q(last_call_status__regex=CALL_STATUS_PATTERN),
-            name="%(class)s_last_call_status_chk",
-        ),
-        models.CheckConstraint(
-            condition=Q(last_call="", last_call_status="")
-            | (~Q(last_call="") & ~Q(last_call_status="")),
-            name="%(class)s_last_call_pair_chk",
-        ),
-    )
 
 
 class MarketAccount(models.Model):

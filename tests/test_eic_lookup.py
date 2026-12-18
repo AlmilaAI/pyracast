@@ -35,8 +35,8 @@ from pyracast.accounts.models import (
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.epias import AUTH_URL, EpiasCall, EpiasClient, EpiasError, EpiasPlant
-from pyracast.metering import lookup as meter_lookup
-from pyracast.metering import market_admission, official_schedules, scheduler
+from pyracast.metering import directory_reconcile, market_admission, official_schedules, scheduler
+from pyracast.metering import market_directory as meter_lookup
 from pyracast.metering.code_state import (
     FoundProposal,
     LiveConnection,
@@ -44,6 +44,8 @@ from pyracast.metering.code_state import (
     plant_code_state,
     workspace_code_state,
 )
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
+from pyracast.metering.market_directory import request_directory_refresh
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -104,7 +106,7 @@ OTHER_REALTIME = EpiasPlant(73, EIC, "Alternative realtime plant", "RT2")
 SETTLEMENT = EpiasPlant(911, EIC, "Settlement plant", "ST")
 OTHER_SETTLEMENT = EpiasPlant(71, EIC, "Alternative settlement plant", "ST2")
 WRONG_CODE = EpiasPlant(72, OTHER_EIC, "Unrelated plant", "Other")
-LOOKUP_ACTOR = "look_up_eic"
+LOOKUP_ACTOR = "refresh_market_directory"
 NOW = datetime(2026, 12, 10, 13, tzinfo=UTC)
 START = NOW.date() - timedelta(days=2)
 
@@ -137,7 +139,9 @@ def directories(monkeypatch: pytest.MonkeyPatch) -> Directories:
     provider = Directories()
     if LOOKUP_ACTOR in register_actors(StubBroker()):
         monkeypatch.setattr(
-            import_module("pyracast.metering.lookup"), "get_epias_client", lambda: provider
+            import_module("pyracast.metering.market_directory"),
+            "get_epias_client",
+            lambda: provider,
         )
     return provider
 
@@ -344,12 +348,23 @@ class MeteringCycle:
         actor: Actor[[int], None] = self.actors[LOOKUP_ACTOR]
         actor(lookup_id)
 
-    def check(self, lookup_id: int) -> None:
+    def acquire(self) -> None:
         before = len(self.messages())
         self.dispatch()
         (message,) = self.messages()[before:]
-        assert message.args == (lookup_id,)
+        assert DirectoryRefresh.objects.filter(pk=message.args[0], status="pending").exists()
         self.deliver(message)
+
+    def check(self, lookup_id: int) -> None:
+        assert lookups().filter(pk=lookup_id).exists()
+        for _ in range(3):
+            before = len(self.messages())
+            self.dispatch()
+            if before == len(self.messages()):
+                return
+            (message,) = self.messages()[before:]
+            self.deliver(message)
+        pytest.fail("Directory work did not drain.")
 
 
 def test_workspace_submission_commits_one_normalized_lookup_and_rolls_back_with_the_plant(
@@ -405,9 +420,10 @@ def test_identical_save_capacity_edit_and_duplicate_delivery_reuse_one_check(
     cycle.dispatch()
     cycle.dispatch()
     (message,) = cycle.messages()
-    assert message.args == (lookup.pk,)
+    assert message.args == (DirectoryRefresh.objects.get(scope="realtime").pk,)
     assert directories.calls == []
     cycle.deliver(message)
+    cycle.check(lookup.pk)
     finished = lookups().values().get(pk=lookup.pk)
     cycle.deliver(message)
 
@@ -438,7 +454,7 @@ def test_approval_uses_the_declared_lookup_without_a_second_directory_read(
     if not before_approval:
         cycle.check(lookup.pk)
     cycle.dispatch()
-    assert len(cycle.messages()) == 1
+    assert len(cycle.messages()) == 2
     assert directories.calls == ["realtime", "settlement"]
 
 
@@ -525,7 +541,7 @@ def evidence(lookup: Any) -> tuple[Any, ...]:
         lookup.settlement_plant_id,
         lookup.epias_name,
         lookup.candidates,
-        lookup.attempts,
+        lookup.requested_at,
         lookup.looked_up_at,
         lookup.available_at,
     )
@@ -581,7 +597,7 @@ def evidence(lookup: Any) -> tuple[Any, ...]:
             id="multiple-settlement",
         ),
         pytest.param(
-            (), (), ("failed", None, None, ""), [], ["realtime"], True, id="terminal-refusal"
+            (), (), ("pending", None, None, ""), [], ["realtime"], True, id="terminal-refusal"
         ),
     ],
 )
@@ -617,8 +633,8 @@ def test_lookup_keeps_namespace_evidence_and_renames_keep_the_terminal_outcome(
         sorted((row["directory"], row["id"], row["name"]) for row in finished.candidates)
         == candidates
     )
-    assert finished.attempts == 1
-    assert finished.looked_up_at == NOW
+    assert DirectoryRefresh.objects.get(scope="realtime").attempts == 1
+    assert finished.looked_up_at == (None if fails else NOW)
 
     moment += timedelta(minutes=50)
     save(space, plant, name="Renamed plant")
@@ -626,7 +642,7 @@ def test_lookup_keeps_namespace_evidence_and_renames_keep_the_terminal_outcome(
     assert plant.parameters_revision == 2
     assert evidence(current_lookup(plant)) == evidence(finished)
     assert directories.calls == calls
-    assert len(cycle.messages()) == 1
+    assert len(cycle.messages()) == len(calls)
 
 
 def test_rename_committed_during_directory_read_preserves_the_inflight_lookup(
@@ -640,15 +656,15 @@ def test_rename_committed_during_directory_read_preserves_the_inflight_lookup(
     cycle = MeteringCycle()
     cycle.dispatch()
     (message,) = cycle.messages()
-    assert message.args == (lookup.pk,)
+    assert message.args == (DirectoryRefresh.objects.get(scope="realtime").pk,)
     claimed: list[tuple[Any, Any, int, datetime]] = []
 
     def rename() -> None:
         nonlocal moment
-        running = current_lookup(plant)
+        running = DirectoryRefresh.objects.get(pk=message.args[0])
         moment += timedelta(seconds=5)
         committed_elsewhere(lambda: save(space, plant, name="While reading"))
-        kept = current_lookup(plant)
+        kept = DirectoryRefresh.objects.get(pk=message.args[0])
         claimed.append((kept.lease_token, kept.lease_expires_at, kept.attempts, kept.available_at))
         assert (
             kept.pk,
@@ -668,12 +684,13 @@ def test_rename_committed_during_directory_read_preserves_the_inflight_lookup(
     directories.on_realtime = rename
     cycle.deliver(message)
     cycle.deliver(message)
+    cycle.check(lookup.pk)
 
     result = current_lookup(plant)
     assert (result.pk, result.outcome) == (lookup.pk, "matched")
-    assert result.attempts == 1
+    assert DirectoryRefresh.objects.get(scope="realtime").attempts == 1
     assert result.looked_up_at == moment
-    assert result.lease_token is None
+    assert not DirectoryRefresh.objects.filter(lease_token__isnull=False).exists()
     assert len(claimed) == 1
     assert directories.calls == ["realtime", "settlement"]
 
@@ -708,17 +725,23 @@ def test_a_response_from_the_replaced_declaration_cannot_finish_the_new_one(
     expected_eic = EIC if restore_original else OTHER_EIC
     assert len({first.pk, *replacement}) == len(replacement) + 1
     assert current.pk == replacement[-1]
-    assert (current.eic, current.outcome, current.provider_plant_id, current.attempts) == (
+    assert (
+        current.eic,
+        current.outcome,
+        current.provider_plant_id,
+        current.realtime_edition_id,
+    ) == (
         expected_eic,
         "pending",
         None,
-        0,
+        None,
     )
     assert current.looked_up_at is None
     assert not EpiasConnection.objects.filter(plant=plant).exists()
     assert directories.calls.count("realtime") == 1
     directories.on_realtime = None
     directories.realtime = (EpiasPlant(92, expected_eic, "Fresh evidence", "Fresh"),)
+    request_directory_refresh([DirectoryScope.REALTIME], NOW)
     cycle.check(current.pk)
     assert (current_lookup(plant).provider_plant_id, current_lookup(plant).epias_name) == (
         92,
@@ -726,7 +749,7 @@ def test_a_response_from_the_replaced_declaration_cannot_finish_the_new_one(
     )
 
 
-def test_lookup_retries_after_five_waits_then_requires_an_explicit_retry(
+def test_platform_retries_failed_downloads_without_rewriting_the_request(
     monkeypatch: pytest.MonkeyPatch, directories: Directories
 ) -> None:
     moment = NOW
@@ -737,43 +760,30 @@ def test_lookup_retries_after_five_waits_then_requires_an_explicit_retry(
     plant = submit(workspace())
     lookup = current_lookup(plant)
     cycle = MeteringCycle()
-    for attempt, minutes in enumerate((1, 5, 15, 60, 60), start=1):
+    for attempt in range(1, 6):
         cycle.check(lookup.pk)
-        retry = current_lookup(plant)
-        assert (retry.outcome, retry.attempts, retry.available_at) == (
-            "pending",
-            attempt,
-            moment + timedelta(minutes=minutes),
-        )
+        retry = DirectoryRefresh.objects.get()
+        assert retry.attempts == attempt
+        assert current_lookup(plant).outcome == "pending"
+        assert current_lookup(plant).requested_at == NOW
+        if attempt == 5:
+            break
+        assert retry.status == "pending"
+        assert retry.available_at >= moment + timedelta(minutes=5)
         moment = retry.available_at - timedelta(seconds=1)
         cycle.dispatch()
         assert len(cycle.messages()) == attempt
         moment = retry.available_at
-    cycle.check(lookup.pk)
-    failed = current_lookup(plant)
-    assert (failed.outcome, failed.attempts) == ("failed", 6)
-    assert directories.calls == ["realtime"] * 6
-    moment += timedelta(hours=1)
+    assert retry.status == "failed"
+    assert directories.calls == ["realtime"] * 5
+    moment += timedelta(hours=1) - timedelta(seconds=1)
     cycle.dispatch()
-    assert len(cycle.messages()) == 6
-
-    operator, _ = verified_admin()
-    url = plant_review(plant)
-    for _ in range(2):
-        response = operator.post(
-            url,
-            {
-                "action": "epias_retry",
-                "epias-proposal_id": lookup.pk,
-                "epias-expected_version": plant_code_state(plant).version,
-            },
-        )
-        assert response.status_code == 302, response.content
-    assert directories.calls == ["realtime"] * 6
+    assert len(cycle.messages()) == 5
+    moment += timedelta(seconds=1)
     directories.error = None
     cycle.check(lookup.pk)
     assert current_lookup(plant).outcome == "matched"
-    assert directories.calls == ["realtime"] * 7 + ["settlement"]
+    assert directories.calls == ["realtime"] * 6 + ["settlement"]
 
 
 def reconcile(lookup_id: int) -> None:
@@ -912,7 +922,10 @@ def reserved_lookup(monkeypatch: pytest.MonkeyPatch) -> tuple[Plant, Any, Meteri
     cycle = MeteringCycle()
     cycle.dispatch()
     account = MarketAccount.objects.get(pk=1)
-    assert (account.kind, account.work_id) == (meter_lookup.ACTOR, lookup.pk)
+    assert (account.kind, account.work_id) == (
+        LOOKUP_ACTOR,
+        DirectoryRefresh.objects.get(scope="realtime").pk,
+    )
     return plant, lookup, cycle
 
 
@@ -928,7 +941,7 @@ def test_a_second_delivery_of_a_lookup_in_flight_reads_and_changes_nothing(
 ) -> None:
     plant, lookup, cycle = reserved_lookup(monkeypatch)
     (message,) = cycle.messages()
-    assert message.args == (lookup.pk,)
+    assert message.args == (DirectoryRefresh.objects.get(scope="realtime").pk,)
     first_read = FirstRead()
     directories.on_realtime = first_read.wait_if_first
 
@@ -936,7 +949,7 @@ def test_a_second_delivery_of_a_lookup_in_flight_reads_and_changes_nothing(
         return (
             list(directories.calls),
             evidence(current_lookup(plant)),
-            current_lookup(plant).lease_token,
+            DirectoryRefresh.objects.get(scope="realtime").lease_token,
             permit(),
             lookups().values().get(pk=lookup.pk),
             MarketAccount.objects.values().get(pk=1),
@@ -947,9 +960,10 @@ def test_a_second_delivery_of_a_lookup_in_flight_reads_and_changes_nothing(
     )
 
     assert calls == ["realtime"]
-    assert held[6] == 1
+    assert held[6] == NOW
     assert token is not None
-    assert account == (meter_lookup.ACTOR, lookup.pk, token, None)
+    assert account == (LOOKUP_ACTOR, DirectoryRefresh.objects.get(scope="realtime").pk, token, None)
+    cycle.check(lookup.pk)
     assert directories.calls == ["realtime", "settlement"]
     assert first_read.count == 1
     result = current_lookup(plant)
@@ -960,11 +974,11 @@ def test_a_second_delivery_of_a_lookup_in_flight_reads_and_changes_nothing(
         SETTLEMENT.id,
         REALTIME.name,
         [],
-        1,
+        NOW,
         NOW,
         lookup.available_at,
     )
-    assert result.lease_token is None
+    assert not DirectoryRefresh.objects.filter(lease_token__isnull=False).exists()
     assert lookups().filter(plant_id=plant.pk).count() == 1
     assert permit() == ("", None, None, None)
     assert not [record for record in pyracast_logs.records if record.levelno >= logging.ERROR]
@@ -973,18 +987,26 @@ def test_a_second_delivery_of_a_lookup_in_flight_reads_and_changes_nothing(
 def test_two_simultaneous_claims_of_a_reserved_lookup_admit_one(
     monkeypatch: pytest.MonkeyPatch, directories: Directories
 ) -> None:
-    _, lookup, _ = reserved_lookup(monkeypatch)
+    reserved_lookup(monkeypatch)
 
     winner, loser = behind_open_transaction(
-        lambda: meter_lookup._claim(lookup.pk, NOW),
-        lambda: meter_lookup._claim(lookup.pk, NOW),
+        lambda: meter_lookup._claim(
+            DirectoryRefresh.objects.get().pk, Clock(NOW), require_reservation=True
+        ),
+        lambda: meter_lookup._claim(
+            DirectoryRefresh.objects.get().pk, Clock(NOW), require_reservation=True
+        ),
         expect_waiter="returns",
     )
 
     assert winner is not None
     assert loser is None
-    assert permit()[:3] == (meter_lookup.ACTOR, lookup.pk, winner.token)
-    assert lookups().get(pk=lookup.pk).attempts == 1
+    assert permit()[:3] == (
+        LOOKUP_ACTOR,
+        DirectoryRefresh.objects.get(scope="realtime").pk,
+        winner.token,
+    )
+    assert DirectoryRefresh.objects.get().attempts == 1
     assert directories.calls == []
 
 
@@ -1073,7 +1095,7 @@ def test_the_first_activation_holds_the_code_without_changing_another_match(
     reconcile(first_lookup.pk)
     reconcile(second_lookup.pk)
     assert not EpiasConnection.objects.filter(enabled=True, eic=EIC).exists()
-    assert directories.calls == ["realtime", "settlement"] * 2
+    assert directories.calls == ["realtime", "settlement"]
 
     review_html = admin.get(plant_review(first)).content.decode()
     assert "EIC also declared for:" not in review_html
@@ -1139,7 +1161,6 @@ def test_platform_selects_ambiguous_settlement_candidate_and_refuses_other_works
     cycle.check(first_lookup.pk)
     second = submit(workspace("second-amb"))
     second_lookup = current_lookup(second)
-    directories.settlement = (SETTLEMENT,)
     cycle.check(second_lookup.pk)
     admin, operator = verified_admin()
     approve(first, admin)
@@ -1149,8 +1170,12 @@ def test_platform_selects_ambiguous_settlement_candidate_and_refuses_other_works
     directories.settlement = (SETTLEMENT, OTHER_SETTLEMENT)
     for _ in range(2):
         queue_connection(admin, first, settlement_plant_id=OTHER_SETTLEMENT.id)
-    assert directories.calls == ["realtime", "settlement"] * 2
+    assert directories.calls == ["realtime", "settlement"]
     cycle.check(first_lookup.pk)
+    directories.settlement = (OTHER_SETTLEMENT,)
+    request_directory_refresh([DirectoryScope.SETTLEMENT], NOW)
+    cycle.check(second_lookup.pk)
+    assert current_lookup(second).outcome == "matched"
     confirm_console_connect(admin, first, first_lookup.pk)
     before_refusal = list(directories.calls)
     linked = EpiasConnection.objects.get(enabled=True, eic=EIC)
@@ -1197,7 +1222,7 @@ def test_a_queued_platform_choice_cannot_finish_after_authority_or_proposal_chan
     cycle = MeteringCycle()
     cycle.dispatch()
     (message,) = cycle.messages()
-    assert message.args == (lookup.pk,)
+    assert message.args == (DirectoryRefresh.objects.get(scope="realtime").pk,)
 
     def change() -> None:
         if revoked_at == "withdrawn-during-http":
@@ -1214,7 +1239,10 @@ def test_a_queued_platform_choice_cannot_finish_after_authority_or_proposal_chan
     cycle.deliver(message)
     cycle.deliver(message)
 
-    assert directories.calls.count("realtime") == (0 if revoked_at == "before-claim" else 1)
+    assert directories.calls == ["realtime"]
+    directory_reconcile.reconcile_market_directory(NOW)
+    assert not EicVerification.objects.filter(lookup=lookup).exists()
+    assert not PlantCodeProposal.objects.filter(pk=lookup.pk, operator_verified=True).exists()
     assert not EpiasConnection.objects.filter(plant=plant).exists()
     assert not PlantEvent.objects.filter(plant=plant, action="epias_connected").exists()
     assert not EpiasCollectionJob.objects.filter(connection__plant=plant).exists()
@@ -1270,6 +1298,8 @@ def test_disconnect_is_held_across_cycles_and_renames_until_verified_reconnect(
 
     if realtime_changed:
         directories.realtime = (OTHER_REALTIME, WRONG_CODE)
+        request_directory_refresh([DirectoryScope.REALTIME], moment)
+        cycle.acquire()
         unreviewed = admin.post(
             plant_review(plant),
             {
@@ -1280,7 +1310,9 @@ def test_disconnect_is_held_across_cycles_and_renames_until_verified_reconnect(
         )
         assert unreviewed.status_code == 400, unreviewed.content
     queue_connection(admin, plant, action="epias_reconnect")
-    assert directories.calls == ["realtime", "settlement"]
+    assert directories.calls == ["realtime", "settlement"] + (
+        ["realtime"] if realtime_changed else []
+    )
     recheck = current_lookup(plant)
     cycle.check(recheck.pk)
     if realtime_changed:
@@ -1435,11 +1467,13 @@ def test_platform_verification_waits_for_the_provider_without_another_confirmati
     cycle.check(lookup.pk)
     assert current_lookup(chosen).outcome == "not_found"
 
+    moment += timedelta(hours=6)
     blocked = submit(workspace("paused-directory"), OTHER_EIC)
     directories.error = EpiasError(
         "epias_request_failed", retry_after_seconds=1020, http_status=429, call=EpiasCall.PLANT_LIST
     )
     cycle.check(current_lookup(blocked).pk)
+    admin, operator = verified_admin()
     queue_connection(admin, chosen)
     queue_connection(admin, chosen)
     moment += timedelta(minutes=16)
@@ -1448,10 +1482,14 @@ def test_platform_verification_waits_for_the_provider_without_another_confirmati
     assert directories.calls == ["realtime", "realtime"]
     assert not EpiasConnection.objects.filter(plant=chosen).exists()
 
-    moment += timedelta(minutes=1)
+    pause = MarketAccount.objects.get(pk=1).provider_pause_until
+    assert pause is not None
+    assert pause >= moment + timedelta(minutes=1)
+    moment = pause
     directories.error = None
     directories.realtime = (REALTIME, WRONG_CODE)
     cycle.check(lookup.pk)
+    assert current_lookup(chosen).operator_verified, (directories.calls, plant_code_state(chosen))
     confirm_console_connect(admin, chosen, lookup.pk)
 
     owner = EpiasConnection.objects.get(plant=chosen)
@@ -1502,8 +1540,7 @@ def test_a_workspace_can_confirm_a_released_feed_without_losing_history(
     moment += timedelta(minutes=1)
     restore_region(Member(original.member), original.tenant.pk, first.region_id)
     restored = current_lookup(first)
-    assert market_admission.reserve(moment, LOOKUP_ACTOR) == (LOOKUP_ACTOR, restored.pk)
-    meter_lookup.run_eic_lookup(restored.pk)
+    cycle.check(restored.pk)
     reconcile(restored.pk)
     assert EpiasConnection.objects.get(eic=EIC, enabled=True).plant_id == first.pk
     assert plant_code_state(second).proposal.state == "accepted"
@@ -1550,7 +1587,7 @@ def test_a_released_feed_can_connect_to_a_new_plant_in_the_same_workspace(
     owner = EpiasConnection.objects.get(eic=EIC, enabled=True)
     assert (owner.plant_id, owner.connected_by_id) == (second.pk, None)
     assert PlantCodeProposal.objects.get(pk=lookup.pk).accepted_by_id == space.member.pk
-    assert directories.calls == ["realtime", "settlement"] * 2
+    assert directories.calls == ["realtime", "settlement"]
 
 
 def test_manual_verification_rechecks_an_owner_committing_in_another_workspace(
@@ -1571,14 +1608,16 @@ def test_manual_verification_rechecks_an_owner_committing_in_another_workspace(
         outcome="not_found", looked_up_at=NOW
     )
     queue_connection(admin, second)
-    cycle.dispatch()
-    manual = cycle.messages()[-1]
-    assert manual.args == (second_lookup.pk,)
+    assert EicVerification.objects.filter(lookup=second_lookup).exists()
     approve(first, admin)
 
-    behind_open_transaction(lambda: reconcile(first_lookup.pk), lambda: cycle.deliver(manual))
+    behind_open_transaction(
+        lambda: reconcile(first_lookup.pk),
+        lambda: directory_reconcile.reconcile_market_directory(NOW),
+    )
+    assert current_lookup(second).operator_verified
 
-    assert directories.calls == ["realtime", "settlement"] * 2
+    assert directories.calls == ["realtime", "settlement"]
     owner = EpiasConnection.objects.get(eic=EIC, enabled=True)
     assert owner.plant_id == first.pk
     assert not EpiasConnectionRevision.objects.filter(connection__plant=second).exists()
@@ -1678,7 +1717,6 @@ def test_a_legacy_enabled_feed_survives_an_unrelated_edit_or_proposing_its_eic(
         target_date=NOW.date(),
         available_at=NOW,
         status=EpiasJobStatus.SUCCEEDED,
-        attempts=1,
     )
     scheduler.enqueue_connection(linked, NOW, initial=True)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
@@ -1780,12 +1818,11 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
         connection_revision=EpiasConnectionRevision.objects.get(connection=linked),
         available_at=NOW,
         status=EpiasJobStatus.SUCCEEDED,
-        attempts=1,
     )
     scheduler.enqueue_connection(linked, NOW, initial=True)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     expected = dict(jobs.values_list("pk", "status"))
-    if stored_settlement and new_settlement is None:
+    if stored_settlement and new_settlement != stored_settlement:
         [month] = jobs.filter(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION)
         assert expected[month.pk] == EpiasJobStatus.PENDING
         expected[month.pk] = EpiasJobStatus.SUPERSEDED
@@ -1793,7 +1830,7 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
     directories.settlement = (
         (EpiasPlant(new_settlement, EIC, "New settlement listing", "New"),)
         if new_settlement is not None
-        else ()
+        else (WRONG_CODE,)
     )
     queue_connection(admin, plant, action="epias_reconnect")
     lookup = current_lookup(plant)
@@ -1820,74 +1857,52 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
 
 
 @pytest.fixture
-def directory_work() -> tuple[PlantCodeProposal, EicVerification]:
-    plant = submit(workspace(), start=date(2025, 1, 1))
-    lookup = PlantCodeProposal.objects.get(plant=plant)
-    _, operator = verified_admin()
-    verification = EicVerification.objects.create(
-        lookup=lookup,
-        operator=operator,
-        action="connect",
-        expected_eic=EIC,
-        provider_plant_id=REALTIME.id,
-        available_at=NOW,
-    )
-    return lookup, verification
+def directory_work() -> DirectoryRefresh:
+    return DirectoryRefresh.objects.create(scope="realtime", requested_at=NOW, available_at=NOW)
 
 
-@pytest.mark.parametrize("field", ["last_call", "manual_last_call", "verification"])
-def test_directory_refusals_only_store_known_market_calls(
-    field: str, directory_work: tuple[PlantCodeProposal, EicVerification]
-) -> None:
-    lookup, verification = directory_work
-    if field == "verification":
-        with (
-            pytest.raises(IntegrityError, match="eicverification_last_call_chk"),
-            transaction.atomic(),
-        ):
-            EicVerification.objects.filter(pk=verification.pk).update(
-                last_call="unknown", last_call_status="503"
-            )
-    else:
-        with (
-            pytest.raises(IntegrityError, match=f"plantcodeproposal_{field}_chk"),
-            transaction.atomic(),
-        ):
-            PlantCodeProposal.objects.filter(pk=lookup.pk).update(
-                **{field: "unknown", f"{field}_status": "503"}
-            )
+def test_directory_refusals_only_store_known_market_calls(directory_work: DirectoryRefresh) -> None:
+    with (
+        pytest.raises(IntegrityError, match="directoryrefresh_last_call_chk"),
+        transaction.atomic(),
+    ):
+        DirectoryRefresh.objects.filter(pk=directory_work.pk).update(
+            last_call="unknown", last_call_status="503"
+        )
 
 
 def test_directory_work_rejects_partial_leases_and_invalid_refusal_metadata(
-    directory_work: tuple[PlantCodeProposal, EicVerification],
+    directory_work: DirectoryRefresh,
 ) -> None:
-    for row in directory_work:
-        rows = type(row).objects.filter(pk=row.pk)
-        for suffix, changes in (
-            ("lease", {"lease_token": uuid4()}),
-            ("lease", {"lease_expires_at": NOW}),
-            ("refusal_pair", {"last_call": "sign_in"}),
-            ("refusal_pair", {"last_call_status": "503"}),
-            ("refusal_status", {"last_call": "sign_in", "last_call_status": "unknown"}),
+    rows = DirectoryRefresh.objects.filter(pk=directory_work.pk)
+    for suffix, changes in (
+        ("lease", {"lease_token": uuid4()}),
+        ("lease", {"lease_expires_at": NOW}),
+        ("last_call_pair", {"last_call": "sign_in"}),
+        ("last_call_pair", {"last_call_status": "503"}),
+        ("last_call_status", {"last_call": "sign_in", "last_call_status": "unknown"}),
+    ):
+        with (
+            pytest.raises(IntegrityError, match=f"directoryrefresh_{suffix}_chk"),
+            transaction.atomic(),
         ):
-            name = f"{row._meta.model_name}_{suffix}_chk"
-            with pytest.raises(IntegrityError, match=name), transaction.atomic():
-                rows.update(**changes)
-        assert (
-            rows.update(
-                lease_token=uuid4(),
-                lease_expires_at=NOW,
-                last_call="sign_in",
-                last_call_status="503",
-            )
-            == 1
+            rows.update(**changes)
+    assert (
+        rows.update(
+            status="running",
+            lease_token=uuid4(),
+            lease_expires_at=NOW,
+            last_call="sign_in",
+            last_call_status="503",
         )
+        == 1
+    )
 
 
 @pytest.mark.parametrize(
     "change", ["retired", "cleared", "already_matched", "deferred", "exhausted"]
 )
-def test_reserved_lookup_rechecks_its_declaration_and_retry_budget_at_delivery(
+def test_reserved_refresh_survives_private_changes_and_rechecks_its_retry_budget(
     monkeypatch: pytest.MonkeyPatch, directories: Directories, change: str
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -1904,22 +1919,24 @@ def test_reserved_lookup_rechecks_its_declaration_and_retry_budget_at_delivery(
     elif change == "already_matched":
         lookups().filter(pk=lookup.pk).update(outcome="matched", provider_plant_id=REALTIME.id)
     elif change == "deferred":
-        lookups().filter(pk=lookup.pk).update(available_at=NOW + timedelta(minutes=1))
+        DirectoryRefresh.objects.update(available_at=NOW + timedelta(minutes=1))
     else:
-        lookups().filter(pk=lookup.pk).update(attempts=meter_lookup.MAX_ATTEMPTS)
+        DirectoryRefresh.objects.update(attempts=meter_lookup.MAX_ATTEMPTS)
 
     cycle.deliver(message)
     lookup.refresh_from_db()
-    assert directories.calls == []
-    assert lookup.lease_token is None
+    refresh = DirectoryRefresh.objects.get()
+    assert directories.calls == ([] if change in ("deferred", "exhausted") else ["realtime"])
+    assert refresh.lease_token is None
     if change == "exhausted":
-        assert lookup.outcome == "failed"
-        assert lookup.attempts == meter_lookup.MAX_ATTEMPTS
+        assert refresh.status == "failed"
+        assert refresh.attempts == meter_lookup.MAX_ATTEMPTS
+        assert lookup.outcome == "pending"
     if change == "retired":
         assert current_lookup(plant).pk != lookup.pk
     if change == "cleared":
         assert lookup.retired_at == NOW
-        assert lookup.attempts == 0
+        assert lookup.realtime_edition_id is None
         open_proposals = PlantCodeProposal.objects.open().filter(plant=plant)
         assert not open_proposals.exists()
         account = MarketAccount.objects.get()
@@ -1940,7 +1957,12 @@ def test_an_unexpected_directory_error_is_recorded_and_releases_the_account(
     with pytest.raises(ValueError, match="malformed directory"):
         MeteringCycle().check(current_lookup(plant).pk)
     lookup = current_lookup(plant)
-    assert (lookup.outcome, lookup.attempts, lookup.lease_token) == ("failed", 1, None)
+    assert lookup.outcome == "pending"
+    assert DirectoryRefresh.objects.values_list("status", "attempts", "lease_token").get() == (
+        "failed",
+        1,
+        None,
+    )
     assert MarketAccount.objects.get().lease_token is None
     assert not EpiasConnection.objects.exists()
 
@@ -1991,12 +2013,18 @@ def test_a_directory_result_cannot_replace_a_later_choice_or_an_expired_lease(
         elif change == "expired_permit":
             MarketAccount.objects.update(lease_expires_at=NOW)
         elif change == "expired_verification":
-            EicVerification.objects.filter(lookup=lookup).update(lease_expires_at=NOW)
+            DirectoryRefresh.objects.filter(status="running").update(lease_expires_at=NOW)
         else:
-            lookups().filter(pk=lookup.pk).update(lease_expires_at=NOW)
+            DirectoryRefresh.objects.filter(status="running").update(lease_expires_at=NOW)
 
     directories.on_realtime = supersede
-    MeteringCycle().check(lookup.pk)
+    if change == "operator_recheck":
+        request_directory_refresh([DirectoryScope.REALTIME], NOW)
+        work = market_admission.reserve(NOW, LOOKUP_ACTOR)
+        assert work
+        meter_lookup.deliver_market_directory(work[1])
+    else:
+        MeteringCycle().acquire()
     lookup.refresh_from_db()
     assert lookup.outcome == before_outcome
     assert lookup.looked_up_at == before_looked_up_at
@@ -2008,7 +2036,7 @@ def test_a_directory_result_cannot_replace_a_later_choice_or_an_expired_lease(
         assert active_proposal.eic == EIC
         assert active_proposal.manual_only is True
         verification = EicVerification.objects.get(lookup=active_proposal)
-        assert (verification.action, verification.attempts) == ("reconnect", 0)
+        assert (verification.action, verification.requested_at) == ("reconnect", NOW)
         linked = EpiasConnection.objects.get(plant=plant)
         assert (linked.enabled, linked.reconnect_required, linked.eic) == (False, True, EIC)
     else:
@@ -2078,13 +2106,17 @@ def test_automatic_lookup_finish_clears_lease_when_verification_row_exists(
             action="connect",
             expected_eic=lookup.eic,
             provider_plant_id=REALTIME.id,
-            available_at=NOW,
+            requested_at=NOW,
         )
 
     directories.on_realtime = insert_verification
-    MeteringCycle().check(lookup.pk)
+    MeteringCycle().acquire()
     lookup.refresh_from_db()
-    assert (lookup.outcome, lookup.looked_up_at, lookup.lease_token) == ("pending", None, None)
+    assert (lookup.outcome, lookup.looked_up_at, DirectoryRefresh.objects.get().lease_token) == (
+        "pending",
+        None,
+        None,
+    )
     assert EicVerification.objects.filter(lookup=lookup).exists()
     assert not EpiasConnection.objects.exists()
 
@@ -2147,16 +2179,13 @@ def test_a_new_operator_choice_between_the_claim_read_and_lock_waits_for_another
     cycle.dispatch()
     [message] = cycle.messages()
     PlantCodeProposal.objects.filter(pk=lookup.pk).update(outcome="not_found", looked_up_at=NOW)
-    paused_in(
-        monkeypatch,
-        meter_lookup,
-        "_operator_for",
-        lambda: cycle.deliver(message),
-        lambda: queue_connection(admin, plant),
-        after=True,
-    )
-    assert directories.calls == []
-    assert EicVerification.objects.get(lookup=lookup).attempts == 0
+    cycle.deliver(message)
+    assert directories.calls == ["realtime"]
+    snapshot = current_lookup(plant)
+    assert not hasattr(snapshot, "verification")
+    queue_connection(admin, plant)
+    directory_reconcile._apply_proposal(snapshot)
+    assert EicVerification.objects.get(lookup=lookup).requested_at == NOW
     cycle.check(lookup.pk)
     confirm_console_connect(admin, plant, lookup.pk)
     assert EpiasConnection.objects.get(plant=plant).enabled
@@ -2183,10 +2212,14 @@ def test_directory_work_rechecks_authority_and_time_between_sign_in_and_the_firs
     def sign_in(request: httpx.Request) -> httpx.Response:
         nonlocal elapsed
         requests.append(str(request.url))
-        assert str(request.url) == AUTH_URL
+        if str(request.url) != AUTH_URL:
+            return httpx.Response(
+                200, json={"items": [{"id": 71, "eic": EIC, "name": "Solar", "shortName": "S"}]}
+            )
         if change in {"operator", "restored_operator"}:
             User.objects.filter(pk=operator.pk).update(is_superuser=False)
         elif change == "declaration":
+            monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(seconds=1))
             propose(space, plant, OTHER_EIC)
         else:
             elapsed = LAST_REQUEST_START.total_seconds()
@@ -2200,16 +2233,18 @@ def test_directory_work_rechecks_authority_and_time_between_sign_in_and_the_firs
                 monkeypatch,
                 meter_lookup,
                 "_finish",
-                lambda: MeteringCycle().check(lookup.pk),
+                lambda: MeteringCycle().acquire(),
                 lambda: User.objects.filter(pk=operator.pk).update(is_superuser=True),
             )
         else:
-            MeteringCycle().check(lookup.pk)
-    assert requests == [AUTH_URL]
+            MeteringCycle().acquire()
+            directory_reconcile.reconcile_market_directory(NOW)
+    assert requests[0] == AUTH_URL
+    assert len(requests) == (1 if change == "deadline" else 2)
     assert not EpiasConnection.objects.filter(plant=plant).exists()
     if change == "restored_operator":
         choice = EicVerification.objects.get(lookup=lookup)
-        assert (choice.attempts, choice.lease_token, choice.lease_expires_at) == (0, None, None)
+        assert choice.requested_at == NOW
     else:
         assert not EicVerification.objects.filter(lookup=lookup).exists()
     assert current_lookup(plant).outcome == expected_outcome
@@ -2225,7 +2260,7 @@ def test_automatic_reconciliation_leaves_a_pending_platform_choice_for_its_worke
     approve(plant, admin)
     lookup = current_lookup(plant)
     assert not connect_accepted_proposal(lookup.pk)
-    directories.realtime = ()
+    directories.realtime = (WRONG_CODE,)
     MeteringCycle().check(lookup.pk)
     queue_connection(admin, plant)
     assert not connect_accepted_proposal(lookup.pk)
@@ -2267,7 +2302,10 @@ def test_a_refusal_without_a_transport_or_status_keeps_the_directory_diagnostic_
     directories.on_realtime = refuse
     MeteringCycle().check(current_lookup(plant).pk)
     lookup = current_lookup(plant)
-    assert (lookup.outcome, lookup.last_call, lookup.last_call_status) == ("failed", "", "")
+    assert lookup.outcome == "pending"
+    assert DirectoryRefresh.objects.values_list(
+        "status", "last_call", "last_call_status"
+    ).get() == ("failed", "", "")
     account = MarketAccount.objects.get()
     assert (account.lease_token, account.last_call, account.last_call_status) == (None, "", "")
 
@@ -2318,6 +2356,79 @@ def _p6_matching_form(content: bytes, **wanted: str) -> dict[str, str]:
     matches = [form for form in parser.forms if all(form.get(k) == v for k, v in wanted.items())]
     assert len(matches) == 1, (wanted, parser.forms)
     return matches[0]
+
+
+@pytest.mark.parametrize(
+    ("held", "send_id"),
+    [(False, True), (True, True), (True, False)],
+    ids=["renumbered", "held-with-id", "held"],
+)
+def test_reconnect_requires_a_choice_between_settlement_matches(
+    monkeypatch: pytest.MonkeyPatch, directories: Directories, held: bool, send_id: bool
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    plant = submit(workspace(), "")
+    admin, operator = verified_admin()
+    approve(plant, admin)
+    realtime = REALTIME if held else OTHER_REALTIME
+    directories.realtime = (realtime, WRONG_CODE)
+    directories.settlement = (SETTLEMENT, OTHER_SETTLEMENT)
+    cycle = MeteringCycle()
+    request_directory_refresh(DirectoryScope, NOW)
+    cycle.acquire()
+    cycle.acquire()
+
+    linked = legacy_connection(plant, operator)
+    url = plant_review(plant)
+    if held:
+        disconnect = form_fields(admin.get(url).content, "epias_disconnect")
+        assert admin.post(url, disconnect).status_code == 302
+    recheck = form_fields(admin.get(url).content, "epias_reconnect")
+    if send_id:
+        recheck["epias-settlement_plant_id"] = str(SETTLEMENT.id)
+    assert admin.post(url, recheck).status_code == 302
+    proposal = current_lookup(plant)
+    cycle.check(proposal.pk)
+    assert not EicVerification.objects.filter(lookup=proposal).exists()
+
+    page = admin.get(url).content
+    assert b'value="epias_connect_proposal"' not in page
+    choices = [
+        _p6_matching_form(
+            page,
+            action="epias_connect",
+            **{
+                "epias-provider_plant_id": str(realtime.id),
+                "epias-settlement_plant_id": str(row.id),
+            },
+        )
+        for row in (SETTLEMENT, OTHER_SETTLEMENT)
+    ]
+    if held:
+        for unreviewed in (
+            {"epias-settlement_plant_id": ""},
+            {"epias-settlement_plant_id": str(WRONG_CODE.id)},
+            {"epias-provider_plant_id": str(SETTLEMENT.id)},
+        ):
+            assert admin.post(url, choices[0] | unreviewed).status_code == 400
+        assert not EicVerification.objects.filter(lookup=proposal).exists()
+    assert admin.post(url, choices[1]).status_code == 302
+    cycle.check(proposal.pk)
+    linked.refresh_from_db()
+    assert (linked.enabled, linked.provider_plant_id, linked.settlement_plant_id) == (
+        not held,
+        REALTIME.id,
+        SETTLEMENT.id,
+    )
+    confirm = form_fields(admin.get(url).content, "epias_connect_proposal")
+    assert admin.post(url, confirm).status_code == 302
+    linked.refresh_from_db()
+    assert (linked.enabled, linked.provider_plant_id, linked.settlement_plant_id) == (
+        True,
+        realtime.id,
+        OTHER_SETTLEMENT.id,
+    )
+    assert directories.calls == ["realtime", "settlement"]
 
 
 def test_p6_late_answer_cannot_revive_withdrawn_or_replaced_proposal(
@@ -2375,6 +2486,7 @@ def test_p6_late_answer_cannot_revive_withdrawn_or_replaced_proposal(
     assert prop_b2.status_code == 200, prop_b2.content
     pid_b2 = prop_b2.json()["proposal"]["id"]
     ver_b2 = prop_b2.json()["version"]
+    request_directory_refresh([DirectoryScope.REALTIME], NOW)
     before_msgs = len(cycle.messages())
     cycle.dispatch()
     (msg_b2,) = cycle.messages()[before_msgs:]
@@ -2454,6 +2566,8 @@ def test_p6_verification_records_result_without_connecting_and_requires_bound_co
     directories.realtime = (REALTIME,)
     disc_page = admin.get(url)
     assert admin.post(url, form_fields(disc_page.content, "epias_disconnect")).status_code == 302
+    request_directory_refresh([DirectoryScope.REALTIME], NOW)
+    cycle.acquire()
     held_page = admin.get(url)
     recheck_fields = form_fields(held_page.content, "epias_reconnect")
     version_before_held_verify = recheck_fields["epias-expected_version"]

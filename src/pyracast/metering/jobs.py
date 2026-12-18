@@ -41,6 +41,7 @@ from pyracast.metering.market_admission import (
 )
 from pyracast.metering.market_priority import (
     METER,
+    ExtraLiveDue,
     due_epias_jobs,
     eligible_meter_jobs,
     matching_meter_identity,
@@ -169,13 +170,17 @@ def _nightly_retry(job: EpiasCollectionJob) -> bool:
 
 
 def claim_epias_job(
-    job_id: int, now: datetime, *, admit_background: ProductionAdmission | None = None
+    job_id: int,
+    now: datetime,
+    *,
+    admit_background: ProductionAdmission | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> EpiasLease | None:
     clock = Clock(now)
     with transaction.atomic():
         if EpiasCollectionJob.objects.filter(pk=job_id, background=True).exists():
             lock_admission()
-        if not may_claim(METER, job_id, now):
+        if not may_claim(METER, job_id, now, extra_live_due=extra_live_due):
             return None
         job = _locked_job(job_id)
         now = clock.now()
@@ -505,6 +510,7 @@ def run_epias_job(
     fetch: Fetcher | None = None,
     now: datetime | None = None,
     admit_background: ProductionAdmission | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> bool:
     clock = Clock(now or timezone.now())
     deadline = clock.started + LAST_REQUEST_START.total_seconds()
@@ -514,7 +520,9 @@ def run_epias_job(
     lease = claim_unless_contended(
         "collect_epias",
         job_id,
-        lambda: claim_epias_job(job_id, clock.entered, admit_background=admit_background),
+        lambda: claim_epias_job(
+            job_id, clock.entered, admit_background=admit_background, extra_live_due=extra_live_due
+        ),
     )
     if lease is None:
         return False

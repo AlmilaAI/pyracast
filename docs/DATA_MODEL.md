@@ -1656,6 +1656,65 @@ erDiagram
 
 ```mermaid
 erDiagram
+    metering_directorycontent {
+        bigint id PK
+        varchar_10 scope
+        varchar_64 content_sha256
+        integer entry_count
+        integer keyed_entry_count
+        timestamp_with_time_zone created_at
+    }
+    metering_directoryedition {
+        bigint id PK
+        varchar_10 scope
+        timestamp_with_time_zone acquired_at
+        timestamp_with_time_zone published_at
+        boolean content_changed
+        bigint content_id FK "references metering_directorycontent.id"
+        bigint previous_edition_id FK "nullable; references metering_directoryedition.id"
+    }
+    metering_directoryentry {
+        bigint id PK
+        varchar_10 scope
+        bigint provider_plant_id
+        varchar_100 eic
+        varchar_100 match_eic
+        varchar_300 name
+        varchar_300 short_name
+        bigint content_id FK "references metering_directorycontent.id"
+    }
+    metering_directoryhead {
+        bigint id PK
+        varchar_10 scope
+        timestamp_with_time_zone updated_at
+        bigint current_edition_id FK "nullable; references metering_directoryedition.id"
+    }
+    metering_directorynamenotice {
+        bigint id PK
+        varchar_10 scope
+        bigint provider_plant_id
+        varchar_100 eic
+        varchar_300 previous_name
+        varchar_300 new_name
+        timestamp_with_time_zone recorded_at
+        bigint edition_id FK "references metering_directoryedition.id"
+        bigint previous_edition_id FK "references metering_directoryedition.id"
+    }
+    metering_directoryrefresh {
+        bigint id PK
+        varchar_10 scope
+        varchar_10 status
+        timestamp_with_time_zone requested_at
+        timestamp_with_time_zone available_at
+        smallint attempts
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        timestamp_with_time_zone finished_at "nullable"
+        varchar_32 last_error
+        varchar_20 last_call
+        varchar_12 last_call_status
+        bigint published_edition_id FK "nullable; references metering_directoryedition.id"
+    }
     metering_eicverification {
         bigint id PK
         varchar_24 action
@@ -1663,15 +1722,10 @@ erDiagram
         varchar_16 expected_eic
         bigint provider_plant_id
         bigint settlement_plant_id "nullable"
-        smallint attempts
-        timestamp_with_time_zone available_at
-        uuid lease_token "nullable"
-        timestamp_with_time_zone lease_expires_at "nullable"
-        varchar_24 last_call
-        varchar_12 last_call_status
         bigint lookup_id FK, UK "references metering_plantcodeproposal.id"
         integer operator_id FK "references auth_user.id"
         bigint contradiction_id FK "nullable; references metering_epiasmeterevidence.id"
+        timestamp_with_time_zone requested_at
     }
     metering_epiascollectionjob {
         bigint id PK
@@ -1716,6 +1770,8 @@ erDiagram
         boolean reconnect_required
         jsonb settlement_candidates
         varchar_24 disconnect_cause
+        bigint realtime_edition_id FK "nullable; references metering_directoryedition.id"
+        bigint settlement_edition_id FK "nullable; references metering_directoryedition.id"
     }
     metering_epiasconnectionrevision {
         bigint id PK
@@ -1940,20 +1996,13 @@ erDiagram
         bigint settlement_plant_id "nullable"
         varchar_300 epias_name
         jsonb candidates
-        smallint attempts
         timestamp_with_time_zone available_at
         timestamp_with_time_zone looked_up_at "nullable"
         timestamp_with_time_zone retired_at "nullable"
-        uuid lease_token "nullable"
-        timestamp_with_time_zone lease_expires_at "nullable"
-        varchar_24 last_call
-        varchar_12 last_call_status
         boolean manual_only
         varchar_60 manual_error
         jsonb manual_candidates
         bigint plant_id FK "references plants_plant.id"
-        varchar_24 manual_last_call
-        varchar_12 manual_last_call_status
         integer proposed_by_id FK "nullable; references auth_user.id"
         timestamp_with_time_zone proposed_at "nullable"
         varchar_20 origin
@@ -1972,6 +2021,9 @@ erDiagram
         bigint offer_realtime_id "nullable"
         varchar_300 offer_registered_name
         bigint offer_settlement_id "nullable"
+        timestamp_with_time_zone requested_at
+        bigint realtime_edition_id FK "nullable; references metering_directoryedition.id"
+        bigint settlement_edition_id FK "nullable; references metering_directoryedition.id"
     }
     metering_schedulediscoveryjob {
         bigint id PK
@@ -2028,6 +2080,13 @@ erDiagram
         bigint mapping_id FK "references metering_officialschedulemapping.id"
         bigint verified_revision_id FK "nullable; references metering_epiasconnectionrevision.id"
     }
+    metering_directorycontent ||--o{ metering_directoryedition : "content_id"
+    metering_directoryedition |o--o{ metering_directoryedition : "previous_edition_id"
+    metering_directorycontent ||--o{ metering_directoryentry : "content_id"
+    metering_directoryedition |o--o{ metering_directoryhead : "current_edition_id"
+    metering_directoryedition ||--o{ metering_directorynamenotice : "edition_id"
+    metering_directoryedition ||--o{ metering_directorynamenotice : "previous_edition_id"
+    metering_directoryedition |o--o{ metering_directoryrefresh : "published_edition_id"
     metering_plantcodeproposal ||--o| metering_eicverification : "lookup_id"
     auth_user ||--o{ metering_eicverification : "operator_id"
     metering_epiasmeterevidence |o--o{ metering_eicverification : "contradiction_id"
@@ -2038,6 +2097,8 @@ erDiagram
     auth_user |o--o{ metering_epiasconnection : "connected_by_id"
     plants_plant ||--o| metering_epiasconnection : "plant_id"
     auth_user |o--o{ metering_epiasconnection : "disconnected_by_id"
+    metering_directoryedition |o--o{ metering_epiasconnection : "realtime_edition_id"
+    metering_directoryedition |o--o{ metering_epiasconnection : "settlement_edition_id"
     metering_epiasconnection ||--o{ metering_epiasconnectionrevision : "connection_id"
     metering_epiasconnection ||--o{ metering_epiasmeterevidence : "connection_id"
     metering_epiasconnectionrevision ||--o{ metering_epiasmeterevidence : "connection_revision_id"
@@ -2070,6 +2131,8 @@ erDiagram
     auth_user |o--o{ metering_plantcodeproposal : "proposed_by_id"
     auth_user |o--o{ metering_plantcodeproposal : "accepted_by_id"
     metering_plantcodeproposal |o--o{ metering_plantcodeproposal : "restored_from_id"
+    metering_directoryedition |o--o{ metering_plantcodeproposal : "realtime_edition_id"
+    metering_directoryedition |o--o{ metering_plantcodeproposal : "settlement_edition_id"
     metering_epiasconnectionrevision ||--o| metering_schedulediscoveryjob : "connection_revision_id"
     metering_officialschedulebasis |o--o| metering_scheduleknowledge : "basis_id"
     plants_plantconfiguration |o--o{ metering_scheduleknowledge : "configuration_id"
@@ -2085,16 +2148,71 @@ erDiagram
 
 ### Constraints and indexes
 
+#### `metering_directorycontent`
+
+- `directorycontent_counts_chk`: `CHECK (("entry_count" >= 1 AND "keyed_entry_count" >= 1 AND "keyed_entry_count" <= ("entry_count")))`
+- `directorycontent_id_scope_uniq`: `UNIQUE ("id", "scope")`
+- `directorycontent_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_directorycontent_update()`
+- `directorycontent_scope_chk`: `CHECK ("scope" IN ('realtime', 'settlement'))`
+- `directorycontent_scope_sha_uniq`: `UNIQUE ("scope", "content_sha256")`
+- `directorycontent_sha_chk`: `CHECK ("content_sha256"::text ~ '^[0-9a-f]{64}$')`
+- column check (name generated by PostgreSQL): `CHECK ("entry_count" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("keyed_entry_count" >= 0)`
+
+#### `metering_directoryedition`
+
+- `directoryedition_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_directoryedition_update()`
+- `directoryedition_prev_diff_chk`: `CHECK (NOT ("previous_edition_id" = ("id") AND "previous_edition_id" IS NOT NULL))`
+- `directoryedition_scope_chk`: `CHECK ("scope" IN ('realtime', 'settlement'))`
+- `directoryedition_scope_idx`: `INDEX ("scope", "acquired_at" DESC, "id" DESC)`
+- `directoryedition_times_chk`: `CHECK ("acquired_at" <= ("published_at"))`
+
+#### `metering_directoryentry`
+
+- `directoryentry_content_plant_uniq`: `UNIQUE ("content_id", "provider_plant_id")`
+- `directoryentry_content_scope_fk`: `FOREIGN KEY (content_id, scope) REFERENCES metering_directorycontent (id, scope) DEFERRABLE INITIALLY DEFERRED`
+- `directoryentry_eic_idx`: `INDEX ("content_id", "match_eic") WHERE NOT ("match_eic" = '')`
+- `directoryentry_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_directoryentry_update()`
+- `directoryentry_names_chk`: `CHECK (("short_name"::text ~  E'\\S' AND ("scope" = 'realtime' OR "name"::text ~  E'\\S')))`
+- `directoryentry_plant_id_chk`: `CHECK ("provider_plant_id" >= 1)`
+- `directoryentry_scope_chk`: `CHECK ("scope" IN ('realtime', 'settlement'))`
+- column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
+
+#### `metering_directoryhead`
+
+- `directoryhead_scope_chk`: `CHECK ("scope" IN ('realtime', 'settlement'))`
+- `directoryhead_scope_uniq`: `UNIQUE ("scope")`
+
+#### `metering_directorynamenotice`
+
+- `directorynamenotice_diff_chk`: `CHECK ((NOT ("previous_name" = ("new_name")) AND "new_name"::text ~  E'\\S' AND "previous_name"::text ~  E'\\S'))`
+- `directorynamenotice_ed_diff_chk`: `CHECK (NOT ("edition_id" = ("previous_edition_id")))`
+- `directorynamenotice_ed_plant_uniq`: `UNIQUE ("edition_id", "provider_plant_id")`
+- `directorynamenotice_id_idx`: `INDEX ("scope", "provider_plant_id", "recorded_at" DESC)`
+- `directorynamenotice_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_directorynamenotice_update()`
+- `directorynamenotice_plant_id_chk`: `CHECK ("provider_plant_id" >= 1)`
+- `directorynamenotice_scope_chk`: `CHECK ("scope" IN ('realtime', 'settlement'))`
+- column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
+
+#### `metering_directoryrefresh`
+
+- `directoryrefresh_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
+- `directoryrefresh_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `directoryrefresh_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
+- `directoryrefresh_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
+- `directoryrefresh_last_error_chk`: `CHECK ("last_error" IN ('', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data', 'epias_response_changed'))`
+- `directoryrefresh_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `directoryrefresh_open_scope_uniq`: `UNIQUE INDEX ("scope") WHERE "status" IN ('pending', 'running')`
+- `directoryrefresh_scope_chk`: `CHECK ("scope" IN ('realtime', 'settlement'))`
+- `directoryrefresh_status_chk`: `CHECK ("status" IN ('pending', 'running', 'succeeded', 'failed'))`
+- `directoryrefresh_terminal_chk`: `CHECK ((("finished_at" IS NOT NULL AND "last_error" = '' AND "published_edition_id" IS NOT NULL AND "status" = 'succeeded') OR ("finished_at" IS NOT NULL AND "published_edition_id" IS NULL AND "status" = 'failed' AND NOT ("last_error" = '')) OR ("finished_at" IS NULL AND "published_edition_id" IS NULL AND "status" IN ('pending', 'running'))))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+
 #### `metering_eicverification`
 
 - `eicverification_action_chk`: `CHECK ("action" IN ('connect', 'reconnect', 'resolve_contradiction'))`
-- `eicverification_due_idx`: `INDEX ("available_at", "id")`
+- `eicverification_due_idx`: `INDEX ("requested_at", "id")`
 - `eicverification_identity_chk`: `CHECK (("expected_eic"::text ~ '^[A-Z0-9-]{16}$' AND "provider_plant_id" >= 1 AND ("settlement_plant_id" IS NULL OR "settlement_plant_id" >= 1) AND (("action" = 'connect' AND "connection_revision" IS NULL) OR ("connection_revision" >= 1 AND "connection_revision" IS NOT NULL)) AND (("action" = 'resolve_contradiction' AND "contradiction_id" IS NOT NULL) OR (NOT ("action" = 'resolve_contradiction') AND "contradiction_id" IS NULL))))`
-- `eicverification_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
-- `eicverification_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
-- `eicverification_refusal_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
-- `eicverification_refusal_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
-- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("connection_revision" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("provider_plant_id" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("settlement_plant_id" >= 0)`
@@ -2314,25 +2432,17 @@ erDiagram
 - `plantcodeproposal_connected_revision_chk`: `CHECK ((("connected_revision" >= 1 AND "connected_revision" IS NOT NULL AND "resolution" = 'connected') OR (NOT ("resolution" = 'connected') AND "connected_revision" IS NULL)))`
 - `plantcodeproposal_due_idx`: `INDEX ("available_at", "id") WHERE (NOT "manual_only" AND "outcome" = 'pending' AND "retired_at" IS NULL)`
 - `plantcodeproposal_eic_chk`: `CHECK ("eic"::text ~ '^[A-Z0-9-]{16}$')`
-- `plantcodeproposal_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
-- `plantcodeproposal_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
-- `plantcodeproposal_manual_last_call_chk`: `CHECK ("manual_last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
-- `plantcodeproposal_manual_only_chk`: `CHECK ((NOT "manual_only" OR "lease_token" IS NULL))`
-- `plantcodeproposal_manual_refusal_pair_chk`: `CHECK ((("manual_last_call" = '' AND "manual_last_call_status" = '') OR (NOT ("manual_last_call" = '') AND NOT ("manual_last_call_status" = ''))))`
 - `plantcodeproposal_matched_plant_chk`: `CHECK ((NOT ("outcome" = 'matched') OR ("provider_plant_id" >= 1 AND "provider_plant_id" IS NOT NULL)))`
 - `plantcodeproposal_offer_chk`: `CHECK ((("offer_realtime_id" IS NULL AND "offer_registered_name" = '' AND "offer_settlement_id" IS NULL) OR ("offer_realtime_id" >= 1 AND "offer_realtime_id" IS NOT NULL AND "offer_registered_name"::text ~  E'\\S' AND ("offer_settlement_id" IS NULL OR "offer_settlement_id" >= 1))))`
 - `plantcodeproposal_open_plant_uniq`: `UNIQUE INDEX ("plant_id") WHERE "retired_at" IS NULL`
 - `plantcodeproposal_operator_verified_chk`: `CHECK ((NOT "operator_verified" OR ("manual_error" = '' AND "provider_plant_id" IS NOT NULL)))`
 - `plantcodeproposal_origin_chk`: `CHECK ("origin" IN ('', 'workspace', 'support_visit', 'platform', 'system'))`
-- `plantcodeproposal_outcome_chk`: `CHECK ("outcome" IN ('pending', 'matched', 'not_found', 'ambiguous', 'failed'))`
+- `plantcodeproposal_outcome_chk`: `CHECK ("outcome" IN ('pending', 'matched', 'not_found', 'ambiguous'))`
 - `plantcodeproposal_proposed_chk`: `CHECK ((("origin" = '' AND "proposed_at" IS NULL AND "proposed_by_id" IS NULL) OR ("proposed_at" IS NOT NULL AND "proposed_by_id" IS NOT NULL AND NOT ("origin" = ''))))`
-- `plantcodeproposal_refusal_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
-- `plantcodeproposal_refusal_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
 - `plantcodeproposal_resolution_chk`: `CHECK ("resolution" IN ('', 'connected', 'withdrawn', 'replaced', 'superseded'))`
 - `plantcodeproposal_retired_resolution_chk`: `CHECK ((("resolution" = '' AND "retired_at" IS NULL) OR ("retired_at" IS NOT NULL AND NOT ("resolution" = ''))))`
 - column check (name generated by PostgreSQL): `CHECK ("accepted_realtime_id" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("accepted_settlement_id" >= 0)`
-- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("connected_revision" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("offer_realtime_id" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("offer_settlement_id" >= 0)`

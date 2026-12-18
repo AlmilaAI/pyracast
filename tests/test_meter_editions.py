@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import cast
 from uuid import UUID
 
 import httpx
@@ -28,6 +29,8 @@ from pyracast.epias import (
     EpiasPlant,
     canonical_decimal,
 )
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import (
     LEASE_DURATION,
     claim_epias_job,
@@ -54,8 +57,7 @@ from pyracast.metering.periods import (
     store_answer,
     withdraw_meter_edition,
 )
-from pyracast.metering.scheduler import SETTLEMENT_RECHECK, enqueue_connection, repair_connection
-from pyracast.metering.settlement_directory import refresh_settlement_directory
+from pyracast.metering.scheduler import enqueue_connection, repair_connection
 from pyracast.metering.status import (
     connection_reading_days,
     epias_connection_status,
@@ -73,6 +75,7 @@ from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import NOW, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.market_directory import publish
 from tests.support.meter_periods import OTHER_CODE, Meter, attach, release, second_plant
 from tests.support.metering import (
     NEXT_NIGHT,
@@ -382,11 +385,18 @@ def test_failed_directory_check_cannot_date_a_later_settlement_match(
         def list_settlement_plants(self, *, deadline: float) -> tuple[EpiasPlant, ...]:
             raise EpiasError("epias_request_failed")
 
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", Unavailable)
-    assert not refresh_settlement_directory(link.pk, now=checked)
+    before_checked = link.settlement_checked_at
+    monkeypatch.setattr(timezone, "now", lambda: checked)
+    assert (
+        publish(DirectoryScope.REALTIME, cast(EpiasClient, Meter()), checked).status == "succeeded"
+    )
+    failed = publish(DirectoryScope.SETTLEMENT, cast(EpiasClient, Unavailable()), checked)
+    assert failed.status == "pending"
+    assert failed.published_edition is None
+    reconcile_market_directory(checked)
     link.refresh_from_db()
     assert link.settlement_plant_id is None
-    assert link.settlement_checked_at == checked - 23 * HOUR
+    assert link.settlement_checked_at == before_checked
     matched = checked + 2 * HOUR
     enriched = attach(monkeypatch, plant, system.admin, matched, Meter(7, 99))
     assert enriched.revision == link.revision
@@ -426,16 +436,18 @@ def test_a_carried_settlement_id_has_no_match_and_is_not_rechecked(
     at = NEXT_NIGHT + timedelta(days=1)
 
     class Directory:
+        def list_plants(self, *, deadline: float) -> tuple[EpiasPlant, ...]:
+            return (EpiasPlant(8, link.eic, "Solar", "Solar"),)
+
         def list_settlement_plants(self, *, deadline: float) -> tuple[EpiasPlant, ...]:
             return (EpiasPlant(99, link.eic, "Solar", "Solar"),)
 
-    monkeypatch.setattr("pyracast.metering.settlement_directory.get_epias_client", Directory)
-    assert refresh_settlement_directory(link.pk, now=at)
-    monkeypatch.setattr(
-        "pyracast.metering.settlement_directory.get_epias_client",
-        lambda: pytest.fail("A confirmed ID is ineligible for daily directory checks"),
-    )
-    assert not refresh_settlement_directory(link.pk, now=at + SETTLEMENT_RECHECK)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    for scope in DirectoryScope:
+        assert publish(scope, cast(EpiasClient, Directory()), at).status == "succeeded"
+    reconcile_market_directory(at)
+    reconcile_market_directory(at)
+    assert not DirectoryRefresh.objects.filter(status="pending").exists()
     job = EpiasCollectionJob.objects.get(
         connection=link,
         connection_revision=link.revision,

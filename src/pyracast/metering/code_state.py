@@ -26,7 +26,6 @@ from pyracast.plants.operations import configuration_is_current
 
 type ReviewReason = Literal[
     "ambiguous",
-    "failed",
     "manual_error",
     "not_found",
     "unnamed",
@@ -384,13 +383,6 @@ def _proposal_state(
             realtime_id=proposal.provider_plant_id,
             settlement_id=proposal.settlement_plant_id,
             candidates=candidates,
-            manual_only=proposal.manual_only,
-        )
-    if proposal.outcome == LookupOutcome.FAILED:
-        return NeedsReviewProposal(
-            id=proposal.pk,
-            code=proposal.eic,
-            review_reason="failed",
             manual_only=proposal.manual_only,
         )
     if (

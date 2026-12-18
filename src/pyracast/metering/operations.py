@@ -4,7 +4,6 @@ from datetime import datetime
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -248,23 +247,15 @@ def _retire_proposal(
     EicVerification.objects.filter(lookup=proposal).delete()
     proposal.retired_at = now
     proposal.resolution = resolution
-    proposal.lease_token = None
-    proposal.lease_expires_at = None
     proposal.manual_error = ""
     proposal.manual_candidates = []
-    proposal.manual_last_call = ""
-    proposal.manual_last_call_status = ""
     proposal.operator_verified = False
     proposal.save(
         update_fields=(
             "retired_at",
             "resolution",
-            "lease_token",
-            "lease_expires_at",
             "manual_error",
             "manual_candidates",
-            "manual_last_call",
-            "manual_last_call_status",
             "operator_verified",
         )
     )
@@ -303,28 +294,22 @@ def _queue_verification(
     if EicVerification.objects.filter(lookup=proposal, **values).exists():
         return False
     EicVerification.objects.filter(lookup=proposal).delete()
-    EicVerification.objects.create(lookup=proposal, available_at=timezone.now(), **values)
+    EicVerification.objects.create(lookup=proposal, requested_at=timezone.now(), **values)
     return True
 
 
-def _reviewed_realtime_replacement(
-    proposal: PlantCodeProposal, connection: EpiasConnection, provider_plant_id: int
+def _reviewed_held_choice(
+    proposal: PlantCodeProposal, connection: EpiasConnection, identity: VerifiedMeter
 ) -> bool:
-    return provider_plant_id != connection.provider_plant_id and (
-        PlantCodeProposal.objects.open()
-        .filter(pk=proposal.pk, eic=connection.eic)
-        .filter(
-            Q(
-                manual_error=ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
-                manual_candidates__contains=[{"directory": "realtime", "id": provider_plant_id}],
-            )
-            | Q(
-                verification__action=VerificationAction.CONNECT,
-                verification__connection_revision=connection.revision,
-                verification__provider_plant_id=provider_plant_id,
-            ),
-        )
-        .exists()
+    if proposal.manual_error != ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH:
+        return False
+    candidates = {(row["directory"], row["id"]) for row in proposal.manual_candidates}
+    if ("realtime", identity.provider_plant_id) not in candidates:
+        return False
+    return identity.provider_plant_id != connection.provider_plant_id or (
+        proposal.manual_only
+        and identity.settlement_plant_id is not None
+        and ("settlement", identity.settlement_plant_id) in candidates
     )
 
 
@@ -371,7 +356,7 @@ def connect_epias(
                 connection is not None
                 and is_operator_hold(connection)
                 and connection.eic == eic
-                and not _reviewed_realtime_replacement(proposal, connection, provider_plant_id)
+                and not _reviewed_held_choice(proposal, connection, identity)
             ):
                 raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         else:
@@ -390,6 +375,7 @@ def connect_epias(
                 proposed_at=now,
                 origin=ActingRole.PLATFORM,
                 manual_only=True,
+                requested_at=now,
                 available_at=now,
             )
         return _queue_verification(
@@ -436,7 +422,7 @@ def resolve_settlement_contradiction(
         if proposal is not None and proposal.eic != hold.eic:
             raise DomainError(ErrorCode.CONFLICT, RECHECK_BLOCKED_BY_PROPOSAL)
         now = timezone.now()
-        if proposal is not None and not proposal.manual_only:
+        if proposal is not None and (not proposal.manual_only or proposal.proposed_by_id is None):
             _retire_proposal(proposal, ProposalResolution.REPLACED, now)
             proposal = None
         if proposal is None:
@@ -447,6 +433,7 @@ def resolve_settlement_contradiction(
                 proposed_at=now,
                 origin=ActingRole.PLATFORM,
                 manual_only=True,
+                requested_at=now,
                 available_at=now,
             )
         return _queue_verification(
@@ -503,6 +490,7 @@ def reconnect_epias(
                 proposed_at=now,
                 origin=ActingRole.PLATFORM,
                 manual_only=True,
+                requested_at=now,
                 available_at=now,
             )
         return _queue_verification(
@@ -555,15 +543,16 @@ def retry_eic_lookup(
             )
         if proposal.outcome == LookupOutcome.PENDING:
             return False
+        now = timezone.now()
         return bool(
             PlantCodeProposal.objects.open()
             .filter(pk=proposal.pk, manual_only=False, verification__isnull=True)
             .update(
                 outcome=LookupOutcome.PENDING,
-                attempts=0,
-                available_at=timezone.now(),
-                lease_token=None,
-                lease_expires_at=None,
+                available_at=now,
+                requested_at=now,
+                realtime_edition=None,
+                settlement_edition=None,
                 operator_verified=False,
             )
         )
@@ -806,8 +795,15 @@ def _apply_connection_write(
     if isinstance(plan, NoConnectionWrite):
         return False
     revision = EpiasConnectionRevision.objects.get(connection=connection, revision=plan.revision)
-    # A confirmed proposal may predate a more recent directory check.
-    effective = max(observed if scheduled else moment, revision.connected_at)
+    latest = (
+        EpiasMeterEvidence.objects.filter(connection_revision=revision)
+        .order_by("-effective_at", "-known_at", "-pk")
+        .first()
+    )
+    # A confirmed proposal or scheduled edition may predate a more recent evidence row.
+    floor = max(revision.connected_at, latest.effective_at) if latest else revision.connected_at
+    effective = max(observed if scheduled else moment, floor)
+    known = max(moment, effective, observed, latest.known_at if latest else floor)
     EpiasMeterEvidence.objects.create(
         connection=connection,
         connection_revision=revision,
@@ -818,7 +814,7 @@ def _apply_connection_write(
         settlement_candidates=list(plan.candidates),
         effective_at=effective,
         observed_at=observed,
-        known_at=max(moment, effective, observed),
+        known_at=known,
         operator=by.user,
         resolves_id=plan.resolves,
     )

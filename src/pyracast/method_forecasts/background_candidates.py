@@ -15,7 +15,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.metering.jobs import due_background_epias_jobs
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import METER
+from pyracast.metering.market_priority import METER, ExtraLiveDue
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.models import (
@@ -158,10 +158,13 @@ def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
         yield past_day
 
 
-def reserve_background_candidate(candidate: Candidate, now: datetime) -> bool:
+def reserve_background_candidate(
+    candidate: Candidate, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
     if (
         candidate.kind == BackgroundKind.PRODUCTION
-        and reserve(now, METER, background_meter_id=candidate.job_id) is None
+        and reserve(now, METER, background_meter_id=candidate.job_id, extra_live_due=extra_live_due)
+        is None
     ):
         return False
     due: dict[

@@ -22,8 +22,10 @@ from pyracast.background.failures import (
 from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
+from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import expire_meter_jobs, reconcile_completed_meter_jobs
 from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.metering.periods import reconcile_pending_meter_publications
@@ -125,11 +127,12 @@ def _schedule_market(now: datetime) -> None:
     for schedule in (
         partial(reconcile_pending_meter_publications, now),
         partial(reconcile_completed_meter_jobs, now),
-        reconcile_production,
         partial(enqueue_due_epias_jobs, now=now),
         partial(enqueue_official_schedule_jobs, now),
         partial(enqueue_discovery, now),
         partial(expire_meter_jobs, now),
+        partial(reconcile_market_directory, now),
+        reconcile_production,
     ):
         try:
             schedule()
@@ -144,18 +147,30 @@ def _schedule_market(now: datetime) -> None:
         raise ItemsFailedError(failed)
 
 
-def _publish_market(actors: Mapping[str, Actor[[int], None]], now: datetime) -> int:
-    if queue_full(actors[METERING.actor], logger) or not (chosen := reserve(now)):
+def _publish_market(
+    actors: Mapping[str, Actor[[int], None]],
+    now: datetime,
+    *,
+    extra_live_due: ExtraLiveDue | None = None,
+) -> int:
+    if queue_full(actors[METERING.actor], logger) or not (
+        chosen := reserve(now, extra_live_due=extra_live_due)
+    ):
         return 0
     kind, work_id = chosen
     actors[kind].send(work_id)
     return 1
 
 
-def dispatch_epias(actors: Mapping[str, Actor[[int], None]], *, now: datetime) -> int:
+def dispatch_epias(
+    actors: Mapping[str, Actor[[int], None]],
+    *,
+    now: datetime,
+    extra_live_due: ExtraLiveDue | None = None,
+) -> int:
     return publish_after_scheduling(
         partial(_schedule_market, now),
-        partial(_publish_market, actors, now),
+        partial(_publish_market, actors, now, extra_live_due=extra_live_due),
         logger=logger,
         phase="metering",
     )

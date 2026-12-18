@@ -1125,9 +1125,6 @@ msgstr "Süre"
 msgid "EIC accepted: %(name)s"
 msgstr "EIC kabul edildi: %(name)s"
 
-msgid "EIC check failed"
-msgstr "EIC kontrol edilemedi"
-
 msgid "EIC checks running"
 msgstr "Çalışan EIC kontrolleri"
 
@@ -2106,6 +2103,9 @@ msgstr ""
 
 msgid "Market data is temporarily unavailable."
 msgstr "Piyasa verisi geçici olarak kullanılamıyor."
+
+msgid "Market directory evidence is being refreshed. Try again shortly."
+msgstr "Piyasa dizini kanıtı yenileniyor. Kısa süre sonra tekrar deneyin."
 
 msgid "Market request running"
 msgstr "Piyasa isteği işleniyor"
