@@ -10,6 +10,7 @@ from django.db import connection, migrations
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
+from django.db.migrations.state import ProjectState
 from django.db.models import Manager, Model, QuerySet
 
 from pyracast.accounts.models import Membership, Tenant
@@ -201,21 +202,85 @@ def leaf_nodes() -> list[tuple[str, str]]:
     return list(MigrationExecutor(connection).loader.graph.leaf_nodes())
 
 
+def _unapply(executor: MigrationExecutor, plan: list[tuple[migrations.Migration, bool]]) -> None:
+    # Follows Django's private backwards migration-state setup; recheck on Django upgrades.
+    executor.recorder.ensure_schema()
+    # Follow Django's full forward plan, including applied nodes outside the rollback.
+    # Snapshot definitions before each target without re-rendering related models.
+    loader = executor.loader
+    state = ProjectState(real_apps=loader.unmigrated_apps)
+    needed = {migration for migration, _ in plan}
+    before = {}
+    for migration, _ in executor.migration_plan(loader.graph.leaf_nodes(), clean_start=True):
+        if (migration.app_label, migration.name) not in loader.applied_migrations:
+            continue
+        if migration in needed:
+            before[migration] = state
+        state = migration.mutate_state(state, preserve=migration in needed)
+
+    for migration, _ in plan:
+        state = before.pop(migration)
+        # Render once so the operation states inside this node can share the registry.
+        _ = state.apps
+        executor.unapply_migration(state, migration)
+    executor.check_replacements()
+
+
 def migrate(*targets: tuple[str, str]) -> None:
     executor = MigrationExecutor(connection)
     plan = executor.migration_plan(list(targets))
+    months = []
+    refusals = []
     for migration, backwards in plan:
-        # Historical fixtures need the earlier schema only. No inverse transfer exists.
         if backwards and (migration.app_label, migration.name) == (
             "hosted_weather",
-            "0007_weather_feeds",
+            "0014_weather_accounts",
+        ):
+            from django.db.models import Sum
+            from django.db.models.functions import TruncMonth
+
+            from pyracast.hosted_weather.models import HISTORY, WeatherIncident, WeatherUsage
+
+            months = list(
+                WeatherUsage.objects.filter(usage_class__in=HISTORY)
+                .annotate(month=TruncMonth("utc_date"))
+                .values("month")
+                .annotate(calls=Sum("calls"))
+            )
+            refusals = list(
+                WeatherIncident.objects.filter(
+                    scope__in=["account", "credential_generation"], status="open"
+                ).values_list("opened_at", flat=True)
+            )
+        # Historical fixtures need the earlier schema only. No inverse transfer exists.
+        if (
+            backwards
+            and migration.app_label == "hosted_weather"
+            and migration.name in ("0007_weather_feeds", "0014_weather_accounts")
         ):
             operations = migration.operations
             assert isinstance(operations, list)
             operations[:] = [
                 op for op in migration.operations if not isinstance(op, migrations.RunPython)
             ]
-    executor.migrate(list(targets), plan=plan)
+    # Carrying weather history across the rollback needs Django's final project state.
+    if plan and all(backwards for _, backwards in plan) and not (months or refusals):
+        _unapply(executor, plan)
+        return
+    state = executor.migrate(list(targets), plan=plan)
+    if months or refusals:
+        tables = connection.introspection.table_names()
+        if "hosted_weather_weatherhistoryallowance" in tables:
+            for month in months:
+                state.apps.get_model(
+                    "hosted_weather", "WeatherHistoryAllowance"
+                )._default_manager.create(**month)
+            if refusals:
+                hold = state.apps.get_registered_model("hosted_weather", "WeatherHistoryHold")
+                fields: dict[str, object] = {"access_refused": True}
+                if "access_refused_at" in {field.name for field in hold._meta.fields}:
+                    fields.update(access_refused_at=max(refusals), refusal_generation=1)
+                hold._default_manager.update_or_create(pk=1, defaults=fields)
 
 
 def migrate_schema(*targets: tuple[str, str]) -> Apps:

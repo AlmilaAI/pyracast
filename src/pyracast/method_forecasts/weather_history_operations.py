@@ -1,5 +1,5 @@
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
@@ -16,13 +16,17 @@ from pyracast.accounts.authorization import (
     lock_platform_operator,
 )
 from pyracast.errors import ConflictError, ErrorCode, ForbiddenError
+from pyracast.hosted_weather.capacity import account_refusal, history_guard, lock_service
 from pyracast.hosted_weather.models import (
     HISTORY_MAX_MONTHLY_CALLS as HISTORY_MAX_MONTHLY_CALLS,
 )
 from pyracast.hosted_weather.models import (
+    ArchiveFloorStatus,
+    Review,
+    WeatherArchiveFloor,
+    WeatherExtensionStatus,
     WeatherFeed,
     WeatherFeedStatus,
-    WeatherHistoryHold,
     WeatherHistorySettings,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
@@ -64,7 +68,9 @@ class WeatherHistoryLimitChange:
         return self.current != self.previous
 
 
-def _unlock_capped_work(now: datetime, entry: int, repair: int) -> None:
+def _unlock_capped_work(
+    now: datetime, entry: int, repair: int, monthly: int, expected: WeatherHistoryLimits
+) -> None:
     month = month_start(now)
     capped = list(
         active_feeds()
@@ -72,6 +78,30 @@ def _unlock_capped_work(now: datetime, entry: int, repair: int) -> None:
         .filter(Q(entry_limit_reached=True) | Q(repair_limit_month=month))
         .order_by("pk")
     )
+    points = (
+        WeatherPointSpend.objects.select_for_update()
+        .filter(extension_status=WeatherExtensionStatus.ACTIVE, extension_revision__gt=0)
+        .filter(
+            Q(extension_limit_reached=True)
+            | Q(extension_monthly_blocked_month=month)
+            | Q(extension_repair_limit_month=month)
+        )
+        .order_by("latitude", "longitude", "mode")
+    )
+    for spend in points:
+        wake = False
+        if entry > expected[0] and spend.extension_limit_reached and spend.entry_calls < entry:
+            spend.extension_limit_reached = False
+            wake = True
+        if monthly > expected[2] and spend.extension_monthly_blocked_month == month:
+            spend.extension_monthly_blocked_month = None
+            wake = True
+        if repair > expected[1] and spend.extension_repair_limit_month == month:
+            spend.extension_repair_limit_month = None
+            wake = True
+        if wake:
+            spend.extension_next_work_at = now
+            spend.save()
     changed = []
     for feed in sorted(capped, key=lambda f: (f.latitude, f.longitude)):
         point = point_fields(feed)
@@ -120,15 +150,25 @@ def set_weather_history_limits(
             "calls_per_point_repair_month", calls_per_point_repair_month, calls_per_month
         )
         current = (calls_per_point_entry, calls_per_point_repair_month, calls_per_month)
-        if calls_per_point_entry > expected[0] or calls_per_point_repair_month > expected[1]:
-            _unlock_capped_work(timezone.now(), calls_per_point_entry, calls_per_point_repair_month)
+        if (
+            calls_per_point_entry > expected[0]
+            or calls_per_point_repair_month > expected[1]
+            or calls_per_month > expected[2]
+        ):
+            _unlock_capped_work(timezone.now(), *current, expected)
+        service = lock_service("paid")
+        if service.active_terms and service.active_terms.monthly_allowance is not None:
+            _validate_limit("calls_per_month", calls_per_month, history_guard(service.active_terms))
         settings, _created = WeatherHistorySettings.objects.select_for_update().get_or_create(pk=1)
         previous = (
             settings.calls_per_point_entry,
             settings.calls_per_point_repair_month,
             settings.calls_per_month,
         )
-        if current == previous:
+        if current == previous and settings.monthly_guard_review not in (
+            Review.SEEDED,
+            Review.PENDING,
+        ):
             return WeatherHistoryLimitChange(previous, current)
         if previous != expected:
             raise ConflictError(
@@ -139,8 +179,12 @@ def set_weather_history_limits(
             settings.calls_per_point_repair_month,
             settings.calls_per_month,
         ) = current
+        settings.monthly_guard_review = Review.REVIEWED
+        service.revision += 1
+        service.save(update_fields=["revision"])
         settings.save(
             update_fields=(
+                "monthly_guard_review",
                 "calls_per_point_entry",
                 "calls_per_point_repair_month",
                 "calls_per_month",
@@ -161,32 +205,6 @@ def set_weather_history_limits(
 
 
 @transaction.atomic
-def retry_weather_access(
-    access: WorkspaceAccess, *, expected_generation: int, now: datetime
-) -> bool:
-    actor = _locked_platform(access).user
-    hold = (
-        WeatherHistoryHold.objects.select_for_update()
-        .filter(pk=1, access_refused=True, refusal_generation=expected_generation)
-        .first()
-    )
-    if not hold:
-        return False
-    hold.access_refused = False
-    hold.access_refused_at = None
-    hold.save(update_fields=("access_refused", "access_refused_at"))
-    LogEntry.objects.create(
-        user=actor,
-        content_type=ContentType.objects.get_for_model(hold),
-        object_id=str(hold.pk),
-        object_repr="Weather service access",
-        action_flag=CHANGE,
-        change_message=f"Cleared refusal {expected_generation} at {now.isoformat()}.",
-    )
-    return True
-
-
-@transaction.atomic
 def retry_weather_feed(
     access: WorkspaceAccess, feed_id: int, *, expected_generation: int, now: datetime
 ) -> bool:
@@ -199,8 +217,8 @@ def retry_weather_feed(
     # Rollover may have inserted a successor while we waited for the old row.
     if not feed or not current_point_feeds().filter(pk=feed.pk).exists():
         return False
-    hold = WeatherHistoryHold.objects.select_for_update().get(pk=1)
-    if hold.access_refused:
+    service = lock_service(feed.mode)
+    if account_refusal(service):
         return False
     reason = feed.stop_reason
     feed.status = WeatherFeedStatus.ACTIVE
@@ -221,3 +239,94 @@ def retry_weather_feed(
         ),
     )
     return True
+
+
+@transaction.atomic
+def retry_weather_extension(
+    access: WorkspaceAccess, feed_id: int, *, expected_generation: int, now: datetime
+) -> bool:
+    actor = _locked_platform(access).user
+    feed = active_feeds().select_for_update().filter(pk=feed_id).first()
+    if not feed:
+        return False
+    spend = (
+        WeatherPointSpend.objects.select_for_update()
+        .filter(
+            **point_fields(feed),
+            extension_status=WeatherExtensionStatus.STOPPED,
+            extension_stop_generation=expected_generation,
+        )
+        .first()
+    )
+    if not spend:
+        return False
+    service = lock_service(feed.mode)
+    if account_refusal(service):
+        return False
+    spend.extension_status = WeatherExtensionStatus.ACTIVE
+    spend.extension_stop_reason = ""
+    spend.extension_stopped_at = None
+    spend.extension_failures = 0
+    spend.extension_next_attempt_at = None
+    spend.extension_next_work_at = now
+    spend.save()
+    LogEntry.objects.create(
+        user=actor,
+        content_type=ContentType.objects.get_for_model(spend),
+        object_id=str(spend.pk),
+        object_repr="Earlier weather history",
+        action_flag=CHANGE,
+        change_message=f"Retry after stop {expected_generation}.",
+    )
+    return True
+
+
+@transaction.atomic
+def record_weather_archive_floor(
+    access: WorkspaceAccess,
+    mode: str,
+    model: str,
+    kind: str,
+    floor_utc: date,
+    evidence_kind: str,
+    evidence_reference: str,
+    *,
+    expected_revision: int,
+    now: datetime,
+) -> None:
+    actor = _locked_platform(access).user
+    points = list(
+        WeatherPointSpend.objects.select_for_update()
+        .filter(mode=mode, extension_revision__gt=0)
+        .order_by("latitude", "longitude", "mode")
+    )
+    floor = WeatherArchiveFloor.objects.select_for_update().get(mode=mode, model=model, kind=kind)
+    if floor.revision != expected_revision:
+        raise ConflictError(
+            ErrorCode.CONFLICT, _("The settings changed. Reload this page before saving.")
+        )
+    floor.status = ArchiveFloorStatus.VERIFIED
+    floor.floor_utc = floor_utc
+    floor.evidence_kind = evidence_kind
+    floor.evidence_reference = evidence_reference.strip()
+    floor.verified_at = now
+    floor.revision += 1
+    floor.full_clean()
+    floor.save()
+    for spend in points:
+        spend.extension_complete_at = None
+        if (
+            spend.extension_status == WeatherExtensionStatus.ACTIVE
+            and not spend.extension_limit_reached
+        ):
+            spend.extension_next_work_at = now
+        spend.save(update_fields=("extension_complete_at", "extension_next_work_at"))
+    LogEntry.objects.create(
+        user=actor,
+        content_type=ContentType.objects.get_for_model(floor),
+        object_id=str(floor.pk),
+        object_repr="Weather archive coverage",
+        action_flag=CHANGE,
+        change_message=f"{mode} {model} {kind} verified from {floor_utc} "
+        f"by {evidence_kind} ({floor.evidence_reference}).",
+    )

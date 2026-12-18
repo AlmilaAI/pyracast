@@ -15,7 +15,7 @@ from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import Scope, _claim, deliver_method_issue
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
-from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
 from pyracast.plants.models import MethodIssue
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
@@ -67,15 +67,20 @@ def test_forecasts_issue_once_in_the_morning_during_provider_faults(
     }
     type(account).objects.filter(pk=account.pk).update(**changes[fault])
     broker = StubBroker()
-    actor = register_actors(broker)[METHOD_ISSUE.actor]
+    actors = register_actors(broker)
+    point_actor, actor = actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor]
 
     now = MORNING + FIVE_SECONDS
     monkeypatch.setattr(timezone, "now", lambda: now)
-    assert dispatch_method_issues(actor, now).published == 1
+    assert dispatch_method_issues(point_actor, actor, now).published == 2
     assert list(MethodSlotJob.objects.filter(plant=plant).values_list("slot_at", flat=True)) == [
         MORNING
     ]
     job = MethodSlotJob.objects.get(plant=plant, slot_at=MORNING)
+    assert (
+        Message.decode(broker.queues[actor.queue_name].get_nowait()).actor_name
+        == MORNING_WEATHER.actor
+    )
     assert Message.decode(broker.queues[actor.queue_name].get_nowait()).args == (job.pk,)
     deliver_method_issue(job.pk)
     job.refresh_from_db()
@@ -86,7 +91,7 @@ def test_forecasts_issue_once_in_the_morning_during_provider_faults(
         .values_list("target_date", "status")
     ) == [(MORNING.date() + timedelta(days=day), "issued") for day in range(3)]
     for saved_slot in (EARLY, SLOT):
-        dispatch_method_issues(actor, saved_slot + FIVE_SECONDS)
+        dispatch_method_issues(point_actor, actor, saved_slot + FIVE_SECONDS)
     assert not MethodSlotJob.objects.filter(plant=plant, slot_at__in=(EARLY, SLOT)).exists()
 
 
@@ -124,9 +129,14 @@ def test_method_publication_is_independent_of_same_slot_collection(
             else MORNING + timedelta(minutes=lease_minutes),
         )
     broker = StubBroker()
-    actor = register_actors(broker)[METHOD_ISSUE.actor]
-    assert dispatch_method_issues(actor, MORNING + FIVE_SECONDS).published == 1
+    actors = register_actors(broker)
+    point_actor, actor = actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor]
+    assert dispatch_method_issues(point_actor, actor, MORNING + FIVE_SECONDS).published == 2
     job = MethodSlotJob.objects.get(plant=plant, slot_at=MORNING)
+    assert (
+        Message.decode(broker.queues[actor.queue_name].get_nowait()).actor_name
+        == MORNING_WEATHER.actor
+    )
     assert Message.decode(broker.queues[actor.queue_name].get_nowait()).args == (job.pk,)
     assert broker.queues[actor.queue_name].empty()
 
@@ -151,8 +161,11 @@ def test_only_enrolled_plants_with_current_approval_in_qualified_zones_get_jobs(
         regions.update(timezone="Europe/Berlin")
     now = MORNING + FIVE_SECONDS
     monkeypatch.setattr(timezone, "now", lambda: now)
-    actor = register_actors(StubBroker())[METHOD_ISSUE.actor]
-    assert dispatch_method_issues(actor, now).published == int(state == "eligible")
+    actors = register_actors(StubBroker())
+    point_actor, actor = actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor]
+    assert dispatch_method_issues(point_actor, actor, now).published == int(
+        state != "unenrolled"
+    ) + int(state == "eligible")
     assert list(MethodSlotJob.objects.values_list("plant_id", "slot_at")) == (
         [(plant.pk, MORNING)] if state == "eligible" else []
     )
@@ -223,18 +236,37 @@ def test_method_scheduling_and_claim_do_not_read_provider_collection(
             available_at=NOW,
             target_date=NOW.date() + timedelta(days=1),
         )
-    actor = register_actors(StubBroker())[METHOD_ISSUE.actor]
+    from pyracast.hosted_weather.models import WeatherFeed
+
+    points_due = WeatherFeed.objects.count()
+    actors = register_actors(StubBroker())
+    point_actor, actor = actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor]
     monkeypatch.setattr(timezone, "now", lambda: MORNING - timedelta(seconds=1))
     with CaptureQueriesContext(connection) as idle:
-        assert dispatch_method_issues(actor, MORNING - timedelta(seconds=1)).published == 0
+        assert (
+            dispatch_method_issues(point_actor, actor, MORNING - timedelta(seconds=1)).published
+            == 0
+        )
     monkeypatch.setattr(timezone, "now", lambda: MORNING + FIVE_SECONDS)
     with CaptureQueriesContext(connection) as due:
-        assert dispatch_method_issues(actor, MORNING + FIVE_SECONDS).published == count
+        assert (
+            dispatch_method_issues(point_actor, actor, MORNING + FIVE_SECONDS).published
+            == count + points_due
+        )
     job = MethodSlotJob.objects.get(plant=plant, slot_at=MORNING)
     with CaptureQueriesContext(connection) as claim:
         assert _claim(Scope(job.pk, plant.pk, system.region.pk, system.tenant.pk)) is not None
 
-    counts = (len(idle), len(due), len(claim))
+    def point_queries(batch: CaptureQueriesContext) -> int:
+        return sum(
+            "hosted_weather_" in row["sql"] and "plants_plantmethodfacts" not in row["sql"]
+            for row in batch.captured_queries
+        )
+
+    points = point_queries(idle), point_queries(due)
+    assert points[0] <= 6, points
+    assert points[1] <= 7, points
+    counts = (len(idle) - points[0], len(due) - points[1], len(claim))
     limits = {1: (5, 10, 13), 3: (11, 26, 13)}[count]
     assert all(actual <= limit for actual, limit in zip(counts, limits, strict=True)), counts
     queries = [str(row["sql"]) for batch in (idle, due, claim) for row in batch.captured_queries]

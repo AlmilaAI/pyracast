@@ -237,6 +237,7 @@ def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
         return (
             reachable_members(tenant_id)
             .filter(
+                tenant__is_internal=False,
                 user_id=mail.recipient_user_id,
                 role=WorkspaceRole.ADMIN,
                 user__email__iexact=mail.recipient,
@@ -244,7 +245,10 @@ def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
             .exists()
         )
     return Membership.objects.filter(
-        tenant_id=tenant_id, user__is_active=True, user__email__iexact=mail.recipient
+        tenant_id=tenant_id,
+        tenant__is_internal=False,
+        user__is_active=True,
+        user__email__iexact=mail.recipient,
     ).exists()
 
 

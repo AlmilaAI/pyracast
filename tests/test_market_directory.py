@@ -1,5 +1,5 @@
 from collections.abc import Callable, Iterator, Mapping
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -2214,3 +2214,98 @@ def test_blank_realtime_name_publishes_without_name_notice_and_retires_offer(
             name="",
             short_name="S",
         )
+
+
+@pytest.mark.parametrize(
+    "instant",
+    [
+        pytest.param(datetime(2026, 11, 9, 5, 28, 18, tzinfo=UTC), id="before-window"),
+        pytest.param(datetime(2026, 11, 9, 5, 45, 0, tzinfo=UTC), id="in-window"),
+    ],
+)
+def test_directory_helper_publishes_during_morning_update_span(
+    monkeypatch: pytest.MonkeyPatch,
+    instant: datetime,
+) -> None:
+    from typing import cast
+
+    from pyracast.epias import EpiasPlant
+    from pyracast.metering.directory_models import DirectoryNameNotice, DirectoryScope
+    from tests.support.market_directory import check_proposal, publish
+    from tests.support.metering import PROVIDER_PLANT, FixtureClient
+
+    assert PROVIDER_PLANT.eic is not None
+    system, plant = make_plant(monkeypatch)
+    current = instant
+    monkeypatch.setattr(timezone, "now", lambda: current)
+    assert not history_allowed(current)
+
+    class Directory(FixtureClient):
+        name = "Public"
+
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (EpiasPlant(PROVIDER_PLANT.id, PROVIDER_PLANT.eic, self.name, "Solar"),)
+
+    directory = Directory()
+    first = publish(DirectoryScope.REALTIME, cast(EpiasClient, directory), timezone.now())
+    assert first.status == "succeeded"
+    assert first.published_edition is not None
+    assert (
+        first.requested_at,
+        first.available_at,
+        first.finished_at,
+        first.published_edition.acquired_at,
+        first.published_edition.published_at,
+    ) == (instant, instant, instant, instant, instant)
+
+    current = instant + timedelta(seconds=1)
+    directory.name = "Renamed"
+    second = publish(DirectoryScope.REALTIME, cast(EpiasClient, directory), timezone.now())
+    assert second.status == "succeeded"
+    assert second.published_edition is not None
+    assert second.published_edition.acquired_at == current > first.published_edition.acquired_at
+    assert second.published_edition.published_at == current
+    assert list(
+        DirectoryNameNotice.objects.values_list("previous_name", "new_name", "recorded_at")
+    ) == [("Public", "Renamed", current)]
+    assert MarketAccount.objects.values_list(
+        "kind", "work_id", "lease_token", "lease_expires_at", "reserved_until"
+    ).get() == ("", None, None, None, None)
+
+    propose_code(
+        Member(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        PROVIDER_PLANT.eic,
+        workspace_code_state(plant).version,
+    )
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.requested_at == current
+    check_proposal(proposal.pk, client=cast(EpiasClient, FixtureClient()))
+    proposal.refresh_from_db()
+    assert (
+        proposal.outcome,
+        proposal.provider_plant_id,
+        proposal.settlement_plant_id,
+        proposal.looked_up_at,
+    ) == ("matched", PROVIDER_PLANT.id, None, current)
+    assert proposal.realtime_edition is not None
+    assert proposal.settlement_edition is not None
+    assert (
+        proposal.realtime_edition.acquired_at,
+        proposal.settlement_edition.acquired_at,
+    ) == (current, current)
+
+    admitted = datetime(2026, 11, 9, 7, 30, 0, tzinfo=UTC)
+    current = admitted
+    assert history_allowed(admitted)
+    explicit = publish(DirectoryScope.REALTIME, cast(EpiasClient, FixtureClient()), admitted)
+    assert explicit.status == "succeeded"
+    assert explicit.published_edition is not None
+    assert (
+        explicit.requested_at,
+        explicit.available_at,
+        explicit.finished_at,
+        explicit.published_edition.acquired_at,
+    ) == (admitted, admitted, admitted, admitted)

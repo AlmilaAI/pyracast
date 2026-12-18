@@ -46,6 +46,7 @@ class _RetrospectiveEvidence:
             and row.latitude == self.latitude
             and row.longitude == self.longitude
             and row.availability.available_at <= self.as_of
+            and (not hasattr(row, "withdrawal") or row.withdrawal.withdrawn_at > self.as_of)
         ]
         for run in self.weather:
             versions = (
@@ -126,7 +127,8 @@ def verified_plan_replays(plant_id: int, ids: set[int]) -> dict[int, bool]:
     weather_ids = {pk for recorded in evidence.values() for pk in recorded.pins}
     cutoff = max(recorded.as_of for recorded in evidence.values())
     cycles = {run.run_time for recorded in evidence.values() for run in recorded.weather}
-    rows = admissible_runs(Mode.PAID, cutoff).filter(
+    earliest = min(recorded.as_of for recorded in evidence.values())
+    rows = admissible_runs(Mode.PAID, cutoff, earliest=earliest).filter(
         kind="single_run", pk__in=weather_ids, first_hour__in=cycles
     )
     archive = {row.pk: row for row in summaries(rows)}

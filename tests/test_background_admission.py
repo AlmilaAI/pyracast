@@ -20,6 +20,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
+from pyracast.accounts.models import Tenant
 from pyracast.background import clock as job_clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
@@ -103,12 +104,10 @@ def cycle(monkeypatch: pytest.MonkeyPatch) -> DispatchCycle:
         job_clock, "time", SimpleNamespace(monotonic=lambda: (value.now - NOW).total_seconds())
     )
     monkeypatch.setattr(production_runtime, "datetime", SimpleNamespace(now=lambda _: value.now))
-    for name, defaults in (
-        ("WeatherHistorySettings", {"calls_per_point_entry": 2500, "calls_per_month": 10000}),
-        ("WeatherHistoryHold", {}),
-    ):
-        if (manager := weather_rows(name)) is not None:
-            manager.get_or_create(pk=1, defaults=defaults)
+    if (manager := weather_rows("WeatherHistorySettings")) is not None:
+        manager.get_or_create(
+            pk=1, defaults={"calls_per_point_entry": 2500, "calls_per_month": 10000}
+        )
     return value
 
 
@@ -169,9 +168,9 @@ def production_job(
     return job
 
 
-def tracking_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+def tracking_site(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> tuple[System, Plant]:
     with monkeypatch.context() as clock:
-        system, plant = neutral_plant(clock)
+        system, plant = neutral_plant(clock, label=label)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     plant.refresh_from_db()
     return system, plant
@@ -197,7 +196,7 @@ def other_tracking_plant(system: System) -> Plant:
 
 
 def past_day(system: System, plant: Plant, monkeypatch: pytest.MonkeyPatch) -> RetrospectiveUnit:
-    facts = enroll(system, plant, monkeypatch, at=NOW - DAY)
+    facts = enroll(system, plant, monkeypatch, at=NOW - DAY, with_feed=False)
     target = NOW.date() - DAY
     return start_retrospective(
         system.admin,
@@ -822,7 +821,7 @@ def test_equal_initial_production_prefers_a_plant_without_a_current_paid_live_is
 ) -> None:
     system, issued_plant = tracking_site(monkeypatch)
     unissued = other_tracking_plant(system)
-    facts = enroll(system, issued_plant, monkeypatch, at=NOW - 2 * DAY)
+    facts = enroll(system, issued_plant, monkeypatch, at=NOW - 2 * DAY, with_feed=False)
     held_issue(
         facts,
         day=NOW.date() + DAY,
@@ -877,6 +876,7 @@ def test_recent_weather_precedes_older_weather_and_older_weather_precedes_past_d
         "discovery",
         "mapped_discovery_with_backfill",
         "mapped_discovery_with_daily_plan",
+        "internal_discovery_with_backfill",
         "future",
         "queued",
         "running",
@@ -902,8 +902,17 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         "paused",
         "mapped_discovery_with_backfill",
         "mapped_discovery_with_daily_plan",
+        "internal_discovery_with_backfill",
     }:
-        revision = seed_activation(linked, NOW, code_run_start=linked.revision)
+        if market_work == "internal_discovery_with_backfill":
+            internal_system, internal_plant = tracking_site(monkeypatch, label="internal")
+            Tenant.objects.filter(pk=internal_system.tenant.pk).update(is_internal=True)
+            discovery_connection = meter(internal_system, internal_plant, settlement=True)
+        else:
+            discovery_connection = linked
+        revision = seed_activation(
+            discovery_connection, NOW, code_run_start=discovery_connection.revision
+        )
         discovery = ScheduleDiscoveryJob.objects.create(
             connection_revision=revision,
             available_at=NOW,
@@ -927,6 +936,7 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         MarketAccount.objects.update_or_create(
             pk=1, defaults={"provider_pause_until": discovery.provider_pause_until}
         )
+    recorded_access(monkeypatch, settings)
     publishes = market_work in {"future", "paused", "mapped_discovery_with_backfill"}
     assert take_phase(cycle, "background") == PhaseOutcome(published=int(publishes))
     assert cycle.messages("retrospective") == ([(WEATHER_ACTOR, weather_id)] if publishes else [])
@@ -935,7 +945,6 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         discovery.refresh_from_db()
         assert discovery.dispatched_at is None
     elif market_work == "paused":
-        recorded_access(monkeypatch, settings)
         starts = weather_transport(monkeypatch, lambda _: httpx.Response(401))
         cycle.deliver(WEATHER_ACTOR, weather_id)
         assert len(starts) == 1
@@ -951,17 +960,27 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
     else:
         job.refresh_from_db()
         assert job.dispatched_at == (NOW - STEP if market_work == "queued" else None)
+        if market_work == "internal_discovery_with_backfill":
+            discovery.refresh_from_db()
+            assert discovery.dispatched_at is None
+            assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
+            assert cycle.messages("epias") == [("collect_first_kgup", job.pk)]
 
 
 @pytest.mark.parametrize("with_weather", [True, False], ids=["weather", "past-day"])
 @pytest.mark.parametrize("refusal", ["provider_pause_until", "reserved_until"])
 def test_a_market_refusal_leaves_the_background_slot_open_for_other_work(
-    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, with_weather: bool, refusal: str
+    monkeypatch: pytest.MonkeyPatch,
+    cycle: DispatchCycle,
+    settings: LazySettings,
+    with_weather: bool,
+    refusal: str,
 ) -> None:
     system, work_plant = tracking_site(monkeypatch)
     producer = other_tracking_plant(system)
     past = past_day(system, work_plant, monkeypatch)
     if with_weather:
+        recorded_access(monkeypatch, settings)
         production_job(
             meter(system, work_plant), NOW, day=NOW.date() - 45 * DAY, status="succeeded"
         )

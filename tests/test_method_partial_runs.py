@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from pyracast.forecast_method.contract import Member
-from pyracast.hosted_weather.models import HostedRun, WeatherPurchaseAttempt
+from pyracast.hosted_weather.models import HostedRun, MorningOpportunity, WeatherPurchaseAttempt
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from tests.support.morning import (
@@ -122,9 +122,12 @@ def test_a_recovery_outside_the_request_budget_leaves_the_held_run_intact(
     morning.transport()
     morning_version(morning)
     queue = morning.cycle(REFERENCE + TICK, deliver=False)
-    assert queue["method"] == [morning.job().pk]
+    assert queue["method"] == [MorningOpportunity.objects.get().pk, morning.job().pk]
     elapsed = iter((0.0,))
-    deliver_method_issue(morning.job().pk, monotonic=lambda: next(elapsed, 40.0))
+    from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+
+    deliver_morning_opportunity(queue["method"][0], monotonic=lambda: next(elapsed, 40.0))
+    deliver_method_issue(morning.job().pk)
     assert not morning.received
     assert list(
         HostedRun.objects.filter(model=ICON.value, run_time=GATE_ICON).values_list("pk", "version")

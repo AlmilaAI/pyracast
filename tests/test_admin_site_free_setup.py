@@ -7,6 +7,7 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import OutboundMail
@@ -33,6 +34,7 @@ from tests.support.ob4 import (
 )
 from tests.support.ob4 import site_free as site_free
 from tests.support.providers import replace_key
+from tests.support.support_visits import operator_session
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -216,7 +218,12 @@ def test_lists_show_latest_forecast_and_hide_connection_for_a_plant_without_a_si
     ],
 )
 def test_approved_plant_without_a_site_shows_its_first_issue(
-    site_free: SiteFree, language: str, latest: str, empty: str, missing: str
+    site_free: SiteFree,
+    language: str,
+    latest: str,
+    empty: str,
+    missing: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert approve_without_site(site_free).status_code == 302
     url = plant_url(site_free.region)
@@ -237,13 +244,16 @@ def test_approved_plant_without_a_site_shows_its_first_issue(
         actor=site_free.operator,
         reason="Use the dated capacity declaration",
     )
+    assert missing in get_html(site_free.client, url, language)
+    monkeypatch.setattr(timezone, "now", lambda: MORNING)
+    client = operator_session(site_free.operator)
     saved = issue(facts, MORNING.date() + timedelta(days=1), MORNING, 50)
     timestamp = f'datetime="{saved.issued_at.isoformat()}"'
-    html = get_html(site_free.client, url, language)
+    html = get_html(client, url, language)
     assert empty not in html
     assert missing not in html
     assert re.search(rf"<dt>{latest}</dt>\s*<dd>.*?{re.escape(timestamp)}.*?</dd>", html, re.S)
-    listing = get_html(site_free.client, reverse("admin:workspace_plants"), language)
+    listing = get_html(client, reverse("admin:workspace_plants"), language)
     assert re.search(rf'<td data-label="{latest}">.*?{re.escape(timestamp)}.*?</td>', listing, re.S)
 
 
@@ -540,13 +550,14 @@ def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weathe
     site_free: SiteFree,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.platform_admin import plant_review
-    from pyracast.platform_admin.weather_history import ApprovalEstimate
+    from pyracast.platform_admin import weather_history
 
     monkeypatch.setattr(
-        plant_review,
-        "approval_estimate",
-        lambda _shown, _now: ApprovalEstimate("Approving starts 2 weather history calls."),
+        weather_history,
+        "_initial_notice",
+        lambda _estimate, _now: weather_history.ApprovalEstimate(
+            "Approving starts 2 weather history calls."
+        ),
     )
     member_client = Client()
     member_client.force_login(site_free.member)

@@ -4,9 +4,11 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import TypedDict
 
-from django.db.models import Count, Exists, OuterRef, Q, QuerySet
+from django.db import close_old_connections
+from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, When
 from dramatiq import Actor
 
+from pyracast.accounts.fairness import band, select_fair_ids
 from pyracast.background.deadlines import PUBLISH_BATCH
 from pyracast.background.failures import (
     BACK_OFF,
@@ -14,12 +16,12 @@ from pyracast.background.failures import (
     ItemsFailedError,
     PhaseOutcome,
     isolate,
+    log_failure,
     publish_after,
 )
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs.ready import slot_bound_jobs
-from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.plants.layout import (
     layout_filters,
     with_latest_capacity_id,
@@ -41,8 +43,9 @@ from pyracast.update_clock import (
 from .assemble import slot_day
 from .fetching import LATE, RunOutcome
 from .gate import gate_run
-from .inputs import facts_in_cell_queryset
+from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
+from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
 from .readiness import ever_issued_live_paid
 from .slots import WAITING, claimable_slots, issuable, morning_to_open
 from .weather_history_reconcile import reconcile_weather_availability, sweep_expired_weather_claims
@@ -78,11 +81,8 @@ def _schedule_enrolled(now: datetime) -> None:
     reference = morning_of(now)
     opened = MethodSlotJob.objects.filter(plant_id=OuterRef("plant_id"), slot_at=reference)
     enrolled = (
-        facts_in_cell_queryset(
-            coordinate_decimal_sql("plant__region__latitude"),
-            coordinate_decimal_sql("plant__region__longitude"),
-        )
-        .filter(active_plant("plant__"), ~Exists(opened), recorded_at__lte=reference)
+        valid_site_facts_queryset(reference, withdrawal_as_of=now)
+        .filter(active_plant("plant__"), ~Exists(opened))
         .exclude(plant_id__in=DEFERRED.active(now))
         .select_related("plant__region")
         .order_by("plant_id", "-revision")
@@ -109,6 +109,7 @@ def awaiting_method_issue(now: datetime) -> Q:
         | Q(status=SlotStatus.RETRY, available_at__lte=last)
         | holding(SlotStatus.RUNNING, now),
         plant__region_id=OuterRef("binding__region_id"),
+        plant__region__tenant__is_internal=False,
         plant__region__approved_binding_id=OuterRef("binding_id"),
         slot_at=reference,
         phase=SlotPhase.WINDOW,
@@ -122,7 +123,7 @@ def missing_tomorrow_reference(now: datetime) -> datetime:
 
 def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
     reference = missing_tomorrow_reference(now)
-    enrolled = facts_in_cell_queryset(OuterRef("cell_latitude"), OuterRef("cell_longitude")).filter(
+    enrolled = site_epoch_facts_queryset().filter(
         plant_id=OuterRef("pk"), recorded_at__lte=reference
     )
     ever_issued = ever_issued_live_paid(now)
@@ -134,10 +135,6 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
     filters = layout_filters()
     return (
         with_latest_capacity_id(Plant.objects.active())
-        .alias(
-            cell_latitude=coordinate_decimal_sql("region__latitude"),
-            cell_longitude=coordinate_decimal_sql("region__longitude"),
-        )
         .filter(
             approved_at_current_revision("region__"),
             Exists(enrolled),
@@ -260,25 +257,45 @@ def pending_method_job_ids(now: datetime) -> list[int]:
     changed_region = active_plant("plant__") & (
         Q(plant__region__status=RegionStatus.PENDING) | outside_update_zone
     )
-    return list(
+    due = (
         claimable_slots(now)
         .filter(issuable() | changed_region)
-        .order_by("available_at", "pk")
-        .values_list("pk", flat=True)[:PUBLISH_BATCH]
+        .alias(phase_rank=Case(When(phase=SlotPhase.WINDOW, then=0), default=1))
     )
+    for internal in (False, True):
+        ids = select_fair_ids(
+            band("method", internal),
+            due.filter(plant__region__tenant__is_internal=internal),
+            tenant_field="plant__region__tenant_id",
+            plant_field="plant_id",
+            buckets=("phase_rank", "slot_at"),
+            limit=PUBLISH_BATCH,
+        )
+        if ids:
+            return ids
+    return []
 
 
-def dispatch_method_issues(actor: Actor[[int], None], now: datetime) -> PhaseOutcome:
+def dispatch_method_issues(
+    weather: Actor[[int], None], actor: Actor[[int], None], now: datetime
+) -> PhaseOutcome:
     reconcile_weather_availability()
     sweep_expired_weather_claims()
-    try:
-        published = publish_after(
-            partial(_schedule_enrolled, now),
-            partial(pending_method_job_ids, now),
-            actor,
-            logger=logger,
-            phase="method",
-        )
-    except ItemsFailedError as error:
-        return PhaseOutcome(error.published, f"method_plants_failed:{error.count}")
-    return PhaseOutcome(published)
+    published = 0
+    failures = []
+    for group, schedule, pending, target in (
+        ("points", schedule_morning_opportunities, pending_morning_opportunity_ids, weather),
+        ("plants", _schedule_enrolled, pending_method_job_ids, actor),
+    ):
+        try:
+            published += publish_after(
+                partial(schedule, now), partial(pending, now), target, logger=logger, phase="method"
+            )
+        except ItemsFailedError as error:
+            published += error.published or 0
+            failures.append(f"method_{group}_failed:{error.count}")
+        except Exception as error:
+            failures.append(type(error).__name__)
+            log_failure(logger, "method_publish_failed", error, group=group)
+            close_old_connections()
+    return PhaseOutcome(published, ",".join(failures))

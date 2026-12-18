@@ -1,0 +1,337 @@
+import calendar
+import hmac
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_CEILING, Decimal
+
+from django.db.models import Q, Sum
+from django.views.decorators.debug import sensitive_variables
+
+from pyracast.encryption import derived_keys
+from pyracast.openmeteo.access import Access, Mode, configured_access
+from pyracast.openmeteo.client import (
+    FORECAST_PATH,
+    Endpoint,
+    ExchangeKind,
+    ExchangeSpec,
+    OpenMeteoError,
+)
+from pyracast.openmeteo.series import VARIABLES
+
+from .models import (
+    ACTIVE_CLAIMS,
+    HISTORY,
+    OPERATIONS,
+    IncidentKind,
+    Usage,
+    WeatherHistorySettings,
+    WeatherIncident,
+    WeatherPeriod,
+    WeatherReceipt,
+    WeatherService,
+    WeatherTerms,
+    WeatherUsage,
+    monthly_history_limit,
+)
+
+ZERO = Decimal(0)
+GUARD = timedelta(seconds=60)
+ACCESS_CODES = {
+    IncidentKind.AUTH: "provider_authentication_failed",
+    IncidentKind.DENIAL: "provider_access_denied",
+    IncidentKind.QUOTA: "provider_quota_exceeded",
+}
+CREDENTIAL_ERRORS = ("admission_paused", "stale_credential_generation")
+logger = logging.getLogger(__name__)
+
+
+@sensitive_variables()
+def fingerprints(access: Access) -> list[str]:
+    return [
+        hmac.digest(key, access.key.encode(), "sha256").hex()
+        for key in derived_keys(b"pyracast-weather-key-fingerprint-v1")
+    ]
+
+
+def weather_credential_condition(service: WeatherService, access: Access | None = None) -> str:
+    if service.admission_paused:
+        return "admission_paused"
+    if service.mode == Mode.PAID and service.credential_fingerprint:
+        try:
+            current = access or configured_access()
+        except OpenMeteoError:
+            return "stale_credential_generation"
+        if service.credential_fingerprint not in fingerprints(current):
+            return "stale_credential_generation"
+    return ""
+
+
+def lock_service(mode: str, access: Access | None = None) -> WeatherService:
+    # Every account writer takes this lock first, including creation of a new daily bucket.
+    service = (
+        WeatherService.objects.select_for_update(of=("self",))
+        .select_related("active_terms")
+        .get(mode=mode)
+    )
+    if access and mode == Mode.PAID and not service.admission_paused:
+        keys = fingerprints(access)
+        if service.credential_fingerprint and service.credential_fingerprint not in keys:
+            logger.warning(
+                "weather_stale_credential_generation expected_generation=%s",
+                service.credential_generation,
+            )
+        elif service.credential_fingerprint != keys[0]:
+            service.credential_fingerprint = keys[0]
+            service.save(update_fields=["credential_fingerprint"])
+    return service
+
+
+def item_spec(kind: str, mode: str = "paid") -> ExchangeSpec:
+    endpoint = Endpoint.SINGLE_RUNS if kind == "single_run" else Endpoint.PREVIOUS_RUNS
+    return ExchangeSpec(
+        Mode(mode),
+        endpoint,
+        ExchangeKind(endpoint.value),
+        FORECAST_PATH,
+        len(VARIABLES),
+        73 if kind == "single_run" else 24,
+    )
+
+
+def estimated_weight(terms: WeatherTerms, spec: ExchangeSpec) -> Decimal:
+    rules = terms.weight_rules
+    bound = Decimal(rules.get(spec.kind.value, "1"))
+    if terms.verified and bound == 0 and spec.kind == ExchangeKind.METADATA:
+        return ZERO
+    variables = max(Decimal(1), Decimal(spec.variable_count) / int(rules.get("base_variables", 10)))
+    hours = max(Decimal(1), Decimal(spec.hour_count) / int(rules.get("base_hours", 336)))
+    return max(bound, variables * hours * spec.model_count * spec.location_count).quantize(
+        Decimal("0.0001"), rounding=ROUND_CEILING
+    )
+
+
+def reset_after(at: datetime, day: int, hour: int) -> datetime:
+    def boundary(month: int) -> datetime:
+        offset, index = divmod(month - 1, 12)
+        year = at.year + offset
+        return datetime(
+            year, index + 1, min(day, calendar.monthrange(year, index + 1)[1]), hour, tzinfo=UTC
+        )
+
+    current = boundary(at.month)
+    return current if current > at else boundary(at.month + 1)
+
+
+def active_period(service: WeatherService, at: datetime) -> WeatherPeriod | None:
+    return WeatherPeriod.objects.filter(service=service, starts_at__lte=at, ends_at__gt=at).first()
+
+
+def history_guard(terms: WeatherTerms) -> int:
+    return monthly_history_limit(
+        int((terms.monthly_allowance or ZERO) * (1 - terms.operations_reserve_fraction)),
+    )
+
+
+@dataclass(frozen=True)
+class Capacity:
+    period: WeatherPeriod | None
+    rolling: bool
+    known_ops: Decimal
+    known_other: Decimal
+    operations: Decimal
+    other: Decimal
+    history_calls: int
+    history_weight: Decimal
+    guard: int
+
+
+def capacity(service: WeatherService, terms: WeatherTerms, now: datetime) -> Capacity:
+    period = active_period(service, now)
+    rolling = (
+        not terms.verified
+        or not period
+        or not period.opening_verified
+        or not terms.reset_day
+        or period.ends_at
+        != reset_after(period.starts_at, terms.reset_day, terms.reset_hour_utc or 0)
+    )
+    day = now.astimezone(UTC).date()
+    totals = WeatherUsage.objects.filter(
+        service=service, utc_date__range=(day - timedelta(days=31), day)
+    ).aggregate(
+        ops=Sum("billed_weight", filter=Q(usage_class__in=OPERATIONS), default=0),
+        other=Sum("billed_weight", filter=~Q(usage_class__in=OPERATIONS), default=0),
+        calls=Sum(
+            "calls", filter=Q(usage_class__in=HISTORY, utc_date__gte=day.replace(day=1)), default=0
+        ),
+        weight=Sum(
+            "billed_weight",
+            filter=Q(usage_class__in=HISTORY, utc_date__gte=day.replace(day=1)),
+            default=0,
+        ),
+    )
+    known_ops, known_other = totals["ops"], totals["other"]
+    q = terms.monthly_allowance or ZERO
+    reserve = q * terms.operations_reserve_fraction
+    remaining = q
+    other = q - reserve
+    if period:
+        base = period.opening_weight + period.opening_lag_buffer + period.non_ops_weight
+        remaining -= base + period.ops_weight
+        other -= base
+    if rolling:
+        buffer = service.unverified_opening_weight
+        if buffer is None:
+            other = ZERO
+            remaining = min(remaining, reserve - known_ops, q - known_ops - known_other)
+        else:
+            remaining = min(remaining, q - known_ops - known_other - buffer)
+            other = min(other, q - reserve - known_other - buffer)
+    limit = (
+        WeatherHistorySettings.objects.filter(pk=1)
+        .values_list("calls_per_month", flat=True)
+        .first()
+        or 10000
+    )
+    return Capacity(
+        period,
+        rolling,
+        known_ops,
+        known_other,
+        remaining,
+        min(remaining, other),
+        totals["calls"],
+        totals["weight"],
+        min(limit, history_guard(terms)),
+    )
+
+
+def reservation_current(receipt: WeatherReceipt, now: datetime) -> bool:
+    if not receipt.reserved_at or receipt.utc_date != now.date():
+        return False
+    if receipt.service.mode == Mode.FREE:
+        return True
+    deadline = now + GUARD
+    terms = receipt.terms
+    return (
+        deadline < reset_after(receipt.reserved_at, 1, 0)
+        and (not receipt.period or deadline < receipt.period.ends_at)
+        and (
+            not terms.reset_day
+            or deadline
+            < reset_after(receipt.reserved_at, terms.reset_day, terms.reset_hour_utc or 0)
+        )
+    )
+
+
+def provider_denial(mode: str) -> str:
+    kind = (
+        WeatherIncident.objects.filter(service__mode=mode, status="open", kind__in=ACCESS_CODES)
+        .order_by("generation")
+        .values_list("kind", flat=True)
+        .first()
+    )
+    return ACCESS_CODES[IncidentKind(kind)] if kind else ""
+
+
+def account_refusal(service: WeatherService, access: Access | None = None) -> str:
+    return weather_credential_condition(service, access) or provider_denial(service.mode)
+
+
+def _free_room(service: WeatherService, terms: WeatherTerms, now: datetime, delta: Decimal) -> bool:
+    rows = WeatherReceipt.objects.filter(service=service, billed_weight__gt=0)
+    for seconds, limit in (
+        (60, terms.free_per_minute),
+        (3600, terms.free_per_hour),
+        (86400, terms.free_per_day),
+    ):
+        since = now - timedelta(seconds=seconds)
+        used = rows.filter(Q(armed_at__gte=since) | Q(status="reserved")).aggregate(
+            total=Sum("billed_weight", default=0)
+        )["total"]
+        if limit is None or used + delta > limit:
+            return False
+    return True
+
+
+@dataclass(frozen=True)
+class Admission:
+    terms: WeatherTerms
+    period: WeatherPeriod | None
+    weight: Decimal
+
+
+def admission(
+    service: WeatherService,
+    access: Access,
+    spec: ExchangeSpec,
+    usage: str,
+    now: datetime,
+    *,
+    own: WeatherReceipt | None = None,
+    item_key: str = "",
+) -> Admission | str:
+    if reason := account_refusal(service, access):
+        return reason
+    if service.rate_limited_until and service.rate_limited_until > now:
+        return "rate_limited"
+    terms = service.active_terms
+    if not terms or access.mode != service.mode:
+        return "no_safe_capacity_bound"
+    ops = usage in OPERATIONS
+    blocked = Q()
+    if usage in (Usage.DIAGNOSTIC, Usage.SATELLITE):
+        blocked |= Q(kind=IncidentKind.ENDPOINT, endpoint=spec.endpoint)
+    if usage in HISTORY and item_key:
+        blocked |= Q(kind=IncidentKind.POINT, scope_key=item_key)
+    if not ops:
+        blocked |= Q(kind=IncidentKind.PRICE, endpoint=spec.endpoint, exchange_kind=spec.kind)
+    if blocked and WeatherIncident.objects.filter(blocked, service=service, status="open").exists():
+        return "request_refused"
+    pending = WeatherReceipt.objects.filter(
+        service=service, status__in=ACTIVE_CLAIMS, processing_released=False
+    )
+    if pending.count() + int(own is None) > terms.max_pending_queue or (
+        not ops and pending.filter(status="armed").count() >= terms.max_processing_slots
+    ):
+        return "processing_busy"
+    amount = estimated_weight(terms, spec)
+    delta = ZERO if own else amount
+    period = None
+    if service.mode == Mode.FREE:
+        if not _free_room(service, terms, now, delta):
+            return "rate_limited"
+    else:
+        room = capacity(service, terms, now)
+        period = room.period
+        if (
+            reset_after(now, 1, 0) - now <= GUARD
+            or (period and period.ends_at - now <= GUARD)
+            or (
+                terms.reset_day
+                and reset_after(now, terms.reset_day, terms.reset_hour_utc or 0) - now <= GUARD
+            )
+        ):
+            return "reset_pending"
+        if terms.monthly_allowance is None or (
+            room.rolling and service.unverified_opening_weight is None and not ops
+        ):
+            return "no_safe_capacity_bound"
+        available = room.operations if ops else room.other
+        if available < delta:
+            return "insufficient_capacity"
+        if usage in HISTORY and (
+            room.history_weight + delta > room.guard
+            or room.history_calls + int(own is None) > room.guard
+        ):
+            return "monthly_limit"
+    if own and (
+        own.utc_date != now.date()
+        or own.period != period
+        or own.terms_id != terms.pk
+        or own.credential_generation != service.credential_generation
+        or own.estimated_weight != amount
+    ):
+        return "reservation_changed"
+    return Admission(terms, period, amount)

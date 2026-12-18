@@ -5,6 +5,8 @@ from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from django.db.models import Q
+
 from pyracast.hosted_weather.models import (
     ChargeBucket,
     HostedRunRecheck,
@@ -20,10 +22,12 @@ from pyracast.hosted_weather.plan import (
     FIXED_PURCHASE_KINDS,
     HistoryItem,
     Kind,
+    candidate_days,
     feed_entry_plan,
     forward_boundary,
     forward_published_items,
     morning_deadline,
+    ordinary_start,
     run_published_at,
 )
 from pyracast.hosted_weather.selection import HeldItem, active_contracts, evaluate_held_weather
@@ -31,9 +35,9 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import HourWindow, Model, Point
 
-from .weather_feeds import point_fields
 from .weather_history_spending import month_start, next_month_start
-from .weather_items import candidate_days, eligible
+from .weather_history_state import point_fields
+from .weather_items import eligible
 
 RECENT_DAYS = 30 * DAY
 
@@ -112,7 +116,7 @@ def _held(
     )
 
 
-def _classify(
+def classify_purchase(
     feed: WeatherFeed,
     item: HistoryItem,
     status: HeldItem,
@@ -124,12 +128,17 @@ def _classify(
         return None
     receipt = status.coordination
     if receipt and receipt.cause and receipt.cause != RecheckCause.YOUNG_DEFERRAL:
-        priority = 3
+        priority = 5 if priority == 4 else 3
     elif priority == 3:
         return None
-    bucket = (ChargeBucket.FORWARD, ChargeBucket.ENTRY, ChargeBucket.ENTRY, ChargeBucket.REPAIR)[
-        priority
-    ]
+    bucket = (
+        ChargeBucket.FORWARD,
+        ChargeBucket.ENTRY,
+        ChargeBucket.ENTRY,
+        ChargeBucket.REPAIR,
+        ChargeBucket.ENTRY,
+        ChargeBucket.REPAIR,
+    )[priority]
     due = now
     if status.awaiting_publication:
         return Work(item, bucket, status.next_version, status.publication_at, priority)
@@ -144,7 +153,12 @@ def _classify(
             if not eligible(status, end):
                 return None
             due = max(due, end)
-        if receipt and receipt.recovery_observed_at and receipt.recovery_observed_at >= start:
+        if (
+            receipt
+            and receipt.cause != RecheckCause.WITHDRAWN_REPAIR
+            and receipt.recovery_observed_at
+            and receipt.recovery_observed_at >= start
+        ):
             due = max(due, end)
     return Work(item, bucket, status.next_version, due, priority)
 
@@ -164,15 +178,23 @@ def pending_purchase(
     status = _held(feed, (item,), now)[item]
     if priority == 3 and item not in _repairs(feed):
         return None
-    work = _classify(feed, item, status, priority, now, own)
+    work = classify_purchase(feed, item, status, priority, now, own)
     return work if work and work.due and work.due <= now else None
 
 
 def _repairs(feed: WeatherFeed) -> dict[HistoryItem, int]:
+    zone = ZoneInfo(feed.timezone)
     rows = HostedRunRecheck.objects.filter(
         active_contracts(Mode(feed.mode), ""),
+        Q(
+            kind__in=FIXED_PURCHASE_KINDS,
+            first_hour__gte=ordinary_start(feed.entry_first_day, zone, "fixed_24h"),
+        )
+        | Q(
+            kind="single_run",
+            first_hour__gte=ordinary_start(feed.entry_first_day, zone, "single_run"),
+        ),
         **point_fields(feed),
-        kind__in=(*FIXED_PURCHASE_KINDS, "single_run"),
         due_at__isnull=False,
     ).exclude(cause__in=("", RecheckCause.YOUNG_DEFERRAL))
     return {
@@ -196,7 +218,7 @@ def feed_plan(feed: WeatherFeed, now: datetime) -> FeedPlan:
     work = tuple(
         result
         for item, priority in priorities.items()
-        if (result := _classify(feed, item, held[item], priority, now))
+        if (result := classify_purchase(feed, item, held[item], priority, now))
     )
     cursor = feed.forward_cursor
     waiting = {w.item for w in work if w.bucket == ChargeBucket.FORWARD}
@@ -225,6 +247,18 @@ def compute_next_work_at(feed: WeatherFeed, plan: FeedPlan, now: datetime) -> tu
     return wake
 
 
+def count_remaining_entry(feed: WeatherFeed, now: datetime) -> int:
+    return sum(w.bucket == ChargeBucket.ENTRY for w in feed_plan(feed, now).outstanding)
+
+
+def ordinary_repairs(feed: WeatherFeed, now: datetime) -> tuple[Work, ...]:
+    items = tuple(_repairs(feed))
+    held = _held(feed, items, now)
+    return tuple(
+        work for item in items if (work := classify_purchase(feed, item, held[item], 3, now))
+    )
+
+
 def refresh_progress(feed: WeatherFeed, now: datetime) -> None:
     plan = feed_plan(feed, now)
     feed.forward_cursor = plan.cursor
@@ -233,6 +267,7 @@ def refresh_progress(feed: WeatherFeed, now: datetime) -> None:
         feed.recent_entry_complete_at = now
     if not feed.entry_complete_at and not entries:
         feed.entry_complete_at = now
+    feed.entry_remaining_items = 0 if feed.entry_complete_at else len(entries)
     month = month_start(now)
     settings = WeatherHistorySettings.objects.get(pk=1)
     point = point_fields(feed)

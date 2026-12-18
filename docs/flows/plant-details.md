@@ -1,6 +1,6 @@
 # Plant details over time
 
-How technical details, dated capacity and location change (`src/pyracast/plants/`, `src/pyracast/regions/`).
+Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 
 ## Technical details
 - A change appends an immutable configuration revision holding meter point and production start; a
@@ -68,6 +68,7 @@ How technical details, dated capacity and location change (`src/pyracast/plants/
   carry `display_units`. Open editors bind their input unit and guard ambiguous thousands separators.
 
 ## Location
-- A move needs platform approval and returns the plant to review, so forecasts stop until it is approved
-  again. A plant in review, never approved and without a Solcast site, moves at once.
-- Work queued for the old location is not cancelled at approval: workers close it when they claim or publish.
+- Service continues during a proposed move. Approval changes the site and requires renewed review.
+  Never-approved plants without a Solcast site move immediately.
+- A known location error warrants immediate suspension. A platform correction supersedes any pending
+  move and returns the plant to review. Workers close obsolete jobs on claim or publication.

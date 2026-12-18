@@ -1309,6 +1309,93 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "Recorded forecast checks",
         ("method_forecasts", "0004_morning_checks"),
     ),
+    RowTrigger(
+        "plantmethodfacts_site_scope_guard",
+        "plants_plantmethodfacts",
+        "BEFORE INSERT",
+        "guard_method_facts_site",
+        """
+        BEGIN
+            IF NEW.site_location_change_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM regions_regionlocationchangerequest c
+                JOIN plants_plant p ON p.region_id = c.region_id
+                WHERE c.id = NEW.site_location_change_id AND p.id = NEW.plant_id
+                  AND c.status = 'approved' AND c.latitude = NEW.latitude
+                  AND c.longitude = NEW.longitude
+            ) THEN
+                RAISE EXCEPTION 'Invalid site for facts' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
+    ),
+    _immutable(
+        "plants_plantfactsvalidity",
+        "Site confirmations",
+        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
+    ),
+    _immutable(
+        "plants_withdrawalissueimpact",
+        "Withdrawal impacts",
+        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
+    ),
+    RowTrigger(
+        "plantfactsvalidity_scope_guard",
+        "plants_plantfactsvalidity",
+        "BEFORE INSERT",
+        "guard_facts_validity",
+        """
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM plants_plantmethodfacts f
+                JOIN hosted_weather_hostedrunwithdrawal w ON w.run_id = NEW.withdrawal_id
+                JOIN hosted_weather_hostedrunavailability a ON a.run_id = NEW.source_run_id
+                WHERE f.id = NEW.facts_id AND f.plant_id = NEW.plant_id AND f.origin = 'system'
+                  AND NEW.confirmed_at >= GREATEST(w.withdrawn_at, a.available_at, f.recorded_at)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM hosted_weather_hostedrunwithdrawal prior
+                      WHERE prior.run_id = NEW.source_run_id
+                        AND prior.withdrawn_at <= NEW.confirmed_at
+                  )
+            ) THEN
+                RAISE EXCEPTION 'Invalid site confirmation' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
+    ),
+    RowTrigger(
+        "hostedrunwithdrawal_immutable",
+        "hosted_weather_hostedrunwithdrawal",
+        "BEFORE DELETE OR UPDATE",
+        "refuse_hostedrunwithdrawal_change",
+        """
+        BEGIN
+            RAISE EXCEPTION 'Weather withdrawals are immutable' USING ERRCODE = '23514';
+        END;
+        """,
+        ("hosted_weather", "0015_weather_withdrawals"),
+    ),
+    RowTrigger(
+        "hostedrunwithdrawal_time_guard",
+        "hosted_weather_hostedrunwithdrawal",
+        "BEFORE INSERT",
+        "guard_withdrawal_time",
+        """
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM hosted_weather_hostedrunavailability
+                WHERE run_id = NEW.run_id AND available_at > NEW.withdrawn_at
+            ) THEN
+                RAISE EXCEPTION 'Withdrawal predates availability' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("hosted_weather", "0015_weather_withdrawals"),
+    ),
     _immutable(
         "plants_plantmethodfacts",
         "Recorded plant method facts",
@@ -1636,6 +1723,158 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         END;
         """,
         ("hosted_weather", "0006_weather_acquisition_coordination"),
+    ),
+    *(
+        RowTrigger(
+            f"{table}_immutable",
+            f"hosted_weather_{table}",
+            "BEFORE DELETE OR UPDATE",
+            f"refuse_{table}_change",
+            """
+            BEGIN
+                RAISE EXCEPTION 'Weather grid changes and dispositions are immutable'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+            ("hosted_weather", "0013_weather_grid_changes"),
+        )
+        for table in ("weathergridchange", "weathergriddisposition")
+    ),
+    RowTrigger(
+        "weathergridchange_insert_guard",
+        "hosted_weather_weathergridchange",
+        "BEFORE INSERT",
+        "guard_weathergridchange_insert",
+        """
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM hosted_weather_hostedrunevidence ea
+                JOIN hosted_weather_hostedrun a ON a.id = ea.run_id
+                JOIN hosted_weather_hostedrunevidence eb
+                  ON (ea.contract_version, ea.contract_sha256) =
+                     (eb.contract_version, eb.contract_sha256)
+                JOIN hosted_weather_hostedrun b ON b.id = eb.run_id
+                WHERE ea.run_id = NEW.before_id AND eb.run_id = NEW.after_id
+                  AND (a.latitude, a.longitude, a.mode, a.model, a.kind) =
+                      (b.latitude, b.longitude, b.mode, b.model, b.kind)
+                  AND EXTRACT(HOUR FROM a.first_hour AT TIME ZONE 'UTC') =
+                      EXTRACT(HOUR FROM b.first_hour AT TIME ZONE 'UTC')
+                  AND (a.first_hour, a.version) < (b.first_hour, b.version)
+                  AND a.cell_latitude BETWEEN -90 AND 90 AND b.cell_latitude BETWEEN -90 AND 90
+                  AND a.cell_longitude BETWEEN -180 AND 180
+                  AND b.cell_longitude BETWEEN -180 AND 180
+                  AND a.elevation_m >= -12000 AND a.elevation_m < 44331
+                  AND b.elevation_m >= -12000 AND b.elevation_m < 44331
+                  AND (a.cell_latitude, a.cell_longitude, a.elevation_m) <>
+                      (b.cell_latitude, b.cell_longitude, b.elevation_m)
+            ) THEN
+                RAISE EXCEPTION 'Invalid weather grid comparison' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("hosted_weather", "0013_weather_grid_changes"),
+    ),
+    RowTrigger(
+        "weatherterms_lifecycle",
+        "hosted_weather_weatherterms",
+        "BEFORE DELETE OR UPDATE",
+        "guard_weatherterms",
+        """
+        BEGIN
+            RAISE EXCEPTION 'Weather terms are immutable' USING ERRCODE = '23514';
+        END;
+        """,
+        ("hosted_weather", "0014_weather_accounts"),
+    ),
+    RowTrigger(
+        "weatherreceipt_lifecycle",
+        "hosted_weather_weatherreceipt",
+        "BEFORE DELETE OR UPDATE",
+        "guard_weatherreceipt",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' OR (OLD.status,NEW.status) NOT IN (
+                    ('reserved','armed'),('reserved','abandoned_unsent'),
+                    ('reserved','cancelled_unsent'),('armed','settled'),
+                    ('armed','expired_in_flight'),('expired_in_flight','settled')
+                ) OR OLD.processing_released AND NOT NEW.processing_released
+                OR OLD.charge_refunded AND NOT NEW.charge_refunded
+                OR OLD.weight_reconciled AND NOT NEW.weight_reconciled
+                OR OLD.possible_transmission AND NOT NEW.possible_transmission
+                OR (OLD.id,OLD.token,OLD.service_id,OLD.credential_generation,OLD.attempt_id,
+                    OLD.terms_id,OLD.period_id,OLD.utc_date,OLD.usage_class,OLD.estimated_weight,
+                    OLD.endpoint,OLD.exchange_kind,OLD.purpose,OLD.site_scoped,OLD.point_latitude,
+                    OLD.point_longitude,OLD.point_mode,OLD.charge_bucket,OLD.debit_month)
+                IS DISTINCT FROM
+                   (NEW.id,NEW.token,NEW.service_id,NEW.credential_generation,NEW.attempt_id,
+                    NEW.terms_id,NEW.period_id,NEW.utc_date,NEW.usage_class,NEW.estimated_weight,
+                    NEW.endpoint,NEW.exchange_kind,NEW.purpose,NEW.site_scoped,NEW.point_latitude,
+                    NEW.point_longitude,NEW.point_mode,NEW.charge_bucket,NEW.debit_month)
+            THEN
+                RAISE EXCEPTION 'Invalid weatherreceipt transition' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("hosted_weather", "0014_weather_accounts"),
+    ),
+    RowTrigger(
+        "weatherincident_lifecycle",
+        "hosted_weather_weatherincident",
+        "BEFORE DELETE OR UPDATE",
+        "guard_weatherincident",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' OR OLD.status='resolved' OR NEW.last_observed_at < """
+        """OLD.last_observed_at
+                OR (OLD.id,OLD.service_id,OLD.generation,OLD.kind,OLD.scope,OLD.scope_key,
+                    OLD.opened_at,OLD.site_scoped_origin,OLD.credential_generation,
+                    OLD.trigger_receipt_id,OLD.endpoint,OLD.exchange_kind,OLD.contract_sha256,
+                    OLD.point_latitude,OLD.point_longitude,OLD.model)
+                IS DISTINCT FROM
+                   (NEW.id,NEW.service_id,NEW.generation,NEW.kind,NEW.scope,NEW.scope_key,
+                    NEW.opened_at,NEW.site_scoped_origin,NEW.credential_generation,
+                    NEW.trigger_receipt_id,NEW.endpoint,NEW.exchange_kind,NEW.contract_sha256,
+                    NEW.point_latitude,NEW.point_longitude,NEW.model)
+            THEN
+                RAISE EXCEPTION 'Invalid weatherincident transition' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("hosted_weather", "0014_weather_accounts"),
+    ),
+    RowTrigger(
+        "morningopportunity_lifecycle",
+        "hosted_weather_morningopportunity",
+        "BEFORE DELETE OR UPDATE",
+        "guard_morningopportunity_lifecycle",
+        """
+        BEGIN
+            IF TG_OP = 'DELETE' THEN
+                IF OLD.status IN ('sealed', 'superseded') AND
+                    OLD.reference_at <= statement_timestamp() - INTERVAL '2 days' THEN
+                    RETURN OLD;
+                END IF;
+            ELSIF (OLD.status, NEW.status) IN (
+                ('pending','running'), ('pending','sealed'), ('pending','superseded'),
+                ('running','running'), ('running','sealed')
+            ) AND (OLD.id, OLD.latitude, OLD.longitude, OLD.mode, OLD.feed_contract_sha256,
+                   OLD.timezone, OLD.reference_at, OLD.check_at, OLD.available_at, OLD.created_at)
+                IS NOT DISTINCT FROM
+                  (NEW.id, NEW.latitude, NEW.longitude, NEW.mode, NEW.feed_contract_sha256,
+                   NEW.timezone, NEW.reference_at, NEW.check_at, NEW.available_at, NEW.created_at)
+                AND (NOT OLD.paid_budget_spent OR NEW.paid_budget_spent)
+                AND (OLD.started_at IS NULL OR OLD.started_at = NEW.started_at)
+                AND (NEW.status <> 'sealed' OR OLD.paid_budget_spent = NEW.paid_budget_spent)
+            THEN
+                RETURN NEW;
+            END IF;
+            RAISE EXCEPTION 'Invalid morning opportunity transition' USING ERRCODE = '23514';
+        END;
+        """,
+        ("hosted_weather", "0016_morning_opportunity"),
     ),
     RowTrigger(
         "supportvisit_close_once",

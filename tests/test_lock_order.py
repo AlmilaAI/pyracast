@@ -1,7 +1,6 @@
 import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, cast
 
@@ -26,6 +25,7 @@ from pyracast.accounts.operations import remove_workspace_member
 from pyracast.accounts.retention import reclaim_signup
 from pyracast.epias import EpiasClient
 from pyracast.erasure import erase_account
+from pyracast.hosted_weather.models import WeatherIncident
 from pyracast.metering.code_state import plant_code_state, workspace_code_state
 from pyracast.metering.directory_models import DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
@@ -45,6 +45,13 @@ from pyracast.plants.preparation import prepare_requested_calibrations
 from tests.support.calibration_automation import evaluated_run, import_fit_history
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
+from tests.support.lock_order import (
+    CALIBRATION_LOCK_ORDER,
+    PERSON,
+    WORKSPACE,
+    LockOrder,
+    lock_order,
+)
 from tests.support.market_directory import publish
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected, disconnect
 from tests.support.morning import Morning
@@ -65,162 +72,6 @@ from tests.support.weather_loads import WeatherScenario
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-PERSON = "auth_user"
-WORKSPACE = frozenset({"accounts_tenant", "regions_region", "plants_plant"})
-CALIBRATION_LOCK_ORDER = (
-    "accounts_tenant",
-    "regions_region",
-    "plants_plant",
-    "plants_calibrationrun",
-)
-CALIBRATION_ROW_LOCK = re.compile(
-    rf'\bFROM "({"|".join(CALIBRATION_LOCK_ORDER)})" .*\bFOR (?:NO KEY )?UPDATE\b'
-)
-GUARDED = WORKSPACE | {PERSON}
-GUARDED_TABLE = re.compile(
-    r"(?<![\w$])(auth_user|accounts_tenant|regions_region|plants_plant)(?![\w$])"
-)
-ESCAPED_NAME = 'u&"'
-ACQUIRING_WORD = re.compile(
-    r"(?<![\w$])(?:insert|update|delete|merge|truncate|copy|lock|share)(?![\w$])"
-)
-LATER_STATEMENT = re.compile(r";\s*\S")
-SAVEPOINT_WORD = re.compile(r"(?<![\w$])(?:savepoint|release|rollback)(?![\w$])")
-SAVEPOINT_CONTROL = re.compile(
-    r"\s*(?P<verb>savepoint|release(?:\s+savepoint)?"
-    r"|rollback(?:\s+(?:work|transaction))?\s+to(?:\s+savepoint)?)"
-    r'\s+(?:"(?P<quoted>[^"]+)"|(?P<plain>\w+))\s*;?\s*',
-    re.IGNORECASE,
-)
-PERSON_ROW_STATEMENTS = (
-    re.compile(
-        r'SELECT (?:%s AS "a"|"auth_user"\."\w+"(?: AS "\w+")?'
-        r'(?:, "auth_user"\."\w+"(?: AS "\w+")?)*) FROM "auth_user" WHERE (?P<rows>.+?)'
-        r'(?: ORDER BY (?:1|"auth_user"\."id") ASC)?(?: LIMIT \d+)?'
-        r' FOR (?:NO KEY )?UPDATE(?: OF "auth_user")?'
-    ),
-    re.compile(r'UPDATE "auth_user" SET "\w+" = %s(?:, "\w+" = %s)* WHERE (?P<rows>.+)'),
-    re.compile(r'DELETE FROM "auth_user" WHERE (?P<rows>.+)'),
-)
-MEMBERSHIP_ONLY_LOCK = re.compile(
-    r'SELECT "accounts_membership"\."\w+"(?:, "accounts_membership"\."\w+")*'
-    r' FROM "accounts_membership" INNER JOIN "auth_user"'
-    r' ON \("accounts_membership"\."user_id" = "auth_user"\."id"\)'
-    r' WHERE \((?:"accounts_membership"\."\w+" = %s|"auth_user"\."is_active")'
-    r'(?: AND (?:"accounts_membership"\."\w+" = %s|"auth_user"\."is_active"))*\)'
-    r'(?: ORDER BY "accounts_membership"\."id" ASC)?(?: LIMIT \d+)?'
-    r' FOR UPDATE OF "accounts_membership"'
-)
-PERSON_ROWS = re.compile(
-    r'"auth_user"\."id" = %s|"auth_user"\."id" IN \(%s(?:, %s)*\)'
-    r'|\((?:"auth_user"\."\w+" AND )*"auth_user"\."id" = %s(?: AND "auth_user"\."\w+")*\)'
-)
-
-
-def acquired_tables(sql: str) -> frozenset[str]:
-    text = sql.casefold()
-    if ACQUIRING_WORD.search(text) is None or MEMBERSHIP_ONLY_LOCK.fullmatch(sql):
-        return frozenset()
-    if ESCAPED_NAME in text:
-        return GUARDED
-    return frozenset(GUARDED_TABLE.findall(text))
-
-
-def proven_persons(sql: str, params: Any, rows: int) -> frozenset[object] | None:
-    if "%" in sql.replace("%s", ""):
-        return None
-    for statement in PERSON_ROW_STATEMENTS:
-        if (match := statement.fullmatch(sql)) and PERSON_ROWS.fullmatch(match["rows"]):
-            start = sql[: match.start("rows")].count("%s")
-            ids = frozenset(params[start : start + match["rows"].count("%s")])
-            return ids if rows == len(ids) else None
-    return None
-
-
-@dataclass
-class LockOrder:
-    locked: set[str] = field(default_factory=set)
-    code_locks: list[str] = field(default_factory=list)
-    late: list[str] = field(default_factory=list)
-    calibration: list[list[str]] = field(default_factory=list)
-
-
-@dataclass
-class _Transaction:
-    workspace: bool = False
-    open_person_cursor: bool = False
-    held_persons: frozenset[object] = frozenset()
-    savepoints: list[tuple[str, frozenset[object], bool]] = field(default_factory=list)
-    calibration: list[str] = field(default_factory=list)
-
-    def follow_savepoint(self, sql: str) -> None:
-        if SAVEPOINT_WORD.search(sql.casefold()) is None:
-            return
-        if (control := SAVEPOINT_CONTROL.fullmatch(sql)) is None:
-            self.forget_held_persons()
-            return
-        verb = control["verb"].split()[0].lower()
-        name = control["quoted"] or control["plain"].lower()
-        names = [saved for saved, _held, _workspace in self.savepoints]
-        if verb == "savepoint":
-            self.savepoints.append((name, self.held_persons, self.workspace))
-        elif name not in names:
-            self.forget_held_persons()
-        else:
-            latest = len(names) - 1 - names[::-1].index(name)
-            if verb == "rollback":
-                # PostgreSQL releases every row lock taken after the savepoint rolled back to.
-                _name, self.held_persons, self.workspace = self.savepoints[latest]
-                latest += 1
-            del self.savepoints[latest:]
-
-    def forget_held_persons(self) -> None:
-        self.held_persons, self.savepoints = frozenset(), []
-
-
-# The detector reads the SQL Django sends; cascades, checks and views in the database are unseen.
-@contextmanager
-def lock_order() -> Iterator[LockOrder]:
-    order = LockOrder()
-    state = _Transaction()
-
-    def inspect(
-        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
-    ) -> Any:
-        nonlocal state
-        if connection.connection.info.transaction_status is TransactionStatus.IDLE:
-            state = _Transaction()
-        result = execute(sql, params, many, context)
-        if "pg_advisory_xact_lock" in sql:
-            order.code_locks.append(sql)
-        several = LATER_STATEMENT.search(sql) is not None
-        rows = -1 if several else context["cursor"].rowcount
-        acquired = acquired_tables(sql)
-        proven = None if many else proven_persons(sql, params, rows)
-        if proven is not None:
-            order.locked.add(PERSON)
-        if rows > 0:
-            order.locked |= acquired & WORKSPACE
-            if (match := CALIBRATION_ROW_LOCK.search(sql)) and match[1] not in state.calibration:
-                if not state.calibration:
-                    order.calibration.append(state.calibration)
-                state.calibration.append(match[1])
-        already_held = proven is not None and proven <= state.held_persons
-        workspace = bool(acquired & WORKSPACE)
-        late_person = PERSON in acquired and (state.workspace or workspace) and not already_held
-        late_workspace = workspace and state.open_person_cursor
-        if late_person or late_workspace:
-            order.late.append(sql)
-        if proven is not None:
-            state.held_persons |= proven
-        state.workspace = state.workspace or workspace
-        state.open_person_cursor = state.open_person_cursor or (rows < 0 and PERSON in acquired)
-        state.follow_savepoint(sql)
-        return result
-
-    with connection.execute_wrapper(inspect):
-        yield order
 
 
 def automated(system: System, plant: Plant) -> None:
@@ -1122,27 +973,37 @@ def test_a_workspace_lock_through_a_person_subquery_is_no_evidence_of_a_person_l
 
 
 @contextmanager
-def weather_lock_order() -> Iterator[list[list[int]]]:
-    transactions: list[list[int]] = []
+def weather_lock_order() -> Iterator[list[list[float]]]:
+    transactions: list[list[float]] = []
     levels = {
+        "auth_user": 0,
+        "hosted_weather_hostedrun": 3,
         **dict.fromkeys(
             (
                 "accounts_tenant",
                 "regions_region",
                 "plants_plant",
                 "method_forecasts_methodslotjob",
+            ),
+            1,
+        ),
+        "hosted_weather_morningopportunity": 1.75,
+        **dict.fromkeys(
+            (
                 "hosted_weather_weatherfeed",
                 "hosted_weather_weatherpointspend",
                 "hosted_weather_weatherpointrepairallowance",
             ),
-            1,
+            1.5,
         ),
         **dict.fromkeys(
             (
-                "hosted_weather_weatherhistoryhold",
+                "hosted_weather_weatherservice",
                 "hosted_weather_weatherhistorysettings",
-                "hosted_weather_weatherhistoryallowance",
-                "hosted_weather_weatherlivefeedback",
+                "hosted_weather_weatherperiod",
+                "hosted_weather_weatherusage",
+                "hosted_weather_weatherreceipt",
+                "hosted_weather_weatherincident",
             ),
             2,
         ),
@@ -1150,7 +1011,7 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
             ("hosted_weather_hostedrunrecheck", "hosted_weather_weatherpurchaseattempt"), 3
         ),
     }
-    locks: list[int] = []
+    locks: list[float] = []
 
     def inspect(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
@@ -1158,10 +1019,14 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
         nonlocal locks
         if connection.connection.info.transaction_status is TransactionStatus.IDLE:
             locks = []
+        if "pg_advisory_xact_lock(" in sql and params and params[0] == 0x50595747:
+            assert locks
+            assert locks[-1] in (3, 4)
+            locks.append(4)
         if (
-            "FOR UPDATE" in sql
+            ("FOR UPDATE" in sql or "FOR NO KEY UPDATE" in sql)
             and (table := re.search(r'FROM "(\w+)"', sql))
-            and (level := levels.get(table[1]))
+            and (level := levels.get(table[1])) is not None
         ):
             if not locks:
                 transactions.append(locks)
@@ -1172,6 +1037,7 @@ def weather_lock_order() -> Iterator[list[list[int]]]:
         yield transactions
     assert order.late == []
     assert all(row == sorted(row) for row in transactions), transactions
+    assert all(1.75 not in row or not {1, 1.5}.intersection(row) for row in transactions)
 
 
 def test_history_purchase_retry_and_expiry_take_platform_locks_last(
@@ -1179,7 +1045,6 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
 ) -> None:
     from pyracast.hosted_weather.models import WeatherFeed
     from pyracast.method_forecasts.weather_history_operations import (
-        retry_weather_access,
         retry_weather_feed,
     )
     from tests.support.weather_acquisitions import NAMED, purchase
@@ -1198,8 +1063,17 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
         weather.reconcile()
         load = WeatherFeed.objects.get()
         weather.slice(load.pk)
-        assert retry_weather_access(
-            Platform(weather.admin), expected_generation=1, now=weather.clock.now
+        from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
+
+        assert resolve_weather_incident(
+            Platform(weather.admin),
+            WeatherIncident.objects.get().pk,
+            expected_generation=1,
+            evidence_kind="provider_clarification",
+            evidence_at=weather.clock.now,
+            evidence_reference="ticket",
+            remedy_note="Restored",
+            now=weather.clock.now,
         )
         from tests.support.weather_loads import weather_feed
 
@@ -1214,10 +1088,12 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
         weather.reconcile()
     assert len(weather.requests) > 1
     assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {
-        (1, 2, 3),
+        (0, 1.5, 2),
+        (0, 2),
+        (1.5, 2),
+        (1.5, 2, 3),
         (2, 3),
-        (1, 2),
-        (3,),
+        (2, 3, 4),
     }
 
 
@@ -1235,7 +1111,11 @@ def test_morning_releases_platform_locks_before_transport(morning: Morning) -> N
     with weather_lock_order() as transactions:
         morning.cycle(REFERENCE)
     assert morning.received
-    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1, 2, 3), (3,)}
+    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {
+        (1,),
+        (1.75, 2, 3),
+        (2, 3, 4),
+    }
 
 
 @pytest.mark.django_db(transaction=True, databases="__all__")
@@ -1411,12 +1291,38 @@ def test_raising_point_limits_takes_the_feed_and_its_counters_before_settings(
     with weather_lock_order() as transactions:
         change = set_weather_history_limits(Platform(weather.admin), 2, 3, 4, expected=(1, 2, 2))
     assert change.changed
-    assert any(locks[:3] == [1, 1, 1] and locks[-1] == 2 for locks in transactions)
+    assert any(locks[:4] == [0, 1.5, 1.5, 1.5] and locks[-1] == 2 for locks in transactions)
     feed.refresh_from_db()
     assert not feed.entry_limit_reached
     assert feed.repair_limit_month is None
     assert (feed.next_work_tier, feed.next_work_at) == (0, AS_OF)
     assert weather.requests == []
+
+
+def test_withdrawal_and_site_validity_obey_weather_lock_order(weather: WeatherScenario) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.hosted_weather.models import HostedRun
+    from pyracast.method_forecasts.operator import reconcile_method_facts
+    from pyracast.openmeteo.series import Model
+    from pyracast.orchestration.weather_withdrawal import (
+        preview_run_withdrawal,
+        withdraw_hosted_run,
+    )
+    from tests.support.weather_loads import DAY, TODAY, WeatherKey, midnight, seed_held
+
+    plant = weather.plant()
+    seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(TODAY - DAY))])
+    run = HostedRun.objects.get()
+    access = Platform(weather.admin)
+    now = weather.clock.now
+    with weather_lock_order() as locks:
+        reconcile_method_facts(now)
+        preview = preview_run_withdrawal(access, run.pk, now=now)
+        withdraw_hosted_run(
+            access, run.pk, reason="Bad sensor", preview_token=preview.token, now=now
+        )
+    assert any(1 in row and 3 in row for row in locks)
+    assert any(0 in row and 1 in row and 3 in row for row in locks)
 
 
 @pytest.mark.parametrize("warning", [False, True])

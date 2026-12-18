@@ -311,6 +311,31 @@ def test_planning_rechecks_the_morning_window_and_never_waits_on_a_busy_plant(
     assert queued().status == "pending"
 
 
+def test_automatic_refresh_skips_a_slot_that_no_longer_targets_the_next_local_day(
+    pending: Morning,
+) -> None:
+    other = held_issue(pending.facts, slot=SLOT.replace(hour=21))
+    unit = queued()
+    assert (unit.slot_at, unit.target_date) == (SLOT, DAY)
+    assert unit.replaces_issue_id != other.pk
+
+
+def test_automatic_refresh_yields_when_live_work_starts_during_classification(
+    pending: Morning,
+) -> None:
+    def enter_window(*args: Any, **kwargs: Any) -> tuple[SlotAssessment, ...]:
+        result = classify_slots(*args, **kwargs)
+        pending.now = (NOW + STEP).replace(hour=5, minute=25)
+        return result
+
+    with pending.monkeypatch.context() as patch:
+        patch.setattr(retrospective_reconcile, "classify_slots", enter_window)
+        reconcile_retrospective(NOW)
+    assert not RetrospectiveRequest.objects.exists()
+    pending.now = NOW + STEP
+    assert queued().status == "pending"
+
+
 @pytest.mark.parametrize("missing", ["layout", "configuration"])
 def test_automatic_replacement_waits_for_a_usable_plant(pending: Morning, missing: str) -> None:
     if missing == "layout":

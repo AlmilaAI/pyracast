@@ -2,6 +2,10 @@
 
 How every mail leaves the system; the code is in `src/pyracast/mail` and `src/pyracast/notifications`.
 
+- Personal security mail precedes workspace notices, then forecast emails. A queued reminder can
+  give its turn to one urgent message. Each worker invocation attempts at most one exchange.
+  Internal invitations and member notices cannot satisfy both membership and platform authority
+  and are skipped. Account security mail remains independent.
 - A request never sends mail: it stores an intent in its own transaction, allauth's mail included, and the
   notifications worker sends it after the commit, so an answer never waits for or reveals delivery. An
   intent keeps only allowlisted text; a code is stored sealed and erased when the intent ends.

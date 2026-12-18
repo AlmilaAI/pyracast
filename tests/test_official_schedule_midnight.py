@@ -44,6 +44,13 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DELIVERY_DAY = TODAY + DAY
 FIRST_REQUEST = MIDNIGHT + timedelta(minutes=5)
 DAILY_DEADLINE = MIDNIGHT + timedelta(days=1, hours=9)
+JITTER = timedelta(seconds=30)
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
 
 
 def _run_for_day(
@@ -62,8 +69,7 @@ def _run_for_day(
 
 def _assert_return(job: OfficialScheduleJob, count: int, now: datetime, hours: int) -> None:
     assert (job.status, job.automatic_returns) == (EpiasJobStatus.PENDING, count)
-    earliest = now + timedelta(hours=hours)
-    assert earliest <= job.available_at <= earliest + timedelta(seconds=31)
+    assert job.available_at == now + timedelta(hours=hours) + JITTER
 
 
 @pytest.mark.parametrize("automatic", [False, True], ids=["manual", "automatic"])

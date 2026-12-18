@@ -1,68 +1,81 @@
 # Hosted weather
 
-Open-Meteo is the only weather source: `src/pyracast/openmeteo/` calls it and `src/pyracast/hosted_weather/`
-stores runs. Units and missing values are in [IRRADIANCE.md](../IRRADIANCE.md).
+[Irradiance units and missingness](../IRRADIANCE.md) apply to every run.
 
 ## Access and requests
-- Outside debug mode a valid `PYRACAST_OPENMETEO_API_KEY` is required; a system check refuses to start
-  without it. Only debug without a key uses the free hosts, and paid readers never use runs stored that way.
-- Requests follow [ARCHITECTURE.md](../ARCHITECTURE.md#external-providers). The key travels only in the query
-  string and is scrubbed from client logs; an answer that echoes it is refused.
-- Open-Meteo bills one call per 10 variables and two weeks of hours
-  ([pricing](https://open-meteo.com/en/pricing)); the client refuses a heavier request, so callers split it.
+- Production requires `PYRACAST_OPENMETEO_API_KEY`. Only debug without a key uses free hosts.
+  Paid readers exclude free runs. Scrub keys from logs and reject echoes.
+- Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
+  Paid operations (morning, satellite) keep a fifth; history and diagnostics share the rest.
+  Free usage has rolling minute, hour and day limits.
 
 ## Which weather is held
-- Validate the site and derive its zone at six decimal places. Round that location to hundredths for
-  the request point. Both steps round ties away from zero and discard the sign of zero.
-- Reuse requires the same request point, access mode and versioned contract. The contract covers the
-  product, model and applicable domains, endpoint, initialisation or lead, UTC interval, variables,
-  units and time conventions, cell selection, elevation treatment and processing generation. Nearby
-  sites and matching returned cells alone confer no access. A multi-domain response carries no claim
-  about the domain of individual hours.
-- Immutable runs keep their numerical digests. Separate immutable evidence binds the returned cell,
-  height, receipt and contract to that digest. Altitude comes from the first compatible run in the
-  configured mode, by availability then ID, with valid metadata and a daylight hour holding all
-  required values (any such hour in polar night); it stays protected while referenced.
-- Request start, receipt and availability are distinct. After commit, a reader observes the evidence,
-  then records availability no earlier than receipt. Dispatch recovers missing publications.
-  An unpublished or later answer prevents a duplicate purchase but cannot qualify at the cutoff.
-  Existing runs retain their recorded requests, original compatibility and historical request times.
-- Per-variable bit masks record finite values. For each named run and required local day, choose
-  the newest available version covering every daylight hour with all three radiation components
-  and temperature. Never join parts of two versions to complete a day. Zero counts and wind is optional.
-  Repairs use the request point and returned height. Forecasts use the actual site and altitude,
-  keeping any additional gaps. Fixed leads retain their partial hours in private history.
+- Derive the zone at six decimals and the request point at hundredths. Round ties away from zero
+  and discard zero signs.
+- Reuse requires the same point, mode and versioned contract pinning product, model, domains,
+  endpoint, lead or cycle, interval, fields, units, timing, grid, height and processing.
+  Multi-domain replies omit per-hour domains.
+- Immutable runs keep numerical digests; separate immutable evidence binds cell, height, receipt
+  and contract to that digest. Altitude comes from the first compatible run in the configured mode
+  (by availability, then ID) with valid metadata and a daylight hour holding all required values
+  (any such hour in polar night), protected while referenced.
+- Request start, receipt and availability are distinct. After commit, readers observe evidence and
+  record availability no earlier than receipt. Dispatch recovers missing publications. Unpublished
+  or late answers prevent duplicate purchases without qualifying at cutoff. Platform administrators
+  may withdraw an observation after reviewing affected forecasts and mail; issued forecasts, frozen
+  mail and replay survive. Dependent automatic altitudes recheck before reuse. Named gaps allow one
+  budgeted repair; other withdrawals preserve rechecks; repeated withdrawn values and fixed leads
+  stay gaps.
+- Per-variable bit masks record finite values. For each named run and local day, choose the newest
+  available version covering every daylight hour with all three radiation components and temperature;
+  never join two versions. Zero counts; wind is optional. Repairs use the request point and returned
+  height; forecasts use the actual site and altitude, keeping extra gaps. Fixed leads keep partial
+  hours in private history.
+- Within a point, mode, contract, model, kind and UTC cycle, inserts compare adjacent initialisations
+  and versions under a series lock. Only valid cells and heights with matching stored requests qualify.
+  Each movement or height change commits with the run. Late arrivals add comparisons. Neither reviews
+  nor changes affect pairing, publication or spending.
 
 ## Shared purchases
-- History and morning buyers lock the consumer, then shared limits or feedback, then the item and attempt.
-  Each item permits one active claim. A second morning buyer waits within its request budget.
-  History skips busy items. The HTTP request hook rechecks authority, need, time and claim before
-  sending. No database lock spans transport.
-- Every call debits the UTC month. Entry also debits lifetime point spend, repairs a point-month.
-  Unarmed expiry refunds each debit once. Armed crashes retain the charge.
-  Expiry permits replacement. The monthly cap reserves a fifth for live work.
-- Platform evidence survives consumer loss. Equal answers confirm freshness without duplicating a version
-  or changing past availability. A late named reply competing with a newer acquisition must preserve
-  all known values and grid provenance and add usable daylight hours. Other conflicts stay outside
-  selection. Fixed slots remain final, including incompatible ones.
+- History locks feed and point spend; morning locks `MorningOpportunity`; then service, item,
+  attempt. One claim per item; history skips busy items, morning joins unpaid within budget.
+  Recheck authority, time and need lock-free before sending. Unsent expiry refunds once; armed
+  expiry stays charged until a late answer resolves. Higher reported weight raises billing and
+  blocks similar background buys until verified; lower reports stay visible.
+- Reference-open points get live gates regardless of plants, history stops or caps.
+  `MorningOpportunity` seals committed evidence before the next boundary; late answers wait.
+  Terminal rows resist deletion for two days; reconciliation prunes batches after seven.
+- Terms and opening balances set billing periods; until verified, count trailing 31 days plus
+  today and a 100,000-of-5,000,000 exposure buffer (clearing pauses discretionary spending).
+  History also obeys UTC monthly, lifetime entry and monthly repair guards; Settings keeps lower
+  limits.
+- Platform evidence survives consumer loss. Equal eligible answers confirm freshness without new
+  versions or availability changes. Competing late named replies must keep known values and grid
+  provenance while adding usable daylight hours; other conflicts stay unselected. Fixed slots stay
+  final, including incompatible ones.
 
 ## Point feeds
-- The first approved, supported layout opens a paid feed at the rounded location, immediately or
-  on quiet discovery after later qualification. Its entry covers the preceding 365 local days and
-  named runs published through opening. Subsequent approvals share it. Suspension, trash, purge,
-  imports and meter readings cannot change purchases. A move leaves the original feed running.
+- Supported ordinary sites open a paid rounded-point feed on approval or quiet discovery, covering
+  365 prior local days and named runs published through opening. Later approvals share it and may
+  add [earlier days](weather-extensions.md). Internal workspaces read only held runs, including
+  mornings. Moves, reclassification, suspension, trash, purge, imports and readings never alter
+  feeds, coverage or purchases.
 - Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent entry
   and forward work precede older days and repairs. Fixed 24-hour leads cover the archive boundary
   in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata alone cannot authorize spending.
-- Twenty first misses trigger hourly trials until usable daylight inputs arrive. Access refusal
-  holds all feeds. Unsupported requests stop one point. Rate limits hold history globally,
-  service delays follow the item. Live forecasts keep their own budget. A hold allows completion
-  from stored data. Only a platform administrator can retry a displayed stop in Settings.
-- Drain workers and sweep expired claims before cutover. After refunding unsent requests,
-  cutover takes the larger of each point's load charges and unrefunded history attempts.
-  The month stays unchanged. Run `rehearse_weather_feeds --username USER` on the migrated copy.
-  Resolve any entry, repair or combined monthly shortfall before release. Recovery requires a
-  forward fix or restoring the prerelease backup.
+- Twenty first misses trigger hourly trials. Account refusals require dated evidence in Settings.
+  Buyers share the exact rate limit deadline. Reconciliation clears expired deadlines.
+  Service delays follow the item.
+  A refused diagnostic or scan blocks only that use of its endpoint.
+
+## Release and recovery
+- Drain workers and sweep claims. Run `rehearse_weather_feeds --username USER` on the migrated
+  copy. Resolve spending shortfalls and incidents before release. Restore the backup before
+  traffic or repair forward afterwards.
+- Rotate outside morning checks. Run `attest_weather_credential --username USER` with `--pause`,
+  then `--status` until drained. Deploy the changed credential to every worker. Use
+  `--attest --deployment-ref ID` once, then verify status everywhere. Use `--resume` only
+  to cancel with the original credential. Resolve authentication incidents separately.

@@ -9,6 +9,8 @@ from django.db import DatabaseError, transaction
 from django.db.models import Case, F, Q, Value, When
 from django.utils import timezone
 
+from pyracast.accounts.fairness import advance_turn, band, select_fair_ids
+from pyracast.accounts.mail_authority import platform_recipient_keys
 from pyracast.accounts.models import Tenant
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
@@ -17,7 +19,6 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import (
     RELEASED,
     carries,
-    claimable,
     expired,
     owns,
     release,
@@ -36,6 +37,7 @@ from pyracast.mail.send import send
 from pyracast.notifications.cancellation import CANCELLING_REASONS
 from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.mail import build_message, build_unavailable_message
+from pyracast.notifications.mail_queue import reminders
 from pyracast.notifications.models import (
     NotificationDelivery,
     NotificationDeliveryError,
@@ -43,6 +45,7 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.operations import recipient_limit
+from pyracast.notifications.outbox import protected_mail_due
 from pyracast.notifications.preparation import (
     FROZEN_FIELDS,
     defer_for_morning_forecast,
@@ -56,6 +59,8 @@ from pyracast.notifications.recipients import (
     headers,
     narrow_recipients,
     placements,
+    recipient_key,
+    recipient_keys,
     record_roles,
     resolve,
 )
@@ -67,7 +72,7 @@ from pyracast.notifications.send_window import (
     overdue,
 )
 from pyracast.notifications.transmitting import sender_at_work
-from pyracast.regions.models import Region, active_region
+from pyracast.regions.models import Region
 
 LEASE_DURATION = ACTORS["send_forecast_reminder"].lease
 WAITING = (NotificationDeliveryStatus.PENDING, NotificationDeliveryStatus.RETRY)
@@ -110,6 +115,13 @@ def _authorize(delivery: NotificationDelivery, limit: int) -> tuple[Resolved | N
     if reason := list_refusal(resolved, limit):
         return None, reason
     addresses = narrow_recipients(delivery, resolved.addresses)
+    if region.tenant.is_internal:
+        allowed = platform_recipient_keys(recipient_keys(addresses))
+        addresses = narrow_recipients(
+            delivery, [a for a in addresses if recipient_key(a) in allowed]
+        )
+        if not addresses:
+            return None, NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
     if not addresses:
         return None, NotificationDeliveryError.NO_RECIPIENTS
     return replace(resolved, addresses=addresses), ""
@@ -144,7 +156,8 @@ def _locked_delivery(delivery_id: int) -> NotificationDelivery | None:
     if Region.objects.select_for_update().filter(pk=region_id).first() is None:
         return None
     return (
-        NotificationDelivery.objects.select_for_update()
+        NotificationDelivery.objects.select_for_update(of=("self",))
+        .select_related("schedule__region__tenant")
         .defer("prepared_message")
         .filter(pk=delivery_id)
         .first()
@@ -290,6 +303,10 @@ def _claim(delivery_id: int, clock: Clock) -> ReminderClaim | None:
             return None
         if delivery.status not in WAITING or delivery.available_at > now:
             return None
+        region = delivery.schedule.region
+        internal = region.tenant.is_internal
+        if internal and (protected_mail_due(now) or reminders(now, internal=False).exists()):
+            return None
         resolved, reason = _authorize(delivery, limit)
         if resolved is None:
             _skip(delivery, reason)
@@ -304,6 +321,13 @@ def _claim(delivery_id: int, clock: Clock) -> ReminderClaim | None:
         token = take(delivery, NotificationDeliveryStatus.SENDING, now, LEASE_DURATION)
         delivery.transmit_started_at, delivery.last_error = None, ""
         delivery.save(update_fields=CLAIMED_FIELDS)
+        advance_turn(
+            band("mail:reminders", internal),
+            workspace_id=region.tenant_id,
+            item_id=region.pk,
+            is_internal=internal,
+            now=now,
+        )
         return ReminderClaim(delivery, token, now, resolved.addresses, readiness)
 
 
@@ -414,14 +438,19 @@ def _record_outcome(
 
 
 def pending_notification_ids(now: datetime, limit: int = 100) -> list[int]:
-    return list(
-        NotificationDelivery.objects.filter(
-            active_region("schedule__region__"), available_at__lte=now
+    for internal in (False, True):
+        if internal and protected_mail_due(now):
+            return []
+        ids = select_fair_ids(
+            band("mail:reminders", internal),
+            reminders(now, internal=internal),
+            tenant_field="schedule__region__tenant_id",
+            plant_field="schedule__region_id",
+            limit=limit,
         )
-        .filter(Q(status__in=WAITING) | claimable(NotificationDeliveryStatus.SENDING, now))
-        .order_by("available_at", "pk")
-        .values_list("pk", flat=True)[:limit]
-    )
+        if ids:
+            return ids
+    return []
 
 
 def settle_archive_deliveries() -> None:

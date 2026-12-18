@@ -13,6 +13,7 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.conf import LazySettings
+from django.contrib.auth.models import User
 from django.db import connection, models
 from django.db.models import QuerySet
 from django.test import Client
@@ -33,12 +34,24 @@ from pyracast.hosted_weather.models import (
     HostedRunAvailability,
     HostedRunEvidence,
     HostedRunRecheck,
+    MorningOpportunity,
     WeatherAcquisitionConflict,
+    WeatherArchiveFloor,
+    WeatherDiscoveryCursor,
+    WeatherExtensionDay,
+    WeatherExtensionSpan,
     WeatherFeed,
-    WeatherLiveFeedback,
+    WeatherGridChange,
+    WeatherGridDisposition,
+    WeatherIncident,
+    WeatherPeriod,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
+    WeatherService,
+    WeatherTerms,
+    WeatherUsage,
 )
 from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
@@ -67,6 +80,8 @@ from pyracast.metering.models import (
 )
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts
+from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
+from pyracast.method_forecasts.weather_feeds import point_fields
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.series import Model, Point
@@ -231,6 +246,10 @@ FOREIGN_KEYS = {
     ("plants.PlantConsumptionSite", "regime_row"): ORDERED,
     ("plants.PlantEvent", "plant"): ORDERED,
     ("plants.PlantMethodFacts", "plant"): ORDERED,
+    ("plants.PlantMethodFacts", "site_location_change"): ORDERED,
+    ("plants.PlantFactsValidity", "plant"): ORDERED,
+    ("plants.PlantFactsValidity", "facts"): ORDERED,
+    ("plants.WithdrawalIssueImpact", "plant"): ORDERED,
     ("plants.PlantProductionPlan", "plant"): ORDERED,
     ("plants.PlantProductionPlanHour", "plan"): ORDERED,
     ("plants.PlantRegime", "plant"): ORDERED,
@@ -582,9 +601,21 @@ OBSERVATIONS = (
     HostedRunRecheck,
     HostedRunEvidence,
     HostedRunAvailability,
+    MorningOpportunity,
     WeatherPurchaseAttempt,
     WeatherAcquisitionConflict,
-    WeatherLiveFeedback,
+    WeatherReceipt,
+    WeatherIncident,
+    WeatherService,
+    WeatherTerms,
+    WeatherPeriod,
+    WeatherUsage,
+    WeatherGridChange,
+    WeatherGridDisposition,
+    WeatherArchiveFloor,
+    WeatherDiscoveryCursor,
+    WeatherExtensionSpan,
+    WeatherExtensionDay,
     WeatherFeed,
     WeatherPointSpend,
     WeatherPointRepairAllowance,
@@ -593,7 +624,6 @@ OBSERVATIONS = (
 
 def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
     private = _dependants() | PURGED | DETACHED
-    from django.contrib.auth.models import User
 
     assert MeterWithdrawal._meta.label not in private
     assert {
@@ -610,12 +640,38 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
                 assert field.related_model in METER_OBSERVATIONS
             elif model in (HostedRunEvidence, HostedRunAvailability) and field.name == "run":
                 assert field.related_model is HostedRun
+            elif model is WeatherGridChange and field.name in {"before", "after"}:
+                assert field.related_model is HostedRunEvidence
+            elif model is WeatherGridDisposition and field.name == "change":
+                assert field.related_model is WeatherGridChange
+            elif model is WeatherGridDisposition and field.name == "actor":
+                assert field.related_model is User
+                continue
             elif model is WeatherPurchaseAttempt and field.name in {"item", "stored_run"}:
                 assert field.related_model is (
                     HostedRunRecheck if field.name == "item" else HostedRun
                 )
+            elif model is WeatherExtensionDay and field.name in {"last_attempt", "resolved_run"}:
+                assert field.related_model is (
+                    WeatherPurchaseAttempt if field.name == "last_attempt" else HostedRun
+                )
             elif model is WeatherAcquisitionConflict and field.name == "attempt":
                 assert field.related_model is WeatherPurchaseAttempt
+            elif field.is_relation and model in (
+                WeatherReceipt,
+                WeatherIncident,
+                WeatherService,
+                WeatherTerms,
+                WeatherPeriod,
+                WeatherUsage,
+            ):
+                assert field.related_model in (
+                    WeatherService,
+                    WeatherPeriod,
+                    WeatherTerms,
+                    WeatherPurchaseAttempt,
+                    WeatherReceipt,
+                )
             else:
                 assert not field.is_relation
             if (model, field.name) in PUBLIC_KEYS:
@@ -918,6 +974,29 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     from tests.support.weather_loads import weather_feed
 
     feed = weather_feed(plant, calls=3)
+    from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
+    from pyracast.update_clock import morning_of
+
+    schedule_morning_opportunities(morning_of(feed.opened_at) + timedelta(days=1))
+    assert MorningOpportunity.objects.filter(
+        latitude=feed.latitude, longitude=feed.longitude
+    ).exists()
+    point = point_fields(feed)
+    first = feed.entry_first_day - timedelta(days=1)
+    WeatherArchiveFloor.objects.get_or_create(
+        mode=feed.mode, model=Model.ICON_GLOBAL, kind="fixed_24h"
+    )
+    WeatherDiscoveryCursor.objects.get_or_create(pk=1)
+    assert admit_extension_spans(point, [(first, feed.entry_first_day)], NOW)
+    WeatherExtensionDay.objects.create(
+        **point,
+        model=Model.ICON_GLOBAL,
+        kind="fixed_24h",
+        first_hour=midnight(first),
+        day=first,
+        status="permanent_gap",
+        recorded_at=NOW,
+    )
     WeatherPointRepairAllowance.objects.create(
         latitude=feed.latitude,
         longitude=feed.longitude,

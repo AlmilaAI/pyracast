@@ -256,6 +256,8 @@
         <dd>{{ forecast_details.history_from|date:"j F Y" }}{% if forecast_history_source %} <span class="muted">· {{ forecast_history_source }}</span>{% endif %}</dd>
       </div>
     </dl>
+    {% if forecast_details.revision and not forecast_details.altitude_recorded_here %}<p class="row-meta">{% translate "Confirm or update the altitude for this site." %}</p>{% endif %}
+    {% if forecast_details.current_facts.validities.exists %}<p class="row-meta">{% translate "Altitude confirmed from another observation." %}</p>{% endif %}
     <details class="disclosure"{% if facts_form.errors %} open{% endif %}>
       <summary>{% translate "Edit forecast details" %}</summary>
       <form method="post" class="form">
@@ -274,6 +276,22 @@
   </section>
   {% endif %}
 
+  {% if region.status == "suspended" %}
+    <section class="panel panel--narrow">
+      <div class="panel-head"><h2>{% translate "Correct location" %}</h2></div>
+      <p>{% translate "Saving different coordinates rejects the open location change request and returns the plant to review." %}</p>
+      <form method="post" class="form">
+        {% csrf_token %}
+        <input type="hidden" name="expected_revision" value="{{ region.revision|unlocalize }}">
+        <div class="field-grid">
+          <label class="field">{% translate "Latitude" %}<input name="latitude" type="number" step="any" min="-90" max="90" required value="{{ region.latitude|unlocalize }}"></label>
+          <label class="field">{% translate "Longitude" %}<input name="longitude" type="number" step="any" min="-180" max="180" required value="{{ region.longitude|unlocalize }}"></label>
+        </div>
+        <label class="field">{% translate "Reason" %}<textarea name="reason" rows="2" maxlength="500" required></textarea></label>
+        <div class="form-actions"><button name="action" value="correct_location" class="btn btn--primary">{% translate "Save corrected location" %}</button></div>
+      </form>
+    </section>
+  {% endif %}
   {% if location_changes %}
     <section class="panel" aria-labelledby="location-title">
       <div class="panel-head"><h2 id="location-title">{% translate "Location change requests" %}</h2></div>
@@ -290,16 +308,20 @@
             </dl>
             <div class="callout callout--warn">
               <p>{% translate "The plant will need approval again at its new location." %}</p>
+              {% if region.status == "approved" %}<p>{% translate "Forecasts and emails continue at the current location until you approve this move." %}</p>{% endif %}
+              <p>{{ change.weather.notice }} {% translate "Saved weather history at the current location is kept." %}</p>
             </div>
             <form method="post" action="{% url 'admin:workspace_decision' region.pk %}">
               {% csrf_token %}
               <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
               <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+              <input type="hidden" name="weather_preview_token" value="{{ change.weather.token }}">
               <input type="hidden" name="{{ review_form.location_change_id.html_name }}" value="{{ change.id|unlocalize }}">
               <label class="field" for="decision-reason-{{ change.id|unlocalize }}">{{ review_form.decision_reason.label }}</label>
               <textarea id="decision-reason-{{ change.id|unlocalize }}" name="{{ review_form.decision_reason.html_name }}" rows="2" maxlength="500"></textarea>
               <div class="form-actions">
                 <button type="submit" name="{{ review_form.action.html_name }}" value="approve_location" class="btn btn--primary">{% translate "Approve location change" %}</button>
+                {% if region.status == "approved" %}<button type="submit" name="action" value="mark_location_error" class="btn btn--danger">{% translate "Suspend for location error" %}</button>{% endif %}
                 <button type="submit" name="{{ review_form.action.html_name }}" value="reject_location" class="btn btn--quiet">{% translate "Reject location change" %}</button>
               </div>
             </form>
@@ -614,6 +636,19 @@
             </form>
           </details>
         {% else %}
+          <details class="disclosure">
+            <summary>{% translate "Mark location error" %}</summary>
+            <p>{% translate "Suspends forecasts and emails immediately without changing the saved coordinates." %}</p>
+            <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
+              {% csrf_token %}
+              <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
+              <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+              <input type="hidden" name="{{ review_form.action.html_name }}" value="mark_location_error">
+              <label class="field" for="location-error-reason">{% translate "Reason shown to the customer" %}</label>
+              <textarea id="location-error-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
+              <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Suspend for location error" %}</button></div>
+            </form>
+          </details>
           <details class="disclosure">
             <summary>{% translate "Suspend this plant" %}</summary>
             <p>{% translate "Suspending withdraws approval." %}</p>

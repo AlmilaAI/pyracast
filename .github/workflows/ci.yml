@@ -454,17 +454,22 @@ jobs:
           outcomes = {step: os.environ[f'OUTCOME_{step}'] or 'skipped' for step in steps}
           failed = [step for step, outcome in outcomes.items() if outcome == 'failure']
           skipped = [step for step, outcome in outcomes.items() if outcome == 'skipped']
-          not_applicable = os.environ.get('NOT_APPLICABLE_STEP')
-          if not failed and skipped == [not_applicable]:
+          not_applicable = set(os.environ.get('NOT_APPLICABLE_STEP', '').split())
+          if not failed and set(skipped) == not_applicable:
               skipped = []
           lines = []
           if failed:
               lines.append(f"Failed steps: {', '.join(failed)}")
           if skipped:
               lines.append(f"Skipped steps: {', '.join(skipped)}")
+          not_applicable_reason = (
+              'Not applicable in this part'
+              if os.environ.get('MATRIX_PART')
+              else 'Not applicable on this event'
+          )
           for step in skipped:
-              if step == not_applicable:
-                  lines.append(f'{step}: Not applicable on this event')
+              if step in not_applicable:
+                  lines.append(f'{step}: {not_applicable_reason}')
               else:
                   blocked = [item for item in prerequisites.get(step, ()) if outcomes[item] != 'success']
                   if blocked:
@@ -477,10 +482,15 @@ jobs:
                   summary.write('\n\n'.join(lines) + '\n')
 
   web_production:
-    name: Web production build
+    name: Web production build${{ strategy.job-total > 1 && format(' (part {0})', matrix.part) || '' }}
     if: *not-a-draft
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: >-
+          ${{ fromJSON(github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && '[1, 2, 3]' || '[1]') }}
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     defaults:
@@ -521,20 +531,20 @@ jobs:
         run: npm run build
       - name: Build the same source a second time for the release scenarios
         id: second_build
-        if: *after-web-dependencies
+        if: ${{ !cancelled() && steps.web_dependencies.outcome == 'success' && matrix.part == 1 }}
         run: npm run build
         env:
           NEXT_DIST_DIR: .next-second
       - name: Run the worker scenarios against the production web build
         id: worker
-        if: ${{ !cancelled() && steps.chromium.outcome == 'success' && steps.build.outcome == 'success' && steps.second_build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' && steps.build.outcome == 'success' && steps.second_build.outcome == 'success' && matrix.part == 1 }}
         run: npm run test:production
       - name: Run the mocked browser suite against the production web build
         id: mocked
         if: >-
           ${{ !cancelled() && steps.chromium.outcome == 'success' && steps.build.outcome == 'success' &&
           github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-        run: npm test
+        run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
         env:
           PLAYWRIGHT_ACCEPT_PASS_ON_RETRY: '1'
       - name: Upload Playwright failure traces
@@ -542,7 +552,7 @@ jobs:
         if: *not-cancelled
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-production-results-${{ github.run_attempt }}
+          name: playwright-production-results-${{ matrix.part }}-${{ github.run_attempt }}
           path: |
             web/production-results/**/trace.zip
             web/production-results/**/error-context.md
@@ -556,6 +566,7 @@ jobs:
         shell: python
         working-directory: .
         env:
+          MATRIX_PART: ${{ strategy.job-total > 1 && format('{0}', matrix.part) || '' }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
@@ -567,7 +578,7 @@ jobs:
           OUTCOME_mocked: ${{ steps.mocked.outcome }}
           OUTCOME_traces: ${{ steps.traces.outcome }}
           NOT_APPLICABLE_STEP: >-
-            ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'mocked' || '' }}
+            ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && 'mocked' || matrix.part != 1 && 'second_build worker' || '' }}
           PREREQUISITES: >-
             {"checkout": [], "node_release": ["checkout"], "node": ["node_release"],
             "web_dependencies": ["node"],
@@ -727,7 +738,7 @@ jobs:
       fail-fast: false
       matrix:
         # The last part number is the part count the coverage closer expects.
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, &python-part-count 12]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, &python-part-count 20]
     env: *test-database
     steps:
       - *checkout
