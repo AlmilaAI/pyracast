@@ -1,25 +1,36 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import httpx
 import pytest
 from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.models import Tenant
+from pyracast.epias import TIMEZONE
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import HostedRun, MorningOpportunity, WeatherPurchaseAttempt
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.selection import evaluate_held_weather, summaries, summary
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.metering import official_schedules
 from pyracast.metering.market_admission import may_claim
-from pyracast.metering.market_priority import DIRECTORY, METER
-from pyracast.metering.models import MarketAccount
+from pyracast.metering.market_priority import DIRECTORY, DISCOVERY, METER, PLAN
+from pyracast.metering.models import (
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasJobStatus,
+    MarketAccount,
+    OfficialScheduleJob,
+    ScheduleDiscoveryJob,
+)
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open, opportunity
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.series import HourWindow, Model, ModelSeries
-from pyracast.orchestration.kinds import MARKET_DIRECTORY, METERING
+from pyracast.orchestration.kinds import MARKET_KINDS, register_actors
 from tests.support.hosted_weather import POINT
 from tests.support.late_morning import plant_at_the_same_point
 from tests.support.morning import (
@@ -39,34 +50,122 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
+from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+from tests.support.plant_operations import make_plant
 from tests.support.weather_acquisitions import purchase
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("kind", [METER, DIRECTORY])
+@pytest.mark.parametrize("kind", [METER, DIRECTORY, PLAN, DISCOVERY])
 def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
     kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     at = CATCH_UP[0]
+    work_id = 5
+    schedule_job: OfficialScheduleJob | ScheduleDiscoveryJob | None = None
+    if kind in (PLAN, DISCOVERY):
+        with monkeypatch.context() as setup_patch:
+            system, plant = make_plant(setup_patch)
+            setup_patch.setattr(official_schedules, "get_epias_client", JobProvider)
+            if kind == PLAN:
+                mapping = manual_mapping(system, plant)
+                schedule_job = OfficialScheduleJob.objects.create(
+                    mapping=mapping,
+                    target_date=at.astimezone(TIMEZONE).date(),
+                    available_at=at,
+                    retry_until=at + timedelta(hours=1),
+                    dispatched_at=at,
+                )
+            else:
+                connection_row = EpiasConnection.objects.create(
+                    plant=plant,
+                    provider_plant_id=71,
+                    eic="40W000000000788C",
+                    name="Internal solar",
+                    connected_by=system.admin,
+                )
+                revision = EpiasConnectionRevision.objects.create(
+                    connection=connection_row,
+                    revision=connection_row.revision,
+                    meter_period_start=connection_row.revision,
+                    code_run_start=connection_row.revision,
+                    provider_plant_id=connection_row.provider_plant_id,
+                    eic=connection_row.eic,
+                    connected_at=at,
+                )
+                schedule_job = ScheduleDiscoveryJob.objects.create(
+                    connection_revision=revision,
+                    available_at=at,
+                    dispatched_at=at,
+                )
+        Tenant.objects.filter(pk=system.tenant.pk).update(is_internal=True)
+        monkeypatch.setattr(
+            official_schedules,
+            "get_epias_client",
+            lambda: pytest.fail("Internal market job must not contact EPIAS during morning guard"),
+        )
+        work_id = schedule_job.pk
     MarketAccount.objects.update_or_create(
-        pk=1, defaults={"kind": kind, "work_id": 5, "reserved_until": at + TICK}
+        pk=1, defaults={"kind": kind, "work_id": work_id, "reserved_until": at + TICK}
     )
-    opportunity(POINT, Mode.PAID, "Europe/Istanbul", REFERENCE, at).save()
+    row = opportunity(POINT, Mode.PAID, "Europe/Istanbul", REFERENCE, at)
+    row.save()
     with transaction.atomic():
         assert not may_claim(
-            kind, 5, at, require_reservation=True, extra_live_due=morning_opportunity_open
+            kind, work_id, at, require_reservation=True, extra_live_due=morning_opportunity_open
         )
     assert MarketAccount.objects.get().reserved_until is None
     monkeypatch.setattr(timezone, "now", lambda: at)
-    actor = next(job for job in (METERING, MARKET_DIRECTORY) if job.actor == kind)
-    MarketAccount.objects.filter(pk=1).update(kind=kind, work_id=5, reserved_until=at + TICK)
+    actor = next(job for job in MARKET_KINDS if job.actor == kind)
+    if schedule_job is not None:
+        schedule_job.refresh_from_db()
+        assert (schedule_job.status, schedule_job.attempts, schedule_job.dispatched_at) == (
+            EpiasJobStatus.PENDING,
+            0,
+            None,
+        )
+        schedule_job.dispatched_at = at
+        schedule_job.save(update_fields=("dispatched_at",))
+    MarketAccount.objects.filter(pk=1).update(kind=kind, work_id=work_id, reserved_until=at + TICK)
     with CaptureQueriesContext(connection) as queries:
-        actor.deliver(5)
+        actor.deliver(work_id)
     assert any(MorningOpportunity._meta.db_table in query["sql"] for query in queries)
     account = MarketAccount.objects.get()
     assert account.reserved_until is None
     assert account.lease_token is None
+    if schedule_job is not None:
+        schedule_job.refresh_from_db()
+        assert (schedule_job.status, schedule_job.attempts, schedule_job.dispatched_at) == (
+            EpiasJobStatus.PENDING,
+            0,
+            None,
+        )
+        MorningOpportunity.objects.filter(pk=row.pk).update(status="superseded")
+        assert not morning_opportunity_open(at, at + TICK)
+        schedule_job.dispatched_at = at
+        schedule_job.save(update_fields=("dispatched_at",))
+        MarketAccount.objects.filter(pk=1).update(
+            kind=kind, work_id=work_id, reserved_until=at + TICK
+        )
+        checked: list[tuple[datetime, datetime]] = []
+
+        def block_live(start: datetime, end: datetime) -> bool:
+            checked.append((start, end))
+            return True
+
+        actors = register_actors(StubBroker(), extra_live_due=block_live)
+        actors[kind].fn(work_id)
+        assert checked
+        account = MarketAccount.objects.get()
+        assert account.reserved_until is None
+        assert account.lease_token is None
+        schedule_job.refresh_from_db()
+        assert (schedule_job.status, schedule_job.attempts, schedule_job.dispatched_at) == (
+            EpiasJobStatus.PENDING,
+            0,
+            None,
+        )
 
 
 def test_a_late_equal_confirmation_cannot_settle_an_earlier_gap(morning: Morning) -> None:

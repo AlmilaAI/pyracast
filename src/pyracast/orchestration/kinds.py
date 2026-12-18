@@ -68,9 +68,17 @@ MARKET_DIRECTORY = JobKind(
     partial(deliver_market_directory, extra_live_due=morning_opportunity_open),
     priority=10,
 )
-OFFICIAL_SCHEDULE = JobKind(ACTOR, METERING.queue, deliver_official_schedule, priority=10)
+OFFICIAL_SCHEDULE = JobKind(
+    ACTOR,
+    METERING.queue,
+    partial(deliver_official_schedule, extra_live_due=morning_opportunity_open),
+    priority=10,
+)
 OFFICIAL_SCHEDULE_DISCOVERY = JobKind(
-    DISCOVERY_ACTOR, METERING.queue, deliver_official_schedule_discovery, priority=10
+    DISCOVERY_ACTOR,
+    METERING.queue,
+    partial(deliver_official_schedule_discovery, extra_live_due=morning_opportunity_open),
+    priority=10,
 )
 REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation, priority=40)
 MORNING_WEATHER = JobKind(
@@ -119,19 +127,26 @@ QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
 
 
+def _market_deliver(extra_live_due: ExtraLiveDue) -> dict[JobKind, Callable[[int], None]]:
+    return {
+        METERING: partial(
+            deliver_epias, admit_background=admit_production, extra_live_due=extra_live_due
+        ),
+        MARKET_DIRECTORY: partial(deliver_market_directory, extra_live_due=extra_live_due),
+        OFFICIAL_SCHEDULE: partial(deliver_official_schedule, extra_live_due=extra_live_due),
+        OFFICIAL_SCHEDULE_DISCOVERY: partial(
+            deliver_official_schedule_discovery, extra_live_due=extra_live_due
+        ),
+    }
+
+
 def register_actors(
     broker: Broker, *, extra_live_due: ExtraLiveDue | None = None
 ) -> dict[str, Actor[[int], None]]:
+    overrides = _market_deliver(extra_live_due) if extra_live_due is not None else {}
     actors = {}
     for kind in KINDS:
-        if extra_live_due is not None and kind in (METERING, MARKET_DIRECTORY):
-            deliver_job = (
-                partial(
-                    deliver_epias, admit_background=admit_production, extra_live_due=extra_live_due
-                )
-                if kind == METERING
-                else partial(deliver_market_directory, extra_live_due=extra_live_due)
-            )
+        if (deliver_job := overrides.get(kind)) is not None:
             kind = JobKind(kind.actor, kind.queue, deliver_job, kind.priority)
         actors[kind.actor] = kind.make_actor(broker)
     return actors

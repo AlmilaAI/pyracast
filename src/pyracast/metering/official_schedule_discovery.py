@@ -27,7 +27,12 @@ from pyracast.metering.market_admission import (
     request_scope,
     reserve_ids,
 )
-from pyracast.metering.market_priority import due, mark_market_served, provider_pause_ended
+from pyracast.metering.market_priority import (
+    ExtraLiveDue,
+    due,
+    mark_market_served,
+    provider_pause_ended,
+)
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
@@ -125,8 +130,10 @@ def _save_outcome(
 
 
 @transaction.atomic
-def _claim(job_id: int, now: datetime) -> DiscoveryLease | None:
-    if not may_claim(DISCOVERY_ACTOR, job_id, now):
+def _claim(
+    job_id: int, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> DiscoveryLease | None:
+    if not may_claim(DISCOVERY_ACTOR, job_id, now, extra_live_due=extra_live_due):
         return None
     job = (
         ScheduleDiscoveryJob.objects.select_for_update(of=("self",))
@@ -224,9 +231,15 @@ def _finish(
     return False
 
 
-def run_official_schedule_discovery(job_id: int, *, now: datetime | None = None) -> bool:
+def run_official_schedule_discovery(
+    job_id: int, *, now: datetime | None = None, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
     clock = Clock(now or timezone.now())
-    lease = claim_unless_contended(DISCOVERY_ACTOR, job_id, lambda: _claim(job_id, clock.now()))
+    lease = claim_unless_contended(
+        DISCOVERY_ACTOR,
+        job_id,
+        lambda: _claim(job_id, clock.now(), extra_live_due=extra_live_due),
+    )
     if lease is None:
         return False
     verified = False
@@ -270,8 +283,10 @@ def run_official_schedule_discovery(job_id: int, *, now: datetime | None = None)
     return _finish(lease, clock.now(), verified=verified, error=error)
 
 
-def deliver_official_schedule_discovery(job_id: int) -> None:
-    run_official_schedule_discovery(job_id)
+def deliver_official_schedule_discovery(
+    job_id: int, *, extra_live_due: ExtraLiveDue | None = None
+) -> None:
+    run_official_schedule_discovery(job_id, extra_live_due=extra_live_due)
 
 
 def due_discoveries(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:

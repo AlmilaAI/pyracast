@@ -34,6 +34,7 @@ from pyracast.metering.market_admission import (
     reserve_ids,
 )
 from pyracast.metering.market_priority import (
+    ExtraLiveDue,
     delivery_days_open,
     due,
     mark_market_served,
@@ -132,8 +133,10 @@ def _daily_retry_until(job: OfficialScheduleJob) -> datetime | None:
 
 
 @transaction.atomic
-def claim_official_schedule(job_id: int, now: datetime) -> JobLease | None:
-    if not may_claim(ACTOR, job_id, now):
+def claim_official_schedule(
+    job_id: int, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> JobLease | None:
+    if not may_claim(ACTOR, job_id, now, extra_live_due=extra_live_due):
         return None
     job = (
         OfficialScheduleJob.objects.select_for_update(of=("self",))
@@ -307,10 +310,14 @@ def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collecte
     return False
 
 
-def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bool:
+def run_official_schedule_job(
+    job_id: int, *, now: datetime | None = None, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
     clock = Clock(now or timezone.now())
     lease = claim_unless_contended(
-        ACTOR, job_id, lambda: claim_official_schedule(job_id, clock.now())
+        ACTOR,
+        job_id,
+        lambda: claim_official_schedule(job_id, clock.now(), extra_live_due=extra_live_due),
     )
     if lease is None:
         return False
@@ -352,8 +359,10 @@ def run_official_schedule_job(job_id: int, *, now: datetime | None = None) -> bo
     return _finish(lease, clock.now(), error, collected=collected)
 
 
-def deliver_official_schedule(job_id: int) -> None:
-    run_official_schedule_job(job_id)
+def deliver_official_schedule(
+    job_id: int, *, extra_live_due: ExtraLiveDue | None = None
+) -> None:
+    run_official_schedule_job(job_id, extra_live_due=extra_live_due)
 
 
 def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
