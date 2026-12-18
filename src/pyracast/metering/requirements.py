@@ -112,9 +112,7 @@ def fully_withdrawn_editions_for_feed(feed: MeterCollection, now: datetime) -> s
 def edition_is_fully_withdrawn(edition_id: int | None, now: datetime) -> bool:
     if edition_id is None:
         return False
-    rows = MeterWithdrawal.objects.filter(
-        edition_id=edition_id, effective_at__lte=now
-    ).values_list(
+    rows = MeterWithdrawal.objects.filter(edition_id=edition_id, effective_at__lte=now).values_list(
         "edition_id",
         "edition__period_start",
         "edition__period_end",

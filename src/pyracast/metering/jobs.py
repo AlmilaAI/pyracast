@@ -154,7 +154,8 @@ def job_collects_current_meter(
     )
 
 
-def _current(job: EpiasCollectionJob, now: datetime) -> bool:
+def _current(job: EpiasCollectionJob, now: datetime | None = None) -> bool:
+    moment = now or timezone.now()
     sub = job.subscription
     if (
         sub is None
@@ -180,7 +181,7 @@ def _current(job: EpiasCollectionJob, now: datetime) -> bool:
             and not req.period.meterrequirement_set.filter(
                 admitted_requirement(), generation__gt=req.generation
             ).exists()
-            and not edition_is_fully_withdrawn(edition_id, now)
+            and not edition_is_fully_withdrawn(edition_id, moment)
             and job.target_date == req.period.period_start
             and (job.period_end_day or job.target_date) == req.period.period_end
         )
@@ -191,7 +192,7 @@ def _current(job: EpiasCollectionJob, now: datetime) -> bool:
         .values_list("edition_id", flat=True)
         .first()
     )
-    if edition_id is None or edition_is_fully_withdrawn(edition_id, now):
+    if edition_id is None or edition_is_fully_withdrawn(edition_id, moment):
         return False
     admitted = MeterRequirement.objects.filter(admitted_requirement(), period_id=OuterRef("pk"))
     return (

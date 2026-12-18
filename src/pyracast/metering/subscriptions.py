@@ -253,7 +253,9 @@ def _needed(
     if excluded := fully_withdrawn_editions_for_feed(feed, now):
         candidates = candidates.exclude(receipt__edition_id__in=excluded)
     latest = candidates.filter(
-        admitted_requirement(), period_id=OuterRef("period_id"), generation__gt=OuterRef("generation")
+        admitted_requirement(),
+        period_id=OuterRef("period_id"),
+        generation__gt=OuterRef("generation"),
     )
     candidates = candidates.filter(Q(status__in=OPEN) | ~Exists(latest))
     delivered = EpiasCollectionJob.objects.filter(

@@ -1589,7 +1589,7 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
         retry_until=datetime.combine(today, time(9, 0), TIMEZONE),
     )
 
-    # Configuration change creates config2 and queues 83 older nightly-bought projections + yesterday.
+    # Config change creates config2 and queues 83 older nightly-bought projections + yesterday.
     config2 = PlantConfiguration.objects.create(
         plant=plant,
         region=plant.region,
@@ -1694,9 +1694,7 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     assert urgent_req.status == "completed"
     # Zero older history snapshots were written during 08:55 morning protection.
     assert (
-        EpiasSnapshot.objects.filter(configuration=config2)
-        .exclude(target_date=yesterday)
-        .count()
+        EpiasSnapshot.objects.filter(configuration=config2).exclude(target_date=yesterday).count()
         == 0
     )
 
@@ -1713,6 +1711,8 @@ def test_held_correction_inside_forecast_input_window_projects_foreground_before
     from pyracast.metering.models import (
         EpiasSnapshot,
         MeterPeriod,
+        MeterPublication,
+        MeterReceipt,
         MeterRequest,
         MeterSubscription,
     )
@@ -1767,7 +1767,7 @@ def test_held_correction_inside_forecast_input_window_projects_foreground_before
         entered_at=at_0837 - 60 * DAY,
     )
 
-    def store_day(day: date, mwh: str, at: datetime) -> tuple[object, object]:
+    def store_day(day: date, mwh: str, at: datetime) -> tuple[MeterReceipt, MeterPublication]:
         day_start = datetime.combine(day, time.min, TIMEZONE)
         day_end = datetime.combine(day + DAY, time.min, TIMEZONE)
         req_row = MeterRequest.objects.create(
@@ -1872,15 +1872,9 @@ def test_held_correction_inside_forecast_input_window_projects_foreground_before
         )
 
     ensure_subscriptions([linked], at_0837)
-    d8_job = EpiasCollectionJob.objects.get(
-        connection=linked, target_date=d8, status="pending"
-    )
-    d10_job = EpiasCollectionJob.objects.get(
-        connection=linked, target_date=d10, status="pending"
-    )
-    d45_job = EpiasCollectionJob.objects.get(
-        connection=linked, target_date=d45, status="pending"
-    )
+    d8_job = EpiasCollectionJob.objects.get(connection=linked, target_date=d8, status="pending")
+    d10_job = EpiasCollectionJob.objects.get(connection=linked, target_date=d10, status="pending")
+    d45_job = EpiasCollectionJob.objects.get(connection=linked, target_date=d45, status="pending")
 
     # At 08:37 (during morning protection), ONLY D-8 (actionable correction inside meter_window)
     # is dispatched and delivered before 08:40; D-10 (unchanged) and D-45 (outside window) wait.

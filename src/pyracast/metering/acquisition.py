@@ -459,14 +459,20 @@ def _retry_at(
     cancelled: bool,
     armed: bool,
 ) -> datetime:
-    if cancelled and req.period.collection.status == CollectionState.BLOCKED_DIRECTORY and not armed:
+    if (
+        cancelled
+        and req.period.collection.status == CollectionState.BLOCKED_DIRECTORY
+        and not armed
+    ):
         return now
     if free and pause:
         return pause
     if cancelled and req.retry_until is not None:
         return max(
             now,
-            next_attempt_start(requested_at, requested_at + NIGHT_RETRY_DELAY, req.retry_until, LEASE),
+            next_attempt_start(
+                requested_at, requested_at + NIGHT_RETRY_DELAY, req.retry_until, LEASE
+            ),
         )
     return job_retry_at(
         recorded_at,

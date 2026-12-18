@@ -1358,7 +1358,9 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
         == attested.pk
     )
     assert (
-        MeterPeriod.objects.get(collection=feed, period_start=withdrawn_latest_day).latest_receipt_id
+        MeterPeriod.objects.get(
+            collection=feed, period_start=withdrawn_latest_day
+        ).latest_receipt_id
         == eligible_a.pk
     )
     assert (
@@ -2096,7 +2098,9 @@ def test_directory_omission_pauses_checks_and_requests_bounded_recheck_until_rec
     assert recheck.available_at == t_0100 + NEGATIVE_RECHECK
     from pyracast.metering.market_directory import request_directory_refresh
 
-    request_directory_refresh((DirectoryScope.REALTIME,), t_0100, available_at=t_0100 + timedelta(minutes=2))
+    request_directory_refresh(
+        (DirectoryScope.REALTIME,), t_0100, available_at=t_0100 + timedelta(minutes=2)
+    )
     recheck.refresh_from_db()
     assert recheck.available_at == t_0100 + timedelta(minutes=2)
     DirectoryRefresh.objects.filter(pk=recheck.pk).update(available_at=t_0100 + NEGATIVE_RECHECK)
@@ -2437,6 +2441,7 @@ def test_quarantined_reread_leaves_held_admitted_receipt_projectable_until_repla
     job_one.refresh_from_db()
     assert job_one.status == "superseded"
     assert run_epias_job(job_replacement.pk, now=t_two_proj)
-    assert EpiasSnapshot.objects.get(job=job_replacement, target_date=day_two).readings[0][
-        "total_mwh"
-    ] == "9.5"
+    assert (
+        EpiasSnapshot.objects.get(job=job_replacement, target_date=day_two).readings[0]["total_mwh"]
+        == "9.5"
+    )

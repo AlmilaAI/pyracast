@@ -51,7 +51,9 @@ def _plant_meter_window(
     if facts is None or (capacity := latest_capacity(plant.pk, as_of=max(slot, now))) is None:
         return None
     site = WeatherSite(
-        undated_plant_facts(plant.region.latitude, plant.region.longitude, plant.region.timezone, facts),
+        undated_plant_facts(
+            plant.region.latitude, plant.region.longitude, plant.region.timezone, facts
+        ),
         facts,
         capacity,
         slot,
@@ -102,9 +104,9 @@ def _load_incoming(jobs: Sequence[EpiasCollectionJob], now: datetime) -> dict[in
             )
     incoming: dict[int, _Incoming] = {}
     for job in jobs:
-        receipt_id = _receipt_id(job)
-        if receipt_id is not None:
-            if found := by_receipt.get(receipt_id):
+        job_receipt_id = _receipt_id(job)
+        if job_receipt_id is not None:
+            if found := by_receipt.get(job_receipt_id):
                 incoming[job.pk] = found
             continue
         if job.requirement is None or period_store.store is None:
@@ -175,8 +177,7 @@ def _same_kind_correction(
 ) -> bool:
     if _day_withdrawn(known, day, notices):
         return incoming.has_readings and (
-            incoming.publication_id is None
-            or incoming.publication_id != known.meter_publication_id
+            incoming.publication_id is None or incoming.publication_id != known.meter_publication_id
         )
     if known.complete and not incoming.complete:
         return False

@@ -280,9 +280,7 @@ def test_a_full_market_queue_leaves_acquisition_and_projection_due_until_it_drai
 ) -> None:
     system, _, _linked = connected(monkeypatch)
     other_meter = Meter(realtime=8, code="40X0000000000002")
-    other = connect(
-        sibling_plant(system), system.admin, other_meter, identity=other_meter.identity
-    )
+    other = connect(sibling_plant(system), system.admin, other_meter, identity=other_meter.identity)
     enqueue_due_epias_jobs(now=NEXT_NIGHT)
     job = EpiasCollectionJob.objects.get(
         connection=other, target_date=NOW.date(), source_kind="realtime_generation"
