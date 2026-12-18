@@ -539,6 +539,13 @@ def _settle(claim: Claim, clock: Clock, answer: Receipt | Exception) -> None:
     )
 
 
+class _SettledClock(Clock):
+    """Keeps the reconciliation timestamp while preserving monotonic elapsed checks for leases."""
+
+    def now(self) -> datetime:
+        return self.entered
+
+
 def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
     publication = (
         periods.publish_meter_edition(stored.edition_id, stored.pk, clock.now())
@@ -560,6 +567,7 @@ def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
     with transaction.atomic(durable=True):
         req = _locked(claim.requirement.pk)
         now = clock.now()
+        lease_at = clock.entered + timedelta(seconds=clock.elapsed())
         pages = MeterTransmission.objects.filter(
             requirement=req, generation=claim.requirement.generation
         )
@@ -573,7 +581,7 @@ def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
         if tx:
             _settle_page(tx, now, outcome, stored.http_status, stored_receipt=stored)
         if (
-            not owns(req, claim.token, RequirementState.RUNNING, now)
+            not owns(req, claim.token, RequirementState.RUNNING, lease_at)
             or req.generation != claim.requirement.generation
             or req.active_meter_request_id != claim.request.pk
         ):
@@ -700,7 +708,7 @@ def recover_requirement(req_id: int, now: datetime) -> bool:
     if recovery is None:
         return False
     claim, stored = recovery
-    return _settle_stored(claim, Clock(now), stored)
+    return _settle_stored(claim, _SettledClock(now), stored)
 
 
 def reconcile_completed_requirements(now: datetime) -> None:

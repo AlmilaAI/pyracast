@@ -38,6 +38,7 @@ from pyracast.metering.models import (
 from pyracast.metering.period_store import Receipt
 from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.metering.subscriptions import matches, private_start
+from pyracast.plants.measurements import published_meter_snapshots, winning_meter_snapshots
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.regions.models import Region
 
@@ -252,17 +253,22 @@ def _canonical_value(value: object) -> str | None:
 def _normalized_readings(
     readings: list[dict[str, object]],
 ) -> list[tuple[datetime, datetime, str, str | None, str | None, bool]]:
-    return [
-        (
-            datetime.fromisoformat(str(row["period_start"])).astimezone(UTC),
-            datetime.fromisoformat(str(row["period_end"])).astimezone(UTC),
-            str(row["hour"]),
-            _canonical_value(row.get("total_mwh")),
-            _canonical_value(row.get("sun_mwh")),
-            bool(row.get("reported", True)),
+    normalized = []
+    for row in readings:
+        start = datetime.fromisoformat(str(row["period_start"])).astimezone(UTC)
+        end = datetime.fromisoformat(str(row["period_end"])).astimezone(UTC)
+        hour = row.get("hour")
+        normalized.append(
+            (
+                start,
+                end,
+                str(hour) if hour is not None else start.astimezone(TIMEZONE).strftime("%H:%M"),
+                _canonical_value(row.get("total_mwh")),
+                _canonical_value(row.get("sun_mwh")),
+                bool(row.get("reported", True)),
+            )
         )
-        for row in readings
-    ]
+    return normalized
 
 
 def _readings_equal(existing: list[dict[str, object]], incoming: list[dict[str, object]]) -> bool:
@@ -285,8 +291,8 @@ def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> Non
         job.last_error = EpiasJobError.RESPONSE_CHANGED
         job.last_call = job.last_call_status = ""
         return
-    prior = (
-        EpiasSnapshot.objects.filter(
+    prior = winning_meter_snapshots(
+        published_meter_snapshots(now).filter(
             connection_id=job.connection_id,
             configuration_id=job.configuration_id,
             source_kind=job.source_kind,
@@ -296,11 +302,10 @@ def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> Non
             job__provider_plant__eic=data.plant.eic,
             job__connection_revision__gte=sub.meter_period_start,
             job__connection_revision__lte=job.connection_revision,
-            target_date__range=(data.day, data.end_day or data.day),
             complete=True,
-        )
-        .order_by("target_date", "-available_at", "-pk")
-        .distinct("target_date")
+        ),
+        data.day,
+        data.end_day or data.day,
     )
     previous = {row.target_date: row for row in prior}
     pub_ids = [

@@ -1425,3 +1425,42 @@ def test_a_null_hour_can_be_filled_and_a_withdrawn_hour_can_be_omitted(
     assert not collect(reread(job, NOW + 2 * HOUR), replacement, NOW + 2 * HOUR)
     assert MeterEdition.objects.count() == 2
     assert MeterReceipt.objects.filter(outcome="admitted").count() == 2
+
+
+def test_recovered_meter_publication_is_immediately_ready_for_same_cycle_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.jobs import pending_epias_ids
+    from pyracast.metering.periods import publish_meter_edition
+
+    _, _, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=link).order_by("requirement_id").first()
+    assert job is not None
+    with monkeypatch.context() as crash:
+        crash.setattr(transaction, "on_commit", lambda *args, **kwargs: None)
+        crash.setattr("pyracast.metering.acquisition._settle_stored", lambda *args: False)
+        assert not collect(job, daily(job))
+    assert not MeterPublication.objects.exists()
+
+    at = NOW + HOUR
+    origin = time.monotonic()
+    elapsed = 0.0
+    monkeypatch.setattr(
+        "pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: origin + elapsed)
+    )
+
+    def slow_publish(
+        edition_id: int, receipt_id: int, now: datetime | None = None
+    ) -> MeterPublication:
+        nonlocal elapsed
+        elapsed += 1.0
+        return publish_meter_edition(edition_id, receipt_id, now)
+
+    with monkeypatch.context() as slow:
+        slow.setattr("pyracast.metering.periods.publish_meter_edition", slow_publish)
+        reconcile_completed_meter_jobs(at)
+
+    # Reconciliation at ``at`` must not push the projection's available_at past ``at``.
+    assert job.pk in pending_epias_ids(at)
+    assert run_epias_job(job.pk, now=at)
+    assert EpiasSnapshot.objects.get(job=job).complete

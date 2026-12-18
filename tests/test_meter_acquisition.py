@@ -1314,3 +1314,189 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
     withdrawn_period = MeterPeriod.objects.get(collection=feed, period_start=withdrawn_latest_day)
     assert (withdrawn_period.latest_receipt_id, withdrawn_period.coverage_state) == (None, "unknown")
     assert MeterRequirement.objects.filter(period=withdrawn_period, reason="initial").exists()
+
+
+def test_projection_equality_guard_compares_against_readers_effective_winner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC
+    from decimal import Decimal
+    from uuid import uuid4
+
+    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering.models import MeterRequest
+    from pyracast.metering.periods import publish_meter_edition, store_answer
+    from pyracast.metering.subscriptions import project_held
+    from pyracast.plants.measurements import select_plant_meter
+    from tests.support.meter_periods import snapshot_of
+    from tests.support.provisional_measurements import hourly_readings
+
+    system, plant = unconnected(monkeypatch)
+    link = connect(plant, system.admin)
+    config = plant.current_configuration
+    assert config is not None
+    sub = MeterSubscription.objects.get(connection=link, source_kind="realtime_generation")
+    feed = sub.collection
+    day = TARGET - 2 * DAY
+    t1 = NOW - 3 * timedelta(hours=1)
+    t2 = NOW - 2 * timedelta(hours=1)
+    t3 = NOW - timedelta(hours=1)
+    t4 = NOW
+
+    # Snapshot A (collected at t2, available at t2) wins over stale B (collected at t1 < t2,
+    # available at t3 > t2) under the reader's collected_at-first ordering.
+    base_job = EpiasCollectionJob.objects.get(connection=link, target_date=day)
+    snapshot_of(
+        base_job,
+        day,
+        t2,
+        readings=[
+            {
+                "period_start": (
+                    datetime.combine(day, datetime.min.time(), TIMEZONE) + timedelta(hours=h)
+                ).isoformat(),
+                "period_end": (
+                    datetime.combine(day, datetime.min.time(), TIMEZONE) + timedelta(hours=h + 1)
+                ).isoformat(),
+                "hour": f"{h:02}:00",
+                "total_mwh": "2",
+                "sun_mwh": None,
+            }
+            for h in range(24)
+        ],
+    )
+    EpiasSnapshot.objects.create(
+        job=base_job,
+        attempt=2,
+        connection_id=base_job.connection_id,
+        configuration_id=base_job.configuration_id,
+        target_date=day,
+        source_kind=base_job.source_kind,
+        provider_plant=base_job.provider_plant,
+        collected_at=t1,
+        available_at=t3,
+        raw_payload={},
+        readings=[
+            {
+                "period_start": (
+                    datetime.combine(day, datetime.min.time(), TIMEZONE) + timedelta(hours=h)
+                ).isoformat(),
+                "period_end": (
+                    datetime.combine(day, datetime.min.time(), TIMEZONE) + timedelta(hours=h + 1)
+                ).isoformat(),
+                "hour": f"{h:02}:00",
+                "total_mwh": "1",
+                "sun_mwh": None,
+            }
+            for h in range(24)
+        ],
+        content_sha256="1" * 64,
+        complete=True,
+    )
+    start, end = local_day_bounds(day, config.timezone)
+    before_rows, _ = select_plant_meter(plant, start, end, t4)
+    assert [r.energy_mwh for r in before_rows] == [2.0] * 24
+
+    # A genuine later B (collected at t4 > t2) arrives: equality guard must compare against A
+    # (the reader's winner), not stale B, and must write the new snapshot so the reader sees 1.0.
+    endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
+    )
+    day_start = datetime.combine(day, datetime.min.time(), TIMEZONE)
+    day_end = datetime.combine(day + DAY, datetime.min.time(), TIMEZONE)
+    req_row = MeterRequest.objects.create(
+        request_uuid=uuid4(),
+        product="realtime_generation",
+        market_zone=TIMEZONE.key,
+        endpoint=endpoint,
+        provider_identifier=feed.provider_plant_id,
+        wire_start_day=day,
+        wire_end_day=day,
+        period_start=day_start.astimezone(UTC),
+        period_end=day_end.astimezone(UTC),
+        normalization_contract="hour-start-istanbul-v1",
+        eic=feed.eic,
+        directory_matched_at=t4,
+        directory_edition_ref="edition:1",
+        requested_at=t4,
+    )
+    readings_b = tuple(
+        EpiasReading(day_start + timedelta(hours=h), f"{h:02}:00", Decimal("1.0"), None)
+        for h in range(24)
+    )
+    answer_b = EpiasDay(
+        EpiasPlant(feed.provider_plant_id, feed.eic, "", ""),
+        day,
+        readings_b,
+        t4,
+        '{"items": []}',
+        endpoint,
+        "realtime_generation",
+    )
+    receipt = store_answer(req_row.pk, uuid4(), t4, answer_b)
+    assert receipt.edition_id is not None
+    publish_meter_edition(receipt.edition_id, receipt.pk, t4)
+    period = MeterPeriod.objects.get(collection=feed, period_start=day)
+    MeterRequirement.objects.filter(period=period).update(status="superseded")
+    EpiasCollectionJob.objects.filter(pk=base_job.pk).update(status="superseded")
+    period.coverage_state = "complete"
+    period.latest_receipt = receipt
+    period.latest_complete_at = t4
+    period.latest_checked_at = t4
+    period.save()
+    proj_ids = project_held(sub.pk, t4)
+    proj = EpiasCollectionJob.objects.get(pk__in=proj_ids, target_date=day)
+    assert run_epias_job(proj.pk, now=t4)
+    after_rows, _ = select_plant_meter(plant, start, end, t4 + timedelta(seconds=1))
+    assert [r.energy_mwh for r in after_rows] == [1.0] * 24
+
+    # Minimal existing snapshots without an explicit "hour" key must compare cleanly without KeyError.
+    minimal_day = TARGET - 3 * DAY
+    min_job = EpiasCollectionJob.objects.get(connection=link, target_date=minimal_day)
+    snapshot_of(min_job, minimal_day, t2, readings=hourly_readings(["1.5"] * 24, minimal_day))
+    min_start = datetime.combine(minimal_day, datetime.min.time(), TIMEZONE)
+    min_end = datetime.combine(minimal_day + DAY, datetime.min.time(), TIMEZONE)
+    min_req = MeterRequest.objects.create(
+        request_uuid=uuid4(),
+        product="realtime_generation",
+        market_zone=TIMEZONE.key,
+        endpoint=endpoint,
+        provider_identifier=feed.provider_plant_id,
+        wire_start_day=minimal_day,
+        wire_end_day=minimal_day,
+        period_start=min_start.astimezone(UTC),
+        period_end=min_end.astimezone(UTC),
+        normalization_contract="hour-start-istanbul-v1",
+        eic=feed.eic,
+        directory_matched_at=t4,
+        directory_edition_ref="edition:1",
+        requested_at=t4,
+    )
+    min_answer = EpiasDay(
+        EpiasPlant(feed.provider_plant_id, feed.eic, "", ""),
+        minimal_day,
+        tuple(
+            EpiasReading(min_start + timedelta(hours=h), f"{h:02}:00", Decimal("1.50"), None)
+            for h in range(24)
+        ),
+        t4,
+        '{"items": []}',
+        endpoint,
+        "realtime_generation",
+    )
+    min_receipt = store_answer(min_req.pk, uuid4(), t4, min_answer)
+    assert min_receipt.edition_id is not None
+    publish_meter_edition(min_receipt.edition_id, min_receipt.pk, t4)
+    min_period = MeterPeriod.objects.get(collection=feed, period_start=minimal_day)
+    MeterRequirement.objects.filter(period=min_period).update(status="superseded")
+    EpiasCollectionJob.objects.filter(pk=min_job.pk).update(status="superseded")
+    min_period.coverage_state = "complete"
+    min_period.latest_receipt = min_receipt
+    min_period.latest_complete_at = t4
+    min_period.latest_checked_at = t4
+    min_period.save()
+    min_proj_ids = project_held(sub.pk, t4)
+    min_proj = EpiasCollectionJob.objects.get(pk__in=min_proj_ids, target_date=minimal_day)
+    assert run_epias_job(min_proj.pk, now=t4)
+    assert EpiasSnapshot.objects.filter(connection=link, target_date=minimal_day).count() == 1
