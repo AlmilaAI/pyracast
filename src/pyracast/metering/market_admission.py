@@ -253,7 +253,7 @@ def _priority(kind: str, work_id: int, now: datetime) -> tuple[int, datetime | N
         row = OfficialRequest.objects.filter(pk=work_id).first()
         if row is None:
             return 5, None
-        if row.retry_until and row.retry_until > now:
+        if row.purpose == "daily" and row.retry_until and row.retry_until > now:
             return 0, row.retry_until
         return {"catalogue": 2, "recheck": 3}.get(row.purpose, 4), None
     if kind == PLAN:
@@ -315,9 +315,9 @@ def _claim_has_priority(
         return True
     priority, deadline = _priority(kind, work_id, now)
     internal = internal_job(kind, work_id)
-    if (internal or priority == 5 or kind == DIRECTORY) and not history_allowed(
-        now, extra_live_due=extra_live_due
-    ):
+    if (
+        internal or priority == 5 or kind == DIRECTORY or (kind == PUBLICATION and priority == 4)
+    ) and not history_allowed(now, extra_live_due=extra_live_due):
         return False
     if reserved and skipped is None:
         ahead = _unlocked_leader(now, extra_live_due, reserved=(kind, work_id))

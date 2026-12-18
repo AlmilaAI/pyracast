@@ -41,9 +41,12 @@ from pyracast.metering.models import (
     MeterCollection,
     MeterPeriod,
     MeterRequirement,
+    OfficialResource,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_acquisition import Scope, demand
+from pyracast.metering.official_publication_runtime import run_official_publication
 from pyracast.metering.scheduler import enqueue_connection, repair_connection
 from pyracast.metering.status import get_epias_status
 from pyracast.method_forecasts import weather_history_reconcile
@@ -983,7 +986,9 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         if market_work == "internal_discovery_with_backfill":
             discovery.refresh_from_db()
             assert discovery.dispatched_at is None
-            monkeypatch.setattr(dispatcher, "enqueue_official_schedule_jobs", lambda _: None)
+            stream = OfficialResource.objects.get(subscriptions__mapping=mapping)
+            daily_plan = demand(Scope.plan(stream, NOW.astimezone(TIMEZONE).date()), NOW, "daily")
+            assert run_official_publication(daily_plan.pk, now=NOW, client=JobProvider())
             assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
             assert cycle.messages("epias") == [("collect_first_kgup", job.pk)]
 

@@ -15,21 +15,24 @@ from pyracast.hosted_weather.models import HostedRun, MorningOpportunity, Weathe
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.selection import evaluate_held_weather, summaries, summary
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
-from pyracast.metering import official_schedules
-from pyracast.metering.market_admission import may_claim
-from pyracast.metering.market_priority import DIRECTORY, DISCOVERY, METER, PLAN
+from pyracast.metering import official_publication_runtime, official_schedules
+from pyracast.metering.market_admission import may_claim, reserve
+from pyracast.metering.market_priority import DIRECTORY, DISCOVERY, METER, PLAN, PUBLICATION
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobStatus,
     MarketAccount,
+    OfficialRequest,
+    OfficialResource,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_acquisition import Scope, demand
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open, opportunity
 from pyracast.openmeteo.access import Mode, configured_access
-from pyracast.openmeteo.series import HourWindow, Model, ModelSeries
+from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 from pyracast.orchestration.kinds import MARKET_KINDS, register_actors
 from tests.support.hosted_weather import POINT
 from tests.support.late_morning import plant_at_the_same_point
@@ -50,20 +53,21 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
-from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+from tests.support.official_schedule_jobs import UNIT, JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant
 from tests.support.weather_acquisitions import purchase
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("kind", [METER, DIRECTORY, PLAN, DISCOVERY])
+@pytest.mark.parametrize("kind", [METER, DIRECTORY, PLAN, DISCOVERY, PUBLICATION])
 def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
     kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     at = CATCH_UP[0]
     work_id = 5
-    schedule_job: OfficialScheduleJob | ScheduleDiscoveryJob | None = None
+    schedule_job: OfficialScheduleJob | ScheduleDiscoveryJob | OfficialRequest | None = None
+    resource: OfficialResource | None = None
     if kind in (PLAN, DISCOVERY):
         with monkeypatch.context() as setup_patch:
             system, plant = make_plant(setup_patch)
@@ -106,11 +110,30 @@ def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
             lambda: pytest.fail("Internal market job must not contact EPIAS during morning guard"),
         )
         work_id = schedule_job.pk
+    elif kind == PUBLICATION:
+        local_day = at.astimezone(TIMEZONE).date()
+        resource = OfficialResource.objects.create(
+            uevcb_eic=UNIT.uevcb_eic,
+            opened_at=at - DAY,
+            last_org_id=UNIT.organization_id,
+            last_uevcb_id=UNIT.uevcb_id,
+            last_identity_date=local_day,
+        )
+        schedule_job = demand(Scope.plan(resource, local_day - DAY), at, "history")
+        OfficialRequest.objects.filter(pk=schedule_job.pk).update(dispatched_at=at)
+        monkeypatch.setattr(
+            official_publication_runtime,
+            "get_epias_client",
+            lambda: pytest.fail("History publication must not contact EPIAS during morning guard"),
+        )
+        work_id = schedule_job.pk
+    row = opportunity(POINT, Mode.PAID, "Europe/Istanbul", REFERENCE, at)
+    row.save()
+    if kind == PUBLICATION:
+        assert reserve(at, PUBLICATION, extra_live_due=morning_opportunity_open) is None
     MarketAccount.objects.update_or_create(
         pk=1, defaults={"kind": kind, "work_id": work_id, "reserved_until": at + TICK}
     )
-    row = opportunity(POINT, Mode.PAID, "Europe/Istanbul", REFERENCE, at)
-    row.save()
     with transaction.atomic():
         assert not may_claim(
             kind, work_id, at, require_reservation=True, extra_live_due=morning_opportunity_open
@@ -164,6 +187,43 @@ def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
             0,
             None,
         )
+        if resource is not None:
+            local_day = at.astimezone(TIMEZONE).date()
+            daily = demand(Scope.plan(resource, local_day), at, "daily")
+            open_row = opportunity(Point(40, 35), Mode.PAID, "Europe/Istanbul", REFERENCE, at)
+            open_row.save()
+            assert morning_opportunity_open(at, at + TICK)
+            assert reserve(at, PUBLICATION, extra_live_due=morning_opportunity_open) == (
+                PUBLICATION,
+                daily.pk,
+            )
+            with transaction.atomic():
+                assert may_claim(
+                    PUBLICATION,
+                    daily.pk,
+                    at,
+                    require_reservation=True,
+                    extra_live_due=morning_opportunity_open,
+                )
+            provider = JobProvider()
+            monkeypatch.setattr(official_publication_runtime, "get_epias_client", lambda: provider)
+            assert reserve(at, PUBLICATION, extra_live_due=morning_opportunity_open) == (
+                PUBLICATION,
+                daily.pk,
+            )
+            actor.deliver(daily.pk)
+            daily.refresh_from_db()
+            assert daily.status == EpiasJobStatus.SUCCEEDED
+            assert provider.requests == [daily.target_date]
+            next_daily = demand(Scope.plan(resource, local_day + DAY), at, "daily")
+            assert reserve(at, PUBLICATION, extra_live_due=block_live) == (
+                PUBLICATION,
+                next_daily.pk,
+            )
+            actors[PUBLICATION].fn(next_daily.pk)
+            next_daily.refresh_from_db()
+            assert next_daily.status == EpiasJobStatus.SUCCEEDED
+            assert provider.requests == [daily.target_date, next_daily.target_date]
 
 
 def test_a_late_equal_confirmation_cannot_settle_an_earlier_gap(morning: Morning) -> None:

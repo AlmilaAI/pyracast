@@ -16,7 +16,12 @@ from pyracast.metering.market_admission import (
     refused_call,
     request_scope,
 )
-from pyracast.metering.market_priority import FIRST_PLAN_TIME, PUBLICATION, provider_pause_ended
+from pyracast.metering.market_priority import (
+    FIRST_PLAN_TIME,
+    PUBLICATION,
+    ExtraLiveDue,
+    provider_pause_ended,
+)
 from pyracast.metering.official_acquisition import (
     IDENTITY,
     PUBLIC_ERRORS,
@@ -92,12 +97,16 @@ def _collect(
 
 
 def run_official_publication(
-    request_id: int, *, now: datetime | None = None, client: EpiasClient | None = None
+    request_id: int,
+    *,
+    now: datetime | None = None,
+    client: EpiasClient | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> bool:
     clock = Clock(now or timezone.now())
     token = uuid4()
     with transaction.atomic():
-        if not may_claim(PUBLICATION, request_id, clock.now()):
+        if not may_claim(PUBLICATION, request_id, clock.now(), extra_live_due=extra_live_due):
             return False
         row = OfficialRequest.objects.filter(
             provider_pause_ended(clock.now()),
@@ -133,5 +142,7 @@ def run_official_publication(
         finish_permit(token, clock.now(), failure)
 
 
-def deliver_official_publication(request_id: int) -> None:
-    run_official_publication(request_id)
+def deliver_official_publication(
+    request_id: int, *, extra_live_due: ExtraLiveDue | None = None
+) -> None:
+    run_official_publication(request_id, extra_live_due=extra_live_due)
