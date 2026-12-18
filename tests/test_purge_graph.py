@@ -1126,7 +1126,8 @@ def test_purge_preserves_a_live_reader_of_the_same_market_code(
     before = _retained_data()
     assert all(marker in before for marker in markers)
     due = NOW + RETENTION
-    protected.update(preserved)
+    protected = preserved | protected
+    assert protected.items() <= database_fingerprint().items()
     if interrupted:
         with monkeypatch.context() as limit:
             limit.setattr(trash, "PURGE_STATEMENT_BUDGET", 2)
