@@ -34,7 +34,6 @@ from pyracast.metering import runtime as production_runtime
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
-    EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
     OfficialScheduleJob,
@@ -904,15 +903,7 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         "mapped_discovery_with_backfill",
         "mapped_discovery_with_daily_plan",
     }:
-        revision = EpiasConnectionRevision.objects.create(
-            connection=linked,
-            revision=linked.revision,
-            meter_period_start=linked.revision,
-            code_run_start=linked.revision,
-            provider_plant_id=linked.provider_plant_id,
-            eic=linked.eic,
-            connected_at=NOW,
-        )
+        revision = seed_activation(linked, NOW, code_run_start=linked.revision)
         discovery = ScheduleDiscoveryJob.objects.create(
             connection_revision=revision,
             available_at=NOW,

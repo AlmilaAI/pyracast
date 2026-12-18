@@ -31,6 +31,7 @@ from pyracast.metering.official_schedules import (
 from pyracast.plants.models import MeasurementBasis, Plant
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.meter_periods import seed_activation, seed_revision
 from tests.support.official_schedule import permit_without_job_lease
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
@@ -125,15 +126,7 @@ def trusted(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnec
         name="Metered plant",
         connected_by=system.admin,
     )
-    revision = EpiasConnectionRevision.objects.create(
-        connection=connected,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=788,
-        eic=PLANT_EIC,
-        connected_at=NOW - timedelta(days=30),
-    )
+    revision = seed_activation(connected, NOW - timedelta(days=30))
     return system, plant, revision
 
 
@@ -449,13 +442,15 @@ def test_a_new_verified_meter_revision_keeps_or_ends_the_automatic_scope_by_plan
         assert initial is not None
         if same_day:
             assert initial.starts_on == TODAY
-        EpiasConnection.objects.filter(pk=revision.connection_id).update(revision=2)
-        new = EpiasConnectionRevision.objects.create(
+        EpiasConnection.objects.filter(pk=revision.connection_id).update(
+            revision=2, provider_plant_id=789
+        )
+        new = seed_revision(
             connection_id=revision.connection_id,
             revision=2,
             meter_period_start=2,
             code_run_start=1,
-            provider_plant_id=revision.provider_plant_id,
+            provider_plant_id=789,
             eic=revision.eic,
             connected_at=NOW,
         )
@@ -533,7 +528,7 @@ def test_untrusted_meter_revision_stops_before_any_provider_request(
 ) -> None:
     _, _, verified = trusted
     EpiasConnection.objects.filter(pk=verified.connection_id).update(revision=2)
-    revision = EpiasConnectionRevision.objects.create(
+    revision = seed_revision(
         connection_id=verified.connection_id,
         revision=2,
         meter_period_start=2,

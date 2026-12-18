@@ -12,13 +12,13 @@ from django.utils import timezone
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
-    EpiasConnectionRevision,
     EpiasSnapshot,
 )
 from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import CalibrationRun, Plant, PlantEvent, PlantSubmission
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
+from tests.support.meter_periods import seed_revision
 from tests.support.migrations import (
     forward,
     historical_create,
@@ -250,7 +250,7 @@ def test_the_revision_table_replays_every_connection_event_once(
     assert "EPIAS connection revisions: 0 written, 8 skipped." in capsys.readouterr().out
 
     EpiasConnection.objects.filter(pk=first.pk).update(revision=4)
-    EpiasConnectionRevision.objects.create(
+    seed_revision(
         connection_id=first.pk,
         revision=4,
         meter_period_start=4,

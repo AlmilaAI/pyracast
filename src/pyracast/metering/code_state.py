@@ -652,7 +652,19 @@ def acceptance_matches(
         proposal = copy(proposal)
         proposal.outcome = LookupOutcome.MATCHED
     state = _proposal_state(plant, connection, proposal, as_unaccepted=True)
-    return isinstance(state, FoundProposal) and intact_identity(proposal)
+    if not isinstance(state, FoundProposal) or not intact_identity(proposal):
+        return False
+    if not proposal.accepted_version:
+        return True
+    live = _connection_state(connection)
+    # The confirmation migration validated receipts issued before the workspace payload
+    # stopped including private identifiers. Rebuild those with the ID known at consent.
+    return proposal.accepted_origin in (ProposalOrigin.WORKSPACE, ProposalOrigin.SUPPORT_VISIT) and (
+        proposal.accepted_version == _workspace_version(live, state)
+        or proposal.accepted_version == _state_version(
+            live, replace(state, settlement_id=proposal.accepted_settlement_id)
+        )
+    )
 
 
 def _workspace_version(connection: ConnectionState, proposal: ProposalState) -> str:

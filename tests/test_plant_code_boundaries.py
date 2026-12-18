@@ -34,7 +34,6 @@ from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
-    EpiasConnectionRevision,
     EpiasJobError,
     LookupOutcome,
     PlantCodeProposal,
@@ -88,6 +87,7 @@ from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.market_directory import UNRELATED, check_proposal, publish
+from tests.support.meter_periods import seed_revision
 from tests.support.metering import connect
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -1195,7 +1195,7 @@ def test_backfill_code_runs_refuses_ambiguous_configuration_revisions() -> None:
     conn = connect(plant, op, identity=EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar"))
     now = timezone.now()
     EpiasConnection.objects.filter(pk=conn.pk).update(revision=2)
-    EpiasConnectionRevision.objects.create(
+    seed_revision(
         connection=conn,
         revision=2,
         provider_plant_id=8,
@@ -1205,7 +1205,7 @@ def test_backfill_code_runs_refuses_ambiguous_configuration_revisions() -> None:
         code_run_start=2,
     )
     EpiasConnection.objects.filter(pk=conn.pk).update(revision=3)
-    EpiasConnectionRevision.objects.create(
+    seed_revision(
         connection=conn,
         revision=3,
         provider_plant_id=7,

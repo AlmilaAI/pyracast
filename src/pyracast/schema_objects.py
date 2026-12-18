@@ -367,7 +367,30 @@ _METER_PERIOD_GUARD_BEFORE_CODE_RUN = """
             END;
             """
 
-_METER_EVIDENCE_GUARD = """
+_METER_CANDIDATES_CHECK = """
+                IF jsonb_typeof(NEW.settlement_candidates) <> 'array'
+                    OR (NEW.outcome = 'ambiguous'
+                        AND jsonb_array_length(NEW.settlement_candidates) < 2)
+                THEN
+                    RAISE EXCEPTION 'Invalid settlement candidates' USING ERRCODE = '23514';
+                END IF;
+                FOR item IN SELECT value FROM jsonb_array_elements(NEW.settlement_candidates) LOOP
+                    IF jsonb_typeof(item) <> 'object'
+                        OR NOT (item ?& ARRAY['directory','id','name'])
+                        OR jsonb_typeof(item->'id') <> 'number'
+                        OR (item->>'id') !~ '^[1-9][0-9]*$'
+                        OR jsonb_typeof(item->'name') <> 'string'
+                        OR item->>'directory' IS DISTINCT FROM 'settlement'
+                    THEN
+                        RAISE EXCEPTION 'Invalid settlement candidate' USING ERRCODE = '23514';
+                    END IF;
+                END LOOP;
+                RETURN NEW;
+            END;
+            """
+
+_METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT = (
+    """
             DECLARE
                 activation metering_epiasconnectionrevision%ROWTYPE;
                 previous metering_epiasmeterevidence%ROWTYPE;
@@ -409,25 +432,123 @@ _METER_EVIDENCE_GUARD = """
                 ) THEN
                     RAISE EXCEPTION 'Invalid meter contradiction resolution'
                         USING ERRCODE = '23514';
+                END IF;"""
+    + _METER_CANDIDATES_CHECK
+)
+
+_METER_EVIDENCE_GUARD = (
+    """
+            DECLARE
+                parent_revision integer;
+                activation metering_epiasconnectionrevision%ROWTYPE;
+                predecessor metering_epiasconnectionrevision%ROWTYPE;
+                previous metering_epiasmeterevidence%ROWTYPE;
+                hold_id bigint;
+                reason text := '';
+                item jsonb;
+            BEGIN
+                IF current_setting('transaction_isolation') <> 'read committed' THEN
+                    RAISE EXCEPTION 'EPIAS evidence requires read committed isolation'
+                        USING ERRCODE = '25001';
                 END IF;
-                IF jsonb_typeof(NEW.settlement_candidates) <> 'array'
-                    OR (NEW.outcome = 'ambiguous'
-                        AND jsonb_array_length(NEW.settlement_candidates) < 2)
+                SELECT revision INTO parent_revision FROM metering_epiasconnection
+                WHERE id = NEW.connection_id FOR UPDATE;
+                SELECT * INTO activation FROM metering_epiasconnectionrevision
+                WHERE connection_id = NEW.connection_id ORDER BY revision DESC LIMIT 1;
+                IF NOT FOUND OR activation.revision IS DISTINCT FROM parent_revision
+                    OR activation.id IS DISTINCT FROM NEW.connection_revision_id
+                    OR NEW.source = 'migration_seed' OR NEW.outcome = 'unknown'
+                    OR NEW.effective_at < activation.connected_at
                 THEN
-                    RAISE EXCEPTION 'Invalid settlement candidates' USING ERRCODE = '23514';
+                    RAISE EXCEPTION 'Invalid meter evidence boundary' USING ERRCODE = '23514';
                 END IF;
-                FOR item IN SELECT value FROM jsonb_array_elements(NEW.settlement_candidates) LOOP
-                    IF jsonb_typeof(item) <> 'object'
-                        OR NOT (item ?& ARRAY['directory','id','name'])
-                        OR jsonb_typeof(item->'id') <> 'number'
-                        OR (item->>'id') !~ '^[1-9][0-9]*$'
-                        OR jsonb_typeof(item->'name') <> 'string'
-                        OR item->>'directory' IS DISTINCT FROM 'settlement'
+                SELECT id INTO hold_id FROM metering_epiasmeterevidence h
+                WHERE h.connection_id = NEW.connection_id AND h.outcome = 'contradicted'
+                    AND NOT EXISTS (
+                        SELECT FROM metering_epiasmeterevidence WHERE resolves_id = h.id
+                    );
+                IF NEW.resolves_id IS DISTINCT FROM hold_id
+                    OR (NEW.source = 'contradiction_resolution' AND hold_id IS NULL)
+                    OR (hold_id IS NOT NULL AND NEW.outcome NOT IN ('established', 'absent'))
+                THEN
+                    RAISE EXCEPTION 'Invalid meter contradiction resolution'
+                        USING ERRCODE = '23514';
+                END IF;
+                SELECT * INTO previous FROM metering_epiasmeterevidence
+                WHERE connection_id = NEW.connection_id ORDER BY known_at DESC, id DESC LIMIT 1;
+                IF NEW.known_at < previous.known_at OR NEW.id <= previous.id THEN
+                    RAISE EXCEPTION 'Meter evidence must advance in knowledge order'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF NEW.entry_kind = 'update' THEN
+                    IF previous.connection_revision_id IS DISTINCT FROM activation.id
+                        OR NEW.effective_at < previous.effective_at
+                        OR (NEW.outcome = 'contradicted' AND (
+                            previous.settlement_plant_id IS NULL
+                            OR NEW.source <> 'scheduled_settlement'))
+                        OR ((previous.settlement_plant_id IS NOT NULL OR NEW.outcome <> 'established')
+                            AND NEW.settlement_plant_id IS DISTINCT FROM previous.settlement_plant_id)
                     THEN
-                        RAISE EXCEPTION 'Invalid settlement candidate' USING ERRCODE = '23514';
+                        RAISE EXCEPTION 'Invalid settlement evidence update'
+                            USING ERRCODE = '23514';
                     END IF;
-                END LOOP;
-                RETURN NEW;
+                ELSE
+                    IF NEW.source NOT IN ('activation', 'contradiction_resolution')
+                        OR NEW.outcome NOT IN ('established', 'absent')
+                        OR NEW.effective_at <> activation.connected_at
+                    THEN
+                        RAISE EXCEPTION 'Invalid opening evidence' USING ERRCODE = '23514';
+                    END IF;
+                    SELECT * INTO predecessor FROM metering_epiasconnectionrevision
+                    WHERE connection_id = NEW.connection_id AND revision = activation.revision - 1;
+                    IF FOUND THEN
+                        IF predecessor.eic <> activation.eic THEN
+                            reason := 'eic_changed';
+                        ELSIF predecessor.provider_plant_id <> activation.provider_plant_id THEN
+                            reason := 'realtime_changed';
+                        ELSIF previous.connection_revision_id IS DISTINCT FROM predecessor.id THEN
+                            RAISE EXCEPTION 'Missing predecessor settlement evidence'
+                                USING ERRCODE = '23514';
+                        ELSIF previous.settlement_plant_id IS NOT NULL
+                            AND NEW.settlement_plant_id IS DISTINCT FROM previous.settlement_plant_id
+                        THEN
+                            IF NEW.outcome <> 'established' THEN
+                                RAISE EXCEPTION 'Missing retained settlement ID'
+                                    USING ERRCODE = '23514';
+                            END IF;
+                            reason := 'settlement_changed';
+                        END IF;
+                    END IF;
+                    IF NEW.local_replacement_reason <> reason
+                        OR (reason IN ('eic_changed', 'realtime_changed')
+                            AND NEW.outcome = 'absent' AND NEW.settlement_plant_id IS NOT NULL)
+                        OR activation.meter_period_start IS DISTINCT FROM
+                            (CASE WHEN predecessor.id IS NULL OR reason <> ''
+                                THEN activation.revision ELSE predecessor.meter_period_start END)
+                        OR activation.code_run_start IS DISTINCT FROM
+                            (CASE WHEN predecessor.id IS NULL OR reason = 'eic_changed'
+                                THEN activation.revision ELSE predecessor.code_run_start END)
+                    THEN
+                        RAISE EXCEPTION 'Opening evidence does not match the meter transition'
+                            USING ERRCODE = '23514';
+                    END IF;
+                END IF;"""
+    + _METER_CANDIDATES_CHECK
+)
+
+_OPENING_EVIDENCE_CHECK = """
+            BEGIN
+                IF EXISTS (SELECT FROM metering_epiasconnectionrevision WHERE id = NEW.id)
+                    AND NOT EXISTS (
+                        SELECT FROM metering_epiasmeterevidence
+                        WHERE connection_revision_id = NEW.id AND connection_id = NEW.connection_id
+                            AND entry_kind = 'opening' AND effective_at = NEW.connected_at
+                    )
+                THEN
+                    RAISE EXCEPTION 'A connection revision requires opening meter evidence'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
             END;
             """
 
@@ -1306,6 +1427,20 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_epiasmeterevidence_insert",
         _METER_EVIDENCE_GUARD,
         ("metering", "0022_meter_evidence"),
+        (
+            BodyRevision(
+                _METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT,
+                ("metering", "0024_independent_connections"),
+            ),
+        ),
+    ),
+    ConstraintTrigger(
+        "epiasconnectionrevision_opening_evidence_chk",
+        "metering_epiasconnectionrevision",
+        "AFTER INSERT",
+        "check_epiasconnectionrevision_opening_evidence",
+        _OPENING_EVIDENCE_CHECK,
+        ("metering", "0024_independent_connections"),
     ),
     CompositeForeignKey(
         "directoryentry_content_scope_fk",

@@ -50,6 +50,7 @@ from pyracast.metering.plant_codes import (
     DirectoryMatches,
     automatic_result,
     record_proposal_result,
+    recheck_carried_acceptance,
 )
 from pyracast.metering.scheduler import _open_night
 from pyracast.plants.models import Plant, active_plant
@@ -121,6 +122,45 @@ def _matching(heads: Heads) -> QuerySet[PlantCodeProposal]:
             ),
         )
     return rows
+
+
+def _confirmed_by_directory(now: datetime) -> Q:
+    heads = _fresh(_current_heads(), now)
+    if RT not in heads or ST not in heads:
+        return Q(pk__in=[])
+    rt = DirectoryEntry.objects.filter(content_id=heads[RT].content_id, match_eic=OuterRef("eic"))
+    st = DirectoryEntry.objects.filter(content_id=heads[ST].content_id, match_eic=OuterRef("eic"))
+    realtime_only = Q(settlement_plant_id=None) | Q(
+        candidates__0__directory="realtime", candidates__1__isnull=True
+    )
+    return (
+        Q(Exists(rt.filter(provider_plant_id=OuterRef("provider_plant_id"), name=OuterRef("epias_name"))))
+        & ~Exists(rt[1:])
+        & (
+            (realtime_only & ~Exists(st))
+            | (~realtime_only & Exists(st.filter(provider_plant_id=OuterRef("settlement_plant_id"))) & ~Exists(st[1:]))
+        )
+    )
+
+
+def activation_candidates(now: datetime) -> QuerySet[PlantCodeProposal]:
+    # A genuine retry drops both edition stamps and keeps its decision until a result arrives.
+    invalid = (
+        Q(outcome__in=(LookupOutcome.AMBIGUOUS, LookupOutcome.NOT_FOUND))
+        | Q(outcome=LookupOutcome.PENDING, realtime_edition__isnull=False)
+        | Q(outcome=LookupOutcome.MATCHED)
+        & (
+            Q(manual_only=True)
+            | Q(operator_verified=True)
+            | (~Q(manual_error="") & Q(manual_candidates=[]))
+            | ~Q(offer_registered_name=F("epias_name"), offer_realtime_id=F("provider_plant_id"))
+        )
+    )
+    ready = Q(outcome=LookupOutcome.MATCHED, manual_error="") & _confirmed_by_directory(now)
+    return _proposals().filter(
+        _eligible(), invalid | ready, accepted_at__isnull=False,
+        verification__isnull=True, available_at__lte=now,
+    )
 
 
 def _requires_settlement() -> Q:
@@ -316,6 +356,7 @@ def _record_match(
     ):
         return
     matches = DirectoryMatches(realtime, settlement)
+    recheck_carried_acceptance(plant, connection, proposal)
     proposal.realtime_edition = rt
     proposal.settlement_edition = st
     if manual_review:

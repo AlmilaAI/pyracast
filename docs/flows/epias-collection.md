@@ -4,26 +4,26 @@
 [production-values.md](production-values.md) says which reading counts.
 
 ## Connecting a plant
-- Each plant has one connection; plants may share a code, with approval, consent, restrictions and
-  history local. Workspace administrators confirm the registered name of one unrestricted realtime
-  match (at most one settlement result). Workspace versions hash visible state only; receipts
-  identify submissions and private evidence pins code, name and IDs.
+- Plants may share codes. Each has one connection, local approval, consent, restrictions and history.
+  Workspace administrators confirm one unrestricted realtime name (at most one settlement match).
+  Versions hash visible state. Receipts identify submissions. Private evidence pins code, name and IDs.
 - One complete platform directory per source serves all workspaces: positives last six hours from
   acquisition, absence needs acquisition since the request, earlier misses share a five-minute
   recheck, newly listed codes check settlement and incomplete answers decide nothing.
 - Withdrawal ends consent; changed or lost matches replace offers; equivalent checks, delayed
   refreshes and learned settlement IDs keep consent. Pending retries pause activation; manual
   refusal alone keeps matching offers.
-- Approved confirmations connect next cycle (30s; Settings refreshes every 30s) after locking
-  both current editions. Locally blocked confirmations wait outside the batch, preserving service
-  and consent across administrator changes.
+- Only fresh matches qualify for activation each cycle (30s). Activation locks both editions,
+  rechecking identity and consent. Administrator changes preserve consent. Invalid proof needs
+  fresh confirmation.
 - Restore rechecks the interrupted code; only an equivalent first match carries consent. Changed
   evidence, absence or ambiguity ends it across retries and restorations; activation needs approval.
 - Platform disconnects hold codes until resolution or replacement; live rechecks stay private while
   collecting. Omitted settlement IDs carry only for the same meter. Manual reviews check both
   directories. Ambiguous reconnects need operator choice and confirmation, including held codes.
-- Under read committed PostgreSQL checks revisions against the locked connection and tail; repair
-  forward after cutover because independent connections prevent reversal.
+- PostgreSQL locks connections at read committed. Revisions require opening evidence consistent
+  with prior settlement updates. Only current revisions accept enrichment. Missing revisions
+  await activation. Independent connections require forward repair.
 
 ## The shared market account
 - One account serializes requests across workspaces. Missing/invalid credentials, 429 (at least one

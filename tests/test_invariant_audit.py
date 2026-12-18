@@ -862,6 +862,7 @@ def lifted(guard: Guard) -> Iterator[None]:
             # Deferred key checks the staged rows queued would block the DDL.
             cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
             cursor.execute(guard.lift)
+            cursor.execute("SET CONSTRAINTS epiasconnectionrevision_opening_evidence_chk DEFERRED")
         yield
         transaction.set_rollback(True)
 

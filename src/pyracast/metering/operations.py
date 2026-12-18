@@ -612,12 +612,15 @@ def plan_connection_write(
     retained = connection.settlement_plant_id if same_meter else None
     settlement = meter.settlement_plant_id
     scheduled = source == MeterEvidenceSource.SCHEDULED_SETTLEMENT
+    current = previous is not None and previous.revision == connection.revision
+    if not current and scheduled:
+        return unchanged
     released = is_released_connection(connection)
     if prior.hold_id is not None:
         if scheduled:
             return unchanged
         if source == MeterEvidenceSource.CONTRADICTION_RESOLUTION and resolves == prior.hold_id:
-            if released:
+            if released and current:
                 confirmed = same_meter and settlement == retained
                 return EvidenceUpdateWrite(
                     connection.revision,
@@ -656,7 +659,7 @@ def plan_connection_write(
         if settlement is not None
         else (Outcome.AMBIGUOUS if candidates else Outcome.ABSENT)
     )
-    if connection.enabled and not reason:
+    if connection.enabled and current and not reason:
         latest = prior.latest
         if (
             latest is not None
@@ -668,17 +671,13 @@ def plan_connection_write(
             return unchanged
         return EvidenceUpdateWrite(connection.revision, identifier, outcome, candidates, resolves)
     revision = connection.revision + 1
-    continues = (
-        previous is not None
-        and previous.revision == connection.revision
-        and previous.eic == meter.eic
-    )
+    continues = current and previous is not None and previous.eic == meter.eic
     return NewRevisionWrite(
         revision,
         identifier,
         previous.meter_period_start if previous and continues and not reason else revision,
         previous.code_run_start if previous and continues else revision,
-        reason,
+        reason if current else "",
         resolves,
     )
 
@@ -728,6 +727,12 @@ def _apply_connection_write(
             meter_period_start=plan.meter_period_start,
             code_run_start=plan.code_run_start,
         )
+        last_known = (
+            EpiasMeterEvidence.objects.filter(connection=connection)
+            .order_by("-known_at")
+            .values_list("known_at", flat=True)
+            .first()
+        )
         EpiasMeterEvidence.objects.create(
             connection=connection,
             connection_revision=revision,
@@ -738,7 +743,7 @@ def _apply_connection_write(
             else Outcome.ABSENT,
             settlement_plant_id=plan.settlement_plant_id,
             local_replacement_reason=plan.reason,
-            known_at=max(at, timezone.now()),
+            known_at=max(at, observed, timezone.now(), last_known or at),
             effective_at=at,
             observed_at=observed,
             operator=by.user or accepted_by,

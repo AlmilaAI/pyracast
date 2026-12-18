@@ -33,6 +33,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobStatus,
+    EpiasMeterEvidence,
     EpiasSnapshot,
     EpiasSourceKind,
     LookupOutcome,
@@ -90,6 +91,7 @@ from tests.support.meter_periods import (
     release,
     revision_rows,
     second_plant,
+    seed_revision,
     snapshot_of,
 )
 from tests.support.metering import (
@@ -392,7 +394,7 @@ def bare_connection(
 
 
 def stored(connection: EpiasConnection, revision: int, start: int, **values: Any) -> Any:
-    return EpiasConnectionRevision.objects.create(
+    return seed_revision(
         **{
             "connection": connection,
             "revision": revision,
@@ -403,6 +405,103 @@ def stored(connection: EpiasConnection, revision: int, start: int, **values: Any
             "code_run_start": start,
         }
         | values
+    )
+
+
+@pytest.mark.parametrize(
+    ("period", "identifier", "reason"),
+    [(2, 10, ""), (1, 20, ""), (2, 20, ""), (1, None, "")],
+    ids=["split", "continuation", "missing-reason", "lost-id"],
+)
+def test_opening_evidence_must_agree_with_the_enriched_predecessor(
+    monkeypatch: pytest.MonkeyPatch, period: int, identifier: int | None, reason: str
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    meter = attach(monkeypatch, plant, system.admin, NOW, Meter())
+    record_settlement_identity(meter, 10, at=NOW + HOUR)
+    EpiasConnection.objects.filter(pk=meter.pk).update(revision=2, settlement_plant_id=identifier)
+    at = NOW + 2 * HOUR
+    with pytest.raises(IntegrityError) as error, transaction.atomic():
+        revision = EpiasConnectionRevision.objects.create(
+            connection=meter,
+            revision=2,
+            provider_plant_id=7,
+            eic=CODE,
+            meter_period_start=period,
+            code_run_start=1,
+            connected_at=at,
+        )
+        EpiasMeterEvidence.objects.create(
+            connection=meter,
+            connection_revision=revision,
+            entry_kind="opening",
+            source="activation",
+            outcome="established" if identifier else "absent",
+            settlement_plant_id=identifier,
+            local_replacement_reason=reason,
+            effective_at=at,
+            observed_at=at,
+            known_at=at,
+        )
+    assert refused(error) == "23514"
+
+
+@pytest.mark.parametrize("immediate", [False, True])
+def test_a_revision_requires_opening_evidence_at_commit(
+    monkeypatch: pytest.MonkeyPatch, immediate: bool
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    meter = bare_connection(plant.pk, system.admin)
+    with pytest.raises(IntegrityError) as error, transaction.atomic():
+        EpiasConnectionRevision.objects.create(
+            connection=meter,
+            revision=1,
+            provider_plant_id=7,
+            eic=CODE,
+            meter_period_start=1,
+            code_run_start=1,
+            connected_at=NOW,
+        )
+        assert revision_rows(meter).exists()
+        if immediate:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET CONSTRAINTS epiasconnectionrevision_opening_evidence_chk IMMEDIATE"
+                )
+    assert refused(error) == "23514"
+    assert not revision_rows(meter).exists()
+
+
+@pytest.mark.parametrize("case", ["fixed", "past", "seed", "resolution"])
+def test_evidence_requires_the_current_revision_and_a_valid_source(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    meter = attach(monkeypatch, plant, system.admin, NOW, Meter())
+    first = revision_rows(meter).get()
+    if case == "past":
+        detach(monkeypatch, plant, system.admin, NOW)
+        attach(monkeypatch, plant, system.admin, NOW)
+    source = {"seed": "migration_seed", "resolution": "contradiction_resolution"}.get(
+        case, "scheduled_settlement"
+    )
+    with pytest.raises(DatabaseError) as error, transaction.atomic():
+        if case == "fixed":
+            with connection.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        EpiasMeterEvidence.objects.create(
+            connection=meter,
+            connection_revision=first,
+            entry_kind="update",
+            source=source,
+            outcome="established",
+            settlement_plant_id=10,
+            effective_at=NOW,
+            observed_at=NOW,
+            known_at=NOW,
+        )
+    assert getattr(error.value.__cause__, "sqlstate", None) == (
+        "25001" if case == "fixed" else "23514"
     )
 
 

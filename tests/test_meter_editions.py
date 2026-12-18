@@ -76,7 +76,14 @@ from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import NOW, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_directory import publish
-from tests.support.meter_periods import OTHER_CODE, Meter, attach, release, second_plant
+from tests.support.meter_periods import (
+    OTHER_CODE,
+    Meter,
+    attach,
+    release,
+    second_plant,
+    seed_revision,
+)
 from tests.support.metering import (
     NEXT_NIGHT,
     connected,
@@ -708,12 +715,11 @@ def test_product_namespaces_identity_changes_and_malformed_pages_stay_isolated(
     assert all(len(page["body_sha256"]) == 64 for page in receipt.pages)
     assert EpiasSnapshot.objects.filter(meter_publication=edition.publication).count() == 31
 
-    from pyracast.metering.models import EpiasConnectionRevision, EpiasMeterEvidence
-    from tests.support.meter_periods import seed_meter_evidence
+    from pyracast.metering.models import EpiasMeterEvidence
 
     EpiasConnection.objects.filter(pk=link.pk).update(revision=2, settlement_plant_id=99)
     link.refresh_from_db()
-    rev2 = EpiasConnectionRevision.objects.create(
+    rev2 = seed_revision(
         connection=link,
         revision=2,
         meter_period_start=2,
@@ -722,7 +728,6 @@ def test_product_namespaces_identity_changes_and_malformed_pages_stay_isolated(
         eic=link.eic,
         connected_at=NOW + HOUR,
     )
-    seed_meter_evidence(rev2)
     changed = reread(settlement, NOW + HOUR)
     changed.connection_revision = 2
     changed.provider_plant = {**changed.provider_plant, "id": 99}

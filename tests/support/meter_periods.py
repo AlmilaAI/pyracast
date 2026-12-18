@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
@@ -33,23 +34,41 @@ CODE = PROVIDER_PLANT.eic or ""
 OTHER_CODE = "40W000000000123R"
 
 
-def seed_activation(connection: EpiasConnection) -> None:
-    seed_meter_evidence(
-        EpiasConnectionRevision.objects.create(
-            connection=connection,
-            revision=connection.revision,
-            meter_period_start=connection.revision,
-            code_run_start=1,
-            provider_plant_id=connection.provider_plant_id,
-            eic=connection.eic,
-            connected_at=connection.updated_at,
-        )
+def seed_activation(
+    connection: EpiasConnection, at: datetime | None = None, *, code_run_start: int = 1
+) -> EpiasConnectionRevision:
+    return seed_revision(
+        connection=connection,
+        revision=connection.revision,
+        meter_period_start=connection.revision,
+        code_run_start=code_run_start,
+        provider_plant_id=connection.provider_plant_id,
+        eic=connection.eic,
+        connected_at=at or connection.updated_at,
     )
 
 
-def seed_meter_evidence(revision: EpiasConnectionRevision) -> EpiasMeterEvidence:
+@transaction.atomic
+def seed_revision(**values: Any) -> EpiasConnectionRevision:
+    revision = EpiasConnectionRevision.objects.create(**values)
+    previous = EpiasConnectionRevision.objects.filter(
+        connection_id=revision.connection_id, revision=revision.revision - 1
+    ).first()
+    reason = ""
+    if previous:
+        if previous.eic != revision.eic:
+            reason = "eic_changed"
+        elif previous.provider_plant_id != revision.provider_plant_id:
+            reason = "realtime_changed"
+        elif revision.meter_period_start == revision.revision:
+            reason = "settlement_changed"
+    latest = (
+        EpiasMeterEvidence.objects.filter(connection_id=revision.connection_id)
+        .order_by("-known_at")
+        .first()
+    )
     identifier = revision.connection.settlement_plant_id
-    return EpiasMeterEvidence.objects.create(
+    EpiasMeterEvidence.objects.create(
         connection=revision.connection,
         connection_revision=revision,
         entry_kind="opening",
@@ -57,10 +76,12 @@ def seed_meter_evidence(revision: EpiasConnectionRevision) -> EpiasMeterEvidence
         outcome="established" if identifier else "absent",
         settlement_plant_id=identifier,
         observed_at=revision.connected_at,
-        known_at=revision.connected_at,
+        known_at=max(revision.connected_at, latest.known_at) if latest else revision.connected_at,
+        local_replacement_reason=reason,
         effective_at=revision.connected_at,
         operator=revision.connection.connected_by,
     )
+    return revision
 
 
 def record_settlement_identity(
@@ -94,17 +115,7 @@ def meter_source(plant: Plant, actor: User, *, name: str = "Plant") -> EpiasConn
     )
     configuration = plant.current_configuration
     assert configuration
-    seed_meter_evidence(
-        EpiasConnectionRevision.objects.create(
-            connection=connection,
-            revision=connection.revision,
-            meter_period_start=1,
-            code_run_start=1,
-            provider_plant_id=connection.provider_plant_id,
-            eic=connection.eic,
-            connected_at=configuration.created_at,
-        )
-    )
+    seed_activation(connection, configuration.created_at)
     return connection
 
 

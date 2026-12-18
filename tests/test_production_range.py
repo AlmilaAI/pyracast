@@ -53,7 +53,7 @@ from tests.support.concurrency import behind_open_transaction, committed_elsewhe
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_directory import UNRELATED, publish
-from tests.support.meter_periods import seed_meter_evidence
+from tests.support.meter_periods import seed_activation
 from tests.support.metering import PROVIDER_PLANT, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, month_data
 from tests.support.method_issues import enroll
@@ -126,17 +126,7 @@ def enabled_feed(
         name=PROVIDER_PLANT.name,
         connected_by=system.admin,
     )
-    seed_meter_evidence(
-        EpiasConnectionRevision.objects.create(
-            connection=connection,
-            revision=connection.revision,
-            meter_period_start=connection.revision,
-            code_run_start=connection.revision,
-            provider_plant_id=connection.provider_plant_id,
-            eic=connection.eic,
-            connected_at=now,
-        )
-    )
+    seed_activation(connection, now, code_run_start=connection.revision)
     return system, connection
 
 
@@ -273,17 +263,7 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
         name="Other provider plant",
         connected_by=system.admin,
     )
-    seed_meter_evidence(
-        EpiasConnectionRevision.objects.create(
-            connection=second,
-            revision=second.revision,
-            meter_period_start=second.revision,
-            code_run_start=second.revision,
-            provider_plant_id=second.provider_plant_id,
-            eic=second.eic,
-            connected_at=AFTERNOON,
-        )
-    )
+    seed_activation(second, AFTERNOON, code_run_start=second.revision)
     complete_plan_discovery(first, second)
     second_match = EpiasPlant(7002, second.eic, second.name, "Other")
     initial_realtime = set(enqueue_connection(first, AFTERNOON, initial=True))

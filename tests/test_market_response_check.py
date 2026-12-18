@@ -21,7 +21,6 @@ from pyracast.metering import market_admission, market_checks, official_schedule
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
-    EpiasConnectionRevision,
     EpiasSnapshot,
     MarketAccount,
     OfficialScheduleHour,
@@ -33,6 +32,7 @@ from pyracast.metering.official_schedules import OfficialScheduleUnitInput
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.meter_periods import seed_revision
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import manual_mapping
 from tests.support.plant_operations import make_plant
@@ -280,16 +280,16 @@ def site(monkeypatch: pytest.MonkeyPatch) -> Site:
     system, plant = make_plant(monkeypatch)
     Plant.objects.filter(pk=plant.pk).update(name=PLANT_NAME)
     mapping = automatic_mapping(
-        system, plant, date(2026, 10, 1), NOW, provider_plant_id=PROVIDER_ID, unit=UNIT
+        system,
+        plant,
+        date(2026, 10, 1),
+        NOW,
+        provider_plant_id=PROVIDER_ID,
+        settlement_plant_id=SETTLEMENT_ID,
+        unit=UNIT,
     )
-    EpiasConnection.objects.filter(plant=plant).update(
-        settlement_plant_id=SETTLEMENT_ID, name=PROVIDER_NAME
-    )
+    EpiasConnection.objects.filter(plant=plant).update(name=PROVIDER_NAME)
     connection = EpiasConnection.objects.select_related("plant").get(plant=plant)
-    from pyracast.metering.models import EpiasConnectionRevision
-    from tests.support.meter_periods import seed_meter_evidence
-
-    seed_meter_evidence(EpiasConnectionRevision.objects.get(connection=connection))
     market = Market()
 
     def client(observer: market_checks.AnswerRecorder) -> EpiasClient:
@@ -1026,8 +1026,11 @@ def test_only_readings_of_the_current_meter_period_are_compared(
 ) -> None:
     stored(site)
     first = site.connection.revision
-    EpiasConnection.objects.filter(pk=site.connection.pk).update(revision=first + 1)
-    EpiasConnectionRevision.objects.create(
+    if not same_meter:
+        site.connection.settlement_plant_id = SETTLEMENT_ID + 1
+    site.connection.revision = first + 1
+    site.connection.save(update_fields=("revision", "settlement_plant_id"))
+    seed_revision(
         connection=site.connection,
         revision=first + 1,
         meter_period_start=first if same_meter else first + 1,

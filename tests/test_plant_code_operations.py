@@ -113,7 +113,7 @@ from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_directory import UNRELATED, check_proposal, publish
-from tests.support.meter_periods import Meter, attach, detach, release
+from tests.support.meter_periods import Meter, attach, detach, release, seed_revision
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.official_schedule import record_basis, stored_snapshot
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
@@ -411,10 +411,6 @@ def _create_observation(**values: Any) -> ProductionObservation:
             config.measurement_basis if config is not None else "net_export"
         )
     return ProductionObservation.objects.create(**values)
-
-
-def _create_revision(**values: Any) -> EpiasConnectionRevision:
-    return EpiasConnectionRevision.objects.create(**values)
 
 
 def test_p1_put_refuses_eic_without_changing_plant(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2647,7 +2643,7 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
         name=PLANT_A.name,
         connected_by=system.admin,
     )
-    _create_revision(
+    seed_revision(
         connection=conn,
         revision=1,
         provider_plant_id=PLANT_A.id,
@@ -2658,7 +2654,7 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
     )
     EpiasConnection.objects.filter(pk=conn.pk).update(revision=2)
     with pytest.raises(IntegrityError), transaction.atomic():
-        _create_revision(
+        seed_revision(
             connection=conn,
             revision=2,
             provider_plant_id=PLANT_A.id + 1,
@@ -2667,7 +2663,7 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
             meter_period_start=2,
             code_run_start=2,
         )
-    _create_revision(
+    seed_revision(
         connection=conn,
         revision=2,
         provider_plant_id=PLANT_A.id + 1,
@@ -2678,7 +2674,7 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
     )
     EpiasConnection.objects.filter(pk=conn.pk).update(revision=3)
     with pytest.raises(IntegrityError), transaction.atomic():
-        _create_revision(
+        seed_revision(
             connection=conn,
             revision=3,
             provider_plant_id=PLANT_B.id,
@@ -3322,6 +3318,27 @@ def _stored_confirmation(system: System, plant: Plant, code: str = CODE_A) -> Pl
     )
     proposal.refresh_from_db()
     return proposal
+
+
+def test_renamed_directory_matches_do_not_delay_a_later_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    for index in range(300):
+        _stored_confirmation(*_make_other_workspace(f"older-{index}"))
+    ready = _stored_confirmation(*_make_other_workspace("ready"), CODE_B)
+    renamed = EpiasPlant(PLANT_A.id, CODE_A, "Renamed", "Renamed")
+    directory = MarketStub(realtime=(renamed, PLANT_B), settlement=(UNRELATED,))
+    later = NOW + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    for scope in DirectoryScope:
+        assert publish(scope, directory.client(), later).status == "succeeded"
+    reconcile_market_directory(later)
+    assert (
+        PlantCodeProposal.objects.open().filter(eic=CODE_A, accepted_at=NOW).count() > PUBLISH_BATCH
+    )
+    assert reconcile_production() == [ready.pk]
+    assert EpiasConnection.objects.get().plant_id == ready.plant_id
 
 
 def test_code_wait_skips_a_whole_batch_without_backoff_or_failure(
@@ -4244,6 +4261,52 @@ def test_reconfirming_a_replacement_keeps_the_last_directory_evidence(
     settlement = _request_for_current_meter(meter, EpiasSourceKind.SETTLEMENT_INJECTION)
     assert settlement.provider_identifier == PLANT_A_ST.id
     assert (settlement.eic, settlement.directory_matched_at) == ("", None)
+
+
+@pytest.mark.parametrize("path", ["activate", "directory", "confirm"])
+def test_a_carried_confirmation_must_still_match_its_source(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    a = _live_applicant(monkeypatch)
+    restored = _restore_again(a)
+    _run_lookup(restored.pk, MarketStub())
+    assert a.state()["proposal"]["state"] == "accepted"
+    PlantCodeProposal.objects.filter(pk=restored.restored_from_id).update(
+        accepted_origin="system"
+    )
+    if path == "directory":
+        _apply_proposal(restored)
+    elif path == "confirm":
+        assert a.post("connect", a.state()).status_code == 409
+    else:
+        assert reconcile_production() == []
+    restored.refresh_from_db()
+    assert restored.accepted_at is None
+    assert restored.retired_at is None
+    assert a.state()["proposal"]["state"] == "found"
+    assert not EpiasConnection.objects.get(plant=a.plant).enabled
+    assert a.post("connect", a.state()).status_code == 200
+    assert reconcile_production() == [restored.pk]
+
+
+def test_interrupted_consent_requires_the_recorded_source_at_activation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.regions.models import AuditAction, AuditEvent
+
+    a = _live_applicant(monkeypatch)
+    found = _match_code(a, CODE_B, MarketStub())
+    assert a.post("connect", found).status_code == 200
+    restored = _restore_again(a)
+    _run_lookup(restored.pk, MarketStub())
+    assert a.state()["proposal"]["state"] == "accepted"
+    AuditEvent.objects.filter(region_id=a.plant.region_id, action=AuditAction.REGION_TRASHED).update(
+        details={"interrupted_proposal_id": restored.restored_from_id, "acceptance_source_id": None}
+    )
+    assert reconcile_production() == []
+    restored.refresh_from_db()
+    assert restored.accepted_at is None
+    assert restored.retired_at is None
 
 
 @pytest.mark.parametrize("change", ["revision", "resolution", "identity"])
