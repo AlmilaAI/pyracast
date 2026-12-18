@@ -1974,12 +1974,40 @@ def test_projection_dispatch_marks_each_sent_message_and_clears_on_failure_conte
     three[0].refresh_from_db()
     assert three[0].dispatched_at is None
 
-    # Conditional release never clears a newer dispatch stamp.
+    # Conditional release never clears a newer dispatch stamp; already-reserved jobs are skipped.
     newer = before_morning + timedelta(seconds=30)
     EpiasCollectionJob.objects.filter(pk=three[0].pk).update(dispatched_at=newer)
     metering_jobs.release_epias_dispatch(three[0].pk, before_morning)
     three[0].refresh_from_db()
     assert three[0].dispatched_at == newer
+    assert not metering_jobs.reserve_epias_dispatch(three[0].pk, before_morning)
+    with monkeypatch.context() as skip_patch:
+        skip_patch.setattr(
+            "pyracast.orchestration.dispatcher.reserve_epias_dispatch", lambda *_: False
+        )
+        skip_patch.setattr(market_actors["collect_epias"], "send", original_send)
+        assert _publish_market(market_actors, before_morning, extra_live_due=lambda *_: False) == 0
+
+    # Deferred availability and unanswered requirements also clear stale dispatch marks on claim.
+    EpiasCollectionJob.objects.filter(pk=three[0].pk).update(
+        available_at=before_morning + timedelta(minutes=1), dispatched_at=before_morning
+    )
+    assert metering_jobs.claim_epias_job(three[0].pk, before_morning) is None
+    three[0].refresh_from_db()
+    assert three[0].dispatched_at is None
+    pending_req = MeterRequirement.objects.filter(period__collection=feed).first()
+    assert pending_req is not None
+    MeterRequirement.objects.filter(pk=pending_req.pk).update(status="pending")
+    req_job = EpiasCollectionJob.objects.get(connection=linked, requirement=pending_req)
+    EpiasCollectionJob.objects.filter(pk=req_job.pk).update(
+        status="pending", available_at=before_morning, dispatched_at=before_morning
+    )
+    assert metering_jobs.claim_epias_job(req_job.pk, before_morning) is None
+    req_job.refresh_from_db()
+    assert req_job.dispatched_at is None
+    EpiasCollectionJob.objects.filter(pk=req_job.pk).update(status="superseded")
+    MeterRequirement.objects.filter(pk=pending_req.pk).update(status="superseded")
+    EpiasCollectionJob.objects.filter(pk=three[0].pk).update(available_at=before_morning)
 
     # 3. Superseded rows carry no dispatch mark across both supersede helpers.
     EpiasCollectionJob.objects.filter(pk__in=[three[1].pk, three[2].pk]).update(
@@ -2000,3 +2028,385 @@ def test_projection_dispatch_marks_each_sent_message_and_clears_on_failure_conte
     linked.supersede_open_jobs()
     three[0].refresh_from_db()
     assert (three[0].status, three[0].dispatched_at) == ("superseded", None)
+
+
+def test_projection_priority_covers_settlement_dominance_withdrawals_completeness_and_legacy_store(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from datetime import time
+    from decimal import Decimal
+    from uuid import uuid4
+
+    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.metering import period_store
+    from pyracast.metering.models import (
+        EpiasSnapshot,
+        MeterPeriod,
+        MeterPublication,
+        MeterReceipt,
+        MeterRequest,
+        MeterSubscription,
+        MeterWithdrawal,
+    )
+    from pyracast.metering.periods import publish_meter_edition, store_answer
+    from pyracast.method_forecasts.projection_priority import projection_priorities
+    from pyracast.plants.models import PlantMethodFacts
+    from tests.support.meter_acquisition import install_store, ready_projection
+    from tests.support.meter_periods import seed_activation
+    from tests.support.method_issues import enroll
+
+    at = datetime(2026, 11, 10, 5, 37, tzinfo=UTC)
+    cycle.now = at
+    assert projection_priorities([], at) == {}
+
+    today = at.astimezone(TIMEZONE).date()
+    system, plant = tracking_site(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=at - 60 * DAY, with_feed=False)
+    PlantMethodFacts.objects.create(
+        latitude=facts.latitude,
+        longitude=facts.longitude,
+        plant=plant,
+        revision=facts.revision + 1,
+        altitude_m=facts.altitude_m,
+        history_from=today - 40 * DAY,
+        recorded_at=at - 50 * DAY,
+        actor=system.admin,
+        reason="Window covering prior month and rolling days",
+    )
+    linked = meter(system, plant)
+    linked.settlement_plant_id = 77
+    linked.save(update_fields=("settlement_plant_id",))
+    seed_activation(linked)
+    MarketAccount.objects.get_or_create(pk=1)
+    config = plant.current_configuration
+    assert config is not None
+
+    rt_endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
+    )
+    st_endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/injection-quantity"
+    )
+    rt_feed = MeterCollection.objects.create(
+        source_kind="realtime_generation",
+        eic=linked.eic,
+        provider_plant_id=linked.provider_plant_id,
+        opened_at=at - 60 * DAY,
+    )
+    st_feed = MeterCollection.objects.create(
+        source_kind="settlement_injection",
+        eic=linked.eic,
+        provider_plant_id=77,
+        opened_at=at - 60 * DAY,
+    )
+    rt_sub = MeterSubscription.objects.create(
+        plant=plant,
+        connection=linked,
+        collection=rt_feed,
+        meter_period_start=1,
+        source_kind="realtime_generation",
+        entry_market_day=today - 60 * DAY,
+        entry_floor_day=today - 150 * DAY,
+        entered_at=at - 60 * DAY,
+    )
+    st_sub = MeterSubscription.objects.create(
+        plant=plant,
+        connection=linked,
+        collection=st_feed,
+        meter_period_start=1,
+        source_kind="settlement_injection",
+        entry_market_day=today - 60 * DAY,
+        entry_floor_day=today - 400 * DAY,
+        entered_at=at - 60 * DAY,
+    )
+
+    def store_period(
+        kind: str,
+        start_day: date,
+        end_day: date,
+        mwh: str,
+        when: datetime,
+        *,
+        hours: int | None = None,
+    ) -> tuple[MeterReceipt, MeterPublication]:
+        p_start = datetime.combine(start_day, time.min, TIMEZONE)
+        p_end = datetime.combine(end_day + DAY, time.min, TIMEZONE)
+        total_hours = ((end_day - start_day).days + 1) * 24
+        count = total_hours if hours is None else hours
+        req_row = MeterRequest.objects.create(
+            request_uuid=uuid4(),
+            product=kind,
+            market_zone=TIMEZONE.key,
+            endpoint=st_endpoint if kind == "settlement_injection" else rt_endpoint,
+            provider_identifier=77 if kind == "settlement_injection" else linked.provider_plant_id,
+            wire_start_day=start_day,
+            wire_end_day=end_day,
+            period_start=p_start.astimezone(UTC),
+            period_end=p_end.astimezone(UTC),
+            normalization_contract="hour-start-istanbul-v1",
+            eic=linked.eic,
+            directory_matched_at=when,
+            directory_edition_ref="edition:1",
+            requested_at=when,
+        )
+        readings = tuple(
+            EpiasReading(p_start + timedelta(hours=h), f"{(h % 24):02}:00", Decimal(mwh), None)
+            for h in range(count)
+        )
+        receipt = store_answer(
+            req_row.pk,
+            uuid4(),
+            when,
+            EpiasDay(
+                EpiasPlant(req_row.provider_identifier, linked.eic, "", ""),
+                start_day,
+                readings,
+                when,
+                '{"items": []}',
+                req_row.endpoint,
+                "settlement_injection" if kind == "settlement_injection" else "realtime_generation",
+                end_day if kind == "settlement_injection" else None,
+            ),
+        )
+        assert receipt.edition_id is not None
+        pub = publish_meter_edition(receipt.edition_id, receipt.pk, when)
+        return receipt, pub
+
+    def make_snap(
+        day: date,
+        kind: str,
+        mwh: str,
+        when: datetime,
+        *,
+        complete: bool = True,
+        pub: MeterPublication | None = None,
+    ) -> EpiasSnapshot:
+        day_start = datetime.combine(day, time.min, TIMEZONE)
+        prior_job = EpiasCollectionJob.objects.create(
+            subscription=st_sub if kind == "settlement_injection" else rt_sub,
+            plant=plant,
+            connection=linked,
+            connection_revision=linked.revision,
+            configuration=config,
+            source_kind=kind,
+            target_date=day,
+            scheduled_for=when,
+            available_at=when,
+            status="succeeded",
+            provider_plant={"id": linked.provider_plant_id, "eic": linked.eic},
+        )
+        return EpiasSnapshot.objects.create(
+            job=prior_job,
+            attempt=1,
+            target_date=day,
+            connection=linked,
+            configuration=config,
+            source_kind=kind,
+            provider_plant=prior_job.provider_plant,
+            endpoint=st_endpoint if kind == "settlement_injection" else rt_endpoint,
+            normalization_policy="hour-start-istanbul-v1",
+            meter_publication=pub,
+            collected_at=when,
+            available_at=when,
+            raw_payload={"items": []},
+            readings=[
+                {
+                    "hour": f"{h:02}:00",
+                    "period_start": (day_start + timedelta(hours=h)).isoformat(),
+                    "period_end": (day_start + timedelta(hours=h + 1)).isoformat(),
+                    "total_mwh": mwh,
+                    "sun_mwh": None,
+                }
+                for h in range(24 if complete else 12)
+            ],
+            content_sha256="a" * 64,
+            complete=complete,
+        )
+
+    def make_pending(
+        sub: MeterSubscription | None,
+        day: date,
+        *,
+        end_day: date | None = None,
+        receipt: MeterReceipt | None = None,
+        req: MeterRequirement | None = None,
+    ) -> EpiasCollectionJob:
+        return EpiasCollectionJob.objects.create(
+            subscription=sub,
+            requirement=req,
+            receipt=receipt,
+            plant=plant,
+            connection=linked,
+            connection_revision=linked.revision,
+            configuration=config,
+            source_kind=sub.source_kind if sub else "realtime_generation",
+            target_date=day,
+            period_end_day=end_day,
+            scheduled_for=at,
+            available_at=at,
+            status="pending",
+            provider_plant={"id": linked.provider_plant_id, "eic": linked.eic},
+        )
+
+    t_old = at - 5 * DAY
+    t_mid = at - 3 * DAY
+    t_new = at - timedelta(hours=1)
+    # 1. Unbound job + no-prior day + shadowed realtime (complete settlement covers day).
+    unbound = make_pending(None, today - 4 * DAY)
+    no_prior_r, _ = store_period(
+        "realtime_generation", today - 5 * DAY, today - 5 * DAY, "1.0", t_new
+    )
+    no_prior = make_pending(rt_sub, today - 5 * DAY, receipt=no_prior_r)
+
+    d_shadow = today - 6 * DAY
+    _, st_shadow_pub = store_period("settlement_injection", d_shadow, d_shadow, "4.0", t_old)
+    make_snap(d_shadow, "settlement_injection", "4.0", t_old, pub=st_shadow_pub)
+    rt_shadow_r, _ = store_period("realtime_generation", d_shadow, d_shadow, "5.0", t_new)
+    shadowed_rt = make_pending(rt_sub, d_shadow, receipt=rt_shadow_r)
+
+    # 2. Complete prior vs incomplete incoming (background), older collected_at (background),
+    # incomplete prior -> complete incoming (foreground), legacy snap (pub=None) equal vs changed.
+    d_incomp = today - 7 * DAY
+    make_snap(d_incomp, "realtime_generation", "2.0", t_mid, pub=None)
+    r_partial, _ = store_period("realtime_generation", d_incomp, d_incomp, "3.0", t_new, hours=12)
+    partial_over_complete = make_pending(rt_sub, d_incomp, receipt=r_partial)
+
+    d_older = today - 8 * DAY
+    _, p_newer = store_period("realtime_generation", d_older, d_older, "2.0", t_mid)
+    make_snap(d_older, "realtime_generation", "2.0", t_mid, pub=p_newer)
+    r_older, _ = store_period("realtime_generation", d_older, d_older, "3.0", t_old)
+    older_over_newer = make_pending(rt_sub, d_older, receipt=r_older)
+
+    d_upgrade = today - 9 * DAY
+    _, p_part = store_period("realtime_generation", d_upgrade, d_upgrade, "2.0", t_old, hours=12)
+    make_snap(d_upgrade, "realtime_generation", "2.0", t_old, complete=False, pub=p_part)
+    r_full, _ = store_period("realtime_generation", d_upgrade, d_upgrade, "2.0", t_new)
+    complete_over_partial = make_pending(rt_sub, d_upgrade, receipt=r_full)
+
+    d_legacy_eq = today - 11 * DAY
+    make_snap(d_legacy_eq, "realtime_generation", "2.0", t_old, pub=None)
+    r_leg_eq, _ = store_period("realtime_generation", d_legacy_eq, d_legacy_eq, "2.0", t_new)
+    legacy_equal = make_pending(rt_sub, d_legacy_eq, receipt=r_leg_eq)
+
+    d_legacy_chg = today - 12 * DAY
+    make_snap(d_legacy_chg, "realtime_generation", "2.0", t_old, pub=None)
+    r_leg_chg, _ = store_period("realtime_generation", d_legacy_chg, d_legacy_chg, "3.5", t_new)
+    legacy_changed = make_pending(rt_sub, d_legacy_chg, receipt=r_leg_chg)
+
+    # 3. Withdrawn prior snapshot -> replacement edition (foreground) vs same edition (background).
+    d_withdrawn = today - 13 * DAY
+    r_w_old, p_w_old = store_period("realtime_generation", d_withdrawn, d_withdrawn, "2.0", t_old)
+    make_snap(d_withdrawn, "realtime_generation", "2.0", t_old, pub=p_w_old)
+    assert r_w_old.edition is not None
+    MeterWithdrawal.objects.create(
+        edition=r_w_old.edition,
+        starts_at=r_w_old.edition.period_start,
+        ends_at=r_w_old.edition.period_end,
+        notice_reference="priority-withdrawn",
+        notice_sha256="a" * 64,
+        reason="Recalled",
+        effective_at=t_mid,
+        recorded_by=system.admin,
+    )
+    r_w_new, _ = store_period("realtime_generation", d_withdrawn, d_withdrawn, "4.5", t_new)
+    withdrawn_same = make_pending(rt_sub, d_withdrawn, receipt=r_w_old)
+    withdrawn_replaced = make_pending(rt_sub, d_withdrawn, receipt=r_w_new)
+
+    # 4. Settlement replacing realtime (foreground) and settlement replacing older settlement.
+    d_st_rt = today - 14 * DAY
+    make_snap(d_st_rt, "realtime_generation", "2.0", t_old)
+    r_st_rt, _ = store_period("settlement_injection", d_st_rt, d_st_rt, "2.1", t_new)
+    st_over_rt = make_pending(st_sub, d_st_rt, end_day=d_st_rt, receipt=r_st_rt)
+
+    d_st_st = today - 15 * DAY
+    _, p_st_old = store_period("settlement_injection", d_st_st, d_st_st, "2.0", t_old)
+    make_snap(d_st_st, "settlement_injection", "2.0", t_old, pub=p_st_old)
+    r_st_new, _ = store_period("settlement_injection", d_st_st, d_st_st, "2.8", t_new)
+    st_over_st = make_pending(st_sub, d_st_st, end_day=d_st_st, receipt=r_st_new)
+
+    # 5. MemoryPeriods store fallback (receipt_id is None).
+    store = install_store(monkeypatch)
+    d_mem = today - 16 * DAY
+    make_snap(d_mem, "realtime_generation", "2.0", t_old, pub=None)
+    p_mem = MeterPeriod.objects.create(collection=rt_feed, period_start=d_mem, period_end=d_mem)
+    req_mem = MeterRequirement.objects.create(
+        period=p_mem,
+        reason="nightly",
+        check_key=f"nightly:{d_mem.isoformat()}",
+        scheduled_for=at,
+        available_at=at,
+    )
+    mem_job = make_pending(rt_sub, d_mem, req=req_mem)
+    mem_start = datetime.combine(d_mem, time.min, TIMEZONE)
+    ready_projection(
+        store,
+        mem_job,
+        EpiasDay(
+            EpiasPlant(linked.provider_plant_id, linked.eic, "", ""),
+            d_mem,
+            tuple(
+                EpiasReading(mem_start + timedelta(hours=h), f"{h:02}:00", Decimal("6.0"), None)
+                for h in range(24)
+            ),
+            t_new,
+            '{"items": []}',
+            rt_endpoint,
+            "realtime_generation",
+        ),
+        at,
+    )
+    d_mem_missing = today - 17 * DAY
+    p_miss = MeterPeriod.objects.create(
+        collection=rt_feed, period_start=d_mem_missing, period_end=d_mem_missing
+    )
+    req_miss = MeterRequirement.objects.create(
+        period=p_miss,
+        reason="nightly",
+        check_key=f"nightly:{d_mem_missing.isoformat()}",
+        scheduled_for=at,
+        available_at=at,
+    )
+    mem_missing = make_pending(rt_sub, d_mem_missing, req=req_miss)
+
+    all_jobs = list(
+        EpiasCollectionJob.objects.filter(
+            pk__in=[
+                unbound.pk,
+                no_prior.pk,
+                shadowed_rt.pk,
+                partial_over_complete.pk,
+                older_over_newer.pk,
+                complete_over_partial.pk,
+                legacy_equal.pk,
+                legacy_changed.pk,
+                withdrawn_same.pk,
+                withdrawn_replaced.pk,
+                st_over_rt.pk,
+                st_over_st.pk,
+                mem_job.pk,
+                mem_missing.pk,
+            ]
+        ).select_related(
+            "subscription__collection",
+            "connection",
+            "configuration",
+            "plant__region",
+            "requirement",
+        )
+    )
+    monkeypatch.setattr(period_store, "store", store)
+    result = projection_priorities(all_jobs, at)
+    assert not result[unbound.pk].foreground
+    assert not result[no_prior.pk].foreground
+    assert not result[shadowed_rt.pk].foreground
+    assert not result[partial_over_complete.pk].foreground
+    assert not result[older_over_newer.pk].foreground
+    assert result[complete_over_partial.pk].foreground
+    assert not result[legacy_equal.pk].foreground
+    assert result[legacy_changed.pk].foreground
+    assert not result[withdrawn_same.pk].foreground
+    assert result[withdrawn_replaced.pk].foreground
+    assert result[st_over_rt.pk].foreground
+    assert result[st_over_st.pk].foreground
+    assert result[mem_job.pk].foreground
+    assert not result[mem_missing.pk].foreground
