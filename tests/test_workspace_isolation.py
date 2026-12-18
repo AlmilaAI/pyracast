@@ -1441,6 +1441,8 @@ def _run_history(
                 notice_sha256="d" * 64,
                 reason="Provider correction",
             )
+            if history in ("north-first", "south-first"):
+                _assert_shared_realtime_delivery(a, b, [MORNING.date() - timedelta(days=1)])
         assert not OfficialScheduleJob.objects.exists()
         if publications is not None and index == 55:
             assert _issued_manifest(a.plant, clock.now)["meter_snapshot_ids"]
@@ -1476,15 +1478,59 @@ def _run_history(
             else:
                 assert neighbor["connection"]["state"] == "connected"
                 if history in ("north-first", "south-first"):
-                    from pyracast.metering.models import MeterCollection, MeterSubscription
-
-                    feed = MeterCollection.objects.get(eic=CODE, source_kind="realtime_generation")
-                    assert set(
-                        MeterSubscription.objects.filter(collection=feed, active=True).values_list(
-                            "plant_id", flat=True
-                        )
-                    ) == {a.plant.pk, b.plant.pk}
+                    _assert_shared_realtime_delivery(
+                        a,
+                        b,
+                        [
+                            MORNING.date() - timedelta(days=offset)
+                            for offset in range(2, LIVE_METER_DAYS + 1)
+                        ],
+                    )
     return a, operator, admin, reviews
+
+
+def _assert_shared_realtime_delivery(a: Applicant, b: Applicant, days: list[date]) -> None:
+    from pyracast.metering.models import MeterCollection, MeterPeriod, MeterSubscription
+
+    feed = MeterCollection.objects.get(eic=CODE, source_kind="realtime_generation")
+    assert set(
+        MeterSubscription.objects.filter(collection=feed, active=True).values_list(
+            "plant_id", flat=True
+        )
+    ) == {a.plant.pk, b.plant.pk}
+    for day in days:
+        period = MeterPeriod.objects.select_related("latest_receipt__edition__publication").get(
+            collection=feed, period_start=day, period_end=day
+        )
+        receipt = MeterReceipt.objects.select_related("edition__publication").get(
+            request__product="realtime_generation",
+            request__provider_identifier=feed.provider_plant_id,
+            request__wire_start_day=day,
+            request__wire_end_day=day,
+            outcome="admitted",
+        )
+        assert period.latest_receipt_id == receipt.pk
+        assert receipt.edition is not None
+        publication = receipt.edition.publication
+        assert publication.receipt_id == receipt.pk
+        rows = list(
+            EpiasSnapshot.objects.select_related("connection", "job").filter(
+                connection__plant_id__in=(a.plant.pk, b.plant.pk),
+                source_kind="realtime_generation",
+                target_date=day,
+            )
+        )
+        assert len(rows) == 2
+        snapshots = {row.connection.plant_id: row for row in rows}
+        assert set(snapshots) == {a.plant.pk, b.plant.pk}
+        north, south = snapshots[a.plant.pk], snapshots[b.plant.pk]
+        assert north.pk != south.pk
+        assert north.connection_id != south.connection_id
+        assert north.job_id != south.job_id
+        for snap in (north, south):
+            assert snap.complete
+            assert snap.job.receipt_id == receipt.pk
+            assert snap.meter_publication_id == publication.pk
 
 
 def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1898,6 +1944,25 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
             and item.status == 200
         ]
         assert len(purchases) == 1
+        assert failure.period is not None
+        failure_day = datetime.fromisoformat(failure.period[0]).date()
+        shared_receipt = MeterReceipt.objects.select_related("edition__publication").get(
+            request__product="realtime_generation",
+            request__provider_identifier=71,
+            request__wire_start_day=failure_day,
+            request__wire_end_day=failure_day,
+            acquired_at=RETRY_TIME,
+            outcome="admitted",
+        )
+        assert shared_receipt.edition is not None
+        north_snapshot = EpiasSnapshot.objects.select_related("job").get(
+            connection__plant=a.plant,
+            source_kind="realtime_generation",
+            target_date=failure_day,
+        )
+        assert north_snapshot.complete
+        assert north_snapshot.job.receipt_id == shared_receipt.pk
+        assert north_snapshot.meter_publication_id == shared_receipt.edition.publication.pk
         acquired = [
             (item.endpoint, item.identity, item.period, item.opportunity, item.page)
             for owner, item in market.calls
