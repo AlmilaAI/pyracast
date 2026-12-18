@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import re
+import uuid
 from base64 import b64decode
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -22,6 +23,7 @@ from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.cache import caches
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, connections, models, transaction
 from django.test import Client
@@ -52,7 +54,7 @@ from pyracast.api.permissions import PLANT, REGION, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import request_detail
 from pyracast.connections.models import SiteBinding
-from pyracast.epias import AUTH_URL, TIMEZONE
+from pyracast.epias import AUTH_URL, TIMEZONE, EpiasClient
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
@@ -2233,6 +2235,16 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
     return calls
 
 
+@dataclass
+class _DeterministicUUID:
+    next_id: int = 1
+
+    def __call__(self) -> UUID:
+        current = self.next_id
+        self.next_id += 1
+        return UUID(int=current, version=4)
+
+
 def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     class RunTime(datetime):
         @classmethod
@@ -2270,10 +2282,7 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     patch.setattr("django.middleware.csrf._get_new_csrf_string", lambda: "a" * 32)
     for name in WEATHER_ROTATIONS:
         patch.setattr(weather_history_reconcile, name, weather_history_reconcile._Rotation())
-    ids = count(1)
-
-    def identifier() -> UUID:
-        return UUID(int=next(ids), version=4)
+    identifier = _DeterministicUUID()
 
     patch.setattr("uuid.uuid4", identifier)
     for module in (
@@ -2582,8 +2591,14 @@ def _realtime_reply(identity: int, first: datetime, now: datetime) -> MarketRepl
 
 
 @contextmanager
-def copied_history(market: Market) -> Iterator[None]:
-    # Both mornings need real commits and fresh worker connections. A savepoint cannot
+def copied_history(
+    market: Market,
+    *,
+    provider: EpiasClient | None = None,
+    applicants: Iterable[Applicant] = (),
+    clients: Iterable[Client] = (),
+) -> Iterator[None]:
+    # Forked branches need real commits and fresh worker connections. A savepoint cannot
     # isolate them. PostgreSQL requires an idle source database while copying it.
     source = connection.settings_dict["NAME"]
     assert source.startswith("test_")
@@ -2601,9 +2616,29 @@ def copied_history(market: Market) -> Iterator[None]:
                         patch.setitem(database.settings_dict, "NAME", name)
                 patch.setattr(market.clock, "now", market.clock.now)
                 patch.setattr(market.clock, "seconds", market.clock.seconds)
+                patch.setattr(market, "during", market.during)
+                patch.setattr(market, "added", market.added)
+                patch.setattr(market, "renamed", market.renamed)
+                patch.setattr(market, "settlement_id", market.settlement_id)
                 patch.setattr(market, "calls", market.calls.copy())
                 patch.setattr(market, "sign_ins", market.sign_ins.copy())
                 patch.setattr(market, "settlement_downloads", market.settlement_downloads.copy())
+                patch.setattr(market, "scenario", market.scenario)
+                patch.setattr(market, "plan_market", market.plan_market)
+                patch.setattr(market, "settlement_directory", dict(market.settlement_directory))
+                patch.setattr(market, "replies", market.replies.copy())
+                patch.setattr(market, "production_responses", market.production_responses.copy())
+                if provider is not None:
+                    patch.setattr(provider, "_ticket", provider._ticket)
+                    patch.setattr(provider, "_ticket_expires", provider._ticket_expires)
+                    patch.setattr(provider, "_rejected", provider._rejected)
+                for space in applicants:
+                    patch.setattr(space, "responses", space.responses.copy())
+                    patch.setattr(space.client, "cookies", deepcopy(space.client.cookies))
+                for client in clients:
+                    patch.setattr(client, "cookies", deepcopy(client.cookies))
+                if isinstance(uuid.uuid4, _DeterministicUUID):
+                    patch.setattr(uuid.uuid4, "next_id", uuid.uuid4.next_id)
                 patch.setattr(mail, "outbox", mail.outbox.copy())
                 for rotation in WEATHER_ROTATIONS:
                     patch.setattr(
@@ -2611,8 +2646,10 @@ def copied_history(market: Market) -> Iterator[None]:
                         rotation,
                         deepcopy(getattr(weather_history_reconcile, rotation)),
                     )
+                caches["throttle"].clear()
                 yield
         finally:
+            caches["throttle"].clear()
             connections.close_all()
             cursor.execute(sql.SQL("DROP DATABASE {}").format(target))
 
@@ -2623,11 +2660,18 @@ def drain(clock: Clock) -> None:
     background = dict(phases(actors, clock.now))["background"]
     work: list[str] = []
     for _ in range(150):
-        # Backfill admits one day at a time. Always check a full cycle before declaring idle.
-        outcome = background() if work == [METERING.actor] else None
-        if outcome is not None:
+        # Consecutive meter jobs admit one at a time. Always check a full cycle before
+        # declaring idle.
+        published = False
+        if work == [METERING.actor]:
+            outcome = background()
             assert not outcome.error
-        if outcome is None or not outcome.published:
+            if outcome.published:
+                published = True
+            elif chosen := reserve(clock.now, METERING.actor):
+                actors[METERING.actor].send(chosen[1])
+                published = True
+        if not published:
             errors = dispatch_cycle(actors, clock.now)
             assert not errors
         work.clear()
