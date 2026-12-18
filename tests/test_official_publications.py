@@ -1543,3 +1543,68 @@ def test_recheck_demands_fresh_observation_after_catalogue_failure_and_ignores_t
     hours = official_schedule_hours(plant, *kgup_day_bounds(TODAY))
     assert len(hours) == 24
     assert {row.planned_mwh for row in hours} == {Decimal("7")}
+
+
+def test_unit_evidence_rejects_empty_multi_page_and_zero_page_non_empty_days() -> None:
+    from pyracast.epias import OfficialKgupDay, OfficialKgupHour, kgup_day_bounds
+    from pyracast.metering.official_evidence import UnitIdentity, unit_evidence
+
+    unit = UnitIdentity(UNIT.organization_id, UNIT.uevcb_id, UNIT.uevcb_eic)
+    start, _ = kgup_day_bounds(TODAY)
+    hours = tuple(
+        OfficialKgupHour(start + index * HOUR, Decimal("1.000000")) for index in range(24)
+    )
+    with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
+        unit_evidence(
+            OfficialKgupDay(
+                UNIT.organization_id,
+                UNIT.uevcb_id,
+                TODAY,
+                NOW,
+                (),
+                2,
+                ("a" * 64, "b" * 64),
+            ),
+            unit,
+            TODAY,
+        )
+    with pytest.raises(EpiasError, match="invalid_epias_pagination"):
+        unit_evidence(
+            OfficialKgupDay(UNIT.organization_id, UNIT.uevcb_id, TODAY, NOW, hours, 0, ()),
+            unit,
+            TODAY,
+        )
+
+
+def test_backed_off_unpublished_request_returns_none_without_upstream_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.metering.official_acquisition import Acquisition, Scope
+    from pyracast.metering.official_evidence import UnitIdentity
+
+    _, _, provider, job = _job(monkeypatch, 1)
+    provider.failure = "missing"
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    resource = OfficialResource.objects.get(uevcb_eic=MOVED_UNIT.uevcb_eic)
+    request = OfficialRequest.objects.get(resource=resource, target_date=TODAY)
+    assert request.last_error == "unpublished_data"
+    assert request.available_at > NOW
+
+    called = False
+
+    def unexpected() -> None:
+        nonlocal called
+        called = True
+        raise AssertionError("backoff should avoid upstream calls")
+
+    acquisition = Acquisition(Clock(NOW))
+    result = acquisition.acquire(
+        Scope.plan(resource, TODAY),
+        "history",
+        unexpected,
+        UnitIdentity(MOVED_UNIT.organization_id, MOVED_UNIT.uevcb_id, MOVED_UNIT.uevcb_eic),
+    )
+    assert result is None
+    assert not called
+    assert acquisition.retry_at == request.available_at

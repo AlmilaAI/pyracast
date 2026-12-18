@@ -394,5 +394,25 @@ def test_attestation_must_name_this_product_date_and_every_page(
     for missing in ((), (replace(complete, hours=()),)):
         with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
             validate(*missing)
+    bad_energy = replace(
+        complete,
+        hours=(replace(complete.hours[0], planned_mwh=Decimal("-1")), *complete.hours[1:]),
+    )
+    with pytest.raises(EpiasError, match="invalid_epias_energy"):
+        validate(bad_energy)
+    second_unit = replace(UNIT, uevcb_id=UNIT.uevcb_id + 1, uevcb_eic="40W000000000842Z")
+    empty_second = replace(
+        day, uevcb_id=second_unit.uevcb_id, hours=(), page_count=0, page_digests=()
+    )
+    with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
+        validated_plan_publication(
+            replace(
+                read,
+                units=(UNIT, second_unit),
+                dated_units=(UNIT, second_unit),
+                days=(day, empty_second),
+            ),
+            None,
+        )
     with pytest.raises(EpiasError, match="invalid_epias_schedule_mapping"):
         validated_plan_publication(replace(read, dated_units=()), None)

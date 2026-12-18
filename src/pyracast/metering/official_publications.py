@@ -141,8 +141,6 @@ class OfficialPublications:
                     failure = error
             else:
                 if result:
-                    if result.uevcb_eic != identity.uevcb_eic:
-                        raise EpiasError(IDENTITY, retryable=False)
                     by_unit[identity.uevcb_eic] = result
         if failure:
             raise failure
@@ -162,9 +160,10 @@ class OfficialPublications:
             return unit_evidence(answer, identity, day)
 
         result = self.acquisition.acquire(Scope.plan(resource, day), self.purpose, read, identity)
-        if result and (result.organization_id, result.uevcb_id) != (
+        if result and (result.organization_id, result.uevcb_id, result.uevcb_eic) != (
             identity.organization_id,
             identity.uevcb_id,
+            identity.uevcb_eic,
         ):
             raise EpiasError(IDENTITY, retryable=False)
         return result

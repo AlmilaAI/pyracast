@@ -1015,17 +1015,16 @@ def _save_publication(
         recheck_requested_at=recheck,
         unit_evidence=[evidence(read, i) for i in range(len(read.days))],
     )
-    if read.editions:
-        OfficialInput.objects.bulk_create(
-            OfficialInput(
-                receipt=receipt,
-                edition=item,
-                uevcb_eic=unit.uevcb_eic,
-                organization_id=unit.organization_id,
-                uevcb_id=unit.uevcb_id,
-            )
-            for unit, item in zip(read.dated_units, read.editions, strict=True)
+    OfficialInput.objects.bulk_create(
+        OfficialInput(
+            receipt=receipt,
+            edition=item,
+            uevcb_eic=unit.uevcb_eic,
+            organization_id=unit.organization_id,
+            uevcb_id=unit.uevcb_id,
         )
+        for unit, item in zip(read.dated_units, read.editions, strict=True)
+    )
     return receipt
 
 
