@@ -35,13 +35,13 @@ which reading counts.
   incomplete valid answers leave gaps. Ordinary checks allow three attempts; yesterday retries
   half-hourly until 08:55, in-flight calls finish past 09:00, older rolling days get three
   publication checks and settlement waits for scheduled runs. Reopening restores unfinished checks.
-- Acquisition logs sends before transmission and commits whole periods with permit settlement;
-  publication stamps commit separately, and reconciliation recovers missing stamps and unfinished
-  settlements without resending. Identical answers share an edition; conflicting revisions and lost
-  hours stay quarantined; only confirmed `withdraw_meter_edition` notices withdraw hours. Current
-  directory editions attest request codes; verified omissions, ambiguities or contradictions block
-  new feed acquisitions (keeping held history) until newer verified evidence arrives. Requests
-  before any directory edition leave EIC and match date empty even after later confirmation.
+- Acquisition logs sends, commits whole periods with permit settlement, stamps publications
+  separately and recovers missing stamps or settlements without resending. Identical answers share
+  an edition; conflicting revisions and lost hours stay quarantined; only confirmed
+  `withdraw_meter_edition` notices withdraw hours. Current directory editions attest request codes;
+  verified omissions, ambiguities or contradictions pause feeds without cancelling checks until
+  newer verified evidence arrives; omissions schedule bounded rechecks independently of nightly
+  freshness. Pre-directory requests keep EIC and match date empty even after confirmation.
 - **Meter periods** (`src/pyracast/metering/meter_periods.py`) span consecutive revisions until gaps,
   intervening holders or changed EIC, real-time ID or established settlement ID. Subscriptions freeze
   entry floors (90 real-time days; later of 12 completed months and 366 settlement days) and project

@@ -1710,7 +1710,10 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
     assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_contradiction")
     incident = MeterIncident.objects.get(collection=feed, resolved_at__isnull=True)
     assert incident.fault_kind == "directory_contradiction"
-    assert not MeterRequirement.objects.filter(period__collection=feed, status="pending").exists()
+    from pyracast.metering.market_priority import due_requirements
+
+    assert MeterRequirement.objects.filter(period__collection=feed, status="pending").exists()
+    assert not due_requirements(t1).filter(period__collection=feed).exists()
     assert schedule_night(feed.pk, NEXT_NIGHT) == []
     assert EpiasSnapshot.objects.filter(connection=link, target_date=held_day).exists()
 
@@ -1850,8 +1853,10 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
         mid_calls = respond(mid, httpx.Response(200, json={"items": items(TARGET, 24)}))
         acquire(mid_req, t7)
     feed.refresh_from_db()
+    mid_req.refresh_from_db()
     assert mid_calls == []
     assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_contradiction")
+    assert (mid_req.status, mid_req.attempts) == ("pending", 0)
 
     # 5. Receipt reconstruction refuses mismatched EICs and unpublished editions, and
     # _reconcile_feed ignores stopped feeds or stale editions cleanly.
@@ -1958,3 +1963,217 @@ def test_same_night_deduplication_requires_complete_acquisition_made_that_night(
     assert not MeterRequirement.objects.filter(
         period=complete_req.period, reason="nightly"
     ).exists()
+
+
+def test_directory_omission_pauses_checks_and_requests_bounded_recheck_until_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import time
+    from typing import cast
+
+    from django.utils import timezone
+
+    from pyracast.epias import EpiasClient, EpiasPlant
+    from pyracast.metering import directory_reconcile, period_store
+    from pyracast.metering.directory_models import (
+        DirectoryHead,
+        DirectoryRefresh,
+        DirectoryRefreshStatus,
+        DirectoryScope,
+    )
+    from pyracast.metering.directory_reconcile import reconcile_market_directory
+    from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_directory import (
+        NEGATIVE_RECHECK,
+        _publish,
+        _validated,
+        run_market_directory_refresh,
+    )
+    from pyracast.metering.market_priority import DIRECTORY, due_requirements
+    from pyracast.metering.models import MeterIncident, MeterSubscription
+    from tests.support.market_directory import UNRELATED
+    from tests.support.metering import FixtureClient, connected
+
+    class Directory(FixtureClient):
+        def __init__(self, rows: tuple[EpiasPlant, ...]) -> None:
+            super().__init__()
+            self.rows = rows
+
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return self.rows
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    _, _, link = connected(monkeypatch)
+    sub = MeterSubscription.objects.get(connection=link, source_kind="realtime_generation")
+    feed = sub.collection
+    matched_row = EpiasPlant(feed.provider_plant_id, feed.eic, "Solar", "SOL")
+
+    # Schedule night at 01:00 Istanbul so yesterday has an open nightly check.
+    night_day = NEXT_NIGHT.astimezone(TIMEZONE).date()
+    t_0100 = datetime.combine(night_day, time(1, 0), TIMEZONE)
+    monkeypatch.setattr(timezone, "now", lambda: t_0100)
+    schedule_night(feed.pk, t_0100)
+    yesterday_req = MeterRequirement.objects.get(
+        period__collection=feed,
+        period__period_start=night_day - DAY,
+        status="pending",
+    )
+
+    # A shortened valid directory answer at 01:00 omits the plant's ID while settlement stays fresh.
+    rt_head, _ = DirectoryHead.objects.get_or_create(scope=DirectoryScope.REALTIME)
+    st_head, _ = DirectoryHead.objects.get_or_create(scope=DirectoryScope.SETTLEMENT)
+    _publish(rt_head, _validated(DirectoryScope.REALTIME, (UNRELATED,), t_0100))
+    _publish(st_head, _validated(DirectoryScope.SETTLEMENT, (UNRELATED,), t_0100))
+    reconcile_market_directory(t_0100)
+
+    feed.refresh_from_db()
+    yesterday_req.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_omitted")
+    # Pending requirements are paused (kept pending), never cancelled or superseded.
+    assert yesterday_req.status == "pending"
+    assert not due_requirements(t_0100).filter(period__collection=feed).exists()
+    # An omission immediately schedules a bounded recheck minutes later independently of
+    # the night's 6h freshness window; immediate ordinary demand pulls it forward to now.
+    recheck = DirectoryRefresh.objects.get(
+        scope=DirectoryScope.REALTIME, status=DirectoryRefreshStatus.PENDING
+    )
+    assert recheck.available_at == t_0100 + NEGATIVE_RECHECK
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    request_directory_refresh((DirectoryScope.REALTIME,), t_0100, available_at=t_0100 + timedelta(minutes=2))
+    recheck.refresh_from_db()
+    assert recheck.available_at == t_0100 + timedelta(minutes=2)
+    DirectoryRefresh.objects.filter(pk=recheck.pk).update(available_at=t_0100 + NEGATIVE_RECHECK)
+
+    # Run bounded rechecks while the omission persists; after OMISSION_RECHECK_LIMIT newer
+    # editions the automatic omission recheck stops.
+    limit = directory_reconcile.OMISSION_RECHECK_LIMIT
+    current_time = t_0100
+    for attempt in range(limit):
+        current_time = current_time + NEGATIVE_RECHECK
+        monkeypatch.setattr(timezone, "now", lambda at=current_time: at)
+        reserved = reserve(current_time)
+        assert reserved is not None
+        assert reserved[0] == DIRECTORY
+        assert DirectoryRefresh.objects.get(pk=reserved[1]).scope == DirectoryScope.REALTIME
+        assert run_market_directory_refresh(
+            reserved[1],
+            now=current_time,
+            client=cast(EpiasClient, Directory((UNRELATED,))),
+            require_reservation=True,
+        )
+        reconcile_market_directory(current_time)
+        feed.refresh_from_db()
+        assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_omitted")
+        has_next = DirectoryRefresh.objects.filter(
+            scope=DirectoryScope.REALTIME, status=DirectoryRefreshStatus.PENDING
+        ).exists()
+        assert has_next is (attempt + 1 < limit)
+
+    # First newer verified edition restoring the plant's identity automatically resumes the
+    # feed and continues yesterday's preserved pending check without loss.
+    t_recover = current_time + NEGATIVE_RECHECK
+    monkeypatch.setattr(timezone, "now", lambda: t_recover)
+    _publish(rt_head, _validated(DirectoryScope.REALTIME, (matched_row, UNRELATED), t_recover))
+    reconcile_market_directory(t_recover)
+    feed.refresh_from_db()
+    yesterday_req.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("active", "")
+    assert not MeterIncident.objects.filter(collection=feed, resolved_at__isnull=True).exists()
+    assert yesterday_req.status == "pending"
+    assert due_requirements(t_recover).filter(pk=yesterday_req.pk).exists()
+    respond(monkeypatch, httpx.Response(200, json={"items": items(night_day - DAY, 24)}))
+    acquire(yesterday_req, t_recover)
+    assert yesterday_req.status == "completed"
+
+
+def test_directory_block_preserves_undated_d90_initial_past_next_day_horizon(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typing import cast
+
+    from django.utils import timezone
+
+    from pyracast.epias import EpiasClient, EpiasPlant
+    from pyracast.metering import period_store
+    from pyracast.metering.directory_models import (
+        DirectoryRefresh,
+        DirectoryRefreshStatus,
+        DirectoryScope,
+    )
+    from pyracast.metering.directory_reconcile import reconcile_market_directory
+    from pyracast.metering.market_priority import due_requirements
+    from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterSubscription
+    from tests.support.market_directory import UNRELATED, publish
+    from tests.support.meter_periods import OTHER_CODE
+    from tests.support.metering import FixtureClient, connected
+
+    class Directory(FixtureClient):
+        def __init__(self, rows: tuple[EpiasPlant, ...]) -> None:
+            super().__init__()
+            self.rows = rows
+
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return self.rows
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    _, _, link = connected(monkeypatch)
+    sub = MeterSubscription.objects.get(connection=link, source_kind="realtime_generation")
+    feed = sub.collection
+    d90 = sub.entry_floor_day
+    d90_req = MeterRequirement.objects.get(
+        period__collection=feed, period__period_start=d90, reason="initial", status="pending"
+    )
+    d90_job = EpiasCollectionJob.objects.get(connection=link, requirement=d90_req)
+    matched_row = EpiasPlant(feed.provider_plant_id, feed.eic, "Solar", "SOL")
+    reassigned = EpiasPlant(feed.provider_plant_id, OTHER_CODE, "Other", "OTH")
+
+    # Contradiction blocks the feed today without cancelling D-90 or requesting an immediate
+    # omission recheck.
+    t_block = NOW + timedelta(minutes=10)
+    monkeypatch.setattr(timezone, "now", lambda: t_block)
+    assert (
+        publish(
+            DirectoryScope.REALTIME, cast(EpiasClient, Directory((reassigned, UNRELATED))), t_block
+        ).status
+        == "succeeded"
+    )
+    reconcile_market_directory(t_block)
+
+    feed.refresh_from_db()
+    d90_req.refresh_from_db()
+    d90_job.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_contradiction")
+    assert d90_req.status == "pending"
+    assert d90_job.status == "pending"
+    assert not due_requirements(t_block).filter(pk=d90_req.pk).exists()
+    assert not DirectoryRefresh.objects.filter(
+        scope=DirectoryScope.REALTIME, status=DirectoryRefreshStatus.PENDING
+    ).exists()
+
+    # Next day (tomorrow's 90-day horizon no longer includes d90): newer verified directory
+    # resumes the feed and the preserved undated D-90 initial requirement still collects and
+    # projects into the subscriber's frozen floor.
+    t_tomorrow = t_block + DAY
+    monkeypatch.setattr(timezone, "now", lambda: t_tomorrow)
+    assert (
+        publish(
+            DirectoryScope.REALTIME,
+            cast(EpiasClient, Directory((matched_row, UNRELATED))),
+            t_tomorrow,
+        ).status
+        == "succeeded"
+    )
+    reconcile_market_directory(t_tomorrow)
+
+    feed.refresh_from_db()
+    d90_req.refresh_from_db()
+    assert (feed.status, feed.block_reason) == ("active", "")
+    assert d90_req.status == "pending"
+    assert due_requirements(t_tomorrow).filter(pk=d90_req.pk).exists()
+    respond(monkeypatch, httpx.Response(200, json={"items": items(d90, 24)}))
+    acquire(d90_req, t_tomorrow)
+    assert d90_req.status == "completed"
+    assert d90_req.attempt_ended_at is not None
+    assert run_epias_job(d90_job.pk, now=d90_req.attempt_ended_at)
+    assert EpiasSnapshot.objects.filter(job=d90_job, target_date=d90, complete=True).exists()

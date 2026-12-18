@@ -93,7 +93,9 @@ def request_directory_refresh(
     now: datetime,
     *,
     observed: dict[DirectoryScope, DirectoryEdition] | None = None,
+    available_at: datetime | None = None,
 ) -> None:
+    ready_at = now if available_at is None else available_at
     current = lock_directory_heads_for_share() if observed is not None else {}
     for scope in sorted(set(scopes)):
         if observed is not None and current.get(scope) != observed.get(scope):
@@ -103,9 +105,16 @@ def request_directory_refresh(
             status=DirectoryRefreshStatus.FAILED, finished_at__gt=now - FAILED_REFRESH_COOLDOWN
         ).exists():
             continue
-        refreshes.filter(status__in=OPEN_REFRESH).get_or_create(
-            scope=scope, defaults={"requested_at": now, "available_at": now}
+        refresh, created = refreshes.filter(status__in=OPEN_REFRESH).get_or_create(
+            scope=scope, defaults={"requested_at": now, "available_at": ready_at}
         )
+        if (
+            not created
+            and refresh.status == DirectoryRefreshStatus.PENDING
+            and ready_at < refresh.available_at
+        ):
+            refresh.available_at = ready_at
+            refresh.save(update_fields=("available_at",))
 
 
 @dataclass(frozen=True)

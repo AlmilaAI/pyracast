@@ -23,9 +23,12 @@ from pyracast.metering.directory_models import (
     DirectoryEdition,
     DirectoryEntry,
     DirectoryHead,
+    DirectoryRefresh,
+    DirectoryRefreshStatus,
     DirectoryScope,
 )
 from pyracast.metering.market_directory import (
+    NEGATIVE_RECHECK,
     edition_is_fresh_for_positive,
     edition_proves_absence,
     entries,
@@ -76,6 +79,7 @@ SCOPE_KIND = {
 LOCAL_VERIFICATION_BATCH = 25
 LOCAL_PROPOSAL_BATCH = 50
 LOCAL_CONNECTION_BATCH = 50
+OMISSION_RECHECK_LIMIT = 3
 logger = logging.getLogger(__name__)
 _proposal_errors = Deferrals(BACK_OFF)
 _connection_errors = Deferrals(BACK_OFF)
@@ -123,8 +127,8 @@ def block_feed_for_directory(feed: MeterCollection, fault: Fault, now: datetime)
             )
         )
     MeterRequirement.objects.filter(
-        period__collection=feed, status=RequirementState.PENDING
-    ).update(status=RequirementState.SUPERSEDED, dispatched_at=None)
+        period__collection=feed, status=RequirementState.PENDING, dispatched_at__isnull=False
+    ).update(dispatched_at=None)
     incidents = open_meter_incidents().filter(
         collection=feed,
         period__isnull=True,
@@ -300,6 +304,34 @@ def _needs_recheck(heads: Heads) -> Q:
     )
 
 
+def _omission_recheck_scopes(now: datetime, heads: Heads) -> dict[DirectoryScope, datetime]:
+    omitted = (
+        open_meter_incidents()
+        .filter(
+            period__isnull=True,
+            fault_kind=Fault.OMITTED,
+            collection__status=CollectionState.BLOCKED_DIRECTORY,
+            collection__block_reason=Fault.OMITTED,
+        )
+        .values("collection__source_kind")
+        .annotate(latest_opened=Max("opened_at"))
+    )
+    due: dict[DirectoryScope, datetime] = {}
+    for row in omitted:
+        scope = ST if row["collection__source_kind"] == EpiasSourceKind.SETTLEMENT_INJECTION else RT
+        opened_at = row["latest_opened"]
+        editions_after = DirectoryEdition.objects.filter(
+            scope=scope, acquired_at__gt=opened_at
+        ).count()
+        failed_after = DirectoryRefresh.objects.filter(
+            scope=scope, status=DirectoryRefreshStatus.FAILED, requested_at__gte=opened_at
+        ).count()
+        if editions_after + failed_after < OMISSION_RECHECK_LIMIT:
+            head = heads.get(scope)
+            due[scope] = max(now, head.acquired_at + NEGATIVE_RECHECK) if head is not None else now
+    return due
+
+
 def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
     fresh = _fresh(heads, now)
     demand: set[DirectoryScope] = set()
@@ -365,6 +397,9 @@ def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
             demand.add(ST)
     if demand:
         request_directory_refresh(demand, now, observed=heads)
+    for scope, ready_at in _omission_recheck_scopes(now, heads).items():
+        if scope not in demand:
+            request_directory_refresh((scope,), now, observed=heads, available_at=ready_at)
 
 
 def _fair[M: models.Model](rows: QuerySet[M], limit: int, order: str) -> list[M]:
