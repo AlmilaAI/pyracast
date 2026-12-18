@@ -477,6 +477,11 @@ def workspace_code_payload(
     return {"connection": connection, "proposal": proposal}
 
 
+def _version_digest(payload: dict[str, object]) -> bytes:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).digest()
+
+
 def _state_version(
     connection: ConnectionState,
     proposal: ProposalState,
@@ -567,12 +572,7 @@ def _state_version(
                 "accepted": False,
                 "review_reason": needs_review.review_reason,
             }
-    encoded = json.dumps(
-        {"connection": conn_payload, "proposal": prop_payload},
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    return _version_digest({"connection": conn_payload, "proposal": prop_payload}).hex()
 
 
 @dataclass(frozen=True)
@@ -673,9 +673,7 @@ def acceptance_matches(
 
 
 def _workspace_version(connection: ConnectionState, proposal: ProposalState) -> str:
-    payload = workspace_code_payload(connection, proposal)
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(encoded).hexdigest()
+    return _version_digest(workspace_code_payload(connection, proposal)).hex()
 
 
 def workspace_code_state(plant: Plant) -> PlantCodeState:
