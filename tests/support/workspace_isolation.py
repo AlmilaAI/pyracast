@@ -3312,8 +3312,13 @@ def reconcile_directory_at(now: datetime) -> None:
     from pyracast.metering.market_priority import DIRECTORY
 
     reconcile_market_directory(now)
-    while (work := reserve(now, DIRECTORY)) is not None:
-        assert run_market_directory_refresh(work[1], now=now, require_reservation=True)
+    while True:
+        ran = False
+        while (work := reserve(now, DIRECTORY)) is not None:
+            assert run_market_directory_refresh(work[1], now=now, require_reservation=True)
+            ran = True
+        if not ran:
+            return
         reconcile_market_directory(now)
 
 
