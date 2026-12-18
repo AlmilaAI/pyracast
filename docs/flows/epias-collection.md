@@ -27,23 +27,24 @@
 
 ## Meter readings
 - Each provider, EIC, product, ID, public scope, zone and hour contract shares one feed. Opening
-  seeds promoted non-withdrawn editions and requests remaining 90 real-time days or 12 settlement
-  months; feeds outlive plants. Projection pins receipts, skips equal complete snapshots and serves
-  reconnects/edits from held answers.
+  excludes fully withdrawn editions before selecting promoted winners, requesting remaining 90
+  real-time days/12 settlement months; feeds outlive plants. Projection pins receipts, skips equal
+  complete snapshots and serves reconnects/edits from held answers.
 - Istanbul time governs labels and 00:00–09:00 collection ([IRRADIANCE.md](../IRRADIANCE.md)).
-  Nightly work refreshes seven days and two completed months (three Mondays) unless acquired complete
-  that night, repairing 31 older gaps newest-first. Sent pages count unless refused for credentials
-  or 429; three charged nights without valid replies open an incident; incomplete valid replies leave
-  gaps. Ordinary checks get three attempts; yesterday retries half-hourly until 08:55 (in-flight
-  calls finish past 09:00), older rolling days get three publication checks, settlement waits for
-  scheduled runs, and reopening restores unfinished checks.
-- Acquisition logs sends pre-transmission and commits whole periods with permit settlement;
-  publication stamps commit separately, and reconciliation recovers missing stamps and unfinished
-  settlements without resending. Identical replies share an edition; conflicting revisions and lost
-  hours quarantine; only confirmed `withdraw_meter_edition` notices withdraw hours. Current
-  directories attest request codes; verified omissions, ambiguities or contradictions block new feed
-  reads (keeping history) until newer evidence arrives. Pre-directory requests leave EIC and match
-  date empty even after confirmation.
+  Nightly refreshes cover seven days and two completed months (three Mondays) unless acquired
+  complete that night, repairing 31 older gaps newest-first. Sent pages count unless refused for
+  credentials or 429; three charged nights without valid replies open an incident; valid incomplete
+  replies leave gaps. Ordinary checks get three attempts; yesterday retries half-hourly until 08:55
+  (in-flight calls finish past 09:00), older rolling days get three publication checks, settlement
+  waits for scheduled runs, and reopening restores unfinished checks.
+- Acquisition logs sends, commits whole periods with permit settlement, stamps publications
+  separately and recovers missing stamps/settlements without resending. Identical replies share an
+  edition; conflicting revisions/lost hours quarantine while the last admitted receipt stays
+  projectable until replaced/withdrawn; only `withdraw_meter_edition` withdraws hours. Current
+  directories attest request codes; omissions/ambiguities/contradictions pause feeds (keeping
+  history, preserving checks) until newer verified evidence arrives, with bounded omission rechecks
+  regardless of nightly freshness. Pre-directory requests keep EIC/match date empty even after
+  confirmation.
 - **Meter periods** (`src/pyracast/metering/meter_periods.py`) span consecutive local revisions until
   local gaps or changed EIC, real-time ID or settlement ID (established, or a confirmed retry's
   retained absent ID). Subscriptions freeze entry floors (90 real-time days; later of 12 completed

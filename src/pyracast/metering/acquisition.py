@@ -448,12 +448,46 @@ def _receipt_cause(stored: MeterReceipt) -> EpiasError:
     )
 
 
+def _retry_at(
+    req: MeterRequirement,
+    now: datetime,
+    *,
+    requested_at: datetime,
+    recorded_at: datetime,
+    pause: datetime | None,
+    free: bool,
+    cancelled: bool,
+    armed: bool,
+) -> datetime:
+    if (
+        cancelled
+        and req.period.collection.status == CollectionState.BLOCKED_DIRECTORY
+        and not armed
+    ):
+        return now
+    if free and pause:
+        return pause
+    if cancelled and req.retry_until is not None:
+        return max(
+            now,
+            next_attempt_start(
+                requested_at, requested_at + NIGHT_RETRY_DELAY, req.retry_until, LEASE
+            ),
+        )
+    return job_retry_at(
+        recorded_at,
+        req.attempts,
+        pause,
+        minimum=NIGHT_RETRY_DELAY if req.retry_until else timedelta(),
+    )
+
+
 def _retry(req: MeterRequirement, now: datetime, at: datetime, *, terminal: bool = False) -> None:
     end = req.retry_until
     req.available_at = (
         next_attempt_start(now, at, end, LEASE, pause_until=req.provider_pause_until) if end else at
     )
-    if req.period.collection.status != CollectionState.ACTIVE:
+    if req.period.collection.status == CollectionState.STOPPED:
         req.status = RequirementState.SUPERSEDED
     elif (
         terminal
@@ -464,6 +498,7 @@ def _retry(req: MeterRequirement, now: datetime, at: datetime, *, terminal: bool
     else:
         req.status = RequirementState.PENDING
     req.active_meter_request = None
+    req.dispatched_at = None
     release(req)
     req.save()
     if req.status != RequirementState.PENDING:
@@ -516,27 +551,21 @@ def _settle(claim: Claim, clock: Clock, answer: Receipt | Exception) -> None:
     pause, limited = provider_cooldown(now, answer)
     req.provider_pause_until = pause
     free = limited or isinstance(answer, EpiasCredentialsError)
-    if free or not pages.filter(armed_at__isnull=False).exists():
+    armed = pages.filter(armed_at__isnull=False).exists()
+    if free or not armed:
         req.attempts -= 1
     if tx and str(outcome) in RESPONSE_FAULTS:
         record_fault(req.period, Fault(outcome), now, tx)
     cancelled = isinstance(answer, EpiasError) and answer.args[0] == "market_request_cancelled"
-    at = (
-        pause
-        if free and pause
-        else max(
-            now,
-            next_attempt_start(
-                claim.request.requested_at,
-                claim.request.requested_at + NIGHT_RETRY_DELAY,
-                req.retry_until,
-                LEASE,
-            ),
-        )
-        if cancelled and req.retry_until is not None
-        else job_retry_at(
-            now, req.attempts, pause, minimum=NIGHT_RETRY_DELAY if req.retry_until else timedelta()
-        )
+    at = _retry_at(
+        req,
+        now,
+        requested_at=claim.request.requested_at,
+        recorded_at=now,
+        pause=pause,
+        free=free,
+        cancelled=cancelled,
+        armed=armed,
     )
     _retry(
         req,
@@ -609,30 +638,21 @@ def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
         pause, limited = provider_cooldown(stored.recorded_at, cause)
         req.provider_pause_until = pause
         free = limited or stored.outcome == MeterReceiptOutcome.CREDENTIALS
-        if free or not pages.filter(armed_at__isnull=False).exists():
+        armed = pages.filter(armed_at__isnull=False).exists()
+        if free or not armed:
             req.attempts -= 1
         if tx and str(outcome) in RESPONSE_FAULTS:
             record_fault(req.period, Fault(outcome), now, tx)
         cancelled = stored.error_code == "market_request_cancelled"
-        at = (
-            pause
-            if free and pause
-            else max(
-                now,
-                next_attempt_start(
-                    claim.request.requested_at,
-                    claim.request.requested_at + NIGHT_RETRY_DELAY,
-                    req.retry_until,
-                    LEASE,
-                ),
-            )
-            if cancelled and req.retry_until is not None
-            else job_retry_at(
-                stored.recorded_at,
-                req.attempts,
-                pause,
-                minimum=NIGHT_RETRY_DELAY if req.retry_until else timedelta(),
-            )
+        at = _retry_at(
+            req,
+            now,
+            requested_at=claim.request.requested_at,
+            recorded_at=stored.recorded_at,
+            pause=pause,
+            free=free,
+            cancelled=cancelled,
+            armed=armed,
         )
         _retry(
             req,

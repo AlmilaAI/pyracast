@@ -61,10 +61,11 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   a new generation; sign-in and each data page arm before send. Retries restart at page one.
   Retained receipts finish interrupted claims without repurchasing.
 - Public completion commits before private delivery. Projections recheck plant, configuration,
-  connection revision and active subscription without using a market permit. Deadline-bearing
-  projections go first; older held-history projections run as background work under morning
-  live-work protection, marked dispatched once until claimed, completed or expired. Dispatch
-  reconciles missed deliveries from held answers.
+  connection revision and active subscription without using a market permit. Priority follows the
+  day's present obligation: yesterday and actionable corrections inside the forecast input window
+  run foreground with the present deadline; every other held day runs as guarded background work,
+  marked per sent message and cleared on send failure, unsuccessful claim, supersede or expiry.
+  Dispatch reconciles missed deliveries from held answers.
 
 ## Clock ladder
 

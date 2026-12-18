@@ -236,6 +236,7 @@ class EpiasConnection(models.Model):
             lease_token=None,
             lease_expires_at=None,
             active_meter_request=None,
+            dispatched_at=None,
         )
 
     def disable(
@@ -867,6 +868,7 @@ class EpiasCollectionJob(models.Model):
     def supersede_configuration(cls, configuration_id: int) -> None:
         cls.objects.filter(configuration_id=configuration_id, status=EpiasJobStatus.PENDING).update(
             status=EpiasJobStatus.SUPERSEDED,
+            dispatched_at=None,
         )
 
     class Meta:

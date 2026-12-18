@@ -9,10 +9,8 @@ from django.db.models import Exists, F, OuterRef, Q, QuerySet
 
 from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import (
-    ANSWERED,
     OPEN,
     CollectionState,
-    Coverage,
     MeterCollection,
     MeterPeriod,
     MeterRequirement,
@@ -35,7 +33,12 @@ from pyracast.metering.models import (
     MeterReceiptOutcome,
 )
 from pyracast.metering.operations import locked_metering_plant
-from pyracast.metering.requirements import reopen_collection, seed_collection
+from pyracast.metering.requirements import (
+    admitted_requirement,
+    fully_withdrawn_editions_for_feed,
+    reopen_collection,
+    seed_collection,
+)
 from pyracast.plants.models import MeasurementBasis, PlantConfiguration
 from pyracast.plants.operations import configuration_is_current
 
@@ -233,7 +236,7 @@ def ensure_subscriptions(
 
 
 def _needed(
-    sub: MeterSubscription, link: EpiasConnection, config: PlantConfiguration
+    sub: MeterSubscription, link: EpiasConnection, config: PlantConfiguration, now: datetime
 ) -> QuerySet[MeterRequirement]:
     if config.measurement_basis != MeasurementBasis.NET_EXPORT:
         return MeterRequirement.objects.none()
@@ -243,10 +246,16 @@ def _needed(
         subscription=sub, configuration=config, connection_revision=link.revision
     )
     candidates = MeterRequirement.objects.filter(
-        period__collection=feed, period__period_end__gte=start, status__in=(*ANSWERED, *OPEN)
-    ).exclude(status__in=ANSWERED, period__coverage_state=Coverage.CONFLICT)
+        Q(status__in=OPEN) | admitted_requirement(),
+        period__collection=feed,
+        period__period_end__gte=start,
+    )
+    if excluded := fully_withdrawn_editions_for_feed(feed, now):
+        candidates = candidates.exclude(receipt__edition_id__in=excluded)
     latest = candidates.filter(
-        status__in=ANSWERED, period_id=OuterRef("period_id"), generation__gt=OuterRef("generation")
+        admitted_requirement(),
+        period_id=OuterRef("period_id"),
+        generation__gt=OuterRef("generation"),
     )
     candidates = candidates.filter(Q(status__in=OPEN) | ~Exists(latest))
     delivered = EpiasCollectionJob.objects.filter(
@@ -264,13 +273,13 @@ def _needed(
 
 
 def _needed_held_periods(
-    sub: MeterSubscription, link: EpiasConnection, config: PlantConfiguration
+    sub: MeterSubscription, link: EpiasConnection, config: PlantConfiguration, now: datetime
 ) -> QuerySet[MeterPeriod]:
     if config.measurement_basis != MeasurementBasis.NET_EXPORT:
         return MeterPeriod.objects.none()
     start = private_start(sub, config).astimezone(TIMEZONE).date()
     feed = sub.collection
-    answered = MeterRequirement.objects.filter(period_id=OuterRef("pk"), status__in=ANSWERED)
+    answered = MeterRequirement.objects.filter(admitted_requirement(), period_id=OuterRef("pk"))
     existing = EpiasCollectionJob.objects.filter(
         subscription=sub,
         configuration=config,
@@ -289,18 +298,20 @@ def _needed_held_periods(
         receipt_id=OuterRef("latest_receipt_id"),
         status="succeeded",
     )
-    return (
+    rows = (
         MeterPeriod.objects.filter(
             collection=feed,
             period_end__gte=start,
             latest_receipt__outcome=MeterReceiptOutcome.ADMITTED,
             latest_receipt__edition__publication__isnull=False,
         )
-        .exclude(coverage_state=Coverage.CONFLICT)
         .exclude(Exists(answered))
         .exclude(Exists(existing))
         .exclude(Exists(delivered))
     )
+    if excluded := fully_withdrawn_editions_for_feed(feed, now):
+        rows = rows.exclude(latest_receipt__edition_id__in=excluded)
+    return rows
 
 
 def _queue(
@@ -314,7 +325,7 @@ def _queue(
     existing = EpiasCollectionJob.objects.filter(
         subscription=sub, configuration=config, connection_revision=link.revision
     )
-    candidates = _needed(sub, link, config)
+    candidates = _needed(sub, link, config, now)
     if requirement_id is not None:
         candidates = candidates.filter(pk=requirement_id)
         existing.filter(
@@ -355,7 +366,7 @@ def _queue(
             )
         )
     if requirement_id is None and len(jobs) < 128:
-        held = _needed_held_periods(sub, link, config)
+        held = _needed_held_periods(sub, link, config, now)
         existing.filter(
             requirement__isnull=True,
             status="superseded",
@@ -455,8 +466,8 @@ def reconcile_projections(
             ):
                 project_held(sub.pk, now, requirement.pk)
         elif (
-            _needed(sub, sub.connection, config).exists()
-            or _needed_held_periods(sub, sub.connection, config).exists()
+            _needed(sub, sub.connection, config, now).exists()
+            or _needed_held_periods(sub, sub.connection, config, now).exists()
         ):
             project_held(sub.pk, now)
 
@@ -540,7 +551,7 @@ def batched_expected_meter_delivery_days(
             current += DAY
 
     private = EpiasCollectionJob.objects.filter(
-        Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
+        admitted_requirement("requirement__") | Q(requirement__isnull=True, receipt__isnull=False),
         subscription_id__in=bounds,
         configuration_id=F("plant__current_configuration_id"),
         connection_id=F("subscription__connection_id"),

@@ -1768,11 +1768,12 @@ def test_first_reconcile_after_release_preserves_established_connections_and_bou
     from tests.support.metering import PROVIDER_PLANT
 
     def publish_scopes(*scopes: DirectoryScope) -> None:
-        for scope in scopes:
-            request_directory_refresh([scope], market.now)
-            work = reserve(market.now, DIRECTORY)
-            assert work is not None
+        request_directory_refresh(scopes, market.now)
+        ran = False
+        while (work := reserve(market.now, DIRECTORY)) is not None:
+            ran = True
             assert run_market_directory_refresh(work[1], now=market.now, require_reservation=True)
+        assert ran
         reconcile_market_directory(market.now)
 
     fourth = "40W0000000000030"

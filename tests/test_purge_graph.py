@@ -777,12 +777,12 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
             assert not field.name.endswith("_id")
 
 
-def _seed_directories() -> None:
+def _seed_directories(provider_plant_id: int = 7) -> None:
     class Directory(FixtureClient):
         name = "Public"
 
         def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
-            return (EpiasPlant(7, CODE, self.name, "S"),)
+            return (EpiasPlant(provider_plant_id, CODE, self.name, "S"),)
 
     client = Directory()
     for name in ("Public", "Renamed"):
@@ -925,7 +925,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         _market_records(neighbor, remaining, "remaining", OTHER_CODE)
         client = client_for(neighbor.member)
         answers = _market_answers(client, neighbor, remaining)
-    _seed_directories()
+    _seed_directories(2)
     preserved = database_fingerprint()
     system, plant = make_plant(monkeypatch, label="outgoing", eic=CODE, mounting_type="tracking")
     seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)

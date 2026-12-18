@@ -1,4 +1,5 @@
 from calendar import monthrange
+from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import batched
 from typing import Any
@@ -111,6 +112,42 @@ def _reconcile_legacy_publications(apps: StateApps, now: datetime) -> None:
         )
 
 
+def _fully_withdrawn_editions(
+    meter_withdrawal: Any, kind: str, provider_id: int, now: datetime
+) -> set[int]:
+    bounds: dict[int, tuple[datetime, datetime]] = {}
+    spans: dict[int, list[tuple[datetime, datetime]]] = defaultdict(list)
+    rows = meter_withdrawal.objects.filter(
+        effective_at__lte=now,
+        edition__provider="epias",
+        edition__product=kind,
+        edition__market_zone=_ISTANBUL.key,
+        edition__provider_identifier=provider_id,
+        edition__normalization_contract=_CONTRACT,
+    ).values_list(
+        "edition_id",
+        "edition__period_start",
+        "edition__period_end",
+        "starts_at",
+        "ends_at",
+    )
+    for edition_id, period_start, period_end, starts_at, ends_at in rows:
+        bounds[edition_id] = (period_start, period_end)
+        spans[edition_id].append((starts_at, ends_at))
+    excluded: set[int] = set()
+    for edition_id, (period_start, period_end) in bounds.items():
+        covered_until = period_start
+        for start, end in sorted(spans[edition_id]):
+            if start > covered_until:
+                break
+            if end > covered_until:
+                covered_until = end
+            if covered_until >= period_end:
+                excluded.add(edition_id)
+                break
+    return excluded
+
+
 def _seed_feed(
     apps: StateApps,
     kind: str,
@@ -137,37 +174,30 @@ def _seed_feed(
         defaults={"status": "active", "opened_at": now},
     )
     settlement = kind == _SETTLEMENT
-    withdrawn = Exists(
-        MeterWithdrawal.objects.filter(
-            edition_id=OuterRef("edition_id"),
-            effective_at__lte=now,
-        )
+    excluded = _fully_withdrawn_editions(MeterWithdrawal, kind, provider_id, now)
+    receipt_query = MeterReceipt.objects.filter(
+        outcome="admitted",
+        edition_id__isnull=False,
+        edition__provider="epias",
+        edition__product=kind,
+        edition__market_zone=_ISTANBUL.key,
+        edition__provider_identifier=provider_id,
+        edition__normalization_contract=_CONTRACT,
+        edition__publication__available_at__lte=now,
+        recorded_at__lte=now,
+        request__eic=eic,
     )
-    receipt_query = (
-        MeterReceipt.objects.filter(
-            outcome="admitted",
-            edition_id__isnull=False,
-            edition__provider="epias",
-            edition__product=kind,
-            edition__market_zone=_ISTANBUL.key,
-            edition__provider_identifier=provider_id,
-            edition__normalization_contract=_CONTRACT,
-            edition__publication__available_at__lte=now,
-            recorded_at__lte=now,
-            request__eic=eic,
-        )
-        .annotate(_withdrawn=withdrawn)
-        .order_by(
-            "edition__wire_start_day",
-            "edition__wire_end_day",
-            "-acquired_at",
-            "-recorded_at",
-            "-pk",
-        )
-        .distinct("edition__wire_start_day", "edition__wire_end_day")
-    )
+    if excluded:
+        receipt_query = receipt_query.exclude(edition_id__in=excluded)
     if not settlement:
         receipt_query = receipt_query.filter(edition__wire_end_day=F("edition__wire_start_day"))
+    receipt_query = receipt_query.order_by(
+        "edition__wire_start_day",
+        "edition__wire_end_day",
+        "-acquired_at",
+        "-recorded_at",
+        "-pk",
+    ).distinct("edition__wire_start_day", "edition__wire_end_day")
     held: dict[tuple[date, date], tuple[int, bool, int, int, datetime]] = {}
     for (
         receipt_id,
@@ -178,7 +208,6 @@ def _seed_feed(
         reported_hours,
         recorded_at,
         published_at,
-        is_withdrawn,
     ) in receipt_query.values_list(
         "pk",
         "edition__wire_start_day",
@@ -188,10 +217,7 @@ def _seed_feed(
         "edition__reported_hours",
         "recorded_at",
         "edition__publication__available_at",
-        "_withdrawn",
     ).iterator(chunk_size=_CHUNK):
-        if is_withdrawn:
-            continue
         checked_at = max(recorded_at, published_at)
         held[(start_day, end_day)] = (
             receipt_id,

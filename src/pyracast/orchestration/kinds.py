@@ -27,6 +27,7 @@ from pyracast.method_forecasts.morning_opportunities import deliver_morning_oppo
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shadow
+from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
@@ -63,6 +64,7 @@ METERING = JobKind(
         admit_background=partial(
             admit_background_projection, extra_live_due=morning_opportunity_open
         ),
+        classify=projection_priorities,
     ),
     priority=10,
 )
@@ -152,6 +154,7 @@ def _market_deliver(extra_live_due: ExtraLiveDue) -> dict[str, Callable[[int], N
         METERING.actor: partial(
             deliver_epias,
             admit_background=partial(admit_background_projection, extra_live_due=extra_live_due),
+            classify=projection_priorities,
         ),
         METER_ACQUISITION.actor: partial(
             acquire_meter_period, admit=admit_production, extra_live_due=extra_live_due

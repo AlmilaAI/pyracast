@@ -1318,6 +1318,8 @@ def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_
     attested_day = cutover_day - 6 * DAY
     in_horizon_committed_day = cutover_day - 7 * DAY
     out_horizon_committed_day = cutover_day - 105 * DAY
+    withdrawn_outside_day = cutover_day - 102 * DAY
+    interval_withdrawn_day = cutover_day - 8 * DAY
     rt_identity = {"id": 820, "eic": LIVE_EIC, "name": "Plant 820", "short_name": ""}
 
     monkeypatch.setattr(timezone, "now", lambda: cutover_now)
@@ -1462,6 +1464,109 @@ def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_
                 active_meter_request_id=receipt.request_id,
             )
 
+        # Case 4: eligible A followed by fully withdrawn B outside horizon -> A must win;
+        # interval-withdrawn B keeps B's unaffected hours.
+        _, outside_a_receipt, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=withdrawn_outside_day,
+            end_day=withdrawn_outside_day,
+            at=cutover_now - 4 * DAY,
+            value="6.25",
+        )
+        outside_b_ed, _, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=withdrawn_outside_day,
+            end_day=withdrawn_outside_day,
+            at=cutover_now - 3 * DAY,
+            value="7.25",
+        )
+        historical_create(
+            old,
+            MeterWithdrawal,
+            edition_id=outside_b_ed.pk,
+            starts_at=outside_b_ed.period_start,
+            ends_at=outside_b_ed.period_start + timedelta(hours=12),
+            notice_reference="cutover-full-withdrawal-part-1",
+            notice_sha256="c" * 64,
+            reason="Full recall first half",
+            effective_at=cutover_now - DAY,
+            recorded_by_id=system.admin.pk,
+        )
+        historical_create(
+            old,
+            MeterWithdrawal,
+            edition_id=outside_b_ed.pk,
+            starts_at=outside_b_ed.period_start + timedelta(hours=12),
+            ends_at=outside_b_ed.period_end,
+            notice_reference="cutover-full-withdrawal-part-2",
+            notice_sha256="e" * 64,
+            reason="Full recall second half",
+            effective_at=cutover_now - DAY,
+            recorded_by_id=system.admin.pk,
+        )
+        _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=interval_withdrawn_day,
+            end_day=interval_withdrawn_day,
+            at=cutover_now - 4 * DAY,
+            value="8.0",
+        )
+        interval_b_ed, interval_b_receipt, _ = _seed_publication(
+            old,
+            kind=RT,
+            eic=LIVE_EIC,
+            provider_id=820,
+            start_day=interval_withdrawn_day,
+            end_day=interval_withdrawn_day,
+            at=cutover_now - 3 * DAY,
+            value="8.5",
+        )
+        historical_create(
+            old,
+            MeterWithdrawal,
+            edition_id=interval_b_ed.pk,
+            starts_at=interval_b_ed.period_start,
+            ends_at=interval_b_ed.period_start + timedelta(hours=6),
+            notice_reference="cutover-interval-withdrawal",
+            notice_sha256="d" * 64,
+            reason="Partial morning recall",
+            effective_at=cutover_now - DAY,
+            recorded_by_id=system.admin.pk,
+        )
+        historical_create(
+            old,
+            MeterWithdrawal,
+            edition_id=interval_b_ed.pk,
+            starts_at=interval_b_ed.period_start + timedelta(hours=2),
+            ends_at=interval_b_ed.period_start + timedelta(hours=4),
+            notice_reference="cutover-interval-overlap",
+            notice_sha256="f" * 64,
+            reason="Overlapping subset recall",
+            effective_at=cutover_now - DAY,
+            recorded_by_id=system.admin.pk,
+        )
+        historical_create(
+            old,
+            MeterWithdrawal,
+            edition_id=interval_b_ed.pk,
+            starts_at=interval_b_ed.period_start + timedelta(hours=10),
+            ends_at=interval_b_ed.period_start + timedelta(hours=11),
+            notice_reference="cutover-interval-gap",
+            notice_sha256="1" * 64,
+            reason="Disjoint afternoon recall",
+            effective_at=cutover_now - DAY,
+            recorded_by_id=system.admin.pk,
+        )
+
         with CaptureQueriesContext(connection) as queries:
             forward()
 
@@ -1489,6 +1594,18 @@ def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_
             MeterPeriod.objects.get(collection=feed, period_start=attested_day).latest_receipt_id
             == attested_receipt.pk
         )
+        assert (
+            MeterPeriod.objects.get(
+                collection=feed, period_start=withdrawn_outside_day
+            ).latest_receipt_id
+            == outside_a_receipt.pk
+        )
+        assert (
+            MeterPeriod.objects.get(
+                collection=feed, period_start=interval_withdrawn_day
+            ).latest_receipt_id
+            == interval_b_receipt.pk
+        )
 
         # Committed legacy receipts were published, hydrated as held, and never queued for fetch.
         for day, receipt in (
@@ -1510,6 +1627,7 @@ def test_cutover_reconciles_committed_legacy_receipts_agrees_with_hydration_and_
             (attested_day, "3"),
             (in_horizon_committed_day, "4.5"),
             (out_horizon_committed_day, "5.5"),
+            (withdrawn_outside_day, "6.25"),
         ):
             snap = EpiasSnapshot.objects.get(connection_id=link.pk, target_date=day)
             assert snap.complete
