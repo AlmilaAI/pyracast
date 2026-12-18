@@ -46,8 +46,8 @@ from pyracast.orchestration.kinds import (
     WORKER_QUEUES,
     register_actors,
 )
+from pyracast.plants.approval import decide_review
 from pyracast.plants.models import CalibrationRun, MethodIssue, MountingType
-from pyracast.regions.models import Region, RegionStatus
 from pyracast.trash import trash_region
 from pyracast.update_clock import morning_of, update_windows
 from tests.support.concurrency import committed_elsewhere, paused_in
@@ -302,7 +302,7 @@ def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes
     jobs.exclude(pk=job.pk).update(status="completed")
     jobs.filter(pk=job.pk).update(available_at=NOW, retry_until=None, background=False)
     assert live_work_open(NOW)
-    Region.objects.filter(pk=other.region_id).update(status=RegionStatus.SUSPENDED)
+    assert decide_review(system.admin, other.region_id, "suspend", reason="Verify the meter")
 
     assert live_work_open(NOW)
     dispatcher.dispatch_epias(register_actors(StubBroker()), now=NOW)

@@ -1191,7 +1191,16 @@ def test_confirmed_withdrawal_masks_effective_readers_and_preserves_historical_i
     ids = repair_connection(link, config, NEXT_NIGHT)
     MeterRequirement.objects.filter(reason="nightly", status="pending").update(status="completed")
     repair = EpiasCollectionJob.objects.get(pk__in=ids, target_date=day)
-    assert collect(repair, daily(job, "3"), NEXT_NIGHT)
+    assert not collect(repair, daily(job, "3"), NEXT_NIGHT)
+    repair.refresh_from_db()
+    assert repair.status == "superseded"
+    assert not EpiasSnapshot.objects.filter(job=repair).exists()
+    assert repair.requirement_id is not None
+    req = MeterRequirement.objects.select_related("receipt", "period").get(pk=repair.requirement_id)
+    assert req.status == "completed"
+    assert req.receipt is not None
+    assert (req.receipt.outcome, req.receipt.edition_id) == ("admitted", third.pk)
+    assert req.period.repair_nights_used == 0
     assert MeterEdition.objects.count() == 3
     assert not values(NEXT_NIGHT + HOUR)
     following = repair_connection(link, config, NEXT_NIGHT + 24 * HOUR)

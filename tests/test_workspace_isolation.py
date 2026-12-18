@@ -3296,20 +3296,24 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
         from pyracast.metering.market_directory import _publish, _validated
 
-        rt_head, _ = DirectoryHead.objects.get_or_create(scope=DirectoryScope.REALTIME)
-        _publish(
-            rt_head,
-            _validated(
-                DirectoryScope.REALTIME,
-                (
-                    EpiasPlant(72, CODE, "Solar 72", "72"),
-                    EpiasPlant(83, OTHER_CODE, "Solar 83", "83"),
+        def publish_realtime() -> None:
+            rt_head, _ = DirectoryHead.objects.get_or_create(scope=DirectoryScope.REALTIME)
+            _publish(
+                rt_head,
+                _validated(
+                    DirectoryScope.REALTIME,
+                    (
+                        EpiasPlant(72, CODE, "Solar 72", "72"),
+                        EpiasPlant(83, OTHER_CODE, "Solar 83", "83"),
+                    ),
+                    clock.now,
                 ),
-                clock.now,
-            ),
-        )
+            )
+
+        publish_realtime()
         drain(clock)
         clock.advance(timedelta(days=1, hours=17))
+        publish_realtime()
         reconcile_directory_at(clock.now)
         for job in EpiasCollectionJob.objects.filter(
             connection=link, source_kind="settlement_injection", status="pending"
