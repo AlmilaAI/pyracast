@@ -540,12 +540,16 @@ def _batch[M: models.Model](
     return 0
 
 
-def reconcile_market_directory(now: datetime) -> None:
-    heads = {
+def _current_heads() -> Heads:
+    return {
         DirectoryScope(row.scope): row.current_edition
         for row in DirectoryHead.objects.select_related("current_edition")
         if row.current_edition is not None
     }
+
+
+def reconcile_market_directory(now: datetime) -> None:
+    heads = _current_heads()
     fresh = _fresh(heads, now)
     available = _actionable(fresh)
     invalid = (

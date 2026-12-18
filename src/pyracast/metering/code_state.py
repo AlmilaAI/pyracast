@@ -655,14 +655,18 @@ def acceptance_matches(
     return isinstance(state, FoundProposal) and intact_identity(proposal)
 
 
+def _workspace_version(connection: ConnectionState, proposal: ProposalState) -> str:
+    payload = workspace_code_payload(connection, proposal)
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def workspace_code_state(plant: Plant) -> PlantCodeState:
     connection, proposal = _load_connection_and_proposal(plant)
     visible = None if is_hidden_operator_check(connection, proposal) else proposal
     live = _connection_state(connection)
     offer = _proposal_state(plant, connection, visible, as_unaccepted=False)
-    payload = workspace_code_payload(live, offer)
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return PlantCodeState(live, offer, hashlib.sha256(encoded).hexdigest())
+    return PlantCodeState(live, offer, _workspace_version(live, offer))
 
 
 def reviewed_market_code_from_review(plant: Plant, review: CodeReview) -> ReviewedMarketCode | None:
