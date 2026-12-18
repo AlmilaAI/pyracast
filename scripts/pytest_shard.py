@@ -5,7 +5,8 @@ import re
 from collections import defaultdict
 from collections.abc import Generator
 from dataclasses import dataclass
-from math import isfinite
+from fractions import Fraction
+from math import ceil, fsum, isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
@@ -38,6 +39,17 @@ def parse_shard(value: str) -> tuple[int, int]:
     return index, count
 
 
+def module_pieces(
+    name: str, group: list[str], weight: float, mean: float, *, measured: bool
+) -> list[tuple[float, str, int, list[str]]]:
+    if not measured or mean <= 0 or weight <= mean or len(group) == 1:
+        return [(weight, name, 0, group)]
+    pieces = min(len(group), ceil(Fraction(weight) / Fraction(mean)))
+    share = weight / pieces
+    # Strided slices interleave parametrised cases of one test function across pieces.
+    return [(share, name, slot, group[slot::pieces]) for slot in range(pieces)]
+
+
 def selected_nodes(
     nodes: list[str], index: int, count: int, *, durations: Path = DURATIONS
 ) -> list[str]:
@@ -48,19 +60,27 @@ def selected_nodes(
         json.loads(durations.read_text(encoding="utf-8")) if durations.is_file() else {}
     )
     known = groups.keys() & timings.keys()
+    measured_total = fsum(timings[name] for name in sorted(known))
     measured_count = sum(len(groups[name]) for name in known)
-    seconds_per_test = (
-        sum(timings[name] for name in sorted(known)) / measured_count if measured_count else 1.0
-    )
-    weights = {
-        name: timings.get(name, len(group) * seconds_per_test) for name, group in groups.items()
-    }
+    seconds_per_test = measured_total / measured_count if measured_count else 1.0
+    mean = measured_total / count
+    units = [
+        unit
+        for name, group in groups.items()
+        for unit in module_pieces(
+            name,
+            group,
+            timings.get(name, len(group) * seconds_per_test),
+            mean,
+            measured=name in known,
+        )
+    ]
     shards: list[list[str]] = [[] for _ in range(count)]
     totals = [0.0] * count
-    for name in sorted(groups, key=lambda name: (-weights[name], name)):
+    for weight, _, _, piece in sorted(units, key=lambda unit: (-unit[0], unit[1], unit[2])):
         target = min(range(count), key=lambda slot: (totals[slot], slot))
-        shards[target].extend(groups[name])
-        totals[target] += weights[name]
+        shards[target].extend(piece)
+        totals[target] += weight
     return sorted(shards[index - 1])
 
 
