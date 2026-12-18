@@ -6,6 +6,7 @@ from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import holding
 from pyracast.forecasts.jobs.ready import ready_jobs
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
+from pyracast.metering.collection_models import ANSWERED
 from pyracast.metering.market_admission import shared_provider_pause_until
 from pyracast.metering.market_priority import (
     delivery_days_open,
@@ -13,6 +14,7 @@ from pyracast.metering.market_priority import (
     provider_pause_ended,
 )
 from pyracast.metering.models import (
+    EpiasCollectionJob,
     EpiasJobStatus,
     MeterRequirement,
     OfficialRequest,
@@ -77,6 +79,17 @@ def live_work_open(now: datetime) -> bool:
             holding(EpiasJobStatus.RUNNING, now)
             | Q(pk__in=due_requirements(now).values("pk"))
             | Q(pk__in=due_requirements(lookahead).values("pk"))
+        )
+        .exists()
+        or EpiasCollectionJob.objects.filter(
+            Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
+            subscription__active=True,
+            background=False,
+            plant__region__tenant__is_internal=False,
+        )
+        .filter(
+            holding(EpiasJobStatus.RUNNING, now)
+            | Q(status=EpiasJobStatus.PENDING, available_at__lte=lookahead)
         )
         .exists()
         or _official_schedule_work(now)

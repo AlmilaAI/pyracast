@@ -18,7 +18,7 @@ from pyracast.metering.collection_models import (
     MeterRequirement,
     MeterSubscription,
 )
-from pyracast.metering.market_calendar import entry_floor
+from pyracast.metering.market_calendar import entry_floor, istanbul_nightly_window
 from pyracast.metering.meter_periods import (
     meter_period_start,
     settlement_collection_eligible,
@@ -319,9 +319,9 @@ def _queue(
         candidates = candidates.filter(pk=requirement_id)
         existing.filter(
             requirement_id=requirement_id, status="pending", attempts=0, available_at__lt=now
-        ).update(available_at=now)
+        ).update(available_at=now, dispatched_at=None)
     existing.filter(status="superseded", requirement__in=candidates).update(
-        status="pending", available_at=now
+        status="pending", available_at=now, dispatched_at=None
     )
     provider = {
         "id": feed.provider_plant_id,
@@ -360,10 +360,17 @@ def _queue(
             requirement__isnull=True,
             status="superseded",
             receipt_id__in=held.values("latest_receipt_id"),
-        ).update(status="pending", available_at=now)
+        ).update(status="pending", available_at=now, dispatched_at=None)
+        window = istanbul_nightly_window(now)
+        yesterday = now.astimezone(TIMEZONE).date() - DAY
         remaining = 128 - len(jobs)
         for period in held.select_related("latest_receipt").order_by("-period_start")[:remaining]:
             receipt = cast(MeterReceipt, period.latest_receipt)
+            urgent_held = (
+                window is not None
+                and feed.source_kind == REALTIME
+                and period.period_start == yesterday
+            )
             jobs.append(
                 EpiasCollectionJob(
                     subscription=sub,
@@ -378,8 +385,8 @@ def _queue(
                     period_end_day=period.period_end if feed.source_kind == SETTLEMENT else None,
                     scheduled_for=max(receipt.recorded_at, config.created_at, link.updated_at),
                     available_at=now,
-                    background=True,
-                    retry_until=None,
+                    background=not urgent_held,
+                    retry_until=window[1] if urgent_held and window is not None else None,
                     provider_plant=provider,
                 )
             )

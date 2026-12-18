@@ -142,5 +142,19 @@ def admit_production(job_id: int, now: datetime) -> bool:
     )
 
 
+def background_projections_allowed(
+    now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
+    return not live_priority(now) and not (
+        extra_live_due is not None and extra_live_due(now, now + LEASE)
+    )
+
+
+def admit_background_projection(
+    _job_id: int, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+) -> bool:
+    return background_projections_allowed(Clock(now).now(), extra_live_due=extra_live_due)
+
+
 def mark_background_served(plant_id: int, now: datetime) -> None:
     Plant.objects.filter(pk=plant_id).update(last_background_served_at=now)

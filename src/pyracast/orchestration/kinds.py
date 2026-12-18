@@ -18,6 +18,7 @@ from pyracast.metering.official_schedule_discovery import (
 from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
 from pyracast.metering.runtime import deliver_epias
 from pyracast.method_forecasts.background_admission import (
+    admit_background_projection,
     admit_production,
     admit_production_import,
     mark_background_served,
@@ -54,7 +55,17 @@ COLLECTION = JobKind(
 CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration, priority=40)
 REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification, priority=50)
 OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail, priority=10)
-METERING = JobKind("collect_epias", "epias", deliver_epias, priority=10)
+METERING = JobKind(
+    "collect_epias",
+    "epias",
+    partial(
+        deliver_epias,
+        admit_background=partial(
+            admit_background_projection, extra_live_due=morning_opportunity_open
+        ),
+    ),
+    priority=10,
+)
 METER_ACQUISITION = JobKind(
     "acquire_meter_period",
     METERING.queue,
@@ -138,6 +149,10 @@ WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
 
 def _market_deliver(extra_live_due: ExtraLiveDue) -> dict[str, Callable[[int], None]]:
     return {
+        METERING.actor: partial(
+            deliver_epias,
+            admit_background=partial(admit_background_projection, extra_live_due=extra_live_due),
+        ),
         METER_ACQUISITION.actor: partial(
             acquire_meter_period, admit=admit_production, extra_live_due=extra_live_due
         ),

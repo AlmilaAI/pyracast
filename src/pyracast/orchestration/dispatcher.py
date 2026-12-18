@@ -34,7 +34,10 @@ from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
-from pyracast.method_forecasts.background_admission import BackgroundKind
+from pyracast.method_forecasts.background_admission import (
+    BackgroundKind,
+    background_projections_allowed,
+)
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
@@ -168,7 +171,10 @@ def _publish_market(
         kind, work_id = chosen
         actors[kind].send(work_id)
         published += 1
-    for job_id in pending_epias_ids(now, limit=10):
+    allow_background = background_projections_allowed(now, extra_live_due=live_due)
+    for job_id in pending_epias_ids(
+        now, limit=10, include_background=allow_background, reserve=True
+    ):
         actors[METERING.actor].send(job_id)
         published += 1
     return published
