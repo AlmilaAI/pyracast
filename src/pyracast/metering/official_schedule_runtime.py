@@ -358,7 +358,9 @@ def deliver_official_schedule(job_id: int) -> None:
 
 def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
     candidates = OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now))
-    if ScheduleDiscoveryJob.objects.filter(due(now)).exists():
+    if ScheduleDiscoveryJob.objects.filter(
+        due(now), connection_revision__connection__plant__region__tenant__is_internal=False
+    ).exists():
         candidates = candidates.filter(retry_until__gt=now)
     return candidates
 

@@ -20,6 +20,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
+from pyracast.accounts.models import Tenant
 from pyracast.background import clock as job_clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
@@ -168,9 +169,9 @@ def production_job(
     return job
 
 
-def tracking_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
+def tracking_site(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> tuple[System, Plant]:
     with monkeypatch.context() as clock:
-        system, plant = neutral_plant(clock)
+        system, plant = neutral_plant(clock, label=label)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     plant.refresh_from_db()
     return system, plant
@@ -876,6 +877,7 @@ def test_recent_weather_precedes_older_weather_and_older_weather_precedes_past_d
         "discovery",
         "mapped_discovery_with_backfill",
         "mapped_discovery_with_daily_plan",
+        "internal_discovery_with_backfill",
         "future",
         "queued",
         "running",
@@ -901,14 +903,21 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
         "paused",
         "mapped_discovery_with_backfill",
         "mapped_discovery_with_daily_plan",
+        "internal_discovery_with_backfill",
     }:
+        if market_work == "internal_discovery_with_backfill":
+            internal_system, internal_plant = tracking_site(monkeypatch, label="internal")
+            Tenant.objects.filter(pk=internal_system.tenant.pk).update(is_internal=True)
+            discovery_connection = meter(internal_system, internal_plant, settlement=True)
+        else:
+            discovery_connection = linked
         revision = EpiasConnectionRevision.objects.create(
-            connection=linked,
-            revision=linked.revision,
-            meter_period_start=linked.revision,
-            code_run_start=linked.revision,
-            provider_plant_id=linked.provider_plant_id,
-            eic=linked.eic,
+            connection=discovery_connection,
+            revision=discovery_connection.revision,
+            meter_period_start=discovery_connection.revision,
+            code_run_start=discovery_connection.revision,
+            provider_plant_id=discovery_connection.provider_plant_id,
+            eic=discovery_connection.eic,
             connected_at=NOW,
         )
         discovery = ScheduleDiscoveryJob.objects.create(
@@ -958,6 +967,11 @@ def test_only_actionable_or_admitted_first_kgup_work_has_priority_over_weather(
     else:
         job.refresh_from_db()
         assert job.dispatched_at == (NOW - STEP if market_work == "queued" else None)
+        if market_work == "internal_discovery_with_backfill":
+            discovery.refresh_from_db()
+            assert discovery.dispatched_at is None
+            assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
+            assert cycle.messages("epias") == [("collect_first_kgup", job.pk)]
 
 
 @pytest.mark.parametrize("with_weather", [True, False], ids=["weather", "past-day"])
