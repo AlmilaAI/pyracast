@@ -415,7 +415,8 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
             ):
                 continue
             existing.status = RequirementState.SUPERSEDED
-            existing.save(update_fields=("status",))
+            existing.dispatched_at = None
+            existing.save(update_fields=("status", "dispatched_at"))
         reason = CheckReason.REPAIR if repair else CheckReason.NIGHTLY
         pending.append(
             MeterRequirement(

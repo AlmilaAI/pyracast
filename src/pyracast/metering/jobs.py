@@ -1,14 +1,14 @@
 import hashlib
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TypedDict, cast
 
 from django.db import transaction
-from django.db.models import F, Q, QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -25,6 +25,7 @@ from pyracast.metering.collection_models import (
     MeterPeriod,
     MeterSubscription,
 )
+from pyracast.metering.market_calendar import istanbul_nightly_window
 from pyracast.metering.market_priority import eligible_meter_jobs, open_meter_jobs
 from pyracast.metering.meter_periods import settlement_collection_eligible
 from pyracast.metering.models import (
@@ -47,6 +48,34 @@ LEASE_DURATION = ACTORS["collect_epias"].lease
 # A job awaiting publication waits for EPIAS, not for a worker.
 WAITING = (EpiasJobStatus.PENDING,)
 type ProjectionAdmission = Callable[[int, datetime], bool]
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionPriority:
+    foreground: bool
+    deadline: datetime | None
+
+
+type ProjectionClassifier = Callable[
+    [Sequence[EpiasCollectionJob], datetime], dict[int, ProjectionPriority]
+]
+
+
+def default_projection_priorities(
+    jobs: Sequence[EpiasCollectionJob], now: datetime
+) -> dict[int, ProjectionPriority]:
+    yesterday = now.astimezone(TIMEZONE).date() - timedelta(days=1)
+    window = istanbul_nightly_window(now)
+    deadline = window[1] if window is not None else None
+    result: dict[int, ProjectionPriority] = {}
+    for job in jobs:
+        end_day = job.period_end_day or job.target_date
+        covers_yesterday = job.target_date <= yesterday <= end_day
+        result[job.pk] = ProjectionPriority(
+            foreground=covers_yesterday,
+            deadline=deadline if covers_yesterday else None,
+        )
+    return result
 
 
 @dataclass(frozen=True)
@@ -163,6 +192,7 @@ def claim_epias_job(
     now: datetime,
     *,
     admit_background: ProjectionAdmission | None = None,
+    classify: ProjectionClassifier | None = None,
 ) -> EpiasLease | None:
     clock = Clock(now)
     with transaction.atomic():
@@ -171,9 +201,13 @@ def claim_epias_job(
         if (
             job is None
             or job.status not in (EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)
-            or job.available_at > now
             or held(job, EpiasJobStatus.RUNNING, now)
         ):
+            return None
+        if job.available_at > now:
+            if job.status == EpiasJobStatus.PENDING and job.dispatched_at is not None:
+                job.dispatched_at = None
+                job.save(update_fields=("dispatched_at",))
             return None
         if (
             job.requirement
@@ -181,6 +215,9 @@ def claim_epias_job(
             and job_collects_current_meter(job, job.connection)
             and eligible_meter_jobs().filter(pk=job.pk).exists()
         ):
+            if job.dispatched_at is not None:
+                job.dispatched_at = None
+                job.save(update_fields=("dispatched_at",))
             return None
         if not _current(job):
             job.status = EpiasJobStatus.SUPERSEDED
@@ -189,7 +226,13 @@ def claim_epias_job(
             release(job)
             job.save()
             return None
-        if job.background and admit_background is not None and not admit_background(job.pk, now):
+        classifier = classify or default_projection_priorities
+        priority = classifier((job,), now)[job.pk]
+        if (
+            not priority.foreground
+            and admit_background is not None
+            and not admit_background(job.pk, now)
+        ):
             if job.dispatched_at is not None:
                 job.dispatched_at = None
                 job.save(update_fields=("dispatched_at",))
@@ -285,7 +328,7 @@ def _normalized_readings(
     return normalized
 
 
-def _readings_equal(existing: list[dict[str, object]], incoming: list[dict[str, object]]) -> bool:
+def readings_equal(existing: list[dict[str, object]], incoming: list[dict[str, object]]) -> bool:
     return existing == incoming or _normalized_readings(existing) == _normalized_readings(incoming)
 
 
@@ -350,7 +393,7 @@ def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> Non
             and (
                 not day.complete
                 or known.content_sha256 == digest
-                or _readings_equal(known.readings, day.readings)
+                or readings_equal(known.readings, day.readings)
             )
         ):
             continue
@@ -396,14 +439,24 @@ def run_epias_job(
     *,
     now: datetime | None = None,
     admit_background: ProjectionAdmission | None = None,
+    classify: ProjectionClassifier | None = None,
 ) -> bool:
     clock = Clock(now or timezone.now())
+    dispatched_stamp = (
+        EpiasCollectionJob.objects.filter(pk=job_id, status=EpiasJobStatus.PENDING)
+        .values_list("dispatched_at", flat=True)
+        .first()
+    )
     lease = claim_unless_contended(
         "collect_epias",
         job_id,
-        lambda: claim_epias_job(job_id, clock.entered, admit_background=admit_background),
+        lambda: claim_epias_job(
+            job_id, clock.entered, admit_background=admit_background, classify=classify
+        ),
     )
     if lease is None:
+        if dispatched_stamp is not None:
+            release_epias_dispatch(job_id, dispatched_stamp)
         return False
     return _publish(lease, clock)
 
@@ -460,18 +513,36 @@ def reconcile_completed_meter_jobs(now: datetime) -> None:
     reconcile_completed_requirements(now)
 
 
-def _ready_projections(
-    now: datetime, *, include_background: bool = True
-) -> QuerySet[EpiasCollectionJob]:
-    rows = open_meter_jobs(now).filter(
-        Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
-        Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
-        subscription__active=True,
-        available_at__lte=now,
+def _projection_rows(rows: QuerySet[EpiasCollectionJob]) -> QuerySet[EpiasCollectionJob]:
+    return rows.select_related(
+        "subscription__collection",
+        "connection",
+        "configuration",
+        "plant__region",
+        "requirement",
     )
-    if not include_background:
-        rows = rows.filter(background=False)
-    return rows.order_by("background", F("retry_until").asc(nulls_last=True), "available_at", "pk")
+
+
+def _ready_projections(now: datetime) -> QuerySet[EpiasCollectionJob]:
+    return _projection_rows(
+        open_meter_jobs(now).filter(
+            Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
+            Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
+            subscription__active=True,
+            available_at__lte=now,
+        )
+    )
+
+
+def _in_flight_projections(now: datetime) -> QuerySet[EpiasCollectionJob]:
+    return _projection_rows(
+        EpiasCollectionJob.objects.filter(
+            Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
+            holding(EpiasJobStatus.RUNNING, now)
+            | Q(status=EpiasJobStatus.PENDING, dispatched_at__gt=now - DISPATCH_RESERVATION),
+            subscription__active=True,
+        )
+    )
 
 
 def pending_epias_ids(
@@ -479,36 +550,75 @@ def pending_epias_ids(
     *,
     limit: int = 100,
     include_background: bool = True,
-    reserve: bool = False,
+    classify: ProjectionClassifier | None = None,
 ) -> list[int]:
-    ready = _ready_projections(now, include_background=include_background)
-    if not reserve:
-        return list(ready.values_list("pk", flat=True)[:limit])
-    with transaction.atomic():
-        selected = list(
-            ready.filter(background=False)
-            .select_for_update(of=("self",), skip_locked=True)
-            .values_list("pk", flat=True)[:limit]
+    if limit <= 0:
+        return []
+    ready = list(_ready_projections(now))
+    if not ready:
+        return []
+    classifier = classify or default_projection_priorities
+    priorities = classifier(ready, now)
+    foreground = [job for job in ready if priorities[job.pk].foreground]
+    foreground.sort(
+        key=lambda job: (
+            priorities[job.pk].deadline is None,
+            priorities[job.pk].deadline or now,
+            -job.target_date.toordinal(),
+            job.available_at,
+            job.pk,
         )
-        if include_background and len(selected) < limit:
-            in_flight_bg = EpiasCollectionJob.objects.filter(
-                Q(requirement__status__in=ANSWERED)
-                | Q(requirement__isnull=True, receipt__isnull=False),
-                holding(EpiasJobStatus.RUNNING, now)
-                | Q(status=EpiasJobStatus.PENDING, dispatched_at__gt=now - DISPATCH_RESERVATION),
-                subscription__active=True,
-                background=True,
-            ).count()
+    )
+    selected = [job.pk for job in foreground[:limit]]
+    if include_background and len(selected) < limit:
+        background = [job for job in ready if not priorities[job.pk].foreground]
+        if background:
+            in_flight = list(_in_flight_projections(now))
+            in_flight_priorities = classifier(in_flight, now) if in_flight else {}
+            in_flight_bg = sum(
+                1 for priority in in_flight_priorities.values() if not priority.foreground
+            )
             bg_room = max(0, min(limit - len(selected), limit - in_flight_bg))
             if bg_room > 0:
-                selected.extend(
-                    ready.filter(background=True)
-                    .select_for_update(of=("self",), skip_locked=True)
-                    .values_list("pk", flat=True)[:bg_room]
-                )
-        if selected:
-            EpiasCollectionJob.objects.filter(pk__in=selected).update(dispatched_at=now)
-        return selected
+                background.sort(key=lambda job: (job.available_at, job.pk))
+                selected.extend(job.pk for job in background[:bg_room])
+    return selected
+
+
+def reserve_epias_dispatch(job_id: int, now: datetime) -> bool:
+    with transaction.atomic():
+        row = (
+            open_meter_jobs(now)
+            .filter(
+                Q(requirement__status__in=ANSWERED)
+                | Q(requirement__isnull=True, receipt__isnull=False),
+                Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
+                pk=job_id,
+                subscription__active=True,
+                available_at__lte=now,
+            )
+            .select_for_update(of=("self",), skip_locked=True)
+            .first()
+        )
+        if row is None:
+            return False
+        row.dispatched_at = now
+        row.save(update_fields=("dispatched_at",))
+        return True
+
+
+def release_epias_dispatch(job_id: int, dispatched_at: datetime) -> None:
+    with transaction.atomic():
+        row = (
+            EpiasCollectionJob.objects.filter(
+                pk=job_id, status=EpiasJobStatus.PENDING, dispatched_at=dispatched_at
+            )
+            .select_for_update(of=("self",), skip_locked=True)
+            .first()
+        )
+        if row is not None:
+            row.dispatched_at = None
+            row.save(update_fields=("dispatched_at",))
 
 
 def expire_meter_jobs(now: datetime) -> None:

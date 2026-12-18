@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from django.db.models import Q
+from django.db.models import F, Q
 
 from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import holding
@@ -28,6 +28,7 @@ from pyracast.plants.training import ready_calibrations
 from pyracast.update_clock import in_update_window
 
 from .morning_schedule import morning_opportunity_open
+from .projection_priority import projection_priorities
 from .slots import method_slot_open
 
 LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
@@ -61,6 +62,33 @@ def _official_schedule_work(now: datetime) -> bool:
     )
 
 
+def _foreground_projection_open(now: datetime, lookahead: datetime) -> bool:
+    candidates = list(
+        EpiasCollectionJob.objects.filter(
+            Q(requirement__status__in=ANSWERED) | Q(requirement__isnull=True, receipt__isnull=False),
+            subscription__active=True,
+            connection__enabled=True,
+            connection_revision=F("connection__revision"),
+            configuration_id=F("plant__current_configuration_id"),
+            plant__region__tenant__is_internal=False,
+        )
+        .filter(
+            holding(EpiasJobStatus.RUNNING, now)
+            | Q(status=EpiasJobStatus.PENDING, available_at__lte=lookahead)
+        )
+        .select_related(
+            "subscription__collection",
+            "connection",
+            "configuration",
+            "plant__region",
+            "requirement",
+        )
+    )
+    if not candidates:
+        return False
+    return any(priority.foreground for priority in projection_priorities(candidates, now).values())
+
+
 def live_work_open(now: datetime) -> bool:
     lookahead = now + LIVE_WORK_LOOKAHEAD
     return (
@@ -81,18 +109,7 @@ def live_work_open(now: datetime) -> bool:
             | Q(pk__in=due_requirements(lookahead).values("pk"))
         )
         .exists()
-        or EpiasCollectionJob.objects.filter(
-            Q(requirement__status__in=ANSWERED)
-            | Q(requirement__isnull=True, receipt__isnull=False),
-            subscription__active=True,
-            background=False,
-            plant__region__tenant__is_internal=False,
-        )
-        .filter(
-            holding(EpiasJobStatus.RUNNING, now)
-            | Q(status=EpiasJobStatus.PENDING, available_at__lte=lookahead)
-        )
-        .exists()
+        or _foreground_projection_open(now, lookahead)
         or _official_schedule_work(now)
         or ready_calibrations(lookahead).filter(plant__region__tenant__is_internal=False).exists()
         or CalibrationRun.objects.filter(
