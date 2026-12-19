@@ -195,6 +195,7 @@ RECORD_BROWSER_MODELS = {
     "notifications.outboundmail",
     "plants.calibrationactivation",
     "plants.calibrationrun",
+    "plants.methodissue",
     "plants.plant",
     "plants.plantconfiguration",
     "plants.plantevent",

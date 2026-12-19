@@ -1343,6 +1343,9 @@ class MethodIssue(models.Model):
             ),
         )
 
+    def __str__(self) -> str:
+        return f"Forecast issue {self.pk} of plant {self.plant_id}: {self.status}"
+
 
 class PlantEvent(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)

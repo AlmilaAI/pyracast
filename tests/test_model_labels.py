@@ -26,6 +26,7 @@ from pyracast.notifications.models import (
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
+    MethodIssue,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -86,6 +87,10 @@ def test_every_model_the_console_shows_has_its_own_label() -> None:
         ),
         (CalibrationRun(pk=9, plant_id=4, status="ready"), "Calibration 9 of plant 4: ready"),
         (CalibrationActivation(pk=2, plant_id=4), "Activation 2 of plant 4"),
+        (
+            MethodIssue(pk=11, plant_id=4, status="issued"),
+            "Forecast issue 11 of plant 4: issued",
+        ),
         (PlantEvent(action="plant_renamed", plant_id=4), "plant_renamed on plant 4"),
         (
             NotificationDelivery(pk=12, schedule_id=7, status="sent"),
