@@ -3703,34 +3703,68 @@ def test_unattested_foreign_receipt_never_leaks_into_withdrawal_fallback_candida
         connection=link, requirement__isnull=True, receipt=foreign_receipt
     ).exists()
 
+    # A separate plant on a different EIC with the same settlement ID has zero fallback candidates.
+    from tests.support.meter_periods import OTHER_CODE, Meter, attach
+    from tests.support.plant_operations import make_plant
 
-def test_fallback_edge_cases_and_mid_lease_withdrawal_supersession(
+    other_sys, other_plant = make_plant(monkeypatch, label="other-eic-same-settlement-id")
+    clock = _pin_clock(monkeypatch, t_w + timedelta(minutes=1))
+    other_link = attach(
+        monkeypatch,
+        other_plant,
+        other_sys.admin,
+        clock[0],
+        Meter(realtime=9901, settlement=st_feed.provider_plant_id, code=OTHER_CODE),
+    )
+    other_sub = MeterSubscription.objects.get(
+        connection=other_link, source_kind="settlement_injection"
+    )
+    other_period = MeterPeriod.objects.get(
+        collection=other_sub.collection, period_start=month_start, period_end=month_end
+    )
+    other_plant.refresh_from_db()
+    assert other_plant.current_configuration is not None
+    assert (
+        period_fallback_days(
+            other_sub, other_link, other_plant.current_configuration, other_period, clock[0]
+        )
+        == {}
+    )
+
+
+def test_mid_lease_full_withdrawal_supersedes_projection_before_publish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC, time
+    from decimal import Decimal
+    from typing import cast
 
     from pyracast.background.clock import Clock
-    from pyracast.irradiance import local_day_bounds
-    from pyracast.metering.jobs import _current, _publish, claim_epias_job
+    from pyracast.epias import EpiasReading
+    from pyracast.metering.jobs import _publish, claim_epias_job
     from pyracast.metering.models import MeterRequest
-    from pyracast.metering.periods import store_answer, withdraw_meter_edition
+    from pyracast.metering.periods import (
+        publish_meter_edition,
+        store_answer,
+        withdraw_meter_edition,
+    )
     from pyracast.metering.subscriptions import needed_fallback_days
+    from tests.support.metering import FixtureClient
+    from tests.support.plant_operations import make_plant
 
     monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
     t0 = datetime.combine(date(2026, 11, 10), time(1, 0), TIMEZONE)
     system, plant = unconnected(monkeypatch)
+    later_sys, later_plant = make_plant(monkeypatch, label="after-withdrawn-month")
     clock = _pin_clock(monkeypatch, NOW)
     link = connect(plant, system.admin, SettlementClient())
     st_sub = MeterSubscription.objects.get(connection=link, source_kind="settlement_injection")
     st_feed = st_sub.collection
     month_start = date(2026, 10, 1)
     month_end = date(2026, 10, 31)
-    day_d = date(2026, 10, 10)
     period = MeterPeriod.objects.get(
         collection=st_feed, period_start=month_start, period_end=month_end
     )
-    config = plant.current_configuration
-    assert config is not None
 
     clock[0] = t0
     schedule_night(st_feed.pk, clock[0])
@@ -3740,86 +3774,8 @@ def test_fallback_edge_cases_and_mid_lease_withdrawal_supersession(
     )
     acquire(req_s1, clock[0])
     assert req_s1.receipt is not None
-    s1_receipt = req_s1.receipt
-    assert s1_receipt.edition is not None
-    s1_edition = s1_receipt.edition
-
-    # Stale receipt-only job on a feed with no effective withdrawals is rejected via fast path.
-    stale_no_withdrawal = EpiasCollectionJob.objects.create(
-        subscription=st_sub,
-        requirement=None,
-        receipt=s1_receipt,
-        plant=plant,
-        connection=link,
-        connection_revision=link.revision,
-        configuration=config,
-        source_kind="settlement_injection",
-        target_date=month_start,
-        period_end_day=month_end,
-        scheduled_for=t0,
-        available_at=t0,
-        status="pending",
-        provider_plant={"id": st_feed.provider_plant_id, "eic": st_feed.eic},
-    )
-    assert not _current(stale_no_withdrawal, t0 + timedelta(minutes=1))
-    stale_no_withdrawal.delete()
-
-    # Receipt-only job pointing to a quarantined editionless receipt is rejected by _current.
-    p_start = datetime.combine(month_start, time.min, TIMEZONE)
-    p_end = datetime.combine(month_end + DAY, time.min, TIMEZONE)
-    endpoint = (
-        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/injection-quantity"
-    )
-    bad_req = MeterRequest.objects.create(
-        request_uuid=uuid4(),
-        product="settlement_injection",
-        market_zone=TIMEZONE.key,
-        endpoint=endpoint,
-        provider_identifier=st_feed.provider_plant_id,
-        wire_start_day=month_start,
-        wire_end_day=month_end,
-        period_start=p_start.astimezone(UTC),
-        period_end=p_end.astimezone(UTC),
-        normalization_contract="hour-start-istanbul-v1",
-        eic=st_feed.eic,
-        directory_matched_at=t0,
-        directory_edition_ref="edition:1",
-        requested_at=t0,
-    )
-    quarantined_receipt = store_answer(
-        bad_req.pk,
-        uuid4(),
-        t0,
-        EpiasDay(
-            EpiasPlant(st_feed.provider_plant_id, st_feed.eic, "", ""),
-            month_start,
-            (),
-            t0,
-            '{"items": []}',
-            endpoint,
-            "settlement_injection",
-            month_end,
-        ),
-    )
-    assert quarantined_receipt.edition_id is None
-    bad_job = EpiasCollectionJob.objects.create(
-        subscription=st_sub,
-        requirement=None,
-        receipt=quarantined_receipt,
-        plant=plant,
-        connection=link,
-        connection_revision=link.revision,
-        configuration=config,
-        source_kind="settlement_injection",
-        target_date=month_start,
-        period_end_day=month_end,
-        scheduled_for=t0,
-        available_at=t0,
-        status="pending",
-        provider_plant={"id": st_feed.provider_plant_id, "eic": st_feed.eic},
-    )
-    assert not _current(bad_job, t0 + timedelta(minutes=1))
-    bad_job.delete()
+    assert req_s1.receipt.edition is not None
+    s1_edition = req_s1.receipt.edition
 
     # Claim S1's projection job, then fully withdraw S1 before _publish: row lock supersedes it.
     s1_job = EpiasCollectionJob.objects.get(connection=link, requirement=req_s1)
@@ -3845,11 +3801,106 @@ def test_fallback_edge_cases_and_mid_lease_withdrawal_supersession(
     assert s1_job.status == "superseded"
     assert not EpiasSnapshot.objects.filter(job=s1_job).exists()
 
-    # Subscriber whose entry_floor_day is strictly after the withdrawn month needs no fallback.
-    MeterSubscription.objects.filter(pk=st_sub.pk).update(entry_floor_day=date(2026, 11, 1))
-    st_sub.refresh_from_db()
-    assert needed_fallback_days(st_sub, link, config, t_withdraw + timedelta(minutes=1)) == {}
-    assert local_day_bounds(day_d, TIMEZONE.key)[0] < s1_edition.period_end
+    # A subscriber joining more than a year later has entry_floor_day past the withdrawn month.
+    t_later = datetime.combine(date(2028, 1, 10), time(1, 0), TIMEZONE)
+    clock[0] = t_later
+    later_link = connect(later_plant, later_sys.admin, SettlementClient())
+    later_plant.refresh_from_db()
+    later_cfg = later_plant.current_configuration
+    assert later_cfg is not None
+    later_sub = MeterSubscription.objects.get(
+        connection=later_link, source_kind="settlement_injection"
+    )
+    assert later_sub.entry_floor_day > month_end
+    assert needed_fallback_days(later_sub, later_link, later_cfg, t_later) == {}
+
+    # A hydrated held job displaced by a real admitted requirement on a feed with no withdrawals
+    # is superseded on claim through the no-withdrawal fast path.
+    clean_sys, clean_plant = make_plant(monkeypatch, label="stale-held-clean")
+    clock = _pin_clock(monkeypatch, NOW)
+    clean_eic = "40X000000000097X"
+    clean_id = 779
+    clean_identity = EpiasPlant(clean_id, clean_eic, "Clean Held", "")
+    rt_endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
+    )
+
+    class CleanClient(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (clean_identity,)
+
+    MarketAccount.objects.get_or_create(pk=1)
+    held_day = TARGET
+    day_start = datetime.combine(held_day, time.min, TIMEZONE)
+    day_end = datetime.combine(held_day + DAY, time.min, TIMEZONE)
+    seed_req = MeterRequest.objects.create(
+        request_uuid=uuid4(),
+        product="realtime_generation",
+        market_zone=TIMEZONE.key,
+        endpoint=rt_endpoint,
+        provider_identifier=clean_id,
+        wire_start_day=held_day,
+        wire_end_day=held_day,
+        period_start=day_start.astimezone(UTC),
+        period_end=day_end.astimezone(UTC),
+        normalization_contract="hour-start-istanbul-v1",
+        eic=clean_eic,
+        directory_matched_at=NOW - DAY,
+        directory_edition_ref="edition:1",
+        requested_at=NOW - DAY,
+    )
+    seed_readings = tuple(
+        EpiasReading(day_start + timedelta(hours=h), f"{h:02}:00", Decimal("1.5"), None)
+        for h in range(24)
+    )
+    seed_receipt = store_answer(
+        seed_req.pk,
+        uuid4(),
+        NOW - DAY,
+        EpiasDay(
+            clean_identity,
+            held_day,
+            seed_readings,
+            NOW - DAY,
+            '{"items": []}',
+            rt_endpoint,
+            "realtime_generation",
+        ),
+    )
+    assert seed_receipt.edition is not None
+    publish_meter_edition(seed_receipt.edition.pk, seed_receipt.pk, NOW - DAY)
+    clean_link = connect(
+        clean_plant, clean_sys.admin, cast(EpiasClient, CleanClient()), identity=clean_identity
+    )
+    held_job = EpiasCollectionJob.objects.get(
+        connection=clean_link,
+        target_date=held_day,
+        requirement__isnull=True,
+        receipt=seed_receipt,
+    )
+    clean_feed = MeterCollection.objects.get(eic=clean_eic, provider_plant_id=clean_id)
+    clock[0] = NEXT_NIGHT
+    schedule_night(clean_feed.pk, clock[0])
+    yday_req = MeterRequirement.objects.get(
+        period__collection=clean_feed,
+        period__period_start=NEXT_NIGHT.astimezone(TIMEZONE).date() - DAY,
+        status="pending",
+    )
+    day_req = MeterRequirement.objects.get(
+        period__collection=clean_feed,
+        period__period_start=held_day,
+        status="pending",
+    )
+    _paginated_respond(
+        monkeypatch,
+        _day_items(yday_req.period.period_start, 2.0),
+        _day_items(held_day, 2.5),
+    )
+    acquire(yday_req, clock[0])
+    acquire(day_req, clock[0])
+    assert not run_epias_job(held_job.pk, now=clock[0] + timedelta(minutes=1))
+    held_job.refresh_from_db()
+    assert held_job.status == "superseded"
 
 
 def test_fallback_bridge_skips_non_withdrawn_periods_and_reuses_tick_context(

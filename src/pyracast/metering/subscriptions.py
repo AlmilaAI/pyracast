@@ -337,7 +337,7 @@ def feed_has_effective_withdrawal(feed: MeterCollection, now: datetime) -> bool:
     return effective_feed_withdrawals(now, feed).exists()
 
 
-def _edition_hours_by_day(
+def edition_hours_by_day(
     readings: Sequence[Mapping[str, object]],
 ) -> dict[date, frozenset[datetime]]:
     grouped: dict[date, set[datetime]] = defaultdict(set)
@@ -347,6 +347,48 @@ def _edition_hours_by_day(
         start = datetime.fromisoformat(str(row["period_start"]))
         grouped[start.astimezone(TIMEZONE).date()].add(start.astimezone(UTC))
     return {day: frozenset(hours) for day, hours in grouped.items()}
+
+
+def candidate_receipts_from_rows(
+    rows: Iterable[
+        tuple[int, int | None, int | None, datetime, datetime, Sequence[Mapping[str, object]]]
+    ],
+    start_utc: datetime,
+) -> tuple[list[CandidateReceipt], dict[int, CandidateReceipt]]:
+    by_edition: dict[int, CandidateReceipt] = {}
+    candidates: list[CandidateReceipt] = []
+    for receipt_id, edition_id, publication_id, acquired_at, recorded_at, readings in rows:
+        if edition_id is None or publication_id is None or edition_id in by_edition:
+            continue
+        hours_by_day = edition_hours_by_day(readings)
+        complete_days = frozenset(
+            day
+            for day, hours in hours_by_day.items()
+            if (expected := day_expected_hours(day, start_utc, TIMEZONE)) and expected <= hours
+        )
+        cand = CandidateReceipt(
+            receipt_id=receipt_id,
+            publication_id=publication_id,
+            acquired_at=acquired_at,
+            recorded_at=recorded_at,
+            complete_days=complete_days,
+            hours_by_day=hours_by_day,
+        )
+        by_edition[edition_id] = cand
+        candidates.append(cand)
+    return candidates, by_edition
+
+
+def snapshot_hours_from_readings(
+    readings: Sequence[Mapping[str, object]] | None,
+    target_date: date,
+) -> frozenset[datetime]:
+    hours: set[datetime] = set()
+    for value in readings or ():
+        decoded = decode_provider_hour(value, target_date, TIMEZONE)
+        if decoded is not None:
+            hours.add(decoded.start.astimezone(UTC))
+    return frozenset(hours)
 
 
 def _period_candidates(
@@ -397,28 +439,7 @@ def _period_candidates(
             "edition__readings",
         )
     )
-    by_edition: dict[int, CandidateReceipt] = {}
-    candidates: list[CandidateReceipt] = []
-    for receipt_id, edition_id, publication_id, acquired_at, recorded_at, readings in rows:
-        if edition_id is None or publication_id is None or edition_id in by_edition:
-            continue
-        hours_by_day = _edition_hours_by_day(readings)
-        complete_days = frozenset(
-            day
-            for day, hours in hours_by_day.items()
-            if (expected := day_expected_hours(day, start_utc, TIMEZONE)) and expected <= hours
-        )
-        cand = CandidateReceipt(
-            receipt_id=receipt_id,
-            publication_id=publication_id,
-            acquired_at=acquired_at,
-            recorded_at=recorded_at,
-            complete_days=complete_days,
-            hours_by_day=hours_by_day,
-        )
-        by_edition[edition_id] = cand
-        candidates.append(cand)
-    return candidates, by_edition
+    return candidate_receipts_from_rows(rows, start_utc)
 
 
 def _period_primary_candidate(
@@ -504,11 +525,6 @@ def _private_period_snapshots(
         "available_at",
         "readings",
     ):
-        hours: set[datetime] = set()
-        for value in readings or ():
-            decoded = decode_provider_hour(value, target_date, TIMEZONE)
-            if decoded is not None:
-                hours.add(decoded.start.astimezone(UTC))
         snapshots.append(
             PrivateDaySnapshot(
                 snapshot_id=snap_id,
@@ -517,7 +533,7 @@ def _private_period_snapshots(
                 complete=complete,
                 collected_at=collected_at,
                 available_at=available_at,
-                hours=frozenset(hours),
+                hours=snapshot_hours_from_readings(readings, target_date),
             )
         )
     return snapshots

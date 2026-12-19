@@ -15,6 +15,11 @@ from pyracast.metering.requirements import (
     supersedes_generation,
     withdrawn_periods_by_feed,
 )
+from pyracast.metering.subscriptions import (
+    candidate_receipts_from_rows,
+    edition_hours_by_day,
+    snapshot_hours_from_readings,
+)
 from pyracast.metering.withdrawal_fallbacks import (
     CandidateReceipt,
     PrivateDaySnapshot,
@@ -27,6 +32,9 @@ from pyracast.method_forecasts.projection_priority import (
     IncomingDay,
     KnownDay,
     _same_kind_correction,
+    filter_incoming_day_readings,
+    incoming_day_from_readings,
+    incoming_eligible_hours,
     restores_settlement,
 )
 from pyracast.plants.measurements import (
@@ -97,8 +105,9 @@ def test_fully_withdrawn_from_rows_handles_adjoining_overlapping_and_gapped_span
         # Adjoining spans cover the full period -> fully withdrawn.
         (1, start, end, mid, end),
         (1, start, end, start, mid),
-        # Overlapping spans cover the full period -> fully withdrawn.
+        # Overlapping spans (including a nested span) cover the full period -> fully withdrawn.
         (2, start, end, start, start + timedelta(hours=14)),
+        (2, start, end, start + timedelta(hours=2), start + timedelta(hours=10)),
         (2, start, end, start + timedelta(hours=10), end),
         # Gapped spans leave hour 12..13 uncovered -> not fully withdrawn.
         (3, start, end, start, mid),
@@ -251,6 +260,87 @@ def test_same_kind_correction_decision_matrix() -> None:
     # Legacy snapshots (publication_id=None) compare readings canonically.
     assert not _same_kind_correction(known_legacy, equal_new_pub)
     assert _same_kind_correction(known_legacy, changed_new_pub)
+
+
+def test_incoming_day_and_eligible_hours_clip_start_and_exclude_withdrawals_and_nulls() -> None:
+    day = date(2026, 10, 15)
+    other_day = date(2026, 10, 16)
+    day_start = datetime.combine(day, time.min, TIMEZONE).astimezone(UTC)
+    clip_start = day_start + timedelta(hours=12)
+    day_end = day_start + timedelta(hours=24)
+    t_old = datetime(2026, 11, 1, 1, 0, tzinfo=UTC)
+    t_new = datetime(2026, 11, 2, 1, 0, tzinfo=UTC)
+
+    # Clipped private_start ignores pre-start differences and evaluates completeness on [12..24).
+    pre_clip = _day_readings(day, "9.0", hours=range(0, 12))
+    post_clip = _day_readings(day, "2.0", hours=range(12, 24))
+    other_rows = _day_readings(other_day, "5.0", hours=range(0, 2))
+    clipped_in = incoming_day_from_readings(
+        day,
+        clip_start,
+        [*other_rows, *pre_clip, *post_clip],
+        publication_id=20,
+        collected_at=t_new,
+    )
+    assert clipped_in.complete
+    assert clipped_in.has_readings
+    assert len(clipped_in.readings) == 12
+    known_clip = KnownDay(True, None, t_old, _day_readings(day, "2", hours=range(12, 24)), False)
+    assert not _same_kind_correction(known_clip, clipped_in)
+
+    # Null total_mwh, reported=False, missing hour key, and incoming withdrawal spans are excluded.
+    mixed_rows: list[dict[str, object]] = [
+        {
+            "period_start": day_start.isoformat(),
+            "period_end": (day_start + timedelta(hours=1)).isoformat(),
+            "total_mwh": None,
+            "sun_mwh": None,
+        },
+        {
+            "hour": "01:00",
+            "period_start": (day_start + timedelta(hours=1)).isoformat(),
+            "period_end": (day_start + timedelta(hours=2)).isoformat(),
+            "total_mwh": "2.5",
+            "sun_mwh": None,
+            "reported": False,
+        },
+        *_day_readings(day, "2.5", hours=range(2, 24)),
+    ]
+    partial_in = incoming_day_from_readings(
+        day, day_start, mixed_rows, publication_id=21, collected_at=t_new
+    )
+    assert not partial_in.complete
+    assert partial_in.has_readings
+
+    withdrawn_in = incoming_day_from_readings(
+        day,
+        day_start,
+        mixed_rows,
+        publication_id=21,
+        collected_at=t_new,
+        day_spans=[(day_start, day_end)],
+    )
+    assert not withdrawn_in.complete
+    assert not withdrawn_in.has_readings
+    assert withdrawn_in.readings == []
+
+    partial_span = [(day_start + timedelta(hours=2), day_start + timedelta(hours=4))]
+    filtered = filter_incoming_day_readings(mixed_rows, day, day_start, partial_span)
+    assert len(filtered) == 22
+
+    # incoming_eligible_hours excludes nulls, reported=False, out-of-overlap, and own withdrawals.
+    overlap_start = day_start + timedelta(hours=1)
+    overlap_end = day_start + timedelta(hours=6)
+    eligible = incoming_eligible_hours(
+        [*other_rows, *mixed_rows], overlap_start, overlap_end, partial_span
+    )
+    assert eligible == {day_start + timedelta(hours=4), day_start + timedelta(hours=5)}
+    assert incoming_eligible_hours(mixed_rows, day_start, day_end, [(day_start, day_end)]) == set()
+    rt = EpiasSourceKind.REALTIME_GENERATION
+    assert not restores_settlement(
+        {day_start + timedelta(hours=h): rt for h in range(24)},
+        incoming_eligible_hours(mixed_rows, day_start, day_end, [(day_start, day_end)]),
+    )
 
 
 def test_merge_configuration_provider_hours_and_restores_settlement() -> None:
@@ -640,3 +730,59 @@ def test_chained_partial_withdrawals_are_independent_of_fallback_job_order() -> 
         )
         == {}
     )
+
+    # A fully withdrawn non-winner private snapshot contributes no coverage.
+    full_s1_withdrawn = {
+        3: [WithdrawalSpan(start_d10, h12, as_of)],
+        1: [WithdrawalSpan(start_d10, start_d10 + timedelta(hours=24), as_of)],
+    }
+    assert withdrawal_fallbacks(
+        s3,
+        [s1, s2, s3],
+        full_s1_withdrawn,
+        [
+            PrivateDaySnapshot(1, d10, 1, True, t1, t1, all_hours),
+            PrivateDaySnapshot(3, d10, 3, True, t3, t3, all_hours),
+        ],
+        start_d10,
+        as_of,
+    ) == {102: frozenset({d10})}
+
+
+def test_candidate_receipt_and_snapshot_reading_decoders() -> None:
+    d10 = date(2026, 10, 10)
+    start_d10 = datetime.combine(d10, time.min, TIMEZONE).astimezone(UTC)
+    t1 = datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 11, 2, 0, 0, tzinfo=UTC)
+    mixed: list[dict[str, object]] = [
+        {
+            "hour": "00:00",
+            "period_start": start_d10.isoformat(),
+            "period_end": (start_d10 + timedelta(hours=1)).isoformat(),
+            "total_mwh": None,
+        },
+        {
+            "hour": "01:00",
+            "period_start": (start_d10 + timedelta(hours=1)).isoformat(),
+            "period_end": (start_d10 + timedelta(hours=2)).isoformat(),
+            "total_mwh": "2.0",
+            "reported": False,
+        },
+        *_day_readings(d10, "1.5", hours=range(2, 24)),
+    ]
+    assert edition_hours_by_day(mixed) == {d10: _utc_hours(d10, range(2, 24))}
+    full_readings = _day_readings(d10, "1.5")
+    cands, by_ed = candidate_receipts_from_rows(
+        [
+            (102, 50, 500, t2, t2, full_readings),
+            (101, 50, 500, t1, t1, full_readings),
+            (103, None, 501, t2, t2, full_readings),
+            (104, 51, None, t2, t2, full_readings),
+        ],
+        start_d10,
+    )
+    assert [c.receipt_id for c in cands] == [102]
+    assert set(by_ed) == {50}
+    assert d10 in cands[0].complete_days
+    assert snapshot_hours_from_readings(mixed, d10) == _utc_hours(d10, range(2, 24))
+    assert snapshot_hours_from_readings(None, d10) == frozenset()

@@ -229,15 +229,11 @@ def _current_projection(
         return _CurrentProjection()
     if job.receipt_id is None:
         return None
-    edition_id = (
-        MeterReceipt.objects.filter(pk=job.receipt_id, outcome=MeterReceiptOutcome.ADMITTED)
-        .values_list("edition_id", flat=True)
-        .first()
-    )
-    if edition_id is None:
-        return None
     withdrawn = fully_withdrawn_editions_for_feed(sub.collection, moment)
-    if edition_id in withdrawn:
+    if (
+        withdrawn
+        and MeterReceipt.objects.filter(pk=job.receipt_id, edition_id__in=withdrawn).exists()
+    ):
         return None
     admitted = MeterRequirement.objects.filter(admitted_requirement(), period_id=OuterRef("pk"))
     if withdrawn:
@@ -473,7 +469,7 @@ def _write_days(
         if row.meter_publication_id is not None
     ]
     incoming_pub_id = receipt.publication.pk if receipt.publication is not None else None
-    if incoming_pub_id is not None:
+    if previous and incoming_pub_id is not None:
         pub_ids.append(incoming_pub_id)
     notices = MeterWithdrawal.by_publication(pub_ids, now) if pub_ids else {}
     snapshots = []

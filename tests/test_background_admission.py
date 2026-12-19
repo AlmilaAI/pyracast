@@ -2547,6 +2547,96 @@ def test_projection_priority_matches_reader_provider_selection_across_code_runs(
     assert select_configuration_provider_hours([], d_start, d_end, at_0837) == []
 
 
+def test_settlement_promotes_foreground_after_realtime_is_fully_withdrawn(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from pyracast.metering import period_store
+    from pyracast.metering.jobs import run_epias_job
+    from pyracast.metering.models import MeterSubscription
+    from pyracast.metering.periods import withdraw_meter_edition
+    from pyracast.metering.requirements import schedule_night
+    from pyracast.method_forecasts.projection_priority import projection_priorities
+    from pyracast.plants.models import PlantMethodFacts
+    from tests.support.metering_settlement import SettlementClient
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    at_0837 = datetime(2026, 12, 2, 5, 37, tzinfo=UTC)
+    today = at_0837.astimezone(TIMEZONE).date()
+    cycle.now = NOW
+    system, plant = tracking_site(monkeypatch, label="rt-withdrawn-st-priority")
+    facts = enroll(system, plant, monkeypatch, at=NOW - 10 * DAY, with_feed=False)
+    PlantMethodFacts.objects.create(
+        latitude=facts.latitude,
+        longitude=facts.longitude,
+        plant=plant,
+        revision=facts.revision + 1,
+        altitude_m=facts.altitude_m,
+        history_from=today - 30 * DAY,
+        recorded_at=NOW - 5 * DAY,
+        actor=system.admin,
+        reason="Window covering November",
+    )
+    linked = connect(plant, system.admin, SettlementClient())
+    rt_sub = MeterSubscription.objects.get(connection=linked, source_kind="realtime_generation")
+    st_sub = MeterSubscription.objects.get(connection=linked, source_kind="settlement_injection")
+    target_day = date(2026, 11, 30)
+    month_start = date(2026, 11, 1)
+    month_end = date(2026, 11, 30)
+
+    t1 = datetime(2026, 12, 1, 0, 5, tzinfo=UTC)
+    cycle.now = t1
+    schedule_night(rt_sub.collection_id, t1)
+    schedule_night(st_sub.collection_id, t1)
+    rt_req = MeterRequirement.objects.get(
+        period__collection=rt_sub.collection, period__period_start=target_day, status="pending"
+    )
+    st_req = MeterRequirement.objects.get(
+        period__collection=st_sub.collection, period__period_start=month_start, status="pending"
+    )
+    rt_rows: list[dict[str, object]] = [
+        {
+            "date": datetime.combine(target_day, datetime.min.time(), TIMEZONE)
+            .replace(hour=h)
+            .isoformat(),
+            "hour": f"{h:02}:00",
+            "total": 2.0,
+        }
+        for h in range(24)
+    ]
+    st_rows = _settlement_month_rows(
+        month_start, month_end, st_sub.collection.provider_plant_id, 2.5
+    )
+    _install_paginated_epias(monkeypatch, cycle, [rt_rows, st_rows])
+    production_jobs.acquire_meter_period(rt_req.pk, now=t1, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(st_req.pk, now=t1, admit=lambda *_: True)
+    rt_req.refresh_from_db()
+    assert rt_req.receipt is not None
+    assert rt_req.receipt.edition is not None
+    rt_edition = rt_req.receipt.edition
+    rt_job = EpiasCollectionJob.objects.get(connection=linked, requirement=rt_req)
+    assert run_epias_job(rt_job.pk, now=t1 + timedelta(seconds=5))
+
+    # Fully withdraw realtime on target_day; pending settlement still promotes foreground.
+    t_w = t1 + timedelta(hours=1)
+    cycle.now = t_w
+    withdraw_meter_edition(
+        system.admin.pk,
+        edition_id=rt_edition.pk,
+        expected_content_sha256=rt_edition.content_sha256,
+        starts_at=rt_edition.period_start,
+        ends_at=rt_edition.period_end,
+        notice_reference="rt-fully-withdrawn-priority",
+        notice_sha256="b" * 64,
+        reason="Realtime recalled",
+        now=t_w,
+    )
+    st_job = EpiasCollectionJob.objects.select_related(
+        "subscription__collection", "connection", "configuration", "plant__region", "requirement"
+    ).get(connection=linked, requirement=st_req)
+    cycle.now = at_0837
+    assert projection_priorities([st_job], at_0837)[st_job.pk].foreground
+
+
 def test_projection_dispatch_marks_each_sent_message_and_clears_on_failure_contention_or_supersede(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
@@ -3094,347 +3184,3 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
 
     monkeypatch.setattr(period_store, "store", None)
     assert not projection_priorities([mem_job], at)[mem_job.pk].foreground
-
-
-def test_projection_priority_excludes_withdrawn_and_null_incoming_and_clips_private_start(
-    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
-) -> None:
-    from collections.abc import Sequence
-    from datetime import time
-    from decimal import Decimal
-
-    from pyracast.epias import EpiasReading
-    from pyracast.metering import period_store
-    from pyracast.metering.models import (
-        EpiasConnection,
-        MeterPublication,
-        MeterReceipt,
-        MeterRequest,
-        MeterSubscription,
-        MeterWithdrawal,
-    )
-    from pyracast.metering.periods import publish_meter_edition, store_answer
-    from pyracast.method_forecasts.projection_priority import projection_priorities
-    from pyracast.plants.models import PlantMethodFacts
-    from tests.support.meter_periods import seed_revision
-    from tests.support.method_issues import enroll
-
-    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
-    at = datetime(2026, 11, 10, 5, 37, tzinfo=UTC)
-    cycle.now = at
-    today = at.astimezone(TIMEZONE).date()
-    system, plant = tracking_site(monkeypatch, label="priority-edges")
-    facts = enroll(system, plant, monkeypatch, at=at - 60 * DAY, with_feed=False)
-    PlantMethodFacts.objects.create(
-        latitude=facts.latitude,
-        longitude=facts.longitude,
-        plant=plant,
-        revision=facts.revision + 1,
-        altitude_m=facts.altitude_m,
-        history_from=today - 30 * DAY,
-        recorded_at=at - 50 * DAY,
-        actor=system.admin,
-        reason="Window for edge cases",
-    )
-    linked = meter(system, plant, settlement=True)
-    d_clip = today - 8 * DAY
-    day_clip_start = datetime.combine(d_clip, time.min, TIMEZONE)
-    clip_cut = day_clip_start + timedelta(hours=12)
-    orig_eic = linked.eic
-    EpiasConnection.objects.filter(pk=linked.pk).update(eic="40W0000000009999")
-    linked.refresh_from_db()
-    seed_revision(
-        connection=linked,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=linked.provider_plant_id,
-        eic="40W0000000009999",
-        connected_at=at - 60 * DAY,
-    )
-    EpiasConnection.objects.filter(pk=linked.pk).update(revision=2, eic=orig_eic)
-    linked.refresh_from_db()
-    seed_revision(
-        connection=linked,
-        revision=2,
-        meter_period_start=2,
-        code_run_start=2,
-        provider_plant_id=linked.provider_plant_id,
-        eic=orig_eic,
-        connected_at=clip_cut,
-    )
-    MarketAccount.objects.get_or_create(pk=1)
-    config = plant.current_configuration
-    assert config is not None
-
-    rt_endpoint = (
-        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
-    )
-    st_endpoint = (
-        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/injection-quantity"
-    )
-    rt_feed = MeterCollection.objects.create(
-        source_kind="realtime_generation",
-        eic=linked.eic,
-        provider_plant_id=linked.provider_plant_id,
-        opened_at=at - 60 * DAY,
-    )
-    st_feed = MeterCollection.objects.create(
-        source_kind="settlement_injection",
-        eic=linked.eic,
-        provider_plant_id=7001,
-        opened_at=at - 60 * DAY,
-    )
-    rt_sub = MeterSubscription.objects.create(
-        plant=plant,
-        connection=linked,
-        collection=rt_feed,
-        meter_period_start=2,
-        source_kind="realtime_generation",
-        entry_market_day=today - 60 * DAY,
-        entry_floor_day=today - 150 * DAY,
-        entered_at=at - 60 * DAY,
-    )
-    st_sub = MeterSubscription.objects.create(
-        plant=plant,
-        connection=linked,
-        collection=st_feed,
-        meter_period_start=2,
-        source_kind="settlement_injection",
-        entry_market_day=today - 60 * DAY,
-        entry_floor_day=today - 400 * DAY,
-        entered_at=at - 60 * DAY,
-    )
-
-    def admit_day(
-        kind: str, day: date, values: Sequence[Decimal | None], when: datetime
-    ) -> tuple[MeterReceipt, MeterPublication]:
-        day_start = datetime.combine(day, time.min, TIMEZONE)
-        day_end = datetime.combine(day + DAY, time.min, TIMEZONE)
-        req_row = MeterRequest.objects.create(
-            request_uuid=uuid4(),
-            product=kind,
-            market_zone=TIMEZONE.key,
-            endpoint=st_endpoint if kind == "settlement_injection" else rt_endpoint,
-            provider_identifier=7001
-            if kind == "settlement_injection"
-            else linked.provider_plant_id,
-            wire_start_day=day,
-            wire_end_day=day,
-            period_start=day_start.astimezone(UTC),
-            period_end=day_end.astimezone(UTC),
-            normalization_contract="hour-start-istanbul-v1",
-            eic=linked.eic,
-            directory_matched_at=when,
-            directory_edition_ref="edition:1",
-            requested_at=when,
-        )
-        readings = tuple(
-            EpiasReading(day_start + timedelta(hours=h), f"{h:02}:00", val, None)
-            for h, val in enumerate(values)
-        )
-        receipt = store_answer(
-            req_row.pk,
-            uuid4(),
-            when,
-            EpiasDay(
-                EpiasPlant(req_row.provider_identifier, linked.eic, "", ""),
-                day,
-                readings,
-                when,
-                '{"items": []}',
-                req_row.endpoint,
-                "settlement_injection" if kind == "settlement_injection" else "realtime_generation",
-                day if kind == "settlement_injection" else None,
-            ),
-        )
-        assert receipt.edition_id is not None
-        return receipt, publish_meter_edition(receipt.edition_id, receipt.pk, when)
-
-    def make_snap(
-        day: date,
-        kind: str,
-        mwh: str,
-        when: datetime,
-        *,
-        pub: MeterPublication | None = None,
-        null_first_hour: bool = False,
-    ) -> EpiasSnapshot:
-        day_start = datetime.combine(day, time.min, TIMEZONE)
-        prior_job = EpiasCollectionJob.objects.create(
-            subscription=st_sub if kind == "settlement_injection" else rt_sub,
-            plant=plant,
-            connection=linked,
-            connection_revision=linked.revision,
-            configuration=config,
-            source_kind=kind,
-            target_date=day,
-            scheduled_for=when,
-            available_at=when,
-            status="succeeded",
-            provider_plant={"id": linked.provider_plant_id, "eic": linked.eic},
-        )
-        return EpiasSnapshot.objects.create(
-            job=prior_job,
-            attempt=1,
-            target_date=day,
-            connection=linked,
-            configuration=config,
-            source_kind=kind,
-            provider_plant=prior_job.provider_plant,
-            endpoint=st_endpoint if kind == "settlement_injection" else rt_endpoint,
-            normalization_policy="hour-start-istanbul-v1",
-            meter_publication=pub,
-            collected_at=when,
-            available_at=when,
-            raw_payload={"items": []},
-            readings=[
-                {
-                    "hour": f"{h:02}:00",
-                    "period_start": (day_start + timedelta(hours=h)).isoformat(),
-                    "period_end": (day_start + timedelta(hours=h + 1)).isoformat(),
-                    "total_mwh": None if null_first_hour and h == 0 else mwh,
-                    "sun_mwh": None,
-                }
-                for h in range(24)
-            ],
-            content_sha256="c" * 64,
-            complete=not null_first_hour,
-        )
-
-    t_old = at - 5 * DAY
-    t_new = at - timedelta(hours=1)
-
-    d_in_w = today - 6 * DAY
-    make_snap(d_in_w, "realtime_generation", "2.0", t_old, null_first_hour=True)
-    st_vals: list[Decimal | None] = [None] + [Decimal("2.5")] * 23
-    r_st_w, _ = admit_day("settlement_injection", d_in_w, st_vals, t_new)
-    assert r_st_w.edition is not None
-    MeterWithdrawal.objects.create(
-        edition=r_st_w.edition,
-        starts_at=r_st_w.edition.period_start,
-        ends_at=r_st_w.edition.period_end,
-        notice_reference="incoming-st-withdrawn",
-        notice_sha256="a" * 64,
-        reason="Cancelled",
-        effective_at=t_new,
-        recorded_by=system.admin,
-    )
-    job_st_w = EpiasCollectionJob.objects.create(
-        subscription=st_sub,
-        receipt=r_st_w,
-        plant=plant,
-        connection=linked,
-        connection_revision=linked.revision,
-        configuration=config,
-        source_kind="settlement_injection",
-        target_date=d_in_w,
-        period_end_day=d_in_w,
-        scheduled_for=at,
-        available_at=at,
-        status="pending",
-        provider_plant={"id": 7001, "eic": linked.eic},
-    )
-
-    d_rt_w = today - 7 * DAY
-    r_rt_w, p_rt_w = admit_day("realtime_generation", d_rt_w, [Decimal("2.0")] * 24, t_old)
-    make_snap(d_rt_w, "realtime_generation", "2.0", t_old, pub=p_rt_w)
-    assert r_rt_w.edition is not None
-    MeterWithdrawal.objects.create(
-        edition=r_rt_w.edition,
-        starts_at=r_rt_w.edition.period_start,
-        ends_at=r_rt_w.edition.period_end,
-        notice_reference="rt-fully-withdrawn",
-        notice_sha256="b" * 64,
-        reason="Cancelled",
-        effective_at=t_old + timedelta(hours=1),
-        recorded_by=system.admin,
-    )
-    r_st_ok, _ = admit_day("settlement_injection", d_rt_w, [Decimal("3.0")] * 24, t_new)
-    job_st_over_w_rt = EpiasCollectionJob.objects.create(
-        subscription=st_sub,
-        receipt=r_st_ok,
-        plant=plant,
-        connection=linked,
-        connection_revision=linked.revision,
-        configuration=config,
-        source_kind="settlement_injection",
-        target_date=d_rt_w,
-        period_end_day=d_rt_w,
-        scheduled_for=at,
-        available_at=at,
-        status="pending",
-        provider_plant={"id": 7001, "eic": linked.eic},
-    )
-
-    prior_clip_job = EpiasCollectionJob.objects.create(
-        subscription=rt_sub,
-        plant=plant,
-        connection=linked,
-        connection_revision=linked.revision,
-        configuration=config,
-        source_kind="realtime_generation",
-        target_date=d_clip,
-        scheduled_for=t_old,
-        available_at=t_old,
-        status="succeeded",
-        provider_plant={"id": linked.provider_plant_id, "eic": linked.eic},
-    )
-    EpiasSnapshot.objects.create(
-        job=prior_clip_job,
-        attempt=1,
-        target_date=d_clip,
-        connection=linked,
-        configuration=config,
-        source_kind="realtime_generation",
-        provider_plant=prior_clip_job.provider_plant,
-        endpoint=rt_endpoint,
-        normalization_policy="hour-start-istanbul-v1",
-        collected_at=t_old,
-        available_at=t_old,
-        raw_payload={"items": []},
-        readings=[
-            {
-                "hour": f"{h:02}:00",
-                "period_start": (day_clip_start + timedelta(hours=h)).isoformat(),
-                "period_end": (day_clip_start + timedelta(hours=h + 1)).isoformat(),
-                "total_mwh": "2",
-                "sun_mwh": None,
-            }
-            for h in range(12, 24)
-        ],
-        content_sha256="d" * 64,
-        complete=True,
-    )
-    clip_vals: Sequence[Decimal | None] = [Decimal("9.0")] * 12 + [Decimal("2.0")] * 12
-    r_clip, _ = admit_day("realtime_generation", d_clip, clip_vals, t_new)
-    job_clip_eq = EpiasCollectionJob.objects.create(
-        subscription=rt_sub,
-        receipt=r_clip,
-        plant=plant,
-        connection=linked,
-        connection_revision=linked.revision,
-        configuration=config,
-        source_kind="realtime_generation",
-        target_date=d_clip,
-        scheduled_for=at,
-        available_at=at,
-        status="pending",
-        provider_plant={"id": linked.provider_plant_id, "eic": linked.eic},
-    )
-
-    jobs = list(
-        EpiasCollectionJob.objects.filter(
-            pk__in=[job_st_w.pk, job_st_over_w_rt.pk, job_clip_eq.pk]
-        ).select_related(
-            "subscription__collection",
-            "connection",
-            "configuration",
-            "plant__region",
-            "requirement",
-        )
-    )
-    priorities = projection_priorities(jobs, at)
-    assert not priorities[job_st_w.pk].foreground
-    assert priorities[job_st_over_w_rt.pk].foreground
-    assert not priorities[job_clip_eq.pk].foreground

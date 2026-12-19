@@ -166,15 +166,19 @@ def _incoming_source_readings(
     return incoming.readings
 
 
-def _incoming_day_readings(
-    incoming: _Incoming,
+def _overlaps_any(
+    start_utc: datetime, end_utc: datetime, spans: Sequence[tuple[datetime, datetime]]
+) -> bool:
+    return any(w_start < end_utc and w_end > start_utc for w_start, w_end in spans)
+
+
+def filter_incoming_day_readings(
+    source: Sequence[Mapping[str, object]],
     day: date,
     start_bound: datetime,
-    day_notices: Sequence[MeterWithdrawal],
-    edition_cache: dict[int, list[dict[str, object]]],
-) -> list[dict[str, object]]:
-    source = _incoming_source_readings(incoming, edition_cache)
-    result: list[dict[str, object]] = []
+    day_spans: Sequence[tuple[datetime, datetime]] = (),
+) -> list[Mapping[str, object]]:
+    result: list[Mapping[str, object]] = []
     for row in source:
         start = datetime.fromisoformat(str(row["period_start"]))
         if start.astimezone(TIMEZONE).date() != day:
@@ -183,7 +187,7 @@ def _incoming_day_readings(
         if start_utc < start_bound:
             continue
         end_utc = datetime.fromisoformat(str(row["period_end"])).astimezone(UTC)
-        if day_notices and any(w.overlaps(start_utc, end_utc) for w in day_notices):
+        if day_spans and _overlaps_any(start_utc, end_utc, day_spans):
             continue
         result.append(row)
     return result
@@ -193,48 +197,16 @@ def _row_has_reading(row: Mapping[str, object]) -> bool:
     return row.get("total_mwh") is not None and row.get("reported", True) is not False
 
 
-def _incoming_day(
-    incoming: _Incoming,
+def incoming_day_from_readings(
     day: date,
     start_bound: datetime,
-    notices: Mapping[int, list[MeterWithdrawal]],
-    edition_cache: dict[int, list[dict[str, object]]],
+    source: Sequence[Mapping[str, object]],
     *,
-    known: KnownDay | None = None,
+    publication_id: int | None,
+    collected_at: datetime,
+    day_spans: Sequence[tuple[datetime, datetime]] = (),
 ) -> IncomingDay:
-    day_notices = (
-        [w for w in notices.get(incoming.publication_id, ()) if w.overlaps_day(day)]
-        if incoming.publication_id is not None
-        else []
-    )
-    day_start_utc = datetime.combine(day, time.min, TIMEZONE).astimezone(UTC)
-    clipped = start_bound > day_start_utc
-    if not clipped and not day_notices and incoming.day_completeness is not None:
-        info = incoming.day_completeness.get(day.isoformat())
-        complete = bool(info.get("complete", False)) if isinstance(info, Mapping) else False
-        reported_raw = info.get("reported_hours", 0) if isinstance(info, Mapping) else 0
-        has_readings = isinstance(reported_raw, int) and reported_raw > 0
-        needs_readings = (
-            known is not None
-            and has_readings
-            and not known.withdrawn
-            and known.complete == complete
-            and (incoming.publication_id is None or incoming.publication_id != known.publication_id)
-            and incoming.collected_at >= known.collected_at
-        )
-        rows = (
-            _incoming_day_readings(incoming, day, start_bound, day_notices, edition_cache)
-            if needs_readings
-            else []
-        )
-        return IncomingDay(
-            complete=complete,
-            has_readings=has_readings,
-            publication_id=incoming.publication_id,
-            collected_at=incoming.collected_at,
-            readings=rows,
-        )
-    rows = _incoming_day_readings(incoming, day, start_bound, day_notices, edition_cache)
+    rows = filter_incoming_day_readings(source, day, start_bound, day_spans)
     eligible = [row for row in rows if _row_has_reading(row)]
     complete = day_readings_complete(
         day,
@@ -254,9 +226,66 @@ def _incoming_day(
     return IncomingDay(
         complete=complete,
         has_readings=bool(eligible),
+        publication_id=publication_id,
+        collected_at=collected_at,
+        readings=rows,
+    )
+
+
+def _incoming_day(
+    incoming: _Incoming,
+    day: date,
+    start_bound: datetime,
+    notices: Mapping[int, list[MeterWithdrawal]],
+    edition_cache: dict[int, list[dict[str, object]]],
+    *,
+    known: KnownDay | None = None,
+) -> IncomingDay:
+    day_spans = (
+        [
+            (w.starts_at, w.ends_at)
+            for w in notices.get(incoming.publication_id, ())
+            if w.overlaps_day(day)
+        ]
+        if incoming.publication_id is not None
+        else []
+    )
+    day_start_utc = datetime.combine(day, time.min, TIMEZONE).astimezone(UTC)
+    clipped = start_bound > day_start_utc
+    if not clipped and not day_spans and incoming.day_completeness is not None:
+        info = incoming.day_completeness.get(day.isoformat())
+        complete = bool(info.get("complete", False)) if isinstance(info, Mapping) else False
+        reported_raw = info.get("reported_hours", 0) if isinstance(info, Mapping) else 0
+        has_readings = isinstance(reported_raw, int) and reported_raw > 0
+        needs_readings = (
+            known is not None
+            and has_readings
+            and not known.withdrawn
+            and known.complete == complete
+            and (incoming.publication_id is None or incoming.publication_id != known.publication_id)
+            and incoming.collected_at >= known.collected_at
+        )
+        rows = (
+            filter_incoming_day_readings(
+                _incoming_source_readings(incoming, edition_cache), day, start_bound, day_spans
+            )
+            if needs_readings
+            else []
+        )
+        return IncomingDay(
+            complete=complete,
+            has_readings=has_readings,
+            publication_id=incoming.publication_id,
+            collected_at=incoming.collected_at,
+            readings=rows,
+        )
+    return incoming_day_from_readings(
+        day,
+        start_bound,
+        _incoming_source_readings(incoming, edition_cache),
         publication_id=incoming.publication_id,
         collected_at=incoming.collected_at,
-        readings=rows,
+        day_spans=day_spans,
     )
 
 
@@ -267,6 +296,26 @@ def restores_settlement(
     return any(effective_hour_kinds.get(hour) == REALTIME for hour in incoming_eligible_hours)
 
 
+def incoming_eligible_hours(
+    source: Sequence[Mapping[str, object]],
+    overlap_start: datetime,
+    overlap_end: datetime,
+    own_spans: Sequence[tuple[datetime, datetime]] = (),
+) -> set[datetime]:
+    hours: set[datetime] = set()
+    for row in source:
+        if not _row_has_reading(row):
+            continue
+        start_utc = datetime.fromisoformat(str(row["period_start"])).astimezone(UTC)
+        if start_utc < overlap_start or start_utc >= overlap_end:
+            continue
+        end_utc = datetime.fromisoformat(str(row["period_end"])).astimezone(UTC)
+        if own_spans and _overlaps_any(start_utc, end_utc, own_spans):
+            continue
+        hours.add(start_utc)
+    return hours
+
+
 def _incoming_eligible_hours(
     incoming: _Incoming,
     overlap_start: datetime,
@@ -274,21 +323,17 @@ def _incoming_eligible_hours(
     notices: Mapping[int, list[MeterWithdrawal]],
     edition_cache: dict[int, list[dict[str, object]]],
 ) -> set[datetime]:
-    own_notices = (
-        notices.get(incoming.publication_id, ()) if incoming.publication_id is not None else ()
+    own_spans = (
+        [(w.starts_at, w.ends_at) for w in notices.get(incoming.publication_id, ())]
+        if incoming.publication_id is not None
+        else []
     )
-    hours: set[datetime] = set()
-    for row in _incoming_source_readings(incoming, edition_cache):
-        if not _row_has_reading(row):
-            continue
-        start_utc = datetime.fromisoformat(str(row["period_start"])).astimezone(UTC)
-        if start_utc < overlap_start or start_utc >= overlap_end:
-            continue
-        end_utc = datetime.fromisoformat(str(row["period_end"])).astimezone(UTC)
-        if own_notices and any(w.overlaps(start_utc, end_utc) for w in own_notices):
-            continue
-        hours.add(start_utc)
-    return hours
+    return incoming_eligible_hours(
+        _incoming_source_readings(incoming, edition_cache),
+        overlap_start,
+        overlap_end,
+        own_spans,
+    )
 
 
 def _day_withdrawn(
