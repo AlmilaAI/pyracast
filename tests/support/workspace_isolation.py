@@ -2676,11 +2676,15 @@ class Market:
             for plant, call in self.calls
             if plant == plant_id or (plant is None and call.identity in identities)
         ]
+        publications = [
+            call
+            for plant, call in self.calls
+            if plant is None and call.kind == "collect_official_publication"
+        ]
         schedules = [
             call
             for plant, call in self.calls
-            if (plant == plant_id and call.kind in ("discover_first_kgup", "collect_first_kgup"))
-            or (plant is None and call.kind == "collect_official_publication")
+            if plant == plant_id and call.kind in ("discover_first_kgup", "collect_first_kgup")
         ]
         return {
             "directory": [
@@ -2693,6 +2697,7 @@ class Market:
                 for call in relevant
                 if call.kind == "acquire_meter_period" and call.period is not None
             ],
+            "publications": publications,
             "schedules": schedules,
             "retries": [call for call in relevant if call.retry],
         }
