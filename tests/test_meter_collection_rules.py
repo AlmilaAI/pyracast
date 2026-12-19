@@ -7,11 +7,18 @@ from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import Fault
 from pyracast.metering.directory_reconcile import directory_fault
 from pyracast.metering.jobs import day_readings_complete, expected_day_hours
+from pyracast.metering.models import EpiasSourceKind
 from pyracast.metering.requirements import _fully_withdrawn_from_rows, supersedes_generation
 from pyracast.method_forecasts.projection_priority import (
     IncomingDay,
     KnownDay,
     _same_kind_correction,
+    restores_settlement,
+)
+from pyracast.plants.measurements import (
+    Measurement,
+    effective_provider_hours,
+    merge_configuration_provider_hours,
 )
 
 
@@ -178,3 +185,49 @@ def test_same_kind_correction_decision_matrix() -> None:
     # Legacy snapshots (publication_id=None) compare readings canonically.
     assert not _same_kind_correction(known_legacy, equal_new_pub)
     assert _same_kind_correction(known_legacy, changed_new_pub)
+
+
+def test_merge_and_effective_provider_hours_and_restores_settlement() -> None:
+    st = EpiasSourceKind.SETTLEMENT_INJECTION
+    rt = EpiasSourceKind.REALTIME_GENERATION
+    h0 = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)
+    h1 = h0 + timedelta(hours=1)
+    h2 = h0 + timedelta(hours=2)
+    h3 = h0 + timedelta(hours=3)
+    rec = datetime(2026, 12, 1, 0, 0, tzinfo=UTC)
+
+    c1_rows = [
+        Measurement(h0, h1, 2.5, "valid", st, None, rec),
+        Measurement(h1, h2, 2.5, "valid", st, None, rec),
+    ]
+    c2_rows = [
+        Measurement(h1, h2, 2.0, "valid", rt, None, rec),
+        Measurement(h2, h3, 2.0, "valid", rt, None, rec),
+    ]
+    merged = merge_configuration_provider_hours([c1_rows, c2_rows])
+    assert [(m.starts_at, m.source, m.energy_mwh) for m in merged] == [
+        (h0, st, 2.5),
+        (h1, rt, 2.0),
+        (h2, rt, 2.0),
+    ]
+
+    # Within C1 settlement beats realtime; C2 provisional overlays C1 settlement per hour.
+    kinds = effective_provider_hours(
+        [
+            {st: {h0, h1}, rt: {h0, h1, h2}},
+            {rt: {h1}},
+        ]
+    )
+    assert kinds == {h0: st, h1: rt, h2: rt}
+
+    # Withdrawn settlement hour on C1 reveals realtime on that hour.
+    withdrawn_c1 = effective_provider_hours([{st: {h0}, rt: {h0, h1}}])
+    assert withdrawn_c1 == {h0: st, h1: rt}
+
+    # restores_settlement promotes iff incoming holds an eligible hour currently served by realtime.
+    assert restores_settlement(kinds, {h1})
+    assert restores_settlement(kinds, {h0, h2})
+    assert not restores_settlement(kinds, {h0})
+    assert not restores_settlement(kinds, {h3})
+    assert not restores_settlement(kinds, set())
+    assert not restores_settlement({h0: st, h1: st}, {h0, h1})

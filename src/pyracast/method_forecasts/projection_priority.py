@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -19,8 +19,14 @@ from pyracast.metering.models import (
 from pyracast.metering.subscriptions import private_start, replacement_floors
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import latest_capacity
-from pyracast.plants.measurements import published_meter_snapshots, winning_meter_snapshots
+from pyracast.plants.measurements import (
+    effective_meter_snapshots,
+    effective_provider_hours,
+    published_meter_snapshots,
+    winning_meter_snapshots,
+)
 from pyracast.plants.models import MeasurementBasis, Plant
+from pyracast.provider_readings import decode_provider_hour
 from pyracast.update_clock import MORNING_UTC, grid_passed
 
 from .inputs import MeterWindow, WeatherSite, latest_site_facts, meter_window, undated_plant_facts
@@ -255,6 +261,58 @@ def _incoming_day(
     )
 
 
+def restores_settlement(
+    effective_hour_kinds: Mapping[datetime, str],
+    incoming_eligible_hours: Collection[datetime],
+) -> bool:
+    return any(effective_hour_kinds.get(hour) == REALTIME for hour in incoming_eligible_hours)
+
+
+def _incoming_eligible_hours(
+    incoming: _Incoming,
+    overlap_start: datetime,
+    overlap_end: datetime,
+    notices: Mapping[int, list[MeterWithdrawal]],
+    edition_cache: dict[int, list[dict[str, object]]],
+) -> set[datetime]:
+    own_notices = (
+        notices.get(incoming.publication_id, ()) if incoming.publication_id is not None else ()
+    )
+    hours: set[datetime] = set()
+    for row in _incoming_source_readings(incoming, edition_cache):
+        if not _row_has_reading(row):
+            continue
+        start_utc = datetime.fromisoformat(str(row["period_start"])).astimezone(UTC)
+        if start_utc < overlap_start or start_utc >= overlap_end:
+            continue
+        end_utc = datetime.fromisoformat(str(row["period_end"])).astimezone(UTC)
+        if own_notices and any(w.overlaps(start_utc, end_utc) for w in own_notices):
+            continue
+        hours.add(start_utc)
+    return hours
+
+
+def _effective_group_hour_kinds(
+    effective_rows: Sequence[EpiasSnapshot],
+    min_start: datetime,
+    max_end: datetime,
+    now: datetime,
+) -> dict[datetime, str]:
+    by_revision: dict[int, dict[str, set[datetime]]] = defaultdict(lambda: defaultdict(set))
+    for snap in effective_rows:
+        hours = by_revision[snap.configuration.revision][snap.source_kind]
+        for value in snap.readings:
+            decoded = decode_provider_hour(value, snap.target_date, TIMEZONE)
+            if (
+                decoded is not None
+                and min_start <= decoded.start
+                and decoded.end <= max_end
+                and decoded.end <= now
+            ):
+                hours.add(decoded.start.astimezone(UTC))
+    return effective_provider_hours([by_revision[rev] for rev in sorted(by_revision)])
+
+
 def _day_withdrawn(
     snapshot: EpiasSnapshot, day: date, notices: Mapping[int, list[MeterWithdrawal]]
 ) -> bool:
@@ -362,7 +420,7 @@ def projection_priorities(
     subs = [job.subscription for job in remaining if job.subscription is not None]
     floors = replacement_floors(subs)
 
-    in_window: list[tuple[EpiasCollectionJob, int, date, date, datetime]] = []
+    in_window: list[tuple[EpiasCollectionJob, int, date, date, datetime, datetime, datetime]] = []
     for job in remaining:
         sub = job.subscription
         if sub is None:
@@ -388,15 +446,34 @@ def projection_priorities(
             continue
         first_day = overlap_start.astimezone(TIMEZONE).date()
         last_day = (overlap_end - timedelta(microseconds=1)).astimezone(TIMEZONE).date()
-        in_window.append((job, sub.meter_period_start, first_day, last_day, start_bound))
+        in_window.append(
+            (
+                job,
+                sub.meter_period_start,
+                first_day,
+                last_day,
+                start_bound,
+                overlap_start,
+                overlap_end,
+            )
+        )
     if not in_window:
         return result
 
-    incoming_by_job = _load_incoming([job for job, _, _, _, _ in in_window], now)
+    incoming_by_job = _load_incoming([job for job, _, _, _, _, _, _ in in_window], now)
     grouped: dict[
-        tuple[int, int, int, int, int], list[tuple[EpiasCollectionJob, date, date, datetime]]
+        tuple[int, int, int, int, int],
+        list[tuple[EpiasCollectionJob, date, date, datetime, datetime, datetime]],
     ] = defaultdict(list)
-    for job, period_start_rev, first_day, last_day, start_bound in in_window:
+    for (
+        job,
+        period_start_rev,
+        first_day,
+        last_day,
+        start_bound,
+        overlap_start,
+        overlap_end,
+    ) in in_window:
         if job.pk not in incoming_by_job:
             continue
         key = (
@@ -406,25 +483,24 @@ def projection_priorities(
             job.configuration.code_run,
             job.configuration.revision,
         )
-        grouped[key].append((job, first_day, last_day, start_bound))
+        grouped[key].append((job, first_day, last_day, start_bound, overlap_start, overlap_end))
 
     edition_cache: dict[int, list[dict[str, object]]] = {}
     for (conn_id, period_start_rev, conn_rev, code_run, cfg_rev), items in grouped.items():
-        min_day = min(first for _, first, _, _ in items)
-        max_day = max(last for _, _, last, _ in items)
+        min_day = min(first for _, first, _, _, _, _ in items)
+        max_day = max(last for _, _, last, _, _, _ in items)
+        base_snapshots = published_meter_snapshots(now).filter(
+            connection_id=conn_id,
+            configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+            configuration__code_run=code_run,
+            configuration__revision__lte=cfg_rev,
+            job__connection_revision__gte=period_start_rev,
+            job__connection_revision__lte=conn_rev,
+        )
         prior_rows = list(
-            winning_meter_snapshots(
-                published_meter_snapshots(now).filter(
-                    connection_id=conn_id,
-                    configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
-                    configuration__code_run=code_run,
-                    configuration__revision__lte=cfg_rev,
-                    job__connection_revision__gte=period_start_rev,
-                    job__connection_revision__lte=conn_rev,
-                ),
-                min_day,
-                max_day,
-            ).select_related("configuration")
+            winning_meter_snapshots(base_snapshots, min_day, max_day).select_related(
+                "configuration"
+            )
         )
         if not prior_rows:
             continue
@@ -432,21 +508,47 @@ def projection_priorities(
             row.meter_publication_id for row in prior_rows if row.meter_publication_id is not None
         } | {
             pub_id
-            for job, _, _, _ in items
+            for job, _, _, _, _, _ in items
             if (pub_id := incoming_by_job[job.pk].publication_id) is not None
         }
         notices = MeterWithdrawal.by_publication(pub_ids, now) if pub_ids else {}
+        effective_hour_kinds: dict[datetime, str] = {}
+        if any(job.source_kind == SETTLEMENT for job, _, _, _, _, _ in items):
+            min_start = datetime.combine(min_day, time.min, TIMEZONE).astimezone(UTC)
+            max_end = datetime.combine(max_day + DAY, time.min, TIMEZONE).astimezone(UTC)
+            effective_rows = effective_meter_snapshots(
+                base_snapshots.select_related("configuration"), min_start, max_end, now
+            )
+            effective_hour_kinds = _effective_group_hour_kinds(
+                effective_rows, min_start, max_end, now
+            )
         prior_by_day = {
             (row.target_date, row.source_kind): row
             for row in sorted(prior_rows, key=lambda snap: snap.configuration.revision)
         }
-        for job, first_day, last_day, start_bound in items:
+        for job, first_day, last_day, start_bound, overlap_start, overlap_end in items:
+            incoming = incoming_by_job[job.pk]
+            if (
+                job.source_kind == SETTLEMENT
+                and any(
+                    overlap_start <= hour < overlap_end and kind == REALTIME
+                    for hour, kind in effective_hour_kinds.items()
+                )
+                and restores_settlement(
+                    effective_hour_kinds,
+                    _incoming_eligible_hours(
+                        incoming, overlap_start, overlap_end, notices, edition_cache
+                    ),
+                )
+            ):
+                result[job.pk] = ProjectionPriority(foreground=True, deadline=present_deadline)
+                continue
             if _job_is_actionable_correction(
                 job,
                 first_day,
                 last_day,
                 start_bound,
-                incoming_by_job[job.pk],
+                incoming,
                 prior_by_day,
                 notices,
                 edition_cache,

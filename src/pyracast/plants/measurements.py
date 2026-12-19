@@ -937,11 +937,9 @@ def select_configuration_meter(
                 evidence=evidence,
                 policy=policy,
             )
-            merged: dict[datetime, Measurement] = {}
-            for configuration in net_export:
-                for row in selected_providers[configuration.pk][0]:
-                    merged[row.starts_at] = row
-            provider_rows = sorted(merged.values(), key=lambda row: row.starts_at)
+            provider_rows = merge_configuration_provider_hours(
+                [selected_providers[configuration.pk][0] for configuration in net_export]
+            )
     incidents = (
         select_incidents(plant_id, start, end, cutoff)
         if incident_revision_ids is None
@@ -1199,6 +1197,44 @@ def _effective_snapshots(
             snapshot.readings = rows
             result.append(snapshot)
     return result
+
+
+def merge_configuration_provider_hours(
+    per_configuration: Sequence[Sequence[Measurement]],
+) -> list[Measurement]:
+    merged: dict[datetime, Measurement] = {}
+    for rows in per_configuration:
+        for row in rows:
+            merged[row.starts_at] = row
+    return sorted(merged.values(), key=lambda row: row.starts_at)
+
+
+def effective_provider_hours(
+    per_configuration: Sequence[Mapping[str, Collection[datetime]]],
+    kinds: Sequence[str] = (
+        EpiasSourceKind.SETTLEMENT_INJECTION,
+        EpiasSourceKind.REALTIME_GENERATION,
+    ),
+) -> dict[datetime, str]:
+    merged: dict[datetime, str] = {}
+    for by_kind in per_configuration:
+        chosen: dict[datetime, str] = {}
+        for kind in kinds:
+            for hour in by_kind.get(kind, ()):
+                chosen.setdefault(hour, kind)
+        merged.update(chosen)
+    return merged
+
+
+def effective_meter_snapshots(
+    snapshots: QuerySet[EpiasSnapshot],
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    *,
+    policy: str = MEASUREMENT_POLICY,
+) -> list[EpiasSnapshot]:
+    return _effective_snapshots(snapshots, start, end, policy, cutoff, None, None)
 
 
 def effective_connection_snapshots(
