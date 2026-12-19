@@ -296,7 +296,10 @@ def test_crashed_night_worker_cannot_send_again_after_only_lease_expiry() -> Non
 
 
 @pytest.mark.parametrize("provider_error", [False, True])
-def test_a_short_nightly_follow_up_keeps_the_nightly_retry_delay(provider_error: bool) -> None:
+def test_a_short_nightly_follow_up_keeps_the_nightly_retry_delay(
+    monkeypatch: pytest.MonkeyPatch, provider_error: bool
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system = make_system(approved=True)
     scheduled = NIGHT.replace(hour=5, minute=30)
     deadline = NIGHT.replace(hour=6)
