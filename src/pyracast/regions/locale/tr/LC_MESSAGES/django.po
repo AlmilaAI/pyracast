@@ -6429,6 +6429,15 @@ msgstr "Evet"
 msgid "You are not a member of this workspace."
 msgstr "Bu çalışma alanının üyesi değilsiniz."
 
+#, python-format
+msgid ""
+"You can open at most %(limit)s workspaces without an approved plant. Finish "
+"setting up one of them and wait for approval, or write to Pyracast support."
+msgstr ""
+"Onaylı santrali olmayan en fazla %(limit)s çalışma alanı açabilirsiniz. "
+"Birinin kurulumunu tamamlayıp onay bekleyin veya Pyracast destek ekibine "
+"yazın."
+
 msgid "You do not have permission for this action."
 msgstr "Bu işlem için yetkiniz yok."
 

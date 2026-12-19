@@ -24,20 +24,37 @@ export function namedWithId(name: string, id: number, fallback: string) {
 
 export type Binned = { id: number; plant_name: string };
 
+function disambiguatedLabel<T extends { id: number }>(
+    rows: readonly T[],
+    row: T,
+    nameOf: (item: T) => string,
+    fallback: string,
+) {
+    const name = cleanLabel(nameOf(row), fallback);
+    const key = name.normalize().toLowerCase();
+    const duplicate = rows.some(
+        (other) =>
+            other.id !== row.id &&
+            cleanLabel(nameOf(other), fallback).normalize().toLowerCase() ===
+                key,
+    );
+    return duplicate ? namedWithId(name, row.id, fallback) : name;
+}
+
 export function binLabel(
     rows: readonly Binned[],
     row: Binned,
     fallback: string,
 ) {
-    const name = cleanLabel(row.plant_name, fallback);
-    const key = name.normalize().toLowerCase();
-    const duplicate = rows.some(
-        (other) =>
-            other.id !== row.id &&
-            cleanLabel(other.plant_name, fallback).normalize().toLowerCase() ===
-                key,
-    );
-    return duplicate ? namedWithId(name, row.id, fallback) : name;
+    return disambiguatedLabel(rows, row, (item) => item.plant_name, fallback);
+}
+
+export function workspaceLabel(
+    rows: readonly { id: number; name: string }[],
+    row: { id: number; name: string },
+    fallback: string,
+) {
+    return disambiguatedLabel(rows, row, (item) => item.name, fallback);
 }
 
 // Keep the browser fallback and the server's Content-Disposition identical.

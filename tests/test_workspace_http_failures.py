@@ -30,6 +30,10 @@ CONTRACT_KEYS = {"code", "message", "fields", "retry_after", "request_id"}
 OWN_MESSAGES = {
     "cancel_an_accepted_invitation": ALREADY_ACCEPTED["message"],
     "resend_an_accepted_invitation": ALREADY_ACCEPTED["message"],
+    "open_workspace_at_limit": (
+        "You can open at most 3 workspaces without an approved plant. "
+        "Finish setting up one of them and wait for approval, or write to Pyracast support."
+    ),
 }
 
 
@@ -106,6 +110,53 @@ def immediate_resend(space: Workspace) -> Any:
         Member(space.administrator), space.tenant.pk, "guest@example.com"
     )
     return signed_in(space.administrator).post(f"{space.base}invitations/{invitation.pk}/resend/")
+
+
+def held_account(user: User, request: Callable[[Client], Any]) -> Any:
+    """Answers `request` while another transaction holds the account row."""
+    client = signed_in(user)
+
+    def contended() -> Any:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '100ms'")
+            return request(client)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+        User.objects.select_for_update(no_key=True).get(pk=user.pk)
+        return pool.submit(contended).result(timeout=15)
+
+
+def open_workspace_at_limit(space: Workspace) -> Any:
+    client = signed_in(space.outsider)
+    for index in range(1, 4):
+        assert post(client, "/api/tenants/", {"name": f"Solar {index}"}).status_code == 201
+    return post(client, "/api/tenants/", {"name": "Solar 4"})
+
+
+def open_workspace_throttled(space: Workspace) -> Any:
+    rates = cast(dict[str, str], settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"])
+    client = signed_in(space.outsider)
+    with override_settings(
+        REST_FRAMEWORK={
+            **settings.REST_FRAMEWORK,
+            "DEFAULT_THROTTLE_RATES": {**rates, "submission": "1/hour"},
+        }
+    ):
+        assert post(client, "/api/tenants/", {"name": "First Solar"}).status_code == 201
+        return post(client, "/api/tenants/", {"name": "Second Solar"})
+
+
+def open_workspace_as_platform_admin() -> Any:
+    operator = User.objects.create_user(
+        username="platform-opener",
+        email="platform-opener@example.com",
+        is_staff=True,
+        is_superuser=True,
+    )
+    return post(signed_in(operator), "/api/tenants/", {"name": "Operator Co"})
 
 
 def unverified_acceptance(space: Workspace) -> Any:
@@ -269,6 +320,51 @@ FAILURES: dict[str, tuple[Callable[[Workspace], Any], int, ErrorCode]] = {
     ),
     "preview_too_often": (lambda space: throttled_preview(), 429, ErrorCode.THROTTLED),
     "preview_with_a_get": (lambda space: Client().get(PREVIEW), 405, ErrorCode.METHOD_NOT_ALLOWED),
+    "open_workspace_anonymous": (
+        lambda space: post(Client(), "/api/tenants/", {"name": "Solar"}),
+        401,
+        ErrorCode.NOT_AUTHENTICATED,
+    ),
+    "open_workspace_without_csrf": (
+        lambda space: post(
+            signed_in(space.outsider, enforce_csrf_checks=True),
+            "/api/tenants/",
+            {"name": "Solar"},
+        ),
+        403,
+        ErrorCode.CSRF_FAILED,
+    ),
+    "open_workspace_invalid_name": (
+        lambda space: post(signed_in(space.outsider), "/api/tenants/", {"name": "https://x.test"}),
+        400,
+        ErrorCode.INVALID_REQUEST,
+    ),
+    "open_workspace_unknown_field": (
+        lambda space: post(
+            signed_in(space.outsider), "/api/tenants/", {"name": "Solar", "role": "admin"}
+        ),
+        400,
+        ErrorCode.INVALID_REQUEST,
+    ),
+    "open_workspace_as_platform_admin": (
+        lambda space: open_workspace_as_platform_admin(),
+        400,
+        ErrorCode.PLATFORM_ACCOUNT_CANNOT_JOIN,
+    ),
+    "open_workspace_at_limit": (
+        open_workspace_at_limit,
+        409,
+        ErrorCode.UNAPPROVED_WORKSPACE_LIMIT,
+    ),
+    "open_workspace_too_often": (open_workspace_throttled, 429, ErrorCode.THROTTLED),
+    "open_workspace_while_account_is_held": (
+        lambda space: held_account(
+            space.outsider,
+            lambda client: post(client, "/api/tenants/", {"name": "Solar"}),
+        ),
+        503,
+        ErrorCode.BUSY,
+    ),
 }
 
 
@@ -289,7 +385,8 @@ def test_every_workspace_failure_answers_through_the_shared_error_contract(
         assert isinstance(body["message"], str)
         assert body["message"]
     else:
-        assert body["message"] == OWN_MESSAGES.get(failure, MESSAGES[code])
+        expected_message = OWN_MESSAGES[failure] if failure in OWN_MESSAGES else MESSAGES[code]
+        assert body["message"] == expected_message
     if status in {429, 503}:
         assert response["Retry-After"] == str(body["retry_after"])
     else:

@@ -19,9 +19,10 @@
         "PlantCode": 7645,
         "RegimeSection": 29303,
         "PlantOnboarding": 43165,
+        "NewWorkspaceDialog": 4882,
         "copyState": 7747,
-        "english": 83212,
-        "turkish": 90030
+        "english": 84819,
+        "turkish": 91764
     },
-    "otherOnDemand": 36137
+    "otherOnDemand": 37387
 }

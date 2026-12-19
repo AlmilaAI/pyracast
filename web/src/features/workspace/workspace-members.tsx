@@ -10,19 +10,21 @@ import { PendingInvitations } from "./members/pending-invitations";
 
 export function WorkspaceMembers({
     tenant,
+    tenantLabel = tenant.name,
     userId,
 }: {
     tenant: Pick<Tenant, "id" | "name">;
+    tenantLabel?: string;
     userId: number;
 }) {
     const t = useTranslations("WorkspaceMembers");
     const manage = useCanManageWorkspace();
-    usePageTitle(`${t("title")} · ${tenant.name}`);
+    usePageTitle(`${t("title")} · ${tenantLabel}`);
     return (
         <>
             <div className="page-heading">
                 <div>
-                    <p className="eyebrow name">{tenant.name}</p>
+                    <p className="eyebrow name">{tenantLabel}</p>
                     <h1>{t("title")}</h1>
                 </div>
             </div>

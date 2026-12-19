@@ -1,0 +1,57 @@
+.dialog {
+    box-sizing: border-box;
+    width: min(32rem, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    padding: var(--space-4) var(--space-5);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--white);
+    color: var(--ink);
+    overflow-wrap: anywhere;
+    box-shadow: var(--shadow);
+}
+.dialog::backdrop {
+    background: var(--neutral-0-a16);
+}
+.dialog h2 {
+    margin: 0 0 var(--space-3);
+    font-size: 17px;
+}
+.status {
+    margin: var(--space-3) 0 0;
+    color: var(--muted);
+}
+.appeared {
+    list-style: none;
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    display: grid;
+    gap: var(--space-2);
+}
+.appeared li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2-5) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--neutral-18);
+}
+.appearedName {
+    font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    margin-top: var(--space-4);
+}
+@media (max-width: 479px) {
+    .dialog {
+        padding: var(--space-3) var(--space-4);
+    }
+}

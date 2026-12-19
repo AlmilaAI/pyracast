@@ -26,12 +26,13 @@ export function WorkspaceIndex() {
 }
 
 export function MembersPage() {
-    const { tenant, user } = useWorkspace();
+    const { tenant, tenantLabel, user } = useWorkspace();
     return (
         <AdminOnly>
             <WorkspaceMembers
                 key={tenant.id}
                 tenant={tenant}
+                tenantLabel={tenantLabel}
                 userId={user.id}
             />
         </AdminOnly>
