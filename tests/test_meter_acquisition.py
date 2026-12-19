@@ -2660,7 +2660,8 @@ def test_quarantined_reread_leaves_held_admitted_receipt_projectable_until_repla
     assert held_job.status == "superseded"
 
     # An eligible admitted replacement also supersedes a pending earlier projection, while a
-    # later quarantined reread does NOT supersede a requirement-backed admitted projection.
+    # later quarantined reread (including one matching an earlier empty edition's digest) does NOT
+    # supersede a requirement-backed admitted projection.
     MeterRequirement.objects.filter(period__collection=feed, status="pending").update(
         status="superseded"
     )
@@ -2670,27 +2671,38 @@ def test_quarantined_reread_leaves_held_admitted_receipt_projectable_until_repla
     )
     EpiasCollectionJob.objects.filter(connection=link, target_date=day_two).delete()
     MeterRequirement.objects.filter(period=period_two).delete()
-    t_two = t_withdraw + timedelta(minutes=5)
-    req_one = MeterRequirement.objects.create(
+    t_zero = t_withdraw + timedelta(minutes=2)
+    req_empty_first = MeterRequirement.objects.create(
         period=period_two,
         reason="nightly",
         generation=1,
-        check_key=f"nightly:{day_two.isoformat()}:v1",
-        scheduled_for=t_two,
-        available_at=t_two,
+        check_key=f"nightly:{day_two.isoformat()}:v0",
+        scheduled_for=t_zero,
+        available_at=t_zero,
     )
+    respond(monkeypatch, httpx.Response(200, json={"items": []}))
+    acquire(req_empty_first, t_zero)
+    req_empty_first.refresh_from_db()
+    assert req_empty_first.status == "completed_empty"
+    assert req_empty_first.receipt is not None
+    assert req_empty_first.receipt.outcome == "admitted"
+    assert req_empty_first.receipt.edition_id is not None
+
+    req_one = MeterRequirement.objects.get(period=period_two, status="pending")
+    t_two = req_one.available_at
     ensure_subscriptions([link], t_two)
     job_one = EpiasCollectionJob.objects.get(connection=link, requirement=req_one)
     respond(monkeypatch, httpx.Response(200, json={"items": items(day_two, 24)}))
     acquire(req_one, t_two)
     req_one.refresh_from_db()
     assert req_one.status == "completed"
+    assert req_one.receipt is not None
 
     t_two_q = t_two + timedelta(minutes=5)
     req_quarantined = MeterRequirement.objects.create(
         period=period_two,
         reason="nightly",
-        generation=2,
+        generation=req_one.generation + 1,
         check_key=f"nightly:{day_two.isoformat()}:v2",
         scheduled_for=t_two_q,
         available_at=t_two_q,
@@ -2701,6 +2713,8 @@ def test_quarantined_reread_leaves_held_admitted_receipt_projectable_until_repla
     req_quarantined.refresh_from_db()
     assert req_quarantined.receipt is not None
     assert req_quarantined.receipt.outcome == "quarantined_destructive"
+    assert req_quarantined.receipt.edition_id is None
+    assert req_quarantined.receipt.conflicting_edition_id == req_one.receipt.edition_id
     assert job_one.pk in pending_epias_ids(t_two_q + timedelta(seconds=30))
 
     req_replacement = MeterRequirement.objects.get(period=period_two, status="pending")
@@ -3176,7 +3190,9 @@ def test_repeated_empty_answer_cannot_displace_complete_publication(
     link_b = connect(plant_b, system_b.admin)
     assert MeterTransmission.objects.count() == sends_before
     job_b = EpiasCollectionJob.objects.get(
-        connection=link_b, target_date=day, requirement__isnull=False
+        connection=link_b,
+        target_date=day,
+        requirement__status__in=("completed", "completed_partial", "completed_empty"),
     )
     assert job_b.requirement_id == req2.pk
     expire_meter_jobs(clock[0])

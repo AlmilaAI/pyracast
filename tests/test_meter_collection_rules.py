@@ -8,6 +8,7 @@ from pyracast.metering.collection_models import Fault
 from pyracast.metering.directory_reconcile import directory_fault
 from pyracast.metering.jobs import day_readings_complete, expected_day_hours
 from pyracast.metering.models import EpiasSourceKind
+from pyracast.metering.periods import lost_coverage_edition_id
 from pyracast.metering.requirements import _fully_withdrawn_from_rows, supersedes_generation
 from pyracast.method_forecasts.projection_priority import (
     IncomingDay,
@@ -231,3 +232,35 @@ def test_merge_and_effective_provider_hours_and_restores_settlement() -> None:
     assert not restores_settlement(kinds, {h3})
     assert not restores_settlement(kinds, set())
     assert not restores_settlement({h0: st, h1: st}, {h0, h1})
+
+
+def test_lost_coverage_edition_id_decision_matrix() -> None:
+    start = datetime(2026, 11, 9, 0, 0, tzinfo=TIMEZONE)
+    all_hours = tuple(start + timedelta(hours=h) for h in range(24))
+    first_half = all_hours[:12]
+    second_half = all_hours[12:]
+    full_span = (start.astimezone(UTC), (start + timedelta(hours=24)).astimezone(UTC))
+    second_half_span = (
+        (start + timedelta(hours=12)).astimezone(UTC),
+        (start + timedelta(hours=24)).astimezone(UTC),
+    )
+
+    # Complete incoming always fast-paths to None, even over prior editions.
+    assert lost_coverage_edition_id(24, all_hours, [(2, all_hours, ())]) is None
+    # Empty answer after a complete unwithdrawn edition quarantines against newest lost edition.
+    assert lost_coverage_edition_id(24, (), [(2, all_hours, ()), (1, (), ())]) == 2
+    # Partial answer dropping unwithdrawn second half quarantines.
+    assert lost_coverage_edition_id(24, first_half, [(2, all_hours, ()), (1, first_half, ())]) == 2
+    # Partial answer whose missing hours are covered by an effective withdrawal span is allowed.
+    assert (
+        lost_coverage_edition_id(
+            24, first_half, [(2, all_hours, (second_half_span,)), (1, first_half, ())]
+        )
+        is None
+    )
+    # Empty answer when all prior editions are empty or fully withdrawn is allowed.
+    assert lost_coverage_edition_id(24, (), [(2, all_hours, (full_span,)), (1, (), ())]) is None
+    assert lost_coverage_edition_id(24, (), [(1, (), ())]) is None
+    # Superset of prior partial hours is allowed; dropping one hour from second half quarantines.
+    assert lost_coverage_edition_id(24, all_hours[:13], [(1, first_half, ())]) is None
+    assert lost_coverage_edition_id(24, second_half[:-1], [(1, second_half, ())]) == 1

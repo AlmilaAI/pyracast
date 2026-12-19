@@ -4,6 +4,7 @@ import logging
 import re
 import uuid
 from collections import Counter
+from collections.abc import Collection, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
@@ -199,25 +200,53 @@ def _coverage(request: MeterRequest, data: EpiasDay) -> dict[str, Any]:
     )
 
 
-def _lost_hours(request: MeterRequest, data: EpiasDay, now: datetime) -> MeterEdition | None:
-    incoming = {row.period_start for row in data.readings if row.total is not None}
-    if len(incoming) == (request.period_end - request.period_start) // HOUR:
+def lost_coverage_edition_id(
+    expected_hours: int,
+    incoming_hours: Collection[datetime],
+    prior_editions: Sequence[tuple[int, Sequence[datetime], Sequence[tuple[datetime, datetime]]]],
+) -> int | None:
+    incoming = {hour.astimezone(UTC) for hour in incoming_hours}
+    if len(incoming) == expected_hours:
         return None
-    prior = (
+    for edition_id, supplied_hours, withdrawal_spans in prior_editions:
+        for hour in supplied_hours:
+            utc_hour = hour.astimezone(UTC)
+            if utc_hour not in incoming and not any(
+                start <= utc_hour < end for start, end in withdrawal_spans
+            ):
+                return edition_id
+    return None
+
+
+def _lost_hours(request: MeterRequest, data: EpiasDay, now: datetime) -> MeterEdition | None:
+    expected = (request.period_end - request.period_start) // HOUR
+    incoming = {row.period_start.astimezone(UTC) for row in data.readings if row.total is not None}
+    if len(incoming) == expected:
+        return None
+    prior = list(
         MeterEdition.objects.filter(**_identity(request))
         .only("readings")
         .prefetch_related("withdrawals")
         .order_by("-pk")
     )
-    for edition in prior:
-        notices = [w for w in edition.withdrawals.all() if w.effective_at <= now]
-        for row in edition.readings:
-            if row["total_mwh"] is None:
-                continue
-            start = datetime.fromisoformat(row["period_start"])
-            if start not in incoming and not any(w.starts_at <= start < w.ends_at for w in notices):
-                return edition
-    return None
+    prior_inputs = [
+        (
+            edition.pk,
+            tuple(
+                datetime.fromisoformat(row["period_start"]).astimezone(UTC)
+                for row in edition.readings
+                if row["total_mwh"] is not None
+            ),
+            tuple(
+                (w.starts_at, w.ends_at) for w in edition.withdrawals.all() if w.effective_at <= now
+            ),
+        )
+        for edition in prior
+    ]
+    lost_id = lost_coverage_edition_id(expected, incoming, prior_inputs)
+    if lost_id is None:
+        return None
+    return next(edition for edition in prior if edition.pk == lost_id)
 
 
 def _admit(receipt: MeterReceipt, data: EpiasDay) -> None:
@@ -233,19 +262,25 @@ def _admit(receipt: MeterReceipt, data: EpiasDay) -> None:
     editions = MeterEdition.objects.filter(**_identity(request), edition_key=key)
     prior = editions.only("content_sha256").first()
     receipt.supplied_revision = revision
-    if prior and prior.content_sha256 == digest:
-        receipt.edition = prior
-        return
-    conflict = prior or _lost_hours(request, data, receipt.recorded_at)
-    if conflict:
-        receipt.outcome = Outcome.CONFLICT if prior else Outcome.DESTRUCTIVE
-        receipt.conflicting_edition = conflict
+    if prior and prior.content_sha256 != digest:
+        receipt.outcome = Outcome.CONFLICT
+        receipt.conflicting_edition = prior
         receipt.candidate_content_sha256 = digest
         receipt.candidate_readings = readings
         receipt.candidate_raw_items = raw
-        receipt.quarantine_reason = (
-            "conflicting_supplied_revision" if prior else "destructive_coverage_drop"
-        )
+        receipt.quarantine_reason = "conflicting_supplied_revision"
+        return
+    lost = _lost_hours(request, data, receipt.recorded_at)
+    if lost is not None:
+        receipt.outcome = Outcome.DESTRUCTIVE
+        receipt.conflicting_edition = lost
+        receipt.candidate_content_sha256 = digest
+        receipt.candidate_readings = readings
+        receipt.candidate_raw_items = raw
+        receipt.quarantine_reason = "destructive_coverage_drop"
+        return
+    if prior:
+        receipt.edition = prior
         return
     receipt.edition = MeterEdition.objects.create(
         **_identity(request),
