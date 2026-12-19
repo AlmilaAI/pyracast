@@ -119,6 +119,7 @@ from tests.support.plant_operations import make_plant
 from tests.support.retrospective import held_issue
 
 QUIET_AT = datetime(2026, 11, 10, 10, 0, tzinfo=UTC)
+BUSY_AT = datetime(2026, 11, 10, 5, 45, tzinfo=UTC)
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 MINUTE = timedelta(minutes=1)
@@ -1353,3 +1354,40 @@ def test_delivery_health_compiled_counts_match_listed_across_all_checks_and_boun
         ]
         == 1
     )
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _seed_idle_plant(QUIET_AT, monkeypatch)
+    broker = StubBroker()
+    actors = register_actors(broker)
+    per_phase: dict[str, int] = {}
+    with captured_statements() as total:
+        for name, operation in phases(actors, QUIET_AT):
+            with captured_statements() as phase_statements:
+                assert not operation().error
+            per_phase[name] = len(phase_statements)
+    broker.close()
+    assert len(total) <= 138, (len(total), per_phase)
+    assert per_phase["reconcile"] <= 21, per_phase
+    assert per_phase["metering"] <= 52, per_phase
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_idle_one_plant_busy_window_cycle_stays_within_statement_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _seed_idle_plant(BUSY_AT, monkeypatch)
+    broker = StubBroker()
+    actors = register_actors(broker)
+    per_phase: dict[str, int] = {}
+    with captured_statements() as total:
+        for name, operation in phases(actors, BUSY_AT):
+            with captured_statements() as phase_statements:
+                assert not operation().error
+            per_phase[name] = len(phase_statements)
+    broker.close()
+    assert len(total) <= 112, (len(total), per_phase)
+    assert per_phase["metering"] <= 42, per_phase
