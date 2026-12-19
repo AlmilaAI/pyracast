@@ -1,7 +1,7 @@
 import hashlib
 import json
 import uuid
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -294,6 +294,27 @@ def claim_epias_job(
         return EpiasLease(job, token)
 
 
+def expected_day_hours(day: date, start_bound: datetime) -> frozenset[str]:
+    midnight = datetime.combine(day, time.min, TIMEZONE)
+    return frozenset(
+        f"{hour:02}:00" for hour in range(24) if midnight + timedelta(hours=hour) >= start_bound
+    )
+
+
+def day_readings_complete(
+    day: date,
+    rows: Sequence[tuple[str, object]],
+    start_bound: datetime,
+) -> bool:
+    expected = expected_day_hours(day, start_bound)
+    return (
+        bool(expected)
+        and len(rows) == len(expected)
+        and {hour for hour, _ in rows} == expected
+        and all(total is not None for _, total in rows)
+    )
+
+
 def _daily_production(
     data: EpiasDay, raw: dict[str, object], production_start: datetime
 ) -> list[DailyProduction]:
@@ -302,12 +323,7 @@ def _daily_production(
     daily = []
     for offset in range((end_day - data.day).days + 1):
         target_date = data.day + timedelta(days=offset)
-        midnight = datetime.combine(target_date, time.min, TIMEZONE)
-        expected_hours = {
-            f"{hour:02}:00"
-            for hour in range(24)
-            if midnight + timedelta(hours=hour) >= production_start
-        }
+        expected_hours = expected_day_hours(target_date, production_start)
         if not expected_hours:
             continue
         rows = [
@@ -343,10 +359,8 @@ def _daily_production(
             }
             for row in rows
         ]
-        complete = (
-            len(rows) == len(expected_hours)
-            and {row.hour for row in rows} == expected_hours
-            and all(row.total is not None for row in rows)
+        complete = day_readings_complete(
+            target_date, [(row.hour, row.total) for row in rows], production_start
         )
         daily.append(DailyProduction(target_date, day_raw, readings, complete))
     return daily
@@ -359,7 +373,7 @@ def _canonical_value(value: object) -> str | None:
 
 
 def _normalized_readings(
-    readings: list[dict[str, object]],
+    readings: Sequence[Mapping[str, object]],
 ) -> list[tuple[datetime, datetime, str, str | None, str | None, bool]]:
     normalized = []
     for row in readings:
@@ -379,7 +393,9 @@ def _normalized_readings(
     return normalized
 
 
-def readings_equal(existing: list[dict[str, object]], incoming: list[dict[str, object]]) -> bool:
+def readings_equal(
+    existing: Sequence[Mapping[str, object]], incoming: Sequence[Mapping[str, object]]
+) -> bool:
     return existing == incoming or _normalized_readings(existing) == _normalized_readings(incoming)
 
 

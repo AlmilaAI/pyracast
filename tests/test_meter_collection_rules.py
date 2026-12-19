@@ -1,11 +1,18 @@
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
+from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import Fault
 from pyracast.metering.directory_reconcile import directory_fault
+from pyracast.metering.jobs import day_readings_complete, expected_day_hours
 from pyracast.metering.requirements import _fully_withdrawn_from_rows, supersedes_generation
+from pyracast.method_forecasts.projection_priority import (
+    IncomingDay,
+    KnownDay,
+    _same_kind_correction,
+)
 
 
 @pytest.mark.parametrize(
@@ -83,3 +90,91 @@ def test_fully_withdrawn_from_rows_handles_adjoining_overlapping_and_gapped_span
     ]
     assert _fully_withdrawn_from_rows(rows) == {1, 2, 5}
     assert _fully_withdrawn_from_rows([]) == set()
+
+
+def _day_readings(day: date, mwh: str, *, hours: range = range(24)) -> list[dict[str, object]]:
+    midnight = datetime.combine(day, time.min, TIMEZONE)
+    return [
+        {
+            "hour": f"{h:02}:00",
+            "period_start": (midnight + timedelta(hours=h)).astimezone(UTC).isoformat(),
+            "period_end": (midnight + timedelta(hours=h + 1)).astimezone(UTC).isoformat(),
+            "total_mwh": mwh,
+            "sun_mwh": None,
+        }
+        for h in hours
+    ]
+
+
+def test_expected_day_hours_and_day_readings_complete() -> None:
+    day = date(2026, 10, 15)
+    day_start = datetime.combine(day, time.min, TIMEZONE).astimezone(UTC)
+    assert len(expected_day_hours(day, day_start)) == 24
+    clipped = expected_day_hours(day, day_start + timedelta(hours=18))
+    assert clipped == frozenset({f"{h:02}:00" for h in range(18, 24)})
+    assert expected_day_hours(day, day_start + timedelta(hours=24)) == frozenset()
+
+    full_rows = [(f"{h:02}:00", "0") for h in range(24)]
+    assert day_readings_complete(day, full_rows, day_start)
+    # Null value is not complete, whereas zero is valid and complete.
+    with_null = [(f"{h:02}:00", None if h == 5 else "1.0") for h in range(24)]
+    assert not day_readings_complete(day, with_null, day_start)
+    # Missing hour is incomplete.
+    assert not day_readings_complete(day, full_rows[:-1], day_start)
+    # Clipped private_start day is complete when all hours >= start_bound are present.
+    clipped_rows = [(f"{h:02}:00", "1.0") for h in range(18, 24)]
+    assert day_readings_complete(day, clipped_rows, day_start + timedelta(hours=18))
+    assert not day_readings_complete(day, clipped_rows[1:], day_start + timedelta(hours=18))
+    assert not day_readings_complete(day, [], day_start + timedelta(hours=24))
+
+
+def test_same_kind_correction_decision_matrix() -> None:
+    day = date(2026, 10, 15)
+    t_old = datetime(2026, 11, 1, 1, 0, tzinfo=UTC)
+    t_new = datetime(2026, 11, 2, 1, 0, tzinfo=UTC)
+    r_one = _day_readings(day, "1.0")
+    r_one_canon = _day_readings(day, "1")
+    r_two = _day_readings(day, "2.5")
+    r_part = _day_readings(day, "1.0", hours=range(12))
+
+    known_complete = KnownDay(True, 10, t_old, r_one, withdrawn=False)
+    known_partial = KnownDay(False, 10, t_old, r_part, withdrawn=False)
+    known_withdrawn = KnownDay(True, 10, t_old, r_one, withdrawn=True)
+    known_legacy = KnownDay(True, None, t_old, r_one, withdrawn=False)
+
+    # Empty incoming never promotes, even over a withdrawn prior day.
+    empty = IncomingDay(False, False, 20, t_new, ())
+    assert not _same_kind_correction(known_complete, empty)
+    assert not _same_kind_correction(known_withdrawn, empty)
+
+    # Complete period/day with equal readings across different publications stays background (D1).
+    equal_new_pub = IncomingDay(True, True, 20, t_new, r_one_canon)
+    assert not _same_kind_correction(known_complete, equal_new_pub)
+
+    # Complete day with changed readings (even from an incomplete month) promotes foreground.
+    changed_new_pub = IncomingDay(True, True, 20, t_new, r_two)
+    assert _same_kind_correction(known_complete, changed_new_pub)
+
+    # Same publication stays background; partial never replaces complete; older never wins.
+    assert not _same_kind_correction(known_complete, IncomingDay(True, True, 10, t_new, r_two))
+    assert not _same_kind_correction(known_complete, IncomingDay(False, True, 20, t_new, r_part))
+    assert not _same_kind_correction(
+        KnownDay(True, 10, t_new, r_one, withdrawn=False),
+        IncomingDay(True, True, 20, t_old, r_two),
+    )
+    assert not _same_kind_correction(
+        KnownDay(False, 10, t_new, r_part, withdrawn=False),
+        IncomingDay(False, True, 20, t_old, _day_readings(day, "2.0", hours=range(12))),
+    )
+
+    # Complete upgrades partial even when existing partial hours are equal.
+    assert _same_kind_correction(known_partial, equal_new_pub)
+
+    # Withdrawn prior day promotes an independent publication with readings, never the same pub.
+    assert _same_kind_correction(known_withdrawn, equal_new_pub)
+    assert not _same_kind_correction(known_withdrawn, IncomingDay(True, True, 10, t_new, r_two))
+    assert _same_kind_correction(known_withdrawn, IncomingDay(True, True, None, t_new, r_one))
+
+    # Legacy snapshots (publication_id=None) compare readings canonically.
+    assert not _same_kind_correction(known_legacy, equal_new_pub)
+    assert _same_kind_correction(known_legacy, changed_new_pub)
