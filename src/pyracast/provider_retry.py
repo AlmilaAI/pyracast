@@ -5,6 +5,17 @@ from email.utils import parsedate_to_datetime
 
 _MAX_RETRY_SECONDS = (datetime.max - datetime.min) // timedelta(seconds=1)
 MAX_RETRY_AT = datetime.max.replace(tzinfo=UTC) - timedelta(days=1)
+MAX_JITTER_SECONDS = 30
+
+
+def checked_jitter_seconds(value: int) -> int:
+    if type(value) is not int or not 0 <= value <= MAX_JITTER_SECONDS:
+        raise ValueError(f"jitter_seconds must be an integer between 0 and {MAX_JITTER_SECONDS}")
+    return value
+
+
+def draw_jitter_seconds() -> int:
+    return secrets.randbelow(MAX_JITTER_SECONDS + 1)
 
 
 def retry_after_seconds(value: str | None) -> int | None:
