@@ -130,6 +130,8 @@ def morning_slot_collections(morning: Morning) -> list[CollectionJob]:
     )
 
 
+# Walks a two-hour morning at production cadence with minute-by-minute health reads.
+@pytest.mark.timeout(900)
 @pytest.mark.parametrize(
     ("weather_run", "first_issue_at", "phase"),
     [("on_time", WINDOW[0], "window"), ("late_run", WINDOW[-1], "catch_up")],
