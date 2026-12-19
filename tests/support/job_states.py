@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from math import ceil
-from typing import Any, Literal, NoReturn, cast
+from typing import Any, Literal, NoReturn
 
 import pytest
 from django.contrib.auth.models import User
@@ -34,7 +34,6 @@ from pyracast.epias import (
     EpiasScheduleUnit,
     OfficialKgupDay,
     SendEvent,
-    SourceKind,
     _before,
 )
 from pyracast.metering import acquisition, official_schedules, period_store, periods
@@ -106,7 +105,7 @@ from pyracast.metering.requirements import (
     open_meter_incidents,
 )
 from pyracast.metering.subscriptions import private_start
-from pyracast.plants.models import MeasurementBasis, PlantConfiguration
+from pyracast.plants.models import MeasurementBasis
 from tests.support.meter_acquisition import Fetcher, FixtureMeter, ProductionAdmission
 from tests.support.official_schedule_jobs import JobProvider
 
@@ -252,7 +251,7 @@ def _default_meter_day(requirement: MeterRequirement, now: datetime) -> EpiasDay
         now,
         json.dumps({"items": [{"total": "1.5", "sun": None}]}),
         f"{BASE_URL}/{endpoint}",
-        cast("SourceKind", feed.source_kind),
+        "settlement_injection" if settlement else "realtime_generation",
         period.period_end if settlement else None,
     )
 
@@ -680,7 +679,8 @@ def _reconcile_bulk_projections(
         return
     withdrawn_by_feed: dict[int, set[int]] = {}
     for sub in subs:
-        config = cast("PlantConfiguration", sub.plant.current_configuration)
+        config = sub.plant.current_configuration
+        assert config is not None
         link = sub.connection
         feed = sub.collection
         if feed.pk not in withdrawn_by_feed:

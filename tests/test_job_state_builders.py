@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -444,11 +445,10 @@ def test_transition_refusal_leaves_row_untouched_while_postcondition_failure_kee
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, _provider = setup
-    fetch_calls = 0
+    fetch_calls: Counter[str] = Counter()
 
     def counting_fetch(_plant: EpiasPlant, _day: date) -> EpiasDay:
-        nonlocal fetch_calls
-        fetch_calls += 1
+        fetch_calls["fetch"] += 1
         raise AssertionError("Refused meter builder must never call fetch")
 
     # Future available_at refuses without mutating the row or calling the provider.
@@ -459,7 +459,7 @@ def test_transition_refusal_leaves_row_untouched_while_postcondition_failure_kee
             future_meter, now=NOW, fetch=counting_fetch, competing=(), expect_next=None
         )
     assert MeterRequirement.objects.filter(pk=future_meter.pk).values().get() == before
-    assert fetch_calls == 0
+    assert fetch_calls["fetch"] == 0
 
     # Stopped feed refuses without mutating the row or calling the provider.
     stopped_feed = MeterCollection.objects.create(
@@ -482,7 +482,7 @@ def test_transition_refusal_leaves_row_untouched_while_postcondition_failure_kee
             stopped_req, now=NOW, fetch=counting_fetch, competing=(), expect_next=None
         )
     assert MeterRequirement.objects.filter(pk=stopped_req.pk).values().get() == before
-    assert fetch_calls == 0
+    assert fetch_calls["fetch"] == 0
 
     # unsent_expiry rejects error argument and refuses when retry_until > now.
     open_retry = _meter_req(day_offset=3, retry_until=NOW + HOUR)
@@ -515,7 +515,7 @@ def test_transition_refusal_leaves_row_untouched_while_postcondition_failure_kee
             [target_bg], now=NOW, fetch=counting_fetch, competing=(), expect_next=None
         )
     assert MeterRequirement.objects.filter(pk=target_bg.pk).values().get() == before
-    assert fetch_calls == 0
+    assert fetch_calls["fetch"] == 0
     open_retry.delete()
     target_bg.delete()
 
