@@ -1372,10 +1372,26 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
     assert delivery_health(NOW).counts["open_market_incidents"] == 1
     assert MeterRequirement.objects.filter(period=period).count() == 1
     assert client.post(check).status_code == 302
+    from tests.support.job_states import fail_meter_requirements
+
     assert MeterRequirement.objects.filter(period=period).count() == 1
-    MeterRequirement.objects.filter(period=period).update(status="failed")
+    fail_meter_requirements(
+        MeterRequirement.objects.filter(period=period, status="pending"),
+        now=NOW,
+        mode="sent_failure",
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
     assert client.post(check).status_code == 302
-    MeterRequirement.objects.filter(period=period).update(status="failed")
+    fail_meter_requirements(
+        MeterRequirement.objects.filter(period=period, status="pending"),
+        now=NOW,
+        mode="sent_failure",
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
     assert client.post(check).status_code == 302
     assert MeterRequirement.objects.filter(period=period, reason="incident_recheck").count() == 1
     incident.refresh_from_db()
@@ -1439,8 +1455,7 @@ def test_market_incident_identifies_the_failed_request(
     language: str,
     status: int | None,
 ) -> None:
-    from uuid import uuid4
-
+    from pyracast.epias import EpiasError
     from pyracast.metering.models import (
         MeterCollection,
         MeterIncident,
@@ -1448,6 +1463,7 @@ def test_market_incident_identifies_the_failed_request(
         MeterRequirement,
         MeterTransmission,
     )
+    from tests.support.job_states import fail_meter_requirement
 
     client, _ = verified_admin()
     assert PROVIDER_PLANT.eic
@@ -1463,23 +1479,23 @@ def test_market_incident_identifies_the_failed_request(
         period=period,
         reason="repair",
         check_key="repair",
-        status="failed",
         available_at=NOW,
         scheduled_for=NOW,
-        last_call="realtime_generation",
     )
-    cause = MeterTransmission.objects.create(
-        requirement=req,
-        generation=1,
-        token=uuid4(),
-        reserved_at=NOW,
-        armed_at=NOW,
-        claim_expires_at=NOW + timedelta(minutes=5),
-        settled_at=NOW + timedelta(seconds=1),
-        status="settled",
-        outcome_code="http_5xx" if status else "timeout",
-        http_status=status,
+    error = (
+        EpiasError("epias_request_failed", retryable=False, http_status=503)
+        if status
+        else EpiasError("epias_request_failed", retryable=False, transport="timeout")
     )
+    req = fail_meter_requirement(
+        req,
+        now=NOW,
+        mode="sent_failure",
+        error=error,
+        competing=(),
+        expect_next=None,
+    )
+    cause = MeterTransmission.objects.get(requirement=req, generation=req.generation)
     MeterIncident.objects.create(
         collection=feed,
         period=period,

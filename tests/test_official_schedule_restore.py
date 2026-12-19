@@ -4,6 +4,7 @@ import pytest
 
 from pyracast.accounts.authorization import Member
 from pyracast.epias import TIMEZONE
+from pyracast.metering.market_priority import PLAN
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobError,
@@ -19,8 +20,11 @@ from pyracast.metering.official_schedule_runtime import (
     reserve_official_schedule_jobs,
 )
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
+from pyracast.plants.approval import decide_review
 from pyracast.trash import restore_region, trash_region
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW
+from tests.support.job_states import supersede_official_schedule_job
 from tests.support.metering import connect
 from tests.support.official_schedule import stored_snapshot
 from tests.support.official_schedule_jobs import MIDNIGHT
@@ -101,24 +105,33 @@ def test_automatic_seeding_respects_precedence_and_does_not_reopen_terminal_work
         },
     )
     stored_snapshot(manual, TODAY, NOW - DAY, digest="0" * 64)
-    changed = OfficialScheduleJob.objects.create(
-        mapping=automatic,
-        target_date=TODAY - 4 * DAY,
-        available_at=NOW,
-        status=EpiasJobStatus.SUPERSEDED,
-    )
     shadowed = OfficialScheduleJob.objects.create(
         mapping=automatic,
         target_date=TODAY - DAY,
         available_at=NOW,
-        status=EpiasJobStatus.SUPERSEDED,
+    )
+    shadowed = supersede_official_schedule_job(shadowed, now=NOW, competing=(), expect_next=None)
+    changed = OfficialScheduleJob.objects.create(
+        mapping=automatic,
+        target_date=TODAY - 4 * DAY,
+        available_at=NOW,
     )
     recheck = OfficialScheduleJob.objects.create(
         mapping=manual,
         target_date=TODAY,
         available_at=NOW,
         recheck_requested_at=NOW,
-        status=EpiasJobStatus.SUPERSEDED,
+    )
+    assert decide_review(system.admin, plant.region_id, "suspend", reason="Supersede jobs")
+    recheck = supersede_official_schedule_job(
+        recheck,
+        now=NOW,
+        competing=[(PLAN, changed.pk)],
+        expect_next=(PLAN, changed.pk),
+    )
+    changed = supersede_official_schedule_job(changed, now=NOW, competing=(), expect_next=None)
+    approve_region(
+        system.admin, plant.region_id, system.binding.pk, NOW, verified_market_code=False
     )
     failed = OfficialScheduleJob.objects.create(
         mapping=manual,

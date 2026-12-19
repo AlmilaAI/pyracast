@@ -26,6 +26,7 @@ from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.epias_api import archive_source, connected_source
+from tests.support.job_states import fail_meter_requirement
 from tests.support.meter_acquisition import bind_projection
 from tests.support.plant_api import setup_plant
 from tests.support.plant_operations import make_plant
@@ -136,15 +137,31 @@ class DailyJob:
             last_error=self.last_error,
         )
         if connection.enabled and self.current_identity:
-            req = bind_projection(projection, answered=self.status != EpiasJobStatus.PENDING)
-            if self.scheduled_offset:
-                req.check_key = "initial"
-                req.reason = "initial"
-            if self.last_error == EpiasJobError.PROVIDER_FAILURE:
-                req.status = "superseded" if self.status == EpiasJobStatus.SUPERSEDED else "failed"
+            provider_failure = self.last_error == EpiasJobError.PROVIDER_FAILURE
+            want_completed = (self.status != EpiasJobStatus.PENDING) and not provider_failure
+            reason = "initial" if self.scheduled_offset else "nightly"
+            check_key = "initial" if self.scheduled_offset else None
+            req = bind_projection(
+                projection,
+                answered=want_completed,
+                reason=reason,
+                check_key=check_key,
+            )
+            if provider_failure:
+                if self.status == EpiasJobStatus.SUPERSEDED:
+                    req.status = "superseded"
+                    req.save(update_fields=("status",))
+                else:
+                    fail_meter_requirement(
+                        req,
+                        now=scheduled,
+                        mode="sent_failure",
+                        extra_live_due=lambda *_: False,
+                        competing=(),
+                        expect_next=None,
+                    )
                 projection.status = EpiasJobStatus.SUPERSEDED
                 projection.save()
-            req.save()
 
 
 @pytest.mark.parametrize(

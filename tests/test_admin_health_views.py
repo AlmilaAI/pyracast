@@ -28,6 +28,7 @@ from pyracast.platform_admin.read_models import (
 from tests.support.api import verified_admin
 from tests.support.delivery_health import NOW, recent_forecast, weather_issue
 from tests.support.domain import make_system
+from tests.support.job_states import fail_meter_requirements
 from tests.support.metering import connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.official_schedule import stored_snapshot, verified_schedule
@@ -467,8 +468,15 @@ def test_plant_preparation_distinguishes_weather_history_states(
     if state != "not-needed":
         link = weather.connect(plant, measured=state != "waiting")
         if state == "waiting":
-            MeterRequirement.objects.filter(epiascollectionjob__connection=link).update(
-                status="failed"
+            fail_meter_requirements(
+                MeterRequirement.objects.filter(
+                    epiascollectionjob__connection=link, status="pending"
+                ),
+                now=AS_OF,
+                mode="sent_failure",
+                extra_live_due=lambda *_: False,
+                competing=(),
+                expect_next=None,
             )
             EpiasCollectionJob.objects.filter(connection=link).delete()
         elif state == "ready":

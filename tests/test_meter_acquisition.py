@@ -1,4 +1,5 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 import httpx
@@ -7,7 +8,15 @@ from django.db import IntegrityError, connection, transaction
 
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LEASE
-from pyracast.epias import AUTH_URL, TIMEZONE, EpiasCall, EpiasClient, EpiasDay, EpiasPlant
+from pyracast.epias import (
+    AUTH_URL,
+    TIMEZONE,
+    EpiasCall,
+    EpiasClient,
+    EpiasDay,
+    EpiasPlant,
+    EpiasReading,
+)
 from pyracast.metering import acquisition, period_store
 from pyracast.metering.collection_models import (
     MeterCollection,
@@ -19,6 +28,7 @@ from pyracast.metering.collection_models import (
 )
 from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.market_calendar import entry_floor
+from pyracast.metering.market_priority import METER
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MarketAccount
 from pyracast.metering.period_store import Receipt
 from pyracast.metering.requirements import schedule_night, seed_collection
@@ -26,6 +36,12 @@ from pyracast.metering.subscriptions import expected_meter_delivery_days
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.job_states import (
+    complete_meter_requirement,
+    complete_meter_requirements,
+    fail_meter_requirement,
+    fail_meter_requirements,
+)
 from tests.support.meter_acquisition import FixtureMeter, install_store
 from tests.support.metering import (
     NEXT_NIGHT,
@@ -103,7 +119,14 @@ def test_cold_and_reopened_feeds_never_schedule_a_second_initial_purchase() -> N
     assert MeterPeriod.objects.count() == 90
     assert MeterRequirement.objects.count() == 90
     assert schedule_night(feed.pk, NOW) == []
-    MeterRequirement.objects.update(status="failed")
+    fail_meter_requirements(
+        MeterRequirement.objects.filter(status="pending"),
+        now=NOW,
+        mode="sent_failure",
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
     ids = schedule_night(feed.pk, NEXT_NIGHT)
     repair = MeterRequirement.objects.filter(pk__in=ids, reason="repair")
     assert list(repair.order_by("pk").values_list("period__period_start", flat=True)) == [
@@ -483,14 +506,16 @@ def test_three_year_archive_does_not_extend_either_entry_limit(
         )
         for at in (NOW - 1095 * DAY, NOW):
             seed_collection(feed, at)
-            MeterRequirement.objects.filter(period__collection=feed).update(
-                status="completed", generation=1
-            )
-            MeterPeriod.objects.filter(collection=feed).update(
-                coverage_state="complete", latest_checked_at=at, latest_complete_at=at
+            complete_meter_requirements(
+                MeterRequirement.objects.filter(period__collection=feed, status="pending"),
+                now=at,
+                extra_live_due=lambda *_: False,
+                competing=(),
+                expect_next=None,
             )
     assert MeterRequirement.objects.count() == 204
     before = list(MeterRequirement.objects.order_by("pk").values())
+    baseline_tx_ids = set(MeterTransmission.objects.values_list("pk", flat=True))
     link = connect(plant, system.admin, SettlementClient())
     private = EpiasCollectionJob.objects.filter(connection=link)
     assert private.filter(source_kind="realtime_generation").count() == 90
@@ -503,7 +528,7 @@ def test_three_year_archive_does_not_extend_either_entry_limit(
         "target_date"
     ).target_date == date(2025, 11, 1)
     assert list(MeterRequirement.objects.order_by("pk").values()) == before
-    assert not MeterTransmission.objects.exists()
+    assert set(MeterTransmission.objects.values_list("pk", flat=True)) == baseline_tx_ids
 
 
 def test_late_retained_answer_resolves_its_own_incident_on_recovery(
@@ -627,18 +652,27 @@ def test_missing_private_receipt_defers_delivery_without_market_access(
     job = EpiasCollectionJob.objects.get(connection=link, target_date=TARGET)
     assert job.requirement
     req = job.requirement
-    req.status = "completed"
-    req.generation = 1
-    req.save()
+    store = install_store(monkeypatch)
+    req = complete_meter_requirement(
+        req,
+        now=NOW,
+        fetch=lambda *_: day_data(PROVIDER_PLANT, TARGET),
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
+    baseline_tx_ids = set(MeterTransmission.objects.values_list("pk", flat=True))
+    assert len(baseline_tx_ids) == 1
+    store.receipts.clear()
     assert not run_epias_job(job.pk, now=NOW)
     job.refresh_from_db()
     assert job.status == "pending"
     assert job.available_at > NOW
     assert not EpiasSnapshot.objects.exists()
-    assert not MeterTransmission.objects.exists()
-    store = install_store(monkeypatch)
+    assert set(MeterTransmission.objects.values_list("pk", flat=True)) == baseline_tx_ids
     store.retain(req, Receipt(day_data(PROVIDER_PLANT, TARGET), NOW))
     assert run_epias_job(job.pk, now=job.available_at)
+    assert set(MeterTransmission.objects.values_list("pk", flat=True)) == baseline_tx_ids
     assert EpiasSnapshot.objects.get(job=job).available_at >= job.available_at
 
 
@@ -712,8 +746,19 @@ def test_incident_check_waits_in_place_then_leaves_the_calendar_slot_open(
     schedule_night(feed.pk, NEXT_NIGHT)
     check = MeterRequirement.objects.get(period=period)
     assert (check.reason, check.status) == ("incident_recheck", "pending")
-    check.status = "failed"
-    check.save()
+    other_fg = list(
+        MeterRequirement.objects.filter(status="pending", background=False)
+        .exclude(pk=check.pk)
+        .order_by("available_at", "pk")
+    )
+    fail_meter_requirement(
+        check,
+        now=NEXT_NIGHT,
+        mode="sent_failure",
+        extra_live_due=lambda *_: False,
+        competing=[(METER, item.pk) for item in other_fg],
+        expect_next=(METER, other_fg[0].pk) if other_fg else None,
+    )
     ids = schedule_night(feed.pk, NEXT_NIGHT)
     assert MeterRequirement.objects.get(pk__in=ids, period=period).reason == "nightly"
 
@@ -1177,10 +1222,9 @@ def test_seed_collection_hydrates_promoted_non_withdrawn_publications_as_held(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC
-    from decimal import Decimal
     from uuid import uuid4
 
-    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.epias import EpiasDay
     from pyracast.metering.models import MarketAccount, MeterEdition, MeterRequest, MeterWithdrawal
     from pyracast.metering.periods import publish_meter_edition, store_answer
 
@@ -1299,17 +1343,20 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC
-    from decimal import Decimal
     from uuid import uuid4
 
-    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.epias import EpiasDay
     from pyracast.metering.models import (
         MarketAccount,
         MeterReceipt,
         MeterRequest,
         MeterWithdrawal,
     )
-    from pyracast.metering.periods import publish_meter_edition, store_answer
+    from pyracast.metering.periods import (
+        publish_meter_edition,
+        store_answer,
+        withdraw_meter_edition,
+    )
 
     system, _ = unconnected(monkeypatch)
     MarketAccount.objects.get_or_create(pk=1)
@@ -1371,6 +1418,7 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
     # Excluding fully withdrawn B before selecting the winner lets eligible A win (including
     # outside the horizon); a slot with only a fully withdrawn edition stays unheld, while an
     # interval withdrawal on B keeps B's unaffected hours.
+    retracted_req_day = TARGET - 4 * DAY
     only_withdrawn_day = TARGET - 7 * DAY
     interval_withdrawn_day = TARGET - 8 * DAY
     outside_withdrawn_day = TARGET - 100 * DAY
@@ -1463,9 +1511,11 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
     assert (only_period.latest_receipt_id, only_period.coverage_state) == (None, "unknown")
     assert MeterRequirement.objects.filter(period=only_period, reason="initial").exists()
 
-    # Even if a fully withdrawn admitted requirement exists on withdrawn_latest_day, hydrated
-    # eligible A remains dispatchable, survives expiry, and projects cleanly for a subscriber.
+    # Hydrated eligible A (with no requirement) and an earlier admitted requirement whose later
+    # replacement edition is withdrawn both remain dispatchable, survive expiry, and project "4".
     from typing import cast
+
+    from django.utils import timezone
 
     from pyracast.metering.jobs import (
         expire_meter_jobs,
@@ -1480,18 +1530,85 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
             return (plant_id,)
 
     monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
-    withdrawn_period = MeterPeriod.objects.get(collection=feed, period_start=withdrawn_latest_day)
-    MeterRequirement.objects.create(
-        period=withdrawn_period,
+    retracted_period = MeterPeriod.objects.get(collection=feed, period_start=retracted_req_day)
+    prior_req = MeterRequirement.objects.get(period=retracted_period, status="pending")
+    prior_req = complete_meter_requirement(
+        prior_req,
+        now=NOW,
+        fetch=lambda plant, day: EpiasDay(
+            plant,
+            day,
+            tuple(
+                EpiasReading(
+                    datetime.combine(day, time.min, tzinfo=TIMEZONE) + timedelta(hours=h),
+                    f"{h:02}:00",
+                    Decimal("4.0"),
+                    None,
+                )
+                for h in range(24)
+            ),
+            NOW,
+            '{"items": []}',
+            endpoint,
+            "realtime_generation",
+        ),
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
+    later_at = NOW + timedelta(seconds=1)
+    withdrawn_req = MeterRequirement.objects.create(
+        period=retracted_period,
         check_key="nightly:withdrawn-latest-b",
         reason="nightly",
-        status="completed",
-        generation=1,
-        receipt=latest_b,
-        scheduled_for=NOW - 2 * DAY,
-        available_at=NOW - 2 * DAY,
+        scheduled_for=later_at,
+        available_at=later_at,
     )
+    withdrawn_req = complete_meter_requirement(
+        withdrawn_req,
+        now=later_at,
+        fetch=lambda plant, day: EpiasDay(
+            plant,
+            day,
+            tuple(
+                EpiasReading(
+                    datetime.combine(day, time.min, tzinfo=TIMEZONE) + timedelta(hours=h),
+                    f"{h:02}:00",
+                    Decimal("5.0"),
+                    None,
+                )
+                for h in range(24)
+            ),
+            later_at,
+            '{"items": []}',
+            endpoint,
+            "realtime_generation",
+        ),
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
+    assert withdrawn_req.receipt is not None
+    assert withdrawn_req.receipt.edition is not None
+    retracted_edition = withdrawn_req.receipt.edition
+    retracted_period.refresh_from_db()
+    assert retracted_period.latest_receipt_id == withdrawn_req.receipt_id
+    withdrawn_at = NOW + timedelta(seconds=2)
+    withdraw_meter_edition(
+        system.admin.pk,
+        edition_id=retracted_edition.pk,
+        expected_content_sha256=retracted_edition.content_sha256,
+        starts_at=retracted_edition.period_start,
+        ends_at=retracted_edition.period_end,
+        notice_reference="req-latest-withdrawn",
+        notice_sha256="4" * 64,
+        reason="Cancelled",
+        now=withdrawn_at,
+    )
+    sub_at = NOW + timedelta(seconds=3)
+    monkeypatch.setattr(timezone, "now", lambda: sub_at)
     _, subscriber = make_plant(monkeypatch, label="hydrated-sub")
+    monkeypatch.setattr(timezone, "now", lambda: sub_at)
     link = connect(subscriber, system.admin, cast(EpiasClient, HydratedClient()), identity=plant_id)
     held_job = EpiasCollectionJob.objects.get(
         connection=link,
@@ -1499,30 +1616,37 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
         requirement__isnull=True,
         receipt=eligible_a,
     )
-    expire_meter_jobs(NOW)
-    held_job.refresh_from_db()
-    assert held_job.status == "pending"
-    assert held_job.pk in pending_epias_ids(NOW)
-    assert reserve_epias_dispatch(held_job.pk, NOW)
-    assert run_epias_job(held_job.pk, now=NOW)
-    held_job.refresh_from_db()
-    assert held_job.status == "succeeded"
-    assert (
-        EpiasSnapshot.objects.get(job=held_job, target_date=withdrawn_latest_day).readings[0][
-            "total_mwh"
-        ]
-        == "4"
+    fallback_job = EpiasCollectionJob.objects.get(
+        connection=link,
+        target_date=retracted_req_day,
+        requirement=prior_req,
+        receipt=prior_req.receipt,
     )
+    expire_meter_jobs(sub_at)
+    for job, expected_day in (
+        (held_job, withdrawn_latest_day),
+        (fallback_job, retracted_req_day),
+    ):
+        job.refresh_from_db()
+        assert job.status == "pending"
+        assert job.pk in pending_epias_ids(sub_at)
+        assert reserve_epias_dispatch(job.pk, sub_at)
+        assert run_epias_job(job.pk, now=sub_at)
+        job.refresh_from_db()
+        assert job.status == "succeeded"
+        assert (
+            EpiasSnapshot.objects.get(job=job, target_date=expected_day).readings[0]["total_mwh"]
+            == "4"
+        )
 
 
 def test_projection_equality_guard_compares_against_readers_effective_winner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC
-    from decimal import Decimal
     from uuid import uuid4
 
-    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.epias import EpiasDay
     from pyracast.irradiance import local_day_bounds
     from pyracast.metering.models import MeterRequest
     from pyracast.metering.periods import publish_meter_edition, store_answer
@@ -1706,10 +1830,9 @@ def test_dated_replacement_evidence_bounds_projection_and_expected_delivery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC, time
-    from decimal import Decimal
     from uuid import uuid4
 
-    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.epias import EpiasDay
     from pyracast.metering.jobs import pending_epias_ids
     from pyracast.metering.models import MeterRequest
     from pyracast.metering.periods import publish_meter_edition, store_answer
@@ -2522,10 +2645,9 @@ def test_quarantined_reread_leaves_held_admitted_receipt_projectable_until_repla
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC, time
-    from decimal import Decimal
     from uuid import uuid4
 
-    from pyracast.epias import EpiasDay, EpiasReading
+    from pyracast.epias import EpiasDay
     from pyracast.metering import period_store
     from pyracast.metering.jobs import expire_meter_jobs, pending_epias_ids
     from pyracast.metering.models import (
@@ -2923,6 +3045,7 @@ def _month_items(
 def test_reconnect_projects_earlier_generation_after_full_withdrawal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+
     from pyracast.irradiance import local_day_bounds
     from pyracast.metering.jobs import (
         expire_meter_jobs,
@@ -3601,9 +3724,7 @@ def test_unattested_foreign_receipt_never_leaks_into_withdrawal_fallback_candida
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC, time
-    from decimal import Decimal
 
-    from pyracast.epias import EpiasReading
     from pyracast.irradiance import local_day_bounds
     from pyracast.metering.models import MeterRequest
     from pyracast.metering.periods import (
@@ -3736,11 +3857,9 @@ def test_mid_lease_full_withdrawal_supersedes_projection_before_publish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC, time
-    from decimal import Decimal
     from typing import cast
 
     from pyracast.background.clock import Clock
-    from pyracast.epias import EpiasReading
     from pyracast.metering.jobs import _publish, claim_epias_job
     from pyracast.metering.models import MeterRequest
     from pyracast.metering.periods import (
@@ -3907,13 +4026,11 @@ def test_fallback_bridge_skips_non_withdrawn_periods_and_reuses_tick_context(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC, time
-    from decimal import Decimal
     from typing import cast
 
     from django.test.utils import CaptureQueriesContext
     from dramatiq.brokers.stub import StubBroker
 
-    from pyracast.epias import EpiasReading
     from pyracast.metering.jobs import current_projection_filter, pending_epias_ids
     from pyracast.metering.models import MeterRequest
     from pyracast.metering.periods import (

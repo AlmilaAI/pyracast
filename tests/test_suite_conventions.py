@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import tomllib
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from django.conf import settings
 
 from pyracast import settings as project_settings
 from tests.support.locked_scripts import run_web_check_script
+from tests.support.raw_status_ratchet import ALLOWLIST, find_raw_status_writes
 
 TESTS = Path(__file__).resolve().parent
 LOCMEM = "django.core.mail.backends.locmem.EmailBackend"
@@ -269,3 +271,93 @@ def test_local_lint_checks_both_eslint_scopes_after_a_web_lint_failure(
             root,
         ),
     ]
+
+
+def test_guarded_job_states_have_no_raw_status_writes() -> None:
+    observed = Counter((w.path, w.scope, w.model, w.state) for w in find_raw_status_writes(TESTS))
+    expected = {key: count for key, (count, _reason) in ALLOWLIST.items()}
+
+    assert observed == expected
+
+
+def test_the_raw_status_ratchet_catches_every_bypass_and_ignores_unguarded_states(
+    tmp_path: Path,
+) -> None:
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_bypasses.py").write_text(
+        """
+from pyracast.metering.models import (
+    EpiasJobStatus,
+    MeterRequirement,
+    OfficialScheduleJob,
+    ScheduleDiscoveryJob,
+)
+from pyracast.forecasts.models import CollectionJob
+
+
+def test_flagged(var_state: str, cond: bool) -> None:
+    MeterRequirement.objects.filter(pk=1).update(status="completed")
+    MeterRequirement.objects.create(status="failed")
+    OfficialScheduleJob.objects.get_or_create(pk=1, defaults={"status": EpiasJobStatus.SUCCEEDED})
+    OfficialScheduleJob.objects.update_or_create(pk=2, defaults={"status": "awaiting_publication"})
+    OfficialScheduleJob.objects.bulk_create([OfficialScheduleJob(status="superseded")])
+    ScheduleDiscoveryJob.objects.filter(pk=1).update(**{"status": EpiasJobStatus.SUCCEEDED})
+    payload = {"status": "completed"}
+    MeterRequirement.objects.filter(pk=2).update(**payload)
+    req = MeterRequirement.objects.get(pk=1)
+    req.status = "completed"
+    req.save(update_fields=("status",))
+    other = OfficialScheduleJob.objects.get(pk=1)
+    other.save(update_fields=("status",))
+    setattr(req, "status", "failed")
+    MeterRequirement.objects.filter(pk=3).update(status=var_state)
+    MeterRequirement.objects.filter(pk=4).update(status="completed" if cond else "pending")
+
+
+def test_allowed(cond: bool) -> None:
+    CollectionJob.objects.filter(pk=1).update(status="succeeded")
+    MeterRequirement.objects.filter(pk=1).update(status="superseded")
+    MeterRequirement.objects.create(status="pending")
+    OfficialScheduleJob.objects.filter(pk=1).update(status=EpiasJobStatus.FAILED)
+    OfficialScheduleJob.objects.create(status="pending" if cond else "running")
+    job = OfficialScheduleJob.objects.get(pk=1)
+    job.status = EpiasJobStatus.RUNNING
+    job.save(update_fields=("status", "available_at"))
+    payload = {"status": EpiasJobStatus.PENDING}
+    MeterRequirement.objects.filter(pk=2).update(**payload)
+
+
+def test_allowed_scope_multiplicity() -> None:
+    OfficialScheduleJob.objects.filter(pk=1).update(status="superseded")
+    OfficialScheduleJob.objects.filter(pk=2).update(status="superseded")
+""",
+        encoding="utf-8",
+    )
+
+    writes = find_raw_status_writes(tests)
+    counts = Counter((w.path, w.scope, w.model, w.state) for w in writes)
+
+    flagged = "tests/test_bypasses.py"
+    assert not [w for w in writes if w.scope == "test_allowed"]
+    assert counts[(flagged, "test_flagged", "MeterRequirement", "completed")] == 4
+    assert counts[(flagged, "test_flagged", "MeterRequirement", "failed")] == 2
+    assert counts[(flagged, "test_flagged", "MeterRequirement", "<dynamic>")] == 1
+    assert counts[(flagged, "test_flagged", "OfficialScheduleJob", "succeeded")] == 1
+    assert counts[(flagged, "test_flagged", "OfficialScheduleJob", "awaiting_publication")] == 1
+    assert counts[(flagged, "test_flagged", "OfficialScheduleJob", "superseded")] == 1
+    assert counts[(flagged, "test_flagged", "OfficialScheduleJob", "<dynamic>")] == 1
+    assert counts[(flagged, "test_flagged", "ScheduleDiscoveryJob", "succeeded")] == 1
+    assert (
+        counts[(flagged, "test_allowed_scope_multiplicity", "OfficialScheduleJob", "superseded")]
+        == 2
+    )
+    allow_one = {
+        (flagged, "test_allowed_scope_multiplicity", "OfficialScheduleJob", "superseded"): 1
+    }
+    multiplicity_only = Counter(
+        (w.path, w.scope, w.model, w.state)
+        for w in writes
+        if w.scope == "test_allowed_scope_multiplicity"
+    )
+    assert multiplicity_only != allow_one

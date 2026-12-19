@@ -16,6 +16,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.background.broker import make_broker
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import client
+from pyracast.metering.market_priority import METER, due_requirements
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.metering.runtime import dispatch_epias
 from pyracast.orchestration.kinds import METERING
@@ -87,7 +88,12 @@ def test_epias_queue_redelivery_archives_once_per_job(monkeypatch: pytest.Monkey
     store = install_store(monkeypatch)
     for item in EpiasCollectionJob.objects.filter(pk__in=ready_ids):
         ready_projection(
-            store, item, day_data(EpiasPlant(**item.provider_plant), item.target_date), NOW
+            store,
+            item,
+            day_data(EpiasPlant(**item.provider_plant), item.target_date),
+            NOW,
+            competing=(),
+            expect_next=None,
         )
     deferred = EpiasCollectionJob.objects.exclude(pk__in=ready_ids)
     deferred.update(available_at=NOW + timedelta(days=1))
@@ -130,8 +136,20 @@ def test_rabbitmq_delivers_epias_job_without_live_provider_calls(
     monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", FixtureClient)
     job = foreground_jobs_ready_at(linked, NOW).first()
     assert job is not None
+    assert job.requirement_id is not None
+    siblings = list(
+        due_requirements(NOW)
+        .filter(background=False)
+        .exclude(pk=job.requirement_id)
+        .order_by("available_at", "pk")
+    )
     ready_projection(
-        install_store(monkeypatch), job, day_data(PROVIDER_PLANT, job.target_date), NOW
+        install_store(monkeypatch),
+        job,
+        day_data(PROVIDER_PLANT, job.target_date),
+        NOW,
+        competing=[(METER, req.pk) for req in siblings],
+        expect_next=(METER, siblings[0].pk),
     )
     broker = make_broker()
     original = METERING.make_actor(broker)

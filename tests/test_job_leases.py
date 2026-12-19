@@ -21,6 +21,7 @@ from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob, CollectionJobError
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.jobs import claim_epias_job, pending_epias_ids
+from pyracast.metering.market_priority import METER, due_requirements
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
 from pyracast.notifications import outbox
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
@@ -106,7 +107,21 @@ def epias_jobs(
     first, second = foreground_jobs_ready_at(linked, NOW)[:2]
     store = install_store(monkeypatch)
     for item in (first, second):
-        ready_projection(store, item, answer(item), NOW)
+        assert item.requirement_id is not None
+        siblings = list(
+            due_requirements(NOW)
+            .filter(background=False)
+            .exclude(pk=item.requirement_id)
+            .order_by("available_at", "pk")
+        )
+        ready_projection(
+            store,
+            item,
+            answer(item),
+            NOW,
+            competing=[(METER, req.pk) for req in siblings],
+            expect_next=(METER, siblings[0].pk),
+        )
     return system, first, second
 
 

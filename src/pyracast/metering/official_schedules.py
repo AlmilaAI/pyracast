@@ -867,7 +867,9 @@ def collect_official_schedule(
         raise EpiasError("epias_schedule_mapping_unavailable", retryable=False)
     if mapping.catalogue_contradicted_on is not None:
         raise CatalogueContradictionError
-    reconcile_subscriptions(timezone.now(), mapping_id=mapping.pk)
+    reconcile_subscriptions(
+        publication.clock.now() if publication else timezone.now(), mapping_id=mapping.pk
+    )
     acquisition = (
         Acquisition(
             publication.clock,

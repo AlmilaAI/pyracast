@@ -22,6 +22,7 @@ from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, RequestAttempt
 from pyracast.forecasts.revalidation import claim_due_revalidations, deliver_revalidation
 from pyracast.metering.jobs import pending_epias_ids
+from pyracast.metering.market_priority import METER, due_requirements
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.weather_history_state import lock_history_plant
 from pyracast.notifications import outbox
@@ -190,8 +191,20 @@ def test_a_metering_delivery_behind_a_held_region_lock_ends_without_claiming(
     system, _, linked = connected(monkeypatch)
     job = foreground_jobs_ready_at(linked, NOW).first()
     assert job is not None
+    assert job.requirement_id is not None
+    siblings = list(
+        due_requirements(NOW)
+        .filter(background=False)
+        .exclude(pk=job.requirement_id)
+        .order_by("available_at", "pk")
+    )
     ready_projection(
-        install_store(monkeypatch), job, day_data(PROVIDER_PLANT, job.target_date), NOW
+        install_store(monkeypatch),
+        job,
+        day_data(PROVIDER_PLANT, job.target_date),
+        NOW,
+        competing=[(METER, req.pk) for req in siblings],
+        expect_next=(METER, siblings[0].pk),
     )
     before = state(EpiasCollectionJob, job.pk)
 

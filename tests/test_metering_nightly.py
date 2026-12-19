@@ -24,6 +24,7 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterReq
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.plants.models import CalibrationRun
 from pyracast.plants.production import native_production_days, production_total
+from tests.support.job_states import complete_meter_requirements
 from tests.support.meter_acquisition import Fetcher, ProductionAdmission
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
@@ -97,17 +98,27 @@ def nightly_job(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
 
 
 def nightly_job_alone(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
-    job = nightly_job(monkeypatch)
+    connected(monkeypatch)
+    t0 = istanbul("00:01")
+    market_day = NEXT_NIGHT.astimezone(TIMEZONE).date()
+    older_days = [market_day - timedelta(days=offset) for offset in range(2, 8)]
+    older_six = MeterRequirement.objects.filter(
+        period__period_start__in=older_days,
+        status="pending",
+    )
+    complete_meter_requirements(
+        older_six,
+        now=t0,
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
+    identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT)
+    job = EpiasCollectionJob.objects.get(
+        pk__in=identifiers, target_date=market_day - timedelta(days=1)
+    )
     assert job.retry_until == CUT_OFF
     EpiasCollectionJob.objects.exclude(pk=job.pk).update(status="succeeded")
-    from pyracast.metering.models import MeterPeriod
-
-    assert job.requirement
-    MeterPeriod.objects.exclude(pk=job.requirement.period_id).update(
-        coverage_state="complete", latest_checked_at=NEXT_NIGHT, latest_complete_at=NEXT_NIGHT
-    )
-    assert job.requirement_id is not None
-    MeterRequirement.objects.exclude(pk=job.requirement_id).update(status="completed")
     return job
 
 

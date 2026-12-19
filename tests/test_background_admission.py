@@ -60,6 +60,10 @@ from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.job_states import (
+    complete_meter_requirement,
+    fail_meter_requirements,
+)
 from tests.support.meter_acquisition import install_store
 from tests.support.meter_periods import collected, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, FixtureClient, connect
@@ -281,9 +285,17 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     assert EpiasCollectionJob.objects.get(pk=yesterday.pk).retry_until == NEXT_NIGHT + timedelta(
         hours=6
     )
-    MeterRequirement.objects.filter(
-        pk__in=rows.exclude(pk=yesterday.pk).values("requirement_id")
-    ).update(status="failed")
+    after_window = NEXT_NIGHT + timedelta(hours=12)
+    fail_meter_requirements(
+        MeterRequirement.objects.filter(
+            pk__in=rows.exclude(pk=yesterday.pk).values("requirement_id"), status="pending"
+        ),
+        now=after_window,
+        mode="sent_failure",
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
     rows.exclude(pk=yesterday.pk).update(status="failed")
 
     rolling_at = NEXT_NIGHT + DAY
@@ -649,7 +661,6 @@ def seed_weather_scope(linked: EpiasConnection, now: datetime) -> None:
     jobs = EpiasCollectionJob.objects.filter(pk__in=enqueue_connection(linked, now, initial=True))
     assert jobs.exists()
     collected(jobs, now)
-    MeterRequirement.objects.filter(pk__in=jobs.values("requirement_id")).update(status="completed")
 
 
 def acquisition_scopes(cycle: DispatchCycle) -> list[str]:
@@ -1412,20 +1423,15 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
     from datetime import time
-    from decimal import Decimal
-    from uuid import uuid4
 
-    from pyracast.epias import EpiasDay, EpiasReading
     from pyracast.metering import period_store
     from pyracast.metering.directory_models import DirectoryRefresh
+    from pyracast.metering.jobs import run_epias_job
     from pyracast.metering.models import (
-        EpiasSnapshot,
         MeterPeriod,
-        MeterRequest,
         MeterSubscription,
         ScheduleDiscoveryJob,
     )
-    from pyracast.metering.periods import publish_meter_edition, store_answer
     from pyracast.metering.subscriptions import ensure_subscriptions
     from pyracast.orchestration.dispatcher import _publish_market
     from pyracast.orchestration.kinds import MARKET_KINDS
@@ -1444,9 +1450,6 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     seed_activation(linked)
     MarketAccount.objects.get_or_create(pk=1)
 
-    endpoint = (
-        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
-    )
     feed = MeterCollection.objects.create(
         source_kind="realtime_generation",
         eic=linked.eic,
@@ -1472,110 +1475,25 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     for day in older_days:
         acquired_at = datetime.combine(day + DAY, time(1, 0), TIMEZONE)
         expired_deadline = datetime.combine(day + DAY, time(9, 0), TIMEZONE)
-        day_start = datetime.combine(day, time.min, TIMEZONE)
-        day_end = datetime.combine(day + DAY, time.min, TIMEZONE)
-        req_row = MeterRequest.objects.create(
-            request_uuid=uuid4(),
-            product="realtime_generation",
-            market_zone=TIMEZONE.key,
-            endpoint=endpoint,
-            provider_identifier=feed.provider_plant_id,
-            wire_start_day=day,
-            wire_end_day=day,
-            period_start=day_start.astimezone(UTC),
-            period_end=day_end.astimezone(UTC),
-            normalization_contract="hour-start-istanbul-v1",
-            eic=feed.eic,
-            directory_matched_at=acquired_at,
-            directory_edition_ref="edition:1",
-            requested_at=acquired_at,
-        )
-        readings = tuple(
-            EpiasReading(day_start + timedelta(hours=h), f"{h:02}:00", Decimal("1.5"), None)
-            for h in range(24)
-        )
-        receipt = store_answer(
-            req_row.pk,
-            uuid4(),
-            acquired_at,
-            EpiasDay(
-                EpiasPlant(feed.provider_plant_id, feed.eic, "", ""),
-                day,
-                readings,
-                acquired_at,
-                '{"items": []}',
-                endpoint,
-                "realtime_generation",
-            ),
-        )
-        assert receipt.edition_id is not None
-        pub = publish_meter_edition(receipt.edition_id, receipt.pk, acquired_at)
-        period = MeterPeriod.objects.create(
-            collection=feed,
-            period_start=day,
-            period_end=day,
-            coverage_state="complete",
-            latest_receipt=receipt,
-            latest_complete_at=acquired_at,
-            latest_checked_at=acquired_at,
-            next_generation=2,
-        )
+        period = MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day)
         nightly_req = MeterRequirement.objects.create(
             period=period,
             check_key=f"nightly:{(day + DAY).isoformat()}",
             reason="nightly",
             background=False,
-            status="completed",
             scheduled_for=datetime.combine(day + DAY, time(0, 0), TIMEZONE),
             available_at=acquired_at,
             retry_until=expired_deadline,
-            generation=1,
-            receipt=receipt,
-            attempt_ended_at=acquired_at,
         )
-        old_job = EpiasCollectionJob.objects.create(
-            subscription=sub,
-            requirement=nightly_req,
-            receipt=receipt,
-            plant=plant,
-            connection=linked,
-            connection_revision=linked.revision,
-            configuration=config1,
-            source_kind="realtime_generation",
-            target_date=day,
-            scheduled_for=acquired_at,
-            available_at=acquired_at,
-            status="succeeded",
-            background=False,
-            retry_until=expired_deadline,
-            provider_plant={"id": linked.provider_plant_id, "eic": linked.eic},
+        nightly_req = complete_meter_requirement(
+            nightly_req,
+            now=acquired_at,
+            extra_live_due=lambda *_: False,
+            competing=(),
+            expect_next=None,
         )
-        EpiasSnapshot.objects.create(
-            job=old_job,
-            attempt=1,
-            target_date=day,
-            connection=linked,
-            configuration=config1,
-            source_kind="realtime_generation",
-            provider_plant=old_job.provider_plant,
-            endpoint=endpoint,
-            meter_publication=pub,
-            collected_at=acquired_at,
-            available_at=acquired_at,
-            raw_payload={"items": []},
-            readings=[
-                {
-                    "hour": f"{h:02}:00",
-                    "period_start": (day_start + timedelta(hours=h)).astimezone(UTC).isoformat(),
-                    "period_end": (day_start + timedelta(hours=h + 1)).astimezone(UTC).isoformat(),
-                    "total_mwh": "1.5",
-                    "sun_mwh": None,
-                }
-                for h in range(24)
-            ],
-            content_sha256="a" * 64,
-            complete=True,
-        )
+        old_job = EpiasCollectionJob.objects.get(subscription=sub, requirement=nightly_req)
+        assert run_epias_job(old_job.pk, now=acquired_at + timedelta(seconds=1))
 
     # Yesterday is cold and waiting for acquisition.
     yesterday = today - DAY
@@ -2784,7 +2702,7 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
     from pyracast.metering.periods import publish_meter_edition, store_answer
     from pyracast.method_forecasts.projection_priority import projection_priorities
     from pyracast.plants.models import PlantMethodFacts
-    from tests.support.meter_acquisition import install_store, ready_projection
+    from tests.support.meter_acquisition import install_store
     from tests.support.meter_periods import seed_activation
     from tests.support.method_issues import enroll
 
@@ -3099,24 +3017,27 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
         scheduled_for=at,
         available_at=at,
     )
+    from pyracast.metering.period_store import Receipt
+
     mem_job = make_pending(rt_sub, d_mem, req=req_mem)
     mem_start = datetime.combine(d_mem, time.min, TIMEZONE)
-    ready_projection(
-        store,
-        mem_job,
-        EpiasDay(
-            EpiasPlant(linked.provider_plant_id, linked.eic, "", ""),
-            d_mem,
-            tuple(
-                EpiasReading(mem_start + timedelta(hours=h), f"{h:02}:00", Decimal("6.0"), None)
-                for h in range(24)
+    store.retain(
+        req_mem,
+        Receipt(
+            EpiasDay(
+                EpiasPlant(linked.provider_plant_id, linked.eic, "", ""),
+                d_mem,
+                tuple(
+                    EpiasReading(mem_start + timedelta(hours=h), f"{h:02}:00", Decimal("6.0"), None)
+                    for h in range(24)
+                ),
+                t_new,
+                '{"items": []}',
+                rt_endpoint,
+                "realtime_generation",
             ),
-            t_new,
-            '{"items": []}',
-            rt_endpoint,
-            "realtime_generation",
+            at,
         ),
-        at,
     )
     d_mem_missing = today - 17 * DAY
     p_miss = MeterPeriod.objects.create(

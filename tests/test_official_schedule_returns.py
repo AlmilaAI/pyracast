@@ -52,6 +52,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
+from tests.support.job_states import await_official_schedule_publication
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
@@ -840,14 +841,21 @@ def test_restored_rows_drain_due_returns_without_reopening_final_days(
         )
         returning[job.pk] = (day, 4 - count)
     final = _job(mapping, TODAY - 4 * DAY, attempts=3)
-    unpublished = _job(mapping, TODAY - 5 * DAY, attempts=3)
+    unpublished = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=TODAY - 5 * DAY, available_at=NOW - 2 * HOUR
+    )
     OfficialScheduleJob.objects.filter(pk=final.pk).update(
         status=EpiasJobStatus.FAILED,
         automatic_returns=3,
         last_error=EpiasJobError.PROVIDER_FAILURE,
     )
-    OfficialScheduleJob.objects.filter(pk=unpublished.pk).update(
-        status=EpiasJobStatus.AWAITING_PUBLICATION, last_error=EpiasJobError.UNPUBLISHED_DATA
+    returning_ids = sorted(returning)
+    unpublished = await_official_schedule_publication(
+        unpublished,
+        now=NOW,
+        partial=False,
+        competing=[(PLAN, pk) for pk in returning_ids],
+        expect_next=(PLAN, returning_ids[0]),
     )
     final_rows = OfficialScheduleJob.objects.filter(pk__in=(final.pk, unpublished.pk)).order_by(
         "pk"
