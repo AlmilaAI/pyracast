@@ -2,6 +2,7 @@ import json
 import logging
 import runpy
 import sys
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -9,7 +10,7 @@ from django.test import override_settings
 
 from pyracast.openmeteo.access import Mode
 from scripts import openmeteo_fetch
-from tests.support.openmeteo import DEMO_KEY, payload, recorded, recorder
+from tests.support.openmeteo import DEMO_KEY, clock, payload, recorded, recorder
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -48,7 +49,7 @@ def test_operator_command_reports_decodable_series_in_full_without_the_key(
         return httpx.Response(200, json=answer)
 
     with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=DEMO_KEY):
-        assert openmeteo_fetch.main(ARGS, transport=recorder([], respond)) == exit_code
+        assert openmeteo_fetch.main(ARGS, now=clock, transport=recorder([], respond)) == exit_code
 
     output = capsys.readouterr()
     assert DEMO_KEY not in output.out + output.err
@@ -94,7 +95,7 @@ def test_operator_command_can_select_a_fixed_lead_or_named_run(
         *selection,
     ]
     with override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""):
-        assert openmeteo_fetch.main(arguments, transport=recorder([])) == 0
+        assert openmeteo_fetch.main(arguments, now=clock, transport=recorder([])) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["mode"] == Mode.FREE
     assert report["runs"] is None
@@ -116,7 +117,10 @@ def test_operator_command_keeps_the_logging_of_a_process_that_set_django_up(
     before = bindings()
     arguments = [*ARGS[:4], "--start", "2026-11-29T00:00Z", "--end", "2026-11-30T00:00Z"]
     with override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""):
-        assert openmeteo_fetch.main([*arguments, "--lead", "1"], transport=recorder([])) == 0
+        assert (
+            openmeteo_fetch.main([*arguments, "--lead", "1"], now=clock, transport=recorder([]))
+            == 0
+        )
 
     assert bindings() == before
     assert json.loads(capsys.readouterr().out)["hours"] == 24
@@ -138,7 +142,7 @@ def test_operator_command_reports_invalid_arguments(
         override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""),
         pytest.raises(SystemExit) as stopped,
     ):
-        openmeteo_fetch.main(arguments, transport=recorder([]))
+        openmeteo_fetch.main(arguments, now=clock, transport=recorder([]))
     assert stopped.value.code == 2
     assert message in capsys.readouterr().err
 
@@ -165,6 +169,27 @@ def test_operator_command_prints_the_provider_refusal_reason(
         return httpx.Response(400, json={"error": True, "reason": "No forecast for this window"})
 
     with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=DEMO_KEY):
-        assert openmeteo_fetch.main(ARGS, transport=recorder([], respond)) == 2
+        assert openmeteo_fetch.main(ARGS, now=clock, transport=recorder([], respond)) == 2
 
     assert capsys.readouterr().err == "provider_refused No forecast for this window\n"
+
+
+def test_operator_command_refuses_requests_inside_the_update_window_and_succeeds_after(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    inside = datetime(2026, 11, 30, 6, 10, tzinfo=UTC)
+    after = datetime(2026, 11, 30, 6, 11, tzinfo=UTC)
+    requests: list[httpx.Request] = []
+
+    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=DEMO_KEY):
+        assert openmeteo_fetch.main(ARGS, now=lambda: inside, transport=recorder(requests)) == 2
+        refused = capsys.readouterr()
+        assert refused.out == ""
+        assert refused.err == "live_priority\n"
+        assert requests == []
+
+        assert openmeteo_fetch.main(ARGS, now=lambda: after, transport=recorder(requests)) == 0
+        succeeded = capsys.readouterr()
+        assert succeeded.err == ""
+        assert json.loads(succeeded.out)["hours"] == 48
+        assert len(requests) == 3
