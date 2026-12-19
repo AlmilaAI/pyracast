@@ -1,12 +1,14 @@
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Self
 from uuid import uuid4
 
 import httpx
 import pytest
+from django.conf import LazySettings
 from django.core import mail
-from dramatiq import Message
+from dramatiq import Actor, Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
@@ -30,11 +32,11 @@ from tests.support.morning import (
     TOMORROW,
     WINDOW,
     Morning,
+    build_morning,
     is_gate,
     morning_version,
     weather,
 )
-from tests.support.morning import morning as morning
 from tests.support.weather_loads import complete_horizon, seed_held, verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -50,6 +52,14 @@ REMINDERS = {
 }
 
 
+@pytest.fixture
+def morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+    scenario = build_morning(monkeypatch, settings)
+    # recorded_access enables DEBUG; disable it to avoid logging 40k+ queries per walk.
+    settings.DEBUG = False
+    return scenario
+
+
 @dataclass
 class HealthyWorker:
     """Processes every message a dispatcher cycle publishes at once, as idle workers would."""
@@ -57,22 +67,33 @@ class HealthyWorker:
     morning: Morning
     attends: Callable[[CollectionJob], bool] = lambda _: True
     collections: dict[int, list[datetime]] = field(default_factory=dict)
+    _broker: StubBroker = field(default_factory=StubBroker, init=False, repr=False)
+    _actors: dict[str, Actor[[int], None]] = field(init=False, repr=False)
+    _workers: dict[str, Callable[[int], None]] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._actors = register_actors(self._broker)
+        self._workers = {kind.actor: kind.deliver for kind in KINDS} | {
+            COLLECTION.actor: self._collect
+        }
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._broker.close()
 
     def cycle(self, at: datetime) -> None:
         self.morning.now = at
-        broker = StubBroker()
-        actors = register_actors(broker)
-        for _, operation in phases(actors, at):
+        for _, operation in phases(self._actors, at):
             assert not operation().error
         messages = [
             Message.decode(queue.get_nowait())
-            for queue in broker.queues.values()
+            for queue in self._broker.queues.values()
             for _ in range(queue.qsize())
         ]
-        broker.close()
-        workers = {kind.actor: kind.deliver for kind in KINDS} | {COLLECTION.actor: self._collect}
         for message in sorted(messages, key=lambda sent: sent.actor_name != METHOD_ISSUE.actor):
-            workers[message.actor_name](int(message.args[0]))
+            self._workers[message.actor_name](int(message.args[0]))
 
     def _collect(self, job_id: int) -> None:
         if not self.attends(CollectionJob.objects.get(pk=job_id)):
@@ -130,6 +151,8 @@ def morning_slot_collections(morning: Morning) -> list[CollectionJob]:
     )
 
 
+# Walks a two-hour morning at production cadence with minute-by-minute health reads.
+@pytest.mark.timeout(900)
 @pytest.mark.parametrize(
     ("weather_run", "first_issue_at", "phase"),
     [("on_time", WINDOW[0], "window"), ("late_run", WINDOW[-1], "catch_up")],
@@ -137,7 +160,6 @@ def morning_slot_collections(morning: Morning) -> list[CollectionJob]:
 def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
     morning: Morning, weather_run: str, first_issue_at: datetime, phase: str
 ) -> None:
-    worker = HealthyWorker(morning)
     morning_version(morning)
     send_reminders_at(morning, *REMINDERS)
     last_day = WALK_START.date() - 2 * DAY
@@ -146,27 +168,29 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
         complete_horizon(WeatherFeed.objects.get().entry_first_day, last_day),
         fetched_at=WALK_START - DAY - timedelta(hours=6),
     )
-    # Prepare yesterday at the window checks and reminder times. Poll today at production cadence.
-    for at in every(5 * MINUTE, WALK_START - DAY, WALK_END - DAY):
-        worker.cycle(at)
-    previous = CollectionJob.objects.filter(
-        binding=morning.system.binding, scheduled_for=REFERENCE - DAY
-    )
-    assert dict(previous.values_list("endpoint", "status")) == {
-        "forecasts": "succeeded",
-        "estimated_actuals": "succeeded",
-    }
-    assert len(mail.outbox) == len(REMINDERS)
-    mail.outbox.clear()
-    if weather_run == "late_run":
-        morning.transport(late_icon_gate(morning))
+    with HealthyWorker(morning) as worker:
+        # Prepare yesterday at the window checks and reminder times;
+        # poll today at production cadence.
+        for at in every(5 * MINUTE, WALK_START - DAY, WALK_END - DAY):
+            worker.cycle(at)
+        previous = CollectionJob.objects.filter(
+            binding=morning.system.binding, scheduled_for=REFERENCE - DAY
+        )
+        assert dict(previous.values_list("endpoint", "status")) == {
+            "forecasts": "succeeded",
+            "estimated_actuals": "succeeded",
+        }
+        assert len(mail.outbox) == len(REMINDERS)
+        mail.outbox.clear()
+        if weather_run == "late_run":
+            morning.transport(late_icon_gate(morning))
 
-    alarms = walk(
-        worker,
-        production_cycles(WALK_START, WALK_END),
-        every(MINUTE, WALK_START, WALK_END),
-        lambda at: delivery_health(at).alarms,
-    )
+        alarms = walk(
+            worker,
+            production_cycles(WALK_START, WALK_END),
+            every(MINUTE, WALK_START, WALK_END),
+            lambda at: delivery_health(at).alarms,
+        )
 
     assert {at: raised for at, raised in alarms.items() if raised} == {}
     first = morning.rows().filter(reference_at=REFERENCE, target_date=TOMORROW).first()
@@ -208,18 +232,18 @@ def test_a_stalled_morning_collection_is_overdue_one_lag_after_its_last_held_cyc
     morning.transport(late_icon_gate(morning))
     if stall == "hold_bound":
         lease_the_morning_job(morning, REFERENCE + 60 * MINUTE)
-    worker = HealthyWorker(morning, attends=lambda job: job.scheduled_for != REFERENCE)
     overdue_after = last_held_cycle + DISPATCH_LAG
     end = overdue_after + 5 * MINUTE
     last_cycle = last_held_cycle if stall == "dispatcher_stopped" else end
     readings = {*every(MINUTE, WALK_START, end), overdue_after, overdue_after + SECOND}
 
-    overdue = walk(
-        worker,
-        every(CYCLE, WALK_START, last_cycle),
-        readings,
-        lambda at: delivery_health(at).counts["overdue_collections"],
-    )
+    with HealthyWorker(morning, attends=lambda job: job.scheduled_for != REFERENCE) as worker:
+        overdue = walk(
+            worker,
+            every(CYCLE, WALK_START, last_cycle),
+            readings,
+            lambda at: delivery_health(at).counts["overdue_collections"],
+        )
 
     assert overdue == {at: 2 if at > overdue_after else 0 for at in readings}
     assert {job.status for job in morning_slot_collections(morning)} == {"pending"}
