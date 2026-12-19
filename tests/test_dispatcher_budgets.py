@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -1193,23 +1194,18 @@ def test_delivery_health_compiles_counts_query_once_and_guards_sentinel_uniquene
     )
     store(schedule, ["valid@example.test"])
 
-    cache_fn = getattr(health_module, "_compiled_counts_query", None)
-    if cache_fn is not None and hasattr(cache_fn, "cache_clear"):
-        cache_fn.cache_clear()
+    health_module._compiled_counts_query.cache_clear()
 
-    changed_calls = 0
-    unreadable_calls = 0
+    calls: Counter[str] = Counter()
     real_changed = regions_with_changed_market_responses
     real_unreadable = unreadable_weather
 
     def spy_changed(since: datetime) -> Any:
-        nonlocal changed_calls
-        changed_calls += 1
+        calls["changed"] += 1
         return real_changed(since)
 
     def spy_unreadable(now: datetime) -> Any:
-        nonlocal unreadable_calls
-        unreadable_calls += 1
+        calls["unreadable"] += 1
         return real_unreadable(now)
 
     monkeypatch.setattr(health_module, "regions_with_changed_market_responses", spy_changed)
@@ -1224,8 +1220,8 @@ def test_delivery_health_compiles_counts_query_once_and_guards_sentinel_uniquene
     assert report1.counts["invalid_reminder_recipients"] == 0
     assert report1.counts["weather_history_stopped"] == 0
     # One compile builds every scope twice (two sentinel times of day); later calls reuse it.
-    assert changed_calls == 2
-    assert unreadable_calls == 2
+    assert calls["changed"] == 2
+    assert calls["unreadable"] == 2
 
     # Call 2: invalid recipient + paused WeatherService reflected immediately on next reading.
     store(schedule, ["not-an-email"])
@@ -1247,8 +1243,8 @@ def test_delivery_health_compiles_counts_query_once_and_guards_sentinel_uniquene
     assert report3.counts["invalid_reminder_recipients"] == 0
     assert report3.counts["weather_history_stopped"] == 0
 
-    assert changed_calls == 2
-    assert unreadable_calls == 2
+    assert calls["changed"] == 2
+    assert calls["unreadable"] == 2
 
     # Compile-time sentinel uniqueness and leak guards fail loud on ambiguity or leakage.
     build_map = health_module._build_sentinel_map
