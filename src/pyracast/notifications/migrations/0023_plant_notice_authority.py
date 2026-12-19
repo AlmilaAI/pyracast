@@ -1,43 +1,12 @@
 from typing import ClassVar
 
 import django.db.models.deletion
-from django.apps.registry import Apps
 from django.conf import settings
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-from django.db.models.functions import Coalesce
-from django.utils import timezone
 
 NOTICES = ("plant_approved", "plant_rejected", "plant_suspended", "plant_purge_warning")
 OPEN = ("pending", "retry", "sending")
-
-
-def scrub_unverifiable_notices(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    mail = apps.get_model("notifications", "OutboundMail")
-    notices = mail._default_manager.using(schema_editor.connection.alias).filter(kind__in=NOTICES)
-    now = timezone.now()
-    notices.filter(status="sending", transmit_started_at__isnull=False).update(
-        status="uncertain",
-        last_error="interrupted_send",
-        finished_at=now,
-        lease_token=None,
-        lease_expires_at=None,
-    )
-    notices.filter(status__in=OPEN).update(
-        status="skipped",
-        last_error="subject_unavailable",
-        finished_at=now,
-        lease_token=None,
-        lease_expires_at=None,
-    )
-    notices.update(
-        recipient="",
-        context={},
-        lease_token=None,
-        lease_expires_at=None,
-        finished_at=Coalesce("finished_at", now),
-    )
 
 
 UNLINKED = models.Q(
@@ -53,6 +22,7 @@ SCRUBBED = UNLINKED & models.Q(recipient="", finished_at__isnull=False) & ~model
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("notifications", "0022_restored_delivery_and_mail"),
         ("plants", "0034_production_import_job"),
@@ -61,7 +31,6 @@ class Migration(migrations.Migration):
     ]
 
     operations: ClassVar[list[Operation]] = [
-        migrations.RunPython(scrub_unverifiable_notices, migrations.RunPython.noop),
         migrations.AddField(
             model_name="outboundmail",
             name="audit_event",

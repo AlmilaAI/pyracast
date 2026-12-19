@@ -2,69 +2,16 @@ from typing import ClassVar
 
 import django.db.models.deletion
 import django.db.models.lookups
-from django.apps.registry import Apps
 from django.conf import settings
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-from django.utils import timezone
 
 from pyracast import schema_objects
-from pyracast.db import JsonType, fire_deferred_checks, stored_rows
-
-
-def enroll_existing_official_mappings(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    now = timezone.now()
-    resources = stored_rows(apps, schema_editor, "metering.OfficialResource")
-    links = stored_rows(apps, schema_editor, "metering.OfficialSubscription")
-    units = stored_rows(apps, schema_editor, "metering.OfficialScheduleUnit")
-    current = models.Q(
-        mapping__verified_revision__connection__enabled=True,
-        mapping__verified_revision__connection__plant_id=models.F("mapping__plant_id"),
-        mapping__verified_revision__connection__revision=models.F(
-            "mapping__verified_revision__revision"
-        ),
-        mapping__verified_revision__connection__provider_plant_id=models.F(
-            "mapping__verified_revision__provider_plant_id"
-        ),
-        mapping__verified_revision__connection__eic=models.F("mapping__plant_eic"),
-        mapping__verified_revision__eic=models.F("mapping__plant_eic"),
-    )
-    eligible = units.filter(
-        models.Q(mapping__source="manual") | current,
-        mapping__revoked_at__isnull=True,
-        mapping__plant__region__deleted_at__isnull=True,
-    ).select_related("mapping")
-    for unit in eligible.order_by("mapping_id", "uevcb_eic", "pk").iterator():
-        resource, _ = resources.get_or_create(
-            provider="epias",
-            market_zone="TR1",
-            contract_version="dpp_first_v1",
-            uevcb_eic=unit.uevcb_eic,
-            defaults={"opened_at": now},
-        )
-        if (
-            resource.last_identity_date is None
-            or resource.last_identity_date <= unit.mapping.starts_on
-        ):
-            resources.filter(pk=resource.pk).update(
-                last_identity_date=unit.mapping.starts_on,
-                last_org_id=unit.organization_id,
-                last_uevcb_id=unit.uevcb_id,
-            )
-        links.get_or_create(mapping_id=unit.mapping_id, resource=resource)
-    fire_deferred_checks(schema_editor)
-
-
-def remove_enrollment(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    stored_rows(apps, schema_editor, "metering.OfficialSubscription").delete()
-    stored_rows(apps, schema_editor, "metering.OfficialResource").filter(
-        officialrequest__isnull=True
-    ).delete()
-    fire_deferred_checks(schema_editor)
+from pyracast.db import JsonType
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("metering", "0023_shared_market_directory"),
         ("plants", "0034_production_import_job"),
@@ -1450,5 +1397,4 @@ class Migration(migrations.Migration):
             ),
         ),
         *schema_objects.operations("metering", "0024_official_publications"),
-        migrations.RunPython(enroll_existing_official_mappings, remove_enrollment),
     ]

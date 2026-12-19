@@ -311,3 +311,14 @@ def test_migrate_command_takes_an_idle_transaction_bound() -> None:
     with pytest.raises(CommandError, match="timeouts must be"):
         call_command("migrate", idle_in_transaction_timeout_seconds=-1, verbosity=0)
     assert idle_in_transaction_setting() == "2min"
+
+
+def test_migrate_command_accepts_leaf_and_delegates_invalid_targets_to_django() -> None:
+    call_command("migrate", "accounts", plan=True, verbosity=0)
+    call_command("migrate", "plants", "0035", plan=True, verbosity=0)
+    with pytest.raises(CommandError):
+        call_command("migrate", "orchestration", "0001", plan=True, verbosity=0)
+    with pytest.raises(CommandError):
+        call_command("migrate", "plants", "9999", plan=True, verbosity=0)
+    with pytest.raises(CommandError):
+        call_command("migrate", "plants", "00", plan=True, verbosity=0)

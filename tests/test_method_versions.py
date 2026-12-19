@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 from django.db import IntegrityError, transaction
 
+from pyracast.db import violated_constraint
 from pyracast.forecast_method.candidates import CANDIDATES
 from pyracast.forecast_method.contract import (
     DatedLayout,
@@ -24,6 +25,7 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     MethodIssueStatus,
     MountKind,
+    PublishedSeries,
     ThermalClass,
 )
 from tests.support.method_issues import HISTORY_FROM, SLOT, capacity_of, enroll, neutral_plant
@@ -342,3 +344,101 @@ def test_open_blend_v4_selection_and_legacy_v2_v3_preservation(
         getattr(getattr(dup_error.value.__cause__, "diag", None), "constraint_name", None)
         == "methodissue_slot_day_uniq"
     )
+
+
+def test_open_blend_v4_version_series_and_slot_uniqueness_constraints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    capacity = capacity_of(plant)
+    target = SLOT.date() + timedelta(days=1)
+
+    for version, offset in (("open-blend-v2", 0), ("open-blend-v3", 1), ("open-blend-v4", 2)):
+        MethodIssue.objects.create(
+            plant=plant,
+            configuration=configuration,
+            facts=facts,
+            capacity=capacity,
+            version=version,
+            origin=MethodIssueOrigin.LIVE,
+            target_date=target + timedelta(days=offset),
+            slot_at=SLOT,
+            reference_at=SLOT,
+            cutoff_at=SLOT + timedelta(days=1),
+            issued_at=SLOT,
+            mode="paid",
+            status=MethodIssueStatus.ISSUED,
+            payloads={"60": {}},
+            outage_scenarios={"60": None},
+            steps=[{}],
+            inputs={},
+            diagnostics={},
+        )
+    PublishedSeries.objects.create(
+        plant=plant,
+        series="open-blend-v4",
+        first_day=target,
+        recorded_at=SLOT,
+        actor=system.admin,
+        reason="Publish v4",
+    )
+
+    with pytest.raises(IntegrityError) as bad_version, transaction.atomic():
+        MethodIssue.objects.create(
+            plant=plant,
+            configuration=configuration,
+            facts=facts,
+            capacity=capacity,
+            version="open-blend-v9",
+            origin=MethodIssueOrigin.LIVE,
+            target_date=target + timedelta(days=3),
+            slot_at=SLOT,
+            reference_at=SLOT,
+            cutoff_at=SLOT + timedelta(days=1),
+            issued_at=SLOT,
+            mode="paid",
+            status=MethodIssueStatus.ISSUED,
+            payloads={"60": {}},
+            outage_scenarios={"60": None},
+            steps=[{}],
+            inputs={},
+            diagnostics={},
+        )
+    assert violated_constraint(bad_version.value) == "methodissue_version_chk"
+
+    with pytest.raises(IntegrityError) as bad_series, transaction.atomic():
+        PublishedSeries.objects.create(
+            plant=plant,
+            series="open-blend-v9",
+            first_day=target,
+            recorded_at=SLOT,
+            actor=system.admin,
+            reason="Invalid series",
+        )
+    assert violated_constraint(bad_series.value) == "publishedseries_series_chk"
+
+    with pytest.raises(IntegrityError) as duplicate_slot, transaction.atomic():
+        MethodIssue.objects.create(
+            plant=plant,
+            configuration=configuration,
+            facts=facts,
+            capacity=capacity,
+            version="open-blend-v4",
+            origin=MethodIssueOrigin.LIVE,
+            target_date=target,
+            slot_at=SLOT,
+            reference_at=SLOT,
+            cutoff_at=SLOT + timedelta(days=1),
+            issued_at=SLOT,
+            mode="paid",
+            status=MethodIssueStatus.ISSUED,
+            payloads={"60": {}},
+            outage_scenarios={"60": None},
+            steps=[{}],
+            inputs={},
+            diagnostics={},
+        )
+    assert violated_constraint(duplicate_slot.value) == "methodissue_slot_day_uniq"

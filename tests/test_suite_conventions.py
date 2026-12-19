@@ -91,7 +91,7 @@ def _modules_matching(pattern: str) -> set[str]:
 @pytest.mark.parametrize(
     ("marker", "pattern"),
     [
-        ("migration", r"MigrationExecutor|from tests\.support\.migrations import"),
+        ("migration", r"MigrationExecutor|interrupt_migrate"),
         (
             "subprocess",
             r"subprocess\.(run|Popen|check_output|check_call)\("

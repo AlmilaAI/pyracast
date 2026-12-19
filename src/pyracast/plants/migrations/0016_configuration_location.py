@@ -4,18 +4,9 @@ import django.db.models.deletion
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
-COPY_LOCATION = """
-UPDATE plants_plantconfiguration AS configuration
-SET region_revision = binding.region_revision,
-    latitude = binding.latitude,
-    longitude = binding.longitude,
-    timezone = binding.timezone
-FROM connections_sitebinding AS binding
-WHERE configuration.binding_id = binding.id
-"""
-
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("plants", "0015_production_plans"),
         ("regions", "0012_independent_approval"),
@@ -42,7 +33,6 @@ class Migration(migrations.Migration):
             name="timezone",
             field=models.CharField("Time zone", max_length=100, null=True),
         ),
-        migrations.RunSQL([COPY_LOCATION, "SET CONSTRAINTS ALL IMMEDIATE"], migrations.RunSQL.noop),
         migrations.AlterField(
             model_name="plantconfiguration",
             name="region_revision",

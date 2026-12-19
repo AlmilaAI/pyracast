@@ -5,6 +5,7 @@ from django.db.migrations.operations.base import Operation
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("plants", "0007_plant_parameters_revision"),
     ]
@@ -14,12 +15,5 @@ class Migration(migrations.Migration):
             model_name="calibrationrun",
             name="available_at",
             field=models.DateTimeField(null=True),
-        ),
-        # When a requeued run started waiting again is unknown, so it waits from the upgrade;
-        # every other row keeps null, which reads as its creation.
-        migrations.RunSQL(
-            "UPDATE plants_calibrationrun SET available_at = now() "
-            "WHERE status = 'pending' AND attempts > 0",
-            migrations.RunSQL.noop,
         ),
     ]

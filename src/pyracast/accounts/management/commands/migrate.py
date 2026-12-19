@@ -15,6 +15,11 @@ from django.db.migrations.migration import Migration
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.migrations.state import ProjectState
 
+from pyracast.accounts.management.commands._retired_history import (
+    refuse_backward_retired_migrations,
+    refuse_unapplied_retired_history,
+)
+
 if TYPE_CHECKING:
     from django.db.migrations.executor import _ProgressCallbackT as ProgressCallback
 
@@ -168,12 +173,19 @@ class Command(DjangoMigrateCommand):
         parser.add_argument("--idle-in-transaction-timeout-seconds", type=int, default=0)
 
     def handle(self, *args: Any, **options: Any) -> str | None:
+        connection = connections[options["database"]]
         with migration_session(
-            connections[options["database"]],
+            connection,
             lock_timeout=options["lock_timeout_seconds"],
             statement_timeout=options["statement_timeout_seconds"],
             idle_in_transaction_timeout=options["idle_in_transaction_timeout_seconds"],
         ):
-            refuse_replaced_history(connections[options["database"]])
+            refuse_replaced_history(connection)
+            refuse_unapplied_retired_history(connection)
+            refuse_backward_retired_migrations(
+                connection,
+                app_label=options["app_label"],
+                migration_name=options["migration_name"],
+            )
             with ledgered_executor():
                 return super().handle(*args, **options)

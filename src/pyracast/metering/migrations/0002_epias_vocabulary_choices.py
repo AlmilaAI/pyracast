@@ -3,8 +3,6 @@ from typing import ClassVar
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
-from pyracast.db import refuse_values_outside
-
 JOB_ERRORS = [
     "",
     "retry_window_expired",
@@ -16,6 +14,7 @@ JOB_ERRORS = [
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("metering", "0001_initial"),
     ]
@@ -77,7 +76,6 @@ class Migration(migrations.Migration):
                 max_length=30,
             ),
         ),
-        refuse_values_outside("metering.epiascollectionjob", "last_error", JOB_ERRORS),
         migrations.AddConstraint(
             model_name="epiascollectionjob",
             constraint=models.CheckConstraint(

@@ -123,6 +123,7 @@ SUBPROCESS = frozenset(
         "test_release_recovery",
         "test_release_scope",
         "test_release_workflow",
+        "test_retired_history_migrations",
         "test_shutdown_process",
         "test_solcast_capture",
         "test_sonar_configuration",
@@ -319,14 +320,6 @@ def pyracast_logs(
     monkeypatch.setattr(logging.getLogger("pyracast"), "propagate", True)
     caplog.set_level(logging.INFO, logger="pyracast")
     return caplog
-
-
-@pytest.fixture
-def leaf() -> Iterator[None]:
-    from tests.support.migrations import reset_to_leaf
-
-    yield
-    reset_to_leaf()
 
 
 @pytest.fixture(name="django_db_modify_db_settings", scope="session")

@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import pytest
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import override
 
@@ -1042,3 +1043,19 @@ def test_market_response_change_alarm_survives_24h_reconnect_and_plant_purge_unt
     assert {"market_response_changed", "open_market_incidents"} & delivery_health(
         later, LAG
     ).alarms.keys()
+
+
+def test_both_job_tables_accept_a_changed_market_response(
+    setup: tuple[System, Plant, JobProvider],
+) -> None:
+    system, plant, _ = setup
+    connect(plant, system.admin)
+    meter = EpiasCollectionJob.objects.order_by("pk").first()
+    assert meter is not None
+    plan = OfficialScheduleJob.objects.create(
+        mapping=manual_mapping(system, plant), target_date=TODAY, available_at=NOW
+    )
+    for model, pk in ((EpiasCollectionJob, meter.pk), (OfficialScheduleJob, plan.pk)):
+        with transaction.atomic():
+            model.objects.filter(pk=pk).update(last_error="epias_response_changed")
+        assert model.objects.filter(pk=pk, last_error="epias_response_changed").exists()

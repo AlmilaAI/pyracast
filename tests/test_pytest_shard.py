@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Mapping
 from fractions import Fraction
 from html import unescape
 from math import ceil
@@ -1487,10 +1488,60 @@ def test_committed_durations_balance_twenty_parts_within_fifteen_percent(
     ):
         assert equal_share_load <= ceiling, (index, equal_share_load, mean)
         assert proportional_load <= ceiling, (index, proportional_load, mean)
-    assert piece_counts["tests/test_invariant_migrations.py"] == 2
+    assert piece_counts["tests/test_workspace_isolation.py"] == 2
 
 
-VOCABULARY = "tests/test_vocabulary_migrations.py"
+def migration_weight_share(weights: Mapping[str, Fraction]) -> tuple[Fraction, Fraction]:
+    migration_weight = sum(
+        (
+            weight
+            for module, weight in weights.items()
+            if Path(module).stem.endswith(("_migration", "_migrations"))
+        ),
+        Fraction(0),
+    )
+    total_weight = sum(weights.values(), Fraction(0))
+    return migration_weight, total_weight
+
+
+def test_migration_modules_stay_within_five_percent_of_suite_weight(
+    collected_repository_inventory: list[str],
+) -> None:
+    project = Path(__file__).resolve().parents[1]
+    weights, _, _ = expected_module_weights(collected_repository_inventory, project / DURATIONS)
+    migration_weight, total_weight = migration_weight_share(weights)
+    assert total_weight > 0
+    share_percent = float(migration_weight * 100 / total_weight)
+    assert migration_weight * 20 <= total_weight, (
+        f"Migration test modules weigh {float(migration_weight):.3f}s of "
+        f"{float(total_weight):.3f}s ({share_percent:.2f}% > 5.00%). "
+        "Retire applied migration data code (marking retired_data = True) and tests that only "
+        "re-run applied migrations."
+    )
+
+
+@pytest.mark.parametrize(
+    ("migration_seconds", "other_seconds", "within_ceiling"),
+    [
+        (Fraction(0), Fraction(100), True),
+        (Fraction(5), Fraction(95), True),
+        (Fraction(501, 100), Fraction(9499, 100), False),
+    ],
+    ids=["zero-percent", "exact-five-percent", "above-five-percent"],
+)
+def test_migration_share_ceiling_allows_five_percent_and_refuses_above(
+    migration_seconds: Fraction, other_seconds: Fraction, within_ceiling: bool
+) -> None:
+    migration_weight, total_weight = migration_weight_share(
+        {
+            "tests/test_ledgered_migrations.py": migration_seconds,
+            "tests/test_api.py": other_seconds,
+        }
+    )
+    assert (migration_weight * 20 <= total_weight) is within_ceiling
+
+
+LEDGER = "tests/test_ledgered_migrations.py"
 
 
 def collected_timeouts(
@@ -1552,15 +1603,13 @@ def test_migration_modules_get_their_own_time_limit(tmp_path: Path) -> None:
     assert config["faulthandler_timeout"] == 300
     assert config["timeout_method"] == "thread"
 
-    invariants = "tests/test_invariant_migrations.py"
-    ledger = "tests/test_ledgered_migrations.py"
+    retired = "tests/test_retired_history_migrations.py"
     ordinary = "tests/test_update_clock.py"
-    markers = collected_timeouts(tmp_path, VOCABULARY, invariants, ledger, ordinary)
+    markers = collected_timeouts(tmp_path, LEDGER, retired, ordinary)
     assert {
-        f"{VOCABULARY}::test_vocabulary_migrations_keep_conforming_rows_and_reverse",
-        f"{invariants}::test_invariant_migrations_repair_the_named_rows_and_reverse",
-        f"{ledger}::test_every_other_migration_is_applied_as_django_applies_it[fake]",
-        f"{ledger}::test_the_migrate_command_applies_with_the_ledgered_executor_only_while_it_runs",
+        f"{LEDGER}::test_every_other_migration_is_applied_as_django_applies_it[fake]",
+        f"{LEDGER}::test_the_migrate_command_applies_with_the_ledgered_executor_only_while_it_runs",
+        f"{retired}::test_backward_plans_unapplying_retired_data_migrations_are_refused",
     } <= markers.keys()
     for node, timeouts in markers.items():
         assert timeouts == ([] if node.startswith(f"{ordinary}::") else [[[900], {}]]), node
@@ -1598,8 +1647,8 @@ def test_migration_timeout_respects_explicit_settings(
             "        item.add_marker(pytest.mark.timeout(1200))\n",
             encoding="utf-8",
         )
-    markers = collected_timeouts(tmp_path, VOCABULARY, options=options, **environment)
-    assert len(markers) == 12
+    markers = collected_timeouts(tmp_path, LEDGER, options=options, **environment)
+    assert len(markers) == 11
     for node, timeouts in markers.items():
         assert timeouts == ([] if expected is None else [[[expected], {}]]), node
 
@@ -1623,8 +1672,8 @@ def test_migration_timeout_leaves_disabled_or_longer_limits_alone(
         encoding="utf-8",
     )
     options += ("-c", str(config), "--rootdir", str(Path(__file__).resolve().parents[1]))
-    markers = collected_timeouts(tmp_path, VOCABULARY, options=options)
-    assert len(markers) == 12
+    markers = collected_timeouts(tmp_path, LEDGER, options=options)
+    assert len(markers) == 11
     for node, timeouts in markers.items():
         assert timeouts == [], node
 

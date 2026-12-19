@@ -6,7 +6,6 @@ from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
 import pyracast.db
-from pyracast.db import json_shape, refuse_rows
 
 TEXT_ITEMS = 'strict $[*] ? (@.type() != "string")'
 MEMBERSHIP_ITEMS = (
@@ -17,23 +16,16 @@ TIME_ITEMS = (
     'strict $[*] ? (@.type() != "string" || !(@ like_regex "^([01][0-9]|2[0-3]):[0-5][0-9]$"))'
 )
 SHAPES = {
-    "recipients": ("array", TEXT_ITEMS, "recipients are a list of addresses"),
-    "recipient_memberships": (
-        "object",
-        MEMBERSHIP_ITEMS,
-        "recipient memberships map each address to membership ids",
-    ),
-    "revoked_recipients": ("array", TEXT_ITEMS, "revoked recipients are a list of addresses"),
-    "times": ("array", TIME_ITEMS, "reminder times are a list of HH:MM times"),
+    "recipients": ("array", TEXT_ITEMS),
+    "recipient_memberships": ("object", MEMBERSHIP_ITEMS),
+    "revoked_recipients": ("array", TEXT_ITEMS),
+    "times": ("array", TIME_ITEMS),
 }
 
 
 def shape_check(model_name: str, field: str) -> list[Operation]:
-    kind, breach, rule = SHAPES[field]
+    kind, breach = SHAPES[field]
     return [
-        refuse_rows(
-            f"notifications.{model_name}", lambda _: ~json_shape(field, kind, breach), rule
-        ),
         migrations.AddConstraint(
             model_name=model_name,
             constraint=models.CheckConstraint(
@@ -50,6 +42,8 @@ def shape_check(model_name: str, field: str) -> list[Operation]:
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
+
     dependencies: ClassVar = [
         ("connections", "0003_provider_account_and_binding_checks"),
         ("forecasts", "0003_lease_import_and_archive_checks"),

@@ -1,13 +1,15 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import pytest
 from django.contrib.auth.models import User
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import QuerySet
 from django.utils import timezone
+from psycopg import sql
 
 from pyracast.accounts.authorization import Member
 from pyracast.epias import EpiasPlant
@@ -32,6 +34,50 @@ from tests.support.provisional_measurements import hourly_readings
 
 CODE = PROVIDER_PLANT.eic or ""
 OTHER_CODE = "40W000000000123R"
+
+REVISION_TABLE = "metering_epiasconnectionrevision"
+EVIDENCE_TABLE = "metering_epiasmeterevidence"
+REVISION_PERIOD_GUARD = (REVISION_TABLE, "epiasconnectionrevision_meter_period_guard")
+REVISION_OPENING_GUARD = (REVISION_TABLE, "epiasconnectionrevision_opening_evidence_chk")
+EVIDENCE_INSERT_GUARD = (EVIDENCE_TABLE, "epiasmeterevidence_insert_guard")
+
+
+def _assert_triggers_enabled(*triggers: tuple[str, str]) -> None:
+    with connection.cursor() as cursor:
+        for table, trigger in triggers:
+            cursor.execute(
+                "SELECT tgenabled FROM pg_trigger WHERE tgrelid = %s::regclass AND tgname = %s",
+                [table, trigger],
+            )
+            assert cursor.fetchone() == ("O",), (table, trigger)
+
+
+@contextmanager
+def legacy_staging(*triggers: tuple[str, str]) -> Iterator[None]:
+    """Disables only the named triggers inside one setup transaction to stage legacy pre-cutover
+    histories on the final schema, then re-enables and verifies every trigger before acting."""
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            for table, trigger in triggers:
+                cursor.execute(
+                    sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(
+                        sql.Identifier(table), sql.Identifier(trigger)
+                    )
+                )
+        try:
+            yield
+        finally:
+            if not connection.needs_rollback:
+                with connection.cursor() as cursor:
+                    for table, trigger in triggers:
+                        cursor.execute(
+                            sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(
+                                sql.Identifier(table), sql.Identifier(trigger)
+                            )
+                        )
+                _assert_triggers_enabled(*triggers)
+    _assert_triggers_enabled(*triggers)
 
 
 def seed_activation(

@@ -12,9 +12,11 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.connections.contracts import ProviderError
-from pyracast.connections.models import SiteBinding
+from pyracast.connections.models import BindingHealth, ProviderAccount, SiteBinding
 from pyracast.db import read_snapshot
 from pyracast.epias import EpiasPlant
+from pyracast.errors import ConflictError, ErrorCode
+from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import EpiasConnection, PlantCodeProposal
 from pyracast.metering.plant_codes import (
@@ -924,3 +926,57 @@ def test_a_changed_connected_meter_refuses_reapproval_and_refreshes_the_evidence
         region=system.region, action=AuditAction.REGION_APPROVED
     ).latest("pk")
     assert event.details["market_code"]["settlement_id"] == 89
+
+
+@pytest.mark.parametrize(
+    ("account_changes", "binding_changes", "message"),
+    [
+        (
+            {},
+            {"validated_at": None, "validated_credential_revision": None},
+            "Validate the current setup and key revision before approval.",
+        ),
+        (
+            {},
+            {"health": BindingHealth.ERROR},
+            "The last validation failed. Validate the connection again before approval.",
+        ),
+        (
+            {"authentication_failed_revision": 1},
+            {},
+            "The provider rejected this account's current key. Replace it, then validate again.",
+        ),
+        (
+            {"enabled": False},
+            {},
+            "The provider account is disabled or not authorized for this service.",
+        ),
+        (
+            {},
+            {"installation_date": None},
+            "Confirm the provider site settings and installation date before approval.",
+        ),
+    ],
+    ids=["unvalidated", "last-validation-failed", "key-rejected", "disabled", "unconfirmed"],
+)
+def test_approval_with_a_provider_retains_all_five_blockers(
+    account_changes: dict[str, object], binding_changes: dict[str, object], message: str
+) -> None:
+    system = admin_system()
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    if account_changes:
+        ProviderAccount.objects.filter(pk=system.account.pk).update(**account_changes)
+    if binding_changes:
+        SiteBinding.objects.filter(pk=system.binding.pk).update(**binding_changes)
+
+    with pytest.raises(ConflictError) as refusal:
+        approve_region(
+            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+        )
+
+    assert refusal.value.code == ErrorCode.CONFLICT
+    assert refusal.value.messages == [message]
+    system.region.refresh_from_db()
+    assert system.region.status == RegionStatus.PENDING
+    assert system.region.approved_binding_id is None
+    assert not CollectionJob.objects.filter(binding=system.binding).exists()

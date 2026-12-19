@@ -1,11 +1,7 @@
 from typing import ClassVar
 
-from django.apps.registry import Apps
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-
-from pyracast.db import stored_rows
 
 ACTIONS = [
     ("capacity_changed", "Capacity changed"),
@@ -32,16 +28,10 @@ ACTIONS = [
     ("plan_link_revoked", "Plan link removed"),
     ("plan_basis_confirmed", "What the plan measures was confirmed"),
 ]
-PLAN_LINK_ACTIONS = [action for action, _ in ACTIONS[-5:]]
-
-
-def forget_plan_link_events(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    stored_rows(apps, schema_editor, "plants.PlantEvent").filter(
-        action__in=PLAN_LINK_ACTIONS
-    ).delete()
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [("plants", "0023_background_service")]
     operations: ClassVar[list[Operation]] = [
         migrations.RemoveConstraint(model_name="plantevent", name="plantevent_action_chk"),
@@ -57,5 +47,4 @@ class Migration(migrations.Migration):
                 name="plantevent_action_chk",
             ),
         ),
-        migrations.RunPython(migrations.RunPython.noop, forget_plan_link_events),
     ]

@@ -81,12 +81,14 @@ from tests.support.market_directory import check_proposal
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_periods import (
     CODE,
+    EVIDENCE_INSERT_GUARD,
     OTHER_CODE,
     Meter,
     attach,
     collected,
     detach,
     job_for,
+    legacy_staging,
     record_settlement_identity,
     release,
     revision_rows,
@@ -2429,6 +2431,109 @@ def test_a_snapshot_cannot_borrow_another_jobs_identity(monkeypatch: pytest.Monk
         provider_plant=job.provider_plant | {"id": 99}
     )
     assert select_measurements(config, start, end, NOW) == ([], [])
+
+
+def test_legacy_unknown_settlement_reads_only_positive_whole_provider_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.meter_periods import meter_identity_at
+    from pyracast.plants.measurements import select_measurements
+
+    system, plant = unconnected(monkeypatch)
+    linked = attach(monkeypatch, plant, system.admin, NOW, Meter(11))
+    config = configuration_of_plant(linked.plant)
+    revision = EpiasConnectionRevision.objects.get(connection=linked)
+    # Final-schema triggers forbid inserting legacy unknown evidence; stage that one legacy shape.
+    with legacy_staging(EVIDENCE_INSERT_GUARD):
+        EpiasMeterEvidence.objects.filter(connection=linked).delete()
+        EpiasMeterEvidence.objects.create(
+            connection=linked,
+            connection_revision=revision,
+            entry_kind="opening",
+            source="migration_seed",
+            outcome="unknown",
+            observed_at=NOW,
+            effective_at=NOW,
+            known_at=NOW,
+        )
+
+    cutoff = NOW + HOUR / 2
+    earlier = meter_identity_at(plant.pk, effective_at=cutoff, known_at=cutoff)
+    assert earlier is not None
+    assert earlier.settlement_id is None
+    assert earlier.legacy_unknown
+
+    accepted: list[tuple[date, EpiasSnapshot]] = []
+    for offset, provider_id in ((0, 21), (1, 1), (2, 22)):
+        day = SNAPSHOT_DAY - offset * DAY
+        provider: dict[str, object] = {
+            "id": provider_id,
+            "eic": CODE,
+            "name": "Solar plant",
+            "short_name": "",
+        }
+        job = job_for(
+            linked, config, SETTLEMENT, day, NOW, status=EpiasJobStatus.SUCCEEDED, provider=provider
+        )
+        snap = snapshot_of(job, day, NOW, readings=hourly_readings(["4"] * 24, day))
+        day_start, day_end = local_day_bounds(day, config.timezone)
+        rows, ids = select_measurements(config, day_start, day_end, cutoff)
+        assert ids == [snap.pk], provider_id
+        assert len(rows) == 24
+        assert all(row.source == SETTLEMENT and row.energy_mwh == 4 for row in rows)
+        accepted.append((day, snap))
+
+    excluded: tuple[dict[str, object], ...] = (
+        {"eic": CODE, "name": "Solar plant", "short_name": ""},
+        {"id": None, "eic": CODE, "name": "Solar plant", "short_name": ""},
+        {"id": True, "eic": CODE, "name": "Solar plant", "short_name": ""},
+        {"id": "21", "eic": CODE, "name": "Solar plant", "short_name": ""},
+        {"id": 0, "eic": CODE, "name": "Solar plant", "short_name": ""},
+        {"id": -5, "eic": CODE, "name": "Solar plant", "short_name": ""},
+        {"id": 21.5, "eic": CODE, "name": "Solar plant", "short_name": ""},
+        {"id": [21], "eic": CODE, "name": "Solar plant", "short_name": ""},
+        {"id": {"value": 21}, "eic": CODE, "name": "Solar plant", "short_name": ""},
+    )
+    for offset, bad_provider in enumerate(excluded, start=3):
+        day = SNAPSHOT_DAY - offset * DAY
+        job = job_for(
+            linked,
+            config,
+            SETTLEMENT,
+            day,
+            NOW,
+            status=EpiasJobStatus.SUCCEEDED,
+            provider=bad_provider,
+        )
+        snapshot_of(job, day, NOW, readings=hourly_readings(["4"] * 24, day))
+        day_start, day_end = local_day_bounds(day, config.timezone)
+        assert select_measurements(config, day_start, day_end, cutoff) == ([], []), bad_provider
+
+    stamp = NOW + 2 * HOUR
+    EpiasMeterEvidence.objects.create(
+        connection=linked,
+        connection_revision=revision,
+        entry_kind="update",
+        source="scheduled_settlement",
+        outcome="established",
+        settlement_plant_id=21,
+        observed_at=stamp,
+        effective_at=stamp,
+        known_at=stamp,
+    )
+    later = meter_identity_at(plant.pk, effective_at=stamp, known_at=stamp)
+    assert later is not None
+    assert not later.legacy_unknown
+    assert later.settlement_id == 21
+    established_day, established_snap = accepted[0]
+    other_day, _ = accepted[2]
+    assert select_measurements(config, *local_day_bounds(established_day, config.timezone), stamp)[
+        1
+    ] == [established_snap.pk]
+    assert select_measurements(config, *local_day_bounds(other_day, config.timezone), stamp) == (
+        [],
+        [],
+    )
 
 
 @pytest.mark.parametrize("hour", [0, 12])

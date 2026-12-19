@@ -1,35 +1,15 @@
-from itertools import batched
 from typing import ClassVar
 
 import django.db.models.deletion
-from django.apps.registry import Apps
 from django.conf import settings
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
 from pyracast import schema_objects
-from pyracast.db import stored_rows
-from pyracast.hosted_weather.grid_archive import archive_comparisons
-
-
-def backfill_weather_grid_changes(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    runs = stored_rows(apps, schema_editor, "hosted_weather.HostedRun")
-    changes = stored_rows(apps, schema_editor, "hosted_weather.WeatherGridChange")
-    transitions = (
-        changes.model(
-            before_id=before.pk,
-            after_id=after.pk,
-            detected_at=after.evidence.received_at or after.fetched_at,
-        )
-        for before, after, result in archive_comparisons(runs)
-        if before is not None and result != "unchanged"
-    )
-    for batch in batched(transitions, 500, strict=False):
-        changes.bulk_create(batch, ignore_conflicts=True)
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("hosted_weather", "0012_weather_extensions"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
@@ -130,5 +110,4 @@ class Migration(migrations.Migration):
             ),
         ),
         *schema_objects.operations("hosted_weather", "0013_weather_grid_changes"),
-        migrations.RunPython(backfill_weather_grid_changes, migrations.RunPython.noop),
     ]

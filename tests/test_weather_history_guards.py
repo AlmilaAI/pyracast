@@ -1,6 +1,7 @@
 import json
 from decimal import Decimal
 from io import StringIO
+from typing import Any
 
 import pytest
 from django.core.management import call_command
@@ -8,7 +9,18 @@ from django.core.management.base import CommandError
 
 from pyracast.accounts.authorization import Platform
 from pyracast.background.deadlines import LAST_REQUEST_START
-from pyracast.hosted_weather.models import WeatherHistorySettings, WeatherReceipt, WeatherService
+from pyracast.hosted_weather.contracts import contract_sha256
+from pyracast.hosted_weather.models import (
+    HostedRunRecheck,
+    IncidentKind,
+    WeatherHistorySettings,
+    WeatherIncident,
+    WeatherPointRepairAllowance,
+    WeatherPointSpend,
+    WeatherReceipt,
+    WeatherService,
+    WeatherUsage,
+)
 from pyracast.hosted_weather.settlement import classify_fault
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts import weather_history_reservations as reservations
@@ -20,14 +32,18 @@ from pyracast.method_forecasts.weather_accounts import (
 from pyracast.method_forecasts.weather_history_operations import set_weather_history_limits
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.series import Model
 from tests.support.concurrency import behind_open_transaction, paused_in
-from tests.support.weather_accounts import deny_access, history_calls, refused
+from tests.support.weather_accounts import deny_access, history_calls, refused, seed_calls
 from tests.support.weather_loads import (
     AS_OF,
     DAY,
+    HOUR,
     SECOND,
+    TODAY,
     WeatherScenario,
     charged,
+    midnight,
     request_key,
     weather_feed,
 )
@@ -310,3 +326,174 @@ def test_missing_terms_and_account_refusals_guard_move_preview_and_extensions(
     assert move_estimate(shown, change, AS_OF) == ApprovalEstimate("Estimate unavailable")
     with pytest.raises(ConflictError):
         verify_extension_preview("", initial_requests(shown, AS_OF, move=change))
+
+
+def test_inventory_reports_entry_room_and_stops_for_repair_and_month_limits(
+    weather: WeatherScenario,
+) -> None:
+    plant = weather.plant()
+    feed = weather.feeds(plant).get()
+    WeatherPointSpend.objects.update(entry_calls=2500)
+    WeatherHistorySettings.objects.update(calls_per_point_repair_month=1)
+    seed_calls(month=TODAY.replace(day=1), calls=8017)
+    for offset in (50, 51):
+        HostedRunRecheck.objects.create(
+            latitude=39,
+            longitude=35,
+            mode="paid",
+            kind="single_run",
+            model=Model.ICON_GLOBAL,
+            first_hour=midnight(TODAY - offset * DAY),
+            contract_sha256=contract_sha256("paid", Model.ICON_GLOBAL, "single_run"),
+            cause="legacy_ambiguous_recheck",
+            recorded_at=AS_OF - 30 * DAY,
+            due_at=AS_OF,
+        )
+
+    def report() -> dict[str, Any]:
+        call_command("rehearse_weather_feeds", username=weather.admin.username, stdout=output)
+        return dict(json.loads(output.getvalue()))
+
+    output = StringIO()
+    with pytest.raises(CommandError) as error:
+        report()
+    assert error.value.returncode == 2
+    data = json.loads(output.getvalue())
+    assert data["stops"] == [
+        f"entry limit at feed {feed.pk}",
+        f"monthly repair limit at feed {feed.pk}",
+        "monthly allowance",
+    ]
+    (point,) = data["points"]
+    assert (point["entry_calls"], point["entry_limit"], point["monthly_room"]) == (2500, 2500, 1983)
+    assert (point["marginal_entry_items"], point["due_repairs"], data["combined_calls"]) == (
+        1982,
+        2,
+        1984,
+    )
+    assert (point["latitude"], point["longitude"], point["mode"], point["timezone"]) == (
+        str(feed.latitude),
+        str(feed.longitude),
+        feed.mode,
+        feed.timezone,
+    )
+    assert point["entry_first_day"] == feed.entry_first_day.isoformat()
+    assert point["entry_until_day"] == feed.entry_until_day.isoformat()
+    assert point["monthly_repair_room"] == 1
+    assert point["first_utc"]
+    assert point["until_utc"]
+    assert point["reach"][0]["potential_training_days"] == 0
+    assert history_calls() == 8017
+    assert WeatherPointSpend.objects.get().entry_calls == 2500
+    WeatherPointSpend.objects.update(entry_calls=86)
+    WeatherHistorySettings.objects.update(calls_per_point_repair_month=2)
+    WeatherUsage.objects.update(calls=8016, billed_weight=8016)
+    output = StringIO()
+    assert report()["stops"] == []
+    WeatherPointRepairAllowance.objects.create(
+        latitude=feed.latitude,
+        longitude=feed.longitude,
+        mode=feed.mode,
+        month=TODAY.replace(day=1),
+        calls=1,
+    )
+    output = StringIO()
+    with pytest.raises(CommandError):
+        report()
+    assert json.loads(output.getvalue())["stops"] == [f"monthly repair limit at feed {feed.pk}"]
+    assert weather.requests == []
+
+
+def test_rehearsal_counts_only_daylight_inside_each_plants_private_history(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.accounts.models import Membership
+    from pyracast.plants.models import PlantMethodFacts
+    from pyracast.plants.production_changes import ObservationInput
+    from tests.support.production_files import enter_observations
+
+    day = TODAY - 30 * DAY
+    for label, first, hour in (
+        ("Daylight", day, 9),
+        ("Night", day, 0),
+        ("Before history", day + DAY, 9),
+        ("Future history", TODAY, 9),
+    ):
+        plant = weather.plant(label, reference_days=(day,))
+        PlantMethodFacts.objects.create(
+            plant=plant,
+            revision=1,
+            latitude=39,
+            longitude=35,
+            altitude_m=1000,
+            recorded_at=AS_OF,
+            history_from=first,
+            actor=weather.admin,
+            reason="Survey",
+        )
+        start = midnight(day) + hour * HOUR
+        tenant_id = plant.region.tenant_id
+        assert plant.current_configuration_id
+        result = enter_observations(
+            Member(Membership.objects.get(tenant_id=tenant_id).user),
+            tenant_id,
+            plant.region_id,
+            plant.pk,
+            configuration_id=plant.current_configuration_id,
+            unit="MWh",
+            observations=[ObservationInput(start, start + HOUR, 0, "valid")],
+        )
+        assert result["count"] == 1
+    output = StringIO()
+    call_command("rehearse_weather_feeds", username=weather.admin.username, stdout=output)
+    (point,) = json.loads(output.getvalue())["points"]
+    assert point["marginal_entry_items"] == 1984
+    reach = point["reach"]
+    assert [row["potential_training_days"] for row in reach] == [1, 0, 0, 0]
+    assert [row["first_possible_target"] for row in reach] == [TODAY.isoformat(), None, None, None]
+    assert all(row["pending_past_units"] == [] for row in reach)
+    assert weather.requests == []
+
+
+def test_rehearsal_reports_seeded_defaults_and_blocks_on_open_unknown_denial_incident(
+    weather: WeatherScenario,
+) -> None:
+    service = WeatherService.objects.get(mode="paid")
+    WeatherUsage.objects.create(
+        service=service,
+        utc_date=AS_OF.date(),
+        usage_class="morning",
+        calls=4,
+        billed_weight=Decimal(4),
+    )
+    output = StringIO()
+    call_command("rehearse_weather_feeds", username=weather.admin.username, stdout=output)
+    data = json.loads(output.getvalue())
+    assert data["incidents"] == data["stops"] == []
+    assert data["history"]["monthly_guard_review"] == "seeded_default"
+    assert data["history"]["calls_per_month"] == 10000
+    assert Decimal(data["rolling_ops"]) == 4
+    assert weather.requests == []
+
+    service.incident_sequence += 1
+    service.rate_limited_until = AS_OF + HOUR
+    service.save(update_fields=["incident_sequence", "rate_limited_until"])
+    opened = WeatherIncident.objects.create(
+        service=service,
+        kind=IncidentKind.DENIAL,
+        scope="account",
+        scope_key="account",
+        generation=service.incident_sequence,
+        opened_at=AS_OF,
+        last_observed_at=AS_OF,
+        credential_generation=service.credential_generation,
+    )
+    output = StringIO()
+    with pytest.raises(CommandError) as error:
+        call_command("rehearse_weather_feeds", username=weather.admin.username, stdout=output)
+    assert error.value.returncode == 2
+    (incident,) = json.loads(output.getvalue())["incidents"]
+    assert incident["kind"] == "unknown_denial"
+    assert incident["id"] == opened.pk
+    assert weather.requests == []

@@ -1,11 +1,7 @@
 from typing import ClassVar
 
-from django.apps.registry import Apps
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-
-from pyracast.db import stored_rows
 
 FORECAST_SERIES = [
     ("solcast", "Solcast"),
@@ -38,28 +34,9 @@ METHOD_ISSUE_STATUSES = [
 ]
 METHOD_ISSUE_STATUS_VALUES = [value for value, _ in METHOD_ISSUE_STATUSES]
 
-NEW_REFUSAL_STATUSES = ("undeclared_array_direction", "missing_inverter_capacity")
-
-
-def refuse_v3_or_new_status_rows(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    has_issue = (
-        stored_rows(apps, schema_editor, "plants.MethodIssue")
-        .filter(models.Q(version="open-blend-v3") | models.Q(status__in=NEW_REFUSAL_STATUSES))
-        .exists()
-    )
-    has_published = (
-        stored_rows(apps, schema_editor, "plants.PublishedSeries")
-        .filter(series="open-blend-v3")
-        .exists()
-    )
-    if has_issue or has_published:
-        raise RuntimeError(
-            "Cannot reverse plants/0028 while open-blend-v3 or new layout-refusal rows exist "
-            "in MethodIssue or PublishedSeries."
-        )
-
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("plants", "0027_capacity_layout"),
     ]
@@ -124,5 +101,4 @@ class Migration(migrations.Migration):
                 name="methodissue_slot_day_uniq",
             ),
         ),
-        migrations.RunPython(migrations.RunPython.noop, refuse_v3_or_new_status_rows),
     ]

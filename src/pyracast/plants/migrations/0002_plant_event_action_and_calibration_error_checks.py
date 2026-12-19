@@ -4,8 +4,6 @@ from django.conf import settings
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
-from pyracast.db import refuse_values_outside
-
 LAST_ERRORS = ["", "attempt_limit", "invalid_cutoff", "invalid_calibration_data"]
 
 ACTIONS = [
@@ -29,6 +27,7 @@ ACTIONS = [
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("connections", "0002_initial"),
         ("plants", "0001_initial"),
@@ -92,7 +91,6 @@ class Migration(migrations.Migration):
                 max_length=50,
             ),
         ),
-        refuse_values_outside("plants.calibrationrun", "last_error", LAST_ERRORS),
         migrations.AddConstraint(
             model_name="calibrationrun",
             constraint=models.CheckConstraint(
@@ -100,7 +98,6 @@ class Migration(migrations.Migration):
                 name="calibrationrun_last_error_chk",
             ),
         ),
-        refuse_values_outside("plants.plantevent", "action", ACTIONS),
         migrations.AddConstraint(
             model_name="plantevent",
             constraint=models.CheckConstraint(

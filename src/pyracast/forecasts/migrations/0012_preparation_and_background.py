@@ -1,27 +1,11 @@
 from typing import ClassVar
 
-from django.apps.registry import Apps
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
 
-def move_heartbeat(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    statuses = apps.get_model("forecasts", "DispatcherStatus")._default_manager.using(
-        schema_editor.connection.alias
-    )
-    statuses.filter(pk="retrospective").update(phase="background")
-
-
-def restore_heartbeat(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    statuses = apps.get_model("forecasts", "DispatcherStatus")._default_manager.using(
-        schema_editor.connection.alias
-    )
-    statuses.filter(pk="reconcile").delete()
-    statuses.filter(pk="background").update(phase="retrospective")
-
-
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("forecasts", "0011_outage_dispatch_phase"),
     ]
@@ -31,7 +15,6 @@ class Migration(migrations.Migration):
             model_name="dispatcherstatus",
             name="dispatcherstatus_phase_chk",
         ),
-        migrations.RunPython(move_heartbeat, restore_heartbeat),
         migrations.AlterField(
             model_name="dispatcherstatus",
             name="phase",

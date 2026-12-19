@@ -12,16 +12,15 @@ from django.db.migrations.operations.base import Operation
 import pyracast.hosted_weather.models
 import pyracast.openmeteo.access
 import pyracast.openmeteo.series
+from pyracast.db import stored_rows
 
 
 def initialize(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    feed = apps.get_model("hosted_weather", "WeatherFeed")
-    feed.objects.filter(entry_complete_at__isnull=False).update(entry_remaining_items=0)
-    floor = apps.get_model("hosted_weather", "WeatherArchiveFloor")
+    floors = stored_rows(apps, schema_editor, "hosted_weather.WeatherArchiveFloor")
     start = datetime.datetime(2026, 4, 2, tzinfo=datetime.UTC)
     for model in ("icon_global", "ecmwf_ifs025", "ecmwf_aifs025_single", "gfs_global"):
-        floor.objects.create(mode="paid", model=model, kind="fixed_24h")
-        floor.objects.create(
+        floors.create(mode="paid", model=model, kind="fixed_24h")
+        floors.create(
             mode="paid",
             model=model,
             kind="single_run",
@@ -34,6 +33,8 @@ def initialize(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
+
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("hosted_weather", "0007_weather_feeds"),
     ]

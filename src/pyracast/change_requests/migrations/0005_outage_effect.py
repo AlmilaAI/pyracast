@@ -15,6 +15,7 @@ EFFECTS = [
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     """`incidents` 0009 refused every proposal outside the exact mapping, so the update below
     meets only blank resolutions and cancellations, unknown effects and stops."""
 
@@ -35,19 +36,6 @@ class Migration(migrations.Migration):
             field=django.contrib.postgres.fields.ArrayField(
                 base_field=models.PositiveSmallIntegerField(), default=list, size=None
             ),
-        ),
-        migrations.RunSQL(
-            [
-                """UPDATE change_requests_incidentchange
-                   SET effect = CASE
-                         WHEN action IN ('resolve', 'cancel') THEN ''
-                         WHEN available_dc_mw IS NULL AND available_inverter_mw IS NULL
-                              AND available_export_mw IS NULL THEN 'unknown'
-                         ELSE 'plant_stopped' END,
-                       available_dc_mw = NULL""",
-                "SET CONSTRAINTS ALL IMMEDIATE",
-            ],
-            migrations.RunSQL.noop,
         ),
         migrations.RemoveConstraint(
             model_name="incidentchange", name="incidentchange_available_dc_mw_chk"

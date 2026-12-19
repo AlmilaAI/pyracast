@@ -5,6 +5,7 @@ from django.db.migrations.operations.base import Operation
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [("plants", "0013_method_issue_origin")]
 
     operations: ClassVar[list[Operation]] = [
@@ -12,14 +13,6 @@ class Migration(migrations.Migration):
             model_name="methodissue",
             name="reference_at",
             field=models.DateTimeField(null=True),
-        ),
-        migrations.RunSQL(
-            [
-                "ALTER TABLE plants_methodissue DISABLE TRIGGER methodissue_immutable",
-                "UPDATE plants_methodissue SET reference_at = slot_at",
-                "ALTER TABLE plants_methodissue ENABLE TRIGGER methodissue_immutable",
-            ],
-            migrations.RunSQL.noop,
         ),
         migrations.AlterField(
             model_name="methodissue",

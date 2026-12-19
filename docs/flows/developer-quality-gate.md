@@ -11,10 +11,14 @@
   below it, keeps other modules whole and places pieces longest first onto the lightest part. Refresh
   `tests/support/test-durations.json` from a passing `test-durations` artifact when `Python coverage` reports
   uneven parts or missing modules.
-- Ordinary tests have a 360 s limit in `pyproject.toml`. In `tests/conftest.py`, the `migration` marker on
-  `test_*_migration.py` and `test_*_migrations.py` modules gives each test 900 s unless it has its own
-  `timeout` marker or you set `--timeout`, `PYTEST_TIMEOUT` or `-o timeout=...`. The fault handler dumps
-  stacks after 300 s.
+- Ordinary tests have a 360 s limit (`pyproject.toml`); the `migration` marker on `test_*_migration.py` and
+  `test_*_migrations.py` (`tests/conftest.py`) gives 900 s unless overridden (`timeout`, `--timeout`,
+  `PYTEST_TIMEOUT`, `-o timeout=...`). The fault handler dumps stacks after 300 s.
+- `tests/test_pytest_shard.py` keeps migration test modules within 5 % of total suite weight. Test a new
+  migration that transforms, refuses or locks existing rows only while it is the leaf, forward-only (empty
+  to predecessor to leaf on disposable PostgreSQL, no reversal tests); once production applies it, retire
+  its data code, set `retired_data = True` on its `Migration` class and remove the test that only re-ran it
+  in the same change.
 - Python parts check `--session-timeout` between tests. In `.github/workflows/ci.yml`, budget an extra
   ordinary test and teardown in the step, then setup and uploads in the job. Respect the merge queue
   timeout below.
@@ -42,18 +46,16 @@
   concurrently, so parts may wait for runners. It merges 1 to 5 without waiting. The longest chain of
   job limits plus 15 min for runner pickup must fit the 90 min check timeout. GitHub removes entries
   that report nothing by then.
-- One coordinator lands. It adds a ready pull request of this repository whose `CI result` passed to the queue
-  by GraphQL `enqueuePullRequest` with `expectedHeadOid` set to the reviewed head, and never updates the
-  branch first. The queue runs the full gate, Sonar included while it is on, on the entry built on top of the
-  entries ahead of it; `main` advances only to commits whose run passed. `CI result` runs on every outcome and
-  fails when a job it needs failed or was cancelled.
-- A queue run that fails or is cancelled removes its entry and leaves `main` unchanged; the entries behind it
-  are rebuilt without it. Fix the branch if the failure is its own, and enqueue it again only after its pull
-  request run passed and Sonar analysed its head again: the queue's analysis replaced that pull request's.
-- Nothing waits for an earlier entry's push run or Release: a landing before the previous release ends skips
-  that release's deploy, and a commit landed inside a group is deployed by the Release of the group's head
-  ([release-pipeline.md](release-pipeline.md)). Enqueue a pull request that needs an earlier one deployed only
-  after that one's release has ended.
+- One coordinator lands ready PRs whose `CI result` passed via GraphQL `enqueuePullRequest` with
+  `expectedHeadOid` set to the reviewed head, without updating the branch first. The queue runs the full
+  gate, including Sonar while enabled, on each entry stacked on earlier ones; `main` advances only on green
+  runs. `CI result` runs on every outcome and fails if any required job failed or was cancelled.
+- A failed or cancelled queue run drops that entry, leaves `main` unchanged and rebuilds entries behind it.
+  Fix the branch if the failure is its own, and re-enqueue only after its PR run passes and Sonar re-scans
+  its head (the queue scan replaced the PR's).
+- Nothing waits for an earlier entry's push run or Release: landing before a release ends skips its deploy,
+  and a grouped commit deploys with the group's head ([release-pipeline.md](release-pipeline.md)). Enqueue
+  a PR needing an earlier one deployed only after that release ends.
 - After a failed release, stop enqueueing; entries already queued still land, and while production is blocked
   their automatic releases install nothing. Land only what its recovery in
   [DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance) calls for: a release that starts

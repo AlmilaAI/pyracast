@@ -2,13 +2,15 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from django.contrib.auth.models import User
-from django.db import OperationalError
+from django.db import IntegrityError, OperationalError, connection, transaction
+from django.db.models import ProtectedError
 from django.test import override_settings
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError
+from pyracast.db import violated_constraint
 from pyracast.hosted_weather.models import (
     HostedRun,
     WeatherFeed,
@@ -57,7 +59,7 @@ from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import paused_in
-from tests.support.domain import provider_key
+from tests.support.domain import NOW, make_system, provider_key
 from tests.support.hosted_weather import seed_hosted_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -436,3 +438,139 @@ def test_the_local_approval_day_requires_current_configuration_and_capacity(
     config.timezone = plant.region.timezone
     config.production_start = START + timedelta(days=1)
     assert proposal().history_from is None
+
+
+@pytest.mark.parametrize("bad_reason", ["", "   "], ids=["empty", "whitespace"])
+def test_person_method_facts_reject_blank_or_whitespace_reason(bad_reason: str) -> None:
+    system = make_system(approved=True)
+    plant = Plant.objects.create(region=system.region, name="Plant")
+    with pytest.raises(IntegrityError) as raised, transaction.atomic():
+        PlantMethodFacts.objects.create(
+            plant=plant,
+            revision=1,
+            altitude_m=1060.0,
+            latitude=system.region.latitude,
+            longitude=system.region.longitude,
+            history_from=date(2025, 11, 1),
+            recorded_at=NOW,
+            actor=system.admin,
+            reason=bad_reason,
+        )
+    assert violated_constraint(raised.value) == "plantmethodfacts_source_chk"
+
+
+def test_method_facts_origin_defaults_to_person_and_stays_immutable() -> None:
+    system = make_system(approved=True)
+    plant = Plant.objects.create(region=system.region, name="Plant")
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        altitude_m=1130.0,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        history_from=date(2025, 11, 1),
+        recorded_at=NOW,
+        actor=system.admin,
+        reason="Initial survey",
+    )
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO plants_plantmethodfacts
+                (plant_id, revision, altitude_m, latitude, longitude, history_from,
+                 recorded_at, actor_id, reason)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING origin, source_run_id
+            """,
+            [
+                plant.pk,
+                2,
+                1140.0,
+                40.0,
+                29.0,
+                date(2025, 11, 2),
+                NOW,
+                system.admin.pk,
+                "SQL default test",
+            ],
+        )
+        inserted_origin, inserted_run = cursor.fetchone()
+    assert inserted_origin == "person"
+    assert inserted_run is None
+
+    with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+        PlantMethodFacts.objects.filter(pk=facts.pk).update(altitude_m=999.0)
+
+
+def test_method_facts_provenance_constraints_and_run_protection() -> None:
+    system = make_system(approved=True)
+    plant = Plant.objects.create(region=system.region, name="Plant")
+    run = _seed_run(40.0, 29.0, elevation_m=1060.0)
+
+    invalid_shapes: list[tuple[str, int | None, int | None, str, set[str]]] = [
+        ("system", None, None, "", {"plantmethodfacts_source_chk"}),
+        ("system", run.pk, system.admin.pk, "", {"plantmethodfacts_source_chk"}),
+        ("system", run.pk, None, "unexpected note", {"plantmethodfacts_source_chk"}),
+        ("person", run.pk, system.admin.pk, "valid reason", {"plantmethodfacts_source_chk"}),
+        ("person", None, None, "valid reason", {"plantmethodfacts_source_chk"}),
+        ("person", None, system.admin.pk, "", {"plantmethodfacts_source_chk"}),
+        ("person", None, system.admin.pk, "   ", {"plantmethodfacts_source_chk"}),
+        (
+            "other",
+            None,
+            system.admin.pk,
+            "valid reason",
+            {"plantmethodfacts_origin_chk", "plantmethodfacts_source_chk"},
+        ),
+    ]
+    for revision, (origin, source_run_id, actor_id, reason, expected) in enumerate(
+        invalid_shapes, start=1
+    ):
+        with (
+            pytest.raises(IntegrityError) as raised,
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                """
+                INSERT INTO plants_plantmethodfacts
+                    (plant_id, revision, altitude_m, latitude, longitude, history_from,
+                     recorded_at, origin, source_run_id, actor_id, reason)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                [
+                    plant.pk,
+                    revision,
+                    1060.0,
+                    system.region.latitude,
+                    system.region.longitude,
+                    date(2025, 11, 1),
+                    NOW,
+                    origin,
+                    source_run_id,
+                    actor_id,
+                    reason,
+                ],
+            )
+        assert violated_constraint(raised.value) in expected
+
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        altitude_m=1060.0,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        history_from=date(2025, 11, 1),
+        recorded_at=NOW,
+        origin="system",
+        source_run=run,
+        actor=None,
+        reason="",
+    )
+    assert facts.source_run_id == run.pk
+    with pytest.raises(ProtectedError):
+        run.delete()
+    with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("DELETE FROM hosted_weather_hostedrun WHERE id = %s", [run.pk])
+    assert Plant.objects.filter(pk=plant.pk).exists()

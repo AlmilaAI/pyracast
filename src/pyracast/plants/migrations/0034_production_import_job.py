@@ -2,38 +2,15 @@ import uuid
 from typing import ClassVar
 
 import django.db.models.deletion
-from django.apps.registry import Apps
 from django.conf import settings
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
 from pyracast import schema_objects
 
 
-def guard_reverse_mw_production_imports(
-    apps: Apps, schema_editor: BaseDatabaseSchemaEditor
-) -> None:
-    with schema_editor.connection.cursor() as cursor:
-        cursor.execute("SELECT COUNT(*) FROM plants_productionimport WHERE unit = 'MW'")
-        count = cursor.fetchone()[0]
-    if count:
-        raise ValueError(f"Cannot reverse plants 0034 with {count} MW imports")
-
-
-def guard_reverse_production_imported_events(
-    apps: Apps, schema_editor: BaseDatabaseSchemaEditor
-) -> None:
-    with schema_editor.connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT COUNT(*) FROM plants_plantevent WHERE action = 'production_imported'"
-        )
-        count = cursor.fetchone()[0]
-    if count:
-        raise ValueError(f"Cannot reverse plants 0034 with {count} production_imported events")
-
-
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("plants", "0033_production_observation_basis_and_import"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
@@ -151,8 +128,6 @@ class Migration(migrations.Migration):
             model_name="productionimport",
             name="productionimport_unit_chk",
         ),
-        migrations.RunPython(migrations.RunPython.noop, guard_reverse_mw_production_imports),
-        migrations.RunPython(migrations.RunPython.noop, guard_reverse_production_imported_events),
         migrations.AlterField(
             model_name="plantevent",
             name="action",

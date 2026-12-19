@@ -1,8 +1,10 @@
-"""Runs `migrate ledger_app` against the test database and interrupts it at one statement.
+"""Runs `migrate` against the test database and interrupts it at one statement.
 
 Modes: `ledger` exits 137 at the ledger row of 0002_child, `constraint` exits 137 at the first
 foreign key the schema editor deferred, `rejected` sends PostgreSQL a failing statement in place of
-that foreign key, and `none` interrupts nothing. Further arguments are passed to migrate.
+that foreign key, `none` interrupts nothing, and `bootstrap <app> <migration_name>` runs full
+`migrate` without `ledger_app` and exits 137 on the next ledger insert after that migration
+commits. Further arguments are passed to migrate.
 """
 
 import os
@@ -23,10 +25,21 @@ def is_deferred_foreign_key(sql: str) -> bool:
     return sql.startswith("ALTER TABLE") and "ADD CONSTRAINT" in sql and "FOREIGN KEY" in sql
 
 
-def interrupting(mode: str) -> Callable[..., Any]:
+def interrupting(mode: str, *target: str) -> Callable[..., Any]:
+    seen_target = False
+
     def interrupt(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: Any
     ) -> Any:
+        nonlocal seen_target
+        if mode == "bootstrap":
+            if sql.startswith(LEDGER_INSERT):
+                if seen_target:
+                    os._exit(137)
+                values = tuple(params or ())
+                if len(target) == 2 and target[0] in values and target[1] in values:
+                    seen_target = True
+            return execute(sql, params, many, context)
         if mode == "ledger" and sql.startswith(LEDGER_INSERT) and "0002_child" in (params or ()):
             os._exit(137)
         if mode == "constraint" and is_deferred_foreign_key(sql):
@@ -40,12 +53,16 @@ def interrupting(mode: str) -> Callable[..., Any]:
 
 def main(arguments: list[str]) -> None:
     mode, *target = arguments
-    settings.INSTALLED_APPS = [*settings.INSTALLED_APPS, LEDGER_APP]
+    if mode != "bootstrap":
+        settings.INSTALLED_APPS = [*settings.INSTALLED_APPS, LEDGER_APP]
     settings.DATABASES["default"]["NAME"] = os.environ["LEDGER_DATABASE"]
     django.setup()
     try:
-        with connection.execute_wrapper(interrupting(mode)):
-            call_command("migrate", "ledger_app", *target, verbosity=0)
+        with connection.execute_wrapper(interrupting(mode, *target)):
+            if mode == "bootstrap":
+                call_command("migrate", interactive=False, verbosity=0)
+            else:
+                call_command("migrate", "ledger_app", *target, verbosity=0)
     finally:
         connection.close()
 

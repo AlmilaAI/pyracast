@@ -16,6 +16,7 @@ from pyracast.accounts.models import Membership
 from pyracast.calculation import calculate
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import SiteBinding
+from pyracast.db import violated_constraint
 from pyracast.forecasts.models import (
     CollectionJob,
     ForecastSnapshot,
@@ -24,7 +25,14 @@ from pyracast.forecasts.models import (
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
-from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    Plant,
+    PlantConfiguration,
+    ProductionObservation,
+)
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.capacity_normalization import normalize, scaled_system
@@ -39,7 +47,8 @@ from tests.support.invariants import (
 )
 from tests.support.jobs import collect
 from tests.support.metering import connected, day_data, run_admitted_epias_job
-from tests.support.plant_operations import make_plant, saved_actuals
+from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll, neutral_plant
+from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations
@@ -507,3 +516,68 @@ def test_two_source_revisions_of_one_slot_normalize_onto_one_target(
         snapshot.job.scheduled_for
         for snapshot in ForecastSnapshot.objects.filter(pk__in=copies).select_related("job")
     } == {first_source.job.scheduled_for}
+
+
+def test_method_issue_rows_are_immutable_and_enforce_reference_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    capacity = capacity_of(plant)
+    issue = MethodIssue.objects.create(
+        plant=plant,
+        configuration=configuration,
+        facts=facts,
+        capacity=capacity,
+        version=VERSION,
+        origin=MethodIssueOrigin.LIVE,
+        target_date=SLOT.date() + timedelta(days=1),
+        slot_at=SLOT,
+        reference_at=SLOT,
+        cutoff_at=SLOT + timedelta(days=1),
+        issued_at=SLOT,
+        mode="paid",
+        status=MethodIssueStatus.TOO_FEW_MEMBERS,
+        inputs={"digest": "stored"},
+    )
+    row = MethodIssue.objects.filter(pk=issue.pk)
+    with pytest.raises(IntegrityError, match="immutable"), transaction.atomic():
+        row.update(status=MethodIssueStatus.METHOD_ERROR)
+    assert row.values_list("status", flat=True).get() == MethodIssueStatus.TOO_FEW_MEMBERS
+
+    with pytest.raises(IntegrityError) as bad_reference, transaction.atomic():
+        MethodIssue.objects.create(
+            plant=plant,
+            configuration=configuration,
+            facts=facts,
+            capacity=capacity,
+            version=VERSION,
+            origin=MethodIssueOrigin.LIVE,
+            target_date=SLOT.date() + timedelta(days=2),
+            slot_at=SLOT,
+            reference_at=SLOT + timedelta(minutes=1),
+            cutoff_at=SLOT + timedelta(days=1),
+            issued_at=SLOT,
+            mode="paid",
+            status=MethodIssueStatus.TOO_FEW_MEMBERS,
+            inputs={"digest": "stored"},
+        )
+    assert violated_constraint(bad_reference.value) == "methodissue_reference_chk"
+
+
+def test_forecast_snapshot_publication_guard_allows_publishing_once_and_refuses_unpublishing() -> (
+    None
+):
+    system = make_system()
+    staged = snapshot_for(system, NOW.date())
+    published = snapshot_for(system, NOW.date() + timedelta(days=1), available_at=NOW)
+    rows = ForecastSnapshot.objects.filter(pk=staged.pk)
+
+    with pytest.raises(IntegrityError, match=IMMUTABLE), transaction.atomic():
+        rows.update(raw_payload={"changed": True})
+    rows.update(available_at=NOW)
+    for snapshot in (staged, published):
+        with pytest.raises(IntegrityError, match=IMMUTABLE), transaction.atomic():
+            ForecastSnapshot.objects.filter(pk=snapshot.pk).update(available_at=None)

@@ -7,6 +7,7 @@ from django.db.migrations.operations.base import Operation
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("plants", "0004_schema_naming_convention"),
     ]
@@ -16,12 +17,5 @@ class Migration(migrations.Migration):
             model_name="plant",
             name="calibration_preparation_due_at",
             field=models.DateTimeField(blank=True, null=True),
-        ),
-        # Backfill: an inline preparation that failed before this release left no trace, so
-        # every configured plant gets one request; unchanged input prepares no new run.
-        migrations.RunSQL(
-            "UPDATE plants_plant SET calibration_preparation_due_at = now() "
-            "WHERE current_configuration_id IS NOT NULL",
-            migrations.RunSQL.noop,
         ),
     ]
