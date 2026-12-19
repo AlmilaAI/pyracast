@@ -171,8 +171,9 @@ def test_publication_gaps_retry_then_allow_backfill(
 
 
 def test_single_active_request_and_retry_after_delay_other_plants(
-    setup: tuple[System, Plant, JobProvider],
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system, plant, provider = setup
     mapping = manual_mapping(system, plant)
     first_day, second_day = TODAY - 2 * DAY, TODAY - DAY
@@ -201,7 +202,7 @@ def test_single_active_request_and_retry_after_delay_other_plants(
     assert provider.requests == [first_day]
     first.refresh_from_db()
     assert first.provider_pause_until == first.available_at
-    assert first.available_at >= NOW + timedelta(hours=2)
+    assert first.available_at == NOW + timedelta(hours=2)
     assert reserve_official_schedule_jobs(NOW + timedelta(hours=1)) == []
     assert claim_official_schedule(second.pk, NOW + timedelta(hours=1)) is None
     provider.before_reply = lambda: None
@@ -253,8 +254,9 @@ def test_a_refused_plan_pauses_measured_collection_for_the_shared_account(
 
 
 def test_a_daily_plan_awaiting_publication_leaves_the_nightly_meter_reading_on_time(
-    setup: tuple[System, Plant, JobProvider],
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system, plant, provider = setup
     mapping = manual_mapping(system, plant)
     feed = connect(plant, system.admin)
@@ -267,11 +269,7 @@ def test_a_daily_plan_awaiting_publication_leaves_the_nightly_meter_reading_on_t
     plan.refresh_from_db()
     assert (plan.status, plan.attempts, plan.automatic_returns) == (EpiasJobStatus.PENDING, 1, 0)
     assert (plan.last_call, plan.last_call_status) == ("plan", "400")
-    assert (
-        before_midnight + timedelta(minutes=30)
-        <= plan.available_at
-        < before_midnight + timedelta(minutes=31)
-    )
+    assert plan.available_at == before_midnight + timedelta(minutes=30)
     account = MarketAccount.objects.get(pk=1)
     assert (account.last_call, account.last_call_status, account.provider_pause_until) == (
         "",
@@ -292,8 +290,9 @@ def test_a_daily_plan_awaiting_publication_leaves_the_nightly_meter_reading_on_t
 
 
 def test_a_refused_meter_request_returns_its_attempt_and_holds_the_plan_queue(
-    setup: tuple[System, Plant, JobProvider],
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system, plant, _ = setup
     manual_mapping(system, plant)
     feed = connect(plant, system.admin)
@@ -308,7 +307,7 @@ def test_a_refused_meter_request_returns_its_attempt_and_holds_the_plan_queue(
     measured.refresh_from_db()
     assert measured.attempts == 0
     assert measured.requirement
-    assert measured.requirement.available_at >= NOW + timedelta(minutes=15)
+    assert measured.requirement.available_at == NOW + timedelta(minutes=15)
     assert queue_official_schedule_backfill(system.admin, plant.pk, yesterday, yesterday, now=NOW)
     assert reserve_official_schedule_jobs(NOW + timedelta(minutes=14)) == []
 
@@ -1110,8 +1109,9 @@ def test_discovery_defers_to_manual_mapping_and_later_connection_revision(
 
 
 def test_discovery_retry_after_applies_to_collection_and_ambiguous_needs_operator(
-    setup: tuple[System, Plant, JobProvider],
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system, plant, provider = setup
     meter = connect(plant, system.admin)
     manual = manual_mapping(system, sibling_plant(system))
@@ -1125,7 +1125,7 @@ def test_discovery_retry_after_applies_to_collection_and_ambiguous_needs_operato
     assert not run_official_schedule_discovery(job.pk, now=NOW)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.PENDING
-    assert job.available_at >= NOW + timedelta(hours=2)
+    assert job.available_at == NOW + timedelta(hours=2)
     assert reserve_official_schedule_jobs(NOW + timedelta(hours=1)) == []
     assert not run_official_schedule_job(due.pk, now=NOW + timedelta(hours=1))
     provider.catalog_error = EpiasError("epias_schedule_discovery_ambiguous", retryable=False)

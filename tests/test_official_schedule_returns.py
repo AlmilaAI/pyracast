@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -64,9 +65,11 @@ UNAVAILABLE = EpiasError("epias_request_failed", http_status=503)
 
 
 @pytest.fixture(autouse=True)
-def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+def _deterministic_clock(
+    monkeypatch: pytest.MonkeyPatch, retry_jitter: Callable[[int], None]
+) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
+    retry_jitter(30)
 
 
 def _job(mapping: OfficialScheduleMapping, day: date, *, attempts: int = 0) -> OfficialScheduleJob:
@@ -399,11 +402,7 @@ def test_collection_respects_revocation_credentials_rechecks_and_archives(
         assert job.status == EpiasJobStatus.PENDING
         assert job.last_error == EpiasJobError.CREDENTIALS_MISSING
         assert job.attempts == 0
-        assert (
-            NOW + timedelta(minutes=15)
-            <= job.available_at
-            <= NOW + timedelta(minutes=15, seconds=1)
-        )
+        assert job.available_at == NOW + timedelta(minutes=15)
         assert job.provider_pause_until == job.available_at
     if change == "recheck":
         assert job.status == EpiasJobStatus.FAILED
@@ -581,8 +580,8 @@ def test_a_pause_received_with_the_last_attempt_delays_the_return(
     assert job.automatic_returns == 1
     pause = job.provider_pause_until
     assert pause is not None
-    assert pause >= NOW + 3 * HOUR
-    assert job.available_at >= pause
+    assert pause == NOW + 3 * HOUR
+    assert job.available_at == pause
     assert reserve_official_schedule_jobs(pause - timedelta(seconds=1)) == []
     assert not _run(job, pause - timedelta(seconds=1))
     assert provider.requests == [day]

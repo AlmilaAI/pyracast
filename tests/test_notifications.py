@@ -17,6 +17,7 @@ from rest_framework.test import APIClient
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.accounts.operations import reassign_workspace_admin
+from pyracast.background.clock import Clock
 from pyracast.connections.models import ProviderAccount
 from pyracast.forecasts.models import (
     CollectionJob,
@@ -336,7 +337,7 @@ def test_worker_checks_resource_policy_independently_of_configurer(change: str) 
 @pytest.mark.parametrize("mode", ["safe", "uncertain", "permanent"])
 def test_delivery_failure_and_retry_policy(mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
     delivery = ready()
-    monkeypatch.setattr("pyracast.background.retry_policy.secrets.randbelow", lambda bound: 0)
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
 
     def fail(message: EmailMessage) -> None:
         if mode == "safe":
@@ -354,6 +355,7 @@ def test_delivery_failure_and_retry_policy(mode: str, monkeypatch: pytest.Monkey
             == {"safe": "retry", "uncertain": "uncertain", "permanent": "failed"}[mode]
         )
         if mode == "safe":
+            assert delivery.available_at == SLOT + timedelta(seconds=60)
             early_retry = process_notification(delivery.pk, SLOT + timedelta(seconds=30))
             assert not early_retry
             assert pending_notification_ids(delivery.available_at) == [delivery.pk]

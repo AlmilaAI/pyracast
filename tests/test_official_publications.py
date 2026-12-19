@@ -10,6 +10,7 @@ from django.apps import apps
 from django.contrib.admin.models import LogEntry
 from django.db import IntegrityError, connection, transaction
 
+from pyracast.background.clock import Clock
 from pyracast.epias import (
     SCHEDULE_ORG_BATCH,
     EpiasCall,
@@ -834,6 +835,7 @@ def test_console_can_retry_a_scheduled_catalogue_without_resetting_its_budget(
 ) -> None:
     from pyracast.metering.official_acquisition import Scope, demand
 
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system, plant = make_plant(monkeypatch)
     provider = JobProvider()
     request = demand(Scope("units_by_org", TODAY, {"organization_id": 31}), NOW, "catalogue")
@@ -841,7 +843,7 @@ def test_console_can_retry_a_scheduled_catalogue_without_resetting_its_budget(
     assert not run_official_publication(request.pk, client=provider, now=NOW)
     request.refresh_from_db()
     retry_at = request.available_at
-    assert retry_at > NOW
+    assert retry_at == NOW + timedelta(minutes=15 if action == "paused" else 30)
     assert request.status == "pending"
     assert not run_official_publication(request.pk, client=provider, now=NOW)
     form = ScheduleCatalogForm({"effective_date": TODAY, "organization_id": 31})
@@ -1049,6 +1051,7 @@ def test_stop_during_retryable_failure_suppresses_all_ordinary_work(
 def test_private_job_honours_the_shared_outcome(
     monkeypatch: pytest.MonkeyPatch, outcome: str
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     _, _, provider, job = _job(monkeypatch, 1)
     OfficialScheduleJob.objects.filter(pk=job.pk).update(available_at=NOW + timedelta(minutes=1))
     provider.failure = "503" if outcome == "pending" else "schema"
@@ -1062,7 +1065,8 @@ def test_private_job_honours_the_shared_outcome(
     assert provider.sent == [999]
     assert job.status == "pending"
     if outcome == "pending":
-        assert job.available_at >= request.available_at
+        assert request.available_at == NOW + timedelta(minutes=30)
+        assert job.available_at == NOW + timedelta(minutes=31)
         assert (job.last_error, job.last_call_status) == ("epias_provider_failure", "503")
     else:
         assert job.last_error == "epias_response_changed"
@@ -1283,7 +1287,9 @@ def test_historical_outage_stops_returning_past_the_history_horizon() -> None:
     )
 
 
-def test_deadline_exceeded_refunds_the_attempt_without_opening_an_incident() -> None:
+def test_deadline_exceeded_refunds_the_attempt_without_opening_an_incident(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from pyracast.metering.official_acquisition import Scope, demand
 
     resource = OfficialResource.objects.create(
@@ -1294,6 +1300,7 @@ def test_deadline_exceeded_refunds_the_attempt_without_opening_an_incident() -> 
         last_identity_date=TODAY,
     )
     request = demand(Scope.plan(resource, TODAY), NOW, "daily")
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     provider = JobProvider()
     provider.error = EpiasError("epias_deadline_exceeded", call=EpiasCall.PLAN)
     assert not run_official_publication(request.pk, client=provider, now=NOW)
@@ -1303,7 +1310,7 @@ def test_deadline_exceeded_refunds_the_attempt_without_opening_an_incident() -> 
         0,
         "epias_deadline_exceeded",
     )
-    assert NOW <= request.available_at < NOW + timedelta(minutes=1)
+    assert request.available_at == NOW
     assert OfficialAttempt.objects.get(request=request).status == "failed"
     assert not OfficialIncident.objects.exists()
 
@@ -1636,17 +1643,17 @@ def test_unit_evidence_rejects_empty_multi_page_and_zero_page_non_empty_days() -
 def test_backed_off_unpublished_request_returns_none_without_upstream_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.background.clock import Clock
     from pyracast.metering.official_acquisition import Acquisition, Scope
     from pyracast.metering.official_evidence import UnitIdentity
 
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     _, _, provider, job = _job(monkeypatch, 1)
     provider.failure = "missing"
     assert not run_official_schedule_job(job.pk, now=NOW)
     resource = OfficialResource.objects.get(uevcb_eic=MOVED_UNIT.uevcb_eic)
     request = OfficialRequest.objects.get(resource=resource, target_date=TODAY)
     assert request.last_error == "unpublished_data"
-    assert request.available_at > NOW
+    assert request.available_at == NOW + timedelta(minutes=30)
 
     called = False
 

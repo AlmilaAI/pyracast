@@ -5,6 +5,17 @@ from email.utils import parsedate_to_datetime
 
 _MAX_RETRY_SECONDS = (datetime.max - datetime.min) // timedelta(seconds=1)
 MAX_RETRY_AT = datetime.max.replace(tzinfo=UTC) - timedelta(days=1)
+MAX_JITTER_SECONDS = 30
+
+
+def checked_jitter_seconds(value: int) -> int:
+    if type(value) is not int or not 0 <= value <= MAX_JITTER_SECONDS:
+        raise ValueError(f"jitter_seconds must be an integer between 0 and {MAX_JITTER_SECONDS}")
+    return value
+
+
+def draw_jitter_seconds() -> int:
+    return secrets.randbelow(MAX_JITTER_SECONDS + 1)
 
 
 def retry_after_seconds(value: str | None) -> int | None:
@@ -37,12 +48,17 @@ def rate_limit_retry_after(retry_after: int | None) -> int:
 
 
 def retry_delay(
-    attempts: int, retry_after: int | None = None, *, minimum_seconds: int = 0
+    attempts: int,
+    retry_after: int | None = None,
+    *,
+    minimum_seconds: int = 0,
+    jitter_seconds: int,
 ) -> timedelta:
+    jitter = checked_jitter_seconds(jitter_seconds)
     base = max(
         30 * 2 ** min(attempts, 6), minimum_seconds, min(retry_after or 0, _MAX_RETRY_SECONDS)
     )
-    return timedelta(seconds=base + secrets.randbelow(31))
+    return timedelta(seconds=base + jitter)
 
 
 def next_retry_at(
@@ -51,7 +67,12 @@ def next_retry_at(
     try:
         return min(
             now.astimezone(UTC)
-            + retry_delay(attempts, retry_after, minimum_seconds=minimum_seconds),
+            + retry_delay(
+                attempts,
+                retry_after,
+                minimum_seconds=minimum_seconds,
+                jitter_seconds=draw_jitter_seconds(),
+            ),
             MAX_RETRY_AT,
         )
     except OverflowError:

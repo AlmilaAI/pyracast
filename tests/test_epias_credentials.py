@@ -1,9 +1,11 @@
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 
 import httpx
 import pytest
 from django.conf import LazySettings
 
+from pyracast.background.clock import Clock
 from pyracast.epias import AUTH_URL, EpiasClient, EpiasError
 from pyracast.metering import client
 from pyracast.metering.acquisition import expire_requirements
@@ -67,6 +69,7 @@ def test_an_unavailable_sign_in_service_is_an_outage_tried_again(status: int) ->
 def test_missing_credentials_keep_the_attempt_and_name_their_cause(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     connected(monkeypatch)
     settings.PYRACAST_EPIAS_USERNAME = ""
     settings.PYRACAST_EPIAS_PASSWORD = ""
@@ -82,7 +85,7 @@ def test_missing_credentials_keep_the_attempt_and_name_their_cause(
         0,
         "credentials_missing",
     )
-    assert req.available_at > NOW
+    assert req.available_at == NOW + timedelta(minutes=15)
     assert req.lease_token is None
 
 
@@ -97,6 +100,7 @@ def test_missing_credentials_keep_the_attempt_and_name_their_cause(
 def test_a_job_tells_rejected_credentials_from_a_provider_outage(
     monkeypatch: pytest.MonkeyPatch, status: int, outcome: tuple[str, int, str]
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     connected(monkeypatch)
     requests: list[str] = []
     answer = provider(lambda _: httpx.Response(status), requests)
@@ -109,7 +113,9 @@ def test_a_job_tells_rejected_credentials_from_a_provider_outage(
     assert job.requirement_id
     req = MeterRequirement.objects.get(pk=job.requirement_id)
     assert (req.status, req.attempts, req.last_error) == outcome
-    assert req.available_at > NOW
+    assert req.available_at == NOW + (
+        timedelta(minutes=15) if status == 401 else timedelta(seconds=60)
+    )
 
 
 @pytest.mark.django_db(transaction=True)

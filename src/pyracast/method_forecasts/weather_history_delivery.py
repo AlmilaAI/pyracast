@@ -10,6 +10,7 @@ from uuid import UUID
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from pyracast import provider_retry
 from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
@@ -246,7 +247,9 @@ def _delivery_failed(
                 feed,
                 sampled,
                 status=WeatherFeedStatus.ACTIVE,
-                retry_at=attempt.retry_at(sampled),
+                retry_at=attempt.retry_at(
+                    sampled, jitter_seconds=provider_retry.draw_jitter_seconds()
+                ),
             )
 
 
@@ -360,7 +363,10 @@ def _apply_response(
                     feed,
                     sampled,
                     status=WeatherFeedStatus.ACTIVE,
-                    retry_at=attempt.retry_after_until or failure.retry_at(sampled),
+                    retry_at=attempt.retry_after_until
+                    or failure.retry_at(
+                        sampled, jitter_seconds=provider_retry.draw_jitter_seconds()
+                    ),
                 )
             return None
         if trial or feed.next_trial_at is not None:
@@ -444,7 +450,9 @@ def _run_slice(
                     lease.extension_failures if lease.extension else lease.feed.failures,
                     reset=outcome is DeliveryOutcome.NEW_VERSION_STORED,
                 )
-                backoff = failure.retry_at(now())
+                backoff = failure.retry_at(
+                    now(), jitter_seconds=provider_retry.draw_jitter_seconds()
+                )
         calls += 1
         next_start = monotonic() + PACE_SECONDS
         attempt = settle_acquisition_attempt(

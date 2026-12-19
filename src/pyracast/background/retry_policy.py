@@ -1,6 +1,7 @@
-import secrets
 from dataclasses import dataclass
 from datetime import timedelta
+
+from pyracast.provider_retry import checked_jitter_seconds
 
 
 @dataclass(frozen=True)
@@ -15,10 +16,11 @@ class RetryPolicy:
 class BackoffPolicy(RetryPolicy):
     longest_delay: timedelta
 
-    def delay(self, attempts: int) -> timedelta:
-        """30 s doubled for each attempt spent, at most the longest delay, plus up to 30 s."""
+    def delay(self, attempts: int, *, jitter_seconds: int) -> timedelta:
+        """30 s doubled for each attempt spent, at most the longest delay, plus jitter_seconds."""
+        jitter = checked_jitter_seconds(jitter_seconds)
         doubled = min(30 * 2**attempts, self.longest_delay.total_seconds())
-        return timedelta(seconds=doubled + secrets.randbelow(31))
+        return timedelta(seconds=doubled + jitter)
 
 
 # Collection and EPIAS jobs take their delays from the provider's answer and their windows.

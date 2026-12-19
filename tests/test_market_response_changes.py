@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.utils.translation import override
 
 from pyracast.accounts.authorization import Member
+from pyracast.background.clock import Clock
 from pyracast.epias import (
     AUTH_URL,
     TIMEZONE,
@@ -440,6 +441,7 @@ def test_a_refused_realtime_request_keeps_its_provider_failure_without_alarm(
 def test_a_body_that_is_not_json_keeps_the_nightly_retry_without_alarm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     job = nightly_job(monkeypatch)
     use_market(monkeypatch, lambda _: httpx.Response(200, text="not json"))
     assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
@@ -447,7 +449,7 @@ def test_a_body_that_is_not_json_keeps_the_nightly_retry_without_alarm(
     assert job.requirement
     assert (job.requirement.status, job.requirement.last_error) == ("pending", "network")
     retry = NEXT_NIGHT + timedelta(minutes=30)
-    assert retry <= job.requirement.available_at < retry + timedelta(seconds=31)
+    assert job.requirement.available_at == retry
     assert changed_alarm(NEXT_NIGHT) == 0
 
 

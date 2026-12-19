@@ -144,7 +144,6 @@ def test_five_minute_provider_outage_recovers_with_the_third_quota_accounted_att
     job = CollectionJob.objects.get()
     moment = NOW
     monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
-    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 0)
 
     def provider() -> None:
         if moment < NOW + timedelta(minutes=5):
@@ -153,11 +152,11 @@ def test_five_minute_provider_outage_recovers_with_the_third_quota_accounted_att
     assert not collect(job.pk, FakeAdapter(provider), calculate, moment)
     job.refresh_from_db()
     moment = job.available_at
-    assert NOW + timedelta(minutes=4) <= moment < NOW + timedelta(minutes=4, seconds=1)
+    assert moment == NOW + timedelta(minutes=4)
     assert not collect(job.pk, FakeAdapter(provider), calculate, moment)
     job.refresh_from_db()
     moment = job.available_at
-    assert NOW + timedelta(minutes=12) <= moment < NOW + timedelta(minutes=12, seconds=1)
+    assert moment == NOW + timedelta(minutes=12)
     assert collect(job.pk, FakeAdapter(provider), calculate, moment)
     job.refresh_from_db()
     assert (job.status, job.attempts) == ("succeeded", 3)

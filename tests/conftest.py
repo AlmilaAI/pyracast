@@ -1,7 +1,7 @@
 import logging
 import math
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -12,6 +12,8 @@ from django.db.backends.base.base import NO_DB_ALIAS, BaseDatabaseWrapper
 from django.db.backends.signals import connection_created
 from django.utils.log import configure_logging
 from hypothesis import settings
+
+from pyracast import provider_retry
 
 pytest.register_assert_rewrite("tests.support")
 
@@ -290,6 +292,16 @@ def pytest_runtest_teardown() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def fresh_throttle_counters() -> None:
     caches["throttle"].clear()
+
+
+@pytest.fixture(autouse=True)
+def retry_jitter(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
+    def set_jitter(seconds: int) -> None:
+        checked = provider_retry.checked_jitter_seconds(seconds)
+        monkeypatch.setattr(provider_retry, "draw_jitter_seconds", lambda: checked)
+
+    set_jitter(0)
+    return set_jitter
 
 
 @pytest.fixture

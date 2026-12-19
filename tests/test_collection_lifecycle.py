@@ -5,6 +5,7 @@ import pytest
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
+from pyracast.background.clock import Clock
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import ProviderAccount, SiteBinding
@@ -205,7 +206,10 @@ def night_history(system: System) -> CollectionJob:
     )
 
 
-def test_rescheduling_preserves_a_partial_history_retry_wait() -> None:
+def test_rescheduling_preserves_a_partial_history_retry_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system = collected(make_system(approved=True))
     enqueue_due(NIGHT)
     parent = night_history(system)
@@ -217,7 +221,7 @@ def test_rescheduling_preserves_a_partial_history_retry_wait() -> None:
     assert collect(parent.pk, Empty(NIGHT), no_calculation, NIGHT)
     retry = CollectionJob.objects.get(binding=system.binding, status="pending")
     waits_until = retry.available_at
-    assert waits_until >= NIGHT + timedelta(minutes=30)
+    assert waits_until == NIGHT + timedelta(minutes=30)
     enqueue_due(NIGHT + timedelta(minutes=15))
     retry.refresh_from_db()
     assert (retry.status, retry.available_at) == ("pending", waits_until)

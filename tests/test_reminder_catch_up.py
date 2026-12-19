@@ -23,6 +23,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.background.clock import Clock
 from pyracast.incidents.models import IncidentRevision
 from pyracast.incidents.operations import save_incident
 from pyracast.mail.errors import NotSentError
@@ -1197,18 +1198,49 @@ def test_a_marker_after_midnight_exceeds_the_delivery_deadline(
 
 
 @pytest.mark.parametrize(
-    ("claimed", "status"),
-    [(local("23:58:59"), "retry"), (local("23:59"), "failed")],
+    ("claimed", "status", "expected_available_at"),
+    [
+        (local("23:58:59"), "retry", local("23:59:59")),
+        (local("23:59"), "failed", local("23:59")),
+    ],
     ids=["retry-before-midnight", "retry-at-midnight"],
 )
 def test_a_refusal_retries_only_before_its_local_day_ends(
-    monkeypatch: pytest.MonkeyPatch, claimed: datetime, status: str
+    monkeypatch: pytest.MonkeyPatch,
+    claimed: datetime,
+    status: str,
+    expected_available_at: datetime,
 ) -> None:
-    monkeypatch.setattr("pyracast.background.retry_policy.secrets.randbelow", lambda bound: 0)
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     delivery_id = evening()
     with recording(reply=refuse):
         assert not process_notification(delivery_id, claimed)
-    assert stored(delivery_id).status == status
+    delivery = stored(delivery_id)
+    assert (delivery.status, delivery.available_at) == (status, expected_available_at)
+
+
+@pytest.mark.parametrize(
+    ("claimed", "status", "expected_available_at"),
+    [
+        (local("23:58:29"), "retry", local("23:59:59")),
+        (local("23:58:30"), "failed", local("23:58:30")),
+    ],
+    ids=["retry-before-midnight-with-max-jitter", "retry-at-midnight-with-max-jitter"],
+)
+def test_a_refusal_adds_boundary_jitter_before_checking_midnight(
+    monkeypatch: pytest.MonkeyPatch,
+    retry_jitter: Callable[[int], None],
+    claimed: datetime,
+    status: str,
+    expected_available_at: datetime,
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    retry_jitter(30)
+    delivery_id = evening()
+    with recording(reply=refuse):
+        assert not process_notification(delivery_id, claimed)
+    delivery = stored(delivery_id)
+    assert (delivery.status, delivery.available_at) == (status, expected_available_at)
 
 
 @pytest.mark.parametrize(

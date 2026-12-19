@@ -1,7 +1,7 @@
-import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from pyracast import provider_retry
 from pyracast.hosted_weather.answers import physical_runs, usable_run
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
@@ -22,7 +22,6 @@ from pyracast.hosted_weather.rechecks import (
     next_history_trial_at,
 )
 from pyracast.hosted_weather.withdrawals import coverage_without
-from pyracast.provider_retry import MAX_RETRY_AT
 
 from .weather_history_state import PENDING_FIELDS, clear_pending, point_fields
 
@@ -44,11 +43,12 @@ class FailedAttempt:
     def stopped(self) -> bool:
         return self.failures >= MAX_FAILURES
 
-    def retry_at(self, now: datetime) -> datetime:
-        start = min(now.astimezone(UTC), MAX_RETRY_AT)
+    def retry_at(self, now: datetime, *, jitter_seconds: int) -> datetime:
+        jitter = provider_retry.checked_jitter_seconds(jitter_seconds)
+        start = min(now.astimezone(UTC), provider_retry.MAX_RETRY_AT)
         index = min(max(0, self.failures - 1), len(RETRY_MINUTES) - 1)
-        delay = timedelta(minutes=RETRY_MINUTES[index], seconds=secrets.randbelow(31))
-        return start + min(delay, MAX_RETRY_AT - start)
+        delay = timedelta(minutes=RETRY_MINUTES[index], seconds=jitter)
+        return start + min(delay, provider_retry.MAX_RETRY_AT - start)
 
 
 def failed_attempt(failures: int, *, reset: bool = False) -> FailedAttempt:
@@ -83,7 +83,9 @@ def fail_extension(
     if failure.stopped:
         stop_extension(spend, reason, now)
     else:
-        spend.extension_next_attempt_at = retry_at or failure.retry_at(now)
+        spend.extension_next_attempt_at = retry_at or failure.retry_at(
+            now, jitter_seconds=provider_retry.draw_jitter_seconds()
+        )
         spend.extension_next_work_at = spend.extension_next_attempt_at
 
 
