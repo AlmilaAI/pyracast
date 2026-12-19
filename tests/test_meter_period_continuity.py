@@ -2156,8 +2156,12 @@ def measured_whole(
 ) -> None:
     """The realtime job of each day, the activation's own or a new one, succeeds with every
     hour of the day measured."""
+    from pyracast.metering.market_priority import due_requirements
+    from tests.support.job_states import complete_meter_requirements
+
     linked.refresh_from_db()
     configuration = configuration_of_plant(linked.plant)
+    jobs: list[EpiasCollectionJob] = []
     for day in days:
         job = EpiasCollectionJob.objects.filter(
             connection=linked,
@@ -2167,29 +2171,27 @@ def measured_whole(
         ).first() or job_for(linked, configuration, REALTIME, day, at)
         snapshot_of(job, day, at, readings=local_readings(day, range(24), stops))
         EpiasCollectionJob.objects.filter(pk=job.pk).update(status=EpiasJobStatus.SUCCEEDED)
-        if job.requirement and job.requirement.status == "pending":
-            from pyracast.metering.market_priority import due_requirements
-            from tests.support.job_states import complete_meter_requirement
-
-            req = job.requirement
-            req_now = (
-                max(req.available_at, min(at, req.retry_until - timedelta(seconds=1)))
-                if req.retry_until is not None and at >= req.retry_until
-                else max(at, req.available_at)
-            )
-            remaining_fg = list(
-                due_requirements(req_now)
-                .filter(background=False)
-                .exclude(pk=req.pk)
-                .order_by("available_at", "pk")
-            )
-            complete_meter_requirement(
-                req,
-                now=req_now,
-                extra_live_due=lambda *_: False,
-                competing=[(METER, item.pk) for item in remaining_fg],
-                expect_next=(METER, remaining_fg[0].pk) if remaining_fg else None,
-            )
+        jobs.append(job)
+    pending_reqs = [
+        job.requirement
+        for job in jobs
+        if job.requirement is not None and job.requirement.status == "pending"
+    ]
+    if pending_reqs:
+        pending_ids = [req.pk for req in pending_reqs]
+        remaining_fg = list(
+            due_requirements(at)
+            .filter(background=False)
+            .exclude(pk__in=pending_ids)
+            .order_by("available_at", "pk")
+        )
+        complete_meter_requirements(
+            pending_reqs,
+            now=at,
+            extra_live_due=lambda *_: False,
+            competing=[(METER, item.pk) for item in remaining_fg],
+            expect_next=(METER, remaining_fg[0].pk) if remaining_fg else None,
+        )
 
 
 def measured_plant(
@@ -2400,66 +2402,57 @@ def test_a_day_missed_in_a_reconnect_gap_is_scanned_once_it_is_collected(
     linked = attach(monkeypatch, plant, system.admin, NOW - 20 * DAY)
     collected(EpiasCollectionJob.objects.filter(connection=linked), NOW - 19 * DAY)
     detach(monkeypatch, plant, system.admin, NOW - 12 * DAY)
-    from pyracast import epias
-    from pyracast.background import clock as job_clock
-    from pyracast.background.clock import Clock
-    from pyracast.epias import EpiasCall, EpiasError, SendEvent, _before
-    from pyracast.metering import acquisition, period_store
     from pyracast.metering.models import MeterCollection, MeterRequirement
-    from pyracast.metering.period_store import PlatformMeterStore
     from pyracast.metering.requirements import schedule_night
-    from tests.support.job_states import complete_meter_requirements
+    from tests.support.job_states import complete_meter_requirements, fail_meter_requirements
 
-    gap_night = NEXT_NIGHT - 6 * DAY
-    assert schedule_night(MeterCollection.objects.get().pk, gap_night)
-    attach(monkeypatch, plant, system.admin, NOW - 5 * DAY)
-    linked.refresh_from_db()
-    missed = EpiasCollectionJob.objects.get(
-        connection=linked, connection_revision=2, source_kind=REALTIME, target_date=HELD_DAY
-    )
-    assert missed.requirement_id is not None
-
-    class _TransientTimeout:
-        def fetch_day(self, _plant: EpiasPlant, _day: date, *, deadline: float) -> EpiasDay:
-            _before(deadline, send=SendEvent(EpiasCall.REALTIME_GENERATION, 1))
-            raise EpiasError("epias_timeout", retryable=True, http_status=504)
-
-    with monkeypatch.context() as patch:
-        if period_store.store is None:
-            patch.setattr(period_store, "store", PlatformMeterStore())
-        patch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-        patch.setattr(epias, "time", vars(job_clock)["time"])
-        patch.setattr(acquisition, "get_epias_client", _TransientTimeout)
-        acquisition.acquire_meter_period(
-            missed.requirement_id,
-            admit=lambda *_args: True,
-            now=gap_night,
-            extra_live_due=lambda *_: False,
-        )
+    feed_id = MeterCollection.objects.get().pk
+    pre_gap_night = NEXT_NIGHT - 7 * DAY
+    assert schedule_night(feed_id, pre_gap_night)
     complete_meter_requirements(
-        MeterRequirement.objects.filter(status="pending").exclude(pk=missed.requirement_id),
-        now=gap_night + timedelta(seconds=1),
+        MeterRequirement.objects.filter(status="pending"),
+        now=pre_gap_night + MINUTE,
         extra_live_due=lambda *_: False,
         competing=(),
         expect_next=None,
     )
+    gap_night = NEXT_NIGHT - 6 * DAY
+    assert schedule_night(feed_id, gap_night)
+    gap_close = gap_night + 6 * HOUR
+    assert gap_close < NOW - 5 * DAY
+    fail_meter_requirements(
+        MeterRequirement.objects.filter(status="pending"),
+        now=gap_close,
+        mode="unsent_expiry",
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
+    attach(monkeypatch, plant, system.admin, NOW - 5 * DAY)
+    linked.refresh_from_db()
+    repair_night = NEXT_NIGHT - DAY
+    enqueue_due_epias_jobs(now=repair_night)
+    missed = EpiasCollectionJob.objects.get(
+        connection=linked, connection_revision=2, source_kind=REALTIME, target_date=HELD_DAY
+    )
+    assert missed.requirement_id is not None
     measured_whole(
         linked,
         [day for day in days_between(SCAN_FROM + DAY, LAST_DAY) if day != HELD_DAY],
-        NOW - HOUR,
+        repair_night + MINUTE,
     )
     satellite_reference(monkeypatch, settings)
     scan = verified_satellite_scan(plant)
 
-    scan_at(monkeypatch, scan, NOW + HOUR)
+    scan_at(monkeypatch, scan, repair_night + 2 * MINUTE)
     assert held_at(plant) == (HELD_DAY - DAY, DetectionDataStatus.MISSING_PRODUCTION)
     assert not OutageCandidate.objects.filter(plant=plant).exists()
-    measured_whole(linked, [HELD_DAY], NOW + HOUR + MINUTE, FIRST_STOP)
+    measured_whole(linked, [HELD_DAY], repair_night + 3 * MINUTE, FIRST_STOP)
     assert EpiasCollectionJob.objects.get(pk=missed.pk).status == EpiasJobStatus.SUCCEEDED
-    scan_at(monkeypatch, scan, NOW + 2 * HOUR)
+    scan_at(monkeypatch, scan, repair_night + HOUR)
     once_collected = published(plant)
 
-    assert once_collected == scanned_from_nothing(monkeypatch, plant, NOW + 2 * HOUR)
+    assert once_collected == scanned_from_nothing(monkeypatch, plant, repair_night + HOUR)
     assert len(once_collected[0]) == 1
     assert once_collected[1] == LAST_DAY
 

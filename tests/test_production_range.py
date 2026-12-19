@@ -1,7 +1,6 @@
 import hashlib
 import json
 from calendar import monthrange
-from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -25,8 +24,6 @@ from pyracast.epias import (
     EpiasClient,
     EpiasDay,
     EpiasPlant,
-    EpiasPmsPlant,
-    EpiasScheduleUnit,
 )
 from pyracast.forecasts.validation import validate_binding
 from pyracast.irradiance import local_day_bounds
@@ -34,7 +31,6 @@ from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.directory_models import DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_controls import stop_official_resource
 from pyracast.metering.market_priority import (
     DIRECTORY,
     DISCOVERY,
@@ -51,11 +47,8 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
     MeterRequirement,
-    OfficialResource,
-    OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedules import OfficialScheduleUnitInput, revoke_official_schedule
 from pyracast.metering.scheduler import (
     enqueue_connection,
     enqueue_due_epias_jobs,
@@ -75,7 +68,9 @@ from tests.support.concurrency import behind_open_transaction, committed_elsewhe
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import (
+    cleanup_discovered_schedules,
     complete_meter_requirements,
+    discovery_provider_for_revisions,
     fail_meter_requirements,
     succeed_schedule_discovery_job,
 )
@@ -86,7 +81,6 @@ from tests.support.meter_periods import seed_activation
 from tests.support.metering import PROVIDER_PLANT, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, month_data
 from tests.support.method_issues import enroll
-from tests.support.official_schedule_jobs import JobProvider
 from tests.support.retrospective import held_issue
 from tests.support.support_visits import changes, editing_on, operator_in_visit, support_headers
 
@@ -115,51 +109,7 @@ def complete_plan_discovery(*connections: EpiasConnection) -> None:
         .select_related("connection__connected_by")
         .order_by("pk")
     )
-    plants = tuple(EpiasPmsPlant(rev.provider_plant_id, rev.eic) for rev in revisions)
-    units_by_pms = {
-        rev.provider_plant_id: OfficialScheduleUnitInput(
-            31, 10_000 + rev.connection.plant_id, f"40W{rev.connection.plant_id:012d}Z"
-        )
-        for rev in revisions
-    }
-
-    class _BatchDiscoveryProvider(JobProvider):
-        def _catalog(self, organization_id: int) -> tuple[EpiasScheduleUnit, ...]:
-            return tuple(
-                EpiasScheduleUnit(u.uevcb_id, u.uevcb_eic, "Verified solar block")
-                for u in units_by_pms.values()
-                if u.organization_id == organization_id
-            )
-
-        def pms_plants(
-            self, target_date: date, *, deadline: float | None = None
-        ) -> tuple[EpiasPmsPlant, ...]:
-            return plants
-
-        def pms_schedule_units(
-            self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
-        ) -> tuple[EpiasScheduleUnit, ...]:
-            unit = units_by_pms[pms_plant_id]
-            return (EpiasScheduleUnit(unit.uevcb_id, unit.uevcb_eic, "Verified solar block"),)
-
-        def schedule_organizations(
-            self, target_date: date, *, deadline: float | None = None
-        ) -> tuple[int, ...]:
-            return (31,)
-
-        def bulk_schedule_units(
-            self,
-            organization_ids: Sequence[int],
-            target_date: date,
-            *,
-            deadline: float | None = None,
-        ) -> tuple[tuple[int, EpiasScheduleUnit], ...]:
-            return tuple(
-                (org_id, unit) for org_id in organization_ids for unit in self._catalog(org_id)
-            )
-
-    provider = _BatchDiscoveryProvider()
-    provider.retrieved_at = AFTERNOON
+    provider = discovery_provider_for_revisions(revisions, now=AFTERNOON)
     jobs = ScheduleDiscoveryJob.objects.bulk_create(
         ScheduleDiscoveryJob(connection_revision=revision, available_at=AFTERNOON)
         for revision in revisions
@@ -174,17 +124,7 @@ def complete_plan_discovery(*connections: EpiasConnection) -> None:
             expect_next=(DISCOVERY, remaining[0].pk) if remaining else None,
         )
     actor = next(conn.connected_by for conn in connections if conn.connected_by is not None)
-    for mapping in OfficialScheduleMapping.objects.filter(
-        connection_revision__in=revisions, revoked_at__isnull=True
-    ):
-        revoke_official_schedule(mapping.pk, actor=actor)
-    for resource in OfficialResource.objects.all():
-        stop_official_resource(
-            resource.pk,
-            actor=actor,
-            expected_revision=resource.revision,
-            reason="Clear unrelated official resource",
-        )
+    cleanup_discovered_schedules(revisions, actor=actor)
 
 
 def enabled_feed(

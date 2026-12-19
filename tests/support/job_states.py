@@ -2,7 +2,7 @@ import hashlib
 import json
 import uuid
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -11,6 +11,7 @@ from math import ceil
 from typing import Any, Literal, NoReturn, cast
 
 import pytest
+from django.contrib.auth.models import User
 from django.db import connection, transaction
 from django.db.models import Exists, F, OuterRef, Q
 
@@ -52,6 +53,7 @@ from pyracast.metering.collection_models import (
 )
 from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
 from pyracast.metering.directory_reconcile import feed_directory_fault
+from pyracast.metering.market_controls import stop_official_resource
 from pyracast.metering.market_priority import (
     DIRECTORY,
     DISCOVERY,
@@ -70,6 +72,7 @@ from pyracast.metering.market_priority import (
 )
 from pyracast.metering.models import (
     EpiasCollectionJob,
+    EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
     EpiasSourceKind,
@@ -81,16 +84,22 @@ from pyracast.metering.models import (
     MeterRequest,
     MeterSend,
     OfficialRequest,
+    OfficialResource,
     OfficialScheduleJob,
+    OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_publication_models import ResourceState
 from pyracast.metering.official_schedule_discovery import run_official_schedule_discovery
 from pyracast.metering.official_schedule_policy import RETURN_PAUSES
 from pyracast.metering.official_schedule_runtime import (
     _available,
     run_official_schedule_job,
 )
-from pyracast.metering.official_schedules import OfficialScheduleUnitInput
+from pyracast.metering.official_schedules import (
+    OfficialScheduleUnitInput,
+    revoke_official_schedule,
+)
 from pyracast.metering.period_store import PlatformMeterStore, Receipt
 from pyracast.metering.requirements import open_meter_incidents
 from pyracast.metering.subscriptions import (
@@ -311,16 +320,15 @@ class _MappingScheduleProvider(JobProvider):
     def __init__(
         self,
         *,
-        units: tuple[OfficialScheduleUnitInput, ...],
-        plant_eic: str,
-        pms_plant_id: int,
+        plants: tuple[EpiasPmsPlant, ...],
+        units_by_pms: Mapping[int, tuple[OfficialScheduleUnitInput, ...]],
         retrieved_at: datetime,
         available_hours: int = 24,
     ) -> None:
         super().__init__()
-        self.known_units = units
-        self._plant_eic = plant_eic
-        self._pms_plant_id = pms_plant_id
+        self._plants = plants
+        self._units_by_pms = {pms_id: tuple(items) for pms_id, items in units_by_pms.items()}
+        self.known_units = tuple(unit for items in self._units_by_pms.values() for unit in items)
         self.retrieved_at = retrieved_at
         self.available_hours = available_hours
 
@@ -341,15 +349,16 @@ class _MappingScheduleProvider(JobProvider):
         self.before_discovery()
         if self.catalog_error is not None:
             raise self.catalog_error
-        return (EpiasPmsPlant(self._pms_plant_id, self._plant_eic),)
+        return self._plants
 
     def pms_schedule_units(
         self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
     ) -> tuple[EpiasScheduleUnit, ...]:
         self._record_call("units_by_plant", target_date)
+        units = self._units_by_pms.get(pms_plant_id, self.known_units)
         return tuple(
             EpiasScheduleUnit(unit.uevcb_id, unit.uevcb_eic, "Verified solar block")
-            for unit in self.known_units
+            for unit in units
         )
 
     def schedule_organizations(
@@ -382,25 +391,55 @@ def _schedule_provider_for_job(
         OfficialScheduleUnitInput(u.organization_id, u.uevcb_id, u.uevcb_eic)
         for u in mapping.units.order_by("pk")
     )
+    pms_id = mapping.pms_plant_id or 22
     return _MappingScheduleProvider(
-        units=units,
-        plant_eic=mapping.plant_eic or "",
-        pms_plant_id=mapping.pms_plant_id or 22,
+        plants=(EpiasPmsPlant(pms_id, mapping.plant_eic or ""),),
+        units_by_pms={pms_id: units},
         retrieved_at=now,
         available_hours=available_hours,
     )
 
 
-def _discovery_provider_for_job(job: ScheduleDiscoveryJob, *, now: datetime) -> JobProvider:
-    revision = job.connection_revision
-    plant_id = revision.connection.plant_id
-    unit = OfficialScheduleUnitInput(31, 10_000 + plant_id, f"40W{plant_id:012d}Z")
+def discovery_provider_for_revisions(
+    revisions: Sequence[EpiasConnectionRevision], *, now: datetime
+) -> JobProvider:
+    plants = tuple(EpiasPmsPlant(rev.provider_plant_id, rev.eic) for rev in revisions)
+    units_by_pms = {
+        rev.provider_plant_id: (
+            OfficialScheduleUnitInput(
+                31, 10_000 + rev.connection.plant_id, f"40W{rev.connection.plant_id:012d}Z"
+            ),
+        )
+        for rev in revisions
+    }
     return _MappingScheduleProvider(
-        units=(unit,),
-        plant_eic=revision.eic,
-        pms_plant_id=revision.provider_plant_id,
+        plants=plants,
+        units_by_pms=units_by_pms,
         retrieved_at=now,
     )
+
+
+def cleanup_discovered_schedules(
+    revisions: Sequence[EpiasConnectionRevision],
+    *,
+    actor: User,
+    reason: str = "Clear unrelated official resource",
+) -> None:
+    for mapping in OfficialScheduleMapping.objects.filter(
+        connection_revision__in=revisions, revoked_at__isnull=True
+    ):
+        assert revoke_official_schedule(mapping.pk, actor=actor)
+    for resource in OfficialResource.objects.filter(state=ResourceState.ACTIVE):
+        stop_official_resource(
+            resource.pk,
+            actor=actor,
+            expected_revision=resource.revision,
+            reason=reason,
+        )
+
+
+def _discovery_provider_for_job(job: ScheduleDiscoveryJob, *, now: datetime) -> JobProvider:
+    return discovery_provider_for_revisions((job.connection_revision,), now=now)
 
 
 def _complete_meter_requirement(
@@ -570,7 +609,7 @@ def _drain_meter_requirements(
     target_state: str,
     now: datetime,
     extra_live_due: ExtraLiveDue | None,
-    run_one: object,
+    run_one: Callable[[MeterRequirement], MeterRequirement],
 ) -> list[MeterRequirement]:
     state_name = str(target_state)
     targets = list(requirements)
@@ -614,8 +653,7 @@ def _drain_meter_requirements(
                         f" at {now.isoformat()}: leading returned {bg_winner!r}"
                     )
                 next_id = bg_id
-            assert callable(run_one)
-            settled = cast("MeterRequirement", run_one(by_id[next_id]))
+            settled = run_one(by_id[next_id])
             results[next_id] = settled
             remaining.remove(next_id)
     return [results[req.pk] for req in targets]

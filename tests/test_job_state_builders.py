@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from django.apps import apps
@@ -11,6 +11,7 @@ from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.models import Tenant
 from pyracast.epias import (
     BASE_URL,
     TIMEZONE,
@@ -19,6 +20,7 @@ from pyracast.epias import (
     EpiasPlant,
     EpiasReading,
 )
+from pyracast.metering import official_schedules, period_store
 from pyracast.metering.collection_controls import set_collection_active
 from pyracast.metering.collection_models import (
     CallKind,
@@ -33,13 +35,26 @@ from pyracast.metering.collection_models import (
     Outcome,
     RequirementState,
 )
-from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
+from pyracast.metering.directory_models import (
+    DirectoryHead,
+    DirectoryRefresh,
+    DirectoryRefreshStatus,
+    DirectoryScope,
+)
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_directory import _publish as publish_directory
 from pyracast.metering.market_directory import _validated as validate_directory
-from pyracast.metering.market_priority import DISCOVERY, METER, PLAN
+from pyracast.metering.market_priority import (
+    DIRECTORY,
+    DISCOVERY,
+    METER,
+    PLAN,
+    PUBLICATION,
+    leading,
+)
 from pyracast.metering.models import (
     EpiasCollectionJob,
+    EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
     EpiasSourceKind,
@@ -49,17 +64,23 @@ from pyracast.metering.models import (
     MeterReceipt,
     MeterRequest,
     MeterSend,
+    OfficialRequest,
+    OfficialResource,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_publication_models import OfficialProduct, OfficialPurpose
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import DAY, queue_official_schedule_backfill
 from pyracast.metering.official_schedules import revoke_official_schedule
+from pyracast.metering.period_store import PlatformMeterStore
 from pyracast.metering.periods import withdraw_meter_edition
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.job_states import (
+    MarketWork,
+    _eligible_market_work,
     _next_market_dispatch,
     await_official_schedule_publication,
     complete_meter_requirement,
@@ -423,19 +444,24 @@ def test_transition_refusal_leaves_row_untouched_while_postcondition_failure_kee
     setup: tuple[System, Plant, JobProvider],
 ) -> None:
     system, plant, _provider = setup
+    fetch_calls = 0
 
-    # Future available_at refuses without mutating the row.
+    def counting_fetch(_plant: EpiasPlant, _day: date) -> EpiasDay:
+        nonlocal fetch_calls
+        fetch_calls += 1
+        raise AssertionError("Refused meter builder must never call fetch")
+
+    # Future available_at refuses without mutating the row or calling the provider.
     future_meter = _meter_req(day_offset=1, available_at=NOW + HOUR)
+    before = MeterRequirement.objects.filter(pk=future_meter.pk).values().get()
     with pytest.raises(AssertionError, match=RequirementState.COMPLETE):
-        complete_meter_requirement(future_meter, now=NOW, competing=(), expect_next=None)
-    future_meter.refresh_from_db()
-    assert (future_meter.status, future_meter.attempts, future_meter.lease_token) == (
-        RequirementState.PENDING,
-        0,
-        None,
-    )
+        complete_meter_requirement(
+            future_meter, now=NOW, fetch=counting_fetch, competing=(), expect_next=None
+        )
+    assert MeterRequirement.objects.filter(pk=future_meter.pk).values().get() == before
+    assert fetch_calls == 0
 
-    # Stopped feed refuses without mutating the row.
+    # Stopped feed refuses without mutating the row or calling the provider.
     stopped_feed = MeterCollection.objects.create(
         eic="40X000000000002R",
         provider_plant_id=9,
@@ -450,17 +476,17 @@ def test_transition_refusal_leaves_row_untouched_while_postcondition_failure_kee
         reason="Verify stopped feed refusal",
     )
     stopped_req = _meter_req(eic="40X000000000002R", plant_id=9, day_offset=2)
+    before = MeterRequirement.objects.filter(pk=stopped_req.pk).values().get()
     with pytest.raises(AssertionError, match=RequirementState.COMPLETE):
-        complete_meter_requirement(stopped_req, now=NOW, competing=(), expect_next=None)
-    stopped_req.refresh_from_db()
-    assert (stopped_req.status, stopped_req.attempts, stopped_req.lease_token) == (
-        RequirementState.PENDING,
-        0,
-        None,
-    )
+        complete_meter_requirement(
+            stopped_req, now=NOW, fetch=counting_fetch, competing=(), expect_next=None
+        )
+    assert MeterRequirement.objects.filter(pk=stopped_req.pk).values().get() == before
+    assert fetch_calls == 0
 
     # unsent_expiry rejects error argument and refuses when retry_until > now.
     open_retry = _meter_req(day_offset=3, retry_until=NOW + HOUR)
+    before = MeterRequirement.objects.filter(pk=open_retry.pk).values().get()
     with pytest.raises(ValueError, match="error"):
         fail_meter_requirement(
             open_retry,
@@ -470,6 +496,7 @@ def test_transition_refusal_leaves_row_untouched_while_postcondition_failure_kee
             competing=(),
             expect_next=None,
         )
+    assert MeterRequirement.objects.filter(pk=open_retry.pk).values().get() == before
     with pytest.raises(AssertionError, match=RequirementState.FAILED):
         fail_meter_requirement(
             open_retry,
@@ -478,52 +505,42 @@ def test_transition_refusal_leaves_row_untouched_while_postcondition_failure_kee
             competing=(),
             expect_next=None,
         )
-    open_retry.refresh_from_db()
-    assert (open_retry.status, open_retry.attempts, open_retry.lease_token) == (
-        RequirementState.PENDING,
-        0,
-        None,
-    )
+    assert MeterRequirement.objects.filter(pk=open_retry.pk).values().get() == before
 
     # Batch helper refuses immediately when non-target higher-priority work leads.
     target_bg = _meter_req(day_offset=4, background=True)
+    before = MeterRequirement.objects.filter(pk=target_bg.pk).values().get()
     with pytest.raises(AssertionError, match=RequirementState.COMPLETE):
-        complete_meter_requirements([target_bg], now=NOW, competing=(), expect_next=None)
-    target_bg.refresh_from_db()
-    assert (target_bg.status, target_bg.attempts, target_bg.lease_token) == (
-        RequirementState.PENDING,
-        0,
-        None,
-    )
+        complete_meter_requirements(
+            [target_bg], now=NOW, fetch=counting_fetch, competing=(), expect_next=None
+        )
+    assert MeterRequirement.objects.filter(pk=target_bg.pk).values().get() == before
+    assert fetch_calls == 0
     open_retry.delete()
     target_bg.delete()
 
     # OfficialScheduleJob refusals: future date, active mapping, and open retry_until.
     mapping = manual_mapping(system, plant)
+    counting_provider = JobProvider()
     future_plan = OfficialScheduleJob.objects.create(
         mapping=mapping, target_date=TODAY + DAY, available_at=NOW
     )
+    before_plan = OfficialScheduleJob.objects.filter(pk=future_plan.pk).values().get()
     with pytest.raises(AssertionError, match=EpiasJobStatus.SUCCEEDED):
-        succeed_official_schedule_job(future_plan, now=NOW, competing=(), expect_next=None)
-    future_plan.refresh_from_db()
-    assert (future_plan.status, future_plan.attempts, future_plan.lease_token) == (
-        EpiasJobStatus.PENDING,
-        0,
-        None,
-    )
+        succeed_official_schedule_job(
+            future_plan, now=NOW, provider=counting_provider, competing=(), expect_next=None
+        )
+    assert OfficialScheduleJob.objects.filter(pk=future_plan.pk).values().get() == before_plan
+    assert counting_provider.calls == []
     future_plan.delete()
 
     active_plan = OfficialScheduleJob.objects.create(
         mapping=mapping, target_date=TODAY - DAY, available_at=NOW
     )
+    before_plan = OfficialScheduleJob.objects.filter(pk=active_plan.pk).values().get()
     with pytest.raises(AssertionError, match=EpiasJobStatus.SUPERSEDED):
         supersede_official_schedule_job(active_plan, now=NOW, competing=(), expect_next=None)
-    active_plan.refresh_from_db()
-    assert (active_plan.status, active_plan.attempts, active_plan.lease_token) == (
-        EpiasJobStatus.PENDING,
-        0,
-        None,
-    )
+    assert OfficialScheduleJob.objects.filter(pk=active_plan.pk).values().get() == before_plan
 
     open_daily = OfficialScheduleJob.objects.create(
         mapping=mapping,
@@ -531,15 +548,29 @@ def test_transition_refusal_leaves_row_untouched_while_postcondition_failure_kee
         available_at=NOW,
         retry_until=NOW + HOUR,
     )
+    before_plan = OfficialScheduleJob.objects.filter(pk=open_daily.pk).values().get()
     with pytest.raises(AssertionError, match=EpiasJobStatus.AWAITING_PUBLICATION):
-        await_official_schedule_publication(open_daily, now=NOW, competing=(), expect_next=None)
-    open_daily.refresh_from_db()
-    assert (open_daily.status, open_daily.attempts, open_daily.lease_token) == (
-        EpiasJobStatus.PENDING,
-        0,
-        None,
-    )
+        await_official_schedule_publication(
+            open_daily, now=NOW, provider=counting_provider, competing=(), expect_next=None
+        )
+    assert OfficialScheduleJob.objects.filter(pk=open_daily.pk).values().get() == before_plan
+    assert counting_provider.calls == []
     open_daily.delete()
+
+    # ScheduleDiscoveryJob refusal: future available_at leaves row untouched and makes zero calls.
+    link = connect(plant, system.admin)
+    revision = EpiasConnectionRevision.objects.get(connection=link)
+    future_discovery = ScheduleDiscoveryJob.objects.create(
+        connection_revision=revision, available_at=NOW + HOUR
+    )
+    before_disc = ScheduleDiscoveryJob.objects.filter(pk=future_discovery.pk).values().get()
+    with pytest.raises(AssertionError, match=EpiasJobStatus.SUCCEEDED):
+        succeed_schedule_discovery_job(
+            future_discovery, now=NOW, provider=counting_provider, competing=(), expect_next=None
+        )
+    assert ScheduleDiscoveryJob.objects.filter(pk=future_discovery.pk).values().get() == before_disc
+    assert counting_provider.calls == []
+    future_discovery.delete()
 
     # Committed postcondition mismatch: row commits to target state and raises naming state.
     with pytest.raises(AssertionError, match=EpiasJobStatus.SUCCEEDED):
@@ -977,3 +1008,154 @@ def test_seed_completed_meter_history_matches_real_completion_footprint(
 
     assert bulk_touched == real_touched
     assert bulk_rows == real_rows
+
+
+def _leading_eligible_set(
+    now: datetime,
+    *,
+    background_meter_id: int | None = None,
+    allow_history: bool = True,
+) -> set[MarketWork]:
+    skipped: dict[str, list[int]] = {}
+    seen: set[MarketWork] = set()
+
+    def extra_live(*_args: object) -> bool:
+        return not allow_history
+
+    while (
+        winner := leading(
+            now,
+            background_meter_id=background_meter_id,
+            extra_live_due=extra_live,
+            skipped=skipped,
+        )
+    ) is not None:
+        item = (winner.kind, winner.work_id)
+        assert item not in seen
+        seen.add(item)
+        skipped.setdefault(winner.kind, []).append(winner.work_id)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("allow_history", "include_bg"),
+    [
+        (True, False),
+        (True, True),
+        (False, False),
+        (False, True),
+    ],
+)
+def test_eligible_market_work_matches_leading_across_dispatch_contexts(
+    monkeypatch: pytest.MonkeyPatch,
+    allow_history: bool,
+    include_bg: bool,
+) -> None:
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    monkeypatch.setattr(period_store, "store", PlatformMeterStore())
+    ext_sys, ext_plant = make_plant(monkeypatch, label="eligible-ext")
+    int_sys, int_plant = make_plant(monkeypatch, label="eligible-int")
+    Tenant.objects.filter(pk=int_sys.tenant.pk).update(is_internal=True)
+
+    fg_meter = _meter_req(day_offset=1, background=False)
+    bg_meter = _meter_req(day_offset=2, background=True)
+    _meter_req(day_offset=3, background=True)
+    _meter_req(day_offset=4, available_at=NOW + HOUR)
+
+    ext_mapping = manual_mapping(ext_sys, ext_plant)
+    int_mapping = manual_mapping(int_sys, int_plant)
+    ext_plan = OfficialScheduleJob.objects.create(
+        mapping=ext_mapping, target_date=TODAY - DAY, available_at=NOW
+    )
+    int_plan = OfficialScheduleJob.objects.create(
+        mapping=int_mapping, target_date=TODAY - DAY, available_at=NOW
+    )
+    # Held active lease must be excluded by both leading() and _eligible_market_work().
+    OfficialScheduleJob.objects.create(
+        mapping=ext_mapping,
+        target_date=TODAY - 2 * DAY,
+        available_at=NOW,
+        status=EpiasJobStatus.RUNNING,
+        lease_token=uuid4(),
+        lease_expires_at=NOW + HOUR,
+    )
+    # Future delivery day must be excluded by delivery_days_open().
+    OfficialScheduleJob.objects.create(
+        mapping=ext_mapping, target_date=TODAY + DAY, available_at=NOW
+    )
+
+    ext_link = connect(ext_plant, ext_sys.admin)
+    int_link = connect(int_plant, int_sys.admin)
+    ext_rev = EpiasConnectionRevision.objects.get(connection=ext_link)
+    int_rev = EpiasConnectionRevision.objects.get(connection=int_link)
+    ext_disc = ScheduleDiscoveryJob.objects.create(connection_revision=ext_rev, available_at=NOW)
+    int_disc = ScheduleDiscoveryJob.objects.create(connection_revision=int_rev, available_at=NOW)
+
+    resource, _ = OfficialResource.objects.get_or_create(
+        uevcb_eic="40W000000000841Z", defaults={"opened_at": NOW}
+    )
+    daily_pub = OfficialRequest.objects.create(
+        resource=resource,
+        product=OfficialProduct.PLAN,
+        target_date=TODAY,
+        scope_key="plan:daily",
+        purpose=OfficialPurpose.DAILY,
+        available_at=NOW,
+        retry_until=NOW + HOUR,
+    )
+    cat_pub = OfficialRequest.objects.create(
+        product=OfficialProduct.PLANT_LIST,
+        target_date=TODAY,
+        scope_key="cat:plants",
+        purpose=OfficialPurpose.CATALOGUE,
+        available_at=NOW,
+    )
+    recheck_pub = OfficialRequest.objects.create(
+        product=OfficialProduct.ORGANIZATION_LIST,
+        target_date=TODAY,
+        scope_key="recheck:orgs",
+        purpose=OfficialPurpose.RECHECK,
+        available_at=NOW,
+    )
+    hist_pub = OfficialRequest.objects.create(
+        resource=resource,
+        product=OfficialProduct.PLAN,
+        target_date=TODAY - 5 * DAY,
+        scope_key="plan:history",
+        purpose=OfficialPurpose.HISTORY,
+        available_at=NOW,
+    )
+
+    dir_due = DirectoryRefresh.objects.create(
+        scope=DirectoryScope.REALTIME, requested_at=NOW, available_at=NOW
+    )
+    DirectoryRefresh.objects.create(
+        scope=DirectoryScope.SETTLEMENT,
+        requested_at=NOW,
+        available_at=NOW,
+        status=DirectoryRefreshStatus.RUNNING,
+        lease_token=uuid4(),
+        lease_expires_at=NOW + HOUR,
+    )
+
+    bg_id = bg_meter.pk if include_bg else None
+
+    def extra_live(*_args: object) -> bool:
+        return not allow_history
+
+    observed = _eligible_market_work(NOW, background_meter_id=bg_id, extra_live_due=extra_live)
+    expected = _leading_eligible_set(NOW, background_meter_id=bg_id, allow_history=allow_history)
+    assert observed == expected
+
+    # Sanity-check that the staged rows exercise every distinct gating branch.
+    assert (METER, fg_meter.pk) in observed
+    assert ((METER, bg_meter.pk) in observed) is (allow_history and include_bg)
+    assert (PLAN, ext_plan.pk) in observed
+    assert ((PLAN, int_plan.pk) in observed) is allow_history
+    assert (DISCOVERY, ext_disc.pk) in observed
+    assert ((DISCOVERY, int_disc.pk) in observed) is allow_history
+    assert (PUBLICATION, daily_pub.pk) in observed
+    assert (PUBLICATION, cat_pub.pk) in observed
+    assert (PUBLICATION, recheck_pub.pk) in observed
+    assert ((PUBLICATION, hist_pub.pk) in observed) is allow_history
+    assert ((DIRECTORY, dir_due.pk) in observed) is allow_history
