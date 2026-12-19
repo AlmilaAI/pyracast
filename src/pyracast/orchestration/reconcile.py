@@ -17,9 +17,11 @@ from pyracast.method_forecasts.weather_history_reconcile import (
 )
 
 
-def _run_invalidating(
+def _run_step(
     step: Callable[[], object],
     admission: CycleAdmission | None,
+    *,
+    invalidates: bool,
 ) -> int:
     wrote = True
     try:
@@ -27,7 +29,7 @@ def _run_invalidating(
     except ItemsFailedError as error:
         return error.count
     finally:
-        if wrote and admission is not None:
+        if invalidates and wrote and admission is not None:
             admission.invalidate_all()
     return 0
 
@@ -36,26 +38,30 @@ def reconcile(now: datetime, *, admission: CycleAdmission | None = None) -> Phas
     reconcile_weather_availability()
     sweep_expired_weather_claims()
     failures = 0
-    for invalidating in (
-        partial(reconcile_pending_meter_publications, now),
-        partial(reconcile_completed_meter_jobs, now),
-        partial(reconcile_method_facts, now)
-        if admission is None
-        else partial(reconcile_method_facts, now, admission=admission),
-    ):
-        failures += _run_invalidating(invalidating, admission)
-    for planning in (
-        partial(reconcile_weather_feeds, now)
-        if admission is None
-        else partial(reconcile_weather_feeds, now, admission=admission),
-        partial(reconcile_retrospective, now)
-        if admission is None
-        else partial(reconcile_retrospective, now, admission=admission),
-    ):
-        try:
-            planning()
-        except ItemsFailedError as error:
-            failures += error.count
+    steps: tuple[tuple[Callable[[], object], bool], ...] = (
+        (partial(reconcile_pending_meter_publications, now), True),
+        (partial(reconcile_completed_meter_jobs, now), True),
+        (
+            partial(reconcile_method_facts, now)
+            if admission is None
+            else partial(reconcile_method_facts, now, admission=admission),
+            True,
+        ),
+        (
+            partial(reconcile_weather_feeds, now)
+            if admission is None
+            else partial(reconcile_weather_feeds, now, admission=admission),
+            False,
+        ),
+        (
+            partial(reconcile_retrospective, now)
+            if admission is None
+            else partial(reconcile_retrospective, now, admission=admission),
+            False,
+        ),
+    )
+    for step, invalidates in steps:
+        failures += _run_step(step, admission, invalidates=invalidates)
     has_live_priority = (
         admission.live_priority(now) if admission is not None else live_priority(now)
     )
