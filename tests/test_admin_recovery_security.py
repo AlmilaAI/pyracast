@@ -64,6 +64,7 @@ def test_fresh_mfa_reauthentication_allows_recovery_code_rotation(
         format_hotp_value(hotp_value(secret, int(now) // 30)) if factor == "totp" else original[0]
     )
     assert submit(client, AUTH + "auth/2fa/reauthenticate", {"code": code}).status_code == 200
+    reauthenticated_at = time.time()
     recovery.instance.refresh_from_db()
     before_rotation = recovery.instance.data.copy()
     response = submit(client, RECOVERY, {})
@@ -81,7 +82,7 @@ def test_fresh_mfa_reauthentication_allows_recovery_code_rotation(
     else:
         assert viewed.status_code == 401
 
-    monkeypatch.setattr(time, "time", lambda: now + 301)
+    monkeypatch.setattr(time, "time", lambda: reauthenticated_at + 301)
     assert (
         submit(client, AUTH + "auth/reauthenticate", {"password": TEST_PASSWORD}).status_code == 403
     )
