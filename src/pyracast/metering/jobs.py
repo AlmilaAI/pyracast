@@ -472,8 +472,10 @@ def _write_days(
         for row in previous.values()
         if row.meter_publication_id is not None
     ]
-    notices = MeterWithdrawal.by_publication(pub_ids, now) if pub_ids else {}
     incoming_pub_id = receipt.publication.pk if receipt.publication is not None else None
+    if incoming_pub_id is not None:
+        pub_ids.append(incoming_pub_id)
+    notices = MeterWithdrawal.by_publication(pub_ids, now) if pub_ids else {}
     snapshots = []
     for day in daily:
         digest = hashlib.sha256(
@@ -482,11 +484,23 @@ def _write_days(
         known = previous.get(day.target_date)
         withdrawn_replace = (
             known is not None
-            and known.meter_publication_id is not None
-            and incoming_pub_id is not None
             and known.meter_publication_id != incoming_pub_id
-            and any(
-                w.overlaps_day(day.target_date) for w in notices.get(known.meter_publication_id, ())
+            and (
+                only_days is not None
+                or (
+                    known.meter_publication_id is not None
+                    and incoming_pub_id is not None
+                    and any(
+                        w.overlaps_day(day.target_date)
+                        for w in notices.get(known.meter_publication_id, ())
+                    )
+                )
+                or (
+                    incoming_pub_id is not None
+                    and any(
+                        w.overlaps_day(day.target_date) for w in notices.get(incoming_pub_id, ())
+                    )
+                )
             )
         )
         if (

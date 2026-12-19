@@ -511,3 +511,132 @@ def test_missing_replacement_days_decision_matrix() -> None:
     # Future withdrawal on S1 is not effective yet -> empty.
     future = WithdrawalSpan(start_d10, end_d10, as_of + timedelta(hours=1))
     assert missing_replacement_days([s1, s2], {1: [future]}, [snap_s1_d10], start_d10, as_of) == {}
+
+
+def test_chained_partial_withdrawals_are_independent_of_fallback_job_order() -> None:
+    d10 = date(2026, 10, 10)
+    start_d10 = datetime.combine(d10, time.min, TIMEZONE).astimezone(UTC)
+    h6 = start_d10 + timedelta(hours=6)
+    h12 = start_d10 + timedelta(hours=12)
+    as_of = datetime(2026, 11, 15, 0, 0, tzinfo=UTC)
+    t0 = datetime(2026, 10, 31, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 11, 2, 0, 0, tzinfo=UTC)
+    t3 = datetime(2026, 11, 3, 0, 0, tzinfo=UTC)
+
+    all_hours = _utc_hours(d10)
+    s0 = CandidateReceipt(100, 10, t0, t0, frozenset({d10}), {d10: all_hours})
+    s1 = CandidateReceipt(101, 1, t1, t1, frozenset({d10}), {d10: all_hours})
+    s2 = CandidateReceipt(102, 2, t2, t2, frozenset({d10}), {d10: all_hours})
+    s3 = CandidateReceipt(103, 3, t3, t3, frozenset({d10}), {d10: all_hours})
+
+    withdrawals = {
+        3: [WithdrawalSpan(start_d10, h12, as_of)],
+        2: [WithdrawalSpan(start_d10, h6, as_of)],
+    }
+
+    def reader_winners(snaps: Sequence[PrivateDaySnapshot]) -> dict[datetime, int | None]:
+        ranked = sorted(
+            snaps,
+            key=lambda s: (s.complete, s.collected_at, s.available_at, s.snapshot_id),
+            reverse=True,
+        )
+        winner = ranked[0]
+        winner_spans = withdrawals.get(winner.publication_id or -1, [])
+        chosen: dict[datetime, int | None] = {}
+        for snap in ranked:
+            own_spans = withdrawals.get(snap.publication_id or -1, [])
+            for hour in sorted(snap.hours):
+                if any(span.overlaps_hour(hour) for span in own_spans):
+                    continue
+                if snap is winner or any(span.overlaps_hour(hour) for span in winner_spans):
+                    chosen.setdefault(hour, snap.publication_id)
+        return chosen
+
+    def simulate_late(order: Sequence[int]) -> tuple[set[int | None], dict[datetime, int | None]]:
+        snaps: list[PrivateDaySnapshot] = []
+        by_id = {101: s1, 102: s2, 103: s3}
+        for step, rid in enumerate(order, start=1):
+            cand = by_id[rid]
+            if rid != 103:
+                needed = withdrawal_fallbacks(
+                    s3, [s1, s2, s3], withdrawals, snaps, start_d10, as_of
+                )
+                if d10 not in needed.get(rid, frozenset()):
+                    continue
+            snaps.append(
+                PrivateDaySnapshot(
+                    step, d10, cand.publication_id, True, cand.acquired_at, as_of, all_hours
+                )
+            )
+        assert withdrawal_fallbacks(s3, [s1, s2, s3], withdrawals, snaps, start_d10, as_of) == {}
+        return {snap.publication_id for snap in snaps}, reader_winners(snaps)
+
+    # First subscriber projected S1 -> S2 -> S3 in arrival order before withdrawals.
+    first_sub_snaps = [
+        PrivateDaySnapshot(1, d10, 1, True, t1, t1, all_hours),
+        PrivateDaySnapshot(2, d10, 2, True, t2, t2, all_hours),
+        PrivateDaySnapshot(3, d10, 3, True, t3, t3, all_hours),
+    ]
+    expected_winners = reader_winners(first_sub_snaps)
+    assert all(expected_winners[h] == 1 for h in _utc_hours(d10, range(0, 6)))
+    assert all(expected_winners[h] == 2 for h in _utc_hours(d10, range(6, 12)))
+    assert all(expected_winners[h] == 3 for h in _utc_hours(d10, range(12, 24)))
+    assert (
+        missing_replacement_days([s1, s2, s3], withdrawals, first_sub_snaps, start_d10, as_of) == {}
+    )
+
+    # Every execution order for a late subscriber ends with identical hourly winners.
+    for order in (
+        (103, 102, 101),
+        (103, 101, 102),
+        (102, 101, 103),
+        (101, 102, 103),
+        (101, 103, 102),
+        (102, 103, 101),
+    ):
+        pubs, winners = simulate_late(order)
+        assert pubs == {1, 2, 3}
+        assert winners == expected_winners
+
+    # First subscriber with skipped S2 and lower-ranked unwithdrawn S0 still restores S2.
+    first_with_skipped = [
+        PrivateDaySnapshot(1, d10, 10, True, t0, t0, all_hours),
+        PrivateDaySnapshot(2, d10, 1, True, t1, t1, all_hours),
+        PrivateDaySnapshot(3, d10, 3, True, t3, t3, all_hours),
+    ]
+    chained_with_s1_withdrawn = {
+        3: [WithdrawalSpan(start_d10, h12, as_of)],
+        2: [WithdrawalSpan(start_d10, h6, as_of)],
+        1: [WithdrawalSpan(start_d10, h12, as_of)],
+    }
+    assert missing_replacement_days(
+        [s0, s1, s2, s3], chained_with_s1_withdrawn, first_with_skipped, start_d10, as_of
+    ) == {102: frozenset({d10})}
+    first_after_restore = [
+        *first_with_skipped,
+        PrivateDaySnapshot(4, d10, 2, True, t2, as_of, all_hours),
+    ]
+    assert (
+        missing_replacement_days(
+            [s0, s1, s2, s3], chained_with_s1_withdrawn, first_after_restore, start_d10, as_of
+        )
+        == {}
+    )
+
+    # A lower-ranked legacy private snapshot (pub=None, collected_at < S1) does not suppress S1,
+    # and a withdrawal strictly before private_start needs no replacement.
+    older_legacy = PrivateDaySnapshot(9, d10, None, True, t0, t0, all_hours)
+    assert withdrawal_fallbacks(
+        s2, [s1, s2], {2: [WithdrawalSpan(start_d10, h6, as_of)]}, [older_legacy], start_d10, as_of
+    ) == {101: frozenset({d10})}
+    assert (
+        missing_replacement_days(
+            [s1, s2],
+            {2: [WithdrawalSpan(start_d10, h6, as_of)]},
+            [PrivateDaySnapshot(10, d10, 2, True, t2, t2, _utc_hours(d10, range(6, 24)))],
+            h6,
+            as_of,
+        )
+        == {}
+    )

@@ -94,53 +94,69 @@ def _span_days(spans: Sequence[WithdrawalSpan], zone: ZoneInfo) -> list[date]:
     return sorted(days)
 
 
-def _uncovered_withdrawn_hours(
+def _withdrawn_hours_on_day(
     day: date,
-    withdrawn_publication_id: int,
     withdrawn_spans: Sequence[WithdrawalSpan],
-    private_snaps_on_day: Sequence[PrivateDaySnapshot],
-    withdrawals_by_publication: Mapping[int, Sequence[WithdrawalSpan]],
     private_start_utc: datetime,
-    as_of: datetime,
     zone: ZoneInfo,
 ) -> set[datetime]:
     expected = day_expected_hours(day, private_start_utc, zone)
-    remaining = {
-        hour for hour in expected if any(span.overlaps_hour(hour) for span in withdrawn_spans)
-    }
-    if not remaining:
-        return set()
-    for snap in private_snaps_on_day:
-        if snap.publication_id == withdrawn_publication_id:
-            continue
-        snap_spans = _effective_spans(snap.publication_id, withdrawals_by_publication, as_of)
-        remaining -= _unwithdrawn_hours(snap.hours, snap_spans, private_start_utc)
-        if not remaining:
-            return set()
-    return remaining
+    return {hour for hour in expected if any(span.overlaps_hour(hour) for span in withdrawn_spans)}
 
 
 def _select_candidates_for_day(
     day: date,
     excluded_publication_id: int,
-    remaining: set[datetime],
+    withdrawn_hours: set[datetime],
+    private_snaps_on_day: Sequence[PrivateDaySnapshot],
     candidates: Sequence[CandidateReceipt],
     withdrawals_by_publication: Mapping[int, Sequence[WithdrawalSpan]],
     private_start_utc: datetime,
     as_of: datetime,
     selected: dict[int, set[date]],
 ) -> None:
+    def cand_rank(cand: CandidateReceipt) -> tuple[bool, datetime, datetime, int]:
+        return (day in cand.complete_days, cand.acquired_at, cand.recorded_at, cand.receipt_id)
+
     ranked = sorted(
         (cand for cand in candidates if cand.publication_id != excluded_publication_id),
-        key=lambda cand: (
-            day in cand.complete_days,
-            cand.acquired_at,
-            cand.recorded_at,
-            cand.receipt_id,
-        ),
+        key=cand_rank,
         reverse=True,
     )
-    uncovered = set(remaining)
+    if not ranked:
+        return
+
+    rank_by_pub: dict[int, tuple[bool, datetime, datetime, int]] = {}
+    for cand in ranked:
+        rank_by_pub.setdefault(cand.publication_id, cand_rank(cand))
+
+    private_coverage: list[tuple[PrivateDaySnapshot, frozenset[datetime]]] = []
+    for snap in private_snaps_on_day:
+        if snap.publication_id == excluded_publication_id:
+            continue
+        snap_spans = _effective_spans(snap.publication_id, withdrawals_by_publication, as_of)
+        hours = _unwithdrawn_hours(snap.hours, snap_spans, private_start_utc)
+        if hours:
+            private_coverage.append((snap, hours))
+
+    def privately_covered_at_or_above(
+        cand: CandidateReceipt, rank: tuple[bool, datetime, datetime, int]
+    ) -> set[datetime]:
+        covered: set[datetime] = set()
+        for snap, hours in private_coverage:
+            if snap.publication_id == cand.publication_id:
+                covered |= hours
+            elif snap.publication_id is not None and snap.publication_id in rank_by_pub:
+                if rank_by_pub[snap.publication_id] >= rank:
+                    covered |= hours
+            elif (snap.complete, snap.collected_at) >= (
+                day in cand.complete_days,
+                cand.acquired_at,
+            ):
+                covered |= hours
+        return covered
+
+    uncovered = set(withdrawn_hours)
     for cand in ranked:
         if not uncovered:
             break
@@ -151,7 +167,8 @@ def _select_candidates_for_day(
         supplied = cand_hours & uncovered
         if not supplied:
             continue
-        selected.setdefault(cand.receipt_id, set()).add(day)
+        if supplied - privately_covered_at_or_above(cand, cand_rank(cand)):
+            selected.setdefault(cand.receipt_id, set()).add(day)
         uncovered -= supplied
 
 
@@ -173,22 +190,14 @@ def withdrawal_fallbacks(
         snaps_by_day.setdefault(snap.target_date, []).append(snap)
     selected: dict[int, set[date]] = {}
     for day in _span_days(primary_spans, zone):
-        remaining = _uncovered_withdrawn_hours(
-            day,
-            primary.publication_id,
-            primary_spans,
-            snaps_by_day.get(day, ()),
-            withdrawals_by_publication,
-            private_start_utc,
-            as_of,
-            zone,
-        )
-        if not remaining:
+        withdrawn_hours = _withdrawn_hours_on_day(day, primary_spans, private_start_utc, zone)
+        if not withdrawn_hours:
             continue
         _select_candidates_for_day(
             day,
             primary.publication_id,
-            remaining,
+            withdrawn_hours,
+            snaps_by_day.get(day, ()),
             candidates,
             withdrawals_by_publication,
             private_start_utc,
@@ -227,22 +236,14 @@ def missing_replacement_days(
         winner_spans = _effective_spans(winner.publication_id, withdrawals_by_publication, as_of)
         if not winner_spans:
             continue
-        remaining = _uncovered_withdrawn_hours(
-            day,
-            winner.publication_id,
-            winner_spans,
-            day_snaps,
-            withdrawals_by_publication,
-            private_start_utc,
-            as_of,
-            zone,
-        )
-        if not remaining:
+        withdrawn_hours = _withdrawn_hours_on_day(day, winner_spans, private_start_utc, zone)
+        if not withdrawn_hours:
             continue
         _select_candidates_for_day(
             day,
             winner.publication_id,
-            remaining,
+            withdrawn_hours,
+            day_snaps,
             candidates,
             withdrawals_by_publication,
             private_start_utc,
