@@ -1167,20 +1167,32 @@ jobs:
         if: github.event_name == 'merge_group'
         run: python3 -m scripts.merge_queue
       - name: Validate Sonar configuration
-        env:
+        env: &sonar-configuration
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
         run: python3 scripts/sonar_configuration.py
       # SonarQube Cloud reads a merge group as main, and its Free plan analyses no other branch,
       # so the queue commit is analysed as its pull request into main.
-      - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
-          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
-        with:
+      - name: Run Sonar scan
+        id: scan_first
+        continue-on-error: true
+        timeout-minutes: 7
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env: *sonar-configuration
+        with: &sonar-scan-inputs
           args: ${{ github.event_name == 'merge_group' && format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} -Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, steps.queued.outputs.branch) || '' }}
+      - name: Wait before retrying Sonar scan
+        id: scan_wait
+        if: ${{ success() && steps.scan_first.outcome != 'success' }}
+        run: sleep 30
+      - name: Run Sonar scan (retry)
+        id: scan_retry
+        if: ${{ success() && steps.scan_first.outcome != 'success' && steps.scan_wait.outcome == 'success' }}
+        timeout-minutes: 7
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env: *sonar-configuration
+        with: *sonar-scan-inputs
 
   ci_result:
     name: CI result
