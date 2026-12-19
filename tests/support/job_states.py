@@ -101,11 +101,11 @@ from pyracast.metering.official_schedules import (
     revoke_official_schedule,
 )
 from pyracast.metering.period_store import PlatformMeterStore, Receipt
-from pyracast.metering.requirements import open_meter_incidents
-from pyracast.metering.subscriptions import (
+from pyracast.metering.requirements import (
     fully_withdrawn_editions_for_feed,
-    private_start,
+    open_meter_incidents,
 )
+from pyracast.metering.subscriptions import private_start
 from pyracast.plants.models import MeasurementBasis, PlantConfiguration
 from tests.support.meter_acquisition import Fetcher, FixtureMeter, ProductionAdmission
 from tests.support.official_schedule_jobs import JobProvider
@@ -1365,6 +1365,8 @@ def seed_completed_meter_history(
         )
         resolved_incidents: list[MeterIncident] = []
         for incident in open_incidents:
+            if incident.period_id is None:
+                continue
             matched_tx = tx_by_scope.get(
                 (incident.period_id, incident.collection_id, incident.required_edition)
             )
