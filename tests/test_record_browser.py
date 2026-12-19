@@ -24,6 +24,7 @@ CHANGELISTS = (
     "notifications_notificationdelivery",
     "accounts_workspaceadminchange",
     "accounts_workspacememberremoval",
+    "plants_methodissue",
 )
 
 

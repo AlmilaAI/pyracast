@@ -20,6 +20,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
+    MethodIssue,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -29,6 +30,8 @@ from pyracast.platform_admin.records import LIVE_ROWS
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
+from tests.support.method_email import TOMORROW, issue
+from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT, member_set, saved
 from tests.support.plant_operations import make_plant
 from tests.support.support_visits import (
@@ -69,6 +72,7 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
     )
     snapshot = saved(system)
     (delivery,) = enqueue_due(SLOT)
+    facts = enroll(system, plant, monkeypatch)
     return {
         Region: system.region,
         RegionLocationChangeRequest: RegionLocationChangeRequest.objects.create(
@@ -90,6 +94,7 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
         CalibrationActivation: CalibrationActivation.objects.create(
             plant=plant, configuration=configuration, calibration=run
         ),
+        MethodIssue: issue(facts, TOMORROW, NOW, 12.5),
         PlantEvent: PlantEvent.objects.filter(plant=plant).earliest("pk"),
     }
 

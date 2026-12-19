@@ -53,6 +53,7 @@ COUNTERS = [
     ("overdue_calibrations", "action", "calibrations"),
     ("interrupted_calibrations", "action", "calibrations"),
     ("failed_calibrations", "review", "calibrations"),
+    ("delayed_shadow_updates", "delay", "plants"),
 ]
 
 

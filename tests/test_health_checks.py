@@ -1,20 +1,23 @@
 import uuid
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob
-from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.method_forecasts.scheduler import pending_method_job_ids
 from pyracast.notifications.jobs import pending_notification_ids
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.orchestration.delivery_health import CHECKS, Window, check, delivery_health, listed
-from pyracast.platform_admin.health import PRESENTATION
-from tests.support.delivery_health import NOW
+from pyracast.plants.layout import LAYOUT_REFUSALS
+from pyracast.platform_admin.health import PRESENTATION, summarize_health
+from pyracast.regions.models import Region
+from tests.support.delivery_health import NOW, dispatched, recent_forecast
 from tests.support.domain import make_system
-from tests.support.method_issues import neutral_plant
+from tests.support.method_email import issue
+from tests.support.method_issues import enroll, neutral_plant
 from tests.support.notifications import freeze
 
 LAG = timedelta(minutes=5)
@@ -104,3 +107,132 @@ def test_listed_morning_updates_are_jobs_the_dispatcher_publishes(
         regions = set(listed(check(key), window).values_list("pk", flat=True))
         assert len(regions) == report.counts[key] == 1, key
         assert regions <= published, key
+
+
+@pytest.mark.django_db(transaction=True)
+def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_and_morning_alarms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.scheduler import SHADOW_DUE_AFTER
+
+    due_after = SHADOW_DUE_AFTER
+    assert due_after == timedelta(minutes=60)
+    morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
+    shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
+    system, plant = neutral_plant(monkeypatch)
+    Region.objects.filter(pk=system.region.pk).update(approved_at=morning_ref - timedelta(days=4))
+    facts = enroll(system, plant, monkeypatch, at=morning_ref - timedelta(days=4))
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    issue(facts, date(2026, 12, 20), morning_ref, 10.0)
+    issue(facts, date(2026, 12, 21), morning_ref, 10.0)
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=morning_ref,
+        phase=SlotPhase.WINDOW,
+        available_at=morning_ref,
+        status=SlotStatus.SUCCEEDED,
+        finished_at=morning_ref + timedelta(minutes=5),
+    )
+
+    def report_at(at: datetime):
+        dispatched(at)
+        recent_forecast(system, at=at)
+        return delivery_health(at, LAG)
+
+    # (a) Before 10:15 + SHADOW_DUE_AFTER (11:14:59 UTC): not delayed.
+    before_grace = shadow_slot + SHADOW_DUE_AFTER - timedelta(seconds=1)
+    before = report_at(before_grace)
+    assert before.counts["delayed_shadow_updates"] == 0
+    assert listed(check("delayed_shadow_updates"), Window(before_grace, LAG)).count() == 0
+
+    # (b) At and after 11:15:00 UTC: missing job surfaces delayed_shadow_updates = 1, no alarm.
+    for due_at in (
+        shadow_slot + SHADOW_DUE_AFTER,
+        shadow_slot + SHADOW_DUE_AFTER + timedelta(minutes=5),
+    ):
+        missing = report_at(due_at)
+        assert missing.counts["delayed_shadow_updates"] == 1
+        assert missing.alarms == {}
+        assert missing.healthy is True
+        assert list(
+            listed(check("delayed_shadow_updates"), Window(due_at, LAG)).values_list(
+                "pk", flat=True
+            )
+        ) == [system.region.pk]
+        summary = summarize_health(missing)
+        assert [(c.key, c.category, c.count) for c in summary.checks] == [
+            ("delayed_shadow_updates", "delay", 1)
+        ]
+
+    # Open overdue, interrupted, failed attempts_exhausted, and post-midnight stale/superseded
+    # shadow jobs all surface delayed_shadow_updates without tripping morning method alarms.
+    at_check = shadow_slot + SHADOW_DUE_AFTER + timedelta(minutes=5)
+    for case_at, job_fields in (
+        (
+            at_check,
+            {"status": SlotStatus.PENDING, "available_at": shadow_slot, "last_error": ""},
+        ),
+        (
+            at_check,
+            {
+                "status": SlotStatus.RUNNING,
+                "available_at": shadow_slot,
+                "lease_token": uuid.uuid4(),
+                "lease_expires_at": at_check - timedelta(minutes=1),
+                "last_error": "",
+            },
+        ),
+        (
+            at_check,
+            {
+                "status": SlotStatus.FAILED,
+                "available_at": shadow_slot,
+                "last_error": "attempts_exhausted",
+                "finished_at": at_check - timedelta(minutes=1),
+            },
+        ),
+        (
+            datetime(2026, 12, 20, 21, 5, tzinfo=UTC),
+            {
+                "status": SlotStatus.STALE,
+                "available_at": shadow_slot,
+                "last_error": "superseded",
+                "finished_at": datetime(2026, 12, 20, 21, 0, tzinfo=UTC),
+            },
+        ),
+    ):
+        MethodSlotJob.objects.filter(plant=plant, phase=SlotPhase.SHADOW).delete()
+        MethodSlotJob.objects.create(
+            plant=plant, slot_at=shadow_slot, phase=SlotPhase.SHADOW, **job_fields
+        )
+        rep = report_at(case_at)
+        assert rep.counts["delayed_shadow_updates"] == 1, job_fields
+        assert rep.alarms == {}, job_fields
+        assert rep.counts["overdue_method_jobs"] == 0, job_fields
+        assert rep.counts["interrupted_method_jobs"] == 0, job_fields
+        assert rep.counts["failed_method_jobs"] == 0, job_fields
+        # Compiled counts match listed() across every check including delayed_shadow_updates.
+        window = Window(case_at, LAG)
+        for item in CHECKS:
+            if not item.per_account:
+                assert rep.counts[item.key] == listed(item, window).count(), (item.key, job_fields)
+
+    # (c) Clean terminals clear delayed_shadow_updates.
+    for clean_fields in (
+        {"status": SlotStatus.SUCCEEDED, "last_error": ""},
+        {"status": SlotStatus.NO_NEW_RUN, "last_error": ""},
+        {"status": SlotStatus.NO_NEW_RUN, "last_error": "no_baseline"},
+        {"status": SlotStatus.FAILED, "last_error": LAYOUT_REFUSALS[0]},
+    ):
+        MethodSlotJob.objects.filter(plant=plant, phase=SlotPhase.SHADOW).delete()
+        MethodSlotJob.objects.create(
+            plant=plant,
+            slot_at=shadow_slot,
+            phase=SlotPhase.SHADOW,
+            available_at=shadow_slot,
+            finished_at=shadow_slot + timedelta(minutes=5),
+            **clean_fields,
+        )
+        rep = report_at(at_check)
+        assert rep.counts["delayed_shadow_updates"] == 0, clean_fields
+        assert listed(check("delayed_shadow_updates"), Window(at_check, LAG)).count() == 0

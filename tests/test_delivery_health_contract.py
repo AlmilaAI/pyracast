@@ -64,6 +64,7 @@ COUNTERS = (
     "failed_metering",
     "saved_forecast_notifications",
     "paused_notifications",
+    "delayed_shadow_updates",
 )
 
 
