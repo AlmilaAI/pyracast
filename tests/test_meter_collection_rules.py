@@ -10,6 +10,13 @@ from pyracast.metering.jobs import day_readings_complete, expected_day_hours
 from pyracast.metering.models import EpiasSourceKind
 from pyracast.metering.periods import lost_coverage_edition_id
 from pyracast.metering.requirements import _fully_withdrawn_from_rows, supersedes_generation
+from pyracast.metering.withdrawal_fallbacks import (
+    CandidateReceipt,
+    PrivateDaySnapshot,
+    WithdrawalSpan,
+    day_expected_hours,
+    withdrawal_fallbacks,
+)
 from pyracast.method_forecasts.projection_priority import (
     IncomingDay,
     KnownDay,
@@ -264,3 +271,107 @@ def test_lost_coverage_edition_id_decision_matrix() -> None:
     # Superset of prior partial hours is allowed; dropping one hour from second half quarantines.
     assert lost_coverage_edition_id(24, all_hours[:13], [(1, first_half, ())]) is None
     assert lost_coverage_edition_id(24, second_half[:-1], [(1, second_half, ())]) == 1
+
+
+def _utc_hours(day: date, hours: range = range(24)) -> frozenset[datetime]:
+    midnight = datetime.combine(day, time.min, TIMEZONE)
+    return frozenset((midnight + timedelta(hours=h)).astimezone(UTC) for h in hours)
+
+
+def test_withdrawal_fallbacks_decision_matrix() -> None:
+    d10 = date(2026, 10, 10)
+    d11 = date(2026, 10, 11)
+    start_d10 = datetime.combine(d10, time.min, TIMEZONE).astimezone(UTC)
+    mid_d10 = start_d10 + timedelta(hours=12)
+    end_d10 = start_d10 + timedelta(hours=24)
+    start_d11 = end_d10
+    end_d11 = start_d11 + timedelta(hours=24)
+    as_of = datetime(2026, 11, 15, 0, 0, tzinfo=UTC)
+
+    t1 = datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 11, 2, 0, 0, tzinfo=UTC)
+    t3 = datetime(2026, 11, 3, 0, 0, tzinfo=UTC)
+
+    s1 = CandidateReceipt(
+        101, 1, t1, t1, frozenset({d10, d11}), {d10: _utc_hours(d10), d11: _utc_hours(d11)}
+    )
+    s2 = CandidateReceipt(
+        102, 2, t2, t2, frozenset({d10, d11}), {d10: _utc_hours(d10), d11: _utc_hours(d11)}
+    )
+    s3 = CandidateReceipt(103, 3, t3, t3, frozenset({d10}), {d10: _utc_hours(d10)})
+
+    # Fast path: no effective withdrawal on primary -> empty.
+    future_span = WithdrawalSpan(start_d10, end_d10, as_of + timedelta(hours=1))
+    assert withdrawal_fallbacks(s2, [s1, s2], {2: [future_span]}, [], start_d10, as_of) == {}
+
+    # Single-day withdrawal selects earlier candidate for d10 only (never ordinary gap d11).
+    w_s3_full = WithdrawalSpan(start_d10, end_d10, as_of)
+    assert withdrawal_fallbacks(s3, [s1, s2, s3], {3: [w_s3_full]}, [], start_d10, as_of) == {
+        102: frozenset({d10})
+    }
+
+    # Chained withdrawal S3 -> S2 -> S1: S3 withdrawn all day, S2 withdrawn [00:00, 12:00).
+    w_s2_first_half = WithdrawalSpan(start_d10, mid_d10, as_of)
+    assert withdrawal_fallbacks(
+        s3,
+        [s1, s2, s3],
+        {3: [w_s3_full], 2: [w_s2_first_half]},
+        [],
+        start_d10,
+        as_of,
+    ) == {102: frozenset({d10}), 101: frozenset({d10})}
+
+    # Already covered by subscriber's unwithdrawn private snapshot -> no fallback needed.
+    private_s1 = PrivateDaySnapshot(1, d10, 1, True, t1, t1, _utc_hours(d10))
+    assert (
+        withdrawal_fallbacks(
+            s2,
+            [s1, s2],
+            {2: [WithdrawalSpan(start_d10, end_d10, as_of)]},
+            [private_s1],
+            start_d10,
+            as_of,
+        )
+        == {}
+    )
+
+    # Clipped private_start after withdrawn span -> nothing needed for that subscriber.
+    assert (
+        withdrawal_fallbacks(
+            s2,
+            [s1, s2],
+            {2: [WithdrawalSpan(start_d10, mid_d10, as_of)]},
+            [],
+            mid_d10,
+            as_of,
+        )
+        == {}
+    )
+    assert len(day_expected_hours(d10, mid_d10)) == 12
+
+    # Exhausted candidates (all withdrawn or same publication) -> empty.
+    assert (
+        withdrawal_fallbacks(
+            s2,
+            [s1, s2],
+            {
+                2: [WithdrawalSpan(start_d10, end_d10, as_of)],
+                1: [WithdrawalSpan(start_d10, end_d10, as_of)],
+            },
+            [],
+            start_d10,
+            as_of,
+        )
+        == {}
+    )
+
+    # Ordinary gap in primary (d11 missing from s3, NOT withdrawn) is never filled by s1/s2.
+    assert withdrawal_fallbacks(
+        s3,
+        [s1, s2, s3],
+        {3: [WithdrawalSpan(start_d10, mid_d10, as_of)]},
+        [],
+        start_d10,
+        as_of,
+    ) == {102: frozenset({d10})}
+    assert start_d11 < end_d11
