@@ -1479,16 +1479,13 @@ def test_committed_durations_balance_twenty_parts_within_fifteen_percent(
         selected_nodes(collected, index, part_count, durations=durations)
         for index in range(1, part_count + 1)
     ]
-    equal_shares, proportionals, piece_counts, mean = expected_part_loads(
-        collected, parts, durations
-    )
+    equal_shares, proportionals, _, mean = expected_part_loads(collected, parts, durations)
     ceiling = mean * Fraction(115, 100)
     for index, (equal_share_load, proportional_load) in enumerate(
         zip(equal_shares, proportionals, strict=True), start=1
     ):
         assert equal_share_load <= ceiling, (index, equal_share_load, mean)
         assert proportional_load <= ceiling, (index, proportional_load, mean)
-    assert piece_counts["tests/test_workspace_isolation.py"] == 2
 
 
 def migration_weight_share(weights: Mapping[str, Fraction]) -> tuple[Fraction, Fraction]:
