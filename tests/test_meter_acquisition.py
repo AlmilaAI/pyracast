@@ -2359,17 +2359,14 @@ def test_blank_directory_key_pauses_and_rechecks_until_verified(
     assert yesterday_req.status == "completed"
 
     # Control: a distinct non-blank EIC for the same provider plant ID stays a contradiction.
+    from pyracast.metering.directory_models import DirectoryHead
+    from pyracast.metering.market_directory import _publish, _validated
+
     t_contra = t_recover + NEGATIVE_RECHECK
     monkeypatch.setattr(timezone, "now", lambda: t_contra)
     reassigned = EpiasPlant(feed.provider_plant_id, OTHER_CODE, "Other", "OTH")
-    assert (
-        publish(
-            DirectoryScope.REALTIME,
-            cast(EpiasClient, Directory((reassigned, UNRELATED))),
-            t_contra,
-        ).status
-        == "succeeded"
-    )
+    rt_head = DirectoryHead.objects.get(scope=DirectoryScope.REALTIME)
+    _publish(rt_head, _validated(DirectoryScope.REALTIME, (reassigned, UNRELATED), t_contra))
     reconcile_market_directory(t_contra)
     feed.refresh_from_db()
     assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_contradiction")

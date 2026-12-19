@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 
 from django.db import models, transaction
@@ -87,11 +87,29 @@ _feed_errors = Deferrals(BACK_OFF)
 type Heads = dict[DirectoryScope, DirectoryEdition]
 
 
+def directory_fault(
+    expected_eic: str,
+    provider_plant_id: int,
+    matched_ids: Sequence[int],
+    provider_match_key: str | None,
+) -> Fault | None:
+    if len(matched_ids) == 1 and matched_ids[0] == provider_plant_id:
+        return None
+    normalized = provider_match_key.strip() if provider_match_key is not None else ""
+    if normalized and normalized != expected_eic:
+        return Fault.CONTRADICTION
+    if len(matched_ids) > 1:
+        return Fault.AMBIGUOUS
+    if len(matched_ids) == 1:
+        return Fault.CONTRADICTION
+    return Fault.OMITTED
+
+
 def feed_directory_fault(
     edition: DirectoryEdition, eic: str, provider_plant_id: int
 ) -> Fault | None:
-    matched = entries(edition, eic)
-    if len(matched) == 1 and matched[0].id == provider_plant_id:
+    matched_ids = [row.id for row in entries(edition, eic)]
+    if len(matched_ids) == 1 and matched_ids[0] == provider_plant_id:
         return None
     by_id = (
         DirectoryEntry.objects.filter(
@@ -101,13 +119,7 @@ def feed_directory_fault(
         .values_list("match_eic", flat=True)
         .first()
     )
-    if by_id is not None and by_id != eic:
-        return Fault.CONTRADICTION
-    if len(matched) > 1:
-        return Fault.AMBIGUOUS
-    if len(matched) == 1:
-        return Fault.CONTRADICTION
-    return Fault.OMITTED
+    return directory_fault(eic, provider_plant_id, matched_ids, by_id)
 
 
 def block_feed_for_directory(feed: MeterCollection, fault: Fault, now: datetime) -> None:
