@@ -5,8 +5,6 @@ from django.db.migrations.operations.base import Operation
 
 import pyracast.db
 
-# The morning grid of this release, frozen so that a later grid change cannot alter the backfill.
-
 
 class Migration(migrations.Migration):
     retired_data: ClassVar[bool] = True

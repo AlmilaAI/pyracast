@@ -45,11 +45,6 @@ DISCONNECT_CAUSES = [
 DISCONNECT_CAUSE_VALUES = ["", *(value for value, _ in DISCONNECT_CAUSES)]
 
 
-# Read-only classification of the pre-migration schema (plants 0026, metering 0017).
-# Assigns every stored row in connection revisions, configurations, observations, connections,
-# lookups, verifications and active plants with declared codes to exactly one outcome.
-
-
 class Migration(migrations.Migration):
     retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [

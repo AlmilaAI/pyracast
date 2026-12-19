@@ -4,7 +4,6 @@ from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
 KINDS = ("current", "saved_complete", "saved_partial", "unavailable")
-# Deliveries read per round trip: a rendered message can hold a whole workbook.
 
 
 class Migration(migrations.Migration):

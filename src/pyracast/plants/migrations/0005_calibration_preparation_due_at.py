@@ -18,6 +18,4 @@ class Migration(migrations.Migration):
             name="calibration_preparation_due_at",
             field=models.DateTimeField(blank=True, null=True),
         ),
-        # Backfill: an inline preparation that failed before this release left no trace, so
-        # every configured plant gets one request; unchanged input prepares no new run.
     ]

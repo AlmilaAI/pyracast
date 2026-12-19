@@ -4,8 +4,6 @@ import django.db.models.deletion
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
-# A pin beyond the id column's range names no membership; tie 0 keeps it naming none.
-
 
 class Migration(migrations.Migration):
     retired_data: ClassVar[bool] = True

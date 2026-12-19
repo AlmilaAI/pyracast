@@ -16,7 +16,6 @@ class Migration(migrations.Migration):
             name="updated_at",
             field=models.DateTimeField(null=True),
         ),
-        # Backfill: the last change of a stored submission is unknown; it starts at creation.
         migrations.AlterField(
             model_name="plantsubmission",
             name="updated_at",

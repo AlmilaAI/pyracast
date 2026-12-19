@@ -90,8 +90,9 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
   After production has applied a migration, its one-time data code (`RunPython` repairs, refusals, reverse
   code and data `RunSQL`) may be retired in place by setting `retired_data = True` on its `Migration` class
   and removing any test that only re-ran it in the same change, while keeping the file name, dependencies,
-  schema operations and real seeds. `migrate` refuses non-empty databases missing retired-data migrations and
-  backward plans that would unapply them ([release-pipeline.md](flows/release-pipeline.md)).
+  schema operations and real seeds. `migrate` refuses any database that holds more than a fresh build's seed
+  rows while missing retired-data migrations, and any backward plan that would unapply them
+  ([release-pipeline.md](flows/release-pipeline.md)).
 - The database enforces what must never break; objects a model cannot declare live in
   `src/pyracast/schema_objects.py`. This is no row-level security: direct SQL never creates business records.
 - Acquisitions are immutable snapshots and corrections append revisions; a published forecast keeps the

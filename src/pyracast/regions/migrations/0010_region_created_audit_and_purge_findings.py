@@ -30,9 +30,6 @@ ACTIONS = [
     ("provider_cooldown_cleared", "Provider request pause cleared"),
 ]
 
-# A purge that started before this release lists what is left of its region; the rows an
-# earlier cycle removed are gone.
-
 
 class Migration(migrations.Migration):
     retired_data: ClassVar[bool] = True
@@ -47,7 +44,6 @@ class Migration(migrations.Migration):
             model_name="auditevent",
             name="auditevent_action_chk",
         ),
-        # Reversing drops the creation events, which the earlier vocabulary refuses.
         migrations.AlterField(
             model_name="auditevent",
             name="action",

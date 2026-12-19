@@ -9,9 +9,7 @@ from psycopg import sql
 
 MigrationKey = tuple[str, str]
 
-# Tables populated by the five retained seeding migrations, with their introduced/dropped keys
-# and seeded row ceilings. Used to recognize an interrupted fresh bootstrap without per-prefix
-# column sets or row constants.
+# (introduced_key, dropped_key, table_name, max_seed_rows) for each table seeded during migrations.
 _SEED_LIMITS: tuple[tuple[MigrationKey, MigrationKey | None, str, int], ...] = (
     (("hosted_weather", "0003_weather_history"), None, "hosted_weather_weatherhistorysettings", 1),
     (

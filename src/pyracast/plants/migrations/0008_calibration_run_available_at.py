@@ -16,6 +16,4 @@ class Migration(migrations.Migration):
             name="available_at",
             field=models.DateTimeField(null=True),
         ),
-        # When a requeued run started waiting again is unknown, so it waits from the upgrade;
-        # every other row keeps null, which reads as its creation.
     ]
