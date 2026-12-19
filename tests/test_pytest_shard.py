@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Mapping
 from fractions import Fraction
 from html import unescape
 from math import ceil
@@ -1488,6 +1489,56 @@ def test_committed_durations_balance_twenty_parts_within_fifteen_percent(
         assert equal_share_load <= ceiling, (index, equal_share_load, mean)
         assert proportional_load <= ceiling, (index, proportional_load, mean)
     assert piece_counts["tests/test_invariant_migrations.py"] == 2
+
+
+def migration_weight_share(weights: Mapping[str, Fraction]) -> tuple[Fraction, Fraction]:
+    migration_weight = sum(
+        (
+            weight
+            for module, weight in weights.items()
+            if Path(module).stem.endswith(("_migration", "_migrations"))
+        ),
+        Fraction(0),
+    )
+    total_weight = sum(weights.values(), Fraction(0))
+    return migration_weight, total_weight
+
+
+def test_migration_modules_stay_within_five_percent_of_suite_weight(
+    collected_repository_inventory: list[str],
+) -> None:
+    project = Path(__file__).resolve().parents[1]
+    weights, _, _ = expected_module_weights(collected_repository_inventory, project / DURATIONS)
+    migration_weight, total_weight = migration_weight_share(weights)
+    assert total_weight > 0
+    share_percent = float(migration_weight * 100 / total_weight)
+    assert migration_weight * 20 <= total_weight, (
+        f"Migration test modules weigh {float(migration_weight):.3f}s of "
+        f"{float(total_weight):.3f}s ({share_percent:.2f}% > 5.00%). "
+        "Retire applied migration data code (marking retired_data = True) and tests that only "
+        "re-run applied migrations."
+    )
+
+
+@pytest.mark.parametrize(
+    ("migration_seconds", "other_seconds", "within_ceiling"),
+    [
+        (Fraction(0), Fraction(100), True),
+        (Fraction(5), Fraction(95), True),
+        (Fraction(501, 100), Fraction(9499, 100), False),
+    ],
+    ids=["zero-percent", "exact-five-percent", "above-five-percent"],
+)
+def test_migration_share_ceiling_allows_five_percent_and_refuses_above(
+    migration_seconds: Fraction, other_seconds: Fraction, within_ceiling: bool
+) -> None:
+    migration_weight, total_weight = migration_weight_share(
+        {
+            "tests/test_ledgered_migrations.py": migration_seconds,
+            "tests/test_api.py": other_seconds,
+        }
+    )
+    assert (migration_weight * 20 <= total_weight) is within_ceiling
 
 
 VOCABULARY = "tests/test_vocabulary_migrations.py"
