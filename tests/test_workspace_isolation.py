@@ -5,7 +5,6 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from functools import cache
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
@@ -136,6 +135,7 @@ from tests.support.workspace_isolation import (
     SUPPORT_READS,
     Actor,
     Applicant,
+    Attempt,
     Call,
     Comparison,
     Form,
@@ -151,8 +151,10 @@ from tests.support.workspace_isolation import (
     control_run,
     copied_history,
     database_fingerprint,
+    decode_baseline,
     directory_digests,
     drain,
+    encode_baseline,
     enroll_at_covered_point,
     held_weather,
     meter_horizon_sampled,
@@ -164,7 +166,9 @@ from tests.support.workspace_isolation import (
     rows_as_json,
     sample_cold_entry,
     sample_meter_horizon,
+    seed_older_weather_history,
     session_rows,
+    shared_baseline,
     start_weather,
     weather_attempts,
 )
@@ -1136,7 +1140,7 @@ def test_market_results_require_current_workspace_authority(
 
 
 def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
-    if index == 7:
+    if index == 8:
         PlantRegimeEvidence.objects.create(
             plant=b.plant,
             kind="epdk_licence",
@@ -1145,7 +1149,6 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
             checked_at=timezone.now(),
         )
         b.approve(operator)
-    elif index == 8:
         _archive_plan(
             b.plant, MORNING.date() - timedelta(days=1), timezone.now() - timedelta(minutes=13), 22
         )
@@ -1155,13 +1158,15 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
     elif index == 9:
         suspended = decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
         assert suspended
-    elif index == 10:
+    elif index == 11:
         b.approve(operator)
-    elif index in (11, 13, 76):
         b.bin()
-    elif index in (12, 14):
+    elif index == 14:
+        b.restore()
+        b.bin()
         b.restore()
     elif index == 77:
+        b.bin()
         purged = purge_expired(timezone.now() + timedelta(days=31))
         assert purged == {"plants": 1, "regions": 1}
 
@@ -1323,8 +1328,28 @@ def _run_history(
     first_day = OLDER_START if extended else FIRST_DAY
     dedicated = history.startswith("directory_")
     # Finish the replacement before issuance so both histories pin the same committed attempts.
+    warm_tick = (1,) if history in ("warm", "former") else ()
     replacement = (54,) if publications is not None else ()
-    for index in (*range(15), 35, *replacement, 55, 65, 75, 76, 77, 2880):
+    for index in (
+        0,
+        *warm_tick,
+        2,
+        3,
+        4,
+        5,
+        6,
+        8,
+        9,
+        11,
+        14,
+        35,
+        *replacement,
+        55,
+        65,
+        75,
+        77,
+        2880,
+    ):
         if dedicated and index not in {0, 2, 3, 4, 5, 6, 35, 55, 65, 75, 77, 2880}:
             continue
         at = start + timedelta(minutes=index)
@@ -1418,11 +1443,17 @@ def _run_history(
         if index == 2880 and archive_plan:
             age = timedelta(hours=1, minutes=17)
             _archive_plan(a.plant, MORNING.date() + timedelta(days=1), clock.now - age, 12)
+        if patch is not None and (index == 14 or (dedicated and index == 35)):
+            seed_older_weather_history(clock.now, extended=extended)
         if publications is not None and index in (6, 8, 35, 54):
             from tests.support.workspace_isolation import collect_meter_editions
 
             collect_meter_editions(publications, index, a, b if history == "connected" else None)
-        else:
+        elif (
+            index != 4
+            and (index != 0 or Plant.objects.exists())
+            and not (publications is not None and index == 3)
+        ):
             drain(clock)
         if index == 75 and patch is not None:
             check_settled_view()
@@ -2128,16 +2159,24 @@ def _comparison_workbook(a: Applicant, canonical: Comparison) -> tuple[str, dict
     return canonical.text(export["Content-Disposition"]), canonical.workbook(export.content)
 
 
-@pytest.fixture(scope="module")
-def solo_run() -> Callable[[], dict[str, Any]]:
+@pytest.fixture(scope="session")
+def solo_run(
+    tmp_path_factory: pytest.TempPathFactory, worker_id: str
+) -> Callable[[], dict[str, Any]]:
     # Build the reference under the same per-test clock, network guard and workbook fixture.
-    @cache
-    def alone() -> dict[str, Any]:
+    def build() -> dict[str, Any]:
         reference, result = _histories("alone")
         assert reference is None
         return result
 
-    return alone
+    return shared_baseline("solo_run", build, tmp_path_factory, worker_id)
+
+
+@pytest.fixture(scope="session")
+def warm_run(
+    tmp_path_factory: pytest.TempPathFactory, worker_id: str
+) -> Callable[[], dict[str, Any]]:
+    return shared_baseline("warm_run", lambda: _twin("warm"), tmp_path_factory, worker_id)
 
 
 def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> dict[str, Any]:
@@ -2203,12 +2242,13 @@ def test_private_results_survive_neighboring_plant_histories(
     settings: LazySettings,
     stable_workbook: None,
     solo_run: Callable[[], dict[str, Any]],
+    warm_run: Callable[[], dict[str, Any]],
     history: str,
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
     # Compare the same public feed age with and without a former subscriber.
-    baseline = _twin("warm") if history == "former" else solo_run()
+    baseline = warm_run() if history == "former" else solo_run()
     reference, together = _histories(history)
     assert reference is None
     if history == "former":
@@ -2682,13 +2722,14 @@ def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     stable_workbook: None,
+    warm_run: Callable[[], dict[str, Any]],
 ) -> None:
     from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
     from tests.support.workspace_isolation import rows_as_json
 
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    expected = _with_existing_feed(_twin("warm"))
+    expected = _with_existing_feed(warm_run())
     actual = _twin("former", finish_review=True)
     for key in expected.keys() - {"observations"}:
         assert actual[key] == expected[key], key
@@ -3048,6 +3089,55 @@ def test_report_references_keep_digit_leading_names_and_adjacent_numbers() -> No
     report = Comparison(User(), {Tenant: [{"id": 1}], Region: [{"id": 27}]})
     assert report.text("pyracast-w1-west-p27-1-1-cam.xlsx") == "pyracast-w1-west-p1-1-1-cam.xlsx"
     assert report.text("West (#1) · Plant (#27)") == "West (#1) · Plant (#1)"
+
+
+def test_shared_baseline_round_trips_plain_values_across_workers(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    from pyracast.platform_admin.read_models import IssueAction
+
+    sample: dict[str, Any] = {
+        "bytes": b"xlsx-bytes",
+        "datetime": MORNING,
+        "date": FIRST_DAY,
+        "decimal": Decimal("12.50"),
+        "tuple": ("a", 1, None, True),
+        "observations": {("table_a", "1"): "digest"},
+        "nested": {"__type__": "literal", "list": [1, 2.5]},
+        "waiting": (WaitingStep.PLAN_LINK_REVIEW,),
+        "actions": (IssueAction(label="Review", url="/admin/plants/1/"),),
+        "calls": [
+            Attempt(
+                endpoint="realtime-generation",
+                identity=71,
+                period=("2026-08-18T00:00:00+03:00", "2026-08-18T23:00:00+03:00"),
+                retry=False,
+                at=CONNECTION_TIME,
+                status=200,
+                page=1,
+                kind="acquire_meter_period",
+                attempt=1,
+                opportunity=None,
+                outcome="complete",
+            )
+        ],
+    }
+    assert decode_baseline(json.loads(json.dumps(encode_baseline(sample)))) == sample
+    with pytest.raises(TypeError, match="Unsupported baseline value"):
+        encode_baseline({"live": Plant()})
+
+    builds = 0
+
+    def build() -> dict[str, Any]:
+        nonlocal builds
+        builds += 1
+        return sample
+
+    first_worker = shared_baseline("unit_test_round_trip", build, tmp_path_factory, "gw0")
+    second_worker = shared_baseline("unit_test_round_trip", build, tmp_path_factory, "gw1")
+    assert first_worker() == sample
+    assert second_worker() == sample
+    assert builds == 1
 
 
 @pytest.mark.parametrize("arrival", [(7, 8), (8, 7)])

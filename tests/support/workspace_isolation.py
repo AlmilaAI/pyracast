@@ -1,18 +1,22 @@
+import fcntl
 import gzip
 import hashlib
 import json
 import math
+import os
 import re
 import uuid
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from decimal import Decimal
 from functools import cache
 from io import BytesIO
 from itertools import batched, count
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, Self
 from uuid import UUID, uuid4
@@ -2157,16 +2161,15 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
 
 
 LIVE_METER_DAYS = 4
+LIVE_SETTLEMENT_MONTHS = 1
 
 
 def sample_meter_horizon(patch: pytest.MonkeyPatch) -> None:
     from pyracast.metering import market_calendar, requirements
 
-    original = market_calendar.horizon
-
     def sampled(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:
         if settlement:
-            return original(today, settlement=True)
+            return market_calendar.completed_months(today, LIVE_SETTLEMENT_MONTHS)
         return tuple((day, day) for day in market_calendar.recent_days(today, LIVE_METER_DAYS))
 
     patch.setattr(requirements, "horizon", sampled)
@@ -2187,19 +2190,61 @@ def sample_cold_entry(patch: pytest.MonkeyPatch) -> None:
 
     @cache
     def sample(first: date, end: date, zone: ZoneInfo, opened: datetime) -> dict[HistoryItem, int]:
-        # Each midnight pair supplies two training days. Only the older site sees day 82.
-        midnights = {end - age * DAY for age in (*range(2, 51, 2), 82)}
+        # Keep the latest midnight pair and evening fallback on the live feed-delivery path;
+        # older training days are seeded as a bulk backdrop by seed_older_weather_history.
+        latest_midnight = end - 2 * DAY
         return {
             item: priority
             for item, priority in entry(first, end, zone, opened).items()
             if (run := item.run_time)
             and (
                 (run.hour == 18 and run.date() == end - DAY)
-                or (run.date() in midnights and item.model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL))
+                or (
+                    run.date() == latest_midnight
+                    and item.model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL)
+                )
             )
         }
 
     patch.setattr(weather_feed_planning, "_entry", sample)
+
+
+def seed_older_weather_history(now: datetime, *, extended: bool = False) -> None:
+    from pyracast.openmeteo.series import Model
+
+    ages = (*range(4, 51, 2), 82) if extended else range(4, 51, 2)
+    end = MORNING.date()
+    rows = []
+    for age in ages:
+        first_hour = datetime.combine(end - timedelta(days=age), time.min, UTC)
+        samples = [_sun(first_hour + timedelta(hours=i)) for i in range(72)]
+        for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL):
+            rows.append(
+                HostedRun(
+                    model=model,
+                    kind="single_run",
+                    run_time=first_hour,
+                    first_hour=first_hour,
+                    hour_count=72,
+                    latitude=POINT[0],
+                    longitude=POINT[1],
+                    mode="paid",
+                    cell_latitude=POINT[0],
+                    cell_longitude=POINT[1],
+                    elevation_m=1000,
+                    ghi=[v * 820 for v in samples],
+                    dni=[v * 650 for v in samples],
+                    dhi=[v * 170 for v in samples],
+                    temperature_2m=[14 + 10 * v for v in samples],
+                    wind_speed_10m=[3.0] * 72,
+                    request={},
+                    fetched_at=now,
+                    sha256=hashlib.sha256(
+                        json.dumps([model, first_hour.isoformat(), samples]).encode()
+                    ).hexdigest(),
+                )
+            )
+    seed_hosted_runs(rows)
 
 
 def start_weather(patch: pytest.MonkeyPatch | None = None) -> None:
@@ -2575,6 +2620,126 @@ class Attempt:
     attempt: int = 1
     opportunity: datetime | None = None
     outcome: str = ""
+
+
+def encode_baseline(value: Any) -> Any:
+    from pyracast.orchestration.waiting_steps import WaitingStep
+    from pyracast.platform_admin.read_models import IssueAction
+
+    if isinstance(value, WaitingStep):
+        return {"__type__": "waiting_step", "value": value.value}
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, bytes):
+        return {"__type__": "bytes", "value": b64encode(value).decode("ascii")}
+    if isinstance(value, datetime):
+        return {"__type__": "datetime", "value": value.isoformat()}
+    if isinstance(value, date):
+        return {"__type__": "date", "value": value.isoformat()}
+    if isinstance(value, Decimal):
+        return {"__type__": "decimal", "value": str(value)}
+    if isinstance(value, Attempt):
+        return {
+            "__type__": "attempt",
+            "fields": {
+                "endpoint": value.endpoint,
+                "identity": encode_baseline(value.identity),
+                "period": encode_baseline(value.period),
+                "retry": value.retry,
+                "at": encode_baseline(value.at),
+                "status": value.status,
+                "page": value.page,
+                "kind": value.kind,
+                "attempt": value.attempt,
+                "opportunity": encode_baseline(value.opportunity),
+                "outcome": value.outcome,
+            },
+        }
+    if isinstance(value, IssueAction):
+        return {"__type__": "issue_action", "label": str(value.label), "url": value.url}
+    if isinstance(value, tuple):
+        return {"__type__": "tuple", "items": [encode_baseline(item) for item in value]}
+    if isinstance(value, list):
+        return [encode_baseline(item) for item in value]
+    if isinstance(value, dict):
+        if all(isinstance(k, str) and k != "__type__" for k in value):
+            return {k: encode_baseline(v) for k, v in value.items()}
+        return {
+            "__type__": "dict",
+            "items": [[encode_baseline(k), encode_baseline(v)] for k, v in value.items()],
+        }
+    raise TypeError(f"Unsupported baseline value: {type(value)!r}")
+
+
+def decode_baseline(value: Any) -> Any:
+    from pyracast.orchestration.waiting_steps import WaitingStep
+    from pyracast.platform_admin.read_models import IssueAction
+
+    if isinstance(value, list):
+        return [decode_baseline(item) for item in value]
+    if isinstance(value, dict):
+        tag = value.get("__type__")
+        if tag is None:
+            return {k: decode_baseline(v) for k, v in value.items()}
+        if tag == "waiting_step":
+            return WaitingStep(value["value"])
+        if tag == "bytes":
+            return b64decode(value["value"].encode("ascii"))
+        if tag == "datetime":
+            return datetime.fromisoformat(value["value"])
+        if tag == "date":
+            return date.fromisoformat(value["value"])
+        if tag == "decimal":
+            return Decimal(value["value"])
+        if tag == "attempt":
+            return Attempt(**decode_baseline(value["fields"]))
+        if tag == "issue_action":
+            return IssueAction(label=value["label"], url=value["url"])
+        if tag == "tuple":
+            return tuple(decode_baseline(item) for item in value["items"])
+        if tag == "dict":
+            return {decode_baseline(k): decode_baseline(v) for k, v in value["items"]}
+        raise ValueError(f"Unknown baseline tag: {tag!r}")
+    return value
+
+
+def shared_baseline(
+    name: str,
+    build: Callable[[], dict[str, Any]],
+    tmp_path_factory: pytest.TempPathFactory,
+    worker_id: str,
+) -> Callable[[], dict[str, Any]]:
+    cached: dict[str, Any] | None = None
+
+    def load() -> dict[str, Any]:
+        nonlocal cached
+        if cached is not None:
+            return cached
+        if worker_id == "master":
+            cached = build()
+            return cached
+        root: Path = tmp_path_factory.getbasetemp().parent
+        data_path = root / f"workspace_isolation_{name}.json"
+        lock_path = root / f"workspace_isolation_{name}.lock"
+        with lock_path.open("a+", encoding="utf-8") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                if data_path.is_file():
+                    loaded = decode_baseline(json.loads(data_path.read_text(encoding="utf-8")))
+                    assert isinstance(loaded, dict)
+                    cached = loaded
+                    return cached
+                built = build()
+                payload = json.dumps(encode_baseline(built))
+                tmp_path = data_path.with_name(f"{data_path.name}.{os.getpid()}.tmp")
+                tmp_path.write_text(payload, encoding="utf-8")
+                os.replace(tmp_path, data_path)
+                cached = built
+                return cached
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    return load
 
 
 # Offsets from the first requested market hour, or an HTTP failure status.
@@ -3213,16 +3378,24 @@ class Applicant:
         return serialized
 
     def enter_older_days(self, first: date, *, exclude_day: date | None = None) -> None:
-        # Keep the overlapping recent days, partial response and retry on the live meter path.
+        from pyracast.metering import market_calendar
+
+        # Keep the overlapping recent days, completed settlement month, partial response
+        # and retry on the live meter path; enter only the uncollected gap days.
+        settled = market_calendar.completed_months(MORNING.date(), LIVE_SETTLEMENT_MONTHS)
         start = datetime.combine(first, time.min, TIMEZONE)
         hours = ((MORNING.date() - first).days - LIVE_METER_DAYS) * 24
         configuration = self.plant.current_configuration_id
         assert configuration is not None
-        starts = (start + timedelta(hours=i) for i in range(hours))
+        starts = [
+            at
+            for i in range(hours)
+            if (local_day := (at := start + timedelta(hours=i)).astimezone(TIMEZONE).date())
+            != exclude_day
+            and not any(month_start <= local_day <= month_end for month_start, month_end in settled)
+        ]
         for batch in batched(starts, 31 * 24, strict=False):
-            selected = [at for at in batch if at.astimezone(TIMEZONE).date() != exclude_day]
-            if not selected:
-                continue
+            selected = list(batch)
             result = change_production(
                 Member(self.member),
                 self.tenant.pk,
@@ -3328,7 +3501,9 @@ def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applican
         reconcile_directory_at(now)
     if b is not None and index == 8:
         _revert_neighbor_correction(b)
-    for space in [a, b] if b is not None else [a]:
+    spaces = [a, b] if b is not None else [a]
+    links: list[tuple[Applicant, EpiasConnection, PlantConfiguration]] = []
+    for space in spaces:
         link = EpiasConnection.objects.select_related("plant__current_configuration").get(
             plant=space.plant
         )
@@ -3351,7 +3526,9 @@ def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applican
             failure_day = day - timedelta(days=1)
             market.replies["realtime-generation", link.provider_plant_id, failure_day] = 503
             job_for(link, config, "realtime_generation", failure_day, now, retry_until=deadline)
-        drain(market.clock)
+        links.append((space, link, config))
+    drain(market.clock)
+    for _, link, config in links:
         editions = EpiasSnapshot.objects.filter(connection=link, target_date=day, available_at=now)
         if index in (6, 54):
             expected_products = {
