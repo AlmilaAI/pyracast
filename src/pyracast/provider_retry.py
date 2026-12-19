@@ -48,12 +48,17 @@ def rate_limit_retry_after(retry_after: int | None) -> int:
 
 
 def retry_delay(
-    attempts: int, retry_after: int | None = None, *, minimum_seconds: int = 0
+    attempts: int,
+    retry_after: int | None = None,
+    *,
+    minimum_seconds: int = 0,
+    jitter_seconds: int,
 ) -> timedelta:
+    jitter = checked_jitter_seconds(jitter_seconds)
     base = max(
         30 * 2 ** min(attempts, 6), minimum_seconds, min(retry_after or 0, _MAX_RETRY_SECONDS)
     )
-    return timedelta(seconds=base + secrets.randbelow(31))
+    return timedelta(seconds=base + jitter)
 
 
 def next_retry_at(
@@ -62,7 +67,12 @@ def next_retry_at(
     try:
         return min(
             now.astimezone(UTC)
-            + retry_delay(attempts, retry_after, minimum_seconds=minimum_seconds),
+            + retry_delay(
+                attempts,
+                retry_after,
+                minimum_seconds=minimum_seconds,
+                jitter_seconds=draw_jitter_seconds(),
+            ),
             MAX_RETRY_AT,
         )
     except OverflowError:

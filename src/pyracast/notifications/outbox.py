@@ -9,6 +9,7 @@ from django.db.models import Case, Expression, F, Q, QuerySet, Value, When
 from django.db.models.functions import Coalesce
 from django.views.decorators.debug import sensitive_variables
 
+from pyracast import provider_retry
 from pyracast.accounts.account_mail import compose_account_mail
 from pyracast.accounts.fairness import advance_turn, band, select_fair_ids
 from pyracast.accounts.invitations import compose_invitation
@@ -361,7 +362,12 @@ def _record(
             # Its code was erased when it became uncertain, and an uncertain intent never reopens.
             _finish(mail, OutboundMailStatus.FAILED, error, now)
         elif outcome == OutboundMailStatus.RETRY:
-            _retry_or_fail(mail, now, error, MAIL.delay(mail.attempts))
+            _retry_or_fail(
+                mail,
+                now,
+                error,
+                MAIL.delay(mail.attempts, jitter_seconds=provider_retry.draw_jitter_seconds()),
+            )
         else:
             _finish(mail, outcome, error, now)
         return outcome == OutboundMailStatus.SENT

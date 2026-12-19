@@ -9,6 +9,7 @@ from django.db import DatabaseError, transaction
 from django.db.models import Case, F, Q, Value, When
 from django.utils import timezone
 
+from pyracast import provider_retry
 from pyracast.accounts.fairness import advance_turn, band, select_fair_ids
 from pyracast.accounts.mail_authority import platform_recipient_keys
 from pyracast.accounts.models import Tenant
@@ -362,7 +363,9 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     transmitting = False
 
     def retry_or_fail() -> tuple[NotificationDeliveryStatus, datetime]:
-        retry_at = clock.now() + MAIL.delay(delivery.attempts)
+        retry_at = clock.now() + MAIL.delay(
+            delivery.attempts, jitter_seconds=provider_retry.draw_jitter_seconds()
+        )
         if not MAIL.exhausted(delivery.attempts) and not delivery_closed(delivery, retry_at):
             return NotificationDeliveryStatus.RETRY, retry_at
         return NotificationDeliveryStatus.FAILED, now
