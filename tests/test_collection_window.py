@@ -5,6 +5,7 @@ import pytest
 
 from pyracast.collection_window import nightly_window
 from pyracast.forecasts.timing import ForecastTiming, next_forecast_slot
+from pyracast.metering.requirements import _covers_full_period
 
 
 def test_night_window_uses_region_timezone() -> None:
@@ -53,3 +54,31 @@ def test_next_forecast_slot_is_no_earlier_than_the_approval_boundary() -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     timing = ForecastTiming((time(5, 40, tzinfo=UTC),), now + timedelta(days=4, hours=6), 1)
     assert next_forecast_slot(now, timing) == datetime(2026, 1, 6, 5, 40, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("hour_spans", "covered"),
+    [
+        pytest.param((), False, id="empty"),
+        pytest.param(((1, 24),), False, id="leading-gap"),
+        pytest.param(((0, 8), (10, 24)), False, id="interior-gap"),
+        pytest.param(((0, 12), (12, 23)), False, id="trailing-shortfall"),
+        pytest.param(((0, 24),), True, id="exact-single"),
+        pytest.param(((0, 8), (8, 16), (16, 24)), True, id="exact-contiguous"),
+        pytest.param(((0, 14), (10, 24)), True, id="overlap"),
+        pytest.param(((-1, 12), (12, 25)), True, id="extends-beyond-bounds"),
+        pytest.param(((0, 12), (2, 6), (12, 24)), True, id="contained-span-covered"),
+        pytest.param(((0, 6), (2, 4), (10, 11)), False, id="contained-span-then-gap"),
+        pytest.param(((0, 12), (2, 6)), False, id="contained-span-shortfall"),
+        pytest.param(((12, 24), (2, 6), (0, 12)), True, id="unsorted-with-contained-span"),
+    ],
+)
+def test_covers_full_period_handles_gaps_overlaps_contained_and_unsorted_spans(
+    hour_spans: tuple[tuple[int, int], ...],
+    covered: bool,
+) -> None:
+    base = datetime(2026, 11, 12, tzinfo=UTC)
+    spans = [
+        (base + timedelta(hours=start), base + timedelta(hours=end)) for start, end in hour_spans
+    ]
+    assert _covers_full_period(base, base + timedelta(hours=24), spans) is covered
