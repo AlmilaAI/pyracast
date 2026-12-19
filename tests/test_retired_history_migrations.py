@@ -50,7 +50,10 @@ DJANGO_METADATA_TABLES = frozenset({"django_migrations", "django_content_type", 
 
 
 def _db_prefix() -> str:
-    return os.environ.get("PGDATABASE", "cim2")
+    source = str(connections["default"].settings_dict["NAME"])
+    prefix = source.removeprefix("test_")[:24]
+    assert prefix
+    return prefix
 
 
 def _new_db_name(label: str) -> str:

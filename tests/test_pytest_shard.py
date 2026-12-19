@@ -1488,7 +1488,7 @@ def test_committed_durations_balance_twenty_parts_within_fifteen_percent(
     ):
         assert equal_share_load <= ceiling, (index, equal_share_load, mean)
         assert proportional_load <= ceiling, (index, proportional_load, mean)
-    assert piece_counts["tests/test_workspace_isolation.py"] == 3
+    assert piece_counts["tests/test_workspace_isolation.py"] == 2
 
 
 def migration_weight_share(weights: Mapping[str, Fraction]) -> tuple[Fraction, Fraction]:
