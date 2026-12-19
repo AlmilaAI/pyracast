@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import date, datetime, timedelta
 
 from django.db import transaction
@@ -91,6 +91,35 @@ def _fully_withdrawn_from_rows(
     }
 
 
+def supersedes_generation(
+    candidate_generation: int,
+    current_generation: int,
+    *,
+    admitted: bool,
+    fully_withdrawn: bool,
+) -> bool:
+    return admitted and not fully_withdrawn and candidate_generation > current_generation
+
+
+def fully_withdrawn_editions(
+    now: datetime, *, edition_ids: Collection[int] | None = None
+) -> set[int]:
+    query = MeterWithdrawal.objects.filter(effective_at__lte=now)
+    if edition_ids is not None:
+        ids = list(edition_ids)
+        if not ids:
+            return set()
+        query = query.filter(edition_id__in=ids)
+    rows = query.values_list(
+        "edition_id",
+        "edition__period_start",
+        "edition__period_end",
+        "starts_at",
+        "ends_at",
+    )
+    return _fully_withdrawn_from_rows(rows)
+
+
 def fully_withdrawn_editions_for_feed(feed: MeterCollection, now: datetime) -> set[int]:
     rows = MeterWithdrawal.objects.filter(
         effective_at__lte=now,
@@ -112,14 +141,7 @@ def fully_withdrawn_editions_for_feed(feed: MeterCollection, now: datetime) -> s
 def edition_is_fully_withdrawn(edition_id: int | None, now: datetime) -> bool:
     if edition_id is None:
         return False
-    rows = MeterWithdrawal.objects.filter(edition_id=edition_id, effective_at__lte=now).values_list(
-        "edition_id",
-        "edition__period_start",
-        "edition__period_end",
-        "starts_at",
-        "ends_at",
-    )
-    return edition_id in _fully_withdrawn_from_rows(rows)
+    return edition_id in fully_withdrawn_editions(now, edition_ids=(edition_id,))
 
 
 def record_fault(

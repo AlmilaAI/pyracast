@@ -1463,6 +1463,57 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
     assert (only_period.latest_receipt_id, only_period.coverage_state) == (None, "unknown")
     assert MeterRequirement.objects.filter(period=only_period, reason="initial").exists()
 
+    # Even if a fully withdrawn admitted requirement exists on withdrawn_latest_day, hydrated
+    # eligible A remains dispatchable, survives expiry, and projects cleanly for a subscriber.
+    from typing import cast
+
+    from pyracast.metering.jobs import (
+        expire_meter_jobs,
+        pending_epias_ids,
+        reserve_epias_dispatch,
+    )
+    from tests.support.metering import FixtureClient
+    from tests.support.plant_operations import make_plant
+
+    class HydratedClient(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (plant_id,)
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    withdrawn_period = MeterPeriod.objects.get(collection=feed, period_start=withdrawn_latest_day)
+    MeterRequirement.objects.create(
+        period=withdrawn_period,
+        check_key="nightly:withdrawn-latest-b",
+        reason="nightly",
+        status="completed",
+        generation=1,
+        receipt=latest_b,
+        scheduled_for=NOW - 2 * DAY,
+        available_at=NOW - 2 * DAY,
+    )
+    _, subscriber = make_plant(monkeypatch, label="hydrated-sub")
+    link = connect(subscriber, system.admin, cast(EpiasClient, HydratedClient()), identity=plant_id)
+    held_job = EpiasCollectionJob.objects.get(
+        connection=link,
+        target_date=withdrawn_latest_day,
+        requirement__isnull=True,
+        receipt=eligible_a,
+    )
+    expire_meter_jobs(NOW)
+    held_job.refresh_from_db()
+    assert held_job.status == "pending"
+    assert held_job.pk in pending_epias_ids(NOW)
+    assert reserve_epias_dispatch(held_job.pk, NOW)
+    assert run_epias_job(held_job.pk, now=NOW)
+    held_job.refresh_from_db()
+    assert held_job.status == "succeeded"
+    assert (
+        EpiasSnapshot.objects.get(job=held_job, target_date=withdrawn_latest_day).readings[0][
+            "total_mwh"
+        ]
+        == "4"
+    )
+
 
 def test_projection_equality_guard_compares_against_readers_effective_winner(
     monkeypatch: pytest.MonkeyPatch,

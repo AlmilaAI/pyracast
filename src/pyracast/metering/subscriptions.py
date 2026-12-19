@@ -279,7 +279,10 @@ def _needed_held_periods(
         return MeterPeriod.objects.none()
     start = private_start(sub, config).astimezone(TIMEZONE).date()
     feed = sub.collection
+    excluded = fully_withdrawn_editions_for_feed(feed, now)
     answered = MeterRequirement.objects.filter(admitted_requirement(), period_id=OuterRef("pk"))
+    if excluded:
+        answered = answered.exclude(receipt__edition_id__in=excluded)
     existing = EpiasCollectionJob.objects.filter(
         subscription=sub,
         configuration=config,
@@ -309,7 +312,7 @@ def _needed_held_periods(
         .exclude(Exists(existing))
         .exclude(Exists(delivered))
     )
-    if excluded := fully_withdrawn_editions_for_feed(feed, now):
+    if excluded:
         rows = rows.exclude(latest_receipt__edition_id__in=excluded)
     return rows
 
