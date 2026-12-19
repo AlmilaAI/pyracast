@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
+from pyracast.background.clock import Clock
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasError, EpiasPlant, EpiasReading
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.metering.code_state import plant_code_state
@@ -400,6 +401,7 @@ def test_expired_leases_exhaust_budget_and_ignore_old_response(
 def test_provider_failures_are_redacted_bounded_and_honor_retry_after(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system, _, linked = connected(monkeypatch)
     job = EpiasCollectionJob.objects.first()
     assert job is not None
@@ -415,7 +417,7 @@ def test_provider_failures_are_redacted_bounded_and_honor_retry_after(
         req = MeterRequirement.objects.get(pk=job.requirement_id)
         assert req.attempts == attempt
         assert req.last_error == "network"
-        assert req.available_at >= now + timedelta(seconds=300)
+        assert req.available_at == now + timedelta(seconds=300)
         now = req.available_at
     assert req.status == "failed"
     assert not run_admitted_epias_job(job.pk, fetch=fail, now=now)
@@ -485,6 +487,7 @@ def test_partial_acquisitions_are_immutable_and_retry_at_most_three_times(
         ]
         return EpiasDay(plant, day, rows, NOW, json.dumps({"items": items}))
 
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     now = NOW
     for attempt in range(1, 5):
         assert not run_admitted_epias_job(job.pk, fetch=partial, now=now)
@@ -501,7 +504,7 @@ def test_partial_acquisitions_are_immutable_and_retry_at_most_three_times(
         checks = MeterRequirement.objects.filter(period=job.requirement.period, status="pending")
         if attempt < 4:
             req = checks.get()
-            assert req.available_at >= now + timedelta(minutes=30 * 2 ** (attempt - 1))
+            assert req.available_at == now + timedelta(minutes=30 * 2 ** (attempt - 1))
             assert not run_admitted_epias_job(job.pk, fetch=partial, now=now)
             now = req.available_at
             enqueue_due_epias_jobs(now=now)

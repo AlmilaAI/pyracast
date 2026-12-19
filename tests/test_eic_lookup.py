@@ -754,6 +754,7 @@ def test_platform_retries_failed_downloads_without_rewriting_the_request(
 ) -> None:
     moment = NOW
     monkeypatch.setattr(timezone, "now", lambda: moment)
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     directories.error = EpiasError(
         "epias_request_failed", call=EpiasCall.PLANT_LIST, transport="timeout"
     )
@@ -769,7 +770,7 @@ def test_platform_retries_failed_downloads_without_rewriting_the_request(
         if attempt == 5:
             break
         assert retry.status == "pending"
-        assert retry.available_at >= moment + timedelta(minutes=5)
+        assert retry.available_at == moment + timedelta(minutes=8 if attempt == 4 else 5)
         moment = retry.available_at - timedelta(seconds=1)
         cycle.dispatch()
         assert len(cycle.messages()) == attempt
@@ -1424,7 +1425,7 @@ def test_restoring_a_blank_declaration_keeps_discovery_retired_and_honors_retry_
     retired.refresh_from_db()
     assert (retired.status, retired.attempts) == (EpiasJobStatus.SUPERSEDED, 2)
     assert retired.provider_pause_until == resume
-    assert retired.available_at >= moment + timedelta(hours=1)
+    assert retired.available_at == moment + timedelta(hours=1)
     restore_region(Member(space.member), space.tenant.pk, plant.region_id)
     # Bin released the connection; restore proposes EIC again and pauses until Retry-After.
     restored = current_lookup(plant)

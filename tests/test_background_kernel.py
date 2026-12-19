@@ -1,6 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -95,12 +96,30 @@ def test_each_job_kind_retries_until_its_attempts_are_spent(
     assert policy.exhausted(last_retried + 1)
 
 
+@pytest.mark.parametrize("jitter", [0, 30])
 @pytest.mark.parametrize(
-    ("attempts", "jitter", "delay"), [(1, 0, 60), (5, 30, 990), (6, 0, 1800), (8, 30, 1830)]
+    ("attempts", "base"),
+    [
+        (0, 30),
+        (1, 60),
+        (2, 120),
+        (3, 240),
+        (4, 480),
+        (5, 960),
+        (6, 1800),
+        (7, 1800),
+        (8, 1800),
+        (9, 1800),
+        (100, 1800),
+    ],
 )
 def test_mail_waits_twice_as_long_after_each_attempt_up_to_half_an_hour(
-    monkeypatch: pytest.MonkeyPatch, attempts: int, jitter: int, delay: int
+    attempts: int, base: int, jitter: int
 ) -> None:
-    monkeypatch.setattr("pyracast.background.retry_policy.secrets.randbelow", lambda _: jitter)
+    assert MAIL.delay(attempts, jitter_seconds=jitter) == timedelta(seconds=base + jitter)
 
-    assert MAIL.delay(attempts) == timedelta(seconds=delay)
+
+@pytest.mark.parametrize("invalid", [-1, 31, True, False, 0.5])
+def test_mail_backoff_rejects_invalid_jitter(invalid: object) -> None:
+    with pytest.raises(ValueError, match="jitter_seconds"):
+        MAIL.delay(1, jitter_seconds=cast(Any, invalid))

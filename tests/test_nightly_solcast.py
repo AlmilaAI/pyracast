@@ -8,6 +8,7 @@ import pytest
 from django.db import close_old_connections, connection
 
 from pyracast.background import clock as monotonic_clock
+from pyracast.background.clock import Clock
 from pyracast.connections.contracts import ProviderData, ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts import quota
@@ -64,7 +65,10 @@ def test_night_history_uses_local_window_independent_of_forecast_clocks(
         assert claim(job.pk, now) is not None
 
 
-def test_partial_history_is_immutable_available_and_retried_with_fresh_acquisition() -> None:
+def test_partial_history_is_immutable_available_and_retried_with_fresh_acquisition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system = make_system(approved=True)
     job = history_job()
 
@@ -87,8 +91,7 @@ def test_partial_history_is_immutable_available_and_retried_with_fresh_acquisiti
         == first
     )
     followup = CollectionJob.objects.get(endpoint="estimated_actuals", status="pending")
-    assert followup.available_at >= NIGHT + timedelta(minutes=30)
-    assert followup.available_at < NIGHT + timedelta(minutes=31)
+    assert followup.available_at == NIGHT + timedelta(minutes=30)
     assert not collect(job.pk, HistoricalFixture(NIGHT), no_calculation, NIGHT)
     assert collect(
         followup.pk, HistoricalFixture(followup.available_at), no_calculation, followup.available_at
@@ -115,7 +118,10 @@ def test_midnight_rollout_reuses_existing_three_am_history_slot(status: str) -> 
     assert job.status == status
 
 
-def test_history_transport_retries_half_hour_without_forecast_three_attempt_cap() -> None:
+def test_history_transport_retries_half_hour_without_forecast_three_attempt_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     make_system(approved=True)
     job = history_job()
 
@@ -127,7 +133,7 @@ def test_history_transport_retries_half_hour_without_forecast_three_attempt_cap(
         assert not collect(job.pk, HistoricalFixture(moment, unavailable), no_calculation, moment)
         job.refresh_from_db()
         assert job.status == "retry"
-        assert moment + timedelta(minutes=30) <= job.available_at < moment + timedelta(minutes=31)
+        assert job.available_at == moment + timedelta(minutes=30)
         moment = job.available_at
     assert job.attempts == 4
     assert RequestAttempt.objects.filter(purpose="estimated_actuals").count() == 4
@@ -310,7 +316,7 @@ def test_a_short_nightly_follow_up_keeps_the_nightly_retry_delay(provider_error:
         assert job.status == "failed"
     else:
         job.refresh_from_db()
-        assert job.available_at >= deadline
+        assert job.available_at == deadline
 
 
 def test_history_retries_after_utc_budget_reset_inside_local_night_window() -> None:

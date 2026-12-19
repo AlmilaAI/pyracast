@@ -11,6 +11,7 @@ import pytest
 from django.db import connections
 
 from pyracast.accounts.authorization import Member
+from pyracast.background.clock import Clock
 from pyracast.connections.contracts import ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.recovery import clear_provider_cooldown
@@ -443,7 +444,10 @@ def throttled_for_two_days() -> None:
     raise ProviderError("provider_request_failed", status_code=429, retry_after_seconds=172800)
 
 
-def test_a_throttled_forecast_whose_cooldown_was_cleared_keeps_its_room_from_history() -> None:
+def test_a_throttled_forecast_whose_cooldown_was_cleared_keeps_its_room_from_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system, (current,) = collecting_account(1, replaced=False)
     enqueue_due(morning(DAY))
     throttled = CollectionJob.objects.get(
@@ -452,7 +456,7 @@ def test_a_throttled_forecast_whose_cooldown_was_cleared_keeps_its_room_from_his
     assert not collect(throttled.pk, FakeAdapter(throttled_for_two_days), calculate, morning(DAY))
     throttled.refresh_from_db()
     assert (throttled.status, throttled.last_error) == ("retry", "provider_throttled")
-    assert throttled.available_at >= morning(LATER_DAY + timedelta(days=1))
+    assert throttled.available_at == morning(LATER_DAY + timedelta(days=1))
     moment = morning(LATER_DAY, -40)
     spend_until(system, moment, 8)
     clear_provider_cooldown(

@@ -363,7 +363,7 @@ def test_transient_failures_retry_until_the_attempt_budget_is_spent(
             retrospective_runtime.deliver_retrospective_unit(unit.pk)
             unit.refresh_from_db()
             assert (unit.status, unit.outcome, unit.attempts) == ("retry", "", attempt)
-            assert unit.available_at > now
+            assert unit.available_at == now + timedelta(seconds=30 * 2**attempt)
             assert unit.lease_token is None
             assert unit.lease_expires_at is None
             assert unit.finished_at is None
@@ -533,7 +533,7 @@ def test_a_database_failure_during_the_method_remains_retryable(
     deliver_retrospective_unit(unit.pk)
     unit.refresh_from_db()
     assert unit.status == "retry"
-    assert unit.available_at > NOW
+    assert unit.available_at == NOW + timedelta(seconds=60)
     assert not MethodIssue.objects.filter(plant=plant).exists()
 
 

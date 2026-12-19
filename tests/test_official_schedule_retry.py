@@ -254,7 +254,7 @@ def test_resuming_rate_limited_collection_keeps_the_jobs_delay_and_attempts(
     job.refresh_from_db()
     assert (job.status, job.attempts) == (EpiasJobStatus.PENDING, 2)
     assert job.provider_pause_until == resume
-    assert job.available_at >= NOW + timedelta(minutes=30)
+    assert job.available_at == NOW + timedelta(minutes=30)
     assert run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
     assert (job.status, job.attempts) == (EpiasJobStatus.SUCCEEDED, 3)
@@ -289,7 +289,7 @@ def test_reapproving_a_suspended_region_preserves_discovery_delay_and_attempts(
     job.refresh_from_db()
     assert (job.status, job.attempts) == (EpiasJobStatus.PENDING, 2)
     assert job.provider_pause_until == resume
-    assert job.available_at >= NOW + timedelta(hours=1)
+    assert job.available_at == NOW + timedelta(hours=1)
     monkeypatch.setattr(
         official_schedules, "discover_official_schedule_mapping", lambda *_a, **_kw: object()
     )
@@ -349,7 +349,9 @@ def test_rate_limits_do_not_spend_the_failure_budget(
             pause = job.provider_pause_until
             assert pause == started + timedelta(seconds=30 if status == 429 else 10)
             assert not run(job.pk, now=pause)
-            assert timedelta(minutes=30) <= job.available_at - started < timedelta(hours=2)
+            assert job.available_at == started + (
+                timedelta(hours=1) if kind == "discovery" else timedelta(minutes=30)
+            )
     assert calls == len(statuses)
     if failures == 3:
         assert not run(job.pk, now=job.available_at + DAY)
@@ -412,7 +414,7 @@ def test_expiring_daily_job_gets_one_last_dispatch(
     assert not run_official_schedule_job(expiring.pk, now=final)
     expiring.refresh_from_db()
     assert expiring.status == EpiasJobStatus.PENDING
-    assert expiring.available_at >= close
+    assert expiring.available_at == final + timedelta(minutes=30)
     assert calls == [YESTERDAY, YESTERDAY]
     assert reserve_official_schedule_jobs(final) == [tomorrow.pk]
 
@@ -431,7 +433,7 @@ def test_daily_job_keeps_its_window_when_the_next_retry_fits(
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.PENDING
     assert job.retry_until == deadline
-    assert NOW + timedelta(minutes=30) <= job.available_at < NOW + timedelta(minutes=31)
+    assert job.available_at == NOW + timedelta(minutes=30)
 
 
 @pytest.mark.parametrize(("retry_after", "pause_seconds"), [(5, 30), (165, 165), (7200, 7200)])
@@ -459,7 +461,7 @@ def test_daily_rate_limit_preserves_cooldown_and_one_historical_job(
     assert pause is not None
     assert pause == NOW + timedelta(seconds=pause_seconds)
     assert reserve_official_schedule_jobs(pause - timedelta(microseconds=1)) == []
-    assert job.available_at >= max(NOW + timedelta(minutes=30), pause)
+    assert job.available_at == max(NOW + timedelta(minutes=30), pause)
     assert reserve_official_schedule_jobs(deadline) == []
     assert reserve_official_schedule_jobs(job.available_at - timedelta(microseconds=1)) == []
     assert reserve_official_schedule_jobs(job.available_at) == [job.pk]

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -48,9 +49,11 @@ JITTER = timedelta(seconds=30)
 
 
 @pytest.fixture(autouse=True)
-def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+def _deterministic_clock(
+    monkeypatch: pytest.MonkeyPatch, retry_jitter: Callable[[int], None]
+) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
+    retry_jitter(30)
 
 
 def _run_for_day(
@@ -280,7 +283,7 @@ def _assert_publication_retry(
         DAILY_DEADLINE,
     )
     earliest = now + timedelta(minutes=30)
-    assert earliest <= job.available_at < earliest + timedelta(minutes=1)
+    assert job.available_at == earliest + JITTER
 
 
 @pytest.mark.parametrize("plan_refused", [False, True], ids=["unpublished", "refused"])
@@ -455,7 +458,7 @@ def test_a_shared_rate_limit_delays_the_next_daily_plan_attempt(
     assert history.retry_until == history_deadline
     resume = history.provider_pause_until
     assert resume is not None
-    assert cooling_at + timedelta(hours=1) <= resume < cooling_at + timedelta(hours=1, seconds=1)
+    assert resume == cooling_at + timedelta(hours=1)
     provider.calls.clear()
     provider.error = None
     assert reserve_official_schedule_jobs(daily.available_at) == []
@@ -492,7 +495,7 @@ def test_backfill_at_midnight_gives_the_delivery_day_its_publication_ladder(
             0,
             attempts,
         )
-        assert now + timedelta(minutes=30) <= job.available_at <= now + timedelta(minutes=32.5)
+        assert job.available_at == now + timedelta(minutes=30) + JITTER
         now = job.available_at
 
 

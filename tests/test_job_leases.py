@@ -227,8 +227,9 @@ def test_two_workers_cannot_both_send_one_reminder() -> None:
     ],
 )
 def test_an_interrupted_reminder_is_recovered_by_its_transmit_marker(
-    marked: bool, outcome: tuple[str, str, bool]
+    monkeypatch: pytest.MonkeyPatch, marked: bool, outcome: tuple[str, str, bool]
 ) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     delivery = ready()
     token = uuid.uuid4()
     rows = NotificationDelivery.objects.filter(pk=delivery.pk)
@@ -251,7 +252,7 @@ def test_an_interrupted_reminder_is_recovered_by_its_transmit_marker(
     assert recovered.attempts == 1
     if not marked:
         assert recovered.lease_expires_at is None
-        assert later <= recovered.available_at < later + WAITED
+        assert recovered.available_at == later
     assert not mail.outbox
     assert lease_violations()["notifications_notificationdelivery"] == 0
 

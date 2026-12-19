@@ -261,7 +261,7 @@ def test_rate_limit_returns_attempt_and_does_not_spend_the_repair_night(
     assert req.attempts == 0
     assert req.last_error == "rate_limited"
     assert req.period.repair_nights_used == 0
-    assert req.available_at >= NOW + timedelta(minutes=15)
+    assert req.available_at == NOW + timedelta(minutes=15)
     assert MarketAccount.objects.get().provider_pause_until == req.provider_pause_until
     assert not MeterIncident.objects.exists()
 

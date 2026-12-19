@@ -1,5 +1,6 @@
 import json
-from datetime import date, datetime
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
 from io import StringIO
 from pathlib import Path
 
@@ -1527,6 +1528,27 @@ def test_rate_limited_earlier_trial_preserves_failed_days_and_ordinary_health(
     assert history_rows("WeatherExtensionDay").filter(status="transient_failure").exists()
     feed.refresh_from_db()
     assert (feed.failures, feed.next_trial_at) == (0, None)
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_extension_retries_add_boundary_jitter(
+    weather: WeatherScenario,
+    retry_jitter: Callable[[int], None],
+    status: int,
+) -> None:
+    retry_jitter(30)
+    plant = weather.plant()
+    feed = _ready(plant)
+    _facts(weather, plant)
+    _verified(weather)
+    weather.reconcile()
+    weather.answer = lambda _: httpx.Response(status)
+    weather.slice(feed.pk)
+    spend = WeatherPointSpend.objects.get()
+    assert (spend.extension_failures, spend.extension_next_attempt_at) == (
+        1,
+        AS_OF + timedelta(minutes=1, seconds=30),
+    )
 
 
 def test_unserved_declarations_and_unavailable_cutoffs_cannot_authorise_weather(

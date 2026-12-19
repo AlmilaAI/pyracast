@@ -2547,7 +2547,6 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
         patch.setattr(f"pyracast.{module}.time", SimpleNamespace(monotonic=clock.monotonic))
     for module in ("notifications.transmitting", "metering.official_schedules", "openmeteo.client"):
         patch.setattr(f"pyracast.{module}.monotonic", clock.monotonic)
-    patch.setattr("secrets.randbelow", lambda n: 0)
     patch.setattr("django.middleware.csrf._get_new_csrf_string", lambda: "a" * 32)
     for name in WEATHER_ROTATIONS:
         patch.setattr(weather_history_reconcile, name, weather_history_reconcile._Rotation())

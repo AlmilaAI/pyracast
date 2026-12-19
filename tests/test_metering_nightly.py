@@ -380,7 +380,7 @@ def test_nightly_transport_failures_honor_half_hour_and_longer_retry_after(
     assert not run_epias_job(job.pk, fetch=fail, now=NEXT_NIGHT)
     job.refresh_from_db()
     minimum = NEXT_NIGHT + timedelta(seconds=max(1800, retry_after or 0))
-    assert minimum <= current_check(job).available_at < minimum + timedelta(seconds=31)
+    assert current_check(job).available_at == minimum
     assert current_check(job).status == ("failed" if retry_after == 86400 else "pending")
     assert current_check(job).last_error == "network"
     assert not EpiasSnapshot.objects.filter(job=job).exists()
@@ -410,7 +410,7 @@ def test_older_daily_reconciliation_retains_three_attempt_cap(
         req = current_check(job)
         if transport:
             assert req.attempts == attempt
-            assert now + timedelta(minutes=30) <= req.available_at < now + timedelta(minutes=31)
+            assert req.available_at == now + timedelta(minutes=30)
             assert req.status == ("pending" if attempt < 3 else "failed")
         elif attempt < 3:
             assert req.publication_checks == attempt

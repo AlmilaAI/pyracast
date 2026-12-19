@@ -1668,6 +1668,7 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
             assert feed.lease_expires_at
             weather.clock.now = feed.lease_expires_at
 
+    started = weather.clock.now
     monkeypatch.setattr(delivery, "reserve_weather_call", skip)
     with monkeypatch.context() as lease_check:
         lease_check.setattr(delivery, "refresh_progress", check_after_expiry)
@@ -1682,17 +1683,20 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
         assert (load.status, load.failures) == ("active", 0)
     else:
         assert (load.status, load.failures) == ("active", 1)
+        assert load.next_attempt_at == started + timedelta(minutes=1)
         weather.clock.advance(31 * SECOND)
         weather.reconcile()
         assert weather.publish() == []
 
-        for _ in range(MAX_FAILURES - 1):
+        for minutes in (5, 15, 60, 60, None):
             assert load.next_attempt_at is not None
-            assert load.next_attempt_at > weather.clock.now
-            assert load.next_attempt_at is not None
-            weather.clock.now = load.next_attempt_at
+            started = load.next_attempt_at
+            weather.clock.now = started
             weather.slice(load.pk)
             load.refresh_from_db()
+            assert load.next_attempt_at == (
+                None if minutes is None else started + timedelta(minutes=minutes)
+            )
         assert (load.status, load.stop_reason, load.failures) == (
             "stopped",
             "processing_failed",
@@ -1704,6 +1708,37 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
     assert [(row.pk, charged(row)) for row in weather.feeds(plant)] == [(load.pk, 0)]
     assert weather.requests == []
     assert _allowance(AS_OF) == 0
+
+
+@pytest.mark.parametrize("mode", ["503", "unhinted-429", "delivery-failed"])
+def test_weather_feed_retries_add_boundary_jitter(
+    weather: WeatherScenario,
+    monkeypatch: pytest.MonkeyPatch,
+    retry_jitter: Callable[[int], None],
+    mode: str,
+) -> None:
+    from pyracast.method_forecasts import weather_history_delivery as delivery
+    from pyracast.method_forecasts.weather_history_reservations import ReservationDecision
+
+    retry_jitter(30)
+    if mode == "delivery-failed":
+        key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
+        load = _new_load(weather, _missing_keys(weather, {key}))
+        monkeypatch.setattr(
+            delivery, "reserve_weather_call", lambda *args, **kwargs: ReservationDecision.SKIP
+        )
+    else:
+        load = _new_load(weather, _annual_plant(weather))
+        status = 503 if mode == "503" else 429
+        weather.answer = lambda _: httpx.Response(status)
+    started = weather.clock.now
+    weather.slice(load.pk)
+    load.refresh_from_db()
+    assert (load.status, load.failures, load.next_attempt_at) == (
+        "active",
+        1,
+        started + timedelta(minutes=1, seconds=30),
+    )
 
 
 def test_weather_preparation_never_attributes_shared_calls_to_a_plant(

@@ -2,6 +2,7 @@ from datetime import UTC, time, timedelta
 
 import pytest
 
+from pyracast.background.clock import Clock
 from pyracast.connections.contracts import ProviderData, ProviderError
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.jobs.ready import pending_job_ids
@@ -31,7 +32,10 @@ def test_forecast_timing_keeps_the_approval_boundary_and_reserves_actuals_quota(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_missing_rate_limit_header_defers_account_and_job_for_at_least_fifteen_minutes() -> None:
+def test_missing_rate_limit_header_defers_account_and_job_for_at_least_fifteen_minutes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     system = make_system(approved=True)
     job = CollectionJob.objects.get()
 
@@ -42,9 +46,8 @@ def test_missing_rate_limit_header_defers_account_and_job_for_at_least_fifteen_m
     job.refresh_from_db()
     system.account.refresh_from_db()
     assert job.last_error == "provider_throttled"
-    assert job.available_at >= NOW + timedelta(minutes=15)
-    assert system.account.request_blocked_until is not None
-    assert system.account.request_blocked_until >= NOW + timedelta(minutes=15)
+    assert job.available_at == NOW + timedelta(minutes=15)
+    assert system.account.request_blocked_until == NOW + timedelta(minutes=15)
 
 
 @pytest.mark.django_db(transaction=True)

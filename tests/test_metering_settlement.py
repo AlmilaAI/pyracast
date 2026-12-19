@@ -290,6 +290,7 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
             return (UNRELATED,) if outcome == "missing" else (SETTLEMENT,)
 
     monkeypatch.setattr("pyracast.metering.market_directory.get_epias_client", Resolver)
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     now = NEXT_NIGHT + timedelta(hours=1)
     identifiers = enqueue_due_epias_jobs(now=now)
     assert len(identifiers) == 7
@@ -325,7 +326,7 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
     if outcome == "failure":
         assert linked.settlement_checked_at is None
         retry_at = refresh.available_at
-        assert retry_at >= now + timedelta(minutes=5)
+        assert retry_at == now + timedelta(minutes=5)
         assert not due_directory_refreshes(retry_at - timedelta(microseconds=1)).exists()
         assert due_directory_refreshes(retry_at).get() == refresh
         now = retry_at

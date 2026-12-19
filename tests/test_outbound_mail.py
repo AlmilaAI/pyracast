@@ -26,7 +26,14 @@ from pyracast.accounts.invitations import (
     invite_workspace_member,
     revoke_workspace_invitation,
 )
-from pyracast.accounts.models import Membership, Tenant, WorkspaceInvitation, WorkspaceRole
+from pyracast.accounts.models import (
+    Membership,
+    OutboundMail,
+    Tenant,
+    WorkspaceInvitation,
+    WorkspaceRole,
+)
+from pyracast.background.clock import Clock
 from pyracast.background.retry_policy import MAIL
 from pyracast.errors import DomainError
 from pyracast.mail.errors import NotSentError, PermanentlyNotSentError, SendCancelledError
@@ -195,6 +202,26 @@ def test_a_definite_non_send_is_retried_with_a_fresh_token(
     invitation.refresh_from_db()
     assert invitation.token_hash == invitation_digest(mailed_token(message)) != first_digest
     assert outbound_state() == [("sent", 2, "")]
+
+
+def test_a_transient_non_send_adds_boundary_jitter_to_retry_backoff(
+    workspace: tuple[Tenant, User],
+    transport: type[Transport],
+    monkeypatch: pytest.MonkeyPatch,
+    retry_jitter: Callable[[int], None],
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    retry_jitter(30)
+    invite(workspace)
+    transport.send_failure = NotSentError("relay refused the connection")
+    moment = timezone.now()
+    assert deliver_mail(moment) == 0
+    mail = OutboundMail.objects.get()
+    assert (mail.status, mail.attempts, mail.available_at) == (
+        "retry",
+        1,
+        moment + timedelta(seconds=90),
+    )
 
 
 def test_retries_end_after_a_bound_and_the_failure_is_reported(

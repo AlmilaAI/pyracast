@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from datetime import timedelta
 
 import httpx
@@ -33,9 +34,11 @@ JITTER = timedelta(seconds=30)
 
 
 @pytest.fixture(autouse=True)
-def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+def _deterministic_clock(
+    monkeypatch: pytest.MonkeyPatch, retry_jitter: Callable[[int], None]
+) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
+    retry_jitter(30)
 
 
 def _failure_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -203,7 +206,7 @@ def test_only_the_sign_in_attempt_that_sent_a_request_records_the_refusal(
             "401",
         )
         assert (job.automatic_returns, job.retry_until) == (0, deadline)
-        assert NOW + timedelta(minutes=15) <= job.available_at < NOW + timedelta(minutes=16)
+        assert job.available_at == NOW + timedelta(minutes=15)
         assert not run_official_schedule_job(job.pk, now=job.available_at)
 
     job.refresh_from_db()

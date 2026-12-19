@@ -361,3 +361,281 @@ def test_only_the_console_and_operator_commands_act_as_the_platform() -> None:
         for module in constructions
         if _layer(module) != "platform_admin" and ".management.commands." not in module
     } == set()
+
+
+ALLOWED_SECRETS_CALLS: frozenset[tuple[str, str, str]] = frozenset(
+    {
+        ("provider_retry.py", "draw_jitter_seconds", "randbelow"),
+        ("accounts/adapters.py", "AccountAdapter.generate_unique_username", "token_hex"),
+        ("accounts/invitations.py", "compose_invitation", "token_urlsafe"),
+        ("accounts/session_tag.py", "issue_tag", "token_urlsafe"),
+    }
+)
+ALLOWED_SECRETS_FILES: frozenset[str] = frozenset(path for path, _, _ in ALLOWED_SECRETS_CALLS)
+PURE_RETRY_RULES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("provider_retry.py", "retry_delay"),
+        ("background/retry_policy.py", "BackoffPolicy.delay"),
+        ("method_forecasts/weather_history_attempts.py", "FailedAttempt.retry_at"),
+    }
+)
+
+
+class _EntropyVisitor(ast.NodeVisitor):
+    def __init__(self, path: str, *, secrets_imported: bool, os_aliases: frozenset[str]) -> None:
+        self.path = path
+        self.secrets_imported = secrets_imported
+        self.os_aliases = os_aliases
+        self.scope: list[str] = []
+        self.secrets_calls: list[tuple[str, str, str]] = []
+        self.violations: list[str] = []
+
+    @property
+    def qualified_scope(self) -> str:
+        return ".".join(self.scope)
+
+    def _visit_scoped(self, name: str, node: ast.AST) -> None:
+        self.scope.append(name)
+        self.generic_visit(node)
+        self.scope.pop()
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._visit_scoped(node.name, node)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self._visit_scoped(node.name, node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self._visit_scoped(node.name, node)
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        self._visit_scoped("<lambda>", node)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            root = alias.name.split(".")[0]
+            if root == "random":
+                self.violations.append(f"{self.path}:{node.lineno}: forbidden random import")
+            elif root == "secrets" and (
+                alias.name != "secrets"
+                or alias.asname is not None
+                or self.path not in ALLOWED_SECRETS_FILES
+            ):
+                self.violations.append(f"{self.path}:{node.lineno}: forbidden secrets import")
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        module = node.module or ""
+        if node.level == 0:
+            root = module.split(".")[0]
+            if root == "random":
+                self.violations.append(f"{self.path}:{node.lineno}: forbidden random import")
+            elif root == "secrets":
+                self.violations.append(f"{self.path}:{node.lineno}: forbidden from-secrets import")
+            elif module == "os" and any(alias.name in {"urandom", "*"} for alias in node.names):
+                self.violations.append(f"{self.path}:{node.lineno}: forbidden os.urandom import")
+        is_provider_retry = (node.level == 0 and module == "pyracast.provider_retry") or (
+            node.level > 0 and (module == "provider_retry" or module.endswith(".provider_retry"))
+        )
+        if is_provider_retry and any(
+            alias.name in {"draw_jitter_seconds", "*"} for alias in node.names
+        ):
+            self.violations.append(
+                f"{self.path}:{node.lineno}: forbidden by-value import of draw_jitter_seconds"
+            )
+
+    def visit_Call(self, node: ast.Call) -> None:
+        func = node.func
+        if (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "secrets"
+        ):
+            entry = (self.path, self.qualified_scope, func.attr)
+            self.secrets_calls.append(entry)
+            if entry == ("provider_retry.py", "draw_jitter_seconds", "randbelow") and (
+                len(node.args) != 1
+                or node.keywords
+                or ast.unparse(node.args[0]) != "MAX_JITTER_SECONDS + 1"
+            ):
+                self.violations.append(
+                    f"{self.path}:{node.lineno}: draw_jitter_seconds must call "
+                    "secrets.randbelow(MAX_JITTER_SECONDS + 1)"
+                )
+            for arg in node.args:
+                self.visit(arg)
+            for keyword in node.keywords:
+                self.visit(keyword)
+            return
+        if (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id in self.os_aliases
+            and func.attr == "urandom"
+        ):
+            self.violations.append(f"{self.path}:{node.lineno}: forbidden os.urandom call")
+            for arg in node.args:
+                self.visit(arg)
+            for keyword in node.keywords:
+                self.visit(keyword)
+            return
+        if (isinstance(func, ast.Name) and func.id == "draw_jitter_seconds") or (
+            isinstance(func, ast.Attribute) and func.attr == "draw_jitter_seconds"
+        ):
+            if (self.path, self.qualified_scope) in PURE_RETRY_RULES:
+                self.violations.append(
+                    f"{self.path}:{node.lineno}: pure retry rule calls draw_jitter_seconds"
+                )
+            if isinstance(func, ast.Name) and self.path != "provider_retry.py":
+                self.violations.append(
+                    f"{self.path}:{node.lineno}: unqualified draw_jitter_seconds call"
+                )
+            if isinstance(func, ast.Attribute):
+                self.visit(func.value)
+            for arg in node.args:
+                self.visit(arg)
+            for keyword in node.keywords:
+                self.visit(keyword)
+            return
+        self.generic_visit(node)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if isinstance(node.value, ast.Name) and node.value.id == "secrets":
+            self.violations.append(
+                f"{self.path}:{node.lineno}: forbidden secrets reference ({ast.unparse(node)})"
+            )
+            return
+        if (
+            isinstance(node.value, ast.Name)
+            and node.value.id in self.os_aliases
+            and node.attr == "urandom"
+        ):
+            self.violations.append(f"{self.path}:{node.lineno}: forbidden os.urandom reference")
+            return
+        if node.attr == "draw_jitter_seconds" and self.path != "provider_retry.py":
+            self.violations.append(
+                f"{self.path}:{node.lineno}: forbidden draw_jitter_seconds reference"
+            )
+            self.visit(node.value)
+            return
+        self.generic_visit(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, ast.Load):
+            if node.id == "secrets" and self.secrets_imported:
+                self.violations.append(f"{self.path}:{node.lineno}: forbidden secrets reference")
+            elif node.id == "draw_jitter_seconds" and self.path != "provider_retry.py":
+                self.violations.append(
+                    f"{self.path}:{node.lineno}: forbidden draw_jitter_seconds reference"
+                )
+
+
+def _scan_entropy_source(path: str, source: str) -> tuple[list[tuple[str, str, str]], list[str]]:
+    tree = ast.parse(source)
+    secrets_imported = False
+    os_aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.split(".")[0] == "secrets":
+                    secrets_imported = True
+                if alias.name == "os":
+                    os_aliases.add(alias.asname or "os")
+    visitor = _EntropyVisitor(
+        path, secrets_imported=secrets_imported, os_aliases=frozenset(os_aliases)
+    )
+    visitor.visit(tree)
+    return visitor.secrets_calls, visitor.violations
+
+
+def test_random_sources_stay_out_of_decisions_and_only_at_the_allowed_boundaries() -> None:
+    calls: list[tuple[str, str, str]] = []
+    violations: list[str] = []
+    for file_path in sorted(PACKAGE.rglob("*.py")):
+        relative = file_path.relative_to(PACKAGE).as_posix()
+        file_calls, file_violations = _scan_entropy_source(
+            relative, file_path.read_text(encoding="utf-8")
+        )
+        calls.extend(file_calls)
+        violations.extend(file_violations)
+    assert violations == []
+    assert sorted(calls) == sorted(ALLOWED_SECRETS_CALLS)
+
+
+def test_the_entropy_guard_catches_hidden_sources_and_boundary_bypasses() -> None:
+    for path, source in (
+        ("example.py", "import random\n"),
+        ("example.py", "import random as rng\n"),
+        ("example.py", "from random import randint\n"),
+        ("example.py", "from os import urandom\n"),
+        ("example.py", "import os\nos.urandom(4)\n"),
+        ("example.py", "import os as operating_system\noperating_system.urandom(4)\n"),
+        ("provider_retry.py", "from secrets import randbelow\n"),
+        ("provider_retry.py", "import secrets as s\n"),
+        ("example.py", "import secrets\n"),
+        ("provider_retry.py", "import secrets\ndef other():\n    return getattr(secrets, 'x')\n"),
+        ("provider_retry.py", "import secrets\ndef other():\n    return secrets.randbelow\n"),
+        (
+            "provider_retry.py",
+            "import secrets\ndef draw_jitter_seconds():\n"
+            "    return secrets.randbelow(MAX_JITTER_SECONDS)\n",
+        ),
+        (
+            "provider_retry.py",
+            "import secrets\ndef draw_jitter_seconds():\n"
+            "    return secrets.randbelow(MAX_JITTER_SECONDS + 1, bad=1)\n",
+        ),
+        ("example.py", "from pyracast.provider_retry import draw_jitter_seconds\n"),
+        ("example.py", "from .provider_retry import draw_jitter_seconds as draw\n"),
+        ("sub/example.py", "from ..provider_retry import draw_jitter_seconds\n"),
+        (
+            "example.py",
+            "from pyracast import provider_retry\nDRAW = provider_retry.draw_jitter_seconds\n",
+        ),
+        (
+            "provider_retry.py",
+            "def retry_delay():\n    return draw_jitter_seconds()\n",
+        ),
+        (
+            "background/retry_policy.py",
+            "from pyracast import provider_retry\n"
+            "class BackoffPolicy:\n"
+            "    def delay(self):\n"
+            "        return provider_retry.draw_jitter_seconds()\n",
+        ),
+        (
+            "method_forecasts/weather_history_attempts.py",
+            "from pyracast import provider_retry\n"
+            "class FailedAttempt:\n"
+            "    def retry_at(self):\n"
+            "        return provider_retry.draw_jitter_seconds()\n",
+        ),
+    ):
+        _calls, violations = _scan_entropy_source(path, source)
+        assert violations, (path, source)
+
+    calls, violations = _scan_entropy_source(
+        "provider_retry.py",
+        "import secrets\ndef other():\n    return secrets.randbelow(31)\n",
+    )
+    assert violations == []
+    assert calls == [("provider_retry.py", "other", "randbelow")]
+    assert set(calls) - ALLOWED_SECRETS_CALLS
+
+    lambda_calls, lambda_violations = _scan_entropy_source(
+        "provider_retry.py",
+        "import secrets\ndef draw_jitter_seconds():\n"
+        "    return (lambda: secrets.randbelow(31))()\n",
+    )
+    assert lambda_violations == []
+    assert lambda_calls == [("provider_retry.py", "draw_jitter_seconds.<lambda>", "randbelow")]
+    assert set(lambda_calls) - ALLOWED_SECRETS_CALLS
+
+    benign_calls, benign_violations = _scan_entropy_source(
+        "connections/operations.py",
+        "# import random and secrets.randbelow(31) in comments are ignored\n"
+        "from pyracast.connections.secrets import decrypt_api_key\n"
+        "def helper(secrets: tuple[str, ...]) -> bool:\n"
+        "    return 'x' in secrets\n",
+    )
+    assert benign_calls == []
+    assert benign_violations == []

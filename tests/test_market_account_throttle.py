@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -130,7 +131,10 @@ def test_a_schedule_job_observes_its_own_pause_on_dispatch_and_worker_delivery(
     [("0", 30), ("1", 30), ("-1", 900), (None, 900), ("invalid", 900), ("75", 75)],
 )
 def test_repeated_throttling_bounds_all_market_requests(
-    monkeypatch: pytest.MonkeyPatch, header: str | None, seconds: int
+    monkeypatch: pytest.MonkeyPatch,
+    retry_jitter: Callable[[int], None],
+    header: str | None,
+    seconds: int,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     connected_plant = EpiasPlant(22, "40W0000000008310", "Throttled solar plant", "Solar")
@@ -159,7 +163,7 @@ def test_repeated_throttling_bounds_all_market_requests(
     )
     monkeypatch.setattr(timezone, "now", lambda: current)
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    monkeypatch.setattr("pyracast.provider_retry.secrets.randbelow", lambda _: 30)
+    retry_jitter(30)
     requests: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
