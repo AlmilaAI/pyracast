@@ -26,10 +26,10 @@
   (`src/pyracast/metering/market_priority.py`); plan rechecks beat history.
 
 ## Meter readings
-- Each provider, EIC, product, ID, public scope, zone and hour contract shares one feed. Opening
-  excludes fully withdrawn editions before picking winners, requesting remaining 90 real-time
-  days/12 settlement months; feeds outlive plants. Projection pins receipts, skips equal complete
-  snapshots and serves reconnects/edits from held answers.
+- Each provider, EIC, product, ID, scope, zone and hour contract shares one feed; feeds outlive
+  plants. Fully withdrawn editions never count as newer; opening requests remaining 90 real-time
+  days/12 settlement months. Projection pins receipts, skips equal complete snapshots, and serves
+  reconnects, edits and withdrawn intervals from held answers.
 - Istanbul time governs labels and 00:00–09:00 collection ([IRRADIANCE.md](../IRRADIANCE.md)).
   Nightly refreshes cover 7 days and 2 completed months (3 Mondays) unless acquired complete that
   night, repairing 31 older gaps newest-first. Sent pages count unless refused for credentials/429;

@@ -1402,9 +1402,14 @@ def _run_history(
                     assert b.tenant.name == a.tenant.name
                     assert b.plant.name == a.plant.name
                 b.approve(operator)
+            if history == "south-first":
+                assert reconcile_production()
             a.approve(operator)
+            if history in ("north-first", "south-first"):
+                assert reconcile_production()
             if history == "north-first":
                 b.approve(operator)
+                assert reconcile_production()
             a.schedule()
         if index == 6 and history == "owner":
             b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
@@ -1478,6 +1483,29 @@ def _run_history(
             else:
                 assert neighbor["connection"]["state"] == "connected"
                 if history in ("north-first", "south-first"):
+                    from pyracast.metering.models import (
+                        EpiasConnectionRevision,
+                        MeterSubscription,
+                    )
+
+                    north_rev = EpiasConnectionRevision.objects.get(
+                        connection__plant=a.plant, revision=1
+                    ).pk
+                    south_rev = EpiasConnectionRevision.objects.get(
+                        connection__plant=b.plant, revision=1
+                    ).pk
+                    north_sub = MeterSubscription.objects.get(
+                        plant=a.plant, source_kind="realtime_generation", active=True
+                    ).pk
+                    south_sub = MeterSubscription.objects.get(
+                        plant=b.plant, source_kind="realtime_generation", active=True
+                    ).pk
+                    if history == "north-first":
+                        assert north_rev < south_rev
+                        assert north_sub < south_sub
+                    else:
+                        assert south_rev < north_rev
+                        assert south_sub < north_sub
                     _assert_shared_realtime_delivery(
                         a,
                         b,
@@ -2012,11 +2040,23 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
     assert not any(item.endpoint.endswith("powerplant-list") for item in calls)
     if history not in ("former", "warm"):
         assert not any(item.at < CONNECTION_TIME for item in calls)
+    from pyracast.metering.models import ScheduleDiscoveryJob
+
     traffic = market.traffic_for(a.plant.pk)
     assert not traffic["directory"]
-    assert traffic["schedules"]
+    assert traffic["publications"]
+    assert all(
+        call.kind in ("discover_first_kgup", "collect_first_kgup") for call in traffic["schedules"]
+    )
+    private_schedules = [call for call in traffic["schedules"] if call.endpoint != catalogue]
     assert failure in traffic["periods"]
     assert traffic["retries"]
+    discoveries = list(
+        ScheduleDiscoveryJob.objects.filter(connection_revision__connection__plant=a.plant)
+        .order_by("connection_revision__revision", "pk")
+        .values_list("connection_revision__revision", "status", "last_error", "attempts")
+    )
+    assert discoveries
     applications = list(
         PlantCodeProposal.objects.filter(plant=a.plant, realtime_edition__isnull=False)
         .order_by("pk")
@@ -2030,11 +2070,8 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
         "directory": [(item.endpoint, item.kind, item.retry, item.status) for item in platform],
         "market": [call for call in calls if not call.endpoint.endswith("powerplant-list")],
         "periods": traffic["periods"],
-        "schedules": [
-            call
-            for call in traffic["schedules"]
-            if call.endpoint != catalogue and call.kind != "collect_official_publication"
-        ],
+        "schedules": private_schedules,
+        "schedule_discoveries": discoveries,
         "retries": traffic["retries"],
     }
 

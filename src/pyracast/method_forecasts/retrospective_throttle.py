@@ -65,7 +65,7 @@ def _official_schedule_work(now: datetime) -> bool:
 def _foreground_projection_open(now: datetime, lookahead: datetime) -> bool:
     candidates = list(
         EpiasCollectionJob.objects.filter(
-            current_projection_filter(),
+            current_projection_filter(now),
             subscription__active=True,
             connection__enabled=True,
             connection_revision=F("connection__revision"),
