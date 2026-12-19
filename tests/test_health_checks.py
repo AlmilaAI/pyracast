@@ -292,16 +292,16 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
                 assert rep.counts[item.key] == listed(item, window).count(), (item.key, job_fields)
 
     # (c) Every clean terminal pair the shadow runtime writes clears delayed_shadow_updates.
-    for clean_fields in (
-        {"status": SlotStatus.SUCCEEDED, "last_error": ""},
-        {"status": SlotStatus.NO_NEW_RUN, "last_error": ""},
-        {"status": SlotStatus.NO_NEW_RUN, "last_error": "no_baseline"},
-        *({"status": SlotStatus.FAILED, "last_error": code} for code in LAYOUT_REFUSALS),
-        {"status": SlotStatus.FAILED, "last_error": "no_configuration"},
-        {"status": SlotStatus.FAILED, "last_error": "facts_incomplete"},
-        {"status": SlotStatus.STALE, "last_error": "region_changed"},
-        {"status": SlotStatus.STALE, "last_error": "schedule_changed"},
-        {"status": SlotStatus.STALE, "last_error": "waiting_for_weather"},
+    for clean_status, clean_error in (
+        (SlotStatus.SUCCEEDED, ""),
+        (SlotStatus.NO_NEW_RUN, ""),
+        (SlotStatus.NO_NEW_RUN, "no_baseline"),
+        *((SlotStatus.FAILED, code) for code in LAYOUT_REFUSALS),
+        (SlotStatus.FAILED, "no_configuration"),
+        (SlotStatus.FAILED, "facts_incomplete"),
+        (SlotStatus.STALE, "region_changed"),
+        (SlotStatus.STALE, "schedule_changed"),
+        (SlotStatus.STALE, "waiting_for_weather"),
     ):
         MethodSlotJob.objects.filter(plant=plant, phase=SlotPhase.SHADOW).delete()
         MethodSlotJob.objects.create(
@@ -310,8 +310,9 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
             phase=SlotPhase.SHADOW,
             available_at=shadow_slot,
             finished_at=shadow_slot + timedelta(minutes=5),
-            **clean_fields,
+            status=clean_status,
+            last_error=clean_error,
         )
         rep = report_at(at_check)
-        assert rep.counts["delayed_shadow_updates"] == 0, clean_fields
+        assert rep.counts["delayed_shadow_updates"] == 0, (clean_status, clean_error)
         assert listed(check("delayed_shadow_updates"), Window(at_check, LAG)).count() == 0
