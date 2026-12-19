@@ -82,6 +82,7 @@ class IntradayAccuracyReport:
     shadow_issues_in_span: int
     paired_issues: int
     excluded_without_morning_baseline: int
+    excluded_other_basis: int
     pairs_with_changed_meter_evidence: int
     variants: dict[str, IntradayVariantScore]
 
@@ -278,6 +279,7 @@ def score_intraday_pairs(
     tolerance_percent: Decimal | None,
     shadow_issues_in_span: int,
     excluded_without_morning_baseline: int,
+    excluded_other_basis: int = 0,
 ) -> IntradayAccuracyReport:
     tolerance_share = None if tolerance_percent is None else tolerance_percent / _HUNDRED
     return IntradayAccuracyReport(
@@ -291,6 +293,7 @@ def score_intraday_pairs(
         shadow_issues_in_span=shadow_issues_in_span,
         paired_issues=len(evidence),
         excluded_without_morning_baseline=excluded_without_morning_baseline,
+        excluded_other_basis=excluded_other_basis,
         pairs_with_changed_meter_evidence=sum(
             1 for item in evidence if item.changed_meter_evidence
         ),
@@ -309,6 +312,7 @@ def report_text(report: IntradayAccuracyReport) -> str:
         f"Lead cutoff: > {report.lead_minutes}m | "
         f"Paired issues: {report.paired_issues}/{report.shadow_issues_in_span} "
         f"(unpaired: {report.excluded_without_morning_baseline}, "
+        f"other basis: {report.excluded_other_basis}, "
         f"changed meter evidence: {report.pairs_with_changed_meter_evidence})",
     ]
     if report.tolerance_percent is not None:

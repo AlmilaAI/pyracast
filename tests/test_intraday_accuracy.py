@@ -20,8 +20,10 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     ProductionObservation,
 )
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import PlantParameters
 from pyracast.solar import daylight_window
-from tests.support.domain import NOW
+from tests.support.domain import NOW, declared_start
 from tests.support.meter_periods import meter_source
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.provisional_measurements import acquisition
@@ -337,6 +339,7 @@ def test_intraday_accuracy_command_hand_case_tolerance_exclusions_and_meter_coho
     assert raw["measurement_basis"] == MeasurementBasis.NET_EXPORT.value
     assert raw["tolerance_percent"] is None
     assert raw["excluded_without_morning_baseline"] == 1
+    assert raw["excluded_other_basis"] == 0
     assert raw["pairs_with_changed_meter_evidence"] == 1
     for key in ("settlement_all_hours", "provisional_all_hours"):
         variant = raw["variants"][key]
@@ -388,3 +391,170 @@ def test_intraday_accuracy_command_hand_case_tolerance_exclusions_and_meter_coho
     with pytest.raises(CommandError) as bad_lead:
         call_command("intraday_accuracy", *base_args, "--lead-minutes", "59", stdout=StringIO())
     assert bad_lead.value.returncode == 2
+
+
+def test_intraday_accuracy_scores_only_pairs_at_current_measurement_basis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read = _make_read(monkeypatch)
+    day1 = date(2026, 12, 20)
+    day2 = date(2026, 12, 21)
+    now = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+
+    # Start on AC_GENERATION and record a paired morning + shadow issue on day1.
+    revise_plant(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        PlantParameters(
+            name=read.plant.name,
+            production_start=declared_start(read.plant),
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+    read.plant.refresh_from_db()
+    assert read.plant.current_configuration is not None
+    assert read.plant.current_configuration.measurement_basis == MeasurementBasis.AC_GENERATION
+
+    def post_lead_issued_at(day: date) -> datetime:
+        cfg = read.plant.current_configuration
+        assert cfg is not None
+        start, _ = local_day_bounds(day, MARKET.key)
+        windows = daylight_window(day, MARKET.key, cfg.latitude, cfg.longitude).windows
+        daylight = [
+            h
+            for h in range(24)
+            if any(
+                begin < start + (h + 1) * HOUR and end > start + h * HOUR for begin, end in windows
+            )
+        ]
+        return (start + daylight[-2] * HOUR).astimezone(UTC) - HOUR
+
+    morning_1 = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
+    shadow_1 = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
+    _create_pair_issue(
+        read,
+        day1,
+        origin=MethodIssueOrigin.LIVE,
+        reference_at=morning_1,
+        slot_at=morning_1,
+        issued_at=morning_1 + 30 * MINUTE,
+        by_hour=dict.fromkeys(range(24), 50.0),
+    )
+    _create_pair_issue(
+        read,
+        day1,
+        origin=MethodIssueOrigin.SHADOW,
+        reference_at=shadow_1,
+        slot_at=shadow_1,
+        issued_at=post_lead_issued_at(day1),
+        by_hour=dict.fromkeys(range(24), 1.0),
+    )
+
+    # Switch to NET_EXPORT (the plant's current basis) and record a day2 pair + EPİAŞ meters.
+    revise_plant(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        PlantParameters(
+            name=read.plant.name,
+            production_start=declared_start(read.plant),
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+        ),
+    )
+    read.plant.refresh_from_db()
+    current_cfg = read.plant.current_configuration
+    assert current_cfg is not None
+    assert current_cfg.measurement_basis == MeasurementBasis.NET_EXPORT
+
+    connection = meter_source(read.plant, read.system.member)
+    for day in (day1, day2):
+        acquisition((current_cfg, connection), day=day, values=["5"] * 24)
+        acquisition((current_cfg, connection), "settlement_injection", day=day, values=["5"] * 24)
+
+    morning_2 = datetime(2026, 12, 21, 5, 40, tzinfo=UTC)
+    shadow_2 = datetime(2026, 12, 21, 10, 15, tzinfo=UTC)
+    _create_pair_issue(
+        read,
+        day2,
+        origin=MethodIssueOrigin.LIVE,
+        reference_at=morning_2,
+        slot_at=morning_2,
+        issued_at=morning_2 + 30 * MINUTE,
+        by_hour=dict.fromkeys(range(24), 8.0),
+    )
+    _create_pair_issue(
+        read,
+        day2,
+        origin=MethodIssueOrigin.SHADOW,
+        reference_at=shadow_2,
+        slot_at=shadow_2,
+        issued_at=post_lead_issued_at(day2),
+        by_hour=dict.fromkeys(range(24), 4.0),
+    )
+
+    span_out = StringIO()
+    call_command(
+        "intraday_accuracy",
+        "--username",
+        read.system.admin.username,
+        "--plant-id",
+        str(read.plant.pk),
+        "--from",
+        day1.isoformat(),
+        "--to",
+        day2.isoformat(),
+        "--json",
+        stdout=span_out,
+    )
+    full = json.loads(span_out.getvalue())
+
+    current_only_out = StringIO()
+    call_command(
+        "intraday_accuracy",
+        "--username",
+        read.system.admin.username,
+        "--plant-id",
+        str(read.plant.pk),
+        "--from",
+        day2.isoformat(),
+        "--to",
+        day2.isoformat(),
+        "--json",
+        stdout=current_only_out,
+    )
+    current_only = json.loads(current_only_out.getvalue())
+
+    assert full["measurement_basis"] == MeasurementBasis.NET_EXPORT.value
+    assert full["shadow_issues_in_span"] == 2
+    assert full["paired_issues"] == 1
+    assert full["excluded_without_morning_baseline"] == 0
+    assert full["excluded_other_basis"] == 1
+    assert full["variants"] == current_only["variants"]
+    for key in VARIANTS:
+        variant = full["variants"][key]
+        assert variant["pairs"] == 1
+        (row,) = variant["by_lead_hour"]
+        assert row["morning_mae_mw"] == 3.0
+        assert row["shadow_mae_mw"] == 1.0
+        assert row["delta_mae_mw"] == -2.0
+        assert row["morning_bias_mw"] == 3.0
+        assert row["shadow_bias_mw"] == -1.0
+
+    text_out = StringIO()
+    call_command(
+        "intraday_accuracy",
+        "--username",
+        read.system.admin.username,
+        "--plant-id",
+        str(read.plant.pk),
+        "--from",
+        day1.isoformat(),
+        "--to",
+        day2.isoformat(),
+        stdout=text_out,
+    )
+    assert "other basis: 1" in text_out.getvalue()

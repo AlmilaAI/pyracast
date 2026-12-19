@@ -3,6 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import cast
 
+from pyracast.plants.issued_forecasts import issue_at_current_basis
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -36,23 +37,27 @@ def intraday_accuracy_report(
 ) -> IntradayAccuracyReport:
     """Call inside `read_snapshot()`; reads committed shadow/morning pairs and EPİAŞ meters."""
     truth = span_truth(plant, first, last, now)
+    base_shadow = MethodIssue.objects.filter(
+        plant=plant,
+        origin=MethodIssueOrigin.SHADOW,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+        target_date__range=(first, last),
+    )
+    total_shadow_in_span = base_shadow.count()
     shadow_issues = list(
-        MethodIssue.objects.filter(
-            plant=plant,
-            origin=MethodIssueOrigin.SHADOW,
-            status=MethodIssueStatus.ISSUED,
-            mode="paid",
-            target_date__range=(first, last),
-        )
+        base_shadow.filter(issue_at_current_basis())
         .select_related("configuration")
         .order_by("target_date", "slot_at", "issued_at", "pk")
     )
+    excluded_other_basis = total_shadow_in_span - len(shadow_issues)
     morning_refs = {morning_of(row.reference_at) for row in shadow_issues}
     target_dates = {row.target_date for row in shadow_issues}
     candidates: defaultdict[tuple[datetime, date, str], list[MethodIssue]] = defaultdict(list)
     if shadow_issues:
         for row in (
             MethodIssue.objects.filter(
+                issue_at_current_basis(),
                 plant=plant,
                 origin=MethodIssueOrigin.LIVE,
                 status=MethodIssueStatus.ISSUED,
@@ -122,6 +127,7 @@ def intraday_accuracy_report(
         evidence=evidence,
         lead_minutes=lead_minutes,
         tolerance_percent=tolerance_percent,
-        shadow_issues_in_span=len(shadow_issues),
+        shadow_issues_in_span=total_shadow_in_span,
         excluded_without_morning_baseline=excluded_without_baseline,
+        excluded_other_basis=excluded_other_basis,
     )
