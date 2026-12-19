@@ -198,7 +198,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "notifications/reminder_slot.py": {"issued_days", "issued_forecasts"},
         "notifications/report_data.py": {"issued_forecasts"},
         "platform_admin/read_models.py": {"issued_forecasts", "latest_current_issue_at"},
-        "platform_admin/records.py": {"MethodIssue"},
+        "platform_admin/records.py": {"MethodIssue", "plants_methodissue"},
         "schema_objects.py": tables,
     }.get(relative.as_posix(), set())
     reads = set()

@@ -134,11 +134,7 @@ def region_records(region_id: int, *, has_provider_history: bool) -> list[tuple[
             (gettext_lazy("Collection jobs"), "forecasts_collectionjob", has_provider_history),
             (gettext_lazy("Request attempts"), "forecasts_requestattempt", has_provider_history),
             (gettext_lazy("Forecast email history"), "notifications_notificationdelivery", True),
-            (
-                gettext_lazy("Forecast issues"),
-                f"{MethodIssue._meta.app_label}_{MethodIssue._meta.model_name}",
-                True,
-            ),
+            (gettext_lazy("Forecast issues"), "plants_methodissue", True),
             (gettext_lazy("Provider bindings"), "connections_sitebinding", has_provider_history),
         )
         if visible
