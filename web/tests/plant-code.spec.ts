@@ -93,6 +93,7 @@ const TEXT = {
         held: `Pyracast stopped this code's connection. To connect it again, write to us: ${CONTACT}`,
         removeConfirm:
             "Removing the code stops production data from the meter. Meter readings collected so far also leave Production and Comparison.",
+        removeConfirmTitle: (code: string) => `Remove EIC code ${code}?`,
         conflict: "The EIC code details changed. Check them before continuing.",
         confirmationConflict: "The code details changed.",
     },
@@ -134,6 +135,7 @@ const TEXT = {
         held: `Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için bize yazın: ${CONTACT}`,
         removeConfirm:
             "Kod silinince sayaçtan üretim verisi gelmez. Şimdiye kadar gelen sayaç değerleri de Üretim ve Karşılaştırma ekranlarından kalkar.",
+        removeConfirmTitle: (code: string) => `${code} EIC kodu silinsin mi?`,
         conflict:
             "EIC kodu bilgileri değişti. Devam etmeden önce kontrol edin.",
         confirmationConflict: "Kod bilgileri değişti.",
@@ -146,6 +148,10 @@ function codeState(
     proposal: MockProposal = { state: "none" },
 ): MockCodeState {
     return { version, connection, proposal };
+}
+
+function codeField(scope: Pick<Page, "getByRole">, label: string) {
+    return scope.getByRole("textbox", { name: label, exact: true });
 }
 
 async function setupAdminSettings(
@@ -337,7 +343,7 @@ for (const language of ["en", "tr"] as const) {
         });
         await expect(panel).toBeVisible();
 
-        const input = panel.getByLabel(t.eicLabel);
+        const input = codeField(panel, t.eicLabel);
         await expect(input).toBeVisible();
         await input.fill(CODE_A);
         await panel
@@ -351,14 +357,14 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByRole("button", { name: t.withdraw, exact: true }),
         ).toBeVisible();
-        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        await expect(input).toHaveCount(0);
 
         mock.setState(foundState);
         await page.clock.fastForward(cadence.live);
         await expect(
             panel.getByText(t.firstFound(NAME_A, CODE_A), { exact: true }),
         ).toBeVisible();
-        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        await expect(input).toHaveCount(0);
 
         await panel
             .getByRole("button", { name: t.connect, exact: true })
@@ -376,7 +382,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByRole("button", { name: t.removeCode, exact: true }),
         ).toBeVisible();
-        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        await expect(input).toHaveCount(0);
         await expect(panel.getByText(t.checkingConnected(CODE_A))).toHaveCount(
             0,
         );
@@ -400,11 +406,11 @@ for (const language of ["en", "tr"] as const) {
         await panel
             .getByRole("button", { name: t.changeCode, exact: true })
             .click();
-        await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
+        await expect(input).toBeVisible();
         await panel
             .getByRole("button", { name: t.cancel, exact: true })
             .click();
-        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        await expect(input).toHaveCount(0);
         expect(mock.posts.length).toBe(postsBefore);
     });
 
@@ -478,13 +484,15 @@ for (const language of ["en", "tr"] as const) {
             }),
         });
 
+        const input = codeField(panel, t.eicLabel);
+
         await panel
             .getByRole("button", { name: t.changeCode, exact: true })
             .click();
         await expect(
             panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
         ).toBeVisible();
-        await panel.getByLabel(t.eicLabel).fill(CODE_B);
+        await input.fill(CODE_B);
         await panel
             .getByRole("button", { name: t.checkCode, exact: true })
             .click();
@@ -494,7 +502,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByText(t.checkingConnected(CODE_B), { exact: true }),
         ).toBeVisible();
-        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        await expect(input).toHaveCount(0);
 
         mock.setState(notFoundConnected);
         await page.clock.fastForward(cadence.live);
@@ -504,7 +512,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByText(t.notFoundConnected(CODE_B), { exact: true }),
         ).toBeVisible();
-        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        await expect(input).toHaveCount(0);
         const correctBtnConnected = panel.getByRole("button", {
             name: t.correctCode,
             exact: true,
@@ -518,8 +526,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByText(t.connected(NAME_A, CODE_A), { exact: true }),
         ).toBeVisible();
-        await expect(panel.getByLabel(t.eicLabel)).toHaveValue(CODE_B);
-        await expect(panel.getByLabel(t.eicLabel)).toBeFocused();
+        await expect(input).toHaveValue(CODE_B);
+        await expect(input).toBeFocused();
         const postsBeforeCancelCorrect = mock.posts.length;
         await panel
             .getByRole("button", { name: t.cancel, exact: true })
@@ -536,7 +544,7 @@ for (const language of ["en", "tr"] as const) {
         await panel
             .getByRole("button", { name: t.changeCode, exact: true })
             .click();
-        await panel.getByLabel(t.eicLabel).fill(CODE_B);
+        await input.fill(CODE_B);
         await panel
             .getByRole("button", { name: t.checkCode, exact: true })
             .click();
@@ -546,7 +554,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByText(t.newPlant(NAME_B, CODE_B), { exact: true }),
         ).toBeVisible();
-        await expect(panel.getByLabel(t.eicLabel)).toHaveCount(0);
+        await expect(input).toHaveCount(0);
         await panel
             .getByRole("button", { name: t.switchConnection, exact: true })
             .click();
@@ -609,9 +617,8 @@ for (const language of ["en", "tr"] as const) {
         await panel
             .getByRole("button", { name: t.correctCode, exact: true })
             .click();
-        const correctedInput = panel.getByLabel(t.eicLabel);
-        await expect(correctedInput).toHaveValue(CODE_A);
-        await correctedInput.fill(CODE_B);
+        await expect(input).toHaveValue(CODE_A);
+        await input.fill(CODE_B);
         await panel
             .getByRole("button", { name: t.checkCode, exact: true })
             .click();
@@ -713,7 +720,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByRole("button", { name: t.removeCode }),
         ).toHaveCount(0);
-        await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
+        await expect(input).toBeVisible();
     });
 }
 
@@ -796,21 +803,31 @@ test("remove confirmation returns focus, 409 shows fresh state, failed write kee
         name: t.removeCode,
         exact: true,
     });
+    const removeConfirm = panel.getByRole("region", {
+        name: t.removeConfirmTitle(CODE_A),
+        exact: true,
+    });
+    const input = codeField(panel, t.eicLabel);
     await removeBtn.click();
+    await expect(removeConfirm).toBeVisible();
     await expect(
-        panel.getByText(t.removeConfirm, { exact: true }),
+        removeConfirm.getByText(t.removeConfirm, { exact: true }),
     ).toBeVisible();
-    await panel.getByRole("button", { name: t.cancel, exact: true }).click();
+    await expect(input).toHaveCount(0);
+    await removeConfirm
+        .getByRole("button", { name: t.cancel, exact: true })
+        .click();
+    await expect(removeConfirm).toBeHidden();
     await expect(removeBtn).toBeFocused();
     await removeBtn.click();
-    await panel
+    await expect(removeConfirm).toBeVisible();
+    await removeConfirm
         .getByRole("button", { name: t.removeCode, exact: true })
-        .last()
         .click();
-    await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
+    await expect(removeConfirm).toBeHidden();
+    await expect(input).toBeVisible();
 
     // Failed write keeps typed code.
-    const input = panel.getByLabel(t.eicLabel);
     await input.fill(CODE_B);
     await panel.getByRole("button", { name: t.checkCode, exact: true }).click();
     await expect(
@@ -881,7 +898,7 @@ for (const width of [320, 390, 1280] as const) {
         await changeBtn.focus();
         await expect(changeBtn).toBeFocused();
         await page.keyboard.press("Enter");
-        await expect(panel.getByLabel(TEXT.en.eicLabel)).toBeVisible();
+        await expect(codeField(panel, TEXT.en.eicLabel)).toBeVisible();
     });
 }
 
@@ -980,7 +997,7 @@ test("viewer sees read-only market code, read-only visit triggers support strip 
     await panel
         .getByRole("button", { name: TEXT.en.changeCode, exact: true })
         .click();
-    await panel.getByLabel(TEXT.en.eicLabel).fill(CODE_B);
+    await codeField(panel, TEXT.en.eicLabel).fill(CODE_B);
     await panel
         .getByRole("button", { name: TEXT.en.checkCode, exact: true })
         .click();
@@ -993,7 +1010,7 @@ test("viewer sees read-only market code, read-only visit triggers support strip 
     await panel
         .getByRole("button", { name: TEXT.en.changeCode, exact: true })
         .click();
-    await panel.getByLabel(TEXT.en.eicLabel).fill(CODE_B);
+    await codeField(panel, TEXT.en.eicLabel).fill(CODE_B);
     await panel
         .getByRole("button", { name: TEXT.en.checkCode, exact: true })
         .click();
@@ -1053,6 +1070,14 @@ test("background refresh from code A to code B closes remove confirmation and re
         name: t.removeCode,
         exact: true,
     });
+    const confirmRegionA = panel.getByRole("region", {
+        name: t.removeConfirmTitle(CODE_A),
+        exact: true,
+    });
+    const confirmRegionB = panel.getByRole("region", {
+        name: t.removeConfirmTitle(CODE_B),
+        exact: true,
+    });
     const confirmText = panel.getByText(t.removeConfirm, { exact: true });
     // TanStack Query refetches stale queries on window visibilitychange.
     async function refresh() {
@@ -1065,11 +1090,12 @@ test("background refresh from code A to code B closes remove confirmation and re
     }
 
     await removeButton.click();
+    await expect(confirmRegionA).toBeVisible();
     await expect(confirmText).toBeVisible();
     await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
 
     await refresh();
-    await expect(confirmText).toBeVisible();
+    await expect(confirmRegionA).toBeVisible();
     await expect(confirmText).toBeVisible();
     await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
 
@@ -1078,13 +1104,15 @@ test("background refresh from code A to code B closes remove confirmation and re
     await expect(
         panel.getByText(t.connected(NAME_B, CODE_B), { exact: true }),
     ).toBeVisible();
+    await expect(confirmRegionA).toBeHidden();
     await expect(confirmText).toHaveCount(0);
     await expect(removeButton).toBeFocused();
     expect(mock.posts).toHaveLength(0);
 
     await removeButton.click();
+    await expect(confirmRegionB).toBeVisible();
     await expect(confirmText).toBeVisible();
-    const cancelButton = panel.getByRole("button", {
+    const cancelButton = confirmRegionB.getByRole("button", {
         name: t.cancel,
         exact: true,
     });
@@ -1092,14 +1120,19 @@ test("background refresh from code A to code B closes remove confirmation and re
     await expect(cancelButton).toBeFocused();
     mock.setState(connectedBV3);
     await refresh();
+    await expect(confirmRegionB).toBeHidden();
     await expect(confirmText).toHaveCount(0);
     await expect(removeButton).toBeFocused();
     expect(mock.posts).toHaveLength(0);
 
     await removeButton.click();
+    await expect(confirmRegionB).toBeVisible();
     await expect(confirmText).toBeVisible();
-    await removeButton.last().click();
-    await expect(panel.getByLabel(t.eicLabel)).toBeVisible();
+    await confirmRegionB
+        .getByRole("button", { name: t.removeCode, exact: true })
+        .click();
+    await expect(confirmRegionB).toBeHidden();
+    await expect(codeField(panel, t.eicLabel)).toBeVisible();
     expect(mock.posts).toEqual([
         { operation: "remove", code: CODE_B, expected_version: "v3" },
     ]);
@@ -1133,6 +1166,14 @@ test("background refresh restores panel focus only when dismissed remove confirm
         name: t.removeCode,
         exact: true,
     });
+    const confirmRegionA = panel.getByRole("region", {
+        name: t.removeConfirmTitle(CODE_A),
+        exact: true,
+    });
+    const confirmRegionB = panel.getByRole("region", {
+        name: t.removeConfirmTitle(CODE_B),
+        exact: true,
+    });
     const confirmText = panel.getByText(t.removeConfirm, { exact: true });
     const outsideButton = page.getByRole("button", {
         name: t.saveDetails,
@@ -1150,6 +1191,7 @@ test("background refresh restores panel focus only when dismissed remove confirm
     }
 
     await removeButton.click();
+    await expect(confirmRegionA).toBeVisible();
     await expect(confirmText).toBeVisible();
     await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
     await outsideButton.focus();
@@ -1157,16 +1199,19 @@ test("background refresh restores panel focus only when dismissed remove confirm
 
     mock.setState(connectedB);
     await refresh();
+    await expect(confirmRegionA).toBeHidden();
     await expect(confirmText).toHaveCount(0);
     await expect(outsideButton).toBeFocused();
 
     await removeButton.click();
+    await expect(confirmRegionB).toBeVisible();
     await expect(confirmText).toBeVisible();
     await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
     mock.setState(codeState("v3"));
     await refresh();
+    await expect(confirmRegionB).toBeHidden();
     await expect(confirmText).toHaveCount(0);
-    await expect(panel.getByLabel(t.eicLabel)).toBeFocused();
+    await expect(codeField(panel, t.eicLabel)).toBeFocused();
 });
 
 test("accepting a pending code refreshes Forecast before polling", async ({
@@ -1294,7 +1339,7 @@ for (const language of ["en", "tr"] as const) {
                 panel.getByRole("button", { name, exact: true });
             const contact = panel.getByRole("link", { name: CONTACT });
             const correct = button(t.correctCode);
-            const input = panel.getByLabel(t.eicLabel);
+            const input = codeField(panel, t.eicLabel);
             const fits = async () =>
                 expect(
                     await page.evaluate(
@@ -1482,9 +1527,7 @@ test("a refused switch identifies the new code and keeps the current connection"
         page.getByText(TEXT.en.connected(NAME_A, CODE_A), { exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: TEXT.en.correctCode }).click();
-    await expect(
-        page.getByLabel(TEXT.en.eicLabel, { exact: true }),
-    ).toHaveValue(CODE_B);
+    await expect(codeField(page, TEXT.en.eicLabel)).toHaveValue(CODE_B);
 });
 
 test("a completed switch is announced without taking focus from outside text", async ({
@@ -1568,7 +1611,7 @@ test("only Withdraw code gives up a confirmed match", async ({ page }) => {
     await expect(button(t.correctCode)).toBeFocused();
     expect(mock.posts).toEqual([]);
     await button(t.withdraw).click();
-    await expect(panel.getByLabel(t.eicLabel)).toHaveValue("");
+    await expect(codeField(panel, t.eicLabel)).toHaveValue("");
     expect(mock.posts).toEqual([
         {
             operation: "withdraw",
@@ -1585,7 +1628,7 @@ for (const language of ["en", "tr"] as const) {
         const t = TEXT[language];
         await setupAdminSettings(page, { language });
         await page.goto(SETTINGS_URL);
-        const input = page.getByLabel(t.eicLabel, { exact: true });
+        const input = codeField(page, t.eicLabel);
         await expect(input).toBeVisible();
         await expect(
             page.getByRole("heading", { name: t.panelHeading, exact: true }),
@@ -1653,9 +1696,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(notice).toBeFocused();
         await page.getByRole("button", { name: t.correctCode }).click();
-        await expect(
-            page.getByLabel(t.eicLabel, { exact: true }),
-        ).toBeFocused();
+        await expect(codeField(page, t.eicLabel)).toBeFocused();
     });
 }
 
@@ -1679,22 +1720,25 @@ test("removal names the workspace plant and code before confirmation", async ({
             exact: true,
         });
         await opener.press("Enter");
-        const panel = page
-            .getByRole("region")
-            .filter({ has: page.getByText(t.removeConfirm, { exact: true }) })
-            .last();
-        await expect(panel).toContainText("Sunfield Energy (#1)");
-        await expect(panel).toContainText("East array (#11)");
-        await expect(panel.locator('[data-focus="confirm"]')).toContainText(
+        const confirm = page.getByRole("region", {
+            name: t.removeConfirmTitle(CODE_A),
+            exact: true,
+        });
+        await expect(confirm).toContainText(t.removeConfirm);
+        await expect(confirm).toContainText("Sunfield Energy (#1)");
+        await expect(confirm).toContainText("East array (#11)");
+        await expect(confirm.locator('[data-focus="confirm"]')).toContainText(
             CODE_A,
         );
-        await expect(panel.locator('[data-focus="confirm"]')).toBeFocused();
+        await expect(confirm.locator('[data-focus="confirm"]')).toBeFocused();
         await expect(
-            panel.getByRole("button", { name: t.removeCode, exact: true }),
+            confirm.getByRole("button", { name: t.removeCode, exact: true }),
         ).toHaveAccessibleDescription(/Sunfield Energy.*East array/);
-        await panel
+        await expect(codeField(page, t.eicLabel)).toHaveCount(0);
+        await confirm
             .getByRole("button", { name: t.cancel, exact: true })
             .press("Enter");
+        await expect(confirm).toBeHidden();
         await expect(opener).toBeFocused();
     }
 });
