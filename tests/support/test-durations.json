@@ -671,7 +671,7 @@
   "tests/test_workspace_answers_unchanged.py": 2.46,
   "tests/test_workspace_authorization.py": 25.008,
   "tests/test_workspace_http_failures.py": 25.755,
-  "tests/test_workspace_isolation.py": 2041.874,
+  "tests/test_workspace_isolation.py": 2295.961,
   "tests/test_workspace_ledger_constraints.py": 87.466,
   "tests/test_workspace_member_removal.py": 21.601,
   "tests/test_workspace_search.py": 0.256,

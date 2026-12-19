@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
@@ -1140,7 +1141,7 @@ def test_market_results_require_current_workspace_authority(
 
 
 def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
-    if index == 8:
+    if index == 7:
         PlantRegimeEvidence.objects.create(
             plant=b.plant,
             kind="epdk_licence",
@@ -1149,6 +1150,7 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
             checked_at=timezone.now(),
         )
         b.approve(operator)
+    elif index == 8:
         _archive_plan(
             b.plant, MORNING.date() - timedelta(days=1), timezone.now() - timedelta(minutes=13), 22
         )
@@ -1158,15 +1160,13 @@ def _neighbor_action(index: int, b: Applicant, operator: User) -> None:
     elif index == 9:
         suspended = decide_review(operator, b.plant.region_id, "suspend", reason="Check readings")
         assert suspended
-    elif index == 11:
+    elif index == 10:
         b.approve(operator)
+    elif index in (11, 13, 76):
         b.bin()
-    elif index == 14:
-        b.restore()
-        b.bin()
+    elif index in (12, 14):
         b.restore()
     elif index == 77:
-        b.bin()
         purged = purge_expired(timezone.now() + timedelta(days=31))
         assert purged == {"plants": 1, "regions": 1}
 
@@ -1330,26 +1330,7 @@ def _run_history(
     # Finish the replacement before issuance so both histories pin the same committed attempts.
     warm_tick = (1,) if history in ("warm", "former") else ()
     replacement = (54,) if publications is not None else ()
-    for index in (
-        0,
-        *warm_tick,
-        2,
-        3,
-        4,
-        5,
-        6,
-        8,
-        9,
-        11,
-        14,
-        35,
-        *replacement,
-        55,
-        65,
-        75,
-        77,
-        2880,
-    ):
+    for index in (0, *warm_tick, *range(2, 15), 35, *replacement, 55, 65, 75, 76, 77, 2880):
         if dedicated and index not in {0, 2, 3, 4, 5, 6, 35, 55, 65, 75, 77, 2880}:
             continue
         at = start + timedelta(minutes=index)
@@ -1449,11 +1430,7 @@ def _run_history(
             from tests.support.workspace_isolation import collect_meter_editions
 
             collect_meter_editions(publications, index, a, b if history == "connected" else None)
-        elif (
-            index != 4
-            and (index != 0 or Plant.objects.exists())
-            and not (publications is not None and index == 3)
-        ):
+        else:
             drain(clock)
         if index == 75 and patch is not None:
             check_settled_view()
@@ -2169,14 +2146,16 @@ def solo_run(
         assert reference is None
         return result
 
-    return shared_baseline("solo_run", build, tmp_path_factory, worker_id)
+    return shared_baseline("solo_run", build, tmp_path_factory.getbasetemp().parent, worker_id)
 
 
 @pytest.fixture(scope="session")
 def warm_run(
     tmp_path_factory: pytest.TempPathFactory, worker_id: str
 ) -> Callable[[], dict[str, Any]]:
-    return shared_baseline("warm_run", lambda: _twin("warm"), tmp_path_factory, worker_id)
+    return shared_baseline(
+        "warm_run", lambda: _twin("warm"), tmp_path_factory.getbasetemp().parent, worker_id
+    )
 
 
 def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> dict[str, Any]:
@@ -3092,7 +3071,7 @@ def test_report_references_keep_digit_leading_names_and_adjacent_numbers() -> No
 
 
 def test_shared_baseline_round_trips_plain_values_across_workers(
-    tmp_path_factory: pytest.TempPathFactory,
+    tmp_path: Path,
 ) -> None:
     from pyracast.platform_admin.read_models import IssueAction
 
@@ -3133,11 +3112,30 @@ def test_shared_baseline_round_trips_plain_values_across_workers(
         builds += 1
         return sample
 
-    first_worker = shared_baseline("unit_test_round_trip", build, tmp_path_factory, "gw0")
-    second_worker = shared_baseline("unit_test_round_trip", build, tmp_path_factory, "gw1")
+    first_worker = shared_baseline("unit_test_round_trip", build, tmp_path, "gw0")
+    second_worker = shared_baseline("unit_test_round_trip", build, tmp_path, "gw1")
     assert first_worker() == sample
     assert second_worker() == sample
     assert builds == 1
+
+    failed_attempts = 0
+
+    def failing_then_succeeding() -> dict[str, Any]:
+        nonlocal failed_attempts
+        failed_attempts += 1
+        if failed_attempts == 1:
+            raise RuntimeError("baseline build failed")
+        return sample
+
+    failing_worker = shared_baseline("unit_test_failure", failing_then_succeeding, tmp_path, "gw0")
+    recovery_worker = shared_baseline("unit_test_failure", failing_then_succeeding, tmp_path, "gw1")
+    with pytest.raises(RuntimeError, match="baseline build failed"):
+        failing_worker()
+    assert not (tmp_path / "workspace_isolation_unit_test_failure.json").exists()
+    assert not list(tmp_path.glob("workspace_isolation_unit_test_failure.json.*.tmp"))
+    assert recovery_worker() == sample
+    assert failing_worker() == sample
+    assert failed_attempts == 2
 
 
 @pytest.mark.parametrize("arrival", [(7, 8), (8, 7)])

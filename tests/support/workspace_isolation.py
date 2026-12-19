@@ -2706,7 +2706,7 @@ def decode_baseline(value: Any) -> Any:
 def shared_baseline(
     name: str,
     build: Callable[[], dict[str, Any]],
-    tmp_path_factory: pytest.TempPathFactory,
+    root: Path,
     worker_id: str,
 ) -> Callable[[], dict[str, Any]]:
     cached: dict[str, Any] | None = None
@@ -2718,7 +2718,6 @@ def shared_baseline(
         if worker_id == "master":
             cached = build()
             return cached
-        root: Path = tmp_path_factory.getbasetemp().parent
         data_path = root / f"workspace_isolation_{name}.json"
         lock_path = root / f"workspace_isolation_{name}.lock"
         with lock_path.open("a+", encoding="utf-8") as lock_file:
