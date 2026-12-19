@@ -407,15 +407,17 @@ def deliver_official_schedule(job_id: int, *, extra_live_due: ExtraLiveDue | Non
 
 
 def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
-    candidates = OfficialScheduleJob.objects.filter(due(now), delivery_days_open(now))
-    if ScheduleDiscoveryJob.objects.filter(
+    discoveries_due = ScheduleDiscoveryJob.objects.filter(
         due(now), connection_revision__connection__plant__region__tenant__is_internal=False
-    ).exists():
-        candidates = candidates.filter(retry_until__gt=now)
-    return candidates
+    )
+    return OfficialScheduleJob.objects.filter(
+        due(now),
+        delivery_days_open(now),
+        Q(retry_until__gt=now) | ~Exists(discoveries_due),
+    )
 
 
-def actionable_official_collection(now: datetime) -> bool:
+def actionable_official_collection_jobs(now: datetime) -> QuerySet[OfficialScheduleJob]:
     mappings = preferred_schedule_mappings(eligible_collection_mappings(), OuterRef("target_date"))
     archived = complete_receipts().filter(
         mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
@@ -430,7 +432,11 @@ def actionable_official_collection(now: datetime) -> bool:
         Q(recheck_requested_at__isnull=True) & Exists(archived)
         | Q(recheck_requested_at__isnull=False)
         & Exists(archived.filter(recheck_requested_at=OuterRef("recheck_requested_at")))
-    ).exists()
+    )
+
+
+def actionable_official_collection(now: datetime) -> bool:
+    return actionable_official_collection_jobs(now).exists()
 
 
 def reserve_official_schedule_jobs(now: datetime) -> list[int]:

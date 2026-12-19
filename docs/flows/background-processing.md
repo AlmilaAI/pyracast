@@ -6,11 +6,15 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
 - Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; a failing phase or item
   never stops others. Phases store failure codes, never messages that could carry provider answers.
+  Shared admission and withdrawal answers are evaluated lazily once per cycle after live-work
+  scheduling writes, invalidated if reconciliation writes facts, recovers meter jobs or raises
+  during those steps, and rechecked fresh before background slot reservation and locked planning
+  writes.
 - During a database restore hold, no phase runs and only sign-in codes, reset codes and invitations
   requested since the restore publish ([backups](host-supervision-and-alerting.md#backups)). An
   unreadable hold publishes nothing.
-- Full queues receive nothing until drained; IDs wait in PostgreSQL. Heartbeats renew only after
-  broker answers, so the watchdog restarts the dispatcher during broker outages.
+- Full queues wait in PostgreSQL until drained. Heartbeats renew only after broker answers, so the
+  watchdog restarts the dispatcher during broker outages.
 - On the `method` queue, `collect_morning_weather` precedes private jobs; private workers may also
   claim a due opportunity first. Busy workers yield without spending private attempts.
   `morning_opportunity_open` protects live work even without plants, checked by background selection
@@ -41,9 +45,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   jobs clear uploads and keep refused rows for download.
 - New job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
   `pyracast.background.deadlines.ACTORS`. Dramatiq never retries: lock loss ends quietly, escaped
-  exceptions dead-letter, and dispatch republishes while due.
-- Dramatiq's time limit activates after `process_boot` (emitted by `worker`). Outside development,
-  missing broker URLs error.
+  exceptions dead-letter, and dispatch republishes due work. Time limits activate after
+  `process_boot` (emitted by `worker`); outside development, missing broker URLs error.
 - Equal morning deadlines rotate by workspace, then plant; only committed claims advance turns.
   Window checks precede catch-up; internal work waits for ordinary work in its lane. Morning and
   market actors share top prefetch priority. The market permit protects deadlines within 30 minutes
@@ -52,9 +55,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Background admission probes up to five candidates per group and skips locked rows. Shared weather
   uses point service time independent of subscriber count. Ordinary imports, preparation and past
   estimates precede internal tasks. Import read and write each count at lease claim.
-- `uv run --locked python scripts/measure_capacity.py --profile all --json` measures selection,
-  PostgreSQL leases and completion with synthetic work and simulated delays. Compare service and
-  mail separately; temporary tables leave live turns and jobs untouched.
+- `uv run --locked python scripts/measure_capacity.py --profile all --json` benchmarks selection,
+  leases and completion on temporary tables without touching live turns or jobs.
 
 ## Shared meter work
 - The market account admits one public period at a time, even with no current plant. Each claim owns
@@ -73,9 +75,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   grace and systemd stop timeout — so interrupted actors stop before lease re-claim and services
   drain before kill. Derive bounds in `src/pyracast/background/deadlines.py`; tests check ordering.
 - Health lag must exceed one dispatcher cycle plus poll interval, or phases read stale.
-- Every actor starts and ends with fresh database connections. Client keepalives and
-  `tcp_user_timeout` end dead-peer calls after about `DATABASE_DEAD_PEER_SECONDS` (pin allows one
-  more probe interval, connect and ten seconds inside statement bound). Received statements obey
-  `statement_timeout`; live servers not acknowledging sent data for `tcp_user_timeout` drop as gone.
+- Every actor starts and ends with fresh connections. Client keepalives and `tcp_user_timeout` end
+  dead-peer calls after about `DATABASE_DEAD_PEER_SECONDS`. Statements obey `statement_timeout`;
+  unacknowledged live servers drop after `tcp_user_timeout`.
 - Worker threads busy past `longest_run` plus `WORKER_LIVENESS_SLACK` fail `worker` and
   `notifications` liveness (`src/pyracast/background/liveness.py`).

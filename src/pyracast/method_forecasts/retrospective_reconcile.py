@@ -29,7 +29,7 @@ from pyracast.update_clock import QUALIFIED_ZONES
 
 from . import retrospective
 from .assemble import horizons
-from .background_admission import quiet_for_planning
+from .background_admission import CycleAdmission, quiet_for_planning
 from .inputs import automatic_retrospective_facts_queryset, site_epoch_facts_queryset
 from .models import (
     RequestOrigin,
@@ -297,9 +297,16 @@ class _Planner:
 _planner = _Planner()
 
 
-def reconcile_retrospective(now: datetime) -> None:
+def reconcile_retrospective(
+    now: datetime,
+    *,
+    admission: CycleAdmission | None = None,
+) -> None:
     now = max(now, timezone.now())
-    if quiet_for_planning(now):
+    is_quiet = (
+        admission.quiet_for_planning(now) if admission is not None else quiet_for_planning(now)
+    )
+    if is_quiet:
         isolate(
             _planner.candidates(now),
             lambda row: _planner.reconcile(row, now),

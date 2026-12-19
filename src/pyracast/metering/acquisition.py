@@ -639,16 +639,23 @@ def recover_requirement(req_id: int, now: datetime) -> bool:
     return _settle_stored(claim, _SettledClock(now), stored)
 
 
-def reconcile_completed_requirements(now: datetime) -> None:
+def reconcile_completed_requirements(now: datetime) -> int:
     pending = MeterRequirement.objects.filter(pending_requirement_completion(now)).order_by("pk")
+    recovered = 0
+
+    def recover(req_id: int) -> None:
+        nonlocal recovered
+        recovered += int(recover_requirement(req_id, now))
+
     isolate(
         pending.values_list("pk", flat=True),
-        lambda req_id: recover_requirement(req_id, now),
+        recover,
         logger=logger,
         event="meter_job_recovery_failed",
         name=str,
         back_off=lambda _: None,
     )
+    return recovered
 
 
 def acquire_meter_period(

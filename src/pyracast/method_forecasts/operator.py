@@ -47,7 +47,7 @@ from pyracast.plants.production import plant_today, production_timezone
 from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
-from .background_admission import quiet_for_planning
+from .background_admission import CycleAdmission, quiet_for_planning
 from .inputs import (
     current_site_location_change_id,
     latest_site_facts,
@@ -531,9 +531,16 @@ def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantM
         return None
 
 
-def reconcile_method_facts(now: datetime) -> list[PlantMethodFacts]:
+def reconcile_method_facts(
+    now: datetime,
+    *,
+    admission: CycleAdmission | None = None,
+) -> list[PlantMethodFacts]:
     now = max(now, timezone.now())
-    if not quiet_for_planning(now):
+    is_quiet = (
+        admission.quiet_for_planning(now) if admission is not None else quiet_for_planning(now)
+    )
+    if not is_quiet:
         return []
     written: list[PlantMethodFacts] = []
 

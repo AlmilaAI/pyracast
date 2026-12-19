@@ -45,7 +45,7 @@ from pyracast.plants.models import Plant
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES, morning_of
 
-from .background_admission import quiet_for_planning
+from .background_admission import CycleAdmission, quiet_for_planning
 from .gate import gate_run
 from .weather_extension_discovery import discover_weather_extensions
 from .weather_extension_planning import refresh_extension_progress
@@ -297,10 +297,19 @@ _admissions = _Rotation()
 _progress_checks = _Rotation("weather_progress")
 
 
-def reconcile_weather_feeds(now: datetime) -> None:
+def reconcile_weather_feeds(
+    now: datetime,
+    *,
+    admission: CycleAdmission | None = None,
+) -> None:
     sampled = max(now, timezone.now())
     WeatherService.objects.filter(rate_limited_until__lte=sampled).update(rate_limited_until=None)
-    if not quiet_for_planning(sampled):
+    is_quiet = (
+        admission.quiet_for_planning(sampled)
+        if admission is not None
+        else quiet_for_planning(sampled)
+    )
+    if not is_quiet:
         return
     failures = 0
     try:
