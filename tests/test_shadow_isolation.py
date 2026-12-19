@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from io import BytesIO, StringIO
 from typing import Any
@@ -81,6 +82,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
+from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     capacity_of,
     enroll,
@@ -222,7 +224,7 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
         today=local_day(0),
         include_retrospective=True,
     )
-    option_ids = {opt.id for opts in options.values() for opt in opts}
+    option_ids = {opt.forecast_id for opts in options.values() for opt in opts}
     assert {live_y.pk, live_t.pk} <= option_ids
     assert not ({shadow_y.pk, shadow_t.pk, shadow_only.pk} & option_ids)
 
@@ -286,14 +288,14 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
         read_a.path("forecast"),
         {
             "date": tomorrow.isoformat(),
-            "resolution_minutes": 60,
+            "resolution_minutes": "60",
             "forecast_id": str(shadow_t.pk),
         },
     )
     assert direct_shadow.status_code == 400
     assert set(direct_shadow.json()["fields"]) == {"forecast_id"}
 
-    assert day_only_shadow.isoformat() not in days_by_date(read_a)
+    assert days_by_date(read_a)[day_only_shadow.isoformat()]["freshness"] == "missing"
 
     perf_days = read_a.compare(-1, -1)
     assert len(perf_days) == 1
@@ -308,7 +310,7 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
 
     # Foreign tenant B sees nothing of Tenant A's live or shadow issues.
     assert read_b.client.get(
-        read_a.path("forecast"), {"date": tomorrow.isoformat(), "resolution_minutes": 60}
+        read_a.path("forecast"), {"date": tomorrow.isoformat(), "resolution_minutes": "60"}
     ).status_code in (403, 404)
     assert read_b.client.get(read_a.path("days")).status_code in (403, 404)
     assert issued_days(read_b.plant.pk, day_only_shadow, tomorrow, known_by=known_by) == {}
@@ -334,10 +336,10 @@ def test_mail_preparation_and_postgresql_delivery_trigger_refuse_shadow_issues(
         language="en",
         enabled=True,
         recipients=["plant@example.com"],
-        times=["14:00"],
+        times=["17:00"],
         now=live_slot - DAY,
     )
-    send_at = datetime.combine(local_day(0), time(11, 0), UTC)
+    send_at = datetime.combine(local_day(0), time(14, 0), UTC)
     monkeypatch.setattr(timezone, "now", lambda: send_at)
     (delivery_id,) = enqueue_due(send_at)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
@@ -423,7 +425,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
     assert as_issued.missed_days == (day_past,)
     assert arm_a_versions(read.plant, day_past, day_past, NOW) == {"open-blend-v4"}
     outage_eval: dict[str, Any] = evaluate_outage_shadow(read.plant, day_past, day_past, NOW)
-    assert outage_eval["days"][0]["status"] == "no_issue"
+    assert outage_eval["days"][0]["status"] == "no_day_ahead_issue"
 
     # retrospective_runtime._finish_replacement locks only customer-visible issues when a SHADOW
     # row shares the exact same (plant, slot_at, target_date) with a smaller primary key.
@@ -471,6 +473,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
         times=["13:15"],
         created_at=NOW,
     )
+    lease_token = uuid4()
     unit = RetrospectiveUnit.objects.create(
         request=request,
         target_date=day_past,
@@ -479,6 +482,8 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
         replaces_issue_id=retro_same_slot.pk,
         replacement_key=replacement_key,
         available_at=NOW,
+        lease_token=lease_token,
+        lease_expires_at=NOW + HOUR,
     )
     new_retro = MethodIssue(
         plant=read.plant,
@@ -518,7 +523,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
     with transaction.atomic():
         retrospective_runtime._finish_replacement(
             unit,
-            UnitLease(unit, uuid4(), read.system.region.revision),
+            UnitLease(unit, lease_token, read.system.region.revision),
             NOW,
             RetrospectiveResult([new_retro], None, None),
         )
@@ -557,7 +562,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
 
 
 def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, stable_workbook: None
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
@@ -598,7 +603,7 @@ def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
         try:
             outcome = dict(phases(actors, at))["method"]()
             assert not outcome.error
-            deliveries = {
+            deliveries: dict[str, Callable[[int], None]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,
             }
@@ -761,7 +766,7 @@ def test_weather_withdrawal_preview_digest_is_unchanged_by_shadow_issues(
         try:
             outcome = dict(phases(actors, at))["method"]()
             assert not outcome.error
-            deliveries = {
+            deliveries: dict[str, Callable[[int], None]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,
             }

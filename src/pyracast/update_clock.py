@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -71,3 +72,45 @@ def update_windows(now: datetime, horizon: timedelta) -> tuple[tuple[datetime, d
         if first <= last:
             windows.append((first, last))
     return tuple(windows)
+
+
+@dataclass(frozen=True)
+class DatedShadowSchedule:
+    effective_from: date
+    times_utc: tuple[time, ...]
+
+
+SHADOW_SCHEDULES: tuple[DatedShadowSchedule, ...] = (
+    DatedShadowSchedule(
+        effective_from=date(2026, 12, 20),
+        times_utc=(time(10, 15, tzinfo=UTC),),
+    ),
+)
+
+
+def shadow_slots_for(reference: datetime) -> tuple[datetime, ...]:
+    day = reference.astimezone(UTC).date()
+    active = [schedule for schedule in SHADOW_SCHEDULES if schedule.effective_from <= day]
+    if not active:
+        return ()
+    times = max(active, key=lambda schedule: schedule.effective_from).times_utc
+    return tuple(datetime.combine(day, clock) for clock in times)
+
+
+def is_shadow_slot(moment: datetime) -> bool:
+    return moment in shadow_slots_for(morning_of(moment))
+
+
+def due_shadow_slots(now: datetime) -> tuple[datetime, ...]:
+    return tuple(slot for slot in shadow_slots_for(morning_of(now)) if slot <= now)
+
+
+def active_due_shadow_slots(now: datetime) -> tuple[datetime, ...]:
+    return tuple(
+        slot
+        for slot in due_shadow_slots(now)
+        if any(
+            slot.astimezone(ZoneInfo(zone)).date() == now.astimezone(ZoneInfo(zone)).date()
+            for zone in QUALIFIED_ZONES
+        )
+    )

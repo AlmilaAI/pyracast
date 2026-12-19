@@ -358,7 +358,8 @@ def _finish_replacement(
     plant = unit.request.plant
     # FOR UPDATE conflicts with the FK check of a delivery committing during the swap.
     existing = (
-        MethodIssue.objects.select_for_update()
+        MethodIssue.objects.customer_visible()
+        .select_for_update()
         .filter(plant=plant, slot_at=unit.slot_at, target_date=unit.target_date)
         .only("origin", "status")
         .first()

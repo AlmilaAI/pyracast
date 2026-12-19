@@ -13,6 +13,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.background.failures import PhaseOutcome
 from pyracast.connections.models import SiteBinding
+from pyracast.forecasts.models import CollectionJob
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
 from pyracast.plants.capacity import Values
@@ -110,6 +111,7 @@ def test_dispatch_skips_an_enrolled_plant_outside_an_eligible_region(
 
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
     if inactive == "unqualified":
         system.region.timezone = "Europe/Berlin"
         system.region.save(update_fields=("timezone",))
@@ -127,6 +129,7 @@ def test_two_dispatchers_create_one_job_for_the_update_slot(
 
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     ready = Barrier(2)
 
@@ -153,6 +156,7 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
 
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
     job = pending_slot(plant)
     enrolled_plant(system, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
@@ -207,9 +211,13 @@ def test_the_method_phase_does_not_grow_with_plants_whose_morning_is_open(
 def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.hosted_weather.contracts import feed_contract_sha256
+    from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
+    from pyracast.hosted_weather.points import coordinate_decimal
     from pyracast.method_forecasts import scheduler
     from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
     from pyracast.method_forecasts.scheduler import pending_shadow_job_ids
+    from pyracast.openmeteo.access import Mode
 
     morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
     shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
@@ -222,8 +230,30 @@ def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_w
     internal_sys.tenant.is_internal = True
     internal_sys.tenant.save(update_fields=("is_internal",))
     enroll(internal_sys, internal_plant, monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
 
     for plant in (ordinary_a, ordinary_b, internal_plant):
+        region = plant.region
+        MorningOpportunity.objects.update_or_create(
+            latitude=coordinate_decimal(region.latitude),
+            longitude=coordinate_decimal(region.longitude),
+            mode=Mode.PAID,
+            feed_contract_sha256=feed_contract_sha256(Mode.PAID),
+            reference_at=morning_ref,
+            check_at=morning_ref,
+            defaults={
+                "timezone": region.timezone,
+                "status": MorningOpportunityStatus.SEALED,
+                "available_at": morning_ref,
+                "started_at": morning_ref,
+                "snapshot_at": morning_ref,
+                "sealed_at": morning_ref + timedelta(minutes=2),
+                "weather_ids": [],
+                "runs": [],
+                "outcomes": {},
+                "all_gates_settled": True,
+            },
+        )
         MethodSlotJob.objects.create(
             plant=plant,
             slot_at=morning_ref,
@@ -245,7 +275,8 @@ def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_w
     assert set(shadow_jobs) == {ordinary_a.pk, ordinary_b.pk, internal_plant.pk}
 
     queue = broker.queues[METHOD_ISSUE.queue]
-    dispatched_ids = [Message.decode(queue.get_nowait()).args[0] for _ in range(queue.qsize())]
+    messages = [Message.decode(queue.get_nowait()) for _ in range(queue.qsize())]
+    dispatched_ids = [msg.args[0] for msg in messages if msg.actor_name == METHOD_ISSUE.actor]
     assert len(dispatched_ids) == 1
     assert dispatched_ids[0] in {shadow_jobs[ordinary_a.pk].pk, shadow_jobs[ordinary_b.pk].pk}
 
@@ -351,6 +382,7 @@ def test_method_work_due_and_history_allowed_isolate_shadow_jobs_in_both_directi
 
     system, plant = make_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
     shadow_at = datetime(2026, 12, 20, 10, 20, tzinfo=UTC)
     shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
     morning_slot = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)

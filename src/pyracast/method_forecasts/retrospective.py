@@ -189,7 +189,7 @@ def _requested_slots(
 
 
 def issue_keys(plant: Plant) -> QuerySet[MethodIssue]:
-    return MethodIssue.objects.filter(plant=plant, version__in=METHOD_SERIES)
+    return MethodIssue.objects.customer_visible().filter(plant=plant, version__in=METHOD_SERIES)
 
 
 def _new_unit(request: RetrospectiveRequest, assessment: SlotAssessment) -> RetrospectiveUnit:

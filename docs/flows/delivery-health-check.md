@@ -30,18 +30,15 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - `weather_grid_cell_changed` counts open occurrences once each, regardless of age, plants or active
   feeds. It never pages. Review the evidence at `/admin/weather-grid/`.
 - The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
-- Overdue checks compare a job's due time with the lag. Work that waits by design moves its due time while
-  it waits, as a reminder waiting for the morning forecast and a collection held for it do; a check never
-  excuses a designed wait. Morning updates share collections' overdue, interrupted and failed checks,
-  listed by plant. `failed_method_jobs` excludes failed morning jobs whose stored `last_error` is one
-  of `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
-  runtime faults alarming. `tomorrow_missing` alarms only for an enrolled plant that already has a live paid
-  issue at its current location and measurement basis and a computable layout. Withdrawing the
-  weather behind the site's altitude can hold issuance but leaves the plant enrolled.
-  There is no timing exemption. Approved plants refused by `LAYOUT_REFUSALS` and forecastable plants in supported
-  time zones awaiting weather data, method facts or warm-up before their first live paid issue on that basis appear
-  under `plants_not_forecast_yet` (`alarm=False`), disjoint from `tomorrow_missing`; awaiting weather data
-  or method facts adds no `steps_waiting_for_platform_admin` step.
+- Overdue checks compare a job's due time with the lag; designed waits move their due time. Morning
+  method alarms (`overdue_method_jobs`, `interrupted_method_jobs`, `failed_method_jobs`,
+  `weather_key_refused`) exclude shadow slots, and `failed_method_jobs` excludes `LAYOUT_REFUSALS`
+  while keeping configuration, facts and runtime faults alarming. `delayed_shadow_updates` (`delay`,
+  `alarm=False`) surfaces a missing or unfinished shadow slot after `SHADOW_DUE_AFTER` (60 minutes).
+  `tomorrow_missing` alarms only for enrolled plants with a live paid issue at their current location
+  and basis and a computable layout; withdrawn altitude weather can hold issuance without unenrolling.
+  Refused and warming plants appear under `plants_not_forecast_yet` (`alarm=False`), disjoint from
+  `tomorrow_missing`, adding no `steps_waiting_for_platform_admin` step.
 - The `plants_not_forecast_yet` count and console explanations use the same approved plants with reasons
   from `src/pyracast/method_forecasts/readiness.py`, including plants waiting for production data.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.

@@ -172,6 +172,7 @@ LISTED_BECAUSE = {
     "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
     "failed_method_jobs": gettext_lazy("The morning update failed."),
     "plants_not_forecast_yet": PRESENTATION["plants_not_forecast_yet"].help,
+    "delayed_shadow_updates": PRESENTATION["delayed_shadow_updates"].help,
 }
 
 

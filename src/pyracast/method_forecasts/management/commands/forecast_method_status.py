@@ -8,7 +8,7 @@ from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.operator_commands import active_plant, operator
 from pyracast.orchestration.forecast_arrivals import arrivals
-from pyracast.plants.models import Plant
+from pyracast.plants.models import MethodIssueOrigin, Plant
 
 from ...assemble import canonical_json
 from ...retrospective import requested_slots
@@ -30,6 +30,7 @@ class Command(BaseCommand):
         parser.add_argument("--arrivals", action="store_true")
         parser.add_argument("--days", type=int)
         parser.add_argument("--export-inputs", type=datetime.fromisoformat)
+        parser.add_argument("--origin", choices=("live", "shadow"))
         parser.add_argument("--retrospective", choices=("trial", "stored"))
         parser.add_argument("--from", dest="first_day", type=date.fromisoformat)
         parser.add_argument("--to", dest="last_day", type=date.fromisoformat)
@@ -39,6 +40,8 @@ class Command(BaseCommand):
         operator(options["username"])
         plant = active_plant(options["plant_id"])
         export = options["export_inputs"]
+        if options["origin"] is not None and export is None:
+            raise CommandError("--origin requires --export-inputs.", returncode=2)
         if options["days"] is not None and not options["arrivals"]:
             raise CommandError("--days requires --arrivals.", returncode=2)
         if options["arrivals"]:
@@ -71,7 +74,8 @@ class Command(BaseCommand):
         if export is not None:
             if export.utcoffset() is None:
                 raise CommandError("The slot must include a UTC offset.", returncode=2)
-            result = export_inputs(plant, export)
+            origin = MethodIssueOrigin(options["origin"] or "live")
+            result = export_inputs(plant, export, origin=origin)
         else:
             limit = options["slots"]
             if limit < 1:

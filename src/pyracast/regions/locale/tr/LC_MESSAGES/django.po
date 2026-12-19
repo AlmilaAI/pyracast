@@ -246,6 +246,13 @@ msgstr "Bu olay için yakın zamanda zaten yeniden kontrol istendi."
 msgid "A saved forecast email recipient is not a valid address."
 msgstr "Kayıtlı bir tahmin e-postası alıcısı geçerli bir adres değil."
 
+msgid ""
+"A scheduled shadow update is missing or unfinished 60 minutes after its "
+"time. Customers are not affected."
+msgstr ""
+"Zamanlanan bir gölge güncellemesi vaktinden 60 dakika sonra hâlâ eksik veya "
+"tamamlanmadı. Müşteriler etkilenmez."
+
 msgid "A service authorization reference is required."
 msgstr "Hizmet yetkilendirme referansı gereklidir."
 
@@ -1252,6 +1259,9 @@ msgstr "Geciken sabah güncellemeleri"
 msgid "Delayed production collection"
 msgstr "Geciken üretim verisi toplama işleri"
 
+msgid "Delayed shadow updates"
+msgstr "Geciken gölge güncellemeleri"
+
 msgid "Delayed shared meter collection"
 msgstr "Geciken paylaşılan sayaç toplama"
 
@@ -1876,6 +1886,9 @@ msgstr "Kısmi tahminle hazırlanan tahmin e-postaları"
 
 msgid "Forecast emails prepared without saved forecasts"
 msgstr "Kayıtlı tahmin olmadan hazırlanan tahmin e-postaları"
+
+msgid "Forecast issues"
+msgstr "Tahmin kayıtları"
 
 msgid "Forecast superseded"
 msgstr "Tahminin yerini yenisi aldı"
@@ -2819,6 +2832,9 @@ msgstr "Bu santral için yeni tahmin verisi gelmiyor."
 
 msgid "No new forecast for %(day)s. Morning update: %(update)s"
 msgstr "%(day)s için yeni tahmin yok. Sabah güncellemesi: %(update)s"
+
+msgid "No new run"
+msgstr "Yeni hava verisi yok"
 
 msgid ""
 "No number of inverter stations is entered for %(date)s. Enter it under "
@@ -4667,6 +4683,9 @@ msgstr "Uzlaştırma üretimi"
 msgid "Several directory entries match this meter."
 msgstr "Dizinde bu sayaçla eşleşen birden fazla kayıt var."
 
+msgid "Shadow"
+msgstr "Gölge"
+
 msgid "Shadow forecasts"
 msgstr "Gölge tahminler"
 
@@ -6236,6 +6255,9 @@ msgstr "Bu noktada hava verisi isteği reddedildi"
 
 msgid "Weather requests are paused for credential rotation."
 msgstr "Hava istekleri kimlik bilgisi değişimi için duraklatıldı."
+
+msgid "Weather runs"
+msgstr "Hava modeli çıktıları"
 
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"

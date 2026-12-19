@@ -10,7 +10,14 @@ from pyracast.method_forecasts.scheduler import pending_method_job_ids
 from pyracast.notifications.jobs import pending_notification_ids
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
-from pyracast.orchestration.delivery_health import CHECKS, Window, check, delivery_health, listed
+from pyracast.orchestration.delivery_health import (
+    CHECKS,
+    HealthReport,
+    Window,
+    check,
+    delivery_health,
+    listed,
+)
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.platform_admin.health import PRESENTATION, summarize_health
 from pyracast.regions.models import Region
@@ -134,9 +141,10 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
         finished_at=morning_ref + timedelta(minutes=5),
     )
 
-    def report_at(at: datetime):
+    recent_forecast(system, at=shadow_slot)
+
+    def report_at(at: datetime) -> HealthReport:
         dispatched(at)
-        recent_forecast(system, at=at)
         return delivery_health(at, LAG)
 
     # (a) Before 10:15 + SHADOW_DUE_AFTER (11:14:59 UTC): not delayed.

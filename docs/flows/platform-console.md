@@ -26,11 +26,12 @@ review plants and workspaces, change settings and read records.
   unavailable during support visits.
 
 ## Records and pages
-- Record lists are read-only for models registered in `src/pyracast/platform_admin/records.py`;
-  accounts, addresses, second factors, sessions and provider keys stay excluded.
-- Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
-- Overview, plant list and operations only read without provider or mail calls, counting from the
-  [health report](delivery-health-check.md).
+- Record lists are read-only for models registered in `src/pyracast/platform_admin/records.py` (including
+  `MethodIssue` under Forecast issues, exposing operational metadata and weather runs only, never
+  forecast or meter values); accounts, addresses, second factors, sessions and provider keys stay excluded.
+- Lists accept declared filters only; plant-location models hide trashed rows.
+- Overview, plant list and operations read from the [health report](delivery-health-check.md) without
+  provider or mail calls.
 
 ## Weather grid review
 - Operations links to `/admin/weather-grid/` even with zero open changes. Counts separate

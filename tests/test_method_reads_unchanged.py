@@ -246,9 +246,9 @@ def test_plan_comparison_modules_cannot_query_method_issues_directly(module: str
 def _unguarded_method_issue_queries(source: str) -> list[int]:
     tree = ast.parse(source)
     parents: dict[ast.AST, ast.AST] = {}
-    for parent in ast.walk(tree):
-        for child in ast.iter_child_nodes(parent):
-            parents[child] = parent
+    for owner in ast.walk(tree):
+        for child in ast.iter_child_nodes(owner):
+            parents[child] = owner
     unguarded: list[int] = []
     for node in ast.walk(tree):
         if (

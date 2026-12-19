@@ -73,6 +73,7 @@ from pyracast.method_forecasts.scheduler import (
     LATE_MORNINGS_DAYS,
     late_morning_counts,
     missing_tomorrow_reference,
+    regions_missing_shadow_issue,
     regions_missing_tomorrow,
     unreadable_weather,
 )
@@ -101,6 +102,7 @@ from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.plants import training
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import CalibrationRun, CalibrationStatus, active_plant
+from pyracast.plants.morning_work import morning_phase
 from pyracast.regions.models import Region, RegionStatus, active_region
 from pyracast.update_clock import QUALIFIED_ZONES, morning_of, window_checks
 
@@ -209,6 +211,7 @@ def _stale(window: Window) -> Q:
 class _CompileWindow(Window):
     invalid_recipient_ids: tuple[int, ...]
     waiting_step_ids: tuple[int, ...]
+    shadow_missing_ids: tuple[int, ...]
 
 
 class _InBigIntArray(Expression):
@@ -258,6 +261,15 @@ def _steps_waiting(window: Window) -> Q:
     return _regions(ids)
 
 
+def _delayed_shadow_updates(window: Window) -> Q:
+    ids = (
+        window.shadow_missing_ids
+        if isinstance(window, _CompileWindow)
+        else regions_missing_shadow_issue(window.now)
+    )
+    return _regions(ids)
+
+
 def _not_forecast_yet(window: Window) -> Q:
     return Q(pk__in=not_forecast_yet_region_ids(window.now))
 
@@ -300,7 +312,7 @@ def _failed_method_jobs(window: Window) -> Q:
     # A morning update belongs to its slot, so it counts for one day from it.
     return _method_job_regions(
         MethodSlotJob.objects.filter(
-            issuable(), status=SlotStatus.FAILED, slot_at__gte=window.recent
+            morning_phase(), issuable(), status=SlotStatus.FAILED, slot_at__gte=window.recent
         ).exclude(last_error__in=LAYOUT_REFUSALS)
     )
 
@@ -590,6 +602,12 @@ CHECKS: tuple[Check, ...] = (
         "calibrations",
         lambda window: Q(status=CalibrationStatus.FAILED, completed_at__gte=window.recent),
     ),
+    Check(
+        "delayed_shadow_updates",
+        "plants",
+        _delayed_shadow_updates,
+        alarm=False,
+    ),
 )
 _BY_KEY = {item.key: item for item in CHECKS}
 
@@ -636,6 +654,7 @@ class _RuntimeInputs:
     window: Window
     invalid_recipient_ids: list[int]
     waiting_step_ids: list[int]
+    shadow_missing_ids: list[int]
     tomorrow_reference: datetime
     tomorrow_days: Mapping[str, date]
     late_morning_slots: tuple[datetime, ...]
@@ -651,6 +670,7 @@ def _runtime_inputs(
     window: Window,
     invalid_recipient_ids: Collection[int],
     waiting_step_ids: Collection[int],
+    shadow_missing_ids: Collection[int],
 ) -> _RuntimeInputs:
     tomorrow_ref = missing_tomorrow_reference(window.now)
     tomorrow_days = {
@@ -681,6 +701,7 @@ def _runtime_inputs(
         window=window,
         invalid_recipient_ids=list(invalid_recipient_ids),
         waiting_step_ids=list(waiting_step_ids),
+        shadow_missing_ids=list(shadow_missing_ids),
         tomorrow_reference=tomorrow_ref,
         tomorrow_days=tomorrow_days,
         late_morning_slots=late_slots,
@@ -739,7 +760,13 @@ def _sentinel_window(index: int, *, hour: int = 12, minute: int = 34) -> _Compil
         minutes=index
     )
     lag = timedelta(hours=3, minutes=17 + index)
-    return _CompileWindow(now, lag, (-1000 - 2 * index - 1,), (-1000 - 2 * index - 2,))
+    return _CompileWindow(
+        now,
+        lag,
+        (-1000 - 3 * index - 1,),
+        (-1000 - 3 * index - 2,),
+        (-1000 - 3 * index - 3,),
+    )
 
 
 def _tomorrow_day_resolver(zone: str) -> _ParamResolver:
@@ -772,6 +799,10 @@ def _check_sentinel_derivations(
         (
             list(window.waiting_step_ids),
             ("waiting_step_ids", lambda r: r.waiting_step_ids),
+        ),
+        (
+            list(window.shadow_missing_ids),
+            ("shadow_missing_ids", lambda r: r.shadow_missing_ids),
         ),
     ]
     if item.key == "tomorrow_missing":
@@ -824,6 +855,7 @@ def _expected_dynamic_slots() -> set[str]:
         "stale_before",
         "invalid_recipient_ids",
         "waiting_step_ids",
+        "shadow_missing_ids",
         "tomorrow_reference",
         "unreadable_reference",
         "unreadable_window_end",
@@ -998,6 +1030,7 @@ def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
         window,
         invalid_recipient_region_ids(),
         waiting.waiting_steps(window.now).keys(),
+        regions_missing_shadow_issue(window.now),
     )
     with connection.cursor() as cursor:
         cursor.execute(compiled.sql, compiled.bind(inputs))

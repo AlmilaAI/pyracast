@@ -5,56 +5,51 @@ One dispatcher publishes due work to RabbitMQ and workers run it (`src/pyracast/
 lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
 - Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; a failing phase or item
-  never stops others. Phases store failure codes, never messages that could carry provider answers.
-  Shared admission and withdrawal answers are evaluated lazily once per cycle after live-work
-  scheduling writes, invalidated if reconciliation writes facts, recovers meter jobs or raises
-  during those steps, and rechecked fresh before background slot reservation and locked planning
-  writes.
-- During a database restore hold, no phase runs and only sign-in codes, reset codes and invitations
-  requested since the restore publish ([backups](host-supervision-and-alerting.md#backups)). An
-  unreadable hold publishes nothing.
-- Full queues receive nothing until drained; their work waits in PostgreSQL. Heartbeats renew only
-  after broker answers, so the watchdog restarts the dispatcher during broker outages.
-- On the `method` queue, `collect_morning_weather` precedes private jobs; private workers may claim a
-  due opportunity first. Busy workers yield without spending private attempts.
-  `morning_opportunity_open` protects live work even without plants, checked by background
-  selection, market reservations and claims. Outside live priority, reconciliation prunes old sealed
-  or superseded checks in batches.
-- Market dispatch schedules live work before applying directory evidence in bounded batches across
-  workspaces. Local checks continue during cooldowns and queue saturation.
-  `refresh_market_directory` downloads one complete list per source behind live work; its lease
-  survives requester departure.
-- Dispatch publishes pending weather first, then expires bounded claim batches even without plants.
-  Unarmed calls refund the original month; armed calls keep charges. Point feeds consume each
-  outcome once. Quiet passes open qualifying feeds and close fulfilled entry work despite holds or
-  limits.
-- Weather candidates skip locked points. Account admission runs before dispatch and under lock
-  before purchase. Expiry and publication still run during account holds.
+  never stops others. Phases record failure codes only, never provider messages. Shared admission and
+  withdrawal answers evaluate lazily once per cycle after live-work scheduling, invalidate if
+  reconciliation writes facts, recovers meter jobs or fails, and recheck before background reservation
+  and locked planning writes.
+- During a restore hold, no phase runs; only sign-in codes, reset codes and invitations requested since
+  the restore publish ([backups](host-supervision-and-alerting.md#backups)). An unreadable hold
+  publishes nothing.
+- Full queues pause until drained; work waits in PostgreSQL. Heartbeats renew only after broker
+  answers, so the watchdog restarts the dispatcher during outages.
+- On `method`, `collect_morning_weather` precedes morning jobs; private workers may claim a due
+  opportunity first, yielding without spending attempts. `morning_opportunity_open` protects live work
+  across background selection, market reservations and claims. Outside live priority, reconciliation
+  prunes old sealed or superseded checks. Subordinate `shadow` jobs dispatch at most one per cycle on
+  the same actor (ordinary before internal), yielding to morning windows, `live_work_open` and running
+  shadow leases, and expire at local midnight.
+- Market dispatch schedules live work before directory updates in bounded workspace batches. Local
+  checks continue during cooldowns and queue saturation. `refresh_market_directory` fetches one list
+  per source behind live work; its lease survives requester departure.
+- Dispatch publishes pending weather first, then expires claim batches. Unarmed calls refund the
+  original month; armed calls keep charges. Point feeds consume each outcome once; quiet passes open
+  qualifying feeds and close fulfilled entry work despite holds or limits.
+- Weather candidates skip locked points; account admission runs before dispatch and under lock before
+  purchase. Expiry and publication continue during account holds.
 - Background loads (production imports, weather history, initial production, past days) run one at a
-  time, waiting around morning updates and open live work
+  time, yielding around morning updates and open live work
   (`src/pyracast/method_forecasts/background_admission.py`).
 - Earlier weather runs at tier 3 after ordinary background work and before internal tasks, rotating
-  points by last turn. Workers recheck live demand and ordinary weather at claim, reservation and
-  send; new priority cancels unsent calls and refunds both debits
-  ([earlier weather](weather-extensions.md)).
+  points by last turn. Workers recheck live demand and ordinary weather at claim, reservation and send;
+  new priority cancels unsent calls and refunds debits ([earlier weather](weather-extensions.md)).
 - `PRODUCTION_IMPORT` runs on `retrospective`; ordinary imports rank first at tier −1, reserving one
-  background slot. Reading and writing claim separately; review holds no worker; imports never
-  trigger weather purchases. Completion or post-write interruption requests preparation once.
-- Cancelling an active claim fences its worker until lease end. Retention expires uploads after 24
-  hours regardless of admission, including review, write-waiting and lapsed-lease jobs. Terminal
-  jobs clear uploads and keep refused rows for download.
+  slot. Reading and writing claim separately; review holds no worker; imports never buy weather.
+  Completion or post-write interruption requests preparation once.
+- Cancelling a claim fences its worker until lease end. Retention expires uploads after 24 hours across
+  all non-terminal states; terminal jobs clear uploads and keep refused rows for download.
 - New job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
   `pyracast.background.deadlines.ACTORS`. Dramatiq never retries: lock loss ends quietly, escaped
-  exceptions dead-letter, and dispatch republishes due work. Time limits activate after
-  `process_boot` (emitted by `worker`); outside development, missing broker URLs error.
-- Equal morning deadlines rotate by workspace, then plant; only committed claims advance turns.
-  Window checks precede catch-up; internal work waits for ordinary work in its lane. Morning and
-  market actors share top prefetch priority. The market permit protects deadlines within 30 minutes
-  before rotating same-tier peers; claims recheck priority, and reservations or duplicates earn no
-  turn.
+  exceptions dead-letter, and dispatch republishes due work. Time limits activate after `process_boot`
+  (emitted by `worker`); outside development, missing broker URLs error.
+- Equal morning deadlines rotate by workspace, then plant; only committed claims advance turns. Window
+  checks precede catch-up; internal work waits for ordinary work. Morning and market actors share top
+  prefetch priority. The market permit protects deadlines within 30 minutes before rotating peers;
+  claims recheck priority, and reservations or duplicates earn no turn.
 - Background admission probes up to five candidates per group and skips locked rows. Shared weather
-  uses point service time independent of subscriber count. Ordinary imports, preparation and past
-  estimates precede internal tasks. Import read and write each count at lease claim.
+  uses point service time regardless of subscribers. Ordinary imports, preparation and past estimates
+  precede internal tasks; import read and write each count at claim.
 - `uv run --locked python scripts/measure_capacity.py --profile all --json` benchmarks selection,
   leases and completion on temporary tables without touching live turns or jobs.
 

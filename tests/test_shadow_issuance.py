@@ -107,6 +107,7 @@ class ShadowScenario:
         self.hold_previous()
         self.received = weather_transport(self.monkeypatch, weather)
         self.cycle(MORNING_REF)
+        CollectionJob.objects.filter(binding=self.system.binding).update(status="succeeded")
         morning_job = MethodSlotJob.objects.get(plant=self.plant, slot_at=MORNING_REF)
         assert morning_job.status == SlotStatus.SUCCEEDED
         live = {
@@ -354,7 +355,9 @@ def test_shadow_paths_send_zero_provider_http_requests_and_create_no_purchase_re
     MethodSlotJob.objects.filter(pk=ids[0]).delete()
     hold_run(Member.AIFS025, RUN_00Z, SHADOW_SLOT - 5 * MINUTE)
     ids = _dispatch_method_only(SHADOW_SLOT)
-    fake_version(monkeypatch, status="method_error")
+    fake_version(
+        monkeypatch, before_return=lambda: (_ for _ in ()).throw(RuntimeError("method boom"))
+    )
     deliver_method_issue(ids[0])
     retried = MethodSlotJob.objects.get(pk=ids[0])
     assert retried.status == SlotStatus.RETRY
