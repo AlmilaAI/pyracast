@@ -9,10 +9,14 @@ from django.test import override_settings
 from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
+from psycopg.types.json import Jsonb
 
+from pyracast.accounts.models import OutboundMail, OutboundMailKind, OutboundMailStatus, Tenant
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError
+from pyracast.connections.models import SiteBinding
 from pyracast.epias import TIMEZONE
+from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import (
@@ -31,6 +35,7 @@ from pyracast.metering.jobs import (
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
+    EpiasJobError,
     EpiasJobStatus,
     EpiasSnapshot,
     EpiasSourceKind,
@@ -48,6 +53,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.status import regions_with_changed_market_responses
 from pyracast.method_forecasts import (
     background_admission,
     operator,
@@ -59,7 +65,9 @@ from pyracast.method_forecasts.background_admission import (
     background_projections_allowed,
     unit_in_flight,
 )
+from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import (
+    MethodCheck,
     MethodSlotJob,
     RetrospectiveRequest,
     RetrospectiveUnit,
@@ -71,10 +79,20 @@ from pyracast.method_forecasts.retrospective_throttle import (
     LIVE_WORK_LOOKAHEAD,
     live_work_open,
 )
+from pyracast.method_forecasts.scheduler import unreadable_weather
 from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.access import Mode
+from pyracast.orchestration import delivery_health as health_module
 from pyracast.orchestration import reconcile
+from pyracast.orchestration.delivery_health import (
+    ACCOUNT,
+    CHECKS,
+    TABLES,
+    Window,
+    delivery_health,
+    listed,
+)
 from pyracast.orchestration.dispatcher import phases, record_dispatch_phase
 from pyracast.orchestration.kinds import METERING, RETROSPECTIVE_UNIT, register_actors
 from pyracast.plants.models import (
@@ -82,6 +100,7 @@ from pyracast.plants.models import (
     CalibrationStatus,
     MeasurementBasis,
     MethodFactsOrigin,
+    MethodIssueOrigin,
     PlantMethodFacts,
     ProductionImportFormat,
     ProductionImportJob,
@@ -89,14 +108,15 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region
 from tests.support.budgets import captured_statements
-from tests.support.delivery_health import dispatched, recent_forecast
+from tests.support.delivery_health import dispatched, recent_forecast, weather_issue
 from tests.support.domain import System, make_system, provider_key
 from tests.support.hosted_weather import seed_hosted_run
 from tests.support.meter_periods import seed_activation
-from tests.support.method_issues import capacity_of, neutral_plant
+from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.notifications import store
 from tests.support.official_schedule import automatic_mapping
 from tests.support.plant_operations import make_plant
+from tests.support.retrospective import held_issue
 
 QUIET_AT = datetime(2026, 11, 10, 10, 0, tzinfo=UTC)
 DAY = timedelta(days=1)
@@ -986,3 +1006,350 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     assert expired_import.status == ProductionImportJobStatus.EXPIRED
     unit.refresh_from_db()
     assert unit.dispatched_at is not None
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_delivery_health_compiles_counts_query_once_and_guards_sentinel_uniqueness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(approved=True)
+    recent_forecast(system, at=QUIET_AT)
+    dispatched(QUIET_AT)
+    schedule = ReminderSchedule.objects.create(
+        region=system.region,
+        enabled=True,
+        effective_from=QUIET_AT,
+    )
+    store(schedule, ["valid@example.test"])
+
+    cache_fn = getattr(health_module, "_compiled_counts_query", None)
+    if cache_fn is not None and hasattr(cache_fn, "cache_clear"):
+        cache_fn.cache_clear()
+
+    changed_calls = 0
+    unreadable_calls = 0
+    real_changed = regions_with_changed_market_responses
+    real_unreadable = unreadable_weather
+
+    def spy_changed(since: datetime) -> Any:
+        nonlocal changed_calls
+        changed_calls += 1
+        return real_changed(since)
+
+    def spy_unreadable(now: datetime) -> Any:
+        nonlocal unreadable_calls
+        unreadable_calls += 1
+        return real_unreadable(now)
+
+    monkeypatch.setattr(health_module, "regions_with_changed_market_responses", spy_changed)
+    monkeypatch.setattr(health_module, "unreadable_weather", spy_unreadable)
+
+    t1 = datetime(2026, 11, 10, 5, 45, tzinfo=UTC)
+    t2 = datetime(2026, 11, 10, 5, 57, tzinfo=UTC)
+    t3 = datetime(2026, 11, 10, 6, 5, tzinfo=UTC)
+
+    # Call 1: empty invalid recipients, healthy weather service.
+    report1 = delivery_health(t1, timedelta(minutes=5))
+    assert report1.counts["invalid_reminder_recipients"] == 0
+    assert report1.counts["weather_history_stopped"] == 0
+
+    # Call 2: invalid recipient + paused WeatherService reflected immediately on next reading.
+    store(schedule, ["not-an-email"])
+    WeatherService.objects.update_or_create(
+        mode=Mode.PAID,
+        defaults={
+            "unverified_opening_weight": 0.1,
+            "admission_paused": True,
+        },
+    )
+    report2 = delivery_health(t2, timedelta(minutes=10))
+    assert report2.counts["invalid_reminder_recipients"] == 1
+    assert report2.counts["weather_history_stopped"] >= 1
+
+    # Call 3: restore valid recipient + clear WeatherService pause, reflected immediately.
+    store(schedule, ["restored@example.test"])
+    WeatherService.objects.filter(mode=Mode.PAID).update(admission_paused=False)
+    report3 = delivery_health(t3, timedelta(minutes=15))
+    assert report3.counts["invalid_reminder_recipients"] == 0
+    assert report3.counts["weather_history_stopped"] == 0
+
+    assert changed_calls == 1
+    assert unreadable_calls == 1
+
+    # Compile-time sentinel uniqueness and leak guards fail loud on ambiguity or leakage.
+    build_map = health_module._build_sentinel_map
+    assert_clean = health_module._assert_no_leaked_sentinel
+    assert_matched = health_module._assert_all_expected_slots_matched
+
+    def noop(_inputs: Any) -> object:
+        return None
+
+    with pytest.raises(RuntimeError, match="Ambiguous"):
+        build_map([(date(1901, 2, 1), ("a", noop)), (date(1901, 2, 1), ("b", noop))])
+    with pytest.raises(RuntimeError, match="Ambiguous"):
+        build_map(
+            [
+                (Jsonb([{"member": "gfs_global", "run": "1901-02-01"}]), ("a", noop)),
+                (Jsonb([{"member": "gfs_global", "run": "1901-02-01"}]), ("b", noop)),
+            ]
+        )
+    with pytest.raises(RuntimeError, match="Ambiguous"):
+        build_map([([-1001], ("a", noop)), ([-1001], ("b", noop))])
+
+    for leaked in (
+        date(1902, 1, 1),
+        datetime(1902, 1, 1, 12, 0, tzinfo=UTC),
+        Jsonb([{"run": "1902-01-01T00:00:00+00:00"}]),
+        "1902-01-01",
+        [-1005],
+        -1005,
+    ):
+        with pytest.raises(RuntimeError, match="Unmapped sentinel"):
+            assert_clean(leaked)
+
+    for safe in (date(2026, 1, 1), Jsonb([]), "paid", [1, 2], 1, True):
+        assert_clean(safe)
+
+    with pytest.raises(RuntimeError, match="Missing expected"):
+        assert_matched({"now", "cutoff"}, {"now"})
+    assert_matched({"now"}, {"now"})
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_delivery_health_compiled_counts_match_listed_across_all_checks_and_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    day = date(2026, 11, 10)
+    t_early = datetime(2026, 11, 10, 5, 45, tzinfo=UTC)
+    t_mid = datetime(2026, 11, 10, 5, 57, tzinfo=UTC)
+    t_late = datetime(2026, 11, 10, 6, 5, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: t_late)
+
+    # Plant A (ordinary): enrolled, shared account with Plant B, weather_key_refused,
+    # morning_weather_late (3 mornings), weather_unreadable (both yesterday & today 05:55),
+    # tomorrow_missing on today's morning, invalid recipient, and failed notification.
+    sys_a, plant_a = neutral_plant(monkeypatch, label="par-a")
+    facts_a = enroll(sys_a, plant_a, monkeypatch, at=t_late - 20 * DAY)
+    monkeypatch.setattr(timezone, "now", lambda: t_late)
+    recent_forecast(sys_a, at=t_late)
+
+    # Plant B (ordinary): shares sys_a.account (tests per_account=True distinct counting!).
+    region_b = Region.objects.create(
+        tenant=sys_a.tenant,
+        name="Site par-b",
+        latitude=40.1,
+        longitude=30.1,
+        timezone="Europe/Istanbul",
+    )
+    binding_b = SiteBinding.objects.create(
+        region=region_b,
+        provider_account=sys_a.account,
+        region_revision=1,
+        site_id="site-par-b",
+        capacity_kw=1,
+        latitude=region_b.latitude,
+        longitude=region_b.longitude,
+        timezone=region_b.timezone,
+        validated_at=t_late,
+        validated_credential_revision=sys_a.account.credential_revision,
+    )
+    Region.objects.filter(pk=region_b.pk).update(
+        status="approved",
+        approved_binding=binding_b,
+        approved_revision=binding_b.region_revision,
+        approved_at=t_late,
+    )
+
+    # Plant C (internal): shares sys_a.account (tests ordinary vs internal split on shared account).
+    internal_tenant = Tenant.objects.create(name="Tenant par-c", is_internal=True)
+    region_c = Region.objects.create(
+        tenant=internal_tenant,
+        name="Site par-c",
+        latitude=40.2,
+        longitude=30.2,
+        timezone="Europe/Istanbul",
+    )
+    binding_c = SiteBinding.objects.create(
+        region=region_c,
+        provider_account=sys_a.account,
+        region_revision=1,
+        site_id="site-par-c",
+        capacity_kw=1,
+        latitude=region_c.latitude,
+        longitude=region_c.longitude,
+        timezone=region_c.timezone,
+        validated_at=t_late,
+        validated_credential_revision=sys_a.account.credential_revision,
+    )
+    Region.objects.filter(pk=region_c.pk).update(
+        status="approved",
+        approved_binding=binding_c,
+        approved_revision=binding_c.region_revision,
+        approved_at=t_late,
+    )
+
+    # Plant D (ordinary, no approved_binding): LEFT OUTER JOIN never drops bindingless rows.
+    sys_d = make_system(approved=True, label="par-d")
+    Region.objects.filter(pk=sys_d.region.pk).update(approved_binding=None)
+
+    # Block sys_a.account credentials & set cooldown (2 ordinary plants + 1 internal on 1 account).
+    sys_a.account.authentication_failed_revision = sys_a.account.credential_revision
+    sys_a.account.request_blocked_until = t_late + HOUR
+    sys_a.account.save(update_fields=("authentication_failed_revision", "request_blocked_until"))
+
+    # Yesterday live paid issue for plant_a (enrolled; no issue for today's 05:40 reference yet ->
+    # tomorrow_missing is 0 at 05:45/05:57 and 1 at 06:05!).
+    yday_ref = datetime(2026, 11, 9, 5, 40, tzinfo=UTC)
+    today_ref = datetime(2026, 11, 10, 5, 40, tzinfo=UTC)
+    held_issue(
+        facts_a,
+        day=date(2026, 11, 10),
+        slot=yday_ref,
+        issued_at=yday_ref,
+        origin=MethodIssueOrigin.LIVE,
+    )
+    # weather_key_refused on plant_a's latest live slot.
+    weather_issue(plant_a, facts_a, yday_ref, refused=True, offset=2)
+
+    # morning_weather_late (3 recent mornings) + weather_unreadable on yesterday & today 05:55.
+    for offset in (0, 1, 2):
+        ref = today_ref - timedelta(days=offset)
+        slot_job = MethodSlotJob.objects.create(
+            plant=plant_a,
+            slot_at=ref,
+            available_at=ref,
+            status=SlotStatus.SUCCEEDED,
+        )
+        run_iso = gate_run(Member.ICON_GLOBAL, ref).isoformat()
+        check_time = ref + timedelta(minutes=15)
+        MethodCheck.objects.create(
+            job=slot_job,
+            check_at=check_time,
+            started_at=check_time,
+            finished_at=check_time if offset > 0 else datetime(2026, 11, 10, 5, 56, tzinfo=UTC),
+            runs=[{"member": Member.ICON_GLOBAL.value, "run": run_iso, "outcome": "invalid"}],
+            issued=[],
+            late_days=[ref.date().isoformat()],
+            meter_day_complete=True,
+        )
+
+    # Market response changed on plant_a (EpiasCollectionJob failed with response_changed).
+    conn_a = EpiasConnection.objects.create(
+        plant=plant_a,
+        provider_plant_id=955,
+        eic="40X000000000055R",
+        name="Changed site",
+        connected_by=sys_a.admin,
+    )
+    seed_activation(conn_a, t_late - 2 * DAY, code_run_start=conn_a.revision)
+    assert plant_a.current_configuration is not None
+    EpiasCollectionJob.objects.create(
+        plant=plant_a,
+        connection=conn_a,
+        configuration=plant_a.current_configuration,
+        connection_revision=conn_a.revision,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=day - DAY,
+        scheduled_for=t_early - HOUR,
+        available_at=t_early - HOUR,
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.RESPONSE_CHANGED,
+        attempt_ended_at=t_early - MINUTE,
+        provider_plant={"id": 955, "eic": "40X000000000055R"},
+    )
+
+    # Collections, deliveries, mail, calibrations (ordinary + internal).
+    sched_a = ReminderSchedule.objects.create(
+        region=sys_a.region, enabled=True, effective_from=t_early - DAY
+    )
+    sched_b = ReminderSchedule.objects.create(
+        region=region_b, enabled=True, effective_from=t_early - DAY
+    )
+    store(sched_a, ["bad-a"])
+    store(sched_b, ["valid@example.test"])
+    NotificationDelivery.objects.create(
+        schedule=sched_a,
+        region_revision=sys_a.binding.region_revision,
+        scheduled_for=t_early - HOUR,
+        preparation_deadline=t_early - HOUR,
+        available_at=t_early - HOUR,
+        status="failed",
+    )
+    OutboundMail.objects.create(
+        kind=OutboundMailKind.PASSWORD_CHANGED,
+        recipient="internal@example.test",
+        language="en",
+        status=OutboundMailStatus.FAILED,
+        created_at=t_early - HOUR,
+        available_at=t_early - HOUR,
+        expires_at=t_early + DAY,
+        finished_at=t_early - MINUTE,
+        context={},
+    )
+    CalibrationRun.objects.create(
+        plant=plant_a,
+        configuration=plant_a.current_configuration,
+        binding=sys_a.binding,
+        status=CalibrationStatus.PENDING,
+        window_start=t_early - 30 * DAY,
+        window_end=t_early,
+        cutoff_at=t_early - HOUR,
+        available_at=t_early - HOUR,
+    )
+
+    platform_scopes = {
+        "weather",
+        "grid",
+        "official_schedules",
+        "market_incidents",
+        "market_acquisitions",
+    }
+
+    def assert_parity(at: datetime, lag: timedelta) -> None:
+        window = Window(at, lag)
+        counts, internal_counts = health_module._counts(window)
+        assert set(counts) == {item.key for item in CHECKS}
+        for item in CHECKS:
+            if item.scope == "weather":
+                continue
+            ordinary_qs = listed(item, window)
+            if item.per_account:
+                expected_ord = ordinary_qs.values(f"{ACCOUNT}id").distinct().count()
+            else:
+                expected_ord = ordinary_qs.count()
+            assert counts[item.key] == expected_ord, (at, item.key)
+            if item.scope not in platform_scopes:
+                internal_qs = TABLES[item.scope]().filter(
+                    item.condition(window), health_module._internal(item.scope)
+                )
+                if item.per_account:
+                    expected_int = internal_qs.values(f"{ACCOUNT}id").distinct().count()
+                else:
+                    expected_int = internal_qs.count()
+                assert internal_counts[item.key] == expected_int, (at, f"internal_{item.key}")
+
+    # Test with 1 invalid recipient, 2 invalid recipients, and 0 invalid recipients across
+    # all three morning-boundary timestamps (05:45, 05:57, 06:05 UTC).
+    assert_parity(t_early, timedelta(minutes=5))
+    store(sched_b, ["bad-b"])
+    assert_parity(t_mid, timedelta(minutes=10))
+    store(sched_a, ["ok-a@example.test"])
+    store(sched_b, ["ok-b@example.test"])
+    assert_parity(t_late, timedelta(minutes=15))
+
+    # Confirm the boundary timestamps actually distinguished tomorrow_missing & per_account!
+    assert health_module._counts(Window(t_early, timedelta(minutes=5)))[0]["tomorrow_missing"] == 0
+    assert health_module._counts(Window(t_mid, timedelta(minutes=10)))[0]["tomorrow_missing"] == 0
+    assert health_module._counts(Window(t_late, timedelta(minutes=15)))[0]["tomorrow_missing"] == 1
+    assert (
+        health_module._counts(Window(t_late, timedelta(minutes=5)))[0][
+            "blocked_provider_credentials"
+        ]
+        == 1
+    )
+    assert (
+        health_module._counts(Window(t_late, timedelta(minutes=5)))[1][
+            "blocked_provider_credentials"
+        ]
+        == 1
+    )
