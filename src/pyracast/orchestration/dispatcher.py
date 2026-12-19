@@ -24,6 +24,7 @@ from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import (
+    WithdrawalProjectionContext,
     expire_meter_jobs,
     pending_epias_ids,
     reconcile_completed_meter_jobs,
@@ -39,6 +40,7 @@ from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
+    CycleAdmission,
     background_projections_allowed,
 )
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
@@ -98,7 +100,8 @@ def record_dispatch_phase(
     }
     if not error:
         values["succeeded_at"] = now
-    DispatcherStatus.objects.update_or_create(phase=phase, defaults=values)
+    if not DispatcherStatus.objects.filter(phase=phase).update(**values):
+        DispatcherStatus.objects.update_or_create(phase=phase, defaults=values)
 
 
 def _published(operation: Callable[[], int]) -> Callable[[], PhaseOutcome]:
@@ -166,6 +169,7 @@ def _publish_market(
     now: datetime,
     *,
     extra_live_due: ExtraLiveDue | None = None,
+    admission: CycleAdmission | None = None,
 ) -> int:
     if queue_full(actors[METERING.actor], logger):
         return 0
@@ -175,16 +179,31 @@ def _publish_market(
         kind, work_id = chosen
         actors[kind].send(work_id)
         published += 1
-    allow_background = background_projections_allowed(now, extra_live_due=live_due)
-    context = withdrawal_projection_context(now)
+    context: WithdrawalProjectionContext | None = None
+
+    def get_context() -> WithdrawalProjectionContext:
+        nonlocal context
+        if context is None:
+            context = (
+                admission.withdrawal_context()
+                if admission is not None
+                else withdrawal_projection_context(now)
+            )
+        return context
+
+    def allow_background() -> bool:
+        if admission is not None:
+            return admission.background_projections_allowed(now, extra_live_due=live_due)
+        return background_projections_allowed(now, extra_live_due=live_due)
+
     for job_id in pending_epias_ids(
         now,
         limit=10,
         include_background=allow_background,
         classify=projection_priorities,
-        withdrawal_context=context,
+        withdrawal_context=get_context,
     ):
-        if not reserve_epias_dispatch(job_id, now, context):
+        if not reserve_epias_dispatch(job_id, now, get_context()):
             continue
         try:
             actors[METERING.actor].send(job_id)
@@ -200,10 +219,11 @@ def dispatch_epias(
     *,
     now: datetime,
     extra_live_due: ExtraLiveDue | None = None,
+    admission: CycleAdmission | None = None,
 ) -> int:
     return publish_after_scheduling(
         partial(_schedule_market, now),
-        partial(_publish_market, actors, now, extra_live_due=extra_live_due),
+        partial(_publish_market, actors, now, extra_live_due=extra_live_due, admission=admission),
         logger=logger,
         phase="metering",
     )
@@ -228,6 +248,7 @@ def _outages(
 
 
 def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Phase, ...]:
+    admission = CycleAdmission(now)
     return (
         (
             "method",
@@ -262,10 +283,11 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                     dispatch_epias,
                     {kind.actor: actors[kind.actor] for kind in MARKET_KINDS},
                     now=now,
+                    admission=admission,
                 )
             ),
         ),
-        ("reconcile", partial(reconcile, now)),
+        ("reconcile", partial(reconcile, now, admission=admission)),
         (
             "background",
             _published(

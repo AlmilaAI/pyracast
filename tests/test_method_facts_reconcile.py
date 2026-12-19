@@ -739,10 +739,10 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     history_calls = 0
     real_reconcile_history = weather_history_reconcile.reconcile_weather_feeds
 
-    def spy_history(moment: datetime) -> None:
+    def spy_history(moment: datetime, *, admission: Any = None) -> None:
         nonlocal history_calls
         history_calls += 1
-        real_reconcile_history(moment)
+        real_reconcile_history(moment, admission=admission)
 
     monkeypatch.setattr("pyracast.orchestration.reconcile.reconcile_weather_feeds", spy_history)
     with pytest.raises(ItemsFailedError) as raised:

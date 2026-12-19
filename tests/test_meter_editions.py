@@ -521,8 +521,13 @@ def test_one_broken_meter_receipt_does_not_block_other_reconciliation(
             failed = True
             raise RuntimeError("interrupted write")
 
+    def record_retrospective(moment: datetime, *, admission: object = None) -> None:
+        later.append(moment)
+
     with monkeypatch.context() as fault:
-        fault.setattr("pyracast.orchestration.reconcile.reconcile_retrospective", later.append)
+        fault.setattr(
+            "pyracast.orchestration.reconcile.reconcile_retrospective", record_retrospective
+        )
         if stage == "projection":
             from pyracast.background.clock import Clock
             from pyracast.metering.acquisition import Claim, _settle_stored

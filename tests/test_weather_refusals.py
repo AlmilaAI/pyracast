@@ -222,7 +222,11 @@ def test_a_failed_expiry_does_not_strand_later_receipts_or_reconciliation(
 
     monkeypatch.setattr(coordination, "expire_standalone_receipt", fail_first)
     later: list[datetime] = []
-    monkeypatch.setattr(reconcile, "reconcile_retrospective", later.append)
+
+    def record_retrospective(moment: datetime, *, admission: object = None) -> None:
+        later.append(moment)
+
+    monkeypatch.setattr(reconcile, "reconcile_retrospective", record_retrospective)
     weather.clock.advance(HOUR)
     reconcile.reconcile(weather.clock.now)
     assert later == [weather.clock.now]

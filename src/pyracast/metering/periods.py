@@ -373,20 +373,28 @@ def publish_meter_edition(
         )[0]
 
 
-def reconcile_pending_meter_publications(now: datetime) -> None:
+def reconcile_pending_meter_publications(now: datetime) -> int:
     pending = (
         MeterReceipt.objects.filter(edition__isnull=False, edition__publication__isnull=True)
         .order_by("edition_id", "pk")
         .distinct("edition_id")
     )
+    published = 0
+
+    def publish(row: tuple[int, int]) -> None:
+        nonlocal published
+        publish_meter_edition(row[0], row[1], now)
+        published += 1
+
     isolate(
         pending.values_list("edition_id", "pk"),
-        lambda row: publish_meter_edition(row[0], row[1], now),
+        publish,
         logger=logger,
         event="meter_publication_failed",
         name=lambda row: str(row[0]),
         back_off=lambda _: None,
     )
+    return published
 
 
 def period_data(receipt: MeterReceipt, plant: EpiasPlant) -> EpiasDay:

@@ -16,7 +16,7 @@ from pyracast.background import broker as broker_module
 from pyracast.background.failures import PhaseOutcome
 from pyracast.forecasts import runtime
 from pyracast.forecasts.models import CollectionJob, ForecastResult, RequestAttempt
-from pyracast.method_forecasts.background_admission import BackgroundKind
+from pyracast.method_forecasts.background_admission import BackgroundKind, CycleAdmission
 from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration.kinds import COLLECTION
 from pyracast.retention import SWEEP_BATCH, Retention
@@ -35,7 +35,9 @@ def no_restore_hold(monkeypatch: pytest.MonkeyPatch) -> None:
 def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("pyracast.orchestration.dispatcher.record_dispatch_phase", MagicMock())
     monkeypatch.setattr("pyracast.orchestration.dispatcher.dispatch_background", lambda _: 0)
-    monkeypatch.setattr("pyracast.orchestration.dispatcher.reconcile", lambda _: PhaseOutcome())
+    monkeypatch.setattr(
+        "pyracast.orchestration.dispatcher.reconcile", MagicMock(return_value=PhaseOutcome())
+    )
     monkeypatch.setattr(
         "pyracast.orchestration.dispatcher.dispatch_outage_detection", MagicMock(return_value=0)
     )
@@ -185,9 +187,11 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     send_epias.assert_called_once()
     assert send_epias.call_args.args[0]["collect_epias"] is epias_actor
     assert send_epias.call_args.args[0]["acquire_meter_period"] is meter_actor
-    assert send_epias.call_args.kwargs == {"now": moment}
+    admission = send_epias.call_args.kwargs["admission"]
+    assert isinstance(admission, CycleAdmission)
+    assert send_epias.call_args.kwargs == {"now": moment, "admission": admission}
     send_method_issues.assert_called_once_with(morning_actor, method_actor, now=moment)
-    reconcile.assert_called_once_with(moment)
+    reconcile.assert_called_once_with(moment, admission=admission)
     send_background.assert_called_once_with(
         {
             BackgroundKind.PRODUCTION_IMPORT: import_actor,
@@ -211,6 +215,11 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert send_epias.call_count == 2
     assert send_method_issues.call_count == 2
     assert reconcile.call_count == 2
+    second_admission = send_epias.call_args.kwargs["admission"]
+    assert isinstance(second_admission, CycleAdmission)
+    assert second_admission is not admission
+    assert send_epias.call_args.kwargs == {"now": moment, "admission": second_admission}
+    assert reconcile.call_args.kwargs == {"admission": second_admission}
     assert send_background.call_count == 2
     assert publish_outages.call_count == 2
     assert publish_shadow.call_count == 2

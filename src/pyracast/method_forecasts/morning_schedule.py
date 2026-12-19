@@ -198,10 +198,14 @@ def pending_morning_opportunity_ids(now: datetime) -> list[int]:
     )
 
 
-def morning_opportunity_open(now: datetime, lookahead: datetime) -> bool:
+def open_morning_opportunities(now: datetime, lookahead: datetime) -> QuerySet[MorningOpportunity]:
     return MorningOpportunity.objects.filter(
         Q(status=Status.RUNNING) | Q(status=Status.PENDING, available_at__lte=lookahead)
-    ).exists()
+    )
+
+
+def morning_opportunity_open(now: datetime, lookahead: datetime) -> bool:
+    return open_morning_opportunities(now, lookahead).exists()
 
 
 def prune_old_morning_opportunities(now: datetime, *, limit: int = 500) -> int:

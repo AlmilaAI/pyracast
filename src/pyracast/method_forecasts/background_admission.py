@@ -1,13 +1,15 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
-from django.db.models import Q, QuerySet
+from django.db.models import Q, QuerySet, Value
 
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import claimable, holding
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus
 from pyracast.metering.collection_models import MeterRequirement, RequirementState
+from pyracast.metering.jobs import WithdrawalProjectionContext, withdrawal_projection_context
 from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.plants.models import (
     Plant,
@@ -19,7 +21,9 @@ from pyracast.plants.models import (
 )
 from pyracast.update_clock import in_update_window, update_windows
 
+from . import retrospective_throttle
 from .models import RetrospectiveUnit, UnitStatus
+from .morning_schedule import morning_opportunity_open
 from .retrospective import due_units
 from .retrospective_throttle import live_priority
 from .weather_feeds import active_feeds
@@ -33,6 +37,48 @@ class BackgroundKind(StrEnum):
     PAST_DAY = "past_day"
 
 
+class CycleAdmission:
+    """Lazy per-cycle admission and withdrawal context shared across one dispatcher cycle."""
+
+    __slots__ = ("_live_work_open", "_withdrawal_context", "now")
+
+    def __init__(self, now: datetime) -> None:
+        self.now = now
+        self._live_work_open: bool | None = None
+        self._withdrawal_context: WithdrawalProjectionContext | None = None
+
+    def withdrawal_context(self) -> WithdrawalProjectionContext:
+        if self._withdrawal_context is None:
+            self._withdrawal_context = withdrawal_projection_context(self.now)
+        return self._withdrawal_context
+
+    def live_work_open(self, at: datetime) -> bool:
+        if self._live_work_open is None:
+            self._live_work_open = retrospective_throttle.live_work_open(
+                at, withdrawal_context=self._withdrawal_context
+            )
+        return self._live_work_open
+
+    def live_priority(self, at: datetime) -> bool:
+        return in_update_window(at) or self.live_work_open(at)
+
+    def quiet_for_planning(self, at: datetime) -> bool:
+        return not update_windows(at, LEASE) and not self.live_priority(at)
+
+    def background_projections_allowed(
+        self, at: datetime, *, extra_live_due: ExtraLiveDue | None = None
+    ) -> bool:
+        return not self.live_priority(at) and not (
+            extra_live_due is not None
+            and extra_live_due is not morning_opportunity_open
+            and extra_live_due(at, at + LEASE)
+        )
+
+    def invalidate_all(self) -> None:
+        self._live_work_open = None
+        self._withdrawal_context = None
+
+
 def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None = None) -> bool:
     recently_dispatched = Q(dispatched_at__gt=now - DISPATCH_RESERVATION)
     units = RetrospectiveUnit.objects.filter(holding(UnitStatus.RUNNING, now) | recently_dispatched)
@@ -44,7 +90,7 @@ def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None 
     weather = WeatherFeed.objects.filter(
         holding(WeatherFeedStatus.COLLECTING, now) | recently_dispatched
     )
-    active = {
+    active: dict[BackgroundKind, QuerySet[Any]] = {
         BackgroundKind.PRODUCTION_IMPORT: ProductionImportJob.objects.filter(
             holding(ImportStatus.ANALYSING, now)
             | holding(ImportStatus.WRITING, now)
@@ -58,7 +104,8 @@ def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None 
     if exclude is not None:
         kind, identifier = exclude
         active[kind] = active[kind].exclude(pk=identifier)
-    return any(rows.exists() for rows in active.values())
+    probes = [rows.order_by().values(hit=Value(1))[:1] for rows in active.values()]
+    return probes[0].union(*probes[1:], all=True).exists()
 
 
 def quiet(now: datetime) -> bool:
@@ -146,7 +193,9 @@ def background_projections_allowed(
     now: datetime, *, extra_live_due: ExtraLiveDue | None = None
 ) -> bool:
     return not live_priority(now) and not (
-        extra_live_due is not None and extra_live_due(now, now + LEASE)
+        extra_live_due is not None
+        and extra_live_due is not morning_opportunity_open
+        and extra_live_due(now, now + LEASE)
     )
 
 

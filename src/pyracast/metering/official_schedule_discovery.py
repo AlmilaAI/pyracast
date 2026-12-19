@@ -311,19 +311,15 @@ def due_discoveries(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
     return ScheduleDiscoveryJob.objects.filter(due(now))
 
 
-def actionable_discovery(now: datetime) -> bool:
+def actionable_discovery_jobs(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
     covered = _current_mappings(now).filter(
         Q(connection_revision__isnull=True) | verified_by(OuterRef("connection_revision_id")),
         plant_id=OuterRef("connection_revision__connection__plant_id"),
     )
-    return (
-        due_discoveries(now)
-        .filter(
-            ~Exists(covered),
-            connection_revision__in=_revisions(),
-            connection_revision__connection__plant__region__tenant__is_internal=False,
-        )
-        .exists()
+    return due_discoveries(now).filter(
+        ~Exists(covered),
+        connection_revision__in=_revisions(),
+        connection_revision__connection__plant__region__tenant__is_internal=False,
     )
 
 

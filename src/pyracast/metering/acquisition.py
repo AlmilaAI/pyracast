@@ -631,24 +631,37 @@ def _claim_requirement_recovery(req_id: int, now: datetime) -> tuple[Claim, Mete
         return Claim(req, req.lease_token, request), request.receipt
 
 
-def recover_requirement(req_id: int, now: datetime) -> bool:
+def _recover_claimed_requirement(req_id: int, now: datetime) -> tuple[bool, bool]:
     recovery = _claim_requirement_recovery(req_id, now)
     if recovery is None:
-        return False
+        return False, False
     claim, stored = recovery
-    return _settle_stored(claim, _SettledClock(now), stored)
+    return True, _settle_stored(claim, _SettledClock(now), stored)
 
 
-def reconcile_completed_requirements(now: datetime) -> None:
+def recover_requirement(req_id: int, now: datetime) -> bool:
+    _, completed = _recover_claimed_requirement(req_id, now)
+    return completed
+
+
+def reconcile_completed_requirements(now: datetime) -> int:
     pending = MeterRequirement.objects.filter(pending_requirement_completion(now)).order_by("pk")
+    claimed = 0
+
+    def recover(req_id: int) -> None:
+        nonlocal claimed
+        was_claimed, _ = _recover_claimed_requirement(req_id, now)
+        claimed += int(was_claimed)
+
     isolate(
         pending.values_list("pk", flat=True),
-        lambda req_id: recover_requirement(req_id, now),
+        recover,
         logger=logger,
         event="meter_job_recovery_failed",
         name=str,
         back_off=lambda _: None,
     )
+    return claimed
 
 
 def acquire_meter_period(

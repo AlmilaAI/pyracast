@@ -1,13 +1,14 @@
 from datetime import datetime
+from typing import Any
 
-from django.db.models import F, Q
+from django.db.models import Exists, F, Q, QuerySet, Value
 
 from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import holding
 from pyracast.forecasts.jobs.ready import ready_jobs
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
-from pyracast.metering.jobs import current_projection_filter
-from pyracast.metering.market_admission import shared_provider_pause_until
+from pyracast.metering import period_store
+from pyracast.metering.jobs import WithdrawalProjectionContext, current_projection_filter
 from pyracast.metering.market_priority import (
     delivery_days_open,
     due_requirements,
@@ -16,67 +17,51 @@ from pyracast.metering.market_priority import (
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
+    MarketAccount,
     MeterRequirement,
     OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_discovery import actionable_discovery
-from pyracast.metering.official_schedule_runtime import actionable_official_collection
+from pyracast.metering.official_schedule_discovery import actionable_discovery_jobs
+from pyracast.metering.official_schedule_runtime import actionable_official_collection_jobs
 from pyracast.plants.models import CalibrationRun, CalibrationStatus
 from pyracast.plants.training import ready_calibrations
 from pyracast.update_clock import in_update_window
 
-from .morning_schedule import morning_opportunity_open
+from .morning_schedule import open_morning_opportunities
 from .projection_priority import projection_priorities
-from .slots import method_slot_open
+from .slots import open_method_slots
 
 LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
+_LIVE_HIT = 1
+_PROJECTION_HIT = 2
 
 
-def _official_schedule_work(now: datetime) -> bool:
-    plans = OfficialScheduleJob.objects.filter(mapping__plant__region__tenant__is_internal=False)
-    discoveries = ScheduleDiscoveryJob.objects.filter(
-        connection_revision__connection__plant__region__tenant__is_internal=False
-    )
-    if any(
-        rows.filter(holding(EpiasJobStatus.RUNNING, now)).exists()
-        for rows in (plans, discoveries, OfficialRequest.objects.all())
-    ):
-        return True
-    if shared_provider_pause_until(now) > now:
-        return False
-    published = Q(
-        status=EpiasJobStatus.PENDING,
-        available_at__lte=now,
-        dispatched_at__gt=now - DISPATCH_RESERVATION,
-    )
-    return (
-        plans.filter(published, delivery_days_open(now)).exists()
-        or discoveries.filter(published).exists()
-        or OfficialRequest.objects.filter(
-            provider_pause_ended(now), status="pending", available_at__lte=now
-        ).exists()
-        or actionable_discovery(now)
-        or actionable_official_collection(now)
+def _probe(rows: QuerySet[Any], tag: int = _LIVE_HIT) -> QuerySet[Any, Any]:
+    return rows.order_by().values(hit=Value(tag))[:1]
+
+
+def _projection_candidates(now: datetime, lookahead: datetime) -> QuerySet[EpiasCollectionJob]:
+    return EpiasCollectionJob.objects.filter(
+        holding(EpiasJobStatus.RUNNING, now)
+        | Q(status=EpiasJobStatus.PENDING, available_at__lte=lookahead),
+        subscription__active=True,
+        connection__enabled=True,
+        connection_revision=F("connection__revision"),
+        configuration_id=F("plant__current_configuration_id"),
+        plant__region__tenant__is_internal=False,
     )
 
 
-def _foreground_projection_open(now: datetime, lookahead: datetime) -> bool:
+def _foreground_projection_open(
+    base: QuerySet[EpiasCollectionJob],
+    now: datetime,
+    *,
+    withdrawal_context: WithdrawalProjectionContext | None = None,
+) -> bool:
     candidates = list(
-        EpiasCollectionJob.objects.filter(
-            current_projection_filter(now),
-            subscription__active=True,
-            connection__enabled=True,
-            connection_revision=F("connection__revision"),
-            configuration_id=F("plant__current_configuration_id"),
-            plant__region__tenant__is_internal=False,
-        )
-        .filter(
-            holding(EpiasJobStatus.RUNNING, now)
-            | Q(status=EpiasJobStatus.PENDING, available_at__lte=lookahead)
-        )
-        .select_related(
+        base.filter(current_projection_filter(now, context=withdrawal_context)).select_related(
             "subscription__collection",
             "connection",
             "configuration",
@@ -89,34 +74,79 @@ def _foreground_projection_open(now: datetime, lookahead: datetime) -> bool:
     return any(priority.foreground for priority in projection_priorities(candidates, now).values())
 
 
-def live_work_open(now: datetime) -> bool:
+def live_work_open(
+    now: datetime,
+    *,
+    withdrawal_context: WithdrawalProjectionContext | None = None,
+) -> bool:
     lookahead = now + LIVE_WORK_LOOKAHEAD
-    return (
-        method_slot_open(now, lookahead)
-        or morning_opportunity_open(now, lookahead)
-        or CollectionJob.objects.filter(
-            holding(CollectionJobStatus.RUNNING, now)
-            | Q(pk__in=ready_jobs(now).values("pk"))
-            | Q(pk__in=ready_jobs(lookahead).values("pk")),
-            endpoint=CollectionEndpoint.FORECASTS,
-            binding__region__tenant__is_internal=False,
-        ).exists()
-        or MeterRequirement.objects.filter(period__collection__status="active")
-        .filter(background=False)
-        .filter(
-            holding(EpiasJobStatus.RUNNING, now)
+    meter_condition = holding(EpiasJobStatus.RUNNING, now)
+    if period_store.store is not None:
+        meter_condition = (
+            meter_condition
             | Q(pk__in=due_requirements(now).values("pk"))
             | Q(pk__in=due_requirements(lookahead).values("pk"))
         )
-        .exists()
-        or _foreground_projection_open(now, lookahead)
-        or _official_schedule_work(now)
-        or ready_calibrations(lookahead).filter(plant__region__tenant__is_internal=False).exists()
-        or CalibrationRun.objects.filter(
-            holding(CalibrationStatus.RUNNING, now), plant__region__tenant__is_internal=False
-        ).exists()
+    plans = OfficialScheduleJob.objects.filter(mapping__plant__region__tenant__is_internal=False)
+    discoveries = ScheduleDiscoveryJob.objects.filter(
+        connection_revision__connection__plant__region__tenant__is_internal=False
     )
+    not_paused = ~Exists(MarketAccount.objects.filter(pk=1, provider_pause_until__gt=now))
+    published = Q(
+        status=EpiasJobStatus.PENDING,
+        available_at__lte=now,
+        dispatched_at__gt=now - DISPATCH_RESERVATION,
+    )
+    projections = _projection_candidates(now, lookahead)
+    probes = (
+        _probe(open_method_slots(now, lookahead)),
+        _probe(open_morning_opportunities(now, lookahead)),
+        _probe(
+            CollectionJob.objects.filter(
+                holding(CollectionJobStatus.RUNNING, now)
+                | Q(pk__in=ready_jobs(now).values("pk"))
+                | Q(pk__in=ready_jobs(lookahead).values("pk")),
+                endpoint=CollectionEndpoint.FORECASTS,
+                binding__region__tenant__is_internal=False,
+            )
+        ),
+        _probe(
+            MeterRequirement.objects.filter(
+                meter_condition, period__collection__status="active", background=False
+            )
+        ),
+        _probe(plans.filter(holding(EpiasJobStatus.RUNNING, now))),
+        _probe(discoveries.filter(holding(EpiasJobStatus.RUNNING, now))),
+        _probe(OfficialRequest.objects.filter(holding(EpiasJobStatus.RUNNING, now))),
+        _probe(ready_calibrations(lookahead).filter(plant__region__tenant__is_internal=False)),
+        _probe(
+            CalibrationRun.objects.filter(
+                holding(CalibrationStatus.RUNNING, now),
+                plant__region__tenant__is_internal=False,
+            )
+        ),
+        _probe(plans.filter(not_paused, published, delivery_days_open(now))),
+        _probe(discoveries.filter(not_paused, published)),
+        _probe(
+            OfficialRequest.objects.filter(
+                not_paused, provider_pause_ended(now), status="pending", available_at__lte=now
+            )
+        ),
+        _probe(actionable_discovery_jobs(now).filter(not_paused)),
+        _probe(actionable_official_collection_jobs(now).filter(not_paused)),
+        _probe(projections, _PROJECTION_HIT),
+    )
+    hits = set(probes[0].union(*probes[1:], all=True).values_list("hit", flat=True))
+    if _LIVE_HIT in hits:
+        return True
+    if _PROJECTION_HIT not in hits:
+        return False
+    return _foreground_projection_open(projections, now, withdrawal_context=withdrawal_context)
 
 
-def live_priority(now: datetime) -> bool:
-    return in_update_window(now) or live_work_open(now)
+def live_priority(
+    now: datetime,
+    *,
+    withdrawal_context: WithdrawalProjectionContext | None = None,
+) -> bool:
+    return in_update_window(now) or live_work_open(now, withdrawal_context=withdrawal_context)

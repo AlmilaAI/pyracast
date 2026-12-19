@@ -621,8 +621,8 @@ def _publish(lease: EpiasLease, clock: Clock) -> bool:
         return job.status == EpiasJobStatus.SUCCEEDED
 
 
-def reconcile_completed_meter_jobs(now: datetime) -> None:
-    reconcile_completed_requirements(now)
+def reconcile_completed_meter_jobs(now: datetime) -> int:
+    return reconcile_completed_requirements(now)
 
 
 def _projection_rows(rows: QuerySet[EpiasCollectionJob]) -> QuerySet[EpiasCollectionJob]:
@@ -744,18 +744,21 @@ def current_projection_filter(
     return req_branch | held_branch
 
 
+def _open_ready_projections(now: datetime) -> QuerySet[EpiasCollectionJob]:
+    return open_meter_jobs(now).filter(
+        Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
+        subscription__active=True,
+        available_at__lte=now,
+    )
+
+
 def _ready_projections(
     now: datetime,
     *,
     context: WithdrawalProjectionContext | None = None,
 ) -> QuerySet[EpiasCollectionJob]:
     return _projection_rows(
-        open_meter_jobs(now).filter(
-            current_projection_filter(now, context=context),
-            Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
-            subscription__active=True,
-            available_at__lte=now,
-        )
+        _open_ready_projections(now).filter(current_projection_filter(now, context=context))
     )
 
 
@@ -778,14 +781,16 @@ def pending_epias_ids(
     now: datetime,
     *,
     limit: int = 100,
-    include_background: bool = True,
+    include_background: bool | Callable[[], bool] = True,
     classify: ProjectionClassifier | None = None,
-    withdrawal_context: WithdrawalProjectionContext | None = None,
+    withdrawal_context: Callable[[], WithdrawalProjectionContext] | None = None,
 ) -> list[int]:
-    if limit <= 0:
+    if limit <= 0 or not _open_ready_projections(now).exists():
         return []
     context = (
-        withdrawal_context if withdrawal_context is not None else withdrawal_projection_context(now)
+        withdrawal_context()
+        if withdrawal_context is not None
+        else withdrawal_projection_context(now)
     )
     ready = list(_ready_projections(now, context=context))
     if not ready:
@@ -803,9 +808,11 @@ def pending_epias_ids(
         )
     )
     selected = [job.pk for job in foreground[:limit]]
-    if include_background and len(selected) < limit:
+    if len(selected) < limit:
         background = [job for job in ready if not priorities[job.pk].foreground]
-        if background:
+        if background and (
+            include_background() if callable(include_background) else include_background
+        ):
             in_flight = list(_in_flight_projections(now, context=context))
             in_flight_priorities = classifier(in_flight, now) if in_flight else {}
             in_flight_bg = sum(

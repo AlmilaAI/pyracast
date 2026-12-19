@@ -62,10 +62,10 @@ def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
     return claimable_slots(now).filter(issuable())
 
 
-def method_slot_open(now: datetime, lookahead: datetime) -> bool:
+def open_method_slots(now: datetime, lookahead: datetime) -> QuerySet[MethodSlotJob]:
     return MethodSlotJob.objects.filter(
         holding(SlotStatus.RUNNING, now)
         | Q(pk__in=due_slot_jobs(now).values("pk"))
         | Q(pk__in=due_slot_jobs(lookahead).values("pk")),
         plant__region__tenant__is_internal=False,
-    ).exists()
+    )
