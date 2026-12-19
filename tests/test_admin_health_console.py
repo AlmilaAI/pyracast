@@ -30,7 +30,7 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.orchestration.kinds import QUEUES
-from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration
+from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionImportJob
 from pyracast.platform_admin import read_models
 from tests.support.api import verified_admin
 from tests.support.budgets import assert_scale_invariant
@@ -552,12 +552,13 @@ def test_a_filtered_operations_page_reads_only_the_list_it_shows(
 
     paged.clear()
     client.get("/admin/operations/")
-    assert len(paged) == 6
+    assert len(paged) == 7
     assert set(paged) == {
         CollectionJob,
         NotificationDelivery,
         EpiasCollectionJob,
         CalibrationRun,
+        ProductionImportJob,
         OfficialIncident,
         OfficialResource,
     }

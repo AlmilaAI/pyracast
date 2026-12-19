@@ -54,6 +54,7 @@ OUTBOUND = gettext_lazy("Review outbound emails")
 METERING = gettext_lazy("Review production collection")
 MARKET = gettext_lazy("Review market collection")
 CALIBRATIONS = gettext_lazy("Review calibrations")
+IMPORTS = gettext_lazy("Review production imports")
 RECOVERS = gettext_lazy("Check the dispatcher and worker; the dispatcher recovers expired leases.")
 WEATHER_HISTORY_NO_DATA_HELP = gettext_lazy(
     "At least 20 requests yielded no weather data. Check the point in Settings."
@@ -392,6 +393,28 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Review the recorded error before requesting the calibration again."),
         CALIBRATIONS,
         "review",
+    ),
+    "overdue_production_imports": Presentation(
+        gettext_lazy("Delayed production imports"),
+        gettext_lazy(
+            "A production file import has not started after the background wait. "
+            "Check the dispatcher and worker."
+        ),
+        IMPORTS,
+        "action",
+    ),
+    "interrupted_production_imports": Presentation(
+        gettext_lazy("Interrupted production imports"), RECOVERS, IMPORTS, "action"
+    ),
+    "failed_production_imports": Presentation(
+        gettext_lazy("Failed production imports"),
+        gettext_lazy(
+            "A production file import stopped in the last 24 hours after exhausting "
+            "its attempts. Review the plant and worker logs."
+        ),
+        IMPORTS,
+        "review",
+        recent=False,
     ),
 }
 

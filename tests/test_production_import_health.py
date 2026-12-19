@@ -230,17 +230,17 @@ def test_overdue_production_imports_respects_wait_quiet_window_and_eligibility(
     expired_open = _upload(sys_exp, plant_exp)
     clock.set(morning_upload)
 
-    # Fenced open job: excluded by shared actionable predicate.
+    # Fenced open job: excluded by shared actionable predicate while fenced_until > now.
+    check_at = morning_upload + timedelta(hours=3)
     fenced = _upload(sys_fence, plant_fence)
     ProductionImportJob.objects.filter(pk=fenced.pk).update(
-        fenced_token=uuid4(), fenced_until=just_overdue + timedelta(minutes=5)
+        fenced_token=uuid4(), fenced_until=check_at + timedelta(minutes=5)
     )
 
     # Trashed plant: excluded.
     _upload(sys_trash, plant_trash)
     trash_region(Member(sys_trash.member), sys_trash.tenant.pk, sys_trash.region.pk)
 
-    check_at = morning_upload + timedelta(hours=3)
     report = delivery_health(check_at, LAG)
     expected_ids = {uploaded.pk, queued_job.pk, yield_job.pk}
     listed_ids = set(
@@ -417,6 +417,7 @@ def test_failed_production_imports_tracks_exhausted_attempts_and_internal_separa
     assert "failed_production_imports" not in after_report.alarms
 
 
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 def test_delivery_health_sql_budget_and_no_binary_column_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
