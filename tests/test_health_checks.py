@@ -224,8 +224,8 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
             ("delayed_shadow_updates", "delay", 1)
         ]
 
-    # Open overdue, interrupted, failed attempts_exhausted, and post-midnight stale/superseded
-    # shadow jobs all surface delayed_shadow_updates without tripping morning method alarms.
+    # Every open, retryable, failed-retryable, and post-midnight stale/superseded pair the
+    # shadow runtime writes surfaces delayed_shadow_updates without tripping morning method alarms.
     at_check = shadow_slot + SHADOW_DUE_AFTER + timedelta(minutes=5)
     for case_at, job_fields in (
         (
@@ -242,14 +242,28 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
                 "last_error": "",
             },
         ),
-        (
-            at_check,
-            {
-                "status": SlotStatus.FAILED,
-                "available_at": shadow_slot,
-                "last_error": "attempts_exhausted",
-                "finished_at": at_check - timedelta(minutes=1),
-            },
+        *(
+            (
+                at_check,
+                {
+                    "status": SlotStatus.RETRY,
+                    "available_at": shadow_slot + timedelta(minutes=10),
+                    "last_error": code,
+                },
+            )
+            for code in ("method_error", "compute_budget", "access_missing", "weather_withdrawn")
+        ),
+        *(
+            (
+                at_check,
+                {
+                    "status": SlotStatus.FAILED,
+                    "available_at": shadow_slot,
+                    "last_error": code,
+                    "finished_at": at_check - timedelta(minutes=1),
+                },
+            )
+            for code in ("attempts_exhausted", "method_error", "compute_budget", "access_missing")
         ),
         (
             datetime(2026, 12, 20, 21, 5, tzinfo=UTC),
@@ -277,12 +291,17 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
             if not item.per_account:
                 assert rep.counts[item.key] == listed(item, window).count(), (item.key, job_fields)
 
-    # (c) Clean terminals clear delayed_shadow_updates.
+    # (c) Every clean terminal pair the shadow runtime writes clears delayed_shadow_updates.
     for clean_fields in (
         {"status": SlotStatus.SUCCEEDED, "last_error": ""},
         {"status": SlotStatus.NO_NEW_RUN, "last_error": ""},
         {"status": SlotStatus.NO_NEW_RUN, "last_error": "no_baseline"},
-        {"status": SlotStatus.FAILED, "last_error": LAYOUT_REFUSALS[0]},
+        *({"status": SlotStatus.FAILED, "last_error": code} for code in LAYOUT_REFUSALS),
+        {"status": SlotStatus.FAILED, "last_error": "no_configuration"},
+        {"status": SlotStatus.FAILED, "last_error": "facts_incomplete"},
+        {"status": SlotStatus.STALE, "last_error": "region_changed"},
+        {"status": SlotStatus.STALE, "last_error": "schedule_changed"},
+        {"status": SlotStatus.STALE, "last_error": "waiting_for_weather"},
     ):
         MethodSlotJob.objects.filter(plant=plant, phase=SlotPhase.SHADOW).delete()
         MethodSlotJob.objects.create(

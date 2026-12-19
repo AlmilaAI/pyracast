@@ -5,6 +5,7 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
+from django.conf import LazySettings
 from django.db import connections
 from django.utils import timezone
 from dramatiq import Message
@@ -210,14 +211,21 @@ def test_the_method_phase_does_not_grow_with_plants_whose_morning_is_open(
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_work(
     monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
 ) -> None:
     from pyracast.hosted_weather.contracts import feed_contract_sha256
     from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
     from pyracast.hosted_weather.points import coordinate_decimal
-    from pyracast.method_forecasts import scheduler
+    from pyracast.method_forecasts import issue, scheduler
+    from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
     from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
+    from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+    from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.method_forecasts.scheduler import pending_shadow_job_ids
     from pyracast.openmeteo.access import Mode
+    from pyracast.orchestration.kinds import MORNING_WEATHER
+    from tests.support.method_issues import fake_version, recorded_access, weather_transport
+    from tests.support.morning import weather
 
     morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
     shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
@@ -292,17 +300,47 @@ def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_w
         status=SlotStatus.PENDING, lease_token=None, lease_expires_at=None
     )
 
-    # Open foreground live work suppresses shadow dispatch completely.
-    MethodSlotJob.objects.filter(plant=ordinary_a, slot_at=morning_ref).update(
-        phase=SlotPhase.CATCH_UP,
-        status=SlotStatus.PENDING,
-        available_at=shadow_at,
-        finished_at=None,
-    )
+    # Open foreground live work produced by the scheduler suppresses shadow dispatch until it ends.
+    late_morning_plant = enrolled_plant(ordinary_sys, monkeypatch)
+    recorded_access(monkeypatch, settings)
+    weather_transport(monkeypatch, weather)
+    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    fake_version(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: shadow_at)
+    live_broker, live_dispatch = method_phase()
+    live_outcome = live_dispatch()
+    assert not live_outcome.error
+    live_queue = live_broker.queues[METHOD_ISSUE.queue]
+    live_messages = [Message.decode(live_queue.get_nowait()) for _ in range(live_queue.qsize())]
+    live_broker.close()
+
+    open_morning = MethodSlotJob.objects.get(plant=late_morning_plant, slot_at=morning_ref)
+    assert (open_morning.phase, open_morning.status) == (SlotPhase.WINDOW, SlotStatus.PENDING)
     assert pending_shadow_job_ids(shadow_at) == []
-    MethodSlotJob.objects.filter(plant=ordinary_a, slot_at=morning_ref).update(
-        status=SlotStatus.SUCCEEDED, finished_at=shadow_at
+    published_method_ids = [
+        msg.args[0] for msg in live_messages if msg.actor_name == METHOD_ISSUE.actor
+    ]
+    assert set(published_method_ids).isdisjoint(
+        MethodSlotJob.objects.filter(phase=SlotPhase.SHADOW).values_list("pk", flat=True)
     )
+
+    for msg in live_messages:
+        if msg.actor_name == MORNING_WEATHER.actor:
+            deliver_morning_opportunity(msg.args[0])
+    deliver_method_issue(open_morning.pk)
+    open_morning.refresh_from_db()
+    assert open_morning.status == SlotStatus.SUCCEEDED
+
+    resumed_ids = pending_shadow_job_ids(shadow_at)
+    ordinary_shadow_ids = set(
+        MethodSlotJob.objects.filter(
+            plant_id__in=(ordinary_a.pk, ordinary_b.pk, late_morning_plant.pk),
+            phase=SlotPhase.SHADOW,
+            slot_at=shadow_slot,
+        ).values_list("pk", flat=True)
+    )
+    assert len(resumed_ids) == 1
+    assert resumed_ids[0] in ordinary_shadow_ids
 
     # Morning update windows suppress shadow dispatch completely.
     with monkeypatch.context() as ctx:
@@ -315,7 +353,7 @@ def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_w
 
     # Once ordinary shadow jobs are settled, internal workspace shadow job is dispatched.
     MethodSlotJob.objects.filter(
-        plant_id__in=(ordinary_a.pk, ordinary_b.pk), phase=SlotPhase.SHADOW
+        plant_id__in=(ordinary_a.pk, ordinary_b.pk, late_morning_plant.pk), phase=SlotPhase.SHADOW
     ).update(status=SlotStatus.SUCCEEDED, finished_at=shadow_at)
     assert pending_shadow_job_ids(shadow_at) == [shadow_jobs[internal_plant.pk].pk]
 

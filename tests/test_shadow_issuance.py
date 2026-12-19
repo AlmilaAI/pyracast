@@ -43,6 +43,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import RegionStatus
 from tests.support.domain import System
+from tests.support.method_email import issue as seed_issue
 from tests.support.method_issues import (
     enroll,
     fake_version,
@@ -63,6 +64,8 @@ DAY_AFTER = SHADOW_DAY + 2 * DAY
 DAYS = (TODAY, TOMORROW, DAY_AFTER)
 RUN_00Z = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
 RUN_18Z = datetime(2026, 12, 19, 18, 0, tzinfo=UTC)
+PAST_GRACE = datetime(2026, 12, 20, 11, 20, tzinfo=UTC)
+POST_MIDNIGHT_CHECK = datetime(2026, 12, 20, 21, 5, tzinfo=UTC)
 
 
 @dataclass
@@ -193,6 +196,7 @@ def test_shadow_slot_issues_once_across_concurrency_and_duplicate_delivery(
     )
     assert len(shadow_jobs) == 1
     shadow_job = shadow_jobs[0]
+    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
 
     computing, release_compute = Event(), Event()
     held_once = False
@@ -232,6 +236,7 @@ def test_shadow_slot_issues_once_across_concurrency_and_duplicate_delivery(
     assert shadow_job.attempts == 0
     assert not MethodCheck.objects.filter(job=shadow_job).exists()
     assert scenario.received == []
+    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 0
 
     shadow_rows = {
         row.target_date: row
@@ -283,6 +288,7 @@ def test_shadow_reclaim_after_partial_crash_reuses_frozen_snapshot_without_dupli
     shadow_job.refresh_from_db()
     assert shadow_job.status == SlotStatus.RUNNING
     assert shadow_job.check_retry is not None
+    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
 
     late_run_id = hold_run(Member.AIFS025, RUN_00Z, SHADOW_SLOT + 5 * MINUTE, version=2)
     scenario.set_clock(SHADOW_SLOT + 15 * MINUTE)
@@ -292,6 +298,7 @@ def test_shadow_reclaim_after_partial_crash_reuses_frozen_snapshot_without_dupli
     shadow_job.refresh_from_db()
     assert shadow_job.status == SlotStatus.SUCCEEDED
     assert shadow_job.check_retry is None
+    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 0
     after_ids = {
         row.target_date: row.pk
         for row in MethodIssue.objects.filter(plant=scenario.plant, origin=MethodIssueOrigin.SHADOW)
@@ -410,13 +417,14 @@ def test_shadow_no_new_run_same_run_revision_missing_baseline_and_partial_day_af
 
     # (a) Neither 00 UTC AIFS nor 00 UTC IFS arrived -> no_new_run, 0 issues, 0 alarms.
     ids = _dispatch_method_only(SHADOW_SLOT)
+    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
     deliver_method_issue(ids[0])
     job = MethodSlotJob.objects.get(pk=ids[0])
     assert (job.status, job.last_error, job.attempts) == (SlotStatus.NO_NEW_RUN, "", 0)
     assert not MethodIssue.objects.filter(
         plant=scenario.plant, origin=MethodIssueOrigin.SHADOW
     ).exists()
-    health = delivery_health(datetime(2026, 12, 20, 11, 20, tzinfo=UTC))
+    health = delivery_health(PAST_GRACE)
     assert health.counts["delayed_shadow_updates"] == 0
     assert "delayed_shadow_updates" not in health.alarms
 
@@ -445,16 +453,20 @@ def test_shadow_no_new_run_same_run_revision_missing_baseline_and_partial_day_af
         assert runs[Member.AIFS025.value]["initialised_at"] == RUN_00Z.isoformat(), day
         assert runs[Member.IFS025.value]["initialised_at"] == RUN_18Z.isoformat(), day
 
-    # (c) Missing baseline (no morning ISSUED row for the day) -> no_new_run / no_baseline.
+    # (c) Missing baseline (yesterday's live paid issue keeps the plant watched, but today has no
+    # morning ISSUED row) -> no_new_run / no_baseline clears delayed_shadow_updates.
     MethodIssue.objects.filter(plant=scenario.plant).delete()
+    seed_issue(scenario.facts, TODAY, MORNING_REF - DAY, 10.0)
     job.delete()
     ids = _dispatch_method_only(SHADOW_SLOT)
+    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 1
     deliver_method_issue(ids[0])
     job = MethodSlotJob.objects.get(pk=ids[0])
     assert (job.status, job.last_error) == (SlotStatus.NO_NEW_RUN, "no_baseline")
     assert not MethodIssue.objects.filter(
         plant=scenario.plant, origin=MethodIssueOrigin.SHADOW
     ).exists()
+    assert delivery_health(PAST_GRACE).counts["delayed_shadow_updates"] == 0
 
 
 def test_shadow_withdrawal_race_midnight_expiry_and_region_change(
@@ -545,6 +557,7 @@ def test_shadow_withdrawal_race_midnight_expiry_and_region_change(
     _dispatch_method_only(midnight)
     midnight_job.refresh_from_db()
     assert (midnight_job.status, midnight_job.last_error) == (SlotStatus.STALE, "superseded")
+    assert delivery_health(POST_MIDNIGHT_CHECK).counts["delayed_shadow_updates"] == 1
 
     midnight_job.delete()
     hold_run(Member.AIFS025, RUN_00Z, SHADOW_SLOT - 5 * MINUTE, version=3)
@@ -561,6 +574,7 @@ def test_shadow_withdrawal_race_midnight_expiry_and_region_change(
     assert not MethodIssue.objects.filter(
         plant=scenario.plant, origin=MethodIssueOrigin.SHADOW
     ).exists()
+    assert delivery_health(POST_MIDNIGHT_CHECK).counts["delayed_shadow_updates"] == 1
 
     # (d) Region revision bump or pending status marks the shadow job stale/region_changed.
     inflight_job.delete()
