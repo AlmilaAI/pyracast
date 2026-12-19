@@ -31,7 +31,6 @@ from pyracast.method_forecasts.projection_priority import (
 )
 from pyracast.plants.measurements import (
     Measurement,
-    effective_provider_hours,
     merge_configuration_provider_hours,
 )
 
@@ -254,7 +253,7 @@ def test_same_kind_correction_decision_matrix() -> None:
     assert _same_kind_correction(known_legacy, changed_new_pub)
 
 
-def test_merge_and_effective_provider_hours_and_restores_settlement() -> None:
+def test_merge_configuration_provider_hours_and_restores_settlement() -> None:
     st = EpiasSourceKind.SETTLEMENT_INJECTION
     rt = EpiasSourceKind.REALTIME_GENERATION
     h0 = datetime(2026, 11, 30, 0, 0, tzinfo=UTC)
@@ -278,18 +277,8 @@ def test_merge_and_effective_provider_hours_and_restores_settlement() -> None:
         (h2, rt, 2.0),
     ]
 
-    # Within C1 settlement beats realtime; C2 provisional overlays C1 settlement per hour.
-    kinds = effective_provider_hours(
-        [
-            {st: {h0, h1}, rt: {h0, h1, h2}},
-            {rt: {h1}},
-        ]
-    )
+    kinds = {row.starts_at: row.source for row in merged}
     assert kinds == {h0: st, h1: rt, h2: rt}
-
-    # Withdrawn settlement hour on C1 reveals realtime on that hour.
-    withdrawn_c1 = effective_provider_hours([{st: {h0}, rt: {h0, h1}}])
-    assert withdrawn_c1 == {h0: st, h1: rt}
 
     # restores_settlement promotes iff incoming holds an eligible hour currently served by realtime.
     assert restores_settlement(kinds, {h1})

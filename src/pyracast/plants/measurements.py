@@ -922,24 +922,17 @@ def select_configuration_meter(
     )
     provider_rows: list[Measurement] = []
     if active_basis == MeasurementBasis.NET_EXPORT and snapshot_ids != []:
-        net_export = [
-            row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT
-        ]
-        if net_export:
-            selected_providers = _provider_selection(
-                net_export,
-                start,
-                end,
-                cutoff,
-                production_snapshot_ids=snapshot_ids,
-                evidence_id_cutoff=evidence_id_cutoff,
-                meter_withdrawal_ids=meter_withdrawal_ids,
-                evidence=evidence,
-                policy=policy,
-            )
-            provider_rows = merge_configuration_provider_hours(
-                [selected_providers[configuration.pk][0] for configuration in net_export]
-            )
+        provider_rows = select_configuration_provider_hours(
+            configurations,
+            start,
+            end,
+            cutoff,
+            evidence_id_cutoff=evidence_id_cutoff,
+            production_snapshot_ids=snapshot_ids,
+            meter_withdrawal_ids=meter_withdrawal_ids,
+            evidence=evidence,
+            policy=policy,
+        )
     incidents = (
         select_incidents(plant_id, start, end, cutoff)
         if incident_revision_ids is None
@@ -1209,32 +1202,37 @@ def merge_configuration_provider_hours(
     return sorted(merged.values(), key=lambda row: row.starts_at)
 
 
-def effective_provider_hours(
-    per_configuration: Sequence[Mapping[str, Collection[datetime]]],
-    kinds: Sequence[str] = (
-        EpiasSourceKind.SETTLEMENT_INJECTION,
-        EpiasSourceKind.REALTIME_GENERATION,
-    ),
-) -> dict[datetime, str]:
-    merged: dict[datetime, str] = {}
-    for by_kind in per_configuration:
-        chosen: dict[datetime, str] = {}
-        for kind in kinds:
-            for hour in by_kind.get(kind, ()):
-                chosen.setdefault(hour, kind)
-        merged.update(chosen)
-    return merged
-
-
-def effective_meter_snapshots(
-    snapshots: QuerySet[EpiasSnapshot],
+def select_configuration_provider_hours(
+    configurations: Sequence[PlantConfiguration],
     start: datetime,
     end: datetime,
     cutoff: datetime,
     *,
+    evidence_id_cutoff: int | None = None,
+    production_snapshot_ids: list[int] | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
-) -> list[EpiasSnapshot]:
-    return _effective_snapshots(snapshots, start, end, policy, cutoff, None, None)
+) -> list[Measurement]:
+    net_export = [
+        row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT
+    ]
+    if not net_export:
+        return []
+    selected_providers = _provider_selection(
+        net_export,
+        start,
+        end,
+        cutoff,
+        production_snapshot_ids=production_snapshot_ids,
+        evidence_id_cutoff=evidence_id_cutoff,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        evidence=evidence,
+        policy=policy,
+    )
+    return merge_configuration_provider_hours(
+        [selected_providers[configuration.pk][0] for configuration in net_export]
+    )
 
 
 def effective_connection_snapshots(

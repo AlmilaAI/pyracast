@@ -2359,6 +2359,194 @@ def test_settlement_restores_precedence_across_configurations_before_0840(
     assert all(r.energy_mwh == pytest.approx(2.5) for r in restored_rows)
 
 
+def test_projection_priority_matches_reader_provider_selection_across_code_runs(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering import period_store
+    from pyracast.metering.jobs import run_epias_job
+    from pyracast.metering.models import MeterSubscription
+    from pyracast.metering.requirements import schedule_night
+    from pyracast.method_forecasts.projection_priority import projection_priorities
+    from pyracast.plants.measurements import (
+        meter_configurations_at,
+        select_configuration_meter,
+        select_configuration_provider_hours,
+    )
+    from pyracast.plants.models import MeasurementBasis, PlantMethodFacts
+    from pyracast.plants.parameters import PlantParameters
+    from tests.support.meter_periods import OTHER_CODE, Meter, attach
+    from tests.support.metering_settlement import SettlementClient
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    at_0837 = datetime(2026, 12, 2, 5, 37, tzinfo=UTC)
+    today = at_0837.astimezone(TIMEZONE).date()
+    cycle.now = NOW
+    system, plant = tracking_site(monkeypatch, label="code-run-parity")
+    facts = enroll(system, plant, monkeypatch, at=NOW - 10 * DAY, with_feed=False)
+    PlantMethodFacts.objects.create(
+        latitude=facts.latitude,
+        longitude=facts.longitude,
+        plant=plant,
+        revision=facts.revision + 1,
+        altitude_m=facts.altitude_m,
+        history_from=today - 30 * DAY,
+        recorded_at=NOW - 5 * DAY,
+        actor=system.admin,
+        reason="Window covering November settlement across code runs",
+    )
+
+    # Code run 1: connect first meter and project provisional realtime (1.5 MWh) onto C1 on Nov 8.
+    link1 = connect(plant, system.admin, SettlementClient())
+    plant.refresh_from_db()
+    c1 = plant.current_configuration
+    assert c1 is not None
+    assert c1.code_run == 1
+    rt_sub_1 = MeterSubscription.objects.get(connection=link1, source_kind="realtime_generation")
+    c1_day = date(2026, 11, 9)
+    target_day = date(2026, 11, 30)
+    month_start = date(2026, 11, 1)
+    month_end = date(2026, 11, 30)
+    c1_start, c1_end = local_day_bounds(c1_day, TIMEZONE.key)
+    d_start, d_end = local_day_bounds(target_day, TIMEZONE.key)
+
+    t1 = datetime(2026, 11, 10, 0, 5, tzinfo=UTC)
+    cycle.now = t1
+    schedule_night(rt_sub_1.collection_id, t1)
+    rt1_req = MeterRequirement.objects.get(
+        period__collection=rt_sub_1.collection, period__period_start=c1_day, status="pending"
+    )
+    rt1_rows: list[dict[str, object]] = [
+        {
+            "date": datetime.combine(c1_day, datetime.min.time(), TIMEZONE)
+            .replace(hour=h)
+            .isoformat(),
+            "hour": f"{h:02}:00",
+            "total": 1.5,
+        }
+        for h in range(24)
+    ]
+    _install_paginated_epias(monkeypatch, cycle, [rt1_rows])
+    production_jobs.acquire_meter_period(rt1_req.pk, now=t1, admit=lambda *_: True)
+    t1_proj = t1 + timedelta(seconds=5)
+    cycle.now = t1_proj
+    rt1_job = EpiasCollectionJob.objects.get(connection=link1, requirement=rt1_req)
+    assert run_epias_job(rt1_job.pk, now=t1_proj)
+
+    # Switch to code run 2 (new EIC/IDs) on Nov 25: C1 (code_run=1) stays in plant history.
+    t_switch = datetime(2026, 11, 25, 1, 0, tzinfo=UTC)
+    cycle.now = t_switch
+    link2 = attach(
+        monkeypatch,
+        plant,
+        system.admin,
+        t_switch,
+        Meter(realtime=8801, settlement=8802, code=OTHER_CODE),
+    )
+    plant.refresh_from_db()
+    c2 = plant.current_configuration
+    assert c2 is not None
+    assert c2.code_run == 2
+    assert c2.revision == c1.revision + 1
+    rt_sub_2 = MeterSubscription.objects.get(
+        connection=link2, source_kind="realtime_generation", active=True
+    )
+    st_sub_2 = MeterSubscription.objects.get(
+        connection=link2, source_kind="settlement_injection", active=True
+    )
+
+    # Night of Dec 1: acquire target_day realtime and November settlement in code run 2.
+    t2 = datetime(2026, 12, 1, 0, 5, tzinfo=UTC)
+    cycle.now = t2
+    schedule_night(rt_sub_2.collection_id, t2)
+    schedule_night(st_sub_2.collection_id, t2)
+    rt2_req = MeterRequirement.objects.get(
+        period__collection=rt_sub_2.collection, period__period_start=target_day, status="pending"
+    )
+    st2_req = MeterRequirement.objects.get(
+        period__collection=st_sub_2.collection, period__period_start=month_start, status="pending"
+    )
+    rt2_rows: list[dict[str, object]] = [
+        {
+            "date": datetime.combine(target_day, datetime.min.time(), TIMEZONE)
+            .replace(hour=h)
+            .isoformat(),
+            "hour": f"{h:02}:00",
+            "total": 2.0,
+        }
+        for h in range(24)
+    ]
+    st2_rows = _settlement_month_rows(month_start, month_end, 8802, 2.5)
+    _install_paginated_epias(monkeypatch, cycle, [rt2_rows, st2_rows])
+    production_jobs.acquire_meter_period(rt2_req.pk, now=t2, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(st2_req.pk, now=t2, admit=lambda *_: True)
+
+    # Before any projection in code run 2 (on Dec 2, so November does not include yesterday),
+    # C1's earlier code run (Nov 9) is excluded by both reader and classifier.
+    t2_check = datetime(2026, 12, 2, 3, 0, tzinfo=UTC)
+    cycle.now = t2_check
+    configs_t2 = meter_configurations_at(plant, t2_check)
+    assert [cfg.code_run for cfg in configs_t2] == [1, 2]
+    reader_c1_day, _ = select_configuration_meter(configs_t2, c1_start, c1_end, t2_check)
+    provider_c1_day = select_configuration_provider_hours(configs_t2, c1_start, c1_end, t2_check)
+    assert reader_c1_day == provider_c1_day == []
+    reader_t2, _ = select_configuration_meter(configs_t2, d_start, d_end, t2_check)
+    provider_t2 = select_configuration_provider_hours(configs_t2, d_start, d_end, t2_check)
+    assert reader_t2 == provider_t2 == []
+    st2_job_c2 = EpiasCollectionJob.objects.select_related(
+        "subscription__collection", "connection", "configuration", "plant__region", "requirement"
+    ).get(connection=link2, configuration=c2, requirement=st2_req)
+    assert not projection_priorities([st2_job_c2], t2_check)[st2_job_c2.pk].foreground
+
+    # Project settlement (2.5 MWh) on C2, revise to C3 (code run 2), project realtime on C3.
+    assert run_epias_job(st2_job_c2.pk, now=t2_check)
+    t_rev = datetime(2026, 12, 2, 4, 0, tzinfo=UTC)
+    cycle.now = t_rev
+    plant.refresh_from_db()
+    params = PlantParameters.of(plant.name, c2)
+    revise_plant(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        PlantParameters(
+            name=params.name,
+            production_start=params.production_start - DAY,
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+        ),
+        expected_revision=plant.parameters_revision,
+    )
+    plant.refresh_from_db()
+    c3 = plant.current_configuration
+    assert c3 is not None
+    assert c3.code_run == 2
+    t_rt_c3 = t_rev + timedelta(minutes=5)
+    cycle.now = t_rt_c3
+    rt2_job_c3 = EpiasCollectionJob.objects.get(
+        connection=link2, configuration=c3, requirement=rt2_req
+    )
+    assert run_epias_job(rt2_job_c3.pk, now=t_rt_c3)
+
+    # With [C1(code_run=1), C2(code_run=2), C3(code_run=2)], reader and provider selection match,
+    # and the classifier promotes C3's settlement job foreground.
+    configs_t3 = meter_configurations_at(plant, at_0837)
+    assert [cfg.code_run for cfg in configs_t3] == [1, 2, 2]
+    reader_t3, _ = select_configuration_meter(configs_t3, d_start, d_end, at_0837)
+    provider_t3 = select_configuration_provider_hours(configs_t3, d_start, d_end, at_0837)
+    assert [(r.starts_at, r.source, r.energy_mwh) for r in provider_t3] == [
+        (r.starts_at, r.source, r.energy_mwh) for r in reader_t3
+    ]
+    assert all(
+        r.source == "realtime_generation" and r.energy_mwh == pytest.approx(2.0)
+        for r in provider_t3
+    )
+    st2_job_c3 = EpiasCollectionJob.objects.select_related(
+        "subscription__collection", "connection", "configuration", "plant__region", "requirement"
+    ).get(connection=link2, configuration=c3, requirement=st2_req)
+    assert projection_priorities([st2_job_c3], at_0837)[st2_job_c3.pk].foreground
+    assert select_configuration_provider_hours([], d_start, d_end, at_0837) == []
+
+
 def test_projection_dispatch_marks_each_sent_message_and_clears_on_failure_contention_or_supersede(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
