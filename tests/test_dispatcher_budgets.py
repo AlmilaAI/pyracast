@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from django.db import OperationalError, transaction
+from django.db.models import Q
 from django.test import override_settings
 from django.utils import timezone
 from dramatiq import Message
@@ -1110,6 +1111,9 @@ def test_delivery_health_compiles_counts_query_once_and_guards_sentinel_uniquene
     report1 = delivery_health(t1, timedelta(minutes=5))
     assert report1.counts["invalid_reminder_recipients"] == 0
     assert report1.counts["weather_history_stopped"] == 0
+    # One compile builds every scope twice (two sentinel times of day); later calls reuse it.
+    assert changed_calls == 2
+    assert unreadable_calls == 2
 
     # Call 2: invalid recipient + paused WeatherService reflected immediately on next reading.
     store(schedule, ["not-an-email"])
@@ -1131,8 +1135,8 @@ def test_delivery_health_compiles_counts_query_once_and_guards_sentinel_uniquene
     assert report3.counts["invalid_reminder_recipients"] == 0
     assert report3.counts["weather_history_stopped"] == 0
 
-    assert changed_calls == 1
-    assert unreadable_calls == 1
+    assert changed_calls == 2
+    assert unreadable_calls == 2
 
     # Compile-time sentinel uniqueness and leak guards fail loud on ambiguity or leakage.
     build_map = health_module._build_sentinel_map
@@ -1171,6 +1175,41 @@ def test_delivery_health_compiles_counts_query_once_and_guards_sentinel_uniquene
     with pytest.raises(RuntimeError, match="Missing expected"):
         assert_matched({"now", "cutoff"}, {"now"})
     assert_matched({"now"}, {"now"})
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_delivery_health_compile_refuses_time_branching_condition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    structural_branch = health_module.Check(
+        "branching_sql_probe",
+        "mail",
+        lambda window: (
+            Q(pk__in=[])
+            if window.now.time() < time(5, 25)
+            else Q(status=OutboundMailStatus.FAILED, finished_at__gte=window.recent)
+        ),
+    )
+    constant_branch = health_module.Check(
+        "branching_constant_probe",
+        "mail",
+        lambda window: Q(
+            status=(
+                OutboundMailStatus.PENDING
+                if window.now.time() < time(5, 25)
+                else OutboundMailStatus.FAILED
+            )
+        ),
+    )
+    for bad_check in (structural_branch, constant_branch):
+        with monkeypatch.context() as patched:
+            patched.setattr(health_module, "CHECKS", (*CHECKS, bad_check))
+            health_module._compiled_counts_query.cache_clear()
+            try:
+                with pytest.raises(RuntimeError, match="branch"):
+                    health_module._compiled_counts_query()
+            finally:
+                health_module._compiled_counts_query.cache_clear()
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])

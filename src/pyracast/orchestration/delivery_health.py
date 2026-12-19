@@ -627,6 +627,8 @@ _UNREADABLE_OUTCOMES = (
 )
 _SENTINEL_BASE_DATE = date(1901, 1, 1)
 _SENTINEL_YEAR_RE = re.compile(r"\b190[0-9]-|\b1910-")
+_ALT_SENTINEL_HOUR = 1
+_ALT_SENTINEL_MINUTE = 34
 
 
 @dataclass(frozen=True, slots=True)
@@ -731,9 +733,9 @@ def _assert_all_expected_slots_matched(expected: set[str], matched: set[str]) ->
         raise RuntimeError(f"Missing expected delivery health sentinel slots: {sorted(missing)}")
 
 
-def _sentinel_window(index: int) -> _CompileWindow:
+def _sentinel_window(index: int, *, hour: int = 12, minute: int = 34) -> _CompileWindow:
     base = _SENTINEL_BASE_DATE + timedelta(days=30 * index)
-    now = datetime(base.year, base.month, base.day, 12, 34, 56, tzinfo=UTC) + timedelta(
+    now = datetime(base.year, base.month, base.day, hour, minute, 56, tzinfo=UTC) + timedelta(
         minutes=index
     )
     lag = timedelta(hours=3, minutes=17 + index)
@@ -853,13 +855,16 @@ def _compile_scope(
     scope: Scope,
     table: Callable[[], QuerySet[Any]],
     indexed_checks: Sequence[tuple[int, Check]],
+    *,
+    hour: int = 12,
+    minute: int = 34,
 ) -> tuple[
     sql.Composable, tuple[object, ...], dict[tuple[object, ...], tuple[str, _ParamResolver]]
 ]:
     derivations: list[tuple[object, tuple[str, _ParamResolver]]] = []
     conditions: dict[Check, Q] = {}
     for index, item in indexed_checks:
-        sentinel = _sentinel_window(index)
+        sentinel = _sentinel_window(index, hour=hour, minute=minute)
         derivations.extend(_check_sentinel_derivations(item, sentinel))
         conditions[item] = item.condition(sentinel)
     sentinel_map = _build_sentinel_map(derivations)
@@ -916,6 +921,28 @@ def _compile_scope(
     return scope_sql, inner_params, sentinel_map
 
 
+def _resolve_scope_params(
+    scope_params: Sequence[object],
+    sentinel_map: Mapping[tuple[object, ...], tuple[str, _ParamResolver]],
+    offset: int,
+) -> tuple[list[tuple[int, _ParamResolver]], set[str], list[tuple[object, ...]]]:
+    dynamic_slots: list[tuple[int, _ParamResolver]] = []
+    matched_slots: set[str] = set()
+    signature: list[tuple[object, ...]] = []
+    for pos, param in enumerate(scope_params):
+        key = _param_key(param)
+        slot = sentinel_map.get(key)
+        if slot is not None:
+            slot_name, resolver = slot
+            matched_slots.add(slot_name)
+            dynamic_slots.append((offset + pos, resolver))
+            signature.append(("slot", slot_name))
+        else:
+            _assert_no_leaked_sentinel(param)
+            signature.append(("static", key))
+    return dynamic_slots, matched_slots, signature
+
+
 @cache
 def _compiled_counts_query() -> _CompiledCountsQuery:
     indexed_by_scope: dict[Scope, list[tuple[int, Check]]] = defaultdict(list)
@@ -933,17 +960,26 @@ def _compiled_counts_query() -> _CompiledCountsQuery:
         scope_sql, scope_params, sentinel_map = _compile_scope(
             scope, table, indexed_by_scope[scope]
         )
-        branches.append(scope_sql)
+        alt_sql, alt_params, alt_sentinel_map = _compile_scope(
+            scope,
+            table,
+            indexed_by_scope[scope],
+            hour=_ALT_SENTINEL_HOUR,
+            minute=_ALT_SENTINEL_MINUTE,
+        )
+        if scope_sql.as_string() != alt_sql.as_string():
+            raise RuntimeError(f"Delivery health scope {scope!r} condition branched on window time")
         offset = len(template_params)
-        for pos, param in enumerate(scope_params):
-            slot = sentinel_map.get(_param_key(param))
-            if slot is not None:
-                slot_name, resolver = slot
-                matched_slots.add(slot_name)
-                dynamic_slots.append((offset + pos, resolver))
-            else:
-                _assert_no_leaked_sentinel(param)
-            template_params.append(param)
+        scope_slots, scope_matched, scope_sig = _resolve_scope_params(
+            scope_params, sentinel_map, offset
+        )
+        _, _, alt_sig = _resolve_scope_params(alt_params, alt_sentinel_map, offset)
+        if scope_sig != alt_sig:
+            raise RuntimeError(f"Delivery health scope {scope!r} condition branched on window time")
+        branches.append(scope_sql)
+        matched_slots.update(scope_matched)
+        dynamic_slots.extend(scope_slots)
+        template_params.extend(scope_params)
 
     _assert_all_expected_slots_matched(_expected_dynamic_slots(), matched_slots)
     statement = sql.SQL(" UNION ALL ").join(branches).as_string()

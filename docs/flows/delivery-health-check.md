@@ -2,11 +2,11 @@
 
 Internal workspace counters are separate from ordinary alarms. Shared spending and personal mail stay visible.
 
-One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog, the `check_delivery_health`
-command and the console, which only reads it ([platform-console.md](platform-console.md)).
+One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog,
+`check_delivery_health` and the read-only console ([platform-console.md](platform-console.md)).
 
 - Healthy means: no alarm check raised, every dispatcher phase succeeded within the lag without a failure
-  code, the broker answers, every work queue exists and no work queue holds messages without a consumer. A
+  code, the broker answers, every work queue exists and none holds messages without a consumer. A
   missing phase row or failed items make a phase unhealthy; advisory and informational checks never change
   the verdict.
 - `official_schedule_incidents` alarms on unresolved catalogue and active unit failures.
@@ -15,13 +15,14 @@ command and the console, which only reads it ([platform-console.md](platform-con
   Missing data and unproven consistency raise neither. `official_schedule_capacity_refused` counts
   affected plants under their current configuration and capacity until a successful projection
   for that day or a later one.
-- Each check is one entry in `pyracast.orchestration.delivery_health.CHECKS`, whose one condition serves the
-  count and the console list, so they cannot disagree. Make it an alarm only when the operator must act: a
-  customer's own empty or over-limit recipient list never pages.
+- Each check in `pyracast.orchestration.delivery_health.CHECKS` has one condition for both count and
+  console list, so they cannot disagree. A check's condition may use the window only through the
+  mapped values and may not branch on it in Python. Alarm only when operators must act: a
+  customer's empty or over-limit recipient list never pages.
 - Weather checks stay active even with no plants. Each stopped point, open paid incident and paused or
   mismatched credential adds one to `weather_history_stopped`. Repeated empty replies raise
-  `weather_history_no_data`. The advisory `weather_history_load_limit` counts points blocked by
-  their entry or repair limit. All three link to the affected items in Settings.
+  `weather_history_no_data`. Advisory `weather_history_load_limit` counts points blocked by entry or
+  repair limits. All three link to affected items in Settings.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
   console's first item ([backups](host-supervision-and-alerting.md#backups)). It follows the 20-minute rule
   below: the restore that set it has already told its operator. A delivery recorded as skipped after a
@@ -31,16 +32,16 @@ command and the console, which only reads it ([platform-console.md](platform-con
 - The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
 - Overdue checks compare a job's due time with the lag. Work that waits by design moves its due time while
   it waits, as a reminder waiting for the morning forecast and a collection held for it do; a check never
-  excuses a designed wait. Morning updates have the overdue, interrupted and failed checks that collections
-  have, listed by plant. `failed_method_jobs` excludes failed morning jobs whose stored `last_error` is one
+  excuses a designed wait. Morning updates share collections' overdue, interrupted and failed checks,
+  listed by plant. `failed_method_jobs` excludes failed morning jobs whose stored `last_error` is one
   of `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
   runtime faults alarming. `tomorrow_missing` alarms only for an enrolled plant that already has a live paid
   issue at its current location and measurement basis and a computable layout. Withdrawing the
   weather behind the site's altitude can hold issuance but leaves the plant enrolled.
-  There is no timing exemption. Approved plants refused by `LAYOUT_REFUSALS`, and forecastable plants in supported
-  time zones waiting for weather data, method facts or warming up before their first live paid issue on that basis, appear
-  under `plants_not_forecast_yet` (`alarm=False`), disjoint from `tomorrow_missing`; waiting for weather data
-  or method facts adds no step to `steps_waiting_for_platform_admin`.
+  There is no timing exemption. Approved plants refused by `LAYOUT_REFUSALS` and forecastable plants in supported
+  time zones awaiting weather data, method facts or warm-up before their first live paid issue on that basis appear
+  under `plants_not_forecast_yet` (`alarm=False`), disjoint from `tomorrow_missing`; awaiting weather data
+  or method facts adds no `steps_waiting_for_platform_admin` step.
 - The `plants_not_forecast_yet` count and console explanations use the same approved plants with reasons
   from `src/pyracast/method_forecasts/readiness.py`, including plants waiting for production data.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
