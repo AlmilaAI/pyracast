@@ -13,13 +13,13 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - During a database restore hold, no phase runs and only sign-in codes, reset codes and invitations
   requested since the restore publish ([backups](host-supervision-and-alerting.md#backups)). An
   unreadable hold publishes nothing.
-- Full queues wait in PostgreSQL until drained. Heartbeats renew only after broker answers, so the
-  watchdog restarts the dispatcher during broker outages.
-- On the `method` queue, `collect_morning_weather` precedes private jobs; private workers may also
-  claim a due opportunity first. Busy workers yield without spending private attempts.
-  `morning_opportunity_open` protects live work even without plants, checked by background selection
-  and market reservations and claims. Outside live priority, reconciliation prunes old sealed or
-  superseded checks in batches.
+- Full queues receive nothing until drained; their work waits in PostgreSQL. Heartbeats renew only
+  after broker answers, so the watchdog restarts the dispatcher during broker outages.
+- On the `method` queue, `collect_morning_weather` precedes private jobs; private workers may claim a
+  due opportunity first. Busy workers yield without spending private attempts.
+  `morning_opportunity_open` protects live work even without plants, checked by background
+  selection, market reservations and claims. Outside live priority, reconciliation prunes old sealed
+  or superseded checks in batches.
 - Market dispatch schedules live work before applying directory evidence in bounded batches across
   workspaces. Local checks continue during cooldowns and queue saturation.
   `refresh_market_directory` downloads one complete list per source behind live work; its lease
