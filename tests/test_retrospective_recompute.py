@@ -16,6 +16,7 @@ from psycopg.errors import ForeignKeyViolation, LockNotAvailable
 
 from pyracast.accounts.authorization import Member as Operator
 from pyracast.background.deadlines import LEASE
+from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
@@ -718,3 +719,56 @@ def test_capacity_revision_queues_every_stored_slot_before_the_first_live_day(
     assert units.filter(target_date__gte=JULY).values("target_date").distinct().count() == 137
     assert units.filter(status="pending").count() == 251
     assert RetrospectiveRequest.objects.get().times == ["08:40", "09:40"]
+
+
+def test_retrospective_request_and_unit_constraints_reject_invalid_shapes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, facts = retrospective_plant(monkeypatch)
+    request = RetrospectiveRequest.objects.create(
+        actor=system.admin,
+        plant=plant,
+        capacity=capacity_of(plant),
+        facts=facts,
+        first_day=DAY,
+        last_day=DAY,
+        times=list(TIMES),
+        created_at=NOW,
+    )
+    unit = RetrospectiveUnit.objects.create(
+        request=request, target_date=DAY, slot_at=SLOT, available_at=NOW
+    )
+    requests = RetrospectiveRequest.objects.filter(pk=request.pk)
+    units = RetrospectiveUnit.objects.filter(pk=unit.pk)
+    assert requests.values_list("origin", "actor_id").get() == ("manual", system.admin.pk)
+    assert units.values_list("replaces_issue_id", "replacement_key").get() == (None, "")
+    for constraint, changes in (
+        ("retrospectiverequest_origin_chk", {"origin": "other"}),
+        ("retrospectiverequest_origin_actor_chk", {"actor_id": None}),
+        ("retrospectiveunit_replacement_chk", {"replaces_issue_id": 1}),
+        (
+            "retrospectiveunit_replacement_chk",
+            {"replaces_issue_id": 0, "replacement_key": "a" * 64},
+        ),
+        (
+            "retrospectiveunit_replacement_chk",
+            {"replaces_issue_id": 1, "replacement_key": "g" * 64},
+        ),
+        (
+            "retrospectiveunit_outcome_kind_chk",
+            {"status": "done", "outcome": "replaced", "finished_at": NOW},
+        ),
+        (
+            "retrospectiveunit_reason_chk",
+            {
+                "status": "done",
+                "outcome": "not_computed",
+                "reason": "other",
+                "finished_at": NOW,
+            },
+        ),
+    ):
+        rows = requests if constraint.startswith("retrospectiverequest") else units
+        with pytest.raises(IntegrityError) as error, transaction.atomic():
+            rows.update(**changes)
+        assert violated_constraint(error.value) == constraint

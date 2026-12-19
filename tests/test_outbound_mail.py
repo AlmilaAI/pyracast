@@ -13,11 +13,12 @@ import pytest
 from django.contrib.auth.models import User
 from django.core.mail import EmailMessage
 from django.core.mail.backends.base import BaseEmailBackend
-from django.db import close_old_connections, connection, connections, transaction
+from django.db import IntegrityError, close_old_connections, connection, connections, transaction
 from django.db.models import F
 from django.test import Client, override_settings
 from django.utils import timezone
 from psycopg import sql
+from psycopg.errors import CheckViolation
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import (
@@ -650,3 +651,45 @@ def test_an_outbound_mail_names_its_kind_and_status() -> None:
     mail = OutboundMail(pk=7, kind="workspace_invitation", status="pending")
 
     assert str(mail) == "Outbound mail 7 (workspace_invitation): pending"
+
+
+def test_plant_notice_check_and_sender_guard_scrubbed_and_unbound_rows() -> None:
+    from pyracast.accounts.models import OutboundMail, OutboundMailKind
+    from pyracast.notifications.outbox import send_outbound_mail
+    from tests.support.domain import NOW, make_system
+
+    system = make_system()
+    scrubbed = OutboundMail.objects.create(
+        kind=OutboundMailKind.PLANT_APPROVED,
+        status="skipped",
+        recipient="",
+        language="en",
+        context={},
+        created_at=NOW,
+        available_at=NOW,
+        expires_at=NOW + timedelta(days=1),
+        finished_at=NOW,
+        last_error="subject_unavailable",
+    )
+    account = OutboundMail.objects.create(
+        kind=OutboundMailKind.PASSWORD_CHANGED,
+        status="pending",
+        recipient="recipient@example.com",
+        language="en",
+        context={},
+        created_at=NOW,
+        available_at=NOW,
+        expires_at=NOW + timedelta(days=1),
+    )
+    assert not send_outbound_mail(scrubbed.pk, NOW)
+    for target, values in (
+        (scrubbed, {"status": "pending"}),
+        (scrubbed, {"tenant_id": system.tenant.pk}),
+        (scrubbed, {"context": {"subject_id": "1"}}),
+        (scrubbed, {"finished_at": None}),
+        (account, {"recipient_user_id": system.member.pk}),
+    ):
+        with pytest.raises(IntegrityError) as error, transaction.atomic():
+            OutboundMail.objects.filter(pk=target.pk).update(**values)
+        assert isinstance(error.value.__cause__, CheckViolation)
+        assert error.value.__cause__.diag.constraint_name == "outboundmail_plant_notice_chk"

@@ -271,3 +271,16 @@ def test_a_closed_invitation_leaves_its_address_free_for_a_new_one(
     stored_invitation(tenant, administrator, "guest@example.com", role=WorkspaceRole.ADMIN)
 
     assert WorkspaceInvitation.objects.filter(tenant=tenant, email="guest@example.com").count() == 2
+
+
+def test_workspaces_may_share_names_including_whitespace_and_case_variants() -> None:
+    first = Tenant.objects.create(name="Harbor Solar")
+    second = Tenant.objects.create(name=" harbor solar ")
+    renamed = Tenant.objects.create(name="Bay Solar")
+    Tenant.objects.filter(pk=renamed.pk).update(name=first.name)
+
+    assert sorted(Tenant.objects.values_list("pk", "name")) == [
+        (first.pk, "Harbor Solar"),
+        (second.pk, " harbor solar "),
+        (renamed.pk, "Harbor Solar"),
+    ]

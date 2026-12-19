@@ -203,3 +203,15 @@ def test_members_of_a_typed_choice_in_its_shape_are_stored(
         role,
         stored,
     )
+
+
+def test_address_only_bcc_is_allowed_only_for_bcc_recipients() -> None:
+    system = make_system()
+    schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
+    recipient = ReminderRecipient.objects.create(
+        schedule=schedule, address="hidden@example.com", key="hidden@example.com", role="bcc"
+    )
+    rows = ReminderRecipient.objects.filter(pk=recipient.pk)
+    assert rows.update(address_only_bcc=True) == 1
+    for role in ("", "to", "cc"):
+        assert refusal(rows, role=role) == "reminderrecipient_address_only_bcc_chk"
