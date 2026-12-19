@@ -266,7 +266,7 @@ def test_provider_publication_winning_plant_lock_invalidates_waiting_review_cont
     job = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date").first()
     assert job is not None
     data = day_data(FixtureClient().list_plants()[0], job.target_date)
-    ready_projection(install_store(monkeypatch), job, data, NOW)
+    ready_projection(install_store(monkeypatch), job, data, NOW, competing=(), expect_next=None)
     lease = metering_jobs.claim_epias_job(job.pk, NOW)
     assert lease is not None
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
@@ -338,7 +338,7 @@ def test_detail_read_allows_publication_and_binds_fingerprint_to_returned_values
     job = EpiasCollectionJob.objects.filter(connection=linked).order_by("-target_date").first()
     assert job is not None
     data = day_data(FixtureClient().list_plants()[0], job.target_date)
-    ready_projection(install_store(monkeypatch), job, data, NOW)
+    ready_projection(install_store(monkeypatch), job, data, NOW, competing=(), expect_next=None)
     lease = metering_jobs.claim_epias_job(job.pk, NOW)
     assert lease is not None
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))

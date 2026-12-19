@@ -41,8 +41,8 @@ def ready_projection(
     answer: EpiasDay,
     now: datetime,
     *,
-    competing: Collection[tuple[str, int]] = (),
-    expect_next: tuple[str, int] | None = None,
+    competing: Collection[tuple[str, int]],
+    expect_next: tuple[str, int] | None,
 ) -> None:
     from tests.support.job_states import complete_meter_requirement
 

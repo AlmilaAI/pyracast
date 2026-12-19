@@ -858,7 +858,14 @@ def test_a_start_date_edit_after_claim_supersedes_the_projection_and_releases_it
     system, connection = enabled_feed(monkeypatch, NOVEMBER, settlement_id=None)
     enqueue_connection(connection, AFTERNOON, initial=True)
     job = EpiasCollectionJob.objects.get(connection=connection, target_date=NOVEMBER)
-    ready_projection(install_store(monkeypatch), job, day_data(PROVIDER_PLANT, NOVEMBER), AFTERNOON)
+    ready_projection(
+        install_store(monkeypatch),
+        job,
+        day_data(PROVIDER_PLANT, NOVEMBER),
+        AFTERNOON,
+        competing=(),
+        expect_next=None,
+    )
     lease = metering_jobs.claim_epias_job(job.pk, AFTERNOON)
     assert lease is not None
 
