@@ -528,6 +528,118 @@ def test_pending_epias_ids_skips_withdrawal_context_and_admission_when_no_jobs_a
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_pending_epias_ids_returns_first_limit_foreground_without_asking_background(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    at = QUIET_AT
+    yesterday = at.astimezone(TIMEZONE).date() - DAY
+
+    def seed_ready_job(
+        *,
+        label: str,
+        provider_id: int,
+        eic: str,
+        target_day: date,
+        available_at: datetime,
+    ) -> EpiasCollectionJob:
+        system, plant = make_plant(monkeypatch, label=label)
+        assert plant.current_configuration is not None
+        collection = MeterCollection.objects.create(
+            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            eic=eic,
+            provider_plant_id=provider_id,
+            opened_at=at - 10 * DAY,
+        )
+        conn = EpiasConnection.objects.create(
+            plant=plant,
+            provider_plant_id=provider_id,
+            eic=eic,
+            name=f"Site {label}",
+            connected_by=system.admin,
+        )
+        sub = MeterSubscription.objects.create(
+            connection=conn,
+            collection=collection,
+            meter_period_start=conn.revision,
+            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            plant=plant,
+            entry_market_day=at.date() - 10 * DAY,
+            entry_floor_day=at.date() - 10 * DAY,
+            entered_at=at - 10 * DAY,
+            active=True,
+        )
+        period, _, receipt, _ = _seed_edition_with_receipt(
+            collection, target_day, acquired_at=at - HOUR
+        )
+        period.latest_receipt = receipt
+        period.save(update_fields=("latest_receipt",))
+        return EpiasCollectionJob.objects.create(
+            plant=plant,
+            connection=conn,
+            subscription=sub,
+            configuration=plant.current_configuration,
+            connection_revision=conn.revision,
+            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            target_date=target_day,
+            scheduled_for=available_at,
+            available_at=available_at,
+            status=EpiasJobStatus.PENDING,
+            receipt=receipt,
+            provider_plant={"id": provider_id, "eic": eic},
+        )
+
+    # Create three ready foreground projections out of available_at order plus an older ready
+    # background projection so the product's sort order differs from insertion order.
+    fg_third = seed_ready_job(
+        label="fg-third",
+        provider_id=711,
+        eic="40X000000000711R",
+        target_day=yesterday,
+        available_at=at - MINUTE,
+    )
+    fg_first = seed_ready_job(
+        label="fg-first",
+        provider_id=712,
+        eic="40X000000000712R",
+        target_day=yesterday,
+        available_at=at - 3 * MINUTE,
+    )
+    fg_second = seed_ready_job(
+        label="fg-second",
+        provider_id=713,
+        eic="40X000000000713R",
+        target_day=yesterday,
+        available_at=at - 2 * MINUTE,
+    )
+    bg_job = seed_ready_job(
+        label="bg-extra",
+        provider_id=714,
+        eic="40X000000000714R",
+        target_day=yesterday - 4 * DAY,
+        available_at=at - 10 * MINUTE,
+    )
+
+    def fail_background() -> bool:
+        pytest.fail("include_background must not be called when foreground fills limit")
+
+    assert pending_epias_ids(at, limit=2, include_background=fail_background) == [
+        fg_first.pk,
+        fg_second.pk,
+    ]
+    assert pending_epias_ids(at, limit=3, include_background=fail_background) == [
+        fg_first.pk,
+        fg_second.pk,
+        fg_third.pk,
+    ]
+    assert pending_epias_ids(at, limit=4, include_background=lambda: True) == [
+        fg_first.pk,
+        fg_second.pk,
+        fg_third.pk,
+        bg_job.pk,
+    ]
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 def test_quiet_cycle_evaluates_live_work_once_and_flips_on_update_window_boundary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
