@@ -674,6 +674,63 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
     EpiasCollectionJob.objects.all().delete()
     MeterRequirement.objects.all().delete()
 
+    # Case 1b: A recovered receipt that settles into a retry (not completion) still writes
+    # and must clear both CycleAdmission slots so later reconcile steps see the live retry.
+    retry_day = at.date() - 2 * DAY
+    retry_start = datetime.combine(retry_day, time.min, TIMEZONE)
+    retry_end = datetime.combine(retry_day + DAY, time.min, TIMEZONE)
+    retry_period = MeterPeriod.objects.create(
+        collection=collection,
+        period_start=retry_day,
+        period_end=retry_day,
+    )
+    retry_meter_req = MeterRequest.objects.create(
+        request_uuid=uuid4(),
+        provider="epias",
+        product=collection.source_kind,
+        market_zone="TR",
+        provider_identifier=collection.provider_plant_id,
+        normalization_contract="epias_v1",
+        period_start=retry_start.astimezone(UTC),
+        period_end=retry_end.astimezone(UTC),
+        wire_start_day=retry_day,
+        wire_end_day=retry_day,
+        endpoint="https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation",
+        requested_at=at - 2 * MINUTE,
+    )
+    MeterReceipt.objects.create(
+        request=retry_meter_req,
+        outcome=MeterReceiptOutcome.TRANSPORT,
+        acquired_at=at - 2 * MINUTE,
+        recorded_at=at - 2 * MINUTE,
+        retryable=True,
+        error_code="epias_timeout",
+    )
+    retry_req = MeterRequirement.objects.create(
+        period=retry_period,
+        check_key="recover:retry",
+        reason=CheckReason.NIGHTLY,
+        scheduled_for=at - HOUR,
+        available_at=at - HOUR,
+        status="running",
+        attempts=1,
+        lease_token=uuid4(),
+        lease_expires_at=at - MINUTE,
+        active_meter_request=retry_meter_req,
+        background=False,
+    )
+    admission_retry = background_admission.CycleAdmission(at)
+    assert admission_retry.withdrawal_context() is not None
+    assert admission_retry.live_work_open(at) is False
+    reconcile.reconcile(at, admission=admission_retry)
+    retry_req.refresh_from_db()
+    assert retry_req.status == "pending"
+    assert retry_req.available_at <= at + LEASE
+    assert admission_retry._withdrawal_context is None
+    assert admission_retry.live_work_open(at) is True
+
+    MeterRequirement.objects.all().delete()
+
     # Case 2: Partial failure in reconcile_method_facts (candidate 1 writes facts, candidate 2
     # raises OperationalError -> ItemsFailedError) still invalidates both slots so subsequent
     # reconcile checks re-evaluate live_work_open fresh and see the newly foreground projection.
