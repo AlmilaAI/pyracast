@@ -637,16 +637,29 @@ def fallback_days_for_job(
     )
 
 
+def _period_match_q(start_day: date, end_day: date) -> Q:
+    if start_day == end_day:
+        return Q(target_date=start_day) & (
+            Q(period_end_day__isnull=True) | Q(period_end_day=end_day)
+        )
+    return Q(target_date=start_day, period_end_day=end_day)
+
+
 def eligible_fallback_job_ids(
     now: datetime,
-    withdrawn_feed_identities: Collection[FeedIdentity],
+    withdrawn_periods: Mapping[FeedIdentity, Collection[tuple[date, date]]],
 ) -> set[int]:
-    feed_q = Q()
-    for identity in withdrawn_feed_identities:
-        feed_q |= identity.collection_q("subscription__collection__")
+    period_q = Q()
+    for identity, periods in withdrawn_periods.items():
+        day_q = Q()
+        for start_day, end_day in periods:
+            day_q |= _period_match_q(start_day, end_day)
+        period_q |= identity.collection_q("subscription__collection__") & day_q
+    if not period_q:
+        return set()
     open_jobs = list(
         EpiasCollectionJob.objects.filter(
-            feed_q,
+            period_q,
             Q(
                 source_kind=REALTIME,
                 subscription__collection__provider_plant_id=F("connection__provider_plant_id"),

@@ -9,7 +9,12 @@ from pyracast.metering.directory_reconcile import directory_fault
 from pyracast.metering.jobs import day_readings_complete, expected_day_hours
 from pyracast.metering.models import EpiasSourceKind
 from pyracast.metering.periods import lost_coverage_edition_id
-from pyracast.metering.requirements import fully_withdrawn_from_rows, supersedes_generation
+from pyracast.metering.requirements import (
+    FeedIdentity,
+    fully_withdrawn_from_rows,
+    supersedes_generation,
+    withdrawn_periods_by_feed,
+)
 from pyracast.metering.withdrawal_fallbacks import (
     CandidateReceipt,
     PrivateDaySnapshot,
@@ -106,6 +111,59 @@ def test_fully_withdrawn_from_rows_handles_adjoining_overlapping_and_gapped_span
     ]
     assert fully_withdrawn_from_rows(rows) == {1, 2, 5}
     assert fully_withdrawn_from_rows([]) == set()
+
+
+def test_withdrawn_periods_by_feed_keeps_only_periods_with_withdrawals() -> None:
+    rt_feed = FeedIdentity("epias", "realtime_generation", "Europe/Istanbul", 101, "v1")
+    st_feed = FeedIdentity("epias", "settlement_injection", "Europe/Istanbul", 202, "v1")
+    d_withdrawn = date(2026, 10, 10)
+    d_clean = date(2026, 10, 11)
+    m_start = date(2026, 10, 1)
+    m_end = date(2026, 10, 31)
+
+    periods = withdrawn_periods_by_feed(
+        [
+            (rt_feed, d_withdrawn, d_withdrawn),
+            (rt_feed, d_withdrawn, d_withdrawn),
+            (st_feed, m_start, m_end),
+        ]
+    )
+    assert (d_withdrawn, d_withdrawn) in periods[rt_feed]
+    assert (d_clean, d_clean) not in periods[rt_feed]
+    assert periods[st_feed] == frozenset({(m_start, m_end)})
+    assert withdrawn_periods_by_feed([]) == {}
+
+    # Skipping a period with no withdrawn edition removes no eligible fallback or replacement job.
+    start_w = datetime.combine(d_withdrawn, time.min, TIMEZONE).astimezone(UTC)
+    end_w = start_w + timedelta(hours=24)
+    start_c = datetime.combine(d_clean, time.min, TIMEZONE).astimezone(UTC)
+    as_of = datetime(2026, 11, 15, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 11, 2, 0, 0, tzinfo=UTC)
+    w_s1 = CandidateReceipt(
+        11, 1, t1, t1, frozenset({d_withdrawn}), {d_withdrawn: _utc_hours(d_withdrawn)}
+    )
+    w_s2 = CandidateReceipt(
+        12, 2, t2, t2, frozenset({d_withdrawn}), {d_withdrawn: _utc_hours(d_withdrawn)}
+    )
+    c_s1 = CandidateReceipt(21, 3, t1, t1, frozenset({d_clean}), {d_clean: _utc_hours(d_clean)})
+    c_s2 = CandidateReceipt(22, 4, t2, t2, frozenset({d_clean}), {d_clean: _utc_hours(d_clean)})
+    withdrawals = {2: [WithdrawalSpan(start_w, end_w, as_of)]}
+
+    assert withdrawal_fallbacks(w_s2, [w_s1, w_s2], withdrawals, [], start_w, as_of) == {
+        11: frozenset({d_withdrawn})
+    }
+    assert withdrawal_fallbacks(c_s2, [c_s1, c_s2], withdrawals, [], start_c, as_of) == {}
+    assert (
+        missing_replacement_days(
+            [c_s1, c_s2],
+            withdrawals,
+            [PrivateDaySnapshot(1, d_clean, 4, True, t2, t2, _utc_hours(d_clean))],
+            start_c,
+            as_of,
+        )
+        == {}
+    )
 
 
 def _day_readings(day: date, mwh: str, *, hours: range = range(24)) -> list[dict[str, object]]:

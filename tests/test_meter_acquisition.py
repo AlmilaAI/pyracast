@@ -3850,3 +3850,166 @@ def test_fallback_edge_cases_and_mid_lease_withdrawal_supersession(
     st_sub.refresh_from_db()
     assert needed_fallback_days(st_sub, link, config, t_withdraw + timedelta(minutes=1)) == {}
     assert local_day_bounds(day_d, TIMEZONE.key)[0] < s1_edition.period_end
+
+
+def test_fallback_bridge_skips_non_withdrawn_periods_and_reuses_tick_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, time
+    from decimal import Decimal
+    from typing import cast
+
+    from django.test.utils import CaptureQueriesContext
+    from dramatiq.brokers.stub import StubBroker
+
+    from pyracast.epias import EpiasReading
+    from pyracast.metering.jobs import current_projection_filter, pending_epias_ids
+    from pyracast.metering.models import MeterRequest
+    from pyracast.metering.periods import (
+        publish_meter_edition,
+        store_answer,
+        withdraw_meter_edition,
+    )
+    from pyracast.metering.requirements import FeedIdentity
+    from pyracast.metering.subscriptions import eligible_fallback_job_ids
+    from pyracast.orchestration.dispatcher import _publish_market
+    from pyracast.orchestration.kinds import MARKET_KINDS, register_actors
+    from tests.support.metering import FixtureClient
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    system, plant = unconnected(monkeypatch)
+    t_seed = NOW + timedelta(minutes=1)
+    clock = _pin_clock(monkeypatch, t_seed)
+    MarketAccount.objects.get_or_create(pk=1)
+
+    eic = "40X000000000098Y"
+    provider_id = 778
+    plant_id = EpiasPlant(provider_id, eic, "Bridge Plant", "")
+    endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation"
+    )
+
+    class BridgeClient(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return (plant_id,)
+
+    def seed_day(day: date, mwh: str, at: datetime) -> tuple[int, int, str, datetime, datetime]:
+        day_start = datetime.combine(day, time.min, TIMEZONE)
+        day_end = datetime.combine(day + DAY, time.min, TIMEZONE)
+        req = MeterRequest.objects.create(
+            request_uuid=uuid4(),
+            product="realtime_generation",
+            market_zone=TIMEZONE.key,
+            endpoint=endpoint,
+            provider_identifier=provider_id,
+            wire_start_day=day,
+            wire_end_day=day,
+            period_start=day_start.astimezone(UTC),
+            period_end=day_end.astimezone(UTC),
+            normalization_contract="hour-start-istanbul-v1",
+            eic=eic,
+            directory_matched_at=at,
+            directory_edition_ref="edition:1",
+            requested_at=at,
+        )
+        readings = tuple(
+            EpiasReading(day_start + timedelta(hours=h), f"{h:02}:00", Decimal(mwh), None)
+            for h in range(24)
+        )
+        receipt = store_answer(
+            req.pk,
+            uuid4(),
+            at,
+            EpiasDay(plant_id, day, readings, at, '{"items": []}', endpoint, "realtime_generation"),
+        )
+        assert receipt.edition is not None
+        publish_meter_edition(receipt.edition.pk, receipt.pk, at)
+        return (
+            receipt.pk,
+            receipt.edition.pk,
+            receipt.edition.content_sha256,
+            receipt.edition.period_start,
+            receipt.edition.period_end,
+        )
+
+    day_withdrawn = TARGET - 2 * DAY
+    clean_days = [TARGET - (3 + offset) * DAY for offset in range(6)]
+    r1_id, _, _, _, _ = seed_day(day_withdrawn, "1.5", t_seed - 2 * DAY)
+    _, ed2_id, ed2_sha, ed2_start, _ = seed_day(day_withdrawn, "2.5", t_seed - DAY)
+    for clean_day in clean_days:
+        seed_day(clean_day, "3.0", t_seed - DAY)
+
+    link = connect(plant, system.admin, cast(EpiasClient, BridgeClient()), identity=plant_id)
+
+    # Fast path before any withdrawal: current_projection_filter touches no job or period table.
+    with CaptureQueriesContext(connection) as no_withdrawal_queries:
+        current_projection_filter(t_seed)
+    assert len(no_withdrawal_queries) == 1
+
+    # Partially withdraw gen 2 on day_withdrawn only; clean_days hold no withdrawn edition.
+    t_withdraw = t_seed + timedelta(minutes=1)
+    clock[0] = t_withdraw
+    withdraw_meter_edition(
+        system.admin.pk,
+        edition_id=ed2_id,
+        expected_content_sha256=ed2_sha,
+        starts_at=ed2_start,
+        ends_at=ed2_start + timedelta(hours=12),
+        notice_reference="bridge-partial-withdrawal",
+        notice_sha256="a" * 64,
+        reason="Half day recalled",
+        now=t_withdraw,
+    )
+    fallback_job = EpiasCollectionJob.objects.get(
+        connection=link, target_date=day_withdrawn, requirement__isnull=True, receipt_id=r1_id
+    )
+    clean_jobs = list(
+        EpiasCollectionJob.objects.filter(
+            connection=link, target_date__in=clean_days, requirement__isnull=True
+        ).order_by("target_date")
+    )
+    assert len(clean_jobs) == 6
+
+    t_check = t_withdraw + timedelta(minutes=1)
+    clock[0] = t_check
+    feed = MeterCollection.objects.get(eic=eic, provider_plant_id=provider_id)
+    feed_id = FeedIdentity.for_feed(feed)
+    assert eligible_fallback_job_ids(t_check, {}) == set()
+    assert eligible_fallback_job_ids(t_check, {feed_id: {(clean_days[0], clean_days[0])}}) == set()
+    assert eligible_fallback_job_ids(t_check, {feed_id: {(day_withdrawn, day_withdrawn)}}) == {
+        fallback_job.pk
+    }
+    with CaptureQueriesContext(connection) as six_clean_queries:
+        current_projection_filter(t_check)
+
+    # Reserving all 8 open held/fallback jobs in one _publish_market tick reuses one context.
+    broker = StubBroker()
+    all_actors = register_actors(broker)
+    market_actors = {kind.actor: all_actors[kind.actor] for kind in MARKET_KINDS}
+    with monkeypatch.context() as dispatch_patch:
+        dispatch_patch.setattr(
+            "pyracast.orchestration.dispatcher.background_projections_allowed",
+            lambda *_args, **_kwargs: True,
+        )
+        dispatch_patch.setattr(
+            "pyracast.orchestration.dispatcher.reserve",
+            lambda *_args, **_kwargs: None,
+        )
+        with CaptureQueriesContext(connection) as tick_queries:
+            published = _publish_market(market_actors, t_check, extra_live_due=lambda *_: False)
+    assert published == 8
+    period_lookups = [
+        q["sql"] for q in tick_queries if q["sql"].startswith('SELECT "metering_meterperiod"."id"')
+    ]
+    assert len(period_lookups) == 1
+
+    # Finish 5 of the 6 clean held jobs: query count with 6 vs 1 clean held jobs must be identical.
+    for clean_job in clean_jobs[1:]:
+        assert run_epias_job(clean_job.pk, now=t_check)
+    with CaptureQueriesContext(connection) as one_clean_queries:
+        current_projection_filter(t_check)
+    assert len(six_clean_queries) == len(one_clean_queries)
+
+    ready_after = pending_epias_ids(t_check + timedelta(minutes=10))
+    assert fallback_job.pk in ready_after
+    assert clean_jobs[0].pk in ready_after

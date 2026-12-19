@@ -29,6 +29,7 @@ from pyracast.metering.jobs import (
     reconcile_completed_meter_jobs,
     release_epias_dispatch,
     reserve_epias_dispatch,
+    withdrawal_projection_context,
 )
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import ExtraLiveDue
@@ -175,13 +176,15 @@ def _publish_market(
         actors[kind].send(work_id)
         published += 1
     allow_background = background_projections_allowed(now, extra_live_due=live_due)
+    context = withdrawal_projection_context(now)
     for job_id in pending_epias_ids(
         now,
         limit=10,
         include_background=allow_background,
         classify=projection_priorities,
+        withdrawal_context=context,
     ):
-        if not reserve_epias_dispatch(job_id, now):
+        if not reserve_epias_dispatch(job_id, now, context):
             continue
         try:
             actors[METERING.actor].send(job_id)

@@ -50,6 +50,7 @@ from pyracast.metering.requirements import (
     fully_withdrawn_editions_for_feed,
     fully_withdrawn_from_rows,
     supersedes_generation,
+    withdrawn_periods_by_feed,
 )
 from pyracast.metering.subscriptions import (
     eligible_fallback_job_ids,
@@ -661,7 +662,13 @@ def _current_held_period(withdrawn_editions: Collection[int]) -> Exists:
     return Exists(periods)
 
 
-def _withdrawal_projection_context(now: datetime) -> tuple[set[int], set[int]]:
+@dataclass(frozen=True, slots=True)
+class WithdrawalProjectionContext:
+    withdrawn_editions: frozenset[int]
+    fallback_job_ids: frozenset[int]
+
+
+def withdrawal_projection_context(now: datetime) -> WithdrawalProjectionContext:
     rows = list(
         effective_feed_withdrawals(now).values_list(
             "edition_id",
@@ -669,6 +676,8 @@ def _withdrawal_projection_context(now: datetime) -> tuple[set[int], set[int]]:
             "edition__period_end",
             "starts_at",
             "ends_at",
+            "edition__wire_start_day",
+            "edition__wire_end_day",
             "edition__provider",
             "edition__product",
             "edition__market_zone",
@@ -677,21 +686,42 @@ def _withdrawal_projection_context(now: datetime) -> tuple[set[int], set[int]]:
         )
     )
     if not rows:
-        return set(), set()
-    withdrawn = fully_withdrawn_from_rows(
-        (ed_id, p_start, p_end, starts_at, ends_at)
-        for ed_id, p_start, p_end, starts_at, ends_at, *_ in rows
+        return WithdrawalProjectionContext(frozenset(), frozenset())
+    withdrawn = frozenset(
+        fully_withdrawn_from_rows(
+            (ed_id, p_start, p_end, starts_at, ends_at)
+            for ed_id, p_start, p_end, starts_at, ends_at, *_ in rows
+        )
     )
-    feed_identities = {
-        FeedIdentity(provider, product, zone, identifier, contract)
-        for _, _, _, _, _, provider, product, zone, identifier, contract in rows
-    }
-    fallbacks = eligible_fallback_job_ids(now, feed_identities)
-    return withdrawn, fallbacks
+    periods = withdrawn_periods_by_feed(
+        (FeedIdentity(provider, product, zone, identifier, contract), wire_start, wire_end)
+        for (
+            _,
+            _,
+            _,
+            _,
+            _,
+            wire_start,
+            wire_end,
+            provider,
+            product,
+            zone,
+            identifier,
+            contract,
+        ) in rows
+    )
+    fallbacks = frozenset(eligible_fallback_job_ids(now, periods))
+    return WithdrawalProjectionContext(withdrawn, fallbacks)
 
 
-def current_projection_filter(now: datetime) -> Q:
-    withdrawn, fallbacks = _withdrawal_projection_context(now)
+def current_projection_filter(
+    now: datetime,
+    *,
+    context: WithdrawalProjectionContext | None = None,
+) -> Q:
+    resolved = context if context is not None else withdrawal_projection_context(now)
+    withdrawn = resolved.withdrawn_editions
+    fallbacks = resolved.fallback_job_ids
     req_branch = (
         admitted_requirement("requirement__")
         & ~Q(_newer_admitted_requirement(withdrawn))
@@ -704,10 +734,14 @@ def current_projection_filter(now: datetime) -> Q:
     return req_branch | held_branch
 
 
-def _ready_projections(now: datetime) -> QuerySet[EpiasCollectionJob]:
+def _ready_projections(
+    now: datetime,
+    *,
+    context: WithdrawalProjectionContext | None = None,
+) -> QuerySet[EpiasCollectionJob]:
     return _projection_rows(
         open_meter_jobs(now).filter(
-            current_projection_filter(now),
+            current_projection_filter(now, context=context),
             Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
             subscription__active=True,
             available_at__lte=now,
@@ -715,10 +749,14 @@ def _ready_projections(now: datetime) -> QuerySet[EpiasCollectionJob]:
     )
 
 
-def _in_flight_projections(now: datetime) -> QuerySet[EpiasCollectionJob]:
+def _in_flight_projections(
+    now: datetime,
+    *,
+    context: WithdrawalProjectionContext | None = None,
+) -> QuerySet[EpiasCollectionJob]:
     return _projection_rows(
         EpiasCollectionJob.objects.filter(
-            current_projection_filter(now),
+            current_projection_filter(now, context=context),
             holding(EpiasJobStatus.RUNNING, now)
             | Q(status=EpiasJobStatus.PENDING, dispatched_at__gt=now - DISPATCH_RESERVATION),
             subscription__active=True,
@@ -732,10 +770,14 @@ def pending_epias_ids(
     limit: int = 100,
     include_background: bool = True,
     classify: ProjectionClassifier | None = None,
+    withdrawal_context: WithdrawalProjectionContext | None = None,
 ) -> list[int]:
     if limit <= 0:
         return []
-    ready = list(_ready_projections(now))
+    context = (
+        withdrawal_context if withdrawal_context is not None else withdrawal_projection_context(now)
+    )
+    ready = list(_ready_projections(now, context=context))
     if not ready:
         return []
     classifier = classify or default_projection_priorities
@@ -754,7 +796,7 @@ def pending_epias_ids(
     if include_background and len(selected) < limit:
         background = [job for job in ready if not priorities[job.pk].foreground]
         if background:
-            in_flight = list(_in_flight_projections(now))
+            in_flight = list(_in_flight_projections(now, context=context))
             in_flight_priorities = classifier(in_flight, now) if in_flight else {}
             in_flight_bg = sum(
                 1 for priority in in_flight_priorities.values() if not priority.foreground
@@ -766,12 +808,16 @@ def pending_epias_ids(
     return selected
 
 
-def reserve_epias_dispatch(job_id: int, now: datetime) -> bool:
+def reserve_epias_dispatch(
+    job_id: int,
+    now: datetime,
+    withdrawal_context: WithdrawalProjectionContext | None = None,
+) -> bool:
     with transaction.atomic():
         row = (
             open_meter_jobs(now)
             .filter(
-                current_projection_filter(now),
+                current_projection_filter(now, context=withdrawal_context),
                 Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
                 pk=job_id,
                 subscription__active=True,
@@ -803,7 +849,9 @@ def release_epias_dispatch(job_id: int, dispatched_at: datetime) -> None:
 
 def expire_meter_jobs(now: datetime) -> None:
     expire_requirements(now)
-    withdrawn, fallbacks = _withdrawal_projection_context(now)
+    context = withdrawal_projection_context(now)
+    withdrawn = context.withdrawn_editions
+    fallbacks = context.fallback_job_ids
     own_withdrawn = Q(requirement__receipt__edition_id__in=withdrawn) if withdrawn else Q(pk__in=())
     stale_held = Q(requirement__isnull=True, receipt__isnull=False) & ~Q(
         _current_held_period(withdrawn)

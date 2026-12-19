@@ -140,6 +140,15 @@ def fully_withdrawn_from_rows(
     }
 
 
+def withdrawn_periods_by_feed(
+    rows: Iterable[tuple[FeedIdentity, date, date]],
+) -> dict[FeedIdentity, frozenset[tuple[date, date]]]:
+    grouped: dict[FeedIdentity, set[tuple[date, date]]] = defaultdict(set)
+    for identity, start_day, end_day in rows:
+        grouped[identity].add((start_day, end_day))
+    return {identity: frozenset(periods) for identity, periods in grouped.items()}
+
+
 def supersedes_generation(
     candidate_generation: int,
     current_generation: int,
