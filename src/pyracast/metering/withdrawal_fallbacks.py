@@ -196,3 +196,57 @@ def withdrawal_fallbacks(
             selected,
         )
     return {receipt_id: frozenset(days) for receipt_id, days in selected.items()}
+
+
+def missing_replacement_days(
+    candidates: Sequence[CandidateReceipt],
+    withdrawals_by_publication: Mapping[int, Sequence[WithdrawalSpan]],
+    private_snapshots: Sequence[PrivateDaySnapshot],
+    private_start_utc: datetime,
+    as_of: datetime,
+    *,
+    zone: ZoneInfo = ISTANBUL,
+) -> dict[int, frozenset[date]]:
+    snaps_by_day: dict[date, list[PrivateDaySnapshot]] = {}
+    for snap in private_snapshots:
+        snaps_by_day.setdefault(snap.target_date, []).append(snap)
+    selected: dict[int, set[date]] = {}
+    for day in sorted(snaps_by_day):
+        day_snaps = snaps_by_day[day]
+        winner = max(
+            day_snaps,
+            key=lambda snap: (
+                snap.complete,
+                snap.collected_at,
+                snap.available_at,
+                snap.snapshot_id,
+            ),
+        )
+        if winner.publication_id is None:
+            continue
+        winner_spans = _effective_spans(winner.publication_id, withdrawals_by_publication, as_of)
+        if not winner_spans:
+            continue
+        remaining = _uncovered_withdrawn_hours(
+            day,
+            winner.publication_id,
+            winner_spans,
+            day_snaps,
+            withdrawals_by_publication,
+            private_start_utc,
+            as_of,
+            zone,
+        )
+        if not remaining:
+            continue
+        _select_candidates_for_day(
+            day,
+            winner.publication_id,
+            remaining,
+            candidates,
+            withdrawals_by_publication,
+            private_start_utc,
+            as_of,
+            selected,
+        )
+    return {receipt_id: frozenset(days) for receipt_id, days in selected.items()}

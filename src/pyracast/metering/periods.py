@@ -55,6 +55,7 @@ from pyracast.metering.models import (
 from pyracast.metering.models import (
     MeterReceiptOutcome as Outcome,
 )
+from pyracast.metering.subscriptions import reconcile_withdrawn_edition_projections
 from pyracast.plants.models import Plant
 from pyracast.plants.preparation import request_preparation
 
@@ -477,4 +478,8 @@ def withdraw_meter_edition(
                 .order_by("pk")
             )
             request_preparation(list(plants.values_list("pk", flat=True)), moment)
+            transaction.on_commit(
+                partial(reconcile_withdrawn_edition_projections, edition.pk, moment),
+                robust=True,
+            )
         return notice

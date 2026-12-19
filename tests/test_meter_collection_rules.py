@@ -15,6 +15,7 @@ from pyracast.metering.withdrawal_fallbacks import (
     PrivateDaySnapshot,
     WithdrawalSpan,
     day_expected_hours,
+    missing_replacement_days,
     withdrawal_fallbacks,
 )
 from pyracast.method_forecasts.projection_priority import (
@@ -375,3 +376,62 @@ def test_withdrawal_fallbacks_decision_matrix() -> None:
         as_of,
     ) == {102: frozenset({d10})}
     assert start_d11 < end_d11
+
+
+def test_missing_replacement_days_decision_matrix() -> None:
+    d10 = date(2026, 10, 10)
+    d11 = date(2026, 10, 11)
+    start_d10 = datetime.combine(d10, time.min, TIMEZONE).astimezone(UTC)
+    mid_d10 = start_d10 + timedelta(hours=12)
+    end_d10 = start_d10 + timedelta(hours=24)
+    as_of = datetime(2026, 11, 15, 0, 0, tzinfo=UTC)
+    t1 = datetime(2026, 11, 1, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 11, 2, 0, 0, tzinfo=UTC)
+
+    s1 = CandidateReceipt(
+        101, 1, t1, t1, frozenset({d10, d11}), {d10: _utc_hours(d10), d11: _utc_hours(d11)}
+    )
+    s2 = CandidateReceipt(
+        102, 2, t2, t2, frozenset({d10, d11}), {d10: _utc_hours(d10), d11: _utc_hours(d11)}
+    )
+    snap_s1_d10 = PrivateDaySnapshot(1, d10, 1, True, t1, t1, _utc_hours(d10))
+    snap_s2_d10 = PrivateDaySnapshot(2, d10, 2, True, t2, t2, _utc_hours(d10))
+    snap_legacy = PrivateDaySnapshot(3, d10, None, True, t1, t1, _utc_hours(d10))
+
+    # Skipped equal newer publication S2 replaces withdrawn S1 on d10.
+    w_s1_full = WithdrawalSpan(start_d10, end_d10, as_of)
+    assert missing_replacement_days(
+        [s1, s2], {1: [w_s1_full]}, [snap_s1_d10], start_d10, as_of
+    ) == {102: frozenset({d10})}
+
+    # Subscriber already holding unwithdrawn S2 as private winner needs nothing.
+    assert (
+        missing_replacement_days(
+            [s1, s2], {1: [w_s1_full]}, [snap_s1_d10, snap_s2_d10], start_d10, as_of
+        )
+        == {}
+    )
+
+    # Same-publication exclusion: if only S1 exists, no replacement is selected.
+    assert missing_replacement_days([s1], {1: [w_s1_full]}, [snap_s1_d10], start_d10, as_of) == {}
+
+    # Already covered by another unwithdrawn private snapshot -> no replacement needed.
+    assert (
+        missing_replacement_days(
+            [s1, s2],
+            {2: [WithdrawalSpan(start_d10, mid_d10, as_of)]},
+            [snap_s1_d10, snap_s2_d10],
+            start_d10,
+            as_of,
+        )
+        == {}
+    )
+
+    # Legacy snapshot (publication_id=None) cannot be withdrawn -> empty.
+    assert (
+        missing_replacement_days([s1, s2], {1: [w_s1_full]}, [snap_legacy], start_d10, as_of) == {}
+    )
+
+    # Future withdrawal on S1 is not effective yet -> empty.
+    future = WithdrawalSpan(start_d10, end_d10, as_of + timedelta(hours=1))
+    assert missing_replacement_days([s1, s2], {1: [future]}, [snap_s1_d10], start_d10, as_of) == {}

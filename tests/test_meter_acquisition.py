@@ -3595,3 +3595,110 @@ def test_withdrawal_restores_skipped_equal_settlement_day(
         r.snapshot is not None and r.snapshot.meter_publication_id == s2_pub_id for r in rows_f
     )
     assert MeterTransmission.objects.count() == sends_before
+
+
+def test_unattested_foreign_receipt_never_leaks_into_withdrawal_fallback_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, time
+    from decimal import Decimal
+
+    from pyracast.epias import EpiasReading
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering.models import MeterRequest
+    from pyracast.metering.periods import (
+        publish_meter_edition,
+        store_answer,
+        withdraw_meter_edition,
+    )
+    from pyracast.metering.subscriptions import period_fallback_days
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    t0 = datetime.combine(date(2026, 11, 10), time(1, 0), TIMEZONE)
+    system, plant = unconnected(monkeypatch)
+    clock = _pin_clock(monkeypatch, NOW)
+    link = connect(plant, system.admin, SettlementClient())
+    st_sub = MeterSubscription.objects.get(connection=link, source_kind="settlement_injection")
+    st_feed = st_sub.collection
+    month_start = date(2026, 10, 1)
+    month_end = date(2026, 10, 31)
+    day_d = date(2026, 10, 10)
+    period = MeterPeriod.objects.get(
+        collection=st_feed, period_start=month_start, period_end=month_end
+    )
+
+    # Store an unattested receipt (request.eic == "") NOT attached to this feed's requirements.
+    p_start = datetime.combine(month_start, time.min, TIMEZONE)
+    p_end = datetime.combine(month_end + DAY, time.min, TIMEZONE)
+    endpoint = (
+        "https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/injection-quantity"
+    )
+    MarketAccount.objects.get_or_create(pk=1)
+    foreign_req = MeterRequest.objects.create(
+        request_uuid=uuid4(),
+        product="settlement_injection",
+        market_zone=TIMEZONE.key,
+        endpoint=endpoint,
+        provider_identifier=st_feed.provider_plant_id,
+        wire_start_day=month_start,
+        wire_end_day=month_end,
+        period_start=p_start.astimezone(UTC),
+        period_end=p_end.astimezone(UTC),
+        normalization_contract="hour-start-istanbul-v1",
+        eic="",
+        directory_matched_at=None,
+        directory_edition_ref="",
+        requested_at=t0 - DAY,
+    )
+    foreign_readings = tuple(
+        EpiasReading(p_start + timedelta(hours=h), f"{(h % 24):02}:00", Decimal("9.9"), None)
+        for h in range(((month_end - month_start).days + 1) * 24)
+    )
+    foreign_receipt = store_answer(
+        foreign_req.pk,
+        uuid4(),
+        t0 - DAY,
+        EpiasDay(
+            EpiasPlant(st_feed.provider_plant_id, "", "", ""),
+            month_start,
+            foreign_readings,
+            t0 - DAY,
+            '{"items": []}',
+            endpoint,
+            "settlement_injection",
+            month_end,
+        ),
+    )
+    assert foreign_receipt.edition_id is not None
+    publish_meter_edition(foreign_receipt.edition_id, foreign_receipt.pk, t0 - DAY)
+
+    # Acquire & withdraw day_d on this feed's own S1.
+    clock[0] = t0
+    schedule_night(st_feed.pk, clock[0])
+    req_s1 = MeterRequirement.objects.get(period=period, status="pending")
+    _paginated_respond(
+        monkeypatch, _month_items(month_start, month_end, st_feed.provider_plant_id, 2.0)
+    )
+    acquire(req_s1, clock[0])
+    assert req_s1.receipt is not None
+    assert req_s1.receipt.edition is not None
+    s1_edition = req_s1.receipt.edition
+    d_start, d_end = local_day_bounds(day_d, TIMEZONE.key)
+    t_w = t0 + timedelta(hours=1)
+    clock[0] = t_w
+    withdraw_meter_edition(
+        system.admin.pk,
+        edition_id=s1_edition.pk,
+        expected_content_sha256=s1_edition.content_sha256,
+        starts_at=d_start,
+        ends_at=d_end,
+        notice_reference="foreign-isolation-test",
+        notice_sha256="8" * 64,
+        reason="Day withdrawn",
+        now=t_w,
+    )
+    assert plant.current_configuration is not None
+    assert period_fallback_days(st_sub, link, plant.current_configuration, period, t_w) == {}
+    assert not EpiasCollectionJob.objects.filter(
+        connection=link, requirement__isnull=True, receipt=foreign_receipt
+    ).exists()

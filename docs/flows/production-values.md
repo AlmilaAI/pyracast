@@ -19,7 +19,7 @@ The plants application owns entered values and file imports.
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else
   latest partial with readings (including zeros). Keep all attempts; outages mark overlapping valid
   readings.
-- Never combine editions except withdrawn hours. From withdrawal, affected hours use earlier eligible
+- Never combine editions except withdrawn hours. From withdrawal, affected hours use eligible
   same-kind answers, then real-time or a gap. Identical rereads cannot restore withdrawn hours;
   repair checks each withdrawal once per period.
 - Corrections show originals' intervals, values, sources and provisional status; the API includes

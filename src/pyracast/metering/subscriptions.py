@@ -30,6 +30,7 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     EpiasMeterEvidence,
     EpiasSourceKind,
+    MeterEdition,
     MeterEvidenceKind,
     MeterReceipt,
     MeterReceiptOutcome,
@@ -47,6 +48,7 @@ from pyracast.metering.withdrawal_fallbacks import (
     PrivateDaySnapshot,
     WithdrawalSpan,
     day_expected_hours,
+    missing_replacement_days,
     withdrawal_fallbacks,
 )
 from pyracast.plants.measurements import published_meter_snapshots
@@ -568,11 +570,24 @@ def period_fallback_days(
         else set(withdrawn_editions)
     )
     primary = _period_primary_candidate(feed, period, by_edition, excluded, now)
-    if primary is None:
-        return {}
-    return withdrawal_fallbacks(
-        primary, candidates, withdrawals, private_snaps, start_utc, now, zone=TIMEZONE
+    from_primary = (
+        withdrawal_fallbacks(
+            primary, candidates, withdrawals, private_snaps, start_utc, now, zone=TIMEZONE
+        )
+        if primary is not None
+        else {}
     )
+    from_private = missing_replacement_days(
+        candidates, withdrawals, private_snaps, start_utc, now, zone=TIMEZONE
+    )
+    if not from_private:
+        return from_primary
+    if not from_primary:
+        return from_private
+    return {
+        rid: from_primary.get(rid, frozenset()) | from_private.get(rid, frozenset())
+        for rid in from_primary.keys() | from_private.keys()
+    }
 
 
 def needed_fallback_days(
@@ -1026,6 +1041,35 @@ def reconcile_projections(
 def reconcile_collection_projections(requirement_id: int, now: datetime) -> None:
     req = MeterRequirement.objects.select_related("period").get(pk=requirement_id)
     reconcile_projections(req.period.collection_id, now, req)
+
+
+def reconcile_withdrawn_edition_projections(edition_id: int, now: datetime) -> None:
+    edition = (
+        MeterEdition.objects.filter(pk=edition_id)
+        .only(
+            "provider",
+            "product",
+            "market_zone",
+            "provider_identifier",
+            "normalization_contract",
+        )
+        .first()
+    )
+    if edition is None:
+        return
+    feed_ids = list(
+        MeterCollection.objects.filter(
+            provider=edition.provider,
+            source_kind=edition.product,
+            timezone_name=edition.market_zone,
+            provider_plant_id=edition.provider_identifier,
+            contract_version=edition.normalization_contract,
+        )
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    for feed_id in feed_ids:
+        reconcile_projections(feed_id, now)
 
 
 @dataclass(frozen=True, slots=True)
