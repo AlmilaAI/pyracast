@@ -1,13 +1,11 @@
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import cast
 
 import psycopg
 import pytest
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
-from psycopg import sql
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
@@ -31,54 +29,20 @@ from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.domain import NOW, System
 from tests.support.market_directory import UNRELATED, publish
-from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, detach
+from tests.support.meter_periods import (
+    CODE,
+    EVIDENCE_INSERT_GUARD,
+    OTHER_CODE,
+    REVISION_OPENING_GUARD,
+    REVISION_PERIOD_GUARD,
+    Meter,
+    attach,
+    detach,
+    legacy_staging,
+)
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-REVISION_TABLE = "metering_epiasconnectionrevision"
-EVIDENCE_TABLE = "metering_epiasmeterevidence"
-REVISION_PERIOD_GUARD = (REVISION_TABLE, "epiasconnectionrevision_meter_period_guard")
-REVISION_OPENING_GUARD = (REVISION_TABLE, "epiasconnectionrevision_opening_evidence_chk")
-EVIDENCE_INSERT_GUARD = (EVIDENCE_TABLE, "epiasmeterevidence_insert_guard")
-
-
-def _assert_triggers_enabled(*triggers: tuple[str, str]) -> None:
-    with connection.cursor() as cursor:
-        for table, trigger in triggers:
-            cursor.execute(
-                "SELECT tgenabled FROM pg_trigger WHERE tgrelid = %s::regclass AND tgname = %s",
-                [table, trigger],
-            )
-            assert cursor.fetchone() == ("O",), (table, trigger)
-
-
-@contextmanager
-def legacy_staging(*triggers: tuple[str, str]) -> Iterator[None]:
-    """Disables only the named triggers inside one setup transaction to stage legacy pre-cutover
-    histories on the final schema, then re-enables and verifies every trigger before acting."""
-    with transaction.atomic():
-        with connection.cursor() as cursor:
-            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
-            for table, trigger in triggers:
-                cursor.execute(
-                    sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(
-                        sql.Identifier(table), sql.Identifier(trigger)
-                    )
-                )
-        try:
-            yield
-        finally:
-            if not connection.needs_rollback:
-                with connection.cursor() as cursor:
-                    for table, trigger in triggers:
-                        cursor.execute(
-                            sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(
-                                sql.Identifier(table), sql.Identifier(trigger)
-                            )
-                        )
-                _assert_triggers_enabled(*triggers)
-    _assert_triggers_enabled(*triggers)
 
 
 class _DirectoryStub:
