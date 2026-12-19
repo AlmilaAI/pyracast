@@ -69,7 +69,3 @@ def open_method_slots(now: datetime, lookahead: datetime) -> QuerySet[MethodSlot
         | Q(pk__in=due_slot_jobs(lookahead).values("pk")),
         plant__region__tenant__is_internal=False,
     )
-
-
-def method_slot_open(now: datetime, lookahead: datetime) -> bool:
-    return open_method_slots(now, lookahead).exists()

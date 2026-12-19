@@ -1514,7 +1514,7 @@ def test_plausibility_refusal_on_withheld_multi_unit_read_is_capacity_refusal(
 def test_recheck_demands_fresh_observation_after_catalogue_failure_and_ignores_timestamp_shortcut(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.metering.official_schedule_runtime import actionable_official_collection
+    from pyracast.metering.official_schedule_runtime import actionable_official_collection_jobs
 
     system, plant, provider, job = _job(monkeypatch, 0)
     # Give the initial edition a retrieved_at ahead of the later recheck request.
@@ -1525,7 +1525,7 @@ def test_recheck_demands_fresh_observation_after_catalogue_failure_and_ignores_t
     later = NOW + 2 * HOUR
     monkeypatch.setattr("django.utils.timezone.now", lambda: later)
     assert request_official_schedule_recheck(system.admin, plant.pk, TODAY, now=later)
-    assert actionable_official_collection(later)
+    assert actionable_official_collection_jobs(later).exists()
 
     provider.catalog_error = EpiasError(
         "epias_request_failed", http_status=503, call=EpiasCall.UNITS_BY_ORG
@@ -1544,7 +1544,7 @@ def test_recheck_demands_fresh_observation_after_catalogue_failure_and_ignores_t
     monkeypatch.setattr("django.utils.timezone.now", lambda: retry)
     catalogue = OfficialRequest.objects.get(product="units_by_org", status="pending")
     assert run_official_publication(catalogue.pk, now=retry, client=provider)
-    assert actionable_official_collection(retry)
+    assert actionable_official_collection_jobs(retry).exists()
     assert run_official_schedule_job(job.pk, now=retry)
     assert provider.sent == [841, 841]
     receipt = job.mapping.receipts.get(recheck_requested_at=later)

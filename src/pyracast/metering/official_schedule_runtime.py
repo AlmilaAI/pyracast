@@ -435,10 +435,6 @@ def actionable_official_collection_jobs(now: datetime) -> QuerySet[OfficialSched
     )
 
 
-def actionable_official_collection(now: datetime) -> bool:
-    return actionable_official_collection_jobs(now).exists()
-
-
 def reserve_official_schedule_jobs(now: datetime) -> list[int]:
     return reserve_ids(ACTOR, now)
 

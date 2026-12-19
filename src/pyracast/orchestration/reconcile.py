@@ -41,24 +41,9 @@ def reconcile(now: datetime, *, admission: CycleAdmission | None = None) -> Phas
     steps: tuple[tuple[Callable[[], object], bool], ...] = (
         (partial(reconcile_pending_meter_publications, now), True),
         (partial(reconcile_completed_meter_jobs, now), True),
-        (
-            partial(reconcile_method_facts, now)
-            if admission is None
-            else partial(reconcile_method_facts, now, admission=admission),
-            True,
-        ),
-        (
-            partial(reconcile_weather_feeds, now)
-            if admission is None
-            else partial(reconcile_weather_feeds, now, admission=admission),
-            False,
-        ),
-        (
-            partial(reconcile_retrospective, now)
-            if admission is None
-            else partial(reconcile_retrospective, now, admission=admission),
-            False,
-        ),
+        (partial(reconcile_method_facts, now, admission=admission), True),
+        (partial(reconcile_weather_feeds, now, admission=admission), False),
+        (partial(reconcile_retrospective, now, admission=admission), False),
     )
     for step, invalidates in steps:
         failures += _run_step(step, admission, invalidates=invalidates)

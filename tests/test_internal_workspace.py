@@ -15,7 +15,7 @@ from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.scheduler import pending_method_job_ids
-from pyracast.method_forecasts.slots import method_slot_open
+from pyracast.method_forecasts.slots import open_method_slots
 from pyracast.method_forecasts.weather_history_progress import weather_history_progress
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import declarations
@@ -118,7 +118,7 @@ def test_internal_work_runs_only_on_residual_capacity_and_does_not_veto_ordinary
     private = pending_slot(morning.plant, REFERENCE)
     morning.now = REFERENCE + TICK
     assert not method_work_due(REFERENCE, REFERENCE)
-    assert not method_slot_open(REFERENCE, REFERENCE)
+    assert not open_method_slots(REFERENCE, REFERENCE).exists()
     assert pending_method_job_ids(REFERENCE) == [private.pk]
     ordinary = pending_slot(peer, REFERENCE)
     assert pending_method_job_ids(REFERENCE) == [ordinary.pk]
