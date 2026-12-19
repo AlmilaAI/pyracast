@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import cast
@@ -343,14 +343,10 @@ def feed_has_effective_withdrawal(feed: MeterCollection, now: datetime) -> bool:
 
 
 def _edition_hours_by_day(
-    readings: object,
+    readings: Sequence[Mapping[str, object]],
 ) -> dict[date, frozenset[datetime]]:
     grouped: dict[date, set[datetime]] = defaultdict(set)
-    if not isinstance(readings, list):
-        return {}
     for row in readings:
-        if not isinstance(row, Mapping):
-            continue
         if row.get("total_mwh") is None or row.get("reported", True) is False:
             continue
         start = datetime.fromisoformat(str(row["period_start"]))
@@ -375,24 +371,22 @@ def _period_candidates(
         .filter(Q(receipt__request__eic="") | Q(receipt__request__eic=feed.eic))
         .values_list("receipt_id", flat=True)
     )
-    attested_ids: set[int] = set()
-    if feed.eic:
-        attested_ids = set(
-            MeterReceipt.objects.filter(
-                outcome=MeterReceiptOutcome.ADMITTED,
-                edition_id__isnull=False,
-                edition__provider=feed.provider,
-                edition__product=feed.source_kind,
-                edition__market_zone=feed.timezone_name,
-                edition__provider_identifier=feed.provider_plant_id,
-                edition__normalization_contract=feed.contract_version,
-                edition__wire_start_day=period.period_start,
-                edition__wire_end_day=period.period_end,
-                edition__publication__available_at__lte=now,
-                recorded_at__lte=now,
-                request__eic=feed.eic,
-            ).values_list("pk", flat=True)
-        )
+    attested_ids = set(
+        MeterReceipt.objects.filter(
+            outcome=MeterReceiptOutcome.ADMITTED,
+            edition_id__isnull=False,
+            edition__provider=feed.provider,
+            edition__product=feed.source_kind,
+            edition__market_zone=feed.timezone_name,
+            edition__provider_identifier=feed.provider_plant_id,
+            edition__normalization_contract=feed.contract_version,
+            edition__wire_start_day=period.period_start,
+            edition__wire_end_day=period.period_end,
+            edition__publication__available_at__lte=now,
+            recorded_at__lte=now,
+            request__eic=feed.eic,
+        ).values_list("pk", flat=True)
+    )
     all_ids = local_ids | attested_ids
     if not all_ids:
         return [], {}
@@ -544,11 +538,7 @@ def period_fallback_days(
     withdrawn_editions: Collection[int] | None = None,
     replacement_at: datetime | object | None = _UNSET,
 ) -> dict[int, frozenset[date]]:
-    if config.measurement_basis != MeasurementBasis.NET_EXPORT:
-        return {}
     start_utc = private_start(sub, config, replacement_at=replacement_at)
-    if period.period_end < start_utc.astimezone(TIMEZONE).date():
-        return {}
     feed = sub.collection
     candidates, by_edition = _period_candidates(feed, period, start_utc, now)
     if not candidates:
@@ -641,51 +631,30 @@ def needed_fallback_days(
     return result
 
 
-def fallback_days_for_job(job: EpiasCollectionJob, now: datetime) -> frozenset[date]:
-    if job.requirement_id is not None or job.receipt_id is None or job.subscription is None:
-        return frozenset()
-    sub = job.subscription
+def fallback_days_for_job(
+    job: EpiasCollectionJob,
+    sub: MeterSubscription,
+    receipt_id: int,
+    now: datetime,
+) -> frozenset[date]:
     if not feed_has_effective_withdrawal(sub.collection, now):
         return frozenset()
-    period = (
-        MeterPeriod.objects.select_related("collection")
-        .filter(
-            collection_id=sub.collection_id,
-            period_start=job.target_date,
-            period_end=job.period_end_day or job.target_date,
-        )
-        .first()
+    period = MeterPeriod.objects.select_related("collection").get(
+        collection_id=sub.collection_id,
+        period_start=job.target_date,
+        period_end=job.period_end_day or job.target_date,
     )
-    if period is None:
-        return frozenset()
     return period_fallback_days(sub, job.connection, job.configuration, period, now).get(
-        job.receipt_id, frozenset()
+        receipt_id, frozenset()
     )
 
 
 def eligible_fallback_job_ids(
     now: datetime,
-    *,
-    withdrawn_feed_identities: Collection[tuple[str, str, str, int, str]] | None = None,
+    withdrawn_feed_identities: Collection[tuple[str, str, str, int, str]],
 ) -> set[int]:
-    if withdrawn_feed_identities is None:
-        feed_identities = list(
-            MeterWithdrawal.objects.filter(effective_at__lte=now)
-            .values_list(
-                "edition__provider",
-                "edition__product",
-                "edition__market_zone",
-                "edition__provider_identifier",
-                "edition__normalization_contract",
-            )
-            .distinct()
-        )
-    else:
-        feed_identities = list(withdrawn_feed_identities)
-    if not feed_identities:
-        return set()
     feed_q = Q()
-    for provider, product, zone, identifier, contract in feed_identities:
+    for provider, product, zone, identifier, contract in withdrawn_feed_identities:
         feed_q |= Q(
             subscription__collection__provider=provider,
             subscription__collection__source_kind=product,
@@ -696,11 +665,28 @@ def eligible_fallback_job_ids(
     open_jobs = list(
         EpiasCollectionJob.objects.filter(
             feed_q,
+            Q(
+                source_kind=REALTIME,
+                subscription__collection__provider_plant_id=F("connection__provider_plant_id"),
+            )
+            | Q(
+                source_kind=SETTLEMENT,
+                subscription__collection__provider_plant_id=F("connection__settlement_plant_id"),
+            ),
             status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
             requirement__isnull=True,
             receipt__isnull=False,
             subscription__isnull=False,
             subscription__active=True,
+            subscription__connection_id=F("connection_id"),
+            subscription__plant_id=F("connection__plant_id"),
+            subscription__collection__eic=F("connection__eic"),
+            subscription__collection__source_kind=F("subscription__source_kind"),
+            source_kind=F("subscription__source_kind"),
+            plant_id=F("subscription__plant_id"),
+            connection__enabled=True,
+            connection_revision=F("connection__revision"),
+            configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
             receipt__outcome=MeterReceiptOutcome.ADMITTED,
             receipt__edition_id__isnull=False,
         ).select_related(
@@ -720,14 +706,6 @@ def eligible_fallback_job_ids(
     ] = defaultdict(list)
     for job in open_jobs:
         sub = cast(MeterSubscription, job.subscription)
-        if (
-            job.source_kind != sub.source_kind
-            or job.plant_id != sub.plant_id
-            or job.configuration.measurement_basis != MeasurementBasis.NET_EXPORT
-            or job.connection.revision != job.connection_revision
-            or not matches(sub, job.connection)
-        ):
-            continue
         end_day = job.period_end_day or job.target_date
         by_group[
             (sub.pk, job.connection_revision, job.configuration_id, job.target_date, end_day)
@@ -738,17 +716,11 @@ def eligible_fallback_job_ids(
         sample = group_jobs[0]
         sub = cast(MeterSubscription, sample.subscription)
         feed = sub.collection
-        period = (
-            MeterPeriod.objects.select_related("collection")
-            .filter(
-                collection_id=feed.pk,
-                period_start=sample.target_date,
-                period_end=sample.period_end_day or sample.target_date,
-            )
-            .first()
+        period = MeterPeriod.objects.select_related("collection").get(
+            collection_id=feed.pk,
+            period_start=sample.target_date,
+            period_end=sample.period_end_day or sample.target_date,
         )
-        if period is None:
-            continue
         if feed.pk not in withdrawn_by_feed:
             withdrawn_by_feed[feed.pk] = fully_withdrawn_editions_for_feed(feed, now)
         needed = period_fallback_days(
@@ -906,16 +878,12 @@ def _queue(
             }
             window = istanbul_nightly_window(now)
             yesterday = now.astimezone(TIMEZONE).date() - DAY
+            remaining_slots = 128 - len(jobs)
             for (period, cand_receipt_id), _days in sorted(
                 fallback_map.items(),
                 key=lambda item: (-item[0][0].period_start.toordinal(), -item[0][1]),
-            ):
-                if len(jobs) + len(rearmed_ids) >= 128:
-                    break
-                meta = receipt_meta.get(cand_receipt_id)
-                if meta is None:
-                    continue
-                cand_edition_id, recorded_at = meta
+            )[:remaining_slots]:
+                cand_edition_id, recorded_at = receipt_meta[cand_receipt_id]
                 if (
                     cand_receipt_id in open_req_receipt_ids
                     or (cand_edition_id is not None and cand_edition_id in open_req_edition_ids)
@@ -1044,19 +1012,13 @@ def reconcile_collection_projections(requirement_id: int, now: datetime) -> None
 
 
 def reconcile_withdrawn_edition_projections(edition_id: int, now: datetime) -> None:
-    edition = (
-        MeterEdition.objects.filter(pk=edition_id)
-        .only(
-            "provider",
-            "product",
-            "market_zone",
-            "provider_identifier",
-            "normalization_contract",
-        )
-        .first()
-    )
-    if edition is None:
-        return
+    edition = MeterEdition.objects.only(
+        "provider",
+        "product",
+        "market_zone",
+        "provider_identifier",
+        "normalization_contract",
+    ).get(pk=edition_id)
     feed_ids = list(
         MeterCollection.objects.filter(
             provider=edition.provider,

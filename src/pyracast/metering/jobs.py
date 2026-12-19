@@ -210,7 +210,7 @@ def _current_projection(
         check_ids = {ed for _, ed in newer_rows if ed is not None}
         if edition_id is not None:
             check_ids.add(edition_id)
-        withdrawn = fully_withdrawn_editions(moment, edition_ids=check_ids) if check_ids else set()
+        withdrawn = fully_withdrawn_editions(moment, check_ids)
         if edition_id is not None and edition_id in withdrawn:
             return None
         if any(
@@ -253,7 +253,7 @@ def _current_projection(
     )
     if is_latest_held:
         return _CurrentProjection()
-    fallback_days = fallback_days_for_job(job, moment)
+    fallback_days = fallback_days_for_job(job, sub, job.receipt_id, moment)
     return _CurrentProjection(only_days=fallback_days) if fallback_days else None
 
 
@@ -569,17 +569,11 @@ def _job_period_and_receipt(
         return (req.period, receipt) if receipt is not None else None
     sub = cast(MeterSubscription, job.subscription)
     receipt_id = cast(int, job.receipt_id)
-    period = (
-        MeterPeriod.objects.select_related("collection")
-        .filter(
-            collection_id=sub.collection_id,
-            period_start=job.target_date,
-            period_end=job.period_end_day or job.target_date,
-        )
-        .first()
+    period = MeterPeriod.objects.select_related("collection").get(
+        collection_id=sub.collection_id,
+        period_start=job.target_date,
+        period_end=job.period_end_day or job.target_date,
     )
-    if period is None:
-        return None
     receipt = period_store.held_receipt(receipt_id, period.collection)
     return (period, receipt) if receipt is not None else None
 
@@ -665,13 +659,7 @@ def _current_held_period(withdrawn_editions: Collection[int]) -> Exists:
     return Exists(periods)
 
 
-def _withdrawal_projection_context(
-    now: datetime,
-    *,
-    withdrawn_editions: Collection[int] | None = None,
-) -> tuple[set[int], set[int]]:
-    if withdrawn_editions is not None:
-        return set(withdrawn_editions), eligible_fallback_job_ids(now)
+def _withdrawal_projection_context(now: datetime) -> tuple[set[int], set[int]]:
     rows = list(
         MeterWithdrawal.objects.filter(effective_at__lte=now).values_list(
             "edition_id",
@@ -696,18 +684,12 @@ def _withdrawal_projection_context(
         (provider, product, zone, identifier, contract)
         for _, _, _, _, _, provider, product, zone, identifier, contract in rows
     }
-    fallbacks = eligible_fallback_job_ids(now, withdrawn_feed_identities=feed_identities)
+    fallbacks = eligible_fallback_job_ids(now, feed_identities)
     return withdrawn, fallbacks
 
 
-def current_projection_filter(
-    now: datetime,
-    *,
-    withdrawn_editions: Collection[int] | None = None,
-) -> Q:
-    withdrawn, fallbacks = _withdrawal_projection_context(
-        now, withdrawn_editions=withdrawn_editions
-    )
+def current_projection_filter(now: datetime) -> Q:
+    withdrawn, fallbacks = _withdrawal_projection_context(now)
     req_branch = (
         admitted_requirement("requirement__")
         & ~Q(_newer_admitted_requirement(withdrawn))

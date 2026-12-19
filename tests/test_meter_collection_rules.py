@@ -163,7 +163,7 @@ def test_same_kind_correction_decision_matrix() -> None:
     assert not _same_kind_correction(known_complete, empty)
     assert not _same_kind_correction(known_withdrawn, empty)
 
-    # Complete period/day with equal readings across different publications stays background (D1).
+    # Complete period/day with equal readings across different publications stays background.
     equal_new_pub = IncomingDay(True, True, 20, t_new, r_one_canon)
     assert not _same_kind_correction(known_complete, equal_new_pub)
 
@@ -322,8 +322,10 @@ def test_withdrawal_fallbacks_decision_matrix() -> None:
         as_of,
     ) == {102: frozenset({d10}), 101: frozenset({d10})}
 
-    # Already covered by subscriber's unwithdrawn private snapshot -> no fallback needed.
+    # Already covered by subscriber's unwithdrawn private snapshot (including legacy pub=None).
     private_s1 = PrivateDaySnapshot(1, d10, 1, True, t1, t1, _utc_hours(d10))
+    private_legacy = PrivateDaySnapshot(2, d10, None, True, t1, t1, _utc_hours(d10))
+    private_half_s1 = PrivateDaySnapshot(3, d10, 1, False, t1, t1, _utc_hours(d10, range(12)))
     assert (
         withdrawal_fallbacks(
             s2,
@@ -335,8 +337,27 @@ def test_withdrawal_fallbacks_decision_matrix() -> None:
         )
         == {}
     )
+    assert (
+        withdrawal_fallbacks(
+            s2,
+            [s1, s2],
+            {2: [WithdrawalSpan(start_d10, end_d10, as_of)]},
+            [private_legacy],
+            start_d10,
+            as_of,
+        )
+        == {}
+    )
+    assert withdrawal_fallbacks(
+        s2,
+        [s1, s2],
+        {2: [WithdrawalSpan(start_d10, end_d10, as_of)]},
+        [private_half_s1],
+        start_d10,
+        as_of,
+    ) == {101: frozenset({d10})}
 
-    # Clipped private_start after withdrawn span -> nothing needed for that subscriber.
+    # Clipped private_start skips pre-start hours both in withdrawal spans and in candidates.
     assert (
         withdrawal_fallbacks(
             s2,
@@ -348,6 +369,14 @@ def test_withdrawal_fallbacks_decision_matrix() -> None:
         )
         == {}
     )
+    assert withdrawal_fallbacks(
+        s2,
+        [s1, s2],
+        {2: [WithdrawalSpan(mid_d10, end_d10, as_of)]},
+        [],
+        mid_d10,
+        as_of,
+    ) == {101: frozenset({d10})}
     assert len(day_expected_hours(d10, mid_d10)) == 12
 
     # Exhausted candidates (all withdrawn or same publication) -> empty.
