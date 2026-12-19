@@ -5,8 +5,8 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from functools import cache
 from io import BytesIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
@@ -136,6 +136,7 @@ from tests.support.workspace_isolation import (
     SUPPORT_READS,
     Actor,
     Applicant,
+    Attempt,
     Call,
     Comparison,
     Form,
@@ -151,8 +152,10 @@ from tests.support.workspace_isolation import (
     control_run,
     copied_history,
     database_fingerprint,
+    decode_baseline,
     directory_digests,
     drain,
+    encode_baseline,
     enroll_at_covered_point,
     held_weather,
     meter_horizon_sampled,
@@ -164,7 +167,9 @@ from tests.support.workspace_isolation import (
     rows_as_json,
     sample_cold_entry,
     sample_meter_horizon,
+    seed_older_weather_history,
     session_rows,
+    shared_baseline,
     start_weather,
     weather_attempts,
 )
@@ -1323,8 +1328,9 @@ def _run_history(
     first_day = OLDER_START if extended else FIRST_DAY
     dedicated = history.startswith("directory_")
     # Finish the replacement before issuance so both histories pin the same committed attempts.
+    warm_tick = (1,) if history in ("warm", "former") else ()
     replacement = (54,) if publications is not None else ()
-    for index in (*range(15), 35, *replacement, 55, 65, 75, 76, 77, 2880):
+    for index in (0, *warm_tick, *range(2, 15), 35, *replacement, 55, 65, 75, 76, 77, 2880):
         if dedicated and index not in {0, 2, 3, 4, 5, 6, 35, 55, 65, 75, 77, 2880}:
             continue
         at = start + timedelta(minutes=index)
@@ -1418,6 +1424,8 @@ def _run_history(
         if index == 2880 and archive_plan:
             age = timedelta(hours=1, minutes=17)
             _archive_plan(a.plant, MORNING.date() + timedelta(days=1), clock.now - age, 12)
+        if patch is not None and (index == 14 or (dedicated and index == 35)):
+            seed_older_weather_history(clock.now, extended=extended)
         if publications is not None and index in (6, 8, 35, 54):
             from tests.support.workspace_isolation import collect_meter_editions
 
@@ -2128,16 +2136,26 @@ def _comparison_workbook(a: Applicant, canonical: Comparison) -> tuple[str, dict
     return canonical.text(export["Content-Disposition"]), canonical.workbook(export.content)
 
 
-@pytest.fixture(scope="module")
-def solo_run() -> Callable[[], dict[str, Any]]:
+@pytest.fixture(scope="session")
+def solo_run(
+    tmp_path_factory: pytest.TempPathFactory, worker_id: str
+) -> Callable[[], dict[str, Any]]:
     # Build the reference under the same per-test clock, network guard and workbook fixture.
-    @cache
-    def alone() -> dict[str, Any]:
+    def build() -> dict[str, Any]:
         reference, result = _histories("alone")
         assert reference is None
         return result
 
-    return alone
+    return shared_baseline("solo_run", build, tmp_path_factory.getbasetemp().parent, worker_id)
+
+
+@pytest.fixture(scope="session")
+def warm_run(
+    tmp_path_factory: pytest.TempPathFactory, worker_id: str
+) -> Callable[[], dict[str, Any]]:
+    return shared_baseline(
+        "warm_run", lambda: _twin("warm"), tmp_path_factory.getbasetemp().parent, worker_id
+    )
 
 
 def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> dict[str, Any]:
@@ -2203,12 +2221,13 @@ def test_private_results_survive_neighboring_plant_histories(
     settings: LazySettings,
     stable_workbook: None,
     solo_run: Callable[[], dict[str, Any]],
+    warm_run: Callable[[], dict[str, Any]],
     history: str,
 ) -> None:
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
     # Compare the same public feed age with and without a former subscriber.
-    baseline = _twin("warm") if history == "former" else solo_run()
+    baseline = warm_run() if history == "former" else solo_run()
     reference, together = _histories(history)
     assert reference is None
     if history == "former":
@@ -2682,13 +2701,14 @@ def test_grid_changes_and_dispositions_never_alter_customer_service_or_leak(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     stable_workbook: None,
+    warm_run: Callable[[], dict[str, Any]],
 ) -> None:
     from pyracast.hosted_weather.models import WeatherGridChange, WeatherGridDisposition
     from tests.support.workspace_isolation import rows_as_json
 
     recorded_access(monkeypatch, settings)
     settings.MAILERS = LOCAL_MAIL
-    expected = _with_existing_feed(_twin("warm"))
+    expected = _with_existing_feed(warm_run())
     actual = _twin("former", finish_review=True)
     for key in expected.keys() - {"observations"}:
         assert actual[key] == expected[key], key
@@ -3048,6 +3068,74 @@ def test_report_references_keep_digit_leading_names_and_adjacent_numbers() -> No
     report = Comparison(User(), {Tenant: [{"id": 1}], Region: [{"id": 27}]})
     assert report.text("pyracast-w1-west-p27-1-1-cam.xlsx") == "pyracast-w1-west-p1-1-1-cam.xlsx"
     assert report.text("West (#1) · Plant (#27)") == "West (#1) · Plant (#1)"
+
+
+def test_shared_baseline_round_trips_plain_values_across_workers(
+    tmp_path: Path,
+) -> None:
+    from pyracast.platform_admin.read_models import IssueAction
+
+    sample: dict[str, Any] = {
+        "bytes": b"xlsx-bytes",
+        "datetime": MORNING,
+        "date": FIRST_DAY,
+        "decimal": Decimal("12.50"),
+        "tuple": ("a", 1, None, True),
+        "observations": {("table_a", "1"): "digest"},
+        "nested": {"__type__": "literal", "list": [1, 2.5]},
+        "waiting": (WaitingStep.PLAN_LINK_REVIEW,),
+        "actions": (IssueAction(label="Review", url="/admin/plants/1/"),),
+        "calls": [
+            Attempt(
+                endpoint="realtime-generation",
+                identity=71,
+                period=("2026-08-18T00:00:00+03:00", "2026-08-18T23:00:00+03:00"),
+                retry=False,
+                at=CONNECTION_TIME,
+                status=200,
+                page=1,
+                kind="acquire_meter_period",
+                attempt=1,
+                opportunity=None,
+                outcome="complete",
+            )
+        ],
+    }
+    assert decode_baseline(json.loads(json.dumps(encode_baseline(sample)))) == sample
+    with pytest.raises(TypeError, match="Unsupported baseline value"):
+        encode_baseline({"live": Plant()})
+
+    builds = 0
+
+    def build() -> dict[str, Any]:
+        nonlocal builds
+        builds += 1
+        return sample
+
+    first_worker = shared_baseline("unit_test_round_trip", build, tmp_path, "gw0")
+    second_worker = shared_baseline("unit_test_round_trip", build, tmp_path, "gw1")
+    assert first_worker() == sample
+    assert second_worker() == sample
+    assert builds == 1
+
+    failed_attempts = 0
+
+    def failing_then_succeeding() -> dict[str, Any]:
+        nonlocal failed_attempts
+        failed_attempts += 1
+        if failed_attempts == 1:
+            raise RuntimeError("baseline build failed")
+        return sample
+
+    failing_worker = shared_baseline("unit_test_failure", failing_then_succeeding, tmp_path, "gw0")
+    recovery_worker = shared_baseline("unit_test_failure", failing_then_succeeding, tmp_path, "gw1")
+    with pytest.raises(RuntimeError, match="baseline build failed"):
+        failing_worker()
+    assert not (tmp_path / "workspace_isolation_unit_test_failure.json").exists()
+    assert not list(tmp_path.glob("workspace_isolation_unit_test_failure.json.*.tmp"))
+    assert recovery_worker() == sample
+    assert failing_worker() == sample
+    assert failed_attempts == 2
 
 
 @pytest.mark.parametrize("arrival", [(7, 8), (8, 7)])
