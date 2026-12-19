@@ -128,8 +128,17 @@ def _job(
     status: EpiasJobStatus = EpiasJobStatus.FAILED,
     **fields: object,
 ) -> OfficialScheduleJob:
+    if status == EpiasJobStatus.PENDING:
+        return OfficialScheduleJob.objects.create(
+            mapping=mapping, target_date=day, available_at=NOW, **fields
+        )
+    assert status == EpiasJobStatus.FAILED
     return OfficialScheduleJob.objects.create(
-        mapping=mapping, target_date=day, available_at=NOW, status=status, **fields
+        mapping=mapping,
+        target_date=day,
+        available_at=NOW,
+        status=EpiasJobStatus.FAILED,
+        **fields,
     )
 
 
@@ -182,14 +191,25 @@ def test_only_stopped_verification_needs_the_operator(
 ) -> None:
     _, plant, meter = connected(monkeypatch)
     revision = meter.epiasconnectionrevision_set.get(revision=meter.revision)
-    ScheduleDiscoveryJob.objects.update_or_create(
-        connection_revision=revision,
-        defaults={
-            "status": status,
-            "last_error": OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
-            "available_at": NOW,
-        },
-    )
+    if status == EpiasJobStatus.FAILED:
+        ScheduleDiscoveryJob.objects.update_or_create(
+            connection_revision=revision,
+            defaults={
+                "status": EpiasJobStatus.FAILED,
+                "last_error": OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
+                "available_at": NOW,
+            },
+        )
+    else:
+        assert status == EpiasJobStatus.PENDING
+        ScheduleDiscoveryJob.objects.update_or_create(
+            connection_revision=revision,
+            defaults={
+                "status": EpiasJobStatus.PENDING,
+                "last_error": OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
+                "available_at": NOW,
+            },
+        )
     client, _ = verified_admin()
     html = _page(client.get(reverse("admin:workspace_official_schedules", args=(plant.region_id,))))
     if status == EpiasJobStatus.FAILED:

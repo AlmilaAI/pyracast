@@ -56,9 +56,11 @@ from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.concurrency import behind_open_transaction, paused_in, row_locked_elsewhere
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.job_states import complete_meter_requirements, succeed_official_schedule_job
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import FixtureClient, connect
+from tests.support.official_schedule import stored_snapshot
 from tests.support.official_schedule_jobs import MIDNIGHT, TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
@@ -543,8 +545,21 @@ def test_unreserved_daily_publication_respects_dispatch_turn_order_and_preserves
     assert publication.status == "succeeded"
 
     # Among two non-closing daily publications, unreserved claim also follows newer-day ordering.
-    OfficialScheduleJob.objects.filter(pk__in=(plan.pk, peer_plan.pk)).update(
-        status="succeeded", lease_token=None, lease_expires_at=None
+    stored_snapshot(mapping, TODAY, closing_at)
+    stored_snapshot(peer_mapping, TODAY, closing_at)
+    succeed_official_schedule_job(
+        plan,
+        now=closing_at,
+        provider=provider,
+        competing=[(PLAN, peer_plan.pk)],
+        expect_next=(PLAN, peer_plan.pk),
+    )
+    succeed_official_schedule_job(
+        peer_plan,
+        now=closing_at,
+        provider=provider,
+        competing=(),
+        expect_next=None,
     )
     older_pub = demand(Scope.plan(resource, TODAY - timedelta(days=2)), at, "daily")
     newer_pub = demand(Scope.plan(resource, TODAY), at, "daily")
@@ -635,16 +650,39 @@ def test_reservation_cleanup_is_conditional_on_original_stamp_and_drops_deleted_
         available_at=NOW - timedelta(minutes=1),
     )
     OfficialRequest.objects.filter(pk=request.pk).update(status="succeeded")
-    OfficialScheduleJob.objects.filter(pk=plan.pk).update(status="succeeded")
+    succeed_official_schedule_job(
+        plan,
+        now=NOW,
+        provider=provider,
+        competing=[(PLAN, recheck.pk), (PLAN, history.pk), (PLAN, peer_history.pk)],
+        expect_next=(PLAN, recheck.pk),
+    )
     with transaction.atomic():
         assert not may_claim(PLAN, history.pk, NOW)
         assert not may_claim(METER, 999_999, NOW)
         assert may_claim(PLAN, recheck.pk, NOW)
-    OfficialScheduleJob.objects.filter(pk=recheck.pk).update(status="succeeded")
+    succeed_official_schedule_job(
+        recheck,
+        now=NOW,
+        provider=provider,
+        competing=[(PLAN, history.pk), (PLAN, peer_history.pk)],
+        expect_next=(PLAN, peer_history.pk),
+    )
     with transaction.atomic():
         assert may_claim(PLAN, history.pk, NOW, continuation=True)
-    OfficialScheduleJob.objects.filter(pk__in=(history.pk, peer_history.pk)).update(
-        status="succeeded"
+    succeed_official_schedule_job(
+        peer_history,
+        now=NOW,
+        provider=provider,
+        competing=[(PLAN, history.pk)],
+        expect_next=(PLAN, history.pk),
+    )
+    succeed_official_schedule_job(
+        history,
+        now=NOW,
+        provider=provider,
+        competing=(),
+        expect_next=None,
     )
     meter = connect(sibling_plant(system), system.admin)
     enqueue_discovery(NOW)
@@ -747,7 +785,7 @@ def test_dispatcher_serves_pending_discovery_after_foreground_meter_work_finishe
     from dramatiq.brokers.stub import StubBroker
 
     from pyracast.metering import acquisition, period_store
-    from pyracast.metering.collection_models import MeterPeriod, MeterRequirement
+    from pyracast.metering.collection_models import MeterRequirement
     from pyracast.metering.directory_models import DirectoryRefresh
     from pyracast.metering.models import OfficialScheduleMapping
     from pyracast.metering.requirements import schedule_night
@@ -765,16 +803,17 @@ def test_dispatcher_serves_pending_discovery_after_foreground_meter_work_finishe
 
     at = NEXT_NIGHT
     monkeypatch.setattr(timezone, "now", lambda: at)
-    # Mark all older periods complete so only yesterday's single foreground requirement is open.
+    # Complete the higher-priority nightly requirements so only one foreground requirement remains.
     feed_id = meter.metersubscription_set.get(source_kind="realtime_generation").collection_id
     night_ids = schedule_night(feed_id, at)
     assert len(night_ids) >= 7
-    fg_req = MeterRequirement.objects.get(pk=night_ids[0])
-    MeterPeriod.objects.filter(collection_id=feed_id).exclude(pk=fg_req.period_id).update(
-        coverage_state="complete"
-    )
-    MeterRequirement.objects.filter(period__collection_id=feed_id).exclude(pk=fg_req.pk).update(
-        status="completed", lease_token=None, lease_expires_at=None
+    fg_req = MeterRequirement.objects.get(pk=night_ids[-1])
+    complete_meter_requirements(
+        MeterRequirement.objects.filter(pk__in=night_ids[:-1]),
+        now=at,
+        extra_live_due=lambda *_: False,
+        competing=[(METER, fg_req.pk)],
+        expect_next=(METER, fg_req.pk),
     )
     enqueue_discovery(at)
     discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)

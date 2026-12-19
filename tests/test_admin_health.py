@@ -53,6 +53,9 @@ COUNTERS = [
     ("overdue_calibrations", "action", "calibrations"),
     ("interrupted_calibrations", "action", "calibrations"),
     ("failed_calibrations", "review", "calibrations"),
+    ("overdue_production_imports", "action", "production_imports"),
+    ("interrupted_production_imports", "action", "production_imports"),
+    ("failed_production_imports", "review", "production_imports"),
     ("delayed_shadow_updates", "delay", "plants"),
 ]
 

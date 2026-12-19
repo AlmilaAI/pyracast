@@ -1,7 +1,7 @@
 import ast
 import inspect
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -777,12 +777,15 @@ def test_platform_observations_have_no_private_owner_or_purge_rule() -> None:
             assert not field.name.endswith("_id")
 
 
-def _seed_directories(provider_plant_id: int = 7) -> None:
+def _seed_directories(provider_plant_id: int = 7, *, extra: Sequence[EpiasPlant] = ()) -> None:
     class Directory(FixtureClient):
         name = "Public"
 
         def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
-            return (EpiasPlant(provider_plant_id, CODE, self.name, "S"),)
+            return (
+                EpiasPlant(provider_plant_id, CODE, self.name, "S"),
+                *extra,
+            )
 
     client = Directory()
     for name in ("Public", "Renamed"):
@@ -925,7 +928,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         _market_records(neighbor, remaining, "remaining", OTHER_CODE)
         client = client_for(neighbor.member)
         answers = _market_answers(client, neighbor, remaining)
-    _seed_directories(2)
+    _seed_directories(2, extra=(EpiasPlant(7, "40X000000000002R", "Other", "O"),))
     preserved = database_fingerprint()
     system, plant = make_plant(monkeypatch, label="outgoing", eic=CODE, mounting_type="tracking")
     seed_held(plant, [WeatherKey(Model.ICON_GLOBAL, midnight(NOW.date()))], fetched_at=NOW)
@@ -949,6 +952,9 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     platform_observations(Point(float(run.latitude), float(run.longitude)))
     from uuid import uuid4
 
+    from pyracast.epias import EpiasError
+    from tests.support.job_states import fail_meter_requirement
+
     feed = MeterCollection.objects.create(
         source_kind="realtime_generation",
         eic="40X000000000002R",
@@ -964,18 +970,20 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         check_key="initial",
         scheduled_for=NOW,
         available_at=NOW,
-        status="failed",
     )
-    tx = MeterTransmission.objects.create(
-        requirement=req, generation=1, token=uuid4(), reserved_at=NOW
+    req = fail_meter_requirement(
+        req,
+        now=NOW,
+        mode="sent_failure",
+        error=EpiasError("epias_response_changed", retryable=False, received=True),
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
     )
-    MeterIncident.objects.create(
-        collection=feed,
-        period=period,
-        fault_kind="response_changed",
-        causal_transmission=tx,
-        opened_at=NOW,
-    )
+    assert MeterTransmission.objects.filter(requirement=req, generation=req.generation).exists()
+    assert MeterIncident.objects.filter(
+        collection=feed, period=period, fault_kind="response_changed"
+    ).exists()
     start, _ = local_day_bounds(facts.history_from, system.binding.timezone)
     hour = timedelta(hours=1)
     import_file(

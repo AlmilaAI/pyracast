@@ -115,7 +115,12 @@ def record_basis(basis: OfficialScheduleBasis) -> OfficialScheduleBasis:
 
 @transaction.atomic
 def stored_snapshot(
-    mapping: OfficialScheduleMapping, day: date, now: datetime, *, digest: str = "0" * 64
+    mapping: OfficialScheduleMapping,
+    day: date,
+    now: datetime,
+    *,
+    digest: str = "0" * 64,
+    recheck_requested_at: datetime | None = None,
 ) -> OfficialScheduleSnapshot:
     knowledge = record_knowledge(mapping.plant_id)
     if not mapping.states.exists():
@@ -133,6 +138,7 @@ def stored_snapshot(
         completeness="complete",
         outcome="coherent",
         proof_kind="single_response",
+        recheck_requested_at=recheck_requested_at,
     )
     return snapshot
 

@@ -32,7 +32,7 @@ from psycopg.types.json import Jsonb
 
 from pyracast.accounts.models import OutboundMailStatus
 from pyracast.background.broker import QueueState, queue_states
-from pyracast.background.deadlines import HEARTBEAT_LAG
+from pyracast.background.deadlines import HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
@@ -64,6 +64,10 @@ from pyracast.metering.status import (
     regions_with_changed_market_responses,
 )
 from pyracast.method_forecasts.assemble import slot_day
+from pyracast.method_forecasts.background_admission import (
+    PRODUCTION_IMPORT_WAITING,
+    actionable_production_import,
+)
 from pyracast.method_forecasts.fetching import RunOutcome
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
@@ -99,12 +103,25 @@ from pyracast.notifications.operations import invalid_recipient_region_ids
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
+from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants import training
 from pyracast.plants.layout import LAYOUT_REFUSALS
-from pyracast.plants.models import CalibrationRun, CalibrationStatus, active_plant
+from pyracast.plants.models import (
+    CalibrationRun,
+    CalibrationStatus,
+    ProductionImportJobStatus,
+    ProductionImportStopReason,
+    active_plant,
+)
 from pyracast.plants.morning_work import morning_phase
 from pyracast.regions.models import Region, RegionStatus, active_region
-from pyracast.update_clock import QUALIFIED_ZONES, morning_of, window_checks
+from pyracast.update_clock import (
+    QUALIFIED_ZONES,
+    QUIET_AFTER,
+    QUIET_BEFORE,
+    morning_of,
+    window_checks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +130,7 @@ DISPATCH_LAG = HEARTBEAT_LAG
 RECENT_WINDOW = timedelta(days=1)
 STALE_FORECAST_AFTER = timedelta(hours=26)
 REQUEST_DAYS = 7
+PRODUCTION_IMPORT_WAIT = QUIET_BEFORE + QUIET_AFTER + LEASE
 
 type Scope = Literal[
     "grid",
@@ -123,6 +141,7 @@ type Scope = Literal[
     "mail",
     "metering",
     "calibrations",
+    "production_imports",
     "market_incidents",
     "market_acquisitions",
     "official_schedules",
@@ -194,6 +213,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     ),
     "metering": lambda: EpiasCollectionJob.objects.filter(active_plant("plant__")),
     "calibrations": lambda: CalibrationRun.objects.filter(active_plant("plant__")),
+    "production_imports": lambda: import_jobs.summaries().filter(active_plant("plant__")),
 }
 ACCOUNT = "approved_binding__provider_account__"
 ACCOUNT_ENABLED = Q(**{f"{ACCOUNT}enabled": True})
@@ -603,6 +623,38 @@ CHECKS: tuple[Check, ...] = (
         lambda window: Q(status=CalibrationStatus.FAILED, completed_at__gte=window.recent),
     ),
     Check(
+        "overdue_production_imports",
+        "production_imports",
+        lambda window: (
+            actionable_production_import(window.now)
+            & Q(
+                status__in=PRODUCTION_IMPORT_WAITING,
+                available_at__lt=window.cutoff - PRODUCTION_IMPORT_WAIT,
+            )
+        ),
+    ),
+    Check(
+        "interrupted_production_imports",
+        "production_imports",
+        lambda window: (
+            actionable_production_import(window.now)
+            & Q(available_at__lte=window.now)
+            & (
+                claimable(ProductionImportJobStatus.ANALYSING, window.now)
+                | claimable(ProductionImportJobStatus.WRITING, window.now)
+            )
+        ),
+    ),
+    Check(
+        "failed_production_imports",
+        "production_imports",
+        lambda window: Q(
+            status=ProductionImportJobStatus.STOPPED,
+            stop_reason=ProductionImportStopReason.ATTEMPTS_EXHAUSTED,
+            finished_at__gte=window.recent,
+        ),
+    ),
+    Check(
         "delayed_shadow_updates",
         "plants",
         _delayed_shadow_updates,
@@ -627,6 +679,7 @@ def _internal(scope: Scope) -> Q:
         "deliveries": "schedule__region__tenant__is_internal",
         "metering": "plant__region__tenant__is_internal",
         "calibrations": "plant__region__tenant__is_internal",
+        "production_imports": "plant__region__tenant__is_internal",
         "mail": "internal_mail",
     }
     return Q(**{fields[scope]: True}) if scope in fields else Q(pk__in=[])
@@ -844,6 +897,13 @@ def _check_sentinel_derivations(
                         ),
                     )
                 )
+    elif item.key == "overdue_production_imports":
+        derivations.append(
+            (
+                window.cutoff - PRODUCTION_IMPORT_WAIT,
+                ("import_overdue_before", lambda r: r.window.cutoff - PRODUCTION_IMPORT_WAIT),
+            )
+        )
     return derivations
 
 
@@ -853,6 +913,7 @@ def _expected_dynamic_slots() -> set[str]:
         "cutoff",
         "recent",
         "stale_before",
+        "import_overdue_before",
         "invalid_recipient_ids",
         "waiting_step_ids",
         "shadow_missing_ids",

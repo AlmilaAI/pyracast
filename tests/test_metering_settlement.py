@@ -34,7 +34,7 @@ from pyracast.metering.market_directory import (
     request_directory_refresh,
     run_market_directory_refresh,
 )
-from pyracast.metering.market_priority import DIRECTORY, due_directory_refreshes
+from pyracast.metering.market_priority import DIRECTORY, METER, due_directory_refreshes
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -223,15 +223,26 @@ def test_unpublished_or_partial_rereads_preserve_complete_settlement_until_recon
         ]
     }
     store = install_store(monkeypatch)
-    from pyracast.metering.models import MeterPeriod
+    from tests.support.job_states import complete_meter_requirements
 
     realtime_checks = MeterRequirement.objects.filter(
         epiascollectionjob__pk__in=identifiers,
         period__collection__source_kind="realtime_generation",
+        status="pending",
     )
-    realtime_checks.update(status="completed")
-    MeterPeriod.objects.filter(pk__in=realtime_checks.values("period_id")).update(
-        coverage_state="complete", latest_checked_at=NEXT_NIGHT, latest_complete_at=NEXT_NIGHT
+    settlement_checks = list(
+        MeterRequirement.objects.filter(
+            epiascollectionjob__pk__in=identifiers,
+            period__collection__source_kind="settlement_injection",
+            status="pending",
+        ).order_by("available_at", "pk")
+    )
+    complete_meter_requirements(
+        realtime_checks,
+        now=NEXT_NIGHT,
+        extra_live_due=lambda *_: False,
+        competing=[(METER, req.pk) for req in settlement_checks],
+        expect_next=(METER, settlement_checks[0].pk),
     )
     partial = replace(full, readings=rows, raw_payload=json.dumps(raw))
     assert not run_epias_job(revised.pk, fetch=lambda *_: partial, now=NEXT_NIGHT)
@@ -295,8 +306,14 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
     identifiers = enqueue_due_epias_jobs(now=now)
     assert len(identifiers) == 7
     assert calls == []
-    MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers).update(
-        status="completed"
+    from tests.support.job_states import complete_meter_requirements
+
+    complete_meter_requirements(
+        MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers, status="pending"),
+        now=now,
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
     )
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: now)
@@ -346,8 +363,14 @@ def reserved_settlement_batch(monkeypatch: pytest.MonkeyPatch) -> tuple[EpiasCon
     now = NEXT_NIGHT + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: now)
     identifiers = enqueue_due_epias_jobs(now=now)
-    MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers).update(
-        status="completed"
+    from tests.support.job_states import complete_meter_requirements
+
+    complete_meter_requirements(
+        MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers, status="pending"),
+        now=now,
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
     )
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
     reconcile_market_directory(now)
@@ -533,8 +556,14 @@ def test_a_resolved_settlement_id_survives_omission_and_requires_review(
     linked = link_settlement(monkeypatch)
     now = NEXT_NIGHT + timedelta(hours=1)
     identifiers = enqueue_due_epias_jobs(now=now)
-    MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers).update(
-        status="completed"
+    from tests.support.job_states import complete_meter_requirements
+
+    complete_meter_requirements(
+        MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers, status="pending"),
+        now=now,
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
     )
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
     candidates = [{"directory": "settlement", "id": 7001, "name": "Solar"}]

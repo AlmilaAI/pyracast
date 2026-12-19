@@ -237,6 +237,20 @@ msgstr "Bu plan bağlantısını bir platform yöneticisi kaldırdı"
 msgid "A previously complete period now has missing readings."
 msgstr "Daha önce tam olan bir dönemde artık eksik okumalar var."
 
+msgid ""
+"A production file import has not started after the background wait. Check "
+"the dispatcher and worker."
+msgstr ""
+"Bir üretim dosyası içe aktarması arka plan beklemesinden sonra başlamadı. "
+"Dağıtıcıyı ve işçiyi denetleyin."
+
+msgid ""
+"A production file import stopped in the last 24 hours after exhausting its "
+"attempts. Review the plant and worker logs."
+msgstr ""
+"Bir üretim dosyası içe aktarması son 24 saatte deneme sınırına ulaşarak "
+"durdu. Santrali ve işçi günlüklerini inceleyin."
+
 msgid "A provider site identity is required."
 msgstr "Sağlayıcı site kimliği gereklidir."
 
@@ -459,6 +473,9 @@ msgstr ""
 "Bir kesinti kaydı %(date)s gününden itibaren devrede %(value)s %(unit)s "
 "panel gücü belirtiyor. Bundan daha fazla panel gücü girin."
 
+msgid "Analysing"
+msgstr "İnceleniyor"
+
 msgid ""
 "Another account already holds this key, or it could not be read. Replace "
 "this key with the account's own key."
@@ -604,6 +621,9 @@ msgstr ""
 msgid "Available days"
 msgstr "Verisi olan günler"
 
+msgid "Awaiting confirmation"
+msgstr "Onay bekliyor"
+
 msgid "Awaiting publication"
 msgstr "Yayımlama bekleniyor"
 
@@ -724,6 +744,9 @@ msgstr ""
 
 msgid "Capacity"
 msgstr "Kurulu güç"
+
+msgid "Capacity changed"
+msgstr "Kapasite değişti"
 
 msgid "Capacity details saved"
 msgstr "Kapasite bilgileri kaydedildi"
@@ -1002,6 +1025,9 @@ msgstr ""
 msgid "Code confirmed as registered"
 msgstr "Kod kayıtlı haliyle onaylandı"
 
+msgid "Code run changed"
+msgstr "Kod dönemi değişti"
+
 msgid "Collecting"
 msgstr "Toplanıyor"
 
@@ -1043,6 +1069,9 @@ msgstr "Santrali onaya göndermeden önce teknik bilgilerini tamamlayın."
 
 msgid "Completion time unavailable"
 msgstr "Tamamlanma süresi hesaplanamıyor"
+
+msgid "Configuration changed"
+msgstr "Yapılandırma değişti"
 
 msgid "Confirm"
 msgstr "Onayla"
@@ -1258,6 +1287,9 @@ msgstr "Geciken sabah güncellemeleri"
 
 msgid "Delayed production collection"
 msgstr "Geciken üretim verisi toplama işleri"
+
+msgid "Delayed production imports"
+msgstr "Geciken üretim içe aktarmaları"
 
 msgid "Delayed shadow updates"
 msgstr "Geciken gölge güncellemeleri"
@@ -1768,6 +1800,9 @@ msgstr "Başarısız sabah güncellemeleri"
 msgid "Failed production collection"
 msgstr "Başarısız üretim verisi toplama işleri"
 
+msgid "Failed production imports"
+msgstr "Başarısız üretim içe aktarmaları"
+
 msgid "Fetch missing days"
 msgstr "Eksik günleri getir"
 
@@ -1779,6 +1814,9 @@ msgstr "Eksik dosya bilgileri"
 
 msgid "File preview"
 msgstr "Dosya önizlemesi"
+
+msgid "File refused"
+msgstr "Dosya reddedildi"
 
 msgid "File time zone"
 msgstr "Dosyanın saat dilimi"
@@ -2198,6 +2236,9 @@ msgstr "Kesintiye uğrayan sabah güncellemeleri"
 msgid "Interrupted production collection"
 msgstr "Kesintiye uğrayan üretim verisi toplama işleri"
 
+msgid "Interrupted production imports"
+msgstr "Kesintiye uğrayan üretim içe aktarmaları"
+
 msgid "Interrupted shared meter collection"
 msgstr "Kesintiye uğrayan paylaşılan sayaç toplama"
 
@@ -2589,6 +2630,9 @@ msgstr "Eşleşen piyasa önerisi"
 msgid "Matches selected configuration"
 msgstr "Yapılandırmayla eşleşenler"
 
+msgid "Measurement basis changed"
+msgstr "Ölçüm esası değişti"
+
 msgid ""
 "Measurement basis confirmed from %(day)s for %(count)s stored plan day."
 msgid_plural ""
@@ -2918,6 +2962,9 @@ msgstr "Henüz üretim verisi yok (bağlı sayaç verileri bekleniyor)."
 msgid "No production data yet."
 msgstr "Henüz üretim verisi yok."
 
+msgid "No production imports match this view."
+msgstr "Bu görünümle eşleşen üretim içe aktarması yok."
+
 msgid ""
 "No provider account yet. An account is added with the first plant that uses "
 "it."
@@ -2956,6 +3003,9 @@ msgstr "Teknik bilgi yok"
 
 msgid "No units enrolled."
 msgstr "Kayıtlı birim yok."
+
+msgid "No valid rows"
+msgstr "Geçerli satır yok"
 
 msgid "No verified market unit matched"
 msgstr "Doğrulanmış piyasa birimi eşleşmedi"
@@ -3666,6 +3716,9 @@ msgstr "Üretim içe aktarma iptal edildi"
 msgid "Production import confirmed"
 msgstr "Üretim içe aktarma onaylandı"
 
+msgid "Production import pages"
+msgstr "Üretim içe aktarma sayfaları"
+
 msgid "Production imported"
 msgstr "Üretim içe aktarıldı"
 
@@ -3680,6 +3733,9 @@ msgstr "Bekleyen üretim işleri"
 
 msgid "Production plan import processed"
 msgstr "Üretim planı içe aktarma işlemi tamamlandı"
+
+msgid "Production records changed"
+msgstr "Üretim kayıtları değişti"
 
 msgid "Production records saved"
 msgstr "Üretim kayıtları kaydedildi"
@@ -4010,6 +4066,9 @@ msgstr "Yenile"
 msgid "Refresh progress"
 msgstr "İlerlemeyi yenile"
 
+msgid "Refused"
+msgstr "Reddedildi"
+
 msgid "Refused production rows"
 msgstr "Reddedilen üretim satırları"
 
@@ -4295,6 +4354,9 @@ msgstr "Giden e-postaları inceleyin"
 
 msgid "Review production collection"
 msgstr "EPİAŞ kayıtlarını aç"
+
+msgid "Review production imports"
+msgstr "Üretim içe aktarmalarını incele"
 
 msgid "Review progress"
 msgstr "İnceleme ilerlemesi"
@@ -4888,6 +4950,9 @@ msgstr "Bugün tahminlerin ve yeniden doğrulamaların hâlâ ihtiyaç duyduğu"
 
 msgid "Stop collection"
 msgstr "Toplamayı durdur"
+
+msgid "Stop reason"
+msgstr "Durma nedeni"
 
 msgid "Stop unit collection"
 msgstr "Birim toplamayı durdur"
@@ -5980,6 +6045,9 @@ msgstr "Güncellemeler durduruldu. Son güncelleme %(time)s."
 msgid "Upload a UTF-8 JSON or CSV export."
 msgstr "UTF-8 biçiminde bir JSON veya CSV dosyası yükleyin."
 
+msgid "Uploaded"
+msgstr "Yüklendi"
+
 msgid "Use an existing account (shared key and quota)"
 msgstr "Mevcut hesap kullan (paylaşılan anahtar ve kota)"
 
@@ -6348,6 +6416,9 @@ msgstr ""
 
 msgid "Write only. It is never shown again."
 msgstr "Yalnızca yazılır. Bir daha gösterilmez."
+
+msgid "Writing"
+msgstr "Yazılıyor"
 
 msgid "Wrong time zone"
 msgstr "Yanlış saat dilimi"

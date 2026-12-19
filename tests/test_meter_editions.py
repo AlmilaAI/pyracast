@@ -39,6 +39,7 @@ from pyracast.metering.jobs import (
     reconcile_completed_meter_jobs,
 )
 from pyracast.metering.market_checks import stored_meter_hours
+from pyracast.metering.market_priority import METER, leading
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -52,6 +53,7 @@ from pyracast.metering.models import (
     MeterRequest,
     MeterRequirement,
     MeterSend,
+    MeterTransmission,
     MeterWithdrawal,
 )
 from pyracast.metering.periods import (
@@ -77,6 +79,7 @@ from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import NOW, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.job_states import fail_meter_requirements
 from tests.support.market_directory import UNRELATED, publish
 from tests.support.meter_acquisition import FixtureMeter
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
@@ -1199,8 +1202,26 @@ def test_confirmed_withdrawal_masks_effective_readers_and_preserves_historical_i
     assert status.complete_through is None
     assert not values(at + 3 * HOUR)
     ids = repair_connection(link, config, NEXT_NIGHT)
-    MeterRequirement.objects.filter(reason="nightly", status="pending").update(status="completed")
     repair = EpiasCollectionJob.objects.get(pk__in=ids, target_date=day)
+    assert repair.requirement_id is not None
+    fail_meter_requirements(
+        MeterRequirement.objects.filter(reason="nightly", status="pending"),
+        now=NEXT_NIGHT,
+        mode="sent_failure",
+        extra_live_due=lambda *_: False,
+        competing=[(METER, repair.requirement_id)],
+        expect_next=(METER, repair.requirement_id),
+    )
+    nightly_reqs = list(MeterRequirement.objects.filter(reason="nightly"))
+    assert nightly_reqs
+    assert all(nightly.status == "failed" for nightly in nightly_reqs)
+    assert all(
+        MeterTransmission.objects.filter(requirement=nightly, status="settled").exists()
+        for nightly in nightly_reqs
+    )
+    winner = leading(NEXT_NIGHT)
+    assert winner is not None
+    assert (winner.kind, winner.work_id) == (METER, repair.requirement_id)
     assert not collect(repair, daily(job, "3"), NEXT_NIGHT)
     repair.refresh_from_db()
     assert repair.status == "superseded"

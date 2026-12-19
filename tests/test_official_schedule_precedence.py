@@ -18,6 +18,7 @@ from pyracast.epias import (
     OfficialKgupHour,
 )
 from pyracast.metering import official_schedules
+from pyracast.metering.market_priority import PLAN
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -52,6 +53,10 @@ from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.plants.models import Plant
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, System
+from tests.support.job_states import (
+    succeed_official_schedule_job,
+    supersede_official_schedule_job,
+)
 from tests.support.meter_periods import seed_activation
 from tests.support.official_schedule import single_page_kgup_day, stored_snapshot
 from tests.support.official_schedule_jobs import MIDNIGHT
@@ -192,9 +197,15 @@ def midnight(day: date) -> datetime:
 
 
 def archive(
-    mapping: OfficialScheduleMapping, day: date, planned_mwh: int
+    mapping: OfficialScheduleMapping,
+    day: date,
+    planned_mwh: int,
+    *,
+    recheck_requested_at: datetime | None = None,
 ) -> OfficialScheduleSnapshot:
-    snapshot = stored_snapshot(mapping, day, NOW, digest="0" * 64)
+    snapshot = stored_snapshot(
+        mapping, day, NOW, digest="0" * 64, recheck_requested_at=recheck_requested_at
+    )
     OfficialScheduleHour.objects.create(
         snapshot=snapshot, interval_start=midnight(day), planned_mwh=Decimal(planned_mwh)
     )
@@ -259,34 +270,48 @@ def test_daily_history_and_explicit_recheck_use_the_same_mapping_for_each_date(
     system, plant, revision = site
     before, during, after = TODAY - 2 * DAY, TODAY - DAY, TODAY + DAY
     original = automatic(revision, before)
+    recheck_at = NOW - timedelta(hours=2)
+    old = archive(original, during, 8, recheck_requested_at=recheck_at)
+    assert request_official_schedule_recheck(system.admin, plant.pk, during, now=recheck_at)
+    hidden = OfficialScheduleJob.objects.get(mapping=original, target_date=during)
+    hidden = succeed_official_schedule_job(hidden, now=recheck_at, competing=(), expect_next=None)
+
     selected = manual(system, plant, during, after)
     assert queue_official_schedule_backfill(system.admin, plant.pk, before, TODAY, now=NOW) == 3
-    assert set(OfficialScheduleJob.objects.values_list("mapping_id", "target_date")) == {
+    assert set(
+        OfficialScheduleJob.objects.filter(status=EpiasJobStatus.PENDING).values_list(
+            "mapping_id", "target_date"
+        )
+    ) == {
         (original.pk, before),
         (selected.pk, during),
         (selected.pk, TODAY),
     }
+    archive(selected, TODAY, 20)
+    archive(selected, during, 20)
+    assert schedule_progress(plant, during, during).archived == 1
+    assert schedule_recheck(plant, during) is None
+    selected_today = OfficialScheduleJob.objects.get(mapping=selected, target_date=TODAY)
+    selected_during = OfficialScheduleJob.objects.get(mapping=selected, target_date=during)
+    original_before = OfficialScheduleJob.objects.get(mapping=original, target_date=before)
+    succeed_official_schedule_job(
+        selected_today,
+        now=NOW,
+        competing=[(PLAN, original_before.pk), (PLAN, selected_during.pk)],
+        expect_next=(PLAN, min(original_before.pk, selected_during.pk)),
+    )
+    succeed_official_schedule_job(
+        selected_during,
+        now=NOW,
+        competing=[(PLAN, original_before.pk)],
+        expect_next=(PLAN, original_before.pk),
+    )
     enqueue_official_schedule_jobs(MIDNIGHT)
     daily = OfficialScheduleJob.objects.get(target_date=after)
     assert daily.mapping_id == original.pk
     assert (daily.available_at, daily.retry_until) == (
         MIDNIGHT + timedelta(minutes=5),
         MIDNIGHT + DAY + timedelta(hours=9),
-    )
-
-    old = archive(original, during, 8)
-    archive(selected, during, 20)
-    assert schedule_progress(plant, during, during).archived == 1
-    hidden = OfficialScheduleJob.objects.create(
-        mapping=original,
-        target_date=during,
-        available_at=NOW,
-        recheck_requested_at=NOW - timedelta(hours=2),
-        status=EpiasJobStatus.SUCCEEDED,
-    )
-    assert schedule_recheck(plant, during) is None
-    OfficialScheduleJob.objects.filter(mapping=selected, target_date=during).update(
-        status=EpiasJobStatus.SUCCEEDED
     )
     assert request_official_schedule_recheck(system.admin, plant.pk, during, now=NOW)
     visible = schedule_recheck(plant, during)
@@ -391,11 +416,18 @@ def test_bounded_replacement_releases_dates_masked_by_open_manual_mapping(
             mapping=original,
             target_date=day,
             available_at=NOW - DAY,
-            status=EpiasJobStatus.SUPERSEDED,
             retry_until=NOW - DAY,
         )
         for day in (before, during, after)
     ]
+    for idx, job in enumerate(jobs):
+        remaining = jobs[idx + 1 :]
+        jobs[idx] = supersede_official_schedule_job(
+            job,
+            now=NOW,
+            competing=[(PLAN, row.pk) for row in remaining],
+            expect_next=(PLAN, remaining[0].pk) if remaining else None,
+        )
     manual(system, plant, during, after)
     assert list(
         OfficialScheduleJob.objects.order_by("target_date").values_list("status", flat=True)
