@@ -1897,6 +1897,468 @@ def test_held_correction_inside_forecast_input_window_projects_foreground_before
     assert (d10_job.status, d45_job.status) == ("pending", "pending")
 
 
+def _settlement_month_rows(
+    start_day: date,
+    end_day: date,
+    provider_id: int,
+    default_mwh: float,
+    *,
+    overrides: dict[date, float] | None = None,
+    missing: set[tuple[date, int]] | None = None,
+) -> list[dict[str, object]]:
+    day_values = overrides or {}
+    omitted = missing or set()
+    rows: list[dict[str, object]] = []
+    cur = start_day
+    while cur <= end_day:
+        val = day_values.get(cur, default_mwh)
+        for hour in range(24):
+            if (cur, hour) in omitted:
+                continue
+            stamp = datetime.combine(cur, datetime.min.time(), TIMEZONE).replace(hour=hour)
+            rows.append(
+                {
+                    "date": stamp.isoformat(),
+                    "hour": hour,
+                    "powerplantId": provider_id,
+                    "total": val,
+                }
+            )
+        cur += DAY
+    return rows
+
+
+def _install_paginated_epias(
+    monkeypatch: pytest.MonkeyPatch,
+    cycle: DispatchCycle,
+    batches: list[list[dict[str, object]]],
+) -> None:
+    import json
+    from datetime import tzinfo
+    from typing import Self
+
+    from pyracast.epias import AUTH_URL, EpiasClient
+    from tests.support.epias import PASSWORD, TICKET, USERNAME
+
+    class CycleDateTime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            return cls.fromtimestamp(cycle.now.timestamp(), tz)
+
+    monkeypatch.setattr("pyracast.epias.datetime", CycleDateTime)
+    monotonic = SimpleNamespace(monotonic=lambda: (cycle.now - NOW).total_seconds())
+    monkeypatch.setattr("pyracast.epias.time", monotonic)
+    monkeypatch.setattr("pyracast.outbound.time", monotonic)
+    queue = list(batches)
+    active: list[dict[str, object]] | None = None
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal active
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        path = request.url.path.rsplit("/", 1)[1]
+        if path == "power-plant-list-by-organization-id":
+            return httpx.Response(200, json={"items": []})
+        body = json.loads(request.content)
+        page = body["page"]
+        number = int(page["number"])
+        size = int(page["size"])
+        if number == 1:
+            active = queue.pop(0)
+        assert active is not None
+        first = (number - 1) * size
+        chunk = active[first : first + size]
+        return httpx.Response(
+            200,
+            json={"items": chunk, "page": {"number": number, "size": size, "total": len(active)}},
+        )
+
+    client = EpiasClient(
+        httpx.Client(transport=httpx.MockTransport(handle)), username=USERNAME, password=PASSWORD
+    )
+    monkeypatch.setattr(production_jobs, "get_epias_client", lambda: client)
+    monkeypatch.setattr("pyracast.metering.client._cached_client", lambda: client)
+
+
+def test_complete_settlement_correction_in_incomplete_month_runs_before_0840(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering import period_store
+    from pyracast.metering.jobs import run_epias_job
+    from pyracast.metering.models import MeterSubscription
+    from pyracast.metering.requirements import schedule_night
+    from pyracast.orchestration.dispatcher import _publish_market
+    from pyracast.orchestration.kinds import MARKET_KINDS
+    from pyracast.plants.measurements import select_plant_meter
+    from pyracast.plants.models import PlantMethodFacts
+    from tests.support.metering_settlement import SettlementClient
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    # 08:37 Istanbul on 2026-11-10 (inside 08:30-09:10 morning protection).
+    at_0837 = datetime(2026, 11, 10, 5, 37, tzinfo=UTC)
+    today = at_0837.astimezone(TIMEZONE).date()
+    cycle.now = NOW
+    system, plant = tracking_site(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=at_0837 - 60 * DAY, with_feed=False)
+    # Forecast input window covers [2026-10-11, 2026-11-10]: 2026-10-01/02 are outside,
+    # while 2026-10-31 (D-10) and 2026-10-29 (D-12) are inside.
+    PlantMethodFacts.objects.create(
+        latitude=facts.latitude,
+        longitude=facts.longitude,
+        plant=plant,
+        revision=facts.revision + 1,
+        altitude_m=facts.altitude_m,
+        history_from=today - 30 * DAY,
+        recorded_at=at_0837 - 50 * DAY,
+        actor=system.admin,
+        reason="Window starting mid-October",
+    )
+    linked = connect(plant, system.admin, SettlementClient())
+    st_sub = MeterSubscription.objects.get(connection=linked, source_kind="settlement_injection")
+    rt_sub = MeterSubscription.objects.get(connection=linked, source_kind="realtime_generation")
+    st_feed = st_sub.collection
+    rt_feed = rt_sub.collection
+
+    month_start = date(2026, 10, 1)
+    month_end = date(2026, 10, 31)
+    d_in_change = date(2026, 10, 31)
+    d_in_same = date(2026, 10, 29)
+    d_out_change = date(2026, 10, 2)
+    missing_day1_h0 = {(month_start, 0)}
+
+    # Acquire & project October edition 1 (missing day 1 hour 00:00 -> period_complete=False).
+    t1 = NOW + timedelta(minutes=10)
+    cycle.now = t1
+    oct_period = MeterPeriod.objects.get(
+        collection=st_feed, period_start=month_start, period_end=month_end
+    )
+    req1 = MeterRequirement.objects.get(period=oct_period, status="pending")
+    _install_paginated_epias(
+        monkeypatch,
+        cycle,
+        [
+            _settlement_month_rows(
+                month_start, month_end, st_feed.provider_plant_id, 1.0, missing=missing_day1_h0
+            )
+        ],
+    )
+    production_jobs.acquire_meter_period(req1.pk, now=t1, admit=lambda *_: True)
+    req1.refresh_from_db()
+    assert req1.receipt is not None
+    assert req1.receipt.edition is not None
+    assert not req1.receipt.edition.period_complete
+    job1 = EpiasCollectionJob.objects.get(connection=linked, requirement=req1)
+    run_epias_job(job1.pk, now=t1)
+    assert EpiasSnapshot.objects.get(job=job1, target_date=d_in_change).complete
+
+    # Nightly run for 2026-11-10 (03:05 Istanbul): acquire yesterday's realtime and October ed 2.
+    t2 = datetime(2026, 11, 10, 0, 5, tzinfo=UTC)
+    cycle.now = t2
+    schedule_night(rt_feed.pk, t2)
+    schedule_night(st_feed.pk, t2)
+    yesterday = today - DAY
+    rt_yday_req = MeterRequirement.objects.get(
+        period__collection=rt_feed, period__period_start=yesterday, status="pending"
+    )
+    req2 = MeterRequirement.objects.get(period=oct_period, status="pending")
+    rt_yday_rows: list[dict[str, object]] = [
+        {
+            "date": datetime.combine(yesterday, datetime.min.time(), TIMEZONE)
+            .replace(hour=h)
+            .isoformat(),
+            "hour": f"{h:02}:00",
+            "total": 1.0,
+        }
+        for h in range(24)
+    ]
+    ed2_rows = _settlement_month_rows(
+        month_start,
+        month_end,
+        st_feed.provider_plant_id,
+        1.0,
+        overrides={d_in_change: 2.5},
+        missing=missing_day1_h0,
+    )
+    _install_paginated_epias(monkeypatch, cycle, [rt_yday_rows, ed2_rows])
+    production_jobs.acquire_meter_period(rt_yday_req.pk, now=t2, admit=lambda *_: True)
+    rt_yday_job = EpiasCollectionJob.objects.get(connection=linked, requirement=rt_yday_req)
+    assert run_epias_job(rt_yday_job.pk, now=t2)
+    production_jobs.acquire_meter_period(req2.pk, now=t2, admit=lambda *_: True)
+    req2.refresh_from_db()
+    assert req2.receipt is not None
+    assert req2.receipt.edition is not None
+    assert not req2.receipt.edition.period_complete
+    job2 = EpiasCollectionJob.objects.get(connection=linked, requirement=req2)
+    assert job2.status == "pending"
+
+    # At 08:37 Istanbul (morning protection), edition 2 must project foreground despite
+    # period_complete=False because d_in_change is complete and changed inside meter_window.
+    cycle.now = at_0837
+    market_actors = {kind.actor: cycle.actors[kind.actor] for kind in MARKET_KINDS}
+    _publish_market(market_actors, at_0837)
+    projections = [item for item in cycle.messages("epias") if item[0] == "collect_epias"]
+    assert projections == [("collect_epias", job2.pk)]
+    _drain_epias_queue(cycle)
+    job2.refresh_from_db()
+    assert job2.status == "awaiting_publication"
+    d_start, d_end = local_day_bounds(d_in_change, TIMEZONE.key)
+    same_start, same_end = local_day_bounds(d_in_same, TIMEZONE.key)
+    rows_chg, dropped_chg = select_plant_meter(
+        plant, d_start, d_end, at_0837 + timedelta(minutes=1)
+    )
+    rows_same, dropped_same = select_plant_meter(
+        plant, same_start, same_end, at_0837 + timedelta(minutes=1)
+    )
+    assert (dropped_chg, dropped_same) == (0, 0)
+    assert len(rows_chg) == 24
+    assert all(r.energy_mwh == pytest.approx(2.5) for r in rows_chg)
+    assert len(rows_same) == 24
+    assert all(r.energy_mwh == pytest.approx(1.0) for r in rows_same)
+
+    # Control: next night's edition 3 differing ONLY on out-of-window d_out_change stays background.
+    t3 = datetime(2026, 11, 11, 0, 5, tzinfo=UTC)
+    cycle.now = t3
+    schedule_night(rt_feed.pk, t3)
+    schedule_night(st_feed.pk, t3)
+    rt_next_yday_req = MeterRequirement.objects.get(
+        period__collection=rt_feed, period__period_start=today, status="pending"
+    )
+    req3 = MeterRequirement.objects.get(period=oct_period, status="pending")
+    rt_next_rows: list[dict[str, object]] = [
+        {
+            "date": datetime.combine(today, datetime.min.time(), TIMEZONE)
+            .replace(hour=h)
+            .isoformat(),
+            "hour": f"{h:02}:00",
+            "total": 1.0,
+        }
+        for h in range(24)
+    ]
+    ed3_rows = _settlement_month_rows(
+        month_start,
+        month_end,
+        st_feed.provider_plant_id,
+        1.0,
+        overrides={d_in_change: 2.5, d_out_change: 9.0},
+        missing=missing_day1_h0,
+    )
+    _install_paginated_epias(monkeypatch, cycle, [rt_next_rows, ed3_rows])
+    production_jobs.acquire_meter_period(rt_next_yday_req.pk, now=t3, admit=lambda *_: True)
+    rt_next_job = EpiasCollectionJob.objects.get(connection=linked, requirement=rt_next_yday_req)
+    assert run_epias_job(rt_next_job.pk, now=t3)
+    production_jobs.acquire_meter_period(req3.pk, now=t3, admit=lambda *_: True)
+    job3 = EpiasCollectionJob.objects.get(connection=linked, requirement=req3)
+    assert job3.status == "pending"
+
+    next_0837 = at_0837 + DAY
+    cycle.now = next_0837
+    _publish_market(market_actors, next_0837)
+    next_projections = [item for item in cycle.messages("epias") if item[0] == "collect_epias"]
+    assert ("collect_epias", job3.pk) not in next_projections
+    job3.refresh_from_db()
+    assert job3.status == "pending"
+
+
+def test_settlement_restores_precedence_across_configurations_before_0840(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering import period_store
+    from pyracast.metering.jobs import run_epias_job
+    from pyracast.metering.models import MeterSubscription
+    from pyracast.metering.requirements import schedule_night
+    from pyracast.orchestration.dispatcher import _publish_market
+    from pyracast.orchestration.kinds import MARKET_KINDS
+    from pyracast.plants.measurements import select_plant_meter
+    from pyracast.plants.models import PlantMethodFacts
+    from pyracast.plants.parameters import PlantParameters
+    from tests.support.metering_settlement import SettlementClient
+
+    monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
+    # 08:37 Istanbul on 2026-12-02: November 2026 is a completed settlement month and
+    # target_day = 2026-11-30 is inside the forecast input window (and D-2, not yesterday).
+    at_0837 = datetime(2026, 12, 2, 5, 37, tzinfo=UTC)
+    today = at_0837.astimezone(TIMEZONE).date()
+    cycle.now = NOW
+    system, plant = tracking_site(monkeypatch, label="override-plant")
+    ctrl_system, ctrl_plant = tracking_site(monkeypatch, label="control-plant")
+    for site_sys, site_plant in ((system, plant), (ctrl_system, ctrl_plant)):
+        facts = enroll(site_sys, site_plant, monkeypatch, at=NOW - 10 * DAY, with_feed=False)
+        PlantMethodFacts.objects.create(
+            latitude=facts.latitude,
+            longitude=facts.longitude,
+            plant=site_plant,
+            revision=facts.revision + 1,
+            altitude_m=facts.altitude_m,
+            history_from=today - 30 * DAY,
+            recorded_at=NOW - 5 * DAY,
+            actor=site_sys.admin,
+            reason="Window covering November settlement",
+        )
+    linked = connect(plant, system.admin, SettlementClient())
+    ctrl_linked = connect(ctrl_plant, ctrl_system.admin, SettlementClient())
+    st_sub = MeterSubscription.objects.get(connection=linked, source_kind="settlement_injection")
+    rt_sub = MeterSubscription.objects.get(connection=linked, source_kind="realtime_generation")
+    st_feed = st_sub.collection
+    rt_feed = rt_sub.collection
+
+    month_start = date(2026, 11, 1)
+    month_end = date(2026, 11, 30)
+    target_day = date(2026, 11, 30)
+    yesterday = today - DAY
+
+    # Night of 2026-12-01 (03:05 Istanbul): target_day (2026-11-30) is yesterday's realtime (#1)
+    # and November 2026 is the newest completed settlement month. Acquire & project both onto C1.
+    t1 = datetime(2026, 12, 1, 0, 5, tzinfo=UTC)
+    cycle.now = t1
+    schedule_night(rt_feed.pk, t1)
+    schedule_night(st_feed.pk, t1)
+    rt_day_req = MeterRequirement.objects.get(
+        period__collection=rt_feed, period__period_start=target_day, status="pending"
+    )
+    st_nov_req = MeterRequirement.objects.get(
+        period__collection=st_feed, period__period_start=month_start, status="pending"
+    )
+    rt_day_rows: list[dict[str, object]] = [
+        {
+            "date": datetime.combine(target_day, datetime.min.time(), TIMEZONE)
+            .replace(hour=h)
+            .isoformat(),
+            "hour": f"{h:02}:00",
+            "total": 2.0,
+        }
+        for h in range(24)
+    ]
+    st_nov_rows = _settlement_month_rows(month_start, month_end, st_feed.provider_plant_id, 2.5)
+    _install_paginated_epias(monkeypatch, cycle, [rt_day_rows, st_nov_rows])
+    production_jobs.acquire_meter_period(rt_day_req.pk, now=t1, admit=lambda *_: True)
+    rt_day_req.refresh_from_db()
+    assert rt_day_req.status == "completed"
+    # Complete settlement on the same night once yesterday realtime is done.
+    production_jobs.acquire_meter_period(st_nov_req.pk, now=t1, admit=lambda *_: True)
+    st_nov_req.refresh_from_db()
+    assert st_nov_req.status == "completed"
+    t1_proj = t1 + timedelta(seconds=5)
+    cycle.now = t1_proj
+    for conn in (linked, ctrl_linked):
+        for req in (rt_day_req, st_nov_req):
+            job = EpiasCollectionJob.objects.get(connection=conn, requirement=req)
+            assert run_epias_job(job.pk, now=t1_proj)
+
+    d_start, d_end = local_day_bounds(target_day, TIMEZONE.key)
+    c1_rows, _ = select_plant_meter(plant, d_start, d_end, t1_proj + timedelta(minutes=1))
+    assert len(c1_rows) == 24
+    assert all(r.energy_mwh == pytest.approx(2.5) for r in c1_rows)
+
+    # Night of 2026-12-02 (03:05 Istanbul): acquire yesterday (2026-12-01) so yesterday is done.
+    t2 = datetime(2026, 12, 2, 0, 5, tzinfo=UTC)
+    cycle.now = t2
+    schedule_night(rt_feed.pk, t2)
+    rt_yday_req = MeterRequirement.objects.get(
+        period__collection=rt_feed, period__period_start=yesterday, status="pending"
+    )
+    rt_yday_rows: list[dict[str, object]] = [
+        {
+            "date": datetime.combine(yesterday, datetime.min.time(), TIMEZONE)
+            .replace(hour=h)
+            .isoformat(),
+            "hour": f"{h:02}:00",
+            "total": 1.0,
+        }
+        for h in range(24)
+    ]
+    _install_paginated_epias(monkeypatch, cycle, [rt_yday_rows])
+    production_jobs.acquire_meter_period(rt_yday_req.pk, now=t2, admit=lambda *_: True)
+    rt_yday_req.refresh_from_db()
+    assert rt_yday_req.status == "completed"
+
+    # Revise both plants through real product transitions (C1 -> C2, same code_run, NET_EXPORT)
+    # at 07:00 Istanbul before morning protection.
+    t_rev = datetime(2026, 12, 2, 4, 0, tzinfo=UTC)
+    cycle.now = t_rev
+    for site_sys, site_plant in ((system, plant), (ctrl_system, ctrl_plant)):
+        site_plant.refresh_from_db()
+        current_cfg = site_plant.current_configuration
+        assert current_cfg is not None
+        params = PlantParameters.of(site_plant.name, current_cfg)
+        revise_plant(
+            WorkspaceMember(site_sys.member),
+            site_sys.tenant.pk,
+            site_sys.region.pk,
+            site_plant.pk,
+            PlantParameters(
+                name=params.name,
+                production_start=params.production_start - DAY,
+                measurement_basis=params.measurement_basis,
+            ),
+            expected_revision=site_plant.parameters_revision,
+        )
+        site_plant.refresh_from_db()
+        assert site_plant.current_configuration is not None
+        assert site_plant.current_configuration.revision == current_cfg.revision + 1
+        assert site_plant.current_configuration.code_run == current_cfg.code_run
+
+    # Project yesterday realtime on C2 for both plants so yesterday is not pending at 08:37;
+    # project target_day realtime (2.0 MWh) onto C2 ONLY for `plant` (not `ctrl_plant`),
+    # leaving November settlement (same pub1) pending on C2 for both plants.
+    t_rt_c2 = t_rev + timedelta(minutes=5)
+    cycle.now = t_rt_c2
+    for conn, site_plant in ((linked, plant), (ctrl_linked, ctrl_plant)):
+        yday_c2 = EpiasCollectionJob.objects.get(
+            connection=conn,
+            configuration=site_plant.current_configuration,
+            requirement=rt_yday_req,
+        )
+        assert run_epias_job(yday_c2.pk, now=t_rt_c2)
+    rt_day_c2 = EpiasCollectionJob.objects.get(
+        connection=linked,
+        configuration=plant.current_configuration,
+        requirement=rt_day_req,
+    )
+    assert run_epias_job(rt_day_c2.pk, now=t_rt_c2)
+    st_nov_c2 = EpiasCollectionJob.objects.get(
+        connection=linked,
+        configuration=plant.current_configuration,
+        requirement=st_nov_req,
+    )
+    ctrl_st_nov_c2 = EpiasCollectionJob.objects.get(
+        connection=ctrl_linked,
+        configuration=ctrl_plant.current_configuration,
+        requirement=st_nov_req,
+    )
+    assert (st_nov_c2.status, ctrl_st_nov_c2.status) == ("pending", "pending")
+
+    # Prove select_plant_meter currently returns provisional 2.0 MWh on `plant`
+    # while `ctrl_plant` still reads settled 2.5 MWh from C1.
+    provisional_rows, _ = select_plant_meter(plant, d_start, d_end, t_rt_c2 + timedelta(minutes=1))
+    assert len(provisional_rows) == 24
+    assert all(r.energy_mwh == pytest.approx(2.0) for r in provisional_rows)
+    ctrl_rows, _ = select_plant_meter(ctrl_plant, d_start, d_end, t_rt_c2 + timedelta(minutes=1))
+    assert len(ctrl_rows) == 24
+    assert all(r.energy_mwh == pytest.approx(2.5) for r in ctrl_rows)
+
+    # At 08:37 Istanbul (morning protection), `plant`'s settlement job runs foreground before 08:40
+    # and restores 2.5 MWh on C2, while `ctrl_plant`'s unchanged settlement copy stays background.
+    cycle.now = at_0837
+    market_actors = {kind.actor: cycle.actors[kind.actor] for kind in MARKET_KINDS}
+    _publish_market(market_actors, at_0837)
+    projections = [item for item in cycle.messages("epias") if item[0] == "collect_epias"]
+    assert ("collect_epias", st_nov_c2.pk) in projections
+    assert ("collect_epias", ctrl_st_nov_c2.pk) not in projections
+    _drain_epias_queue(cycle)
+    st_nov_c2.refresh_from_db()
+    ctrl_st_nov_c2.refresh_from_db()
+    assert st_nov_c2.status == "succeeded"
+    assert ctrl_st_nov_c2.status == "pending"
+    restored_rows, dropped = select_plant_meter(
+        plant, d_start, d_end, at_0837 + timedelta(minutes=1)
+    )
+    assert dropped == 0
+    assert len(restored_rows) == 24
+    assert all(r.energy_mwh == pytest.approx(2.5) for r in restored_rows)
+
+
 def test_projection_dispatch_marks_each_sent_message_and_clears_on_failure_contention_or_supersede(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
