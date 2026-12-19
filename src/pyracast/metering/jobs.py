@@ -199,11 +199,9 @@ def _current_projection(
         ):
             return None
         edition_id = (
-            MeterReceipt.objects.filter(pk=req.receipt_id)
+            MeterReceipt.objects.filter(pk=cast(int, req.receipt_id))
             .values_list("edition_id", flat=True)
-            .first()
-            if req.receipt_id is not None
-            else None
+            .get()
         )
         newer_rows = list(
             req.period.meterrequirement_set.filter(
@@ -211,10 +209,9 @@ def _current_projection(
             ).values_list("generation", "receipt__edition_id")
         )
         check_ids = {ed for _, ed in newer_rows if ed is not None}
-        if edition_id is not None:
-            check_ids.add(edition_id)
+        check_ids.add(edition_id)
         withdrawn = fully_withdrawn_editions(moment, check_ids)
-        if edition_id is not None and edition_id in withdrawn:
+        if edition_id in withdrawn:
             return None
         if any(
             supersedes_generation(

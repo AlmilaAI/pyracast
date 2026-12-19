@@ -160,8 +160,6 @@ def supersedes_generation(
 
 
 def fully_withdrawn_editions(now: datetime, edition_ids: Collection[int]) -> set[int]:
-    if not edition_ids:
-        return set()
     rows = (
         effective_feed_withdrawals(now)
         .filter(edition_id__in=edition_ids)
