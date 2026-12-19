@@ -210,7 +210,11 @@ def read_weather(row: HostedRun) -> StoredWeather:
 
 
 def visible_weather_snapshot(
-    site: WeatherSite, *, as_of: datetime, weather_ids: list[int] | None = None
+    site: WeatherSite,
+    *,
+    as_of: datetime,
+    weather_ids: list[int] | None = None,
+    withdrawal_as_of: datetime | None = None,
 ) -> tuple[RunSummary, ...]:
     first = history_start(site.facts.history_from, site.capacity)
     start, _ = local_day_bounds(first, site.plant.timezone)
@@ -223,7 +227,9 @@ def visible_weather_snapshot(
             for run in history_candidates(member, site.slot, first, days[0])
         ),
     )
-    rows = at_point(admissible_runs(site.mode, as_of), site.point).filter(
+    rows = at_point(
+        admissible_runs(site.mode, as_of, earliest=withdrawal_as_of), site.point
+    ).filter(
         kind__in=("single_run", "fixed_24h"),
         first_hour__gte=oldest,
         first_hour__lte=site.slot,

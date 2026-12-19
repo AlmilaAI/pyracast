@@ -29,6 +29,7 @@ from pyracast.plants.models import (
     WithdrawalIssueImpact,
     active_plant,
 )
+from pyracast.plants.morning_work import morning_phase
 from pyracast.regions.models import RegionStatus
 from pyracast.update_clock import MORNING_UTC, morning_clock
 
@@ -83,7 +84,7 @@ def day_ahead_slot(day: date) -> Slot:
 
 def first_morning_at(plant: Plant) -> datetime | None:
     return (
-        MethodSlotJob.objects.filter(plant=plant)
+        MethodSlotJob.objects.filter(morning_phase(), plant=plant)
         .order_by("slot_at")
         .values_list("slot_at", flat=True)
         .first()

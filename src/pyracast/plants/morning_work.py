@@ -17,6 +17,18 @@ class SlotStatus(models.TextChoices):
     STALE = "stale", "Stale"
 
 
+class SlotPhase(models.TextChoices):
+    WINDOW = "window", "Window"
+    CATCH_UP = "catch_up", "Catch-up"
+
+
+MORNING_PHASES = (SlotPhase.WINDOW, SlotPhase.CATCH_UP)
+
+
+def morning_phase(path: str = "") -> Q:
+    return Q(**{f"{path}phase__in": MORNING_PHASES})
+
+
 def issuable_plant(path: str = "") -> Q:
     return (
         active_plant(path)
@@ -34,6 +46,7 @@ def available_slots(at: datetime, path: str = "") -> Q:
 def method_work_due(now: datetime, lookahead: datetime) -> bool:
     return Plant.objects.filter(
         issuable_plant(),
+        morning_phase("methodslotjob__"),
         Q(methodslotjob__status=SlotStatus.RUNNING, methodslotjob__lease_expires_at__gt=now)
         | available_slots(lookahead, "methodslotjob__"),
         region__tenant__is_internal=False,

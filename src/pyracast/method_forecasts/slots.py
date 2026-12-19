@@ -5,7 +5,7 @@ from django.db.models import Q, QuerySet
 from pyracast.background.lease import holding
 from pyracast.forecasts.timing import update_start
 from pyracast.plants.models import Plant, PlantMethodFacts
-from pyracast.plants.morning_work import available_slots, issuable_plant
+from pyracast.plants.morning_work import available_slots, issuable_plant, morning_phase
 from pyracast.update_clock import morning_of
 
 from .assemble import morning_day_over
@@ -19,11 +19,10 @@ def issuable() -> Q:
     return issuable_plant("plant__")
 
 
-def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
-    """The morning whose job the dispatcher opens for these facts at `now`, if any; reads only."""
+def slot_to_open(facts: PlantMethodFacts, slot: datetime, now: datetime) -> datetime | None:
+    """Whether `slot` should open for these facts at `now`; reads only."""
     region = facts.plant.region
     start = update_start(region)
-    reference = morning_of(now)
     enrolled = facts.recorded_at
     if facts.effective_from:
         enrolled = (
@@ -35,11 +34,16 @@ def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
     if (
         start is None
         or (facts.latitude, facts.longitude) != (region.latitude, region.longitude)
-        or reference < max(enrolled, start)
-        or morning_day_over(reference, region.timezone, now)
+        or slot < max(enrolled, start)
+        or morning_day_over(slot, region.timezone, now)
     ):
         return None
-    return reference
+    return slot
+
+
+def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
+    """The morning whose job the dispatcher opens for these facts at `now`, if any; reads only."""
+    return slot_to_open(facts, morning_of(now), now)
 
 
 def plant_morning_to_open(plant_id: int, now: datetime) -> datetime | None:
@@ -55,7 +59,7 @@ def plant_morning_to_open(plant_id: int, now: datetime) -> datetime | None:
 
 
 def claimable_slots(now: datetime) -> QuerySet[MethodSlotJob]:
-    return MethodSlotJob.objects.filter(available_slots(now))
+    return MethodSlotJob.objects.filter(morning_phase(), available_slots(now))
 
 
 def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
@@ -64,6 +68,7 @@ def due_slot_jobs(now: datetime) -> QuerySet[MethodSlotJob]:
 
 def open_method_slots(now: datetime, lookahead: datetime) -> QuerySet[MethodSlotJob]:
     return MethodSlotJob.objects.filter(
+        morning_phase(),
         holding(SlotStatus.RUNNING, now)
         | Q(pk__in=due_slot_jobs(now).values("pk"))
         | Q(pk__in=due_slot_jobs(lookahead).values("pk")),
