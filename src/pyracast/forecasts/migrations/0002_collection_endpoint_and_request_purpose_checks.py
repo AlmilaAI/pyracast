@@ -3,8 +3,6 @@ from typing import ClassVar
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
-from pyracast.db import refuse_values_outside
-
 ENDPOINTS = [
     "forecasts",
     "estimated_actuals",
@@ -51,6 +49,7 @@ WEATHER_ERRORS = [
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("connections", "0002_initial"),
         ("forecasts", "0001_initial"),
@@ -171,7 +170,6 @@ class Migration(migrations.Migration):
                 max_length=64,
             ),
         ),
-        refuse_values_outside("forecasts.collectionjob", "endpoint", ENDPOINTS),
         migrations.AddConstraint(
             model_name="collectionjob",
             constraint=models.CheckConstraint(
@@ -179,7 +177,6 @@ class Migration(migrations.Migration):
                 name="collectionjob_endpoint_chk",
             ),
         ),
-        refuse_values_outside("forecasts.requestattempt", "purpose", PURPOSES),
         migrations.AddConstraint(
             model_name="requestattempt",
             constraint=models.CheckConstraint(
@@ -187,7 +184,6 @@ class Migration(migrations.Migration):
                 name="requestattempt_purpose_chk",
             ),
         ),
-        refuse_values_outside("forecasts.collectionjob", "last_error", JOB_ERRORS),
         migrations.AddConstraint(
             model_name="collectionjob",
             constraint=models.CheckConstraint(
@@ -195,7 +191,6 @@ class Migration(migrations.Migration):
                 name="collectionjob_last_error_chk",
             ),
         ),
-        refuse_values_outside("forecasts.forecastsnapshot", "weather_error", WEATHER_ERRORS),
         migrations.AddConstraint(
             model_name="forecastsnapshot",
             constraint=models.CheckConstraint(

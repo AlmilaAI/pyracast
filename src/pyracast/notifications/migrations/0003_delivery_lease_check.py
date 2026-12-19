@@ -3,10 +3,9 @@ from typing import ClassVar
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
-from pyracast.db import refuse_lease_breaches
-
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("connections", "0003_provider_account_and_binding_checks"),
         ("forecasts", "0003_lease_import_and_archive_checks"),
@@ -14,9 +13,6 @@ class Migration(migrations.Migration):
     ]
 
     operations: ClassVar[list[Operation]] = [
-        refuse_lease_breaches(
-            "notifications.notificationdelivery", ["sending"], kept=["uncertain"]
-        ),
         migrations.AddConstraint(
             model_name="notificationdelivery",
             constraint=models.CheckConstraint(

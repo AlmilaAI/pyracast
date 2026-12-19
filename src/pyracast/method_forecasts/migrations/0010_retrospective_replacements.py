@@ -1,13 +1,9 @@
 from typing import ClassVar
 
 import django.db.models.deletion
-from django.apps.registry import Apps
 from django.conf import settings
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-
-from pyracast.db import stored_rows
 
 OUTCOMES = [
     ("computed", "Computed"),
@@ -36,21 +32,8 @@ REFUSALS = [
 ]
 
 
-def refuse_lossy_rollback(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    requests = stored_rows(apps, schema_editor, "method_forecasts.RetrospectiveRequest")
-    units = stored_rows(apps, schema_editor, "method_forecasts.RetrospectiveUnit")
-    if (
-        requests.filter(origin="automatic").exists()
-        or units.filter(
-            models.Q(replaces_issue_id__isnull=False)
-            | models.Q(outcome="replaced")
-            | models.Q(reason__in=("delivery_protected", "superseded_inputs", "invalid_evidence"))
-        ).exists()
-    ):
-        raise RuntimeError("Cannot reverse while automatic requests or replacement records exist.")
-
-
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("method_forecasts", "0009_layout_refusal_reasons"),
         ("plants", "0034_production_import_job"),
@@ -188,5 +171,4 @@ class Migration(migrations.Migration):
                 name="retrospectiveunit_reason_chk",
             ),
         ),
-        migrations.RunPython(migrations.RunPython.noop, refuse_lossy_rollback),
     ]

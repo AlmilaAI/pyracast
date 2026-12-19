@@ -1,10 +1,8 @@
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import django.db.models.deletion
-from django.apps.registry import Apps
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
 import pyracast.db
@@ -91,142 +89,8 @@ def _provenance_breach(fields: tuple[str, ...]) -> str:
     )
 
 
-_ASSUMED_ARRAYS: dict[str, dict[str, Any]] = {
-    "tracking": {
-        "dc_share": Decimal("1.000000"),
-        "placement": "ground",
-        "mount": "single_axis",
-        "tilt": None,
-        "azimuth": None,
-        "axis_azimuth": 180.0,
-        "gcr": 0.45,
-        "max_angle": 55.0,
-        "backtrack": True,
-        "other_description": "",
-        "bifacial": None,
-        "bifaciality": None,
-        "gamma_pdc": -0.0035,
-        "thermal_class": "freestanding",
-        "provenance": {
-            "placement": "assumed",
-            "axis_azimuth": "assumed",
-            "gcr": "assumed",
-            "max_angle": "assumed",
-            "backtrack": "assumed",
-            "gamma_pdc": "assumed",
-            "thermal_class": "assumed",
-        },
-    },
-    "fixed": {
-        "dc_share": Decimal("1.000000"),
-        "placement": "ground",
-        "mount": "fixed",
-        "tilt": 30.0,
-        "azimuth": 180.0,
-        "axis_azimuth": None,
-        "gcr": None,
-        "max_angle": None,
-        "backtrack": None,
-        "other_description": "",
-        "bifacial": None,
-        "bifaciality": None,
-        "gamma_pdc": -0.0035,
-        "thermal_class": "freestanding",
-        "provenance": {
-            "placement": "assumed",
-            "tilt": "assumed",
-            "azimuth": "assumed",
-            "gamma_pdc": "assumed",
-            "thermal_class": "assumed",
-        },
-    },
-}
-
-
-def backfill_layout(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    alias = schema_editor.connection.alias
-    plant_model: Any = apps.get_model("plants", "Plant")
-    submission_model: Any = apps.get_model("plants", "PlantSubmission")
-    row_model: Any = apps.get_model("plants", "PlantCapacityRow")
-    array_model: Any = apps.get_model("plants", "PlantCapacityArray")
-    station_model: Any = apps.get_model("plants", "PlantCapacityStation")
-
-    plants = (
-        plant_model._default_manager.using(alias)
-        .filter(capacity_revisions__isnull=False)
-        .distinct()
-        .select_related("current_configuration")
-        .order_by("pk")
-    )
-    arrays_to_create: list[Any] = []
-    stations_to_create: list[Any] = []
-    for plant in plants:
-        cfg = plant.current_configuration
-        if cfg is not None:
-            mounting_type = cfg.mounting_type
-            inverter_ac = cfg.inverter_capacity_mw
-        else:
-            submission = submission_model._default_manager.using(alias).get(plant_id=plant.pk)
-            mounting_type = submission.mounting_type
-            inverter_ac = submission.inverter_capacity_mw
-
-        array_fields = _ASSUMED_ARRAYS[mounting_type]
-        plant_rows = list(
-            row_model._default_manager.using(alias)
-            .filter(capacity__plant_id=plant.pk)
-            .order_by("pk")
-        )
-        if inverter_ac is not None:
-            row_model._default_manager.using(alias).filter(
-                pk__in=[row.pk for row in plant_rows]
-            ).update(inverter_capacity_mw=inverter_ac)
-        for row in plant_rows:
-            arrays_to_create.append(array_model(row_id=row.pk, position=1, **array_fields))
-            if row.inverter_station_count is not None:
-                for number in range(1, row.inverter_station_count + 1):
-                    stations_to_create.append(station_model(row_id=row.pk, number=number))
-
-    array_model._default_manager.using(alias).bulk_create(arrays_to_create)
-    station_model._default_manager.using(alias).bulk_create(stations_to_create)
-
-
-def restore_configuration_mounting_and_ac(
-    apps: Apps, schema_editor: BaseDatabaseSchemaEditor
-) -> None:
-    alias = schema_editor.connection.alias
-    plant_model: Any = apps.get_model("plants", "Plant")
-    config_model: Any = apps.get_model("plants", "PlantConfiguration")
-    submission_model: Any = apps.get_model("plants", "PlantSubmission")
-    row_model: Any = apps.get_model("plants", "PlantCapacityRow")
-    array_model: Any = apps.get_model("plants", "PlantCapacityArray")
-
-    for plant in plant_model._default_manager.using(alias).order_by("pk"):
-        latest_row = (
-            row_model._default_manager.using(alias)
-            .filter(capacity__plant_id=plant.pk)
-            .order_by("-capacity__revision", "-first_day")
-            .first()
-        )
-        mounting_type = "fixed"
-        inverter_ac: float | None = None
-        if latest_row is not None:
-            inverter_ac = latest_row.inverter_capacity_mw
-            mounts = list(
-                array_model._default_manager.using(alias)
-                .filter(row_id=latest_row.pk)
-                .values_list("mount", flat=True)
-            )
-            if mounts == ["single_axis"]:
-                mounting_type = "tracking"
-        config_model._default_manager.using(alias).filter(plant_id=plant.pk).update(
-            mounting_type=mounting_type, inverter_capacity_mw=inverter_ac
-        )
-        submission_model._default_manager.using(alias).filter(plant_id=plant.pk).update(
-            mounting_type=mounting_type, inverter_capacity_mw=inverter_ac
-        )
-
-
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("plants", "0026_capacity_row_station_count"),
     ]
@@ -635,24 +499,6 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 choices=MOUNTING_TYPES, max_length=10, null=True, verbose_name="Mounting"
             ),
-        ),
-        migrations.RunSQL(
-            "ALTER TABLE plants_plantcapacityrow DISABLE TRIGGER plantcapacityrow_immutable",
-            [
-                "SET CONSTRAINTS ALL IMMEDIATE",
-                "ALTER TABLE plants_plantcapacityrow ENABLE TRIGGER plantcapacityrow_immutable",
-            ],
-        ),
-        migrations.RunPython(backfill_layout, restore_configuration_mounting_and_ac),
-        migrations.RunSQL(
-            [
-                "SET CONSTRAINTS ALL IMMEDIATE",
-                "ALTER TABLE plants_plantcapacityrow ENABLE TRIGGER plantcapacityrow_immutable",
-            ],
-            [
-                "SET CONSTRAINTS ALL IMMEDIATE",
-                "ALTER TABLE plants_plantcapacityrow DISABLE TRIGGER plantcapacityrow_immutable",
-            ],
         ),
         migrations.RemoveField(
             model_name="plantconfiguration",

@@ -1,11 +1,7 @@
 from typing import ClassVar
 
-from django.apps.registry import Apps
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-
-from pyracast.db import stored_rows
 
 REFUSALS = [
     ("too_few_members", "Too few members"),
@@ -23,22 +19,10 @@ REFUSALS = [
     ("attempts_exhausted", "Attempts exhausted"),
 ]
 REASON_VALUES = ["", *(value for value, _ in REFUSALS)]
-NEW_REFUSAL_REASONS = ("undeclared_array_direction", "missing_inverter_capacity")
-
-
-def refuse_new_refusal_reasons(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    if (
-        stored_rows(apps, schema_editor, "method_forecasts.RetrospectiveUnit")
-        .filter(reason__in=NEW_REFUSAL_REASONS)
-        .exists()
-    ):
-        raise RuntimeError(
-            "Cannot reverse method_forecasts/0009 while undeclared_array_direction or "
-            "missing_inverter_capacity rows exist in RetrospectiveUnit."
-        )
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("method_forecasts", "0008_unsupported_layout_reasons"),
         ("plants", "0028_open_blend_v3_and_layout_refusals"),
@@ -61,5 +45,4 @@ class Migration(migrations.Migration):
                 name="retrospectiveunit_reason_chk",
             ),
         ),
-        migrations.RunPython(migrations.RunPython.noop, refuse_new_refusal_reasons),
     ]

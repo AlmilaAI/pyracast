@@ -4,17 +4,16 @@ from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
 from pyracast import schema_objects
-from pyracast.db import refuse_lease_breaches
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("metering", "0002_epias_vocabulary_choices"),
         ("plants", "0002_plant_event_action_and_calibration_error_checks"),
     ]
 
     operations: ClassVar[list[Operation]] = [
-        refuse_lease_breaches("metering.epiascollectionjob", ["running"]),
         migrations.AddConstraint(
             model_name="epiascollectionjob",
             constraint=models.CheckConstraint(

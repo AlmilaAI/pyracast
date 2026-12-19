@@ -32,23 +32,10 @@ ACTIONS = [
 
 # A purge that started before this release lists what is left of its region; the rows an
 # earlier cycle removed are gone.
-FILL_STARTED_PURGES = """
-UPDATE regions_region AS region
-SET purge_plant_ids = ARRAY(
-        SELECT plant.id FROM plants_plant AS plant
-        WHERE plant.region_id = region.id ORDER BY plant.id
-    ),
-    purge_bindings = ARRAY(
-        SELECT account.provider || ':' || account.id || ':' || binding.site_id
-        FROM connections_sitebinding AS binding
-        JOIN connections_provideraccount AS account ON account.id = binding.provider_account_id
-        WHERE binding.region_id = region.id ORDER BY binding.id
-    )
-WHERE region.purge_started_at IS NOT NULL
-"""
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("connections", "0004_schema_naming_convention"),
         ("plants", "0001_initial"),
@@ -61,10 +48,6 @@ class Migration(migrations.Migration):
             name="auditevent_action_chk",
         ),
         # Reversing drops the creation events, which the earlier vocabulary refuses.
-        migrations.RunSQL(
-            migrations.RunSQL.noop,
-            "DELETE FROM regions_auditevent WHERE action = 'region_created'",
-        ),
         migrations.AlterField(
             model_name="auditevent",
             name="action",
@@ -87,7 +70,6 @@ class Migration(migrations.Migration):
             name="purge_bindings",
             field=ArrayField(models.TextField(), null=True, size=None),
         ),
-        migrations.RunSQL(FILL_STARTED_PURGES, migrations.RunSQL.noop),
         migrations.AddConstraint(
             model_name="region",
             constraint=models.CheckConstraint(

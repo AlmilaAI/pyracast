@@ -37,3 +37,10 @@ fail. Give each side of a comparison its own value, and assert the state the act
 changed, not one that already held. Assert exact public outcomes, not private call
 counts. Environment skips name the required resource; configured but
 unreachable dependencies should fail rather than silently skip.
+
+Write migration tests only for a migration that transforms, refuses or locks existing
+rows, only while it is the leaf, forward-only (empty to predecessor to leaf on
+disposable PostgreSQL, no reversal tests). Once production has applied it, retire its
+one-time data code, set `retired_data = True` on its `Migration` class and remove the
+test that only re-ran it in the same change so migration modules stay within the 5 %
+ceiling in `tests/test_pytest_shard.py`.

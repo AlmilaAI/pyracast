@@ -5,10 +5,9 @@ from django.conf import settings
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
-from pyracast.db import refuse_rows
-
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("hosted_weather", "0001_initial"),
         ("plants", "0031_open_blend_v4"),
@@ -47,11 +46,6 @@ class Migration(migrations.Migration):
             model_name="plantmethodfacts",
             name="reason",
             field=models.TextField(blank=True, default=""),
-        ),
-        refuse_rows(
-            "plants.PlantMethodFacts",
-            lambda _: models.Q(actor__isnull=True) | models.Q(reason__regex=r"^\s*$"),
-            "person method facts require an actor and non-blank reason",
         ),
         migrations.AddConstraint(
             model_name="plantmethodfacts",

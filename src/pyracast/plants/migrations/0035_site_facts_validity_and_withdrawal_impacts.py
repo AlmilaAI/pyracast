@@ -9,6 +9,7 @@ from pyracast.schema_objects import operations
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("hosted_weather", "0015_weather_withdrawals"),
         ("plants", "0034_production_import_job"),
@@ -213,23 +214,6 @@ class Migration(migrations.Migration):
                 fields=("withdrawal", "recorded_issue_id"),
                 name="withdrawalissueimpact_withdrawal_issue_uniq",
             ),
-        ),
-        migrations.RunSQL(
-            """
-            ALTER TABLE plants_plantmethodfacts DISABLE TRIGGER plantmethodfacts_immutable;
-            UPDATE plants_plantmethodfacts f
-               SET site_location_change_id = (
-                   SELECT c.id FROM regions_regionlocationchangerequest c
-                   JOIN plants_plant p ON p.region_id = c.region_id
-                   WHERE p.id = f.plant_id AND c.status = 'approved'
-                     AND c.reviewed_at <= f.recorded_at
-                     AND (c.latitude, c.longitude) = (f.latitude, f.longitude)
-                   ORDER BY c.id DESC LIMIT 1
-               );
-            SET CONSTRAINTS ALL IMMEDIATE;
-            ALTER TABLE plants_plantmethodfacts ENABLE TRIGGER plantmethodfacts_immutable;
-            """,
-            migrations.RunSQL.noop,
         ),
         *operations("plants", "0035_site_facts_validity_and_withdrawal_impacts"),
     ]

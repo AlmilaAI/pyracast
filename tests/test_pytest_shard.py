@@ -1488,7 +1488,7 @@ def test_committed_durations_balance_twenty_parts_within_fifteen_percent(
     ):
         assert equal_share_load <= ceiling, (index, equal_share_load, mean)
         assert proportional_load <= ceiling, (index, proportional_load, mean)
-    assert piece_counts["tests/test_invariant_migrations.py"] == 2
+    assert piece_counts["tests/test_workspace_isolation.py"] == 3
 
 
 def migration_weight_share(weights: Mapping[str, Fraction]) -> tuple[Fraction, Fraction]:
@@ -1541,7 +1541,7 @@ def test_migration_share_ceiling_allows_five_percent_and_refuses_above(
     assert (migration_weight * 20 <= total_weight) is within_ceiling
 
 
-VOCABULARY = "tests/test_vocabulary_migrations.py"
+LEDGER = "tests/test_ledgered_migrations.py"
 
 
 def collected_timeouts(
@@ -1603,15 +1603,13 @@ def test_migration_modules_get_their_own_time_limit(tmp_path: Path) -> None:
     assert config["faulthandler_timeout"] == 300
     assert config["timeout_method"] == "thread"
 
-    invariants = "tests/test_invariant_migrations.py"
-    ledger = "tests/test_ledgered_migrations.py"
+    retired = "tests/test_retired_history_migrations.py"
     ordinary = "tests/test_update_clock.py"
-    markers = collected_timeouts(tmp_path, VOCABULARY, invariants, ledger, ordinary)
+    markers = collected_timeouts(tmp_path, LEDGER, retired, ordinary)
     assert {
-        f"{VOCABULARY}::test_vocabulary_migrations_keep_conforming_rows_and_reverse",
-        f"{invariants}::test_invariant_migrations_repair_the_named_rows_and_reverse",
-        f"{ledger}::test_every_other_migration_is_applied_as_django_applies_it[fake]",
-        f"{ledger}::test_the_migrate_command_applies_with_the_ledgered_executor_only_while_it_runs",
+        f"{LEDGER}::test_every_other_migration_is_applied_as_django_applies_it[fake]",
+        f"{LEDGER}::test_the_migrate_command_applies_with_the_ledgered_executor_only_while_it_runs",
+        f"{retired}::test_backward_plans_unapplying_retired_data_migrations_are_refused",
     } <= markers.keys()
     for node, timeouts in markers.items():
         assert timeouts == ([] if node.startswith(f"{ordinary}::") else [[[900], {}]]), node
@@ -1649,8 +1647,8 @@ def test_migration_timeout_respects_explicit_settings(
             "        item.add_marker(pytest.mark.timeout(1200))\n",
             encoding="utf-8",
         )
-    markers = collected_timeouts(tmp_path, VOCABULARY, options=options, **environment)
-    assert len(markers) == 12
+    markers = collected_timeouts(tmp_path, LEDGER, options=options, **environment)
+    assert len(markers) == 11
     for node, timeouts in markers.items():
         assert timeouts == ([] if expected is None else [[[expected], {}]]), node
 
@@ -1674,8 +1672,8 @@ def test_migration_timeout_leaves_disabled_or_longer_limits_alone(
         encoding="utf-8",
     )
     options += ("-c", str(config), "--rootdir", str(Path(__file__).resolve().parents[1]))
-    markers = collected_timeouts(tmp_path, VOCABULARY, options=options)
-    assert len(markers) == 12
+    markers = collected_timeouts(tmp_path, LEDGER, options=options)
+    assert len(markers) == 11
     for node, timeouts in markers.items():
         assert timeouts == [], node
 

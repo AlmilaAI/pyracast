@@ -1,128 +1,18 @@
-from datetime import datetime, timedelta
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import django.contrib.postgres.fields
 import django.db.models.deletion
 import django.db.models.functions.comparison
 import django.db.models.functions.math
 import django.db.models.lookups
-from django.apps.registry import Apps
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-from django.utils import timezone
 
 from pyracast import schema_objects
-from pyracast.db import stored_rows
-from pyracast.forecast_method.contract import Site
-from pyracast.forecast_method.weather_selection import daylight_starts
-from pyracast.hosted_weather.contracts import contract_sha256
-from pyracast.hosted_weather.plan import run_published_at
-from pyracast.openmeteo.series import HOUR, Model
-
-DAY = timedelta(days=1)
-
-
-def _usable(row: Any) -> bool:
-    mask = (
-        int(row.ghi_mask, 16)
-        & int(row.dni_mask, 16)
-        & int(row.dhi_mask, 16)
-        & int(row.temperature_2m_mask, 16)
-    )
-    run = row.run
-    if not mask or not (
-        -90 <= run.cell_latitude <= 90
-        and -180 <= run.cell_longitude <= 180
-        and -12000 <= run.elevation_m < 44331
-    ):
-        return False
-    site = Site(float(run.latitude), float(run.longitude), run.elevation_m)
-    return bool(
-        daylight_starts(
-            site, tuple(run.first_hour + i * HOUR for i in range(run.hour_count) if mask & 1 << i)
-        )
-    )
-
-
-def _matching(evidence: models.QuerySet[Any], item: Any) -> models.QuerySet[Any]:
-    return evidence.select_related("run").filter(
-        contract_sha256=item.contract_sha256,
-        run__latitude=item.latitude,
-        run__longitude=item.longitude,
-        run__mode=item.mode,
-        run__model=item.model,
-        run__kind=item.kind,
-        run__first_hour=item.first_hour,
-    )
-
-
-def _carry_markers(
-    load: Any, items: models.QuerySet[Any], evidence: models.QuerySet[Any], now: datetime
-) -> None:
-    for key, marker in load.set_aside.items():
-        model, kind, stamp = key.split("/")
-        start = datetime.fromisoformat(stamp)
-        due = now
-        if kind == "single_run":
-            if not marker.get("deferred_until"):
-                continue
-            due = min(
-                datetime.fromisoformat(marker["deferred_until"]),
-                run_published_at(Model(model), start) + DAY,
-            )
-            if due <= now:
-                continue
-        elif not marker.get("recheck_at"):
-            continue
-        fields = dict(
-            latitude=load.latitude,
-            longitude=load.longitude,
-            mode=load.mode,
-            model=model,
-            kind=kind,
-            first_hour=start,
-            contract_sha256=contract_sha256(load.mode, model, kind),
-        )
-        existing = items.filter(**fields).first()
-        item = existing or items.model(**fields)
-        matches = _matching(evidence, item)
-        if kind != "single_run":
-            if existing or matches.exists():
-                continue
-            item.cause = "legacy_ambiguous_recheck"
-        else:
-            if item.cause == "mature_unusable_stored" or any(_usable(row) for row in matches):
-                continue
-            item.cause = "young_deferral"
-            due = max(item.due_at or due, due)
-        item.due_at = due
-        item.recorded_at = item.recorded_at or load.created_at
-        item.save(using=items.db)
-
-
-def classify_history(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    items = stored_rows(apps, schema_editor, "hosted_weather.HostedRunRecheck")
-    loads = stored_rows(apps, schema_editor, "hosted_weather.WeatherHistoryLoad")
-    evidence = stored_rows(apps, schema_editor, "hosted_weather.HostedRunEvidence")
-    now = timezone.now()
-    for item in items.order_by("pk").iterator(chunk_size=500):
-        matches = _matching(evidence, item)
-        if any(_usable(row) for row in matches):
-            continue
-        if any(row.run.fetched_at >= item.first_hour + DAY for row in matches):
-            item.cause = "mature_unusable_stored"
-            item.due_at = item.recorded_at + 30 * DAY
-            item.last_validated_outcome = "stored_unusable"
-        else:
-            item.cause = "legacy_ambiguous_recheck"
-            item.due_at = now
-        item.save(using=items.db)
-    for load in loads.exclude(set_aside={}).order_by("pk").iterator(chunk_size=500):
-        _carry_markers(load, items, evidence, now)
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("hosted_weather", "0005_hosted_weather_contracts_and_availability"),
     ]
@@ -1088,7 +978,6 @@ class Migration(migrations.Migration):
                 name="weatherpurchaseattempt_refund_chk",
             ),
         ),
-        migrations.RunPython(classify_history, migrations.RunPython.noop),
         migrations.RemoveField(
             model_name="weatherhistoryload",
             name="set_aside",

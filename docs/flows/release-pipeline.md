@@ -16,15 +16,13 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   runs `main` in full once. CI's first job, Release and Sonar main judge this one proof (`prove_landing`); a
   fact that cannot be read proves nothing.
 - `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
-  exists, the first attempt of a Release that CI started exits 3 there and changes nothing (a claimed restore
-  exits 2 first); only an operator's dispatch or re-run installs over a held maintenance, or an automatic
-  Release's own second try over the maintenance its admitted first try began. A held Release does not run
-  again when the host's recovery timer later ends the maintenance.
-- A unit that ends without a status, a lost stage or a lock timeout gives 75; the job then runs the same
-  release once more, which refuses while `/var/lib/pyracast/release-run` records that a reset-helper
-  command withdrew that run's claim before its first change. Stop a release unit with `systemctl stop`,
-  never SIGKILL: a migration that outlives its killed client keeps its lock, and the second try ends 1 at
-  `migrate --plan`.
+  exists, CI's first Release try exits 3 without changes (a claimed restore exits 2 first); only an
+  operator's dispatch or re-run installs over held maintenance, or an automatic Release's second try over
+  the maintenance its first try began. A held Release does not re-run when recovery ends maintenance.
+- A unit ending without status, a lost stage or a lock timeout exits 75; the job retries once, which
+  refuses if `/var/lib/pyracast/release-run` records a reset-helper withdrawal before its first change. Stop
+  a release unit with `systemctl stop`, never SIGKILL: a migration outliving its killed client keeps its
+  lock, failing the second try with 1 at `migrate --plan`.
 - A release under an earlier marker first starts the PostgreSQL container, which a clean shutdown stopped.
 - A Release's `run-name` names the commit it judges; landing tools read it there, because a `workflow_run`
   head can be newer.
@@ -59,8 +57,10 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   forward retry continues there. It must never end its own transaction (no `COMMIT` or `ROLLBACK` in
   `RunSQL`) and writes only through the migration's connection, or its ledger row is no longer part of its
   commit. A non-atomic migration must be written to repeat; a guard test names each one.
-- `migrate` refuses a ledger that names a project migration no longer on disk, because Django would treat
-  replaced history as migrated; recover with [DEPLOYMENT.md](../DEPLOYMENT.md#database-reset-and-restore).
+- `migrate` refuses a ledger naming a project migration no longer on disk, a non-empty database missing
+  retired-data migrations (a database partly built with targeted `migrate` must be recreated), and any
+  backward plan that would unapply a retired-data migration; recover with
+  [DEPLOYMENT.md](../DEPLOYMENT.md#database-reset-and-restore).
 - Only the owner role runs DDL and writes the ledger. Neither role may create at database level, so an
   extension goes into `deploy/bootstrap.sql`, which runs on every release and must stay idempotent.
 - What a model change regenerates: [ARCHITECTURE.md](../ARCHITECTURE.md#database).

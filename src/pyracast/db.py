@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -20,53 +20,6 @@ def stored_rows(
         schema_editor.connection.alias
     )
     return rows
-
-
-def refuse_values_outside(
-    model: str, lookup: str, allowed: Collection[str], *, scope: models.Q | None = None
-) -> migrations.RunPython:
-    """Fail the migration before a vocabulary CHECK is added while stored rows violate it.
-
-    The migration is atomic, so the failure changes nothing; no row is rewritten or deleted.
-    """
-
-    def refuse(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-        rows = stored_rows(apps, schema_editor, model)
-        found = sorted(
-            {
-                repr(value)
-                for value in rows.filter(scope or models.Q())
-                .exclude(**{f"{lookup}__in": list(allowed)})
-                .values_list(lookup, flat=True)
-                .distinct()
-            }
-        )
-        if found:
-            table = rows.model._meta.db_table
-            raise ValueError(
-                f"{table}.{lookup} holds values outside its vocabulary: {', '.join(found)}. "
-                "Correct these rows and migrate again; nothing was changed."
-            )
-
-    return migrations.RunPython(refuse, migrations.RunPython.noop)
-
-
-def refuse_rows(
-    model: str, violating: Callable[[type[models.Model]], models.Q], rule: str
-) -> migrations.RunPython:
-    """Fail the atomic migration before a constraint is added while stored rows break it; no
-    row is rewritten or deleted."""
-
-    def refuse(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-        rows = stored_rows(apps, schema_editor, model)
-        found = sorted(rows.filter(violating(rows.model)).values_list("pk", flat=True))
-        if found:
-            raise ValueError(
-                f"{rows.model._meta.db_table} holds {len(found)} row(s) that break the rule "
-                f"'{rule}': ids {found}. Correct these rows and migrate again; nothing was changed."
-            )
-
-    return migrations.RunPython(refuse, migrations.RunPython.noop)
 
 
 class RenameInPlace(Operation):
@@ -191,12 +144,6 @@ def _lock_sql(schema_editor: BaseDatabaseSchemaEditor, model: type[models.Model]
     return f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"
 
 
-def fire_deferred_checks(schema_editor: BaseDatabaseSchemaEditor) -> None:
-    """PostgreSQL refuses ALTER TABLE on a table with pending deferred-key events, so a data
-    repair runs them before the migration adds its constraint."""
-    schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
-
-
 def _lease_rule(leased: Collection[str], kept: Collection[str]) -> models.Q:
     held = models.Q(lease_token__isnull=False, lease_expires_at__isnull=False)
     free = models.Q(lease_token__isnull=True, lease_expires_at__isnull=True)
@@ -208,17 +155,6 @@ def lease_check(leased: Collection[str], *, kept: Collection[str] = ()) -> model
     """A lease is held, with both columns, by every row in a leased status; a kept status may
     still hold the lease of its last owner; every other status holds none."""
     return models.CheckConstraint(condition=_lease_rule(leased, kept), name="%(class)s_lease_chk")
-
-
-def refuse_lease_breaches(
-    model: str, leased: Collection[str], *, kept: Collection[str] = ()
-) -> migrations.RunPython:
-    return refuse_rows(
-        model,
-        lambda _: ~_lease_rule(leased, kept),
-        "both lease columns are held together, always by a leased status and otherwise only "
-        "by a kept one",
-    )
 
 
 def choices_check(

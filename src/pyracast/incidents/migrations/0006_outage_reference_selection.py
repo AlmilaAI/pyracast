@@ -6,6 +6,7 @@ from django.db.migrations.operations.base import Operation
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("incidents", "0005_outage_detection"),
         ("metering", "0005_epias_connection_revisions"),
@@ -103,17 +104,5 @@ class Migration(migrations.Migration):
                 ),
                 name="outagereferencedecision_source_chk",
             ),
-        ),
-        migrations.RunSQL(
-            """
-            UPDATE incidents_outagedetectionscan
-               SET data_status = 'reference_unverified'
-             WHERE data_status <> 'unsupported_configuration'
-            """,
-            """
-            UPDATE incidents_outagedetectionscan
-               SET data_status = 'pending'
-             WHERE data_status = 'reference_unverified'
-            """,
         ),
     ]

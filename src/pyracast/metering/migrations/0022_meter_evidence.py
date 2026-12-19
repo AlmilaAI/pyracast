@@ -1,98 +1,17 @@
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import django.db.models.deletion
 import django.db.models.lookups
-from django.apps.registry import Apps
 from django.conf import settings
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-from django.utils import timezone
 
 import pyracast.db
 from pyracast import schema_objects
 
 
-def _head_evidence(connection: Any) -> tuple[str, int | None, list[dict[str, Any]]]:
-    identifier = connection.settlement_plant_id
-    if identifier is not None and identifier > 0:
-        return "established", identifier, []
-    candidates = connection.settlement_candidates
-    if (
-        isinstance(candidates, list)
-        and len(candidates) >= 2
-        and all(
-            isinstance(row, dict)
-            and row.get("directory") == "settlement"
-            and type(row.get("id")) is int
-            and row["id"] > 0
-            and isinstance(row.get("name"), str)
-            for row in candidates
-        )
-    ):
-        return (
-            "ambiguous",
-            None,
-            sorted(
-                (
-                    {"directory": "settlement", "id": row["id"], "name": row["name"]}
-                    for row in candidates
-                ),
-                key=lambda row: row["id"],
-            ),
-        )
-    if candidates != []:
-        print(f"EPIAS meter evidence: connection {connection.pk} malformed settlement candidates.")
-    return "unknown", None, []
-
-
-def seed_evidence(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    revisions = list(
-        pyracast.db.stored_rows(apps, schema_editor, "metering.EpiasConnectionRevision")
-        .select_related("connection")
-        .order_by("connection_id", "revision")
-    )
-    heads = {row.connection_id: row for row in revisions}
-    known_at = max([timezone.now(), *(row.connected_at for row in revisions)])
-    evidence = pyracast.db.stored_rows(apps, schema_editor, "metering.EpiasMeterEvidence")
-    for row in revisions:
-        connection = row.connection
-        candidates: list[dict[str, Any]]
-        outcome, identifier, candidates = "unknown", None, []
-        if row is heads[row.connection_id]:
-            if (row.revision, row.eic, row.provider_plant_id) == (
-                connection.revision,
-                connection.eic,
-                connection.provider_plant_id,
-            ):
-                outcome, identifier, candidates = _head_evidence(connection)
-            else:
-                print(
-                    f"EPIAS meter evidence: connection {connection.pk} "
-                    f"head mismatch at revision {row.revision}."
-                )
-        evidence.create(
-            connection_id=connection.pk,
-            connection_revision_id=row.pk,
-            entry_kind="opening",
-            source="migration_seed",
-            outcome=outcome,
-            settlement_plant_id=identifier,
-            settlement_candidates=candidates,
-            observed_at=row.connected_at,
-            effective_at=row.connected_at,
-            known_at=known_at,
-        )
-    for missing in (
-        pyracast.db.stored_rows(apps, schema_editor, "metering.EpiasConnection")
-        .exclude(pk__in=heads.keys())
-        .values_list("pk", flat=True)
-    ):
-        print(f"EPIAS meter evidence: connection {missing} head mismatch without a revision.")
-    pyracast.db.fire_deferred_checks(schema_editor)
-
-
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("metering", "0021_market_confirmation"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
@@ -486,6 +405,5 @@ class Migration(migrations.Migration):
                 name="epiasmeterevidence_resolves_source_chk",
             ),
         ),
-        migrations.RunPython(seed_evidence, migrations.RunPython.noop),
         *schema_objects.operations("metering", "0022_meter_evidence"),
     ]

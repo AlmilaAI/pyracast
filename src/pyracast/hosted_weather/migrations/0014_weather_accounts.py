@@ -1,9 +1,5 @@
-import calendar
-import json
-import re
-from datetime import UTC, date
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import django.contrib.postgres.constraints
 import django.contrib.postgres.fields.ranges
@@ -21,66 +17,14 @@ from pyracast import schema_objects
 from pyracast.db import stored_rows
 
 
-def monthly_edit(message: str) -> bool:
-    for pattern in (
-        r"Weather history call limits changed from \d+ per load and (\d+) "
-        r"per month to \d+ per load and (\d+) per month\.",
-        r"Weather call limits \(initial, repairs, monthly\) "
-        r"changed from \(\d+, \d+, (\d+)\) to \(\d+, \d+, (\d+)\)\.",
-    ):
-        if match := re.fullmatch(pattern, message):
-            return match[1] != match[2]
-    try:
-        entries = json.loads(message)
-    except ValueError:
-        return False
-    return isinstance(entries, list) and any(
-        isinstance(entry, dict)
-        and isinstance(change := entry.get("changed"), dict)
-        and isinstance(fields := change.get("fields"), list)
-        and "calls_per_month" in fields
-        for entry in entries
-    )
-
-
 def transfer(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    def rows(name: str) -> models.QuerySet[Any]:
-        return stored_rows(apps, schema_editor, "hosted_weather." + name)
-
     now = timezone.now()
-    settings, _ = rows("WeatherHistorySettings").get_or_create(pk=1)
-    messages = (
-        stored_rows(apps, schema_editor, "admin.LogEntry")
-        .filter(
-            content_type__app_label="hosted_weather",
-            content_type__model="weatherhistorysettings",
-            action_flag=2,
-            object_id="1",
-        )
-        .values_list("change_message", flat=True)
-    )
-    if settings.calls_per_month >= 1_000_000:
-        review = "reviewed"
-    elif any(monthly_edit(message) for message in messages):
-        review = "deliberate_lower"
-    elif settings.calls_per_month == 10000:
-        review = "seeded_default"
-    else:
-        review = "pending_review"
-    rows("WeatherHistorySettings").update(monthly_guard_review=review)
-    hold = rows("WeatherHistoryHold").first()
-    services = {}
+    services = stored_rows(apps, schema_editor, "hosted_weather.WeatherService")
+    terms = stored_rows(apps, schema_editor, "hosted_weather.WeatherTerms")
     for mode in ("paid", "free"):
         paid = mode == "paid"
-        feedback = rows("WeatherLiveFeedback").filter(mode=mode)
-        latest = feedback.order_by("-slot_at", "-pk").first()
-        until = feedback.aggregate(last=models.Max("blocked_until"))["last"]
-        if paid and hold and hold.until:
-            until = max(until or hold.until, hold.until)
-        service = rows("WeatherService").create(
-            mode=mode, unverified_opening_weight=100000 if paid else None, rate_limited_until=until
-        )
-        service.active_terms = rows("WeatherTerms").create(
+        service = services.create(mode=mode, unverified_opening_weight=100000 if paid else None)
+        service.active_terms = terms.create(
             service=service,
             version=1,
             verified=not paid,
@@ -95,121 +39,12 @@ def transfer(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             recorded_at=now,
             effective_from=now,
         )
-        if (paid and hold and hold.access_refused) or (latest and latest.access_refused):
-            opened = max(
-                value
-                for value in (
-                    hold.access_refused_at if paid and hold else None,
-                    latest.slot_at if latest and latest.access_refused else None,
-                )
-                if value
-            )
-            service.incident_sequence = 1
-            rows("WeatherIncident").create(
-                service=service,
-                kind="unknown_denial",
-                scope="account",
-                scope_key="account",
-                generation=1,
-                credential_generation=1,
-                opened_at=opened,
-                last_observed_at=opened,
-            )
-        service.save()
-        services[mode] = service
-
-    def usage_day(month: date) -> date:
-        last = month.replace(day=calendar.monthrange(month.year, month.month)[1])
-        return max(month, min(last, now.date()))
-
-    usage = rows("WeatherUsage")
-    for old in rows("WeatherHistoryAllowance"):
-        usage.create(
-            service=services["paid"],
-            utc_date=usage_day(old.month),
-            usage_class="history_entry",
-            calls=old.calls,
-            billed_weight=old.calls,
-        )
-    attempts = rows("WeatherPurchaseAttempt")
-    mornings = (
-        attempts.filter(
-            buyer="morning", armed_at__isnull=False, status__in=["settled", "expired_in_flight"]
-        )
-        .annotate(day=models.functions.TruncDate("armed_at", tzinfo=UTC))
-        .values("day", "item__mode")
-        .annotate(
-            calls=models.Count("pk"),
-            uncertain=models.Count("pk", filter=models.Q(status="expired_in_flight")),
-        )
-    )
-    for group in mornings:
-        usage.create(
-            service=services[group["item__mode"]],
-            utc_date=group["day"],
-            usage_class="morning",
-            calls=group["calls"],
-            billed_weight=group["calls"],
-            ambiguous_calls=group["uncertain"],
-            ambiguous_weight=group["uncertain"],
-        )
-    for attempt in attempts.filter(status__in=("reserved", "armed")).select_related("item"):
-        item = attempt.item
-        service = services[item.mode]
-        point = {}
-        if attempt.debit_month:
-            day = usage_day(attempt.debit_month)
-            bucket = (
-                rows("WeatherFeed")
-                .filter(pending_attempt_token=attempt.token)
-                .values_list("pending_attempt_bucket", flat=True)
-                .first()
-                or "entry"
-            )
-            point = dict(
-                point_latitude=item.latitude,
-                point_longitude=item.longitude,
-                point_mode=item.mode,
-                charge_bucket=bucket,
-                debit_month=attempt.debit_month,
-            )
-            category = "history_" + bucket
-            if bucket != "entry":
-                usage.filter(service=service, utc_date=day, usage_class="history_entry").update(
-                    calls=models.F("calls") - 1, billed_weight=models.F("billed_weight") - 1
-                )
-        else:
-            day = (attempt.armed_at or attempt.reserved_at).astimezone(UTC).date()
-            category = "morning"
-        if category != "history_entry":
-            total, _ = usage.get_or_create(service=service, utc_date=day, usage_class=category)
-            total.calls += 1
-            total.billed_weight += 1
-            total.save()
-        endpoint = "single_runs" if item.kind == "single_run" else "previous_runs"
-        rows("WeatherReceipt").create(
-            token=attempt.token,
-            attempt=attempt,
-            service=service,
-            terms=service.active_terms,
-            credential_generation=1,
-            utc_date=day,
-            usage_class=category,
-            purpose=attempt.purpose,
-            endpoint=endpoint,
-            exchange_kind=endpoint,
-            estimated_weight=1,
-            billed_weight=1,
-            status=attempt.status,
-            possible_transmission=bool(attempt.armed_at),
-            reserved_at=attempt.reserved_at,
-            armed_at=attempt.armed_at,
-            expires_at=attempt.claim_expires_at,
-            **point,
-        )
+        service.save(using=schema_editor.connection.alias, update_fields=("active_terms",))
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
+
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("admin", "0003_logentry_add_action_flag_choices"),
         ("hosted_weather", "0013_weather_grid_changes"),

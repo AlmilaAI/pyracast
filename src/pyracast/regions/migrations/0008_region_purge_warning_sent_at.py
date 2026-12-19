@@ -5,6 +5,7 @@ from django.db.migrations.operations.base import Operation
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("regions", "0007_audit_region_resubmitted"),
     ]
@@ -16,9 +17,5 @@ class Migration(migrations.Migration):
             model_name="region",
             name="purge_warning_sent_at",
             field=models.DateTimeField(null=True),
-        ),
-        migrations.RunSQL(
-            "UPDATE regions_region SET purge_warning_sent_at = now() WHERE deleted_at IS NOT NULL",
-            migrations.RunSQL.noop,
         ),
     ]

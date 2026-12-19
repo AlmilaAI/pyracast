@@ -1,14 +1,11 @@
-import importlib
 from datetime import date, timedelta
 from typing import cast
 
 import pytest
 from allauth.account.models import EmailAddress
-from django.apps import apps
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection as db_connection
 from django.db import transaction
 from django.test import Client
 from django.urls import reverse
@@ -87,7 +84,6 @@ from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.market_directory import UNRELATED, check_proposal, publish
-from tests.support.meter_periods import seed_revision
 from tests.support.metering import connect
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -1188,38 +1184,6 @@ def test_configure_plant_code_option_boundaries(capsys: pytest.CaptureFixture[st
     call_command("configure_plant", *base_args, "--eic", conn.eic)
     out = capsys.readouterr().out
     assert "Code version " in out
-
-
-def test_backfill_code_runs_refuses_ambiguous_configuration_revisions() -> None:
-    _, plant, op = _make_approved_plant("MigrationRefusalBoundary")
-    conn = connect(plant, op, identity=EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar"))
-    now = timezone.now()
-    EpiasConnection.objects.filter(pk=conn.pk).update(revision=2)
-    seed_revision(
-        connection=conn,
-        revision=2,
-        provider_plant_id=8,
-        eic=CODE_B,
-        connected_at=now + timedelta(minutes=1),
-        meter_period_start=2,
-        code_run_start=2,
-    )
-    EpiasConnection.objects.filter(pk=conn.pk).update(revision=3)
-    seed_revision(
-        connection=conn,
-        revision=3,
-        provider_plant_id=7,
-        eic=conn.eic,
-        connected_at=now + timedelta(minutes=2),
-        meter_period_start=3,
-        code_run_start=3,
-    )
-    migration = importlib.import_module("pyracast.plants.migrations.0029_plant_code_run")
-    with (
-        db_connection.schema_editor() as schema_editor,
-        pytest.raises(ValueError, match="refused_config_multiple_code_runs=1"),
-    ):
-        migration.backfill_code_runs(apps, schema_editor)
 
 
 def test_trash_restore_without_connection_and_with_open_proposal_only() -> None:

@@ -7,38 +7,21 @@ from django.conf import settings
 from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-from django.db.models.functions import Coalesce
 
 from pyracast import schema_objects
-from pyracast.db import fire_deferred_checks
+from pyracast.db import stored_rows
 
 
 def initialize_directories(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     now = django.utils.timezone.now()
-    heads = apps.get_model("metering", "DirectoryHead").objects
+    heads = stored_rows(apps, schema_editor, "metering.DirectoryHead")
     for scope in ("realtime", "settlement"):
         heads.create(scope=scope, updated_at=now)
-    proposals = apps.get_model("metering", "PlantCodeProposal").objects
-    proposals.update(requested_at=Coalesce("proposed_at", "available_at"))
-    proposals.filter(outcome="failed", retired_at__isnull=True).update(
-        outcome="pending",
-        requested_at=now,
-        available_at=now,
-        looked_up_at=None,
-        provider_plant_id=None,
-        settlement_plant_id=None,
-        epias_name="",
-        candidates=[],
-        operator_verified=False,
-    )
-    proposals.filter(outcome="failed", retired_at__isnull=False).update(outcome="pending")
-    apps.get_model("metering", "MarketAccount").objects.filter(
-        kind__in=("look_up_eic", "refresh_settlement_directory")
-    ).update(kind="", work_id=None, reserved_until=None, lease_token=None, lease_expires_at=None)
-    fire_deferred_checks(schema_editor)
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
+
     dependencies: ClassVar = [
         ("metering", "0022_meter_evidence"),
         ("plants", "0034_production_import_job"),

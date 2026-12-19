@@ -481,11 +481,7 @@ def test_interrupted_bootstrap_with_non_seed_or_over_limit_seed_rows_is_refused(
         db = connections[alias]
         with db.cursor() as cursor:
             if mutation == "non_seed_tenant":
-                cursor.execute(
-                    "INSERT INTO accounts_tenant "
-                    "(name, is_internal, designation_revision, created_at) "
-                    "VALUES ('Injected', false, 1, now())"
-                )
+                cursor.execute("INSERT INTO accounts_tenant (name) VALUES ('Injected')")
             elif mutation == "non_seed_content_type":
                 cursor.execute(
                     "INSERT INTO django_content_type (app_label, model) "
@@ -848,3 +844,101 @@ def test_complete_ledger_populated_database_plans_future_schema_migration_withou
             or "relkind IN ('r', 'p')" in statement
             for statement in executed
         )
+
+
+def test_empty_disposable_database_migrates_from_zero() -> None:
+    with _disposable_alias("zero") as (alias, _):
+        db = connections[alias]
+        call_command("migrate", database=alias, interactive=False, verbosity=0)
+        catalog = read_catalog(db)
+        assert differences(catalog, _recorded_catalog()) == []
+        assert serialized(catalog).encode("utf-8") == SNAPSHOT.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("app", "migration", "expected_counts", "hold_present"),
+    [
+        pytest.param(
+            "hosted_weather",
+            "0003_weather_history",
+            {
+                "hosted_weather_weatherhistorysettings": 1,
+                "hosted_weather_weatherhistoryhold": 1,
+            },
+            True,
+            id="hosted_weather-0003",
+        ),
+        pytest.param(
+            "hosted_weather",
+            "0012_weather_extensions",
+            {
+                "hosted_weather_weatherhistorysettings": 1,
+                "hosted_weather_weatherhistoryhold": 1,
+                "hosted_weather_weatherarchivefloor": 8,
+            },
+            True,
+            id="hosted_weather-0012",
+        ),
+        pytest.param(
+            "hosted_weather",
+            "0014_weather_accounts",
+            {
+                "hosted_weather_weatherhistorysettings": 1,
+                "hosted_weather_weatherarchivefloor": 8,
+                "hosted_weather_weatherservice": 2,
+                "hosted_weather_weatherterms": 2,
+            },
+            False,
+            id="hosted_weather-0014",
+        ),
+        pytest.param(
+            "metering",
+            "0012_production_admission",
+            {"metering_marketaccount": 1},
+            None,
+            id="metering-0012",
+        ),
+        pytest.param(
+            "metering",
+            "0023_shared_market_directory",
+            {"metering_marketaccount": 1, "metering_directoryhead": 2},
+            None,
+            id="metering-0023",
+        ),
+    ],
+)
+def test_interrupted_fresh_bootstrap_after_each_seed_resumes_cleanly(
+    app: str,
+    migration: str,
+    expected_counts: dict[str, int],
+    hold_present: bool | None,
+) -> None:
+    db_name = _new_db_name("resume")
+    _create_database(db_name)
+    try:
+        killed = _run_bootstrap_kill(db_name, app, migration)
+        assert killed.returncode == 137, killed.stdout + killed.stderr
+
+        with _connected_alias(db_name) as alias:
+            db = connections[alias]
+            applied = set(_ledger_keys(db))
+            assert (app, migration) in applied
+            tables = set(_public_tables(db))
+            if hold_present is True:
+                assert "hosted_weather_weatherhistoryhold" in tables
+            elif hold_present is False:
+                assert "hosted_weather_weatherhistoryhold" not in tables
+            with db.cursor() as cursor:
+                if "django_content_type" in tables:
+                    cursor.execute("SELECT count(*) FROM django_content_type")
+                    assert cursor.fetchone() == (0,)
+                for table, expected in expected_counts.items():
+                    cursor.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
+                    assert cursor.fetchone() == (expected,), table
+
+            call_command("migrate", database=alias, interactive=False, verbosity=0)
+            catalog = read_catalog(db)
+            assert differences(catalog, _recorded_catalog()) == []
+            assert serialized(catalog).encode("utf-8") == SNAPSHOT.read_bytes()
+    finally:
+        _drop_database(db_name)

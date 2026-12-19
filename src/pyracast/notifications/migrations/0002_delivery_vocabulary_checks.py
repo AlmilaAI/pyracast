@@ -3,8 +3,6 @@ from typing import ClassVar
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
-from pyracast.db import refuse_values_outside
-
 LAST_ERRORS = [
     "",
     "missed_schedule",
@@ -34,6 +32,7 @@ KINDS = ["current", "saved_complete", "saved_partial", "unavailable"]
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("connections", "0002_initial"),
         ("forecasts", "0002_collection_endpoint_and_request_purpose_checks"),
@@ -89,7 +88,6 @@ class Migration(migrations.Migration):
                 max_length=20,
             ),
         ),
-        refuse_values_outside("notifications.notificationdelivery", "last_error", LAST_ERRORS),
         migrations.AddConstraint(
             model_name="notificationdelivery",
             constraint=models.CheckConstraint(
@@ -97,24 +95,12 @@ class Migration(migrations.Migration):
                 name="notificationdelivery_last_error_chk",
             ),
         ),
-        refuse_values_outside(
-            "notifications.notificationdelivery",
-            "prepared_message__format",
-            FORMATS,
-            scope=models.Q(prepared_message__has_key="format"),
-        ),
         migrations.AddConstraint(
             model_name="notificationdelivery",
             constraint=models.CheckConstraint(
                 condition=models.Q(("prepared_message__format__in", FORMATS)),
                 name="notificationdelivery_prepared_format_chk",
             ),
-        ),
-        refuse_values_outside(
-            "notifications.notificationdelivery",
-            "prepared_message__kind",
-            KINDS,
-            scope=models.Q(prepared_message__has_key="kind"),
         ),
         migrations.AddConstraint(
             model_name="notificationdelivery",

@@ -3,42 +3,14 @@ from typing import ClassVar
 import django.db.models.deletion
 import django.db.models.functions.comparison
 import django.db.models.lookups
-from django.apps.registry import Apps
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
 from pyracast import schema_objects
-from pyracast.db import stored_rows
-from pyracast.hosted_weather.contracts import contract_sha256, evidence_values
-
-
-def preserve_history(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    runs = stored_rows(apps, schema_editor, "hosted_weather.HostedRun")
-    evidence = stored_rows(apps, schema_editor, "hosted_weather.HostedRunEvidence")
-    availability = stored_rows(apps, schema_editor, "hosted_weather.HostedRunAvailability")
-    rechecks = stored_rows(apps, schema_editor, "hosted_weather.HostedRunRecheck")
-    for mode, model, kind in rechecks.values_list("mode", "model", "kind").distinct():
-        rechecks.filter(mode=mode, model=model, kind=kind).update(
-            contract_sha256=contract_sha256(mode, model, kind)
-        )
-    last = 0
-    while batch := list(runs.filter(pk__gt=last).order_by("pk")[:500]):
-        evidence.bulk_create(
-            [
-                evidence.model(run_id=row.pk, **evidence_values(row, received_at=None))
-                for row in batch
-            ],
-            ignore_conflicts=True,
-        )
-        availability.bulk_create(
-            [availability.model(run_id=row.pk, available_at=row.fetched_at) for row in batch],
-            ignore_conflicts=True,
-        )
-        last = batch[-1].pk
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("hosted_weather", "0004_weather_history_rechecks"),
     ]
@@ -223,7 +195,6 @@ class Migration(migrations.Migration):
         *schema_objects.operations(
             "hosted_weather", "0005_hosted_weather_contracts_and_availability"
         ),
-        migrations.RunPython(preserve_history, migrations.RunPython.noop),
         migrations.AlterField(
             model_name="hostedrunrecheck",
             name="contract_sha256",

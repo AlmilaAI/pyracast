@@ -1,12 +1,9 @@
-from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
-from django.apps.registry import Apps
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
-from pyracast.db import RenameInPlace, RenameModelWithGeneratedNames, stored_rows
+from pyracast.db import RenameInPlace, RenameModelWithGeneratedNames
 
 GENERATED_CONSTRAINTS = (
     "pkey",
@@ -21,24 +18,8 @@ GENERATED_CONSTRAINTS = (
 )
 
 
-def migrate_fixed_rechecks(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    loads = stored_rows(apps, schema_editor, "hosted_weather.WeatherHistoryLoad")
-    for load in loads.exclude(set_aside={}).only("set_aside", "created_at").iterator():
-        markers: dict[str, dict[str, object]] = load.set_aside
-        legacy = [entry for entry in markers.values() if "refused" in entry]
-        if not legacy:
-            continue
-        earliest = load.created_at.astimezone(UTC) + timedelta(days=30)
-        for entry in legacy:
-            existing = entry.get("recheck_at")
-            if entry.pop("refused") is True and (
-                not isinstance(existing, str) or datetime.fromisoformat(existing) < earliest
-            ):
-                entry["recheck_at"] = earliest.isoformat()
-        load.save(update_fields=("set_aside",))
-
-
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("hosted_weather", "0003_weather_history"),
     ]
@@ -112,5 +93,4 @@ class Migration(migrations.Migration):
                 name="hostedrunrecheck_point_chk",
             ),
         ),
-        migrations.RunPython(migrate_fixed_rechecks, migrations.RunPython.noop),
     ]

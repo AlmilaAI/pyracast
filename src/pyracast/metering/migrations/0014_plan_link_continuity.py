@@ -1,13 +1,10 @@
 from typing import ClassVar
 
-from django.apps.registry import Apps
 from django.conf import settings
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
 
 from pyracast import schema_objects
-from pyracast.db import fire_deferred_checks, stored_rows
 
 DISCOVERY_ERRORS = [
     ("unmatched", "No verified market unit matched"),
@@ -19,38 +16,8 @@ DISCOVERY_ERRORS = [
 ]
 
 
-def verified_by_first_revision(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    stored_rows(apps, schema_editor, "metering.OfficialScheduleMapping").filter(
-        source="epias_pms"
-    ).update(verified_revision=models.F("connection_revision"))
-    fire_deferred_checks(schema_editor)
-
-
-def forget_manual_plant_codes(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    # The earlier check allows no manual plant code, and the identity guard refuses changing one.
-    schema_editor.execute(
-        "ALTER TABLE metering_officialschedulemapping "
-        "DISABLE TRIGGER officialschedulemapping_identity_guard"
-    )
-    stored_rows(apps, schema_editor, "metering.OfficialScheduleMapping").filter(
-        source="manual", plant_eic__isnull=False
-    ).update(plant_eic=None)
-    fire_deferred_checks(schema_editor)
-    schema_editor.execute(
-        "ALTER TABLE metering_officialschedulemapping "
-        "ENABLE TRIGGER officialschedulemapping_identity_guard"
-    )
-
-
-def forget_revoked_discoveries(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    # Reverse only: the earlier code queues a new discovery for a revision without a job.
-    stored_rows(apps, schema_editor, "metering.ScheduleDiscoveryJob").filter(
-        last_error="revoked"
-    ).delete()
-    fire_deferred_checks(schema_editor)
-
-
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("metering", "0013_background_collection"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
@@ -80,7 +47,6 @@ class Migration(migrations.Migration):
         migrations.RemoveConstraint(
             model_name="officialschedulemapping", name="officialschedulemapping_provenance_chk"
         ),
-        migrations.RunPython(verified_by_first_revision, forget_manual_plant_codes),
         migrations.AddConstraint(
             model_name="officialschedulemapping",
             constraint=models.CheckConstraint(
@@ -114,7 +80,6 @@ class Migration(migrations.Migration):
         migrations.RemoveConstraint(
             model_name="schedulediscoveryjob", name="schedulediscoveryjob_last_error_chk"
         ),
-        migrations.RunPython(migrations.RunPython.noop, forget_revoked_discoveries),
         migrations.AlterField(
             model_name="schedulediscoveryjob",
             name="last_error",

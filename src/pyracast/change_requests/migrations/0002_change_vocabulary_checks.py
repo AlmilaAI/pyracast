@@ -3,14 +3,13 @@ from typing import ClassVar
 from django.db import migrations, models
 from django.db.migrations.operations.base import Operation
 
-from pyracast.db import refuse_values_outside
-
 KINDS = ["", "inverter", "panels", "grid", "other", "multiple"]
 
 BASELINE_SOURCE_KINDS = ["", "manual", "realtime_generation", "settlement_injection"]
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
     dependencies: ClassVar = [
         ("change_requests", "0001_initial"),
         ("incidents", "0002_incident_kind_choices"),
@@ -59,15 +58,11 @@ class Migration(migrations.Migration):
                 max_length=20,
             ),
         ),
-        refuse_values_outside("change_requests.incidentchange", "kind", KINDS),
         migrations.AddConstraint(
             model_name="incidentchange",
             constraint=models.CheckConstraint(
                 condition=models.Q(("kind__in", KINDS)), name="incidentchange_kind_chk"
             ),
-        ),
-        refuse_values_outside(
-            "change_requests.productionchangeitem", "baseline_source_kind", BASELINE_SOURCE_KINDS
         ),
         migrations.AddConstraint(
             model_name="productionchangeitem",

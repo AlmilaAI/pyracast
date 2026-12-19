@@ -1,5 +1,3 @@
-import re
-from datetime import timedelta
 from typing import ClassVar
 
 import django.db.models.deletion
@@ -8,8 +6,8 @@ from django.conf import settings
 from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.operations.base import Operation
-from django.db.models import Count
-from django.utils import timezone
+
+from pyracast.db import stored_rows
 
 MARKET_CALLS = [
     ("sign_in", "Sign-in"),
@@ -28,109 +26,12 @@ MARKET_CALL_VALUES = ["", *(value for value, _ in MARKET_CALLS)]
 
 
 def seed_market_account(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    alias = schema_editor.connection.alias
-    account = apps.get_model("metering", "MarketAccount")(pk=1)
-    now = timezone.now()
-    outstanding = 0
-    for kind, name in (
-        ("collect_first_kgup", "OfficialScheduleJob"),
-        ("discover_first_kgup", "ScheduleDiscoveryJob"),
-        ("collect_epias", "EpiasCollectionJob"),
-    ):
-        rows = apps.get_model("metering", name)._default_manager.using(alias)
-        active = rows.filter(status="running", lease_expires_at__gt=now)
-        outstanding += active.count()
-        running = active.order_by("-lease_expires_at", "pk").first()
-        if running and running.lease_expires_at > (account.lease_expires_at or now):
-            account.kind, account.work_id = kind, running.pk
-            account.lease_token = running.lease_token
-            account.lease_expires_at = running.lease_expires_at
-        if name == "EpiasCollectionJob":
-            continue
-        refused = (
-            rows.filter(provider_pause_until__gt=now)
-            .order_by("-provider_pause_until", "pk")
-            .first()
-        )
-        if refused and refused.provider_pause_until > (account.provider_pause_until or now):
-            account.provider_pause_until = refused.provider_pause_until
-            account.last_call = refused.last_call
-            account.last_call_status = refused.last_call_status
-        published = rows.filter(status="pending", dispatched_at__gt=now - timedelta(minutes=5))
-        outstanding += published.count()
-        reserved = published.order_by("-dispatched_at", "pk").first()
-        if reserved:
-            expiry = reserved.dispatched_at + timedelta(minutes=5)
-            if expiry > (account.reserved_until or now):
-                account.reserved_until = expiry
-                if account.lease_token is None:
-                    account.kind, account.work_id = kind, reserved.pk
-    if outstanding > 1:
-        account.reserved_until = max(account.reserved_until or now, account.lease_expires_at or now)
-        account.kind, account.work_id = "cutover", None
-        account.lease_token = account.lease_expires_at = None
-    account.save(using=alias)
-
-
-def preserve_and_seed_meter_identities(apps: Apps, editor: BaseDatabaseSchemaEditor) -> None:
-    alias = editor.connection.alias
-    connections = apps.get_model("metering", "EpiasConnection")._default_manager.using(alias)
-    active = connections.filter(enabled=True, plant__region__deleted_at__isnull=True)
-    conflicts = list(active.values("eic").annotate(owners=Count("pk")).filter(owners__gt=1))
-    if conflicts:
-        raise RuntimeError("Multiple active plants hold the same production meter EIC.")
-    for identifier, code, provider_id in connections.values_list("pk", "eic", "provider_plant_id"):
-        if provider_id < 1 or re.fullmatch(r"[A-Z0-9-]{16}", code) is None:
-            raise RuntimeError(f"Production meter connection {identifier} cannot be verified.")
-
-    events = apps.get_model("plants", "PlantEvent")._default_manager.using(alias)
-    for meter in connections.filter(enabled=False).iterator():
-        operator_id = (
-            events.filter(
-                plant_id=meter.plant_id,
-                action="epias_disconnected",
-                details__eic=meter.eic,
-                details__revision=meter.revision,
-            )
-            .order_by("-created_at", "-pk")
-            .values_list("actor_id", flat=True)
-            .first()
-        )
-        connections.filter(pk=meter.pk).update(
-            reconnect_required=True, disconnected_by_id=operator_id
-        )
-
-    plants = apps.get_model("plants", "Plant")._default_manager.using(alias)
-    lookups = apps.get_app_config("metering").get_model("EicLookup")._default_manager.using(alias)
-    now = timezone.now()
-    for plant in (
-        plants.filter(region__deleted_at__isnull=True)
-        .select_related(
-            "submission",
-            "current_configuration",
-        )
-        .iterator()
-    ):
-        submission = getattr(plant, "submission", None)
-        record = (
-            submission
-            if submission is not None
-            and submission.base_configuration_id == plant.current_configuration_id
-            else plant.current_configuration
-        )
-        if record is not None and record.eic:
-            if re.fullmatch(r"[A-Z0-9-]{16}", record.eic) is None:
-                raise RuntimeError(
-                    f"Plant {plant.pk} has an unsupported declared production meter EIC."
-                )
-            lookups.get_or_create(
-                plant_id=plant.pk,
-                parameters_revision=plant.parameters_revision,
-                defaults={"available_at": now, "eic": record.eic},
-            )
+    stored_rows(apps, schema_editor, "metering.MarketAccount").create(pk=1)
 
 
 class Migration(migrations.Migration):
+    retired_data: ClassVar[bool] = True
+
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("metering", "0011_official_schedule_job_refused_call"),
         ("plants", "0019_declaration"),
@@ -653,6 +554,5 @@ class Migration(migrations.Migration):
                 name="eicverification_last_call_chk",
             ),
         ),
-        migrations.RunPython(preserve_and_seed_meter_identities, migrations.RunPython.noop),
         migrations.RunPython(seed_market_account, migrations.RunPython.noop),
     ]
