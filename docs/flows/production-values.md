@@ -4,29 +4,28 @@ The plants application owns entered values and file imports.
 
 ## Which value counts
 
-- Entries belong to a plant, basis and code run; re-approval preserves edits and readings, including
-  half-hour pairs across configurations. Other runs neither count nor block edits. Other-basis overlaps
-  appear read-only by basis name and never enter calculations.
+- Entries belong to a plant, basis and code run; re-approval keeps edits and readings, including
+  half-hour pairs across configurations. Other runs neither count nor block edits. Other-basis
+  overlaps show read-only by basis name and never enter calculations.
 - Current entries mask overlapping provider hours, including same-basis pre-meter entries (`code_run == 0`)
-  where the active run lacks one. Local replacements starting a code run exclude earlier pre-meter
+  where the active run lacks one. Replacements starting a code run exclude earlier pre-meter
   intervals; first connection and same-code renumbering keep them. Corrections never supersede across
   runs or bases.
-- Only `net_export` with EPİAŞ enabled uses provider readings. Cutoff-known meter period and evidence
-  apply; snapshot and job must match. Delivery starts at the later of production start, frozen
-  subscription floor and any code-run replacement boundary. Issues and replays use the last
-  cutoff-known code run, pinning
-  equal-timestamp evidence. Settlement (UEVM) outranks real-time; renumbering hides prior meter periods
-  until backfill while keeping entries.
-- Per configuration, meter period, product and day, use the latest complete publication by cutoff,
-  else the latest partial with readings (including zeros). Keep all attempts; outages mark overlapping
-  valid readings.
-- Never combine editions except withdrawn hours. After withdrawal recording, affected hours use
-  earlier eligible same-kind answers, then real-time or a gap. Identical rereads cannot restore
-  withdrawn hours; repair checks each withdrawal once per period.
+- Only `net_export` with EPİAŞ enabled uses provider readings. Cutoff-known period and evidence apply;
+  snapshot and job must match. Delivery starts at the later of production start, subscription floor
+  and code-run replacement. Issues and replays use the last cutoff-known run, pinning equal-timestamp
+  evidence. Shared-code peers cannot alter readings, entries or training. Settlement (UEVM) outranks
+  real-time; renumbering hides prior periods until backfill and keeps entries.
+- Per configuration, period, product and day, use the latest complete publication by cutoff, else
+  latest partial with readings (including zeros). Keep all attempts; outages mark overlapping valid
+  readings.
+- Never combine editions except withdrawn hours. From withdrawal, affected hours use earlier eligible
+  same-kind answers, then real-time or a gap. Identical rereads cannot restore withdrawn hours;
+  repair checks each withdrawal once per period.
 - Corrections show originals' intervals, values, sources and provisional status; the API includes
   quality. Snapshot IDs, acquisition/availability times, payloads and digests stay private.
 - Production, calibration, outage detection and new forecasts share v4 policy; replay keeps pinned
-  publications and recorded policies (v2, v3).
+  publications and recorded policies (v2/v3).
 
 ## Entering and correcting values
 

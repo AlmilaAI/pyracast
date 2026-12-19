@@ -19,7 +19,6 @@ from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.market_admission import manual_request
 from pyracast.metering.models import (
     EpiasConnection,
-    EpiasConnectionRevision,
     MarketAccount,
     OfficialScheduleBasis,
     OfficialScheduleMapping,
@@ -34,6 +33,7 @@ from pyracast.plants.models import Plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter, System, plant_today, seed_binding
+from tests.support.meter_periods import seed_activation
 from tests.support.sites import submit_site
 
 if TYPE_CHECKING:
@@ -57,25 +57,19 @@ def automatic_mapping(
     now: datetime,
     *,
     provider_plant_id: int = 788,
+    settlement_plant_id: int | None = None,
     plant_eic: str = "40W000000000788C",
     unit: OfficialScheduleUnitInput = _DEFAULT_UNIT,
 ) -> OfficialScheduleMapping:
     connection = EpiasConnection.objects.create(
         plant=plant,
         provider_plant_id=provider_plant_id,
+        settlement_plant_id=settlement_plant_id,
         eic=plant_eic,
         name=plant.region.name,
         connected_by=system.admin,
     )
-    revision = EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=connection.revision,
-        meter_period_start=connection.revision,
-        code_run_start=connection.revision,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=now,
-    )
+    revision = seed_activation(connection, now, code_run_start=connection.revision)
     mapping = OfficialScheduleMapping.objects.create(
         plant=plant,
         starts_on=first,

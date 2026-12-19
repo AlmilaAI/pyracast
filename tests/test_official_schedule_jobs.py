@@ -29,7 +29,6 @@ from pyracast.metering.market_admission import SOURCE_LOCK, finish_permit, grant
 from pyracast.metering.market_priority import CONSOLE, METER
 from pyracast.metering.models import (
     EpiasCollectionJob,
-    EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
     MarketAccount,
@@ -71,7 +70,7 @@ from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
-from tests.support.meter_periods import record_settlement_identity
+from tests.support.meter_periods import record_settlement_identity, seed_activation
 from tests.support.metering import (
     allow_background_production,
     connect,
@@ -1095,16 +1094,9 @@ def test_discovery_defers_to_manual_mapping_and_later_connection_revision(
 
     def replace_connection() -> None:
         meter.revision += 1
-        meter.save(update_fields=("revision",))
-        EpiasConnectionRevision.objects.create(
-            connection=meter,
-            revision=meter.revision,
-            meter_period_start=meter.revision,
-            code_run_start=1,
-            provider_plant_id=meter.provider_plant_id,
-            eic=meter.eic,
-            connected_at=NOW,
-        )
+        meter.provider_plant_id += 1
+        meter.save(update_fields=("revision", "provider_plant_id"))
+        seed_activation(meter, NOW)
 
     provider.before_discovery = replace_connection
     assert not run_official_schedule_discovery(old_job.pk, now=NOW)

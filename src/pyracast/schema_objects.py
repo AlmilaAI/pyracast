@@ -332,8 +332,6 @@ _MAPPING_IDENTITY_GUARD_BEFORE_VERIFICATION = """
             END;
             """
 
-# Takes the plant-code lock PlantCodeProposal.lock_codes takes (EIC_LOCK_SPACE), so every inserter
-# of a code's revisions is serialized and a revision can never land before a later one of its code.
 _METER_PERIOD_GUARD_BEFORE_CODE_RUN = """
             DECLARE
                 previous metering_epiasconnectionrevision%ROWTYPE;
@@ -369,7 +367,7 @@ _METER_PERIOD_GUARD_BEFORE_CODE_RUN = """
             END;
             """
 
-_METER_EVIDENCE_GUARD = """
+_METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT = """
             DECLARE
                 activation metering_epiasconnectionrevision%ROWTYPE;
                 previous metering_epiasmeterevidence%ROWTYPE;
@@ -433,7 +431,160 @@ _METER_EVIDENCE_GUARD = """
             END;
             """
 
-_METER_PERIOD_GUARD = """
+_METER_EVIDENCE_GUARD = """
+            DECLARE
+                parent_revision integer;
+                activation metering_epiasconnectionrevision%ROWTYPE;
+                predecessor metering_epiasconnectionrevision%ROWTYPE;
+                previous metering_epiasmeterevidence%ROWTYPE;
+                hold_id bigint;
+                reason text := '';
+                item jsonb;
+            BEGIN
+                IF current_setting('transaction_isolation') <> 'read committed' THEN
+                    RAISE EXCEPTION 'EPIAS evidence requires read committed isolation'
+                        USING ERRCODE = '25001';
+                END IF;
+                SELECT revision INTO parent_revision FROM metering_epiasconnection
+                WHERE id = NEW.connection_id FOR UPDATE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'EPIAS connection does not exist' USING ERRCODE = '23503';
+                END IF;
+                SELECT * INTO activation FROM metering_epiasconnectionrevision
+                WHERE connection_id = NEW.connection_id ORDER BY revision DESC LIMIT 1;
+                IF NOT FOUND OR activation.revision IS DISTINCT FROM parent_revision
+                    OR activation.id IS DISTINCT FROM NEW.connection_revision_id
+                    OR NEW.source = 'migration_seed' OR NEW.outcome = 'unknown'
+                    OR NEW.effective_at < activation.connected_at
+                THEN
+                    RAISE EXCEPTION 'Invalid meter evidence boundary' USING ERRCODE = '23514';
+                END IF;
+                SELECT id INTO hold_id FROM metering_epiasmeterevidence h
+                WHERE h.connection_id = NEW.connection_id AND h.outcome = 'contradicted'
+                    AND NOT EXISTS (
+                        SELECT FROM metering_epiasmeterevidence WHERE resolves_id = h.id
+                    )
+                ORDER BY h.known_at DESC, h.id DESC LIMIT 1;
+                IF NEW.resolves_id IS DISTINCT FROM hold_id
+                    OR (NEW.source = 'contradiction_resolution' AND hold_id IS NULL)
+                    OR (hold_id IS NOT NULL AND NEW.outcome NOT IN ('established', 'absent'))
+                THEN
+                    RAISE EXCEPTION 'Invalid meter contradiction resolution'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF EXISTS (
+                    SELECT FROM metering_epiasmeterevidence
+                    WHERE connection_id = NEW.connection_id
+                        AND (known_at > NEW.known_at OR id >= NEW.id)
+                ) THEN
+                    RAISE EXCEPTION 'Meter evidence must advance in knowledge order'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF NEW.entry_kind = 'opening' THEN
+                    SELECT * INTO predecessor FROM metering_epiasconnectionrevision
+                    WHERE connection_id = NEW.connection_id AND revision = activation.revision - 1;
+                END IF;
+                SELECT * INTO previous FROM metering_epiasmeterevidence
+                WHERE connection_revision_id = CASE WHEN NEW.entry_kind = 'update'
+                    THEN activation.id ELSE predecessor.id END
+                ORDER BY known_at DESC, id DESC LIMIT 1;
+                IF NEW.entry_kind = 'update' THEN
+                    IF previous.id IS NULL
+                        OR NEW.effective_at < previous.effective_at
+                        OR (NEW.outcome = 'contradicted' AND (
+                            previous.settlement_plant_id IS NULL
+                            OR NEW.source <> 'scheduled_settlement'))
+                        OR ((previous.settlement_plant_id IS NOT NULL
+                            OR NEW.outcome <> 'established')
+                            AND NEW.settlement_plant_id IS DISTINCT FROM
+                                previous.settlement_plant_id)
+                    THEN
+                        RAISE EXCEPTION 'Invalid settlement evidence update'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSE
+                    IF NEW.source NOT IN ('activation', 'contradiction_resolution')
+                        OR NEW.outcome NOT IN ('established', 'absent')
+                        OR NEW.effective_at <> activation.connected_at
+                    THEN
+                        RAISE EXCEPTION 'Invalid opening evidence' USING ERRCODE = '23514';
+                    END IF;
+                    IF predecessor.id IS NOT NULL THEN
+                        IF predecessor.eic <> activation.eic THEN
+                            reason := 'eic_changed';
+                        ELSIF predecessor.provider_plant_id <> activation.provider_plant_id THEN
+                            reason := 'realtime_changed';
+                        ELSIF previous.id IS NULL THEN
+                            RAISE EXCEPTION 'Missing predecessor settlement evidence'
+                                USING ERRCODE = '23514';
+                        ELSIF previous.settlement_plant_id IS NOT NULL
+                            AND NEW.settlement_plant_id IS DISTINCT FROM
+                                previous.settlement_plant_id
+                        THEN
+                            IF NEW.settlement_plant_id IS NULL THEN
+                                RAISE EXCEPTION 'Missing retained settlement ID'
+                                    USING ERRCODE = '23514';
+                            END IF;
+                            IF NEW.outcome <> 'established'
+                                AND (NEW.source <> 'activation' OR NEW.operator_id IS NULL)
+                            THEN
+                                RAISE EXCEPTION 'Unconfirmed settlement switch requires activation'
+                                    ' by a recorded operator'
+                                    USING ERRCODE = '23514';
+                            END IF;
+                            reason := 'settlement_changed';
+                        END IF;
+                    END IF;
+                    IF NEW.local_replacement_reason <> reason
+                        OR activation.meter_period_start IS DISTINCT FROM
+                            (CASE WHEN predecessor.id IS NULL OR reason <> ''
+                                THEN activation.revision ELSE predecessor.meter_period_start END)
+                        OR activation.code_run_start IS DISTINCT FROM
+                            (CASE WHEN predecessor.id IS NULL OR reason = 'eic_changed'
+                                THEN activation.revision ELSE predecessor.code_run_start END)
+                    THEN
+                        RAISE EXCEPTION 'Opening evidence does not match the meter transition'
+                            USING ERRCODE = '23514';
+                    END IF;
+                END IF;
+                IF jsonb_typeof(NEW.settlement_candidates) <> 'array'
+                    OR (NEW.outcome = 'ambiguous'
+                        AND jsonb_array_length(NEW.settlement_candidates) < 2)
+                THEN
+                    RAISE EXCEPTION 'Invalid settlement candidates' USING ERRCODE = '23514';
+                END IF;
+                FOR item IN SELECT value FROM jsonb_array_elements(NEW.settlement_candidates) LOOP
+                    IF jsonb_typeof(item) <> 'object'
+                        OR NOT (item ?& ARRAY['directory','id','name'])
+                        OR jsonb_typeof(item->'id') <> 'number'
+                        OR (item->>'id') !~ '^[1-9][0-9]*$'
+                        OR jsonb_typeof(item->'name') <> 'string'
+                        OR item->>'directory' IS DISTINCT FROM 'settlement'
+                    THEN
+                        RAISE EXCEPTION 'Invalid settlement candidate' USING ERRCODE = '23514';
+                    END IF;
+                END LOOP;
+                RETURN NEW;
+            END;
+            """
+
+_OPENING_EVIDENCE_CHECK = """
+            BEGIN
+                IF EXISTS (SELECT FROM metering_epiasconnectionrevision WHERE id = NEW.id)
+                    AND NOT EXISTS (
+                        SELECT FROM metering_epiasmeterevidence
+                        WHERE connection_revision_id = NEW.id AND connection_id = NEW.connection_id
+                            AND entry_kind = 'opening' AND effective_at = NEW.connected_at
+                    )
+                THEN
+                    RAISE EXCEPTION 'A connection revision requires opening meter evidence'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NULL;
+            END;
+            """
+
+_METER_PERIOD_GUARD_BEFORE_INDEPENDENT = """
             DECLARE
                 previous metering_epiasconnectionrevision%ROWTYPE;
                 has_previous boolean;
@@ -460,6 +611,58 @@ _METER_PERIOD_GUARD = """
                 same_code_run := has_previous
                     AND previous.eic = NEW.eic
                     AND NOT other_holder;
+                IF NEW.meter_period_start <> NEW.revision AND (
+                    NOT same_code_run
+                    OR previous.provider_plant_id <> NEW.provider_plant_id
+                    OR previous.meter_period_start <> NEW.meter_period_start
+                ) THEN
+                    RAISE EXCEPTION 'A meter period continues only the same meter without a break'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF same_code_run THEN
+                    IF NEW.code_run_start <> previous.code_run_start THEN
+                        RAISE EXCEPTION 'A code run continues the same code without a break'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSE
+                    IF NEW.code_run_start <> NEW.revision THEN
+                        RAISE EXCEPTION 'A new code run starts at its revision'
+                            USING ERRCODE = '23514';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END;
+            """
+# At READ COMMITTED the volatile function reads a fresh local tail after waiting for the parent.
+_METER_PERIOD_GUARD = """
+            DECLARE
+                previous metering_epiasconnectionrevision%ROWTYPE;
+                parent_revision integer;
+                has_previous boolean;
+                same_code_run boolean;
+            BEGIN
+                IF current_setting('transaction_isolation') <> 'read committed' THEN
+                    RAISE EXCEPTION 'EPIAS revisions require read committed isolation'
+                        USING ERRCODE = '25001';
+                END IF;
+                SELECT revision INTO parent_revision FROM metering_epiasconnection
+                WHERE id = NEW.connection_id FOR UPDATE;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'EPIAS connection does not exist' USING ERRCODE = '23503';
+                END IF;
+                IF NEW.revision <> parent_revision THEN
+                    RAISE EXCEPTION 'EPIAS connection revision must match the connection revision'
+                        USING ERRCODE = '23514';
+                END IF;
+                SELECT * INTO previous FROM metering_epiasconnectionrevision
+                WHERE connection_id = NEW.connection_id ORDER BY revision DESC LIMIT 1;
+                has_previous := FOUND;
+                IF has_previous AND NEW.revision <= previous.revision THEN
+                    RAISE EXCEPTION 'EPIAS revisions of a connection advance in order'
+                        USING ERRCODE = '23514';
+                END IF;
+                same_code_run := has_previous AND NEW.revision = previous.revision + 1
+                    AND previous.eic = NEW.eic;
                 IF NEW.meter_period_start <> NEW.revision AND (
                     NOT same_code_run
                     OR previous.provider_plant_id <> NEW.provider_plant_id
@@ -1310,6 +1513,9 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             BodyRevision(
                 _METER_PERIOD_GUARD_BEFORE_CODE_RUN, ("metering", "0018_plant_code_proposal")
             ),
+            BodyRevision(
+                _METER_PERIOD_GUARD_BEFORE_INDEPENDENT, ("metering", "0027_independent_connections")
+            ),
         ),
     ),
     CompositeForeignKey(
@@ -1340,6 +1546,20 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_epiasmeterevidence_insert",
         _METER_EVIDENCE_GUARD,
         ("metering", "0022_meter_evidence"),
+        (
+            BodyRevision(
+                _METER_EVIDENCE_GUARD_BEFORE_INDEPENDENT,
+                ("metering", "0027_independent_connections"),
+            ),
+        ),
+    ),
+    ConstraintTrigger(
+        "epiasconnectionrevision_opening_evidence_chk",
+        "metering_epiasconnectionrevision",
+        "AFTER INSERT",
+        "check_epiasconnectionrevision_opening_evidence",
+        _OPENING_EVIDENCE_CHECK,
+        ("metering", "0027_independent_connections"),
     ),
     CompositeForeignKey(
         "directoryentry_content_scope_fk",

@@ -23,12 +23,13 @@ from pyracast.metering.code_state import (
     FoundProposal,
     StalePlantCodeError,
     allows_manual_selection,
+    has_applicable_current_evidence,
+    hold_resolution_available,
     is_operator_hold,
     is_released_connection,
-    other_code_holder,
     plant_code_state,
 )
-from pyracast.metering.meter_periods import held_since, unresolved_contradictions
+from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -55,6 +56,7 @@ from pyracast.plants.operations import configuration_is_current
 from pyracast.regions.models import Region
 
 __all__ = [
+    "HOLD_REQUIRES_RECONNECTION",
     "RECHECK_BLOCKED_BY_PROPOSAL",
     "ConnectionWrite",
     "EvidenceUpdateWrite",
@@ -66,7 +68,6 @@ __all__ = [
     "connect_epias",
     "disconnect_epias",
     "evidence_head",
-    "lock_metering_codes",
     "locked_connection",
     "locked_metering_plant",
     "metering_configuration_is_current",
@@ -78,31 +79,14 @@ __all__ = [
     "verification_is_current",
 ]
 
+HOLD_REQUIRES_RECONNECTION = _(
+    "This plant's connection history is incomplete and may need a repair "
+    "before the plant can be reconnected."
+)
 RECHECK_BLOCKED_BY_PROPOSAL = _(
     "Withdraw the open proposal for another code in a support visit "
     "before checking this connection again."
 )
-
-
-def _held_eic(plant_id: int) -> str:
-    return (
-        EpiasConnection.objects.filter(plant_id=plant_id).values_list("eic", flat=True).first()
-        or ""
-    )
-
-
-def _open_proposal_eic(plant_id: int) -> str:
-    return (
-        PlantCodeProposal.objects.open()
-        .filter(plant_id=plant_id)
-        .values_list("eic", flat=True)
-        .first()
-        or ""
-    )
-
-
-def lock_metering_codes(plant: Plant, *codes: str) -> None:
-    PlantCodeProposal.lock_codes(*codes, _held_eic(plant.pk), _open_proposal_eic(plant.pk))
 
 
 def locked_metering_plant(plant_id: int, *, region_id: int | None = None) -> Plant | None:
@@ -141,25 +125,25 @@ def metering_configuration_is_current(plant: Plant) -> bool:
 
 
 def code_held_continuously(
-    plant: Plant, eic: str, *, since: EpiasConnectionRevision, through: datetime
+    plant: Plant,
+    eic: str,
+    *,
+    since: EpiasConnectionRevision,
+    through: EpiasConnectionRevision,
 ) -> bool:
-    other_code_here = (
-        EpiasConnectionRevision.objects.filter(
-            connection_id=since.connection_id,
-            revision__gt=since.revision,
-            connected_at__lte=through,
-        )
-        .exclude(eic=eic)
-        .exists()
+    if (
+        since.connection_id != through.connection_id
+        or since.connection.plant_id != plant.pk
+        or through.revision < since.revision
+        or not since.eic == eic == through.eic
+    ):
+        return False
+    matching = EpiasConnectionRevision.objects.filter(
+        connection_id=since.connection_id,
+        revision__range=(since.revision, through.revision),
+        eic=eic,
     )
-    code_elsewhere = (
-        EpiasConnectionRevision.objects.filter(
-            eic=eic, connected_at__gt=since.connected_at, connected_at__lte=through
-        )
-        .exclude(connection__plant=plant)
-        .exists()
-    )
-    return not other_code_here and not code_elsewhere
+    return matching.count() == through.revision - since.revision + 1
 
 
 @dataclass(frozen=True)
@@ -237,7 +221,6 @@ def _lock_operator_plant(
             if plant.current_configuration_id is not None
             else ErrorCode.CONFIGURATION_UNAVAILABLE
         )
-    lock_metering_codes(plant)
     return operator, plant, locked_connection(plant), locked_open_proposal(plant)
 
 
@@ -287,8 +270,6 @@ def _queue_verification(
     *,
     contradiction_id: int | None = None,
 ) -> bool:
-    if contradiction_id is None and other_code_holder(plant, identity.eic) is not None:
-        raise DomainError(ErrorCode.EIC_CONNECTED_ELSEWHERE)
     values = _verification_values(operator, action, identity, connection_revision)
     values["contradiction_id"] = contradiction_id
     if EicVerification.objects.filter(lookup=proposal, **values).exists():
@@ -421,6 +402,8 @@ def resolve_settlement_contradiction(
             raise DomainError(ErrorCode.CONFLICT)
         if proposal is not None and proposal.eic != hold.eic:
             raise DomainError(ErrorCode.CONFLICT, RECHECK_BLOCKED_BY_PROPOSAL)
+        if not hold.resolution_available:
+            raise DomainError(ErrorCode.CONFLICT, HOLD_REQUIRES_RECONNECTION)
         now = timezone.now()
         if proposal is not None and (not proposal.manual_only or proposal.proposed_by_id is None):
             _retire_proposal(proposal, ProposalResolution.REPLACED, now)
@@ -577,6 +560,7 @@ def verification_is_current(
             return (
                 intent.contradiction_id is not None
                 and holds.filter(pk=intent.contradiction_id).exists()
+                and hold_resolution_available(connection)
             )
         if holds.exists():
             return False
@@ -595,12 +579,11 @@ class MeterEvidenceHead:
     revision: EpiasConnectionRevision | None
     latest: EpiasMeterEvidence | None
     hold_id: int | None
-    intervening_holder: bool
 
 
 def evidence_head(connection: EpiasConnection | None) -> MeterEvidenceHead:
     if connection is None:
-        return MeterEvidenceHead(None, None, None, False)
+        return MeterEvidenceHead(None, None, None)
     revision = (
         EpiasConnectionRevision.objects.filter(connection=connection).order_by("-revision").first()
     )
@@ -615,9 +598,7 @@ def evidence_head(connection: EpiasConnection | None) -> MeterEvidenceHead:
         .values_list("pk", flat=True)
         .first()
     )
-    return MeterEvidenceHead(
-        revision, latest, hold_id, revision is not None and held_since(revision)
-    )
+    return MeterEvidenceHead(revision, latest, hold_id)
 
 
 def plan_connection_write(
@@ -631,6 +612,7 @@ def plan_connection_write(
     resolves: int | None = None,
     retained_settlement_id: int | None = None,
 ) -> ConnectionWrite:
+    """Plan under the plant and connection locks."""
     previous = prior.revision
     if connection is None:
         return NewRevisionWrite(1, meter.settlement_plant_id or retained_settlement_id, 1, 1)
@@ -640,12 +622,17 @@ def plan_connection_write(
     retained = connection.settlement_plant_id if same_meter else None
     settlement = meter.settlement_plant_id
     scheduled = source == MeterEvidenceSource.SCHEDULED_SETTLEMENT
+    current = previous is not None and previous.revision == connection.revision
+    if not current and scheduled:
+        return unchanged
     released = is_released_connection(connection)
     if prior.hold_id is not None:
         if scheduled:
             return unchanged
         if source == MeterEvidenceSource.CONTRADICTION_RESOLUTION and resolves == prior.hold_id:
             if released:
+                if not has_applicable_current_evidence(connection, previous, prior.latest):
+                    raise DomainError(ErrorCode.CONFLICT, HOLD_REQUIRES_RECONNECTION)
                 confirmed = same_meter and settlement == retained
                 return EvidenceUpdateWrite(
                     connection.revision,
@@ -684,7 +671,7 @@ def plan_connection_write(
         if settlement is not None
         else (Outcome.AMBIGUOUS if candidates else Outcome.ABSENT)
     )
-    if connection.enabled and not reason:
+    if connection.enabled and current and not reason:
         latest = prior.latest
         if (
             latest is not None
@@ -696,19 +683,23 @@ def plan_connection_write(
             return unchanged
         return EvidenceUpdateWrite(connection.revision, identifier, outcome, candidates, resolves)
     revision = connection.revision + 1
-    continues = (
-        previous is not None
-        and previous.revision == connection.revision
-        and previous.eic == meter.eic
-        and not prior.intervening_holder
-    )
+    continues = current and previous is not None and previous.eic == meter.eic
     return NewRevisionWrite(
         revision,
         identifier,
         previous.meter_period_start if previous and continues and not reason else revision,
         previous.code_run_start if previous and continues else revision,
-        reason,
+        reason if current else "",
         resolves,
+    )
+
+
+def _last_evidence_known_at(connection: EpiasConnection) -> datetime | None:
+    return (
+        EpiasMeterEvidence.objects.filter(connection=connection)
+        .order_by("-known_at", "-pk")
+        .values_list("known_at", flat=True)
+        .first()
     )
 
 
@@ -758,6 +749,7 @@ def _apply_connection_write(
             meter_period_start=plan.meter_period_start,
             code_run_start=plan.code_run_start,
         )
+        last_known = _last_evidence_known_at(connection)
         EpiasMeterEvidence.objects.create(
             connection=connection,
             connection_revision=revision,
@@ -768,7 +760,7 @@ def _apply_connection_write(
             else Outcome.ABSENT,
             settlement_plant_id=plan.settlement_plant_id,
             local_replacement_reason=plan.reason,
-            known_at=max(at, timezone.now()),
+            known_at=max(at, observed, timezone.now(), last_known or at),
             effective_at=at,
             observed_at=observed,
             operator=by.user or accepted_by,
@@ -804,7 +796,8 @@ def _apply_connection_write(
     # A confirmed proposal or scheduled edition may predate a more recent evidence row.
     floor = max(revision.connected_at, latest.effective_at) if latest else revision.connected_at
     effective = max(observed if scheduled else moment, floor)
-    known = max(moment, effective, observed, latest.known_at if latest else floor)
+    last_known = _last_evidence_known_at(connection)
+    known = max(moment, effective, observed, last_known or floor)
     EpiasMeterEvidence.objects.create(
         connection=connection,
         connection_revision=revision,

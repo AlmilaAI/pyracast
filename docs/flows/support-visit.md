@@ -14,8 +14,8 @@ A platform administrator opens one workspace from the console for a fixed time a
   plant happen in an editing visit, never confirming a mistyped-looking code.
 - Retrying confirmation checks current visit access and editing permission under lock before returning
   a previous result. A replay records no second change.
-- During a visit, every console session of that operator loses access to the code holder and to console
-  connection and reconnection actions. Workspace confirmation stays local and requires editing.
+- During a visit, console connection and reconnection actions are blocked in every session of that
+  operator. Workspace confirmation applies only to the selected plant and requires editing.
 - Editing needs an enrolled passkey and a passkey confirmation inside the confirmation window.
 - A change is recorded with it, in one transaction, by method, resource and site only. Customers see
   Pyracast support as the actor and no email names who acted. Visit records are never deleted; a visit keeps

@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.apps.registry import Apps
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connection
@@ -47,10 +48,10 @@ from tests.support.meter_periods import (
 )
 from tests.support.metering import day_data, run_admitted_epias_job, unconnected
 from tests.support.metering_settlement import month_data
-from tests.support.migrations import forward, migrate_schema
+from tests.support.migrations import forward, historical_rows, migrate_schema
 from tests.support.outage_scan import decision_evidence, reference_series
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("leaf")]
 
 BEFORE = ("metering", "0014_plan_link_continuity")
 PERIODS = ("metering", "0015_meter_periods")
@@ -71,10 +72,13 @@ def stored_starts(plant: Plant) -> list[tuple[int, int]]:
         return [tuple(row) for row in cursor.fetchall()]
 
 
-def record_periods(capsys: pytest.CaptureFixture[str]) -> str:
+def record_periods(capsys: pytest.CaptureFixture[str], apps: Apps | None = None) -> str:
     """Take the schema back before the meter periods and forward through them; what the
     migration printed. The caller restores the leaf schema."""
-    PlantCodeProposal.objects.all().delete()
+    proposals = (
+        PlantCodeProposal.objects if apps is None else historical_rows(apps, PlantCodeProposal)
+    )
+    proposals.all().delete()
     capsys.readouterr()
     migrate_schema(BEFORE)
     call_command("migrate", *PERIODS, interactive=False, verbosity=0)
@@ -443,25 +447,16 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
     rowless = EpiasConnectionRevision.objects.get(connection__plant=plants["Rowless"], revision=3)
     EpiasMeterEvidence.objects.filter(connection_revision__in=(first, rowless)).delete()
     ScheduleKnowledge.objects.filter(enabled_connection_revision__in=(first, rowless)).delete()
-    first.delete()
-    first.save(force_insert=True)
     rowless.delete()
     candidate(plants["Listed evidence"], admin, [latest["Listed evidence"].pk])
 
-    covered_before_cutover: set[tuple[int, str, date]] = set()
-    for link in EpiasConnection.objects.filter(enabled=True).select_related("plant"):
-        covered_before_cutover.update(
-            EpiasCollectionJob.objects.filter(
-                connection=link,
-                configuration_id=link.plant.current_configuration_id,
-            )
-            .filter(Q(connection_revision=link.revision) | Q(status=EpiasJobStatus.SUCCEEDED))
-            .exclude(status=EpiasJobStatus.SUPERSEDED)
-            .values_list("connection_id", "source_kind", "target_date")
-        )
-
+    # Only the historical guard permits reinserting an earlier revision behind the tail.
     try:
-        printed = record_periods(capsys)
+        apps = migrate_schema(("metering", "0026_market_dispatch_cleanup"))
+        reinserted = historical_rows(apps, EpiasConnectionRevision).get(pk=first.pk)
+        reinserted.delete()
+        reinserted.save(force_insert=True)
+        printed = record_periods(capsys, apps)
         starts = {name: stored_starts(plant) for name, plant in plants.items()}
     finally:
         with connection.cursor() as cursor:
@@ -475,7 +470,7 @@ def test_the_migration_keeps_apart_what_the_stored_rows_cannot_prove(
             )
         forward()
 
-    assert first.pk > latest["Out of order"].pk
+    assert reinserted.pk > latest["Out of order"].pk
     assert starts == {name: [(1, 1), (2, 2)] for name in outcomes} | {
         "Listed evidence": [(1, 1), (2, 1)]
     }

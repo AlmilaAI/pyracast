@@ -783,9 +783,6 @@ msgid ""
 msgstr ""
 "Bu santrale ait geçmiş JSON veya CSV verilerini kontrol edip yükleyin."
 
-msgid "Check code holder"
-msgstr "Kod tutucusunu kontrol et"
-
 msgid "Check notification worker availability and the delivery deadline."
 msgstr ""
 "Bildirim işçisinin kullanılabilirliğini ve teslim son tarihini denetleyin."
@@ -997,9 +994,6 @@ msgstr ""
 
 msgid "Code confirmed as registered"
 msgstr "Kod kayıtlı haliyle onaylandı"
-
-msgid "Code holder"
-msgstr "Kod tutucu"
 
 msgid "Collecting"
 msgstr "Toplanıyor"
@@ -1364,9 +1358,6 @@ msgstr "EIC kodu"
 msgid "EIC code (optional)"
 msgstr "EIC kodu (isteğe bağlı)"
 
-msgid "EIC connected to another plant."
-msgstr "EIC başka santrale bağlı."
-
 msgid "EIC matched without a registered name"
 msgstr "EIC kayıtlı ad olmadan eşleşti"
 
@@ -1516,10 +1507,6 @@ msgstr ""
 
 msgid "End the active support visit before connecting a market code."
 msgstr "Piyasa kodu bağlamadan önce etkin destek ziyaretini sonlandırın."
-
-msgid "End the active support visit before inspecting code holders."
-msgstr ""
-"Kod tutucularını incelemeden önce etkin destek ziyaretini sonlandırın."
 
 msgid "End the active support visit before reviewing weather grid changes."
 msgstr ""
@@ -2027,9 +2014,6 @@ msgstr "Sağlıklı"
 
 msgid "Held EIC code removed."
 msgstr "Durdurulan EIC kodu silindi."
-
-msgid "Held by Pyracast"
-msgstr "Pyracast tarafından durduruldu"
 
 msgid "Hide list"
 msgstr "Listeyi kapat"
@@ -2854,9 +2838,6 @@ msgstr "Açık plan sorunu yok."
 
 msgid "No open weather grid changes."
 msgstr "Açık hava ızgarası değişikliği yok."
-
-msgid "No other plant holds this EIC code."
-msgstr "Bu EIC kodunu tutan başka santral yok."
 
 msgid "No panel capacity would stay in service on %(date)s."
 msgstr "%(date)s günü devrede panel gücü kalmaz."
@@ -3951,6 +3932,9 @@ msgstr "Alıcılar bilinmiyor"
 msgid "Recipients per plant"
 msgstr "Santral başına alıcı"
 
+msgid "Reconnection pending"
+msgstr "Yeniden bağlantı bekleniyor"
+
 msgid "Record opening balance statement"
 msgstr "Açılış bakiyesi beyanını kaydet"
 
@@ -4185,12 +4169,6 @@ msgstr "İstekler şu zamana kadar bekler:"
 
 msgid "Resend"
 msgstr "Yeniden gönder"
-
-msgid "Reserved (in recycle bin)"
-msgstr "Ayrılmış (geri dönüşüm kutusunda)"
-
-msgid "Reserved (restoring)"
-msgstr "Ayrılmış (geri yükleniyor)"
 
 msgid "Reserved for operations (20%%)"
 msgstr "İşletme için ayrılan (%%20)"
@@ -4653,6 +4631,16 @@ msgstr ""
 "Uzlaştırma kimliği çelişkisi — gerçek zamanlı toplama sürerken uzlaştırma "
 "toplaması duraklatıldı. Korunan: %(retained)s · Bulunan: %(found)s. Çözmek "
 "için her iki kimliği doğrulayın."
+
+#, python-format
+msgid ""
+"Settlement ID contradiction. The connection is inactive. Retained: "
+"%(retained)s · Found: %(found)s. This plant's connection history is "
+"incomplete and may need a repair before the plant can be reconnected."
+msgstr ""
+"Uzlaştırma kimliği çelişkisi. Bağlantı etkin değil. Korunan: %(retained)s · "
+"Bulunan: %(found)s. Bu santralin bağlantı geçmişi eksik; santralin yeniden "
+"bağlanabilmesi için onarım gerekebilir."
 
 #, python-format
 msgid ""
@@ -5801,6 +5789,13 @@ msgid ""
 msgstr ""
 "Bu sayfayı açtıktan sonra santralin kurulu gücü değişti. Güncel değerleri "
 "görmek için sayfayı yenileyin."
+
+msgid ""
+"This plant's connection history is incomplete and may need a repair before "
+"the plant can be reconnected."
+msgstr ""
+"Bu santralin bağlantı geçmişi eksik; santralin yeniden bağlanabilmesi için "
+"onarım gerekebilir."
 
 msgid "This review decision is unavailable for the current review status."
 msgstr "Bu inceleme kararı güncel inceleme durumu için kullanılamaz."

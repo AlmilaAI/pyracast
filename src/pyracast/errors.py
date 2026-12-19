@@ -58,7 +58,6 @@ class ErrorCode(models.TextChoices):
     INVALID_EPIAS_PLANT = "invalid_epias_plant"
     EPIAS_PLANT_IDENTITY_MISMATCH = "epias_plant_identity_mismatch"
     MARKET_EVIDENCE_STALE = "market_evidence_stale"
-    EIC_CONNECTED_ELSEWHERE = "eic_connected_elsewhere"
     INCIDENT_CLOSED = "incident_closed"
     INCIDENT_OVERLAP = "incident_overlap"
     INCIDENT_STARTS_IN_FUTURE = "incident_starts_in_future"
@@ -205,7 +204,6 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.MARKET_EVIDENCE_STALE: _(
         "Market directory evidence is being refreshed. Try again shortly."
     ),
-    ErrorCode.EIC_CONNECTED_ELSEWHERE: _("EIC connected to another plant."),
     ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH: _(
         "The EPİAŞ plant ID and EIC did not match. Check both identifiers."
     ),

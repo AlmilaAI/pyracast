@@ -20,7 +20,6 @@ from pyracast.metering.market_admission import may_claim, reserve
 from pyracast.metering.market_priority import DIRECTORY, DISCOVERY, METER, PLAN, PUBLICATION
 from pyracast.metering.models import (
     EpiasConnection,
-    EpiasConnectionRevision,
     EpiasJobStatus,
     MarketAccount,
     MeterCollection,
@@ -39,6 +38,7 @@ from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 from pyracast.orchestration.kinds import MARKET_KINDS, register_actors
 from tests.support.hosted_weather import POINT
 from tests.support.late_morning import plant_at_the_same_point
+from tests.support.meter_periods import seed_activation
 from tests.support.morning import (
     CATCH_UP,
     DAY,
@@ -120,14 +120,8 @@ def test_an_opportunity_opened_after_reservation_prevents_history_delivery(
                     name="Internal solar",
                     connected_by=system.admin,
                 )
-                revision = EpiasConnectionRevision.objects.create(
-                    connection=connection_row,
-                    revision=connection_row.revision,
-                    meter_period_start=connection_row.revision,
-                    code_run_start=connection_row.revision,
-                    provider_plant_id=connection_row.provider_plant_id,
-                    eic=connection_row.eic,
-                    connected_at=at,
+                revision = seed_activation(
+                    connection_row, at, code_run_start=connection_row.revision
                 )
                 schedule_job = ScheduleDiscoveryJob.objects.create(
                     connection_revision=revision,

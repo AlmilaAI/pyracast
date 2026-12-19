@@ -6,11 +6,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Literal
 
-from django.db.models import Q
-
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.metering.meter_periods import unresolved_contradictions
-from pyracast.metering.models import EpiasConnection, EpiasMeterEvidence
+from pyracast.metering.models import (
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasMeterEvidence,
+)
 from pyracast.metering.plant_code_models import (
     DirectoryCandidate,
     EicVerification,
@@ -167,6 +169,7 @@ class SettlementContradiction:
     known_at: datetime
     connection_released: bool
     pending_reactivation: bool
+    resolution_available: bool
 
 
 @dataclass(frozen=True)
@@ -210,6 +213,35 @@ def is_released_connection(connection: EpiasConnection) -> bool:
     return not connection.enabled and not connection.reconnect_required
 
 
+def has_applicable_current_evidence(
+    connection: EpiasConnection,
+    revision: EpiasConnectionRevision | None,
+    latest: EpiasMeterEvidence | None,
+) -> bool:
+    return (
+        revision is not None
+        and revision.revision == connection.revision
+        and latest is not None
+        and latest.settlement_plant_id == connection.settlement_plant_id
+    )
+
+
+def hold_resolution_available(connection: EpiasConnection) -> bool:
+    if not is_released_connection(connection):
+        return True
+    revision = (
+        EpiasConnectionRevision.objects.filter(connection=connection).order_by("-revision").first()
+    )
+    if revision is None or revision.revision != connection.revision:
+        return False
+    latest = (
+        EpiasMeterEvidence.objects.filter(connection_revision=revision)
+        .order_by("-known_at", "-pk")
+        .first()
+    )
+    return has_applicable_current_evidence(connection, revision, latest)
+
+
 def is_bin_reservation(connection: EpiasConnection | None) -> bool:
     return (
         connection is not None
@@ -225,20 +257,6 @@ def is_operator_hold(connection: EpiasConnection | None) -> bool:
         and not connection.enabled
         and connection.reconnect_required
         and connection.disconnect_cause != DisconnectCause.BIN
-    )
-
-
-def other_code_holder(plant: Plant, eic: str) -> Plant | None:
-    # Include suspended and binned plants, matching epiasconnection_held_code_uniq.
-    return (
-        Plant.objects.select_related("region__tenant", "epiasconnection")
-        .filter(
-            Q(epiasconnection__enabled=True) | Q(epiasconnection__reconnect_required=True),
-            epiasconnection__eic=eic,
-        )
-        .exclude(pk=plant.pk)
-        .order_by("name", "pk")
-        .first()
     )
 
 
@@ -493,6 +511,11 @@ def workspace_code_payload(
     return {"connection": connection, "proposal": proposal}
 
 
+def _version_digest(payload: dict[str, object]) -> bytes:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).digest()
+
+
 def _state_version(
     connection: ConnectionState,
     proposal: ProposalState,
@@ -583,12 +606,7 @@ def _state_version(
                 "accepted": False,
                 "review_reason": needs_review.review_reason,
             }
-    encoded = json.dumps(
-        {"connection": conn_payload, "proposal": prop_payload},
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    return _version_digest({"connection": conn_payload, "proposal": prop_payload}).hex()
 
 
 @dataclass(frozen=True)
@@ -641,6 +659,7 @@ def code_review(plant: Plant, *, lock: bool = False) -> CodeReview:
                     and proposal.eic == row.connection_revision.eic
                     and not proposal.manual_only
                 ),
+                resolution_available=hold_resolution_available(connection),
             )
         if isinstance(live, LiveConnection):
             outcome = (
@@ -660,6 +679,94 @@ def plant_code_state(plant: Plant) -> PlantCodeState:
     return code_review(plant).state
 
 
+def receipt_digest(version: str, proposal: FoundProposal) -> bytes:
+    displayed = workspace_code_payload(NoConnection(), proposal)["proposal"]
+    return _version_digest({"version": version, "proposal": displayed})
+
+
+def _legacy_version_matches(
+    live: ConnectionState, proposal: PlantCodeProposal, state: FoundProposal
+) -> bool:
+    return proposal.accepted_version in (
+        _workspace_version(live, state),
+        _state_version(live, replace(state, settlement_id=proposal.accepted_settlement_id)),
+    )
+
+
+def _legacy_root_connections(connection: EpiasConnection | None) -> tuple[ConnectionState, ...]:
+    live = _connection_state(connection)
+    if connection is not None and is_bin_reservation(connection):
+        return (
+            live,
+            LiveConnection(
+                state="connected",
+                code=connection.eic,
+                registered_name=connection.name,
+                revision=connection.revision,
+                realtime_id=connection.provider_plant_id,
+                settlement_id=connection.settlement_plant_id,
+                settlement_candidates=tuple(connection.settlement_candidates),
+            ),
+        )
+    return (live,)
+
+
+@dataclass(frozen=True)
+class RootReceiptCheck:
+    matches: bool
+    reproduced_digest: bytes | None = None
+
+
+def verify_root_receipt(
+    connection: EpiasConnection | None, root: PlantCodeProposal
+) -> RootReceiptCheck:
+    if root.accepted_origin == ProposalOrigin.PLATFORM:
+        return RootReceiptCheck(
+            root.resolution == ProposalResolution.CONNECTED
+            and root.accepted_receipt_digest is None
+            and root.outcome == LookupOutcome.MATCHED
+            and root.provider_plant_id is not None
+            and bool(root.epias_name.strip())
+            and (root.accepted_realtime_id is None or intact_identity(root))
+        )
+    valid_outcome = root.outcome == LookupOutcome.MATCHED or (
+        root.outcome == LookupOutcome.PENDING and root.resolution == ProposalResolution.SUPERSEDED
+    )
+    if (
+        root.accepted_origin not in (ProposalOrigin.WORKSPACE, ProposalOrigin.SUPPORT_VISIT)
+        or not root.accepted_version
+        or root.resolution not in (ProposalResolution.CONNECTED, ProposalResolution.SUPERSEDED)
+        or not valid_outcome
+        or root.manual_only
+        or root.operator_verified
+        or root.manual_error
+        or root.provider_plant_id is None
+        or not root.epias_name.strip()
+        or (root.accepted_realtime_id is not None and not intact_identity(root))
+        or (root.resolution == ProposalResolution.SUPERSEDED and root.accepted_realtime_id is None)
+    ):
+        return RootReceiptCheck(False)
+    displayed = FoundProposal(
+        id=root.pk,
+        code=root.eic,
+        registered_name=root.epias_name,
+        realtime_id=root.provider_plant_id,
+        settlement_id=root.settlement_plant_id,
+    )
+    expected = receipt_digest(root.accepted_version, displayed)
+    if root.accepted_receipt_digest is not None:
+        return RootReceiptCheck(root.accepted_receipt_digest == expected)
+    # Earlier connected rows predate receipt digests and may have replaced an earlier connection.
+    if root.resolution == ProposalResolution.CONNECTED:
+        return RootReceiptCheck(True)
+    if any(
+        _legacy_version_matches(live, root, displayed)
+        for live in _legacy_root_connections(connection)
+    ):
+        return RootReceiptCheck(True, reproduced_digest=expected)
+    return RootReceiptCheck(False)
+
+
 def acceptance_matches(
     plant: Plant, connection: EpiasConnection | None, proposal: PlantCodeProposal
 ) -> bool:
@@ -668,7 +775,23 @@ def acceptance_matches(
         proposal = copy(proposal)
         proposal.outcome = LookupOutcome.MATCHED
     state = _proposal_state(plant, connection, proposal, as_unaccepted=True)
-    return isinstance(state, FoundProposal) and intact_identity(proposal)
+    if not isinstance(state, FoundProposal) or not intact_identity(proposal):
+        return False
+    if not proposal.accepted_version:
+        return True
+    if proposal.accepted_origin not in (
+        ProposalOrigin.WORKSPACE,
+        ProposalOrigin.SUPPORT_VISIT,
+    ):
+        return False
+    if proposal.accepted_receipt_digest is not None:
+        return proposal.accepted_receipt_digest == receipt_digest(proposal.accepted_version, state)
+    # Older receipts must still be reproducible. Migrated versions included private IDs.
+    return _legacy_version_matches(_connection_state(connection), proposal, state)
+
+
+def _workspace_version(connection: ConnectionState, proposal: ProposalState) -> str:
+    return _version_digest(workspace_code_payload(connection, proposal)).hex()
 
 
 def workspace_code_state(plant: Plant) -> PlantCodeState:
@@ -676,9 +799,7 @@ def workspace_code_state(plant: Plant) -> PlantCodeState:
     visible = None if is_hidden_operator_check(connection, proposal) else proposal
     live = _connection_state(connection)
     offer = _proposal_state(plant, connection, visible, as_unaccepted=False)
-    payload = workspace_code_payload(live, offer)
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return PlantCodeState(live, offer, hashlib.sha256(encoded).hexdigest())
+    return PlantCodeState(live, offer, _workspace_version(live, offer))
 
 
 def reviewed_market_code_from_review(plant: Plant, review: CodeReview) -> ReviewedMarketCode | None:

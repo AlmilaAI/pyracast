@@ -219,6 +219,7 @@ def test_connection_writers_lock_the_operator_before_the_workspace(
         )
     _shared_heads_after_workspace(statements)
     for order in (queued, verified, connected_order):
+        assert order.code_locks == []
         assert PERSON in order.locked
         assert order.locked & WORKSPACE
         assert order.late == []
@@ -253,6 +254,7 @@ def test_automatic_connection_locks_the_workspace_without_a_person(
         publish(scope, cast(EpiasClient, FixtureClient()), timezone.now())
     with lock_order() as order, CaptureQueriesContext(connection) as statements:
         assert connect_accepted_proposal(lookup.pk)
+    assert order.code_locks == []
     _shared_heads_after_workspace(statements)
     assert PERSON not in order.locked
     assert order.locked & WORKSPACE
@@ -1162,6 +1164,56 @@ def test_replacements_lock_the_workspace_before_units_without_locking_people(
         for table in tables
         if f'FROM "{table}"' in sql
     ] == list(tables) * 2
+
+
+def test_bin_restore_withdrawal_and_purge_lock_only_local_meter_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.metering.plant_codes import withdraw_proposal, workspace_code_state
+    from pyracast.trash import purge_expired, restore_region, trash_region
+
+    system, plant, meter = connected(monkeypatch)
+    owner = Member(system.member)
+    tenant = system.tenant.pk
+
+    def no_code_lock() -> None:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND "
+                "pid = pg_backend_pid() AND classid = %s AND objsubid = 2",
+                [0x50594549],
+            )
+            assert cursor.fetchone() == (0,)
+
+    with transaction.atomic():
+        trash_region(owner, tenant, plant.region_id)
+        no_code_lock()
+    with transaction.atomic():
+        restore_region(owner, tenant, plant.region_id)
+        no_code_lock()
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    with transaction.atomic():
+        withdraw_proposal(
+            owner,
+            tenant,
+            plant.region_id,
+            plant.pk,
+            proposal.pk,
+            workspace_code_state(plant).version,
+        )
+        no_code_lock()
+    trash_region(owner, tenant, plant.region_id)
+    with transaction.atomic(), CaptureQueriesContext(connection) as queries:
+        assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+        no_code_lock()
+    locks = [row["sql"] for row in queries if "FOR UPDATE" in row["sql"]]
+    region, target, parent = (
+        next(index for index, sql in enumerate(locks) if f'FROM "{table}"' in sql)
+        for table in ("regions_region", "plants_plant", meter._meta.db_table)
+    )
+    assert region < target < parent
 
 
 def test_public_settlement_releases_market_locks_before_writing_a_private_projection(

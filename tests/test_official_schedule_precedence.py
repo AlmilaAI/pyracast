@@ -52,6 +52,7 @@ from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.plants.models import Plant
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, System
+from tests.support.meter_periods import seed_activation
 from tests.support.official_schedule import single_page_kgup_day, stored_snapshot
 from tests.support.official_schedule_jobs import MIDNIGHT
 from tests.support.plant_operations import make_plant
@@ -149,15 +150,7 @@ def site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnectio
         name="Metered plant",
         connected_by=system.admin,
     )
-    revision = EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=788,
-        eic=PLANT_EIC,
-        connected_at=NOW - 30 * DAY,
-    )
+    revision = seed_activation(connection, NOW - 30 * DAY)
     return system, plant, revision
 
 

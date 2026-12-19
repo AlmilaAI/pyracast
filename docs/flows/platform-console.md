@@ -61,17 +61,20 @@ review plants and workspaces, change settings and read records.
   refusals, and point retries need restored access. Plant pages show local coverage and weight
   estimates; plant changes leave [audit events](audit-trail.md).
 - Only platform administrators may confirm a plant code whose sole fault is its check character
-  (waiving no other rule, logged). The console handles that confirmation, lookup retries,
-  disconnects and held-code removal for any plant; resolving review reasons, picking ambiguous
-  candidates, rechecking held codes (retiring open proposals for other codes) and rechecking enabled
-  codes (blocked by open non-platform proposals for another code, while platform proposals retire)
-  require a current approved configuration. Ordinary code changes and withdrawing another code's
-  proposal on an approved plant use an editing support visit ([support-visit](support-visit.md)).
-- Production data shows paused settlement reads and contradiction IDs and times, and links to a
-  read-only holder check for local proposals or current codes (including held and binned plants);
-  approval summaries never identify another plant. Outside support visits, verify pairs against both
-  directories; mismatches refresh choices and keep the hold, while the console shows active checks
-  and errors. Support visits remove the holder check and console connection actions across all of
-  that operator's sessions. Approval and restore rules live in
-  [plant-onboarding-and-approval](plant-onboarding-and-approval.md) and
+  (some registry codes fail it), waiving no other rule and recording it in history. The console
+  handles that confirmation, lookup retries, disconnects and held-code removal for any plant;
+  resolving review reasons, picking ambiguous candidates, rechecking held codes (retiring open
+  proposals for other codes) and rechecking enabled codes (blocked by open non-platform proposals
+  for another code; platform proposals retire) require a current approved configuration. Ordinary code
+  changes and withdrawing another code's proposal on an approved plant use an editing support visit
+  ([support-visit](support-visit.md)).
+- Production data shows paused settlement reads and contradiction IDs and times, and shows only this
+  plant's connection; approval summaries never identify another plant. “Reconnection pending” means
+  the previously enabled connection awaits checks after restoration. Outside support visits, verify
+  pairs against both directories; mismatches refresh choices and keep the hold, while the console
+  shows active checks and errors. After workspace code removal, verification closes the hold without
+  reconnecting only if current revision evidence matches; otherwise the connection history is
+  incomplete and may need a repair before the plant can be reconnected. Support visits remove console
+  connection and reconnection actions across all of that operator's sessions. Approval and restore rules
+  live in [plant-onboarding-and-approval](plant-onboarding-and-approval.md) and
   [plant-trash-and-restore](plant-trash-and-restore.md).

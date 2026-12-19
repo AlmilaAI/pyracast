@@ -821,9 +821,7 @@ def test_console_distinguishes_conflicting_evidence_from_an_exclusive_hold(
             choice.pk,
             plant_code_state(choice.plant).version,
         )
-    assert caught.value.code == (
-        ErrorCode.EIC_CONNECTED_ELSEWHERE if held else ErrorCode.PLANT_CODE_CHANGED
-    )
+    assert caught.value.code == ErrorCode.PLANT_CODE_CHANGED
     assert writes() == before
 
 
@@ -1782,9 +1780,6 @@ def test_first_reconcile_after_release_preserves_established_connections_and_bou
     fifth = "40W0000000000048"
     sixth = "40W0000000000056"
 
-    # First reconcile after release: all connections start with null editions and migration_seed
-    # opening evidence. Unchanged stays unchanged, changed gets one hold (never switched),
-    # realtime-changed with unknown settlement never inherits a settlement ID.
     sys_a, plant_a = market.site("release-same")
     conn_a = attach(market.patch, plant_a, sys_a.admin, NOW, Meter(71, 90, CODE))
     sys_b, plant_b = market.site("release-changed")
@@ -1794,19 +1789,6 @@ def test_first_reconcile_after_release_preserves_established_connections_and_bou
     EpiasConnection.objects.filter(pk__in=(conn_a.pk, conn_b.pk, conn_c.pk)).update(
         realtime_edition=None, settlement_edition=None
     )
-    EpiasMeterEvidence.objects.filter(connection=conn_c).delete()
-    EpiasMeterEvidence.objects.create(
-        connection=conn_c,
-        connection_revision=EpiasConnectionRevision.objects.get(connection=conn_c, revision=1),
-        entry_kind="opening",
-        source="migration_seed",
-        outcome="unknown",
-        settlement_plant_id=None,
-        observed_at=NOW,
-        effective_at=NOW,
-        known_at=NOW,
-    )
-
     market.now += timedelta(minutes=5)
     market.realtime = [
         row(71, CODE, "Solar plant"),

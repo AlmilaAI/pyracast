@@ -1340,7 +1340,8 @@ def _run_history(
         if index in (0, 2, 3, 6):
             _creation_step(index)
         if index == 0 and (
-            history in ("earlier", "former") or (history == "connected" and publications is None)
+            history in ("earlier", "former", "north-first", "south-first")
+            or (history == "connected" and publications is None)
         ):
             b = applicant(
                 "South",
@@ -1392,19 +1393,22 @@ def _run_history(
             if patch is not None:
                 sample_cold_entry(patch)
             a.confirm()
-            if history == "connected":
+            if history in ("connected", "north-first", "south-first"):
                 b.confirm()
         if index == 5:
-            if history == "connected":
+            if history in ("connected", "south-first"):
                 assert b.plant.pk < a.plant.pk
-                assert b.tenant.name == a.tenant.name
-                assert b.plant.name == a.plant.name
+                if history == "connected":
+                    assert b.tenant.name == a.tenant.name
+                    assert b.plant.name == a.plant.name
                 b.approve(operator)
             a.approve(operator)
+            if history == "north-first":
+                b.approve(operator)
             a.schedule()
         if index == 6 and history == "owner":
             b = applicant("South", CODE, MORNING.date() - timedelta(days=4))
-        if index >= 7 and history in ("owner", "connected"):
+        if index >= 7 and history in ("owner", "connected", "north-first", "south-first"):
             _neighbor_action(index, b, operator)
         if index == 2880 and archive_plan:
             age = timedelta(hours=1, minutes=17)
@@ -1413,7 +1417,8 @@ def _run_history(
             from tests.support.workspace_isolation import collect_meter_editions
 
             collect_meter_editions(publications, index, a, b if history == "connected" else None)
-        drain(clock)
+        else:
+            drain(clock)
         if index == 75 and patch is not None:
             check_settled_view()
         if index == 35:
@@ -1436,6 +1441,8 @@ def _run_history(
                 notice_sha256="d" * 64,
                 reason="Provider correction",
             )
+            if history in ("north-first", "south-first"):
+                _assert_shared_realtime_delivery(a, b, [MORNING.date() - timedelta(days=1)])
         assert not OfficialScheduleJob.objects.exists()
         if publications is not None and index == 55:
             assert _issued_manifest(a.plant, clock.now)["meter_snapshot_ids"]
@@ -1464,13 +1471,66 @@ def _run_history(
         if index == 3 and history in ("earlier", "later"):
             proposal = b.code()
             assert proposal["proposal"]["state"] == "found"
-        if index == 6 and history in ("owner", "connected"):
+        if index == 6 and history in ("owner", "connected", "north-first", "south-first"):
             neighbor = b.code()
             if history == "owner":
                 assert neighbor["proposal"]["state"] == "found"
             else:
                 assert neighbor["connection"]["state"] == "connected"
+                if history in ("north-first", "south-first"):
+                    _assert_shared_realtime_delivery(
+                        a,
+                        b,
+                        [
+                            MORNING.date() - timedelta(days=offset)
+                            for offset in range(2, LIVE_METER_DAYS + 1)
+                        ],
+                    )
     return a, operator, admin, reviews
+
+
+def _assert_shared_realtime_delivery(a: Applicant, b: Applicant, days: list[date]) -> None:
+    from pyracast.metering.models import MeterCollection, MeterPeriod, MeterSubscription
+
+    feed = MeterCollection.objects.get(eic=CODE, source_kind="realtime_generation")
+    assert set(
+        MeterSubscription.objects.filter(collection=feed, active=True).values_list(
+            "plant_id", flat=True
+        )
+    ) == {a.plant.pk, b.plant.pk}
+    for day in days:
+        period = MeterPeriod.objects.select_related("latest_receipt__edition__publication").get(
+            collection=feed, period_start=day, period_end=day
+        )
+        receipt = MeterReceipt.objects.select_related("edition__publication").get(
+            request__product="realtime_generation",
+            request__provider_identifier=feed.provider_plant_id,
+            request__wire_start_day=day,
+            request__wire_end_day=day,
+            outcome="admitted",
+        )
+        assert period.latest_receipt_id == receipt.pk
+        assert receipt.edition is not None
+        publication = receipt.edition.publication
+        assert publication.receipt_id == receipt.pk
+        rows = list(
+            EpiasSnapshot.objects.select_related("connection", "job").filter(
+                connection__plant_id__in=(a.plant.pk, b.plant.pk),
+                source_kind="realtime_generation",
+                target_date=day,
+            )
+        )
+        assert len(rows) == 2
+        snapshots = {row.connection.plant_id: row for row in rows}
+        assert set(snapshots) == {a.plant.pk, b.plant.pk}
+        north, south = snapshots[a.plant.pk], snapshots[b.plant.pk]
+        assert north.pk != south.pk
+        assert north.connection_id != south.connection_id
+        assert north.job_id != south.job_id
+        for snap in (north, south):
+            assert snap.complete
+            assert snap.job.receipt_id == receipt.pk
+            assert snap.meter_publication_id == publication.pk
 
 
 def test_twin_device_activity_follows_the_script_clock(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1606,6 +1666,7 @@ def _snapshot_twin(
     admin: Client,
     reviews: list[dict[str, Any]],
     market: Market,
+    provider: EpiasClient,
     weather_calls: list[tuple[object, ...]],
     observations: dict[tuple[str, str], str],
     history: str,
@@ -1614,128 +1675,132 @@ def _snapshot_twin(
     publications: bool = False,
     together: bool | None = None,
 ) -> dict[str, Any]:
-    prior_calls = list(weather_calls)
-    try:
-        with copied_history(market) if together is False else nullcontext():
-            pages = [page.copy() for page in reviews]
-            if together is not None:
-                _next_morning(a, operator, market.clock, together=together)
-                pages.append(_review(a, admin, operator))
-            assert {table for table, _ in observations} >= {
-                "hosted_weather_weatherpurchaseattempt",
-                "hosted_weather_weatheracquisitionconflict",
-                "hosted_weather_weatherreceipt",
-                "hosted_weather_weatherusage",
-                "hosted_weather_weatherservice",
-                "hosted_weather_weatherterms",
-                "hosted_weather_weatherperiod",
-                "hosted_weather_weatherincident",
-                "hosted_weather_weathergridchange",
-                "hosted_weather_weathergriddisposition",
-            }
-            assert sum(t == "hosted_weather_weathergridchange" for t, _ in observations) == 2
-            assert sum(
-                t == "hosted_weather_weathergriddisposition" for t, _ in observations
-            ) == 1 + int(finish_review)
-            assert observations
-            after = observation_digests()
-            assert {key: after[key] for key in observations} == observations
-            assert {table for table, _ in after.keys() - observations.keys()} == {
-                "hosted_weather_weatherfeed",
-                "hosted_weather_weatherpointspend",
-                "hosted_weather_weatherpointrepairallowance",
-                "hosted_weather_hostedrun",
-                "hosted_weather_hostedrunevidence",
-                "hosted_weather_hostedrunavailability",
-                "hosted_weather_hostedrunrecheck",
-                "hosted_weather_weatherpurchaseattempt",
-                "hosted_weather_weatherreceipt",
-                "hosted_weather_weatherusage",
-                "hosted_weather_morningopportunity",
-                "metering_meterrequest",
-                "metering_metersend",
-                "metering_meterreceipt",
-                "metering_meteredition",
-                "metering_meterpublication",
-                "metering_meterwithdrawal",
-            }
-            assert MeterWithdrawal.objects.count() == 1
-            assert MeterSend.objects.filter(call_kind="settlement_injection").count() == sum(
-                item.endpoint == "injection-quantity" for _, item in market.calls
-            )
-            assert (
-                MeterReceipt.objects.filter(outcome="admitted").count()
-                >= MeterEdition.objects.count()
-            )
-            assert EpiasSnapshot.objects.filter(
-                connection__plant=a.plant,
-                meter_publication__edition__product="settlement_injection",
-            ).exists()
-            assert {call[5] for call in weather_calls} == {"history", "morning"}
-            midnight = MORNING.replace(hour=0, minute=0)
-            history_runs = {call[4] for call in weather_calls if call[5] == "history"}
-            assert {midnight - timedelta(days=2), midnight + timedelta(days=1)} <= history_runs
-            repairs = [call[7] for call in weather_calls if call[6] == "repair"]
-            assert repairs == [MORNING + timedelta(minutes=10)]
-            transports = (len(market.calls), len(market.sign_ins), len(weather_calls))
-            calls = list(market.calls)
-            day = MORNING.date() + timedelta(days=1)
-            responses = a.responses_for_day(day)
-            query = {
-                "start_date": day.isoformat(),
-                "end_date": day.isoformat(),
-                "plan_source": "first_kgup",
-                "plan_mode": "live",
-            }
-            live = a.client.get(a.url + "performance/", query)
-            assert live.status_code == 200
-            responses["live"] = live.content
-            automatic = a.client.get(a.url + "performance/", query | {"plan_mode": "automatic"})
-            assert automatic.status_code == 200
-            responses["automatic"] = automatic.content
-            exported = a.client.get(a.url + "performance/export/", query)
-            assert exported.status_code == 200
-            canonical = comparison_for(a, operator)
-            workbook = _comparison_workbook(a, canonical)
-            assert market.calls == calls
-            _assert_market_readings(responses["production/"])
-            for key in ("performance/", "live", "automatic"):
-                _assert_plan_day(responses[key], 12)
-            report = load_workbook(BytesIO(exported.content))
-            sheet = report.worksheets[2]
-            assert sheet.max_column == 7
-            stamp = OfficialScheduleSnapshot.objects.get(mapping__plant=a.plant).retrieved_at
-            assert all(
-                stamp.astimezone(TIMEZONE).replace(tzinfo=None) not in row for row in sheet.values
-            )
-            rows = canonical.snapshot()
-            for page in pages:
-                for language in ("en", "tr"):
-                    page[language] = canonical.text(page[language])
-            result = {
-                "code": a.responses.copy(),
-                "calls": _attempts(a, market, history),
-                "editions": [canonical.response(body) for body in market.production_responses]
-                if publications
-                else [],
-                "weather": weather_calls.copy(),
-                "responses": {
-                    path: body if path == "code/" else canonical.response(body)
-                    for path, body in responses.items()
-                },
-                "xlsx": workbook,
-                "official": canonical.workbook(exported.content),
-                "observations": observations,
-                "evidence": point_evidence(),
-                "mail": _forecast_message(a, canonical),
-                "reviews": pages,
-                "records": rows,
-            }
-            assert transports == (len(market.calls), len(market.sign_ins), len(weather_calls))
-            return result
-    finally:
-        if together is False:
-            weather_calls[:] = prior_calls
+    with (
+        copied_history(
+            market,
+            provider=provider,
+            applicants=(a,),
+            weather_calls=weather_calls,
+            clients=(admin,),
+        )
+        if together is False
+        else nullcontext()
+    ):
+        pages = [page.copy() for page in reviews]
+        if together is not None:
+            _next_morning(a, operator, market.clock, together=together)
+            pages.append(_review(a, admin, operator))
+        assert {table for table, _ in observations} >= {
+            "hosted_weather_weatherpurchaseattempt",
+            "hosted_weather_weatheracquisitionconflict",
+            "hosted_weather_weatherreceipt",
+            "hosted_weather_weatherusage",
+            "hosted_weather_weatherservice",
+            "hosted_weather_weatherterms",
+            "hosted_weather_weatherperiod",
+            "hosted_weather_weatherincident",
+            "hosted_weather_weathergridchange",
+            "hosted_weather_weathergriddisposition",
+        }
+        assert sum(t == "hosted_weather_weathergridchange" for t, _ in observations) == 2
+        assert sum(
+            t == "hosted_weather_weathergriddisposition" for t, _ in observations
+        ) == 1 + int(finish_review)
+        assert observations
+        after = observation_digests()
+        assert {key: after[key] for key in observations} == observations
+        assert {table for table, _ in after.keys() - observations.keys()} == {
+            "hosted_weather_weatherfeed",
+            "hosted_weather_weatherpointspend",
+            "hosted_weather_weatherpointrepairallowance",
+            "hosted_weather_hostedrun",
+            "hosted_weather_hostedrunevidence",
+            "hosted_weather_hostedrunavailability",
+            "hosted_weather_hostedrunrecheck",
+            "hosted_weather_weatherpurchaseattempt",
+            "hosted_weather_weatherreceipt",
+            "hosted_weather_weatherusage",
+            "hosted_weather_morningopportunity",
+            "metering_meterrequest",
+            "metering_metersend",
+            "metering_meterreceipt",
+            "metering_meteredition",
+            "metering_meterpublication",
+            "metering_meterwithdrawal",
+        }
+        assert MeterWithdrawal.objects.count() == 1
+        assert MeterSend.objects.filter(call_kind="settlement_injection").count() == sum(
+            item.endpoint == "injection-quantity" for _, item in market.calls
+        )
+        assert (
+            MeterReceipt.objects.filter(outcome="admitted").count() >= MeterEdition.objects.count()
+        )
+        assert EpiasSnapshot.objects.filter(
+            connection__plant=a.plant,
+            meter_publication__edition__product="settlement_injection",
+        ).exists()
+        assert {call[5] for call in weather_calls} == {"history", "morning"}
+        midnight = MORNING.replace(hour=0, minute=0)
+        history_runs = {call[4] for call in weather_calls if call[5] == "history"}
+        assert {midnight - timedelta(days=2), midnight + timedelta(days=1)} <= history_runs
+        repairs = [call[7] for call in weather_calls if call[6] == "repair"]
+        assert repairs == [MORNING + timedelta(minutes=10)]
+        transports = (len(market.calls), len(market.sign_ins), len(weather_calls))
+        calls = list(market.calls)
+        day = MORNING.date() + timedelta(days=1)
+        responses = a.responses_for_day(day)
+        query = {
+            "start_date": day.isoformat(),
+            "end_date": day.isoformat(),
+            "plan_source": "first_kgup",
+            "plan_mode": "live",
+        }
+        live = a.client.get(a.url + "performance/", query)
+        assert live.status_code == 200
+        responses["live"] = live.content
+        automatic = a.client.get(a.url + "performance/", query | {"plan_mode": "automatic"})
+        assert automatic.status_code == 200
+        responses["automatic"] = automatic.content
+        exported = a.client.get(a.url + "performance/export/", query)
+        assert exported.status_code == 200
+        canonical = comparison_for(a, operator)
+        workbook = _comparison_workbook(a, canonical)
+        assert market.calls == calls
+        _assert_market_readings(responses["production/"])
+        for key in ("performance/", "live", "automatic"):
+            _assert_plan_day(responses[key], 12)
+        report = load_workbook(BytesIO(exported.content))
+        sheet = report.worksheets[2]
+        assert sheet.max_column == 7
+        stamp = OfficialScheduleSnapshot.objects.get(mapping__plant=a.plant).retrieved_at
+        assert all(
+            stamp.astimezone(TIMEZONE).replace(tzinfo=None) not in row for row in sheet.values
+        )
+        rows = canonical.snapshot()
+        for page in pages:
+            for language in ("en", "tr"):
+                page[language] = canonical.text(page[language])
+        result = {
+            "code": a.responses.copy(),
+            "calls": _attempts(a, market, history),
+            "editions": [canonical.response(body) for body in market.production_responses]
+            if publications
+            else [],
+            "weather": weather_calls.copy(),
+            "responses": {
+                path: body if path == "code/" else canonical.response(body)
+                for path, body in responses.items()
+            },
+            "xlsx": workbook,
+            "official": canonical.workbook(exported.content),
+            "observations": observations,
+            "evidence": point_evidence(),
+            "mail": _forecast_message(a, canonical),
+            "reviews": pages,
+            "records": rows,
+        }
+        assert transports == (len(market.calls), len(market.sign_ins), len(weather_calls))
+        return result
 
 
 def _histories(
@@ -1789,6 +1854,7 @@ def _histories(
                 admin,
                 reviews,
                 market,
+                provider,
                 weather_calls,
                 observations,
                 history,
@@ -1806,6 +1872,7 @@ def _histories(
             admin,
             reviews,
             market,
+            provider,
             weather_calls,
             observations,
             history,
@@ -1819,6 +1886,7 @@ def _histories(
             admin,
             reviews,
             market,
+            provider,
             weather_calls,
             observations,
             history,
@@ -1860,6 +1928,52 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
         and item.at == RETRY_TIME
         for item in calls
     )
+    if history in ("north-first", "south-first"):
+        from pyracast.metering.models import MeterCollection
+
+        assert (
+            MeterCollection.objects.filter(eic=CODE, source_kind="realtime_generation").count() == 1
+        )
+        purchases = [
+            item
+            for owner, item in market.calls
+            if owner is None
+            and item.kind == "acquire_meter_period"
+            and item.period == failure.period
+            and item.opportunity == failure.opportunity
+            and item.status == 200
+        ]
+        assert len(purchases) == 1
+        assert failure.period is not None
+        failure_day = datetime.fromisoformat(failure.period[0]).date()
+        shared_receipt = MeterReceipt.objects.select_related("edition__publication").get(
+            request__product="realtime_generation",
+            request__provider_identifier=71,
+            request__wire_start_day=failure_day,
+            request__wire_end_day=failure_day,
+            acquired_at=RETRY_TIME,
+            outcome="admitted",
+        )
+        assert shared_receipt.edition is not None
+        north_snapshot = EpiasSnapshot.objects.select_related("job").get(
+            connection__plant=a.plant,
+            source_kind="realtime_generation",
+            target_date=failure_day,
+        )
+        assert north_snapshot.complete
+        assert north_snapshot.job.receipt_id == shared_receipt.pk
+        assert north_snapshot.meter_publication_id == shared_receipt.edition.publication.pk
+        acquired = [
+            (item.endpoint, item.identity, item.period, item.opportunity, item.page)
+            for owner, item in market.calls
+            if owner is None and item.kind == "acquire_meter_period" and item.status == 200
+        ]
+        assert len(acquired) == len(set(acquired))
+        assert all(
+            item.identity == 71
+            for _, item in market.calls
+            if item.kind == "acquire_meter_period" and item.period
+        )
     if history == "connected":
         admissions = [
             item
@@ -1898,6 +2012,11 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
     assert not any(item.endpoint.endswith("powerplant-list") for item in calls)
     if history not in ("former", "warm"):
         assert not any(item.at < CONNECTION_TIME for item in calls)
+    traffic = market.traffic_for(a.plant.pk)
+    assert not traffic["directory"]
+    assert traffic["schedules"]
+    assert failure in traffic["periods"]
+    assert traffic["retries"]
     applications = list(
         PlantCodeProposal.objects.filter(plant=a.plant, realtime_edition__isnull=False)
         .order_by("pk")
@@ -1910,6 +2029,13 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
         "private_applications": applications,
         "directory": [(item.endpoint, item.kind, item.retry, item.status) for item in platform],
         "market": [call for call in calls if not call.endpoint.endswith("powerplant-list")],
+        "periods": traffic["periods"],
+        "schedules": [
+            call
+            for call in traffic["schedules"]
+            if call.endpoint != catalogue and call.kind != "collect_official_publication"
+        ],
+        "retries": traffic["retries"],
     }
 
 
@@ -2032,7 +2158,9 @@ def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> 
     return baseline | {"reviews": reviews}
 
 
-@pytest.mark.parametrize("history", ["connected", "owner", "earlier", "later", "former"])
+@pytest.mark.parametrize(
+    "history", ["connected", "owner", "earlier", "later", "former", "north-first", "south-first"]
+)
 def test_private_results_survive_neighboring_plant_histories(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
@@ -2232,9 +2360,6 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
                             b.bin()
                             purged = purge_expired(clock.now + timedelta(days=31))
                             assert purged["plants"] == 1
-                        if step not in ("released", "purged"):
-                            reconciled = reconcile_production()
-                            assert reconciled == []
                     current = branch_a.code()
                     assert current == accepted
                     repeated = branch_a.code(
@@ -2268,6 +2393,8 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
                 assert {key: after[key] for key in shared} == shared
                 assert weather_calls == purchases
                 assert purchases
+                assert reconcile_production() == [proposal_id]
+                assert branch_a.code()["connection"]["code"] == OTHER_CODE
                 results.append(
                     {
                         "weather": weather_calls.copy(),
@@ -2613,7 +2740,10 @@ def test_plant_code_restore_and_notice_authority_are_isolated_across_workspaces(
         drain(clock)
         b.confirm()
         drain(clock)
-        assert b.code()["proposal"]["state"] == "accepted"
+        connected = b.code()
+        assert connected["connection"]["state"] == "connected"
+        assert connected["connection"]["code"] == CODE
+        assert connected["proposal"]["state"] == "none"
         b.bin()
         assert purge_expired(clock.now + timedelta(days=31))["plants"] == 1
         assert not PlantCodeProposal.objects.filter(plant_id=b.plant.pk).exists()
@@ -2982,6 +3112,7 @@ def _directory_twins(moments: tuple[str, ...]) -> dict[str, dict[str, Any]]:
                     admin,
                     reviews,
                     market,
+                    provider,
                     weather_calls,
                     observations,
                     history,
@@ -3433,6 +3564,192 @@ def test_approval_and_confirmation_stay_isolated_across_neighbor_lifecycle(
     alone = _with_existing_feed(alone, first_pending=1)
     for key, value in alone.items():
         assert together[key] == value, key
+
+
+@pytest.mark.parametrize("purge", ["before", "after", "never"])
+def test_meter_history_and_training_stay_local_through_a_handover(
+    monkeypatch: pytest.MonkeyPatch, purge: str
+) -> None:
+    from pyracast.accounts.models import Membership, WorkspaceRole
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.metering.models import EpiasCollectionJob, EpiasConnectionRevision
+    from pyracast.plants.measurements import (
+        production_identity_current,
+        select_production_measurements,
+    )
+    from pyracast.plants.models import CalibrationRun, ProductionObservation
+    from pyracast.plants.preparation import prepare_calibration
+    from pyracast.plants.production import production_history
+    from pyracast.plants.production_changes import ObservationInput
+    from pyracast.plants.training import run_calibration
+    from tests.support.meter_periods import Meter, collected
+    from tests.support.plant_operations import make_plant
+    from tests.support.plant_training import actual_snapshot_for
+    from tests.support.production_files import enter_observations, import_file
+    from tests.support.settlement_calibration import settlement
+
+    north, a = make_plant(monkeypatch, label="North")
+    south, b = make_plant(monkeypatch, label="South")
+    Membership.objects.create(user=north.member, tenant=south.tenant, role=WorkspaceRole.VIEWER)
+    meter = Meter(settlement=77)
+    linked = attach(monkeypatch, a, north.admin, NOW - timedelta(days=80), meter)
+    done = EpiasCollectionJob.objects.filter(
+        connection=linked, source_kind="realtime_generation"
+    ).latest("target_date")
+    collected([done], NOW - timedelta(days=79))
+    a.refresh_from_db()
+    configuration = a.current_configuration
+    days = [date(2026, 10, 1) + timedelta(days=i) for i in range(7)]
+    for day in days:
+        actual_snapshot_for(north, day)
+        settlement(linked, configuration, day)
+    settlement(linked, configuration, date(2026, 11, 8))
+    start, end = local_day_bounds(days[0], configuration.timezone)
+    values = [
+        ObservationInput(start + timedelta(hours=i), start + timedelta(hours=i + 1), float(i - 11))
+        for i in (12, 13)
+    ]
+    enter_observations(
+        Member(north.member),
+        north.tenant.pk,
+        a.region_id,
+        a.pk,
+        configuration_id=configuration.pk,
+        unit="MWh",
+        observations=values,
+    )
+
+    def readings() -> dict[str, Any]:
+        return production_history(a, start_date=days[0], end_date=days[0])
+
+    def selection() -> Any:
+        return select_production_measurements(a, a.current_configuration, start, end, NOW).selection
+
+    original = readings()
+    mask = selection()
+    assert [row["effective"]["energy_mwh"] for row in original["intervals"][11:15]] == [
+        26,
+        1,
+        2,
+        26,
+    ]
+    assert len(mask.providers) == 24
+    run = CalibrationRun.objects.filter(plant=a).first() or prepare_calibration(a.pk)
+    assert run is not None
+    assert run_calibration(run.pk, NOW)
+    run.refresh_from_db()
+    assert run.status == "ready"
+    assert run.dataset_sha256
+    trained = run.dataset_sha256, run.result
+    client = Client()
+    client.force_login(north.member)
+    response = client.get(
+        f"/api/tenants/{north.tenant.pk}/regions/{a.region_id}/plants/{a.pk}/production/",
+        {"start_date": days[0].isoformat(), "end_date": days[0].isoformat()},
+    )
+    assert response.status_code == 200
+    selected = response.json()["intervals"][12:14]
+    release(monkeypatch, a, north.admin, NOW)
+    foreign = attach(monkeypatch, b, south.admin, NOW, meter)
+    assert not ProductionObservation.objects.filter(plant=b).exists()
+    assert not foreign.epiassnapshot_set.exists()
+    exported = [
+        ObservationInput(
+            datetime.fromisoformat(row["starts_at"]),
+            datetime.fromisoformat(row["ends_at"]),
+            row["effective"]["energy_mwh"],
+        )
+        for row in selected
+    ]
+    assert exported == [
+        ObservationInput(value.starts_at, value.ends_at, value.energy_mwh)
+        for value in mask.effective
+        if value.pk is not None
+    ]
+    assert exported == values
+    import_file(south, b, exported)
+    assert list(
+        ProductionObservation.objects.filter(plant=b)
+        .order_by("starts_at")
+        .values_list("energy_mwh", flat=True)
+    ) == [1, 2]
+
+    def remove_south() -> None:
+        trash_region(Member(south.member), south.tenant.pk, b.region_id)
+        assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+
+    if purge == "before":
+        remove_south()
+    attach(monkeypatch, a, north.admin, NOW, meter)
+    if purge == "after":
+        remove_south()
+    a.refresh_from_db()
+    assert (
+        EpiasConnectionRevision.objects.filter(
+            connection=linked, meter_period_start=1, code_run_start=1
+        ).count()
+        == 2
+    )
+    assert selection() == mask
+    assert readings() == original
+    assert production_identity_current(run)
+    run.refresh_from_db()
+    assert (run.dataset_sha256, run.result) == trained
+    assert prepare_calibration(a.pk) is None
+    assert not EpiasCollectionJob.objects.filter(
+        connection=linked,
+        connection_revision=2,
+        source_kind=done.source_kind,
+        target_date=done.target_date,
+        status="pending",
+    ).exists()
+
+
+@pytest.mark.parametrize("hour", [0, 12])
+def test_reconnecting_during_another_plants_service_keeps_the_detector(
+    monkeypatch: pytest.MonkeyPatch, hour: int
+) -> None:
+    from pyracast.incidents.detection_state import OutageDetectionScan
+    from pyracast.method_forecasts.outage_runtime import _claim
+    from tests.support.outage_scan import (
+        STOP_AT_END,
+        STOP_AT_START,
+        history_limit,
+        local_midnight,
+        new_scan,
+        outcome,
+        scan_days,
+        scan_through,
+    )
+    from tests.support.plant_capacity import FIRST, SECOND, make_capacity_site
+    from tests.support.plant_capacity import MORNING as SCAN_TIME
+    from tests.support.plant_operations import make_plant
+
+    south, b = make_plant(monkeypatch, label="south")
+    site = make_capacity_site(monkeypatch, [FIRST, SECOND], label="north")
+    plant, admin = site.plant, site.system.admin
+    day = timedelta(days=1)
+    attach(monkeypatch, plant, admin, SCAN_TIME - 20 * day)
+    stop = SCAN_TIME.date() - 6 * day
+    scan_days(monkeypatch, {stop: STOP_AT_END, stop + day: STOP_AT_START})
+    scan = new_scan(site)
+    scan_through(scan, stop)
+    kept = outcome(site)
+    assert kept.candidates
+    floor = history_limit(site)
+    steps = waiting_steps(SCAN_TIME).get(plant.region_id, ())
+    release(monkeypatch, plant, admin, SCAN_TIME - 5 * day)
+    attach(monkeypatch, b, south.admin, SCAN_TIME - 5 * day)
+    at = local_midnight(plant, stop + 2 * day) + timedelta(hours=hour)
+    attach(monkeypatch, plant, admin, at)
+    assert history_limit(site) == floor
+    assert outcome(site) == kept
+    assert waiting_steps(SCAN_TIME).get(plant.region_id, ()) == steps
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=SCAN_TIME)
+    claim = _claim(scan.pk, SCAN_TIME)
+    assert claim
+    assert claim.start_day == stop + day
+    assert claim.state == kept.detector
 
 
 def test_two_workspaces_share_catalogues_unit_editions_and_isolate_failures_and_purges(

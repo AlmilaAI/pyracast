@@ -34,7 +34,6 @@ from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
     EpiasConnection,
-    EpiasConnectionRevision,
     EpiasJobError,
     LookupOutcome,
     PlantCodeProposal,
@@ -88,6 +87,7 @@ from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.market_directory import UNRELATED, check_proposal, publish
+from tests.support.meter_periods import seed_revision
 from tests.support.metering import connect
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -936,7 +936,6 @@ def test_metering_operations_boundaries() -> None:
     auto_same.refresh_from_db()
     assert auto_same.resolution == ProposalResolution.REPLACED
 
-    # Another plant owning CODE_B blocks connect_epias for a proposal targeting CODE_B.
     other_identity = EpiasPlant(8, CODE_B, "Other plant", "Solar")
     connect(
         other_plant,
@@ -958,15 +957,15 @@ def test_metering_operations_boundaries() -> None:
         outcome=LookupOutcome.NOT_FOUND,
         available_at=timezone.now(),
     )
-    with pytest.raises(DomainError) as owned_conn:
-        connect_epias(
-            plant.pk,
-            access=Platform(op),
-            provider_plant_id=99,
-            proposal_id=competing_prop.pk,
-            expected_version=plant_code_state(plant).version,
-        )
-    assert owned_conn.value.code == ErrorCode.EIC_CONNECTED_ELSEWHERE
+    assert connect_epias(
+        plant.pk,
+        access=Platform(op),
+        provider_plant_id=99,
+        proposal_id=competing_prop.pk,
+        expected_version=plant_code_state(plant).version,
+    )
+    assert EicVerification.objects.get(lookup=competing_prop).provider_plant_id == 99
+    assert EpiasConnection.objects.get(plant=other_plant).enabled
 
     # Trashed region makes locked_metering_plant return None.
     trash_region(Member(member), plant.region.tenant_id, plant.region.pk)
@@ -1195,7 +1194,8 @@ def test_backfill_code_runs_refuses_ambiguous_configuration_revisions() -> None:
     _, plant, op = _make_approved_plant("MigrationRefusalBoundary")
     conn = connect(plant, op, identity=EpiasPlant(7, "40X000000000001R", "Solar plant", "Solar"))
     now = timezone.now()
-    EpiasConnectionRevision.objects.create(
+    EpiasConnection.objects.filter(pk=conn.pk).update(revision=2)
+    seed_revision(
         connection=conn,
         revision=2,
         provider_plant_id=8,
@@ -1204,7 +1204,8 @@ def test_backfill_code_runs_refuses_ambiguous_configuration_revisions() -> None:
         meter_period_start=2,
         code_run_start=2,
     )
-    EpiasConnectionRevision.objects.create(
+    EpiasConnection.objects.filter(pk=conn.pk).update(revision=3)
+    seed_revision(
         connection=conn,
         revision=3,
         provider_plant_id=7,
@@ -2055,7 +2056,9 @@ def test_duplicate_retry_while_manual_error_lookup_is_in_flight_applies_result_o
 
 
 @pytest.mark.parametrize("returned_id", [71, 73])
-def test_a_refused_manual_choice_rechecks_the_frozen_offer(returned_id: int) -> None:
+def test_a_refused_manual_choice_rechecks_the_frozen_offer(
+    returned_id: int, fixed_now: None
+) -> None:
     member, plant, operator = _make_approved_plant("manual-after-match")
     proposal = _matched_proposal(plant, member, CODE_A)
     _accept_match(plant, member, proposal)

@@ -77,7 +77,7 @@ from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_directory import publish
-from tests.support.meter_periods import Meter
+from tests.support.meter_periods import Meter, seed_activation
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect, connected
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.official_schedule import (
@@ -674,15 +674,7 @@ def _connected_with_code(
         name="Solar station",
         connected_by=system.admin,
     )
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=connection.revision,
-        meter_period_start=connection.revision,
-        code_run_start=connection.revision,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=NOW,
-    )
+    seed_activation(connection, NOW, code_run_start=connection.revision)
     return system, plant, connection
 
 

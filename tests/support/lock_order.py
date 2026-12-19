@@ -83,6 +83,7 @@ def proven_persons(sql: str, params: Any, rows: int) -> frozenset[object] | None
 class LockOrder:
     row_locks: list[list[str]] = field(default_factory=list)
     locked: set[str] = field(default_factory=set)
+    code_locks: list[str] = field(default_factory=list)
     late: list[str] = field(default_factory=list)
     calibration: list[list[str]] = field(default_factory=list)
 
@@ -134,6 +135,8 @@ def lock_order() -> Iterator[LockOrder]:
         if connection.connection.info.transaction_status is TransactionStatus.IDLE:
             state = _Transaction()
         result = execute(sql, params, many, context)
+        if "pg_advisory_xact_lock" in sql:
+            order.code_locks.append(sql)
         several = LATER_STATEMENT.search(sql) is not None
         rows = -1 if several else context["cursor"].rowcount
         acquired = acquired_tables(sql)

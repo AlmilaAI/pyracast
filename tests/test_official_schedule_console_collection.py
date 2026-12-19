@@ -34,6 +34,7 @@ from pyracast.metering.official_schedules import configure_official_schedule
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
+from tests.support.meter_periods import seed_activation
 from tests.support.metering import connect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import (
@@ -219,16 +220,9 @@ def test_coverage_excludes_days_on_a_replaced_connection_revision(
     assert revision is not None
     meter = revision.connection
     meter.revision += 1
-    meter.save(update_fields=("revision",))
-    EpiasConnectionRevision.objects.create(
-        connection=meter,
-        revision=meter.revision,
-        meter_period_start=meter.revision,
-        code_run_start=revision.code_run_start,
-        provider_plant_id=meter.provider_plant_id,
-        eic=meter.eic,
-        connected_at=NOW,
-    )
+    meter.provider_plant_id += 1
+    meter.save(update_fields=("revision", "provider_plant_id"))
+    seed_activation(meter, NOW, code_run_start=revision.code_run_start)
     current_first = first + 2 * DAY
     old.ends_before = current_first
     old.save(update_fields=("ends_before",))

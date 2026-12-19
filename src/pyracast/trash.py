@@ -68,11 +68,14 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.metering.operations import (
-    lock_metering_codes,
     locked_connection,
     locked_open_proposal,
 )
-from pyracast.metering.plant_codes import propose_restored_code
+from pyracast.metering.plant_codes import (
+    propose_restored_code,
+    recheck_carried_acceptance,
+    recheck_local_consent_root,
+)
 from pyracast.method_forecasts.models import (
     MethodCheck,
     MethodSlotJob,
@@ -335,7 +338,6 @@ def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
         if candidate is None:
             return
         admitted = candidate
-    lock_metering_codes(plant, admitted)
     meter = locked_connection(plant)
     if PlantCodeProposal.objects.open().filter(plant=plant).exists():
         return
@@ -353,6 +355,8 @@ def _restore_plant_code(plant: Plant, by: ActedBy) -> None:
     else:
         source_id = details.get("acceptance_source_id")
         source = _accepted(plant, code).filter(pk=source_id).first() if source_id else None
+    if source is not None and not recheck_local_consent_root(plant, meter, source):
+        source = None
     propose_restored_code(plant, code, by=by, restored_from=source, admitted_code=admitted)
 
 
@@ -360,16 +364,30 @@ def _interrupted_acceptance(
     plant: Plant, meter: EpiasConnection | None, proposal: PlantCodeProposal | None
 ) -> PlantCodeProposal | None:
     if proposal is None:
-        return _connected_source(meter) if meter is not None and meter.enabled else None
+        source = _connected_source(meter) if meter is not None and meter.enabled else None
+        return (
+            source
+            if source is not None and recheck_local_consent_root(plant, meter, source)
+            else None
+        )
     if proposal.accepted_at is None:
         if proposal.looked_up_at is not None or proposal.restored_from_id is None:
             return None
-        return _accepted(plant, proposal.eic).filter(pk=proposal.restored_from_id).first()
-    return proposal if acceptance_matches(plant, meter, proposal) else None
+        source = _accepted(plant, proposal.eic).filter(pk=proposal.restored_from_id).first()
+        if source is not None and recheck_local_consent_root(plant, meter, source):
+            return source
+        proposal.restored_from = None
+        proposal.save(update_fields=("restored_from",))
+        return None
+    if not recheck_carried_acceptance(plant, meter, proposal):
+        return None
+    if not acceptance_matches(plant, meter, proposal):
+        proposal.clear_acceptance()
+        return None
+    return proposal
 
 
 def _disable_plant_meter(plant: Plant, by: ActedBy) -> tuple[int | None, int | None]:
-    lock_metering_codes(plant)
     meter = locked_connection(plant)
     proposal = locked_open_proposal(plant)
     interrupted = proposal if proposal is not None and not proposal.manual_only else None
@@ -438,12 +456,12 @@ def _detach(queryset: QuerySet[Any], budget: _Budget, **values: object) -> None:
 
 
 def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
-    retained_codes = (
-        EpiasConnectionRevision.objects.filter(connection__plant=plant)
-        .values_list("eic", flat=True)
-        .distinct()
+    list(
+        EpiasConnection.objects.select_for_update()
+        .filter(plant=plant)
+        .order_by("pk")
+        .values_list("pk", flat=True)
     )
-    PlantCodeProposal.lock_codes(*retained_codes)
     _delete(EicVerification.objects.filter(lookup__plant=plant), budget)
     _delete_leaves_first(PlantCodeProposal.objects.filter(plant=plant), "restored_from", budget)
     _delete(EpiasSnapshot.objects.filter(connection__plant=plant), budget)

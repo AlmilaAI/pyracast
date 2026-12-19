@@ -24,7 +24,12 @@ from pyracast.forecasts.models import (
     HistoricalReferenceImport,
     ReferenceCapacityNormalization,
 )
-from pyracast.metering.models import DirectoryRefresh, EpiasCollectionJob, EpiasConnectionRevision
+from pyracast.metering.models import (
+    DirectoryRefresh,
+    EpiasCollectionJob,
+    EpiasConnection,
+    EpiasConnectionRevision,
+)
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import (
     CalibrationRun,
@@ -213,6 +218,9 @@ def meter_period_continued_over(**identity: object) -> Stage:
             "meter_period_start": first.meter_period_start,
             "code_run_start": first.code_run_start,
         }
+        EpiasConnection.objects.filter(pk=linked.pk).update(
+            revision=identity.get("revision", first.revision + 1)
+        )
         return lambda: EpiasConnectionRevision.objects.create(**(values | identity))
 
     return stage
@@ -854,6 +862,7 @@ def lifted(guard: Guard) -> Iterator[None]:
             # Deferred key checks the staged rows queued would block the DDL.
             cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
             cursor.execute(guard.lift)
+            cursor.execute("SET CONSTRAINTS epiasconnectionrevision_opening_evidence_chk DEFERRED")
         yield
         transaction.set_rollback(True)
 

@@ -367,14 +367,29 @@ def test_acquisitions_cannot_cross_configuration_boundaries(
 
 
 def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_missing(
-    source: tuple[PlantConfiguration, EpiasConnection],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    configuration, connection = source
-    from tests.support.meter_periods import seed_activation
+    from tests.support.meter_periods import Meter, attach
+    from tests.support.plant_operations import make_plant
+    from tests.support.provisional_measurements import SAMPLE_EIC
 
-    EpiasConnection.objects.filter(pk=connection.pk).update(revision=2)
-    connection.refresh_from_db()
-    seed_activation(connection)
+    system, plant = make_plant(monkeypatch)
+    configuration = plant.current_configuration
+    attach(
+        monkeypatch,
+        plant,
+        system.admin,
+        configuration.created_at,
+        Meter(realtime=1, settlement=77, code=SAMPLE_EIC),
+    )
+    connection = attach(
+        monkeypatch,
+        plant,
+        system.admin,
+        configuration.created_at + timedelta(minutes=1),
+        Meter(realtime=2, settlement=77, code=SAMPLE_EIC),
+    )
+    configuration.refresh_from_db()
     current = (configuration, connection)
     acquisition(current, values=["26"] * 24)
     acquisition(current, "settlement_injection", values=["25"] * 24)
@@ -389,6 +404,8 @@ def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_
         longitude=configuration.longitude,
         timezone=configuration.timezone,
         revision=configuration.revision + 1,
+        eic=configuration.eic,
+        code_run=configuration.code_run,
         measurement_basis="net_export",
         created_by=configuration.created_by,
     )
@@ -398,6 +415,7 @@ def test_the_provisional_and_settlement_meters_are_read_apart_and_missing_stays_
         plant=configuration.plant,
         configuration=configuration,
         measurement_basis=configuration.measurement_basis,
+        code_run=configuration.code_run,
         starts_at=start + timedelta(hours=10),
         ends_at=start + timedelta(hours=11),
         energy_mwh=99,

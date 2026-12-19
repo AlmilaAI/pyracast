@@ -2,7 +2,7 @@ from typing import Literal, Self, TypedDict
 
 from django.apps import apps
 from django.conf import settings
-from django.db import connection, models
+from django.db import models
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
@@ -10,8 +10,6 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.db import choices_check
 from pyracast.eic import EIC_PATTERN
 from pyracast.plants.events import DisconnectCause
-
-EIC_LOCK_SPACE = 0x50594549
 
 
 class DirectoryCandidate(TypedDict):
@@ -122,6 +120,7 @@ ACCEPTANCE_FIELDS = (
     "accepted_at",
     "accepted_origin",
     "accepted_version",
+    "accepted_receipt_digest",
     "accepted_eic",
     "accepted_realtime_id",
     "accepted_settlement_id",
@@ -153,6 +152,7 @@ class PlantCodeProposal(models.Model):
     accepted_at = models.DateTimeField(null=True)
     accepted_origin = models.CharField(max_length=20, choices=ProposalOrigin, blank=True)
     accepted_version = models.CharField(max_length=64, blank=True)
+    accepted_receipt_digest = models.BinaryField(max_length=32, null=True)
     offer_realtime_id = models.PositiveBigIntegerField(null=True)
     offer_settlement_id = models.PositiveBigIntegerField(null=True)
     offer_registered_name = models.CharField(max_length=300, blank=True, default="")
@@ -197,24 +197,13 @@ class PlantCodeProposal(models.Model):
         self.accepted_at = None
         self.accepted_origin = ""
         self.accepted_version = ""
+        self.accepted_receipt_digest = None
         self.accepted_eic = ""
         self.accepted_realtime_id = None
         self.accepted_settlement_id = None
         self.accepted_registered_name = ""
-        self.save(update_fields=ACCEPTANCE_FIELDS)
-
-    @staticmethod
-    def lock_codes(*codes: str) -> None:
-        nonempty = sorted(set(codes) - {""})
-        if not nonempty:
-            return
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT DISTINCT hashtext(code) FROM unnest(%s::text[]) AS eics(code) ORDER BY 1",
-                [nonempty],
-            )
-            for (key,) in cursor.fetchall():
-                cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [EIC_LOCK_SPACE, key])
+        self.restored_from = None
+        self.save(update_fields=(*ACCEPTANCE_FIELDS, "restored_from"))
 
     @classmethod
     def cancel_plant_work(cls, plant_id: int) -> None:

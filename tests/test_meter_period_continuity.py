@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 import pytest
 from django.contrib.auth.models import User
-from django.db import IntegrityError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import F
 from django.test import Client
 from django.utils import timezone
@@ -32,6 +32,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasJobStatus,
+    EpiasMeterEvidence,
     EpiasSnapshot,
     EpiasSourceKind,
     LookupOutcome,
@@ -41,7 +42,6 @@ from pyracast.metering.models import (
     SettlementEvidenceOutcome,
 )
 from pyracast.metering.operations import disconnect_epias, reconnect_epias
-from pyracast.metering.plant_code_models import EIC_LOCK_SPACE
 from pyracast.metering.plant_codes import connect_proposal
 from pyracast.metering.scheduler import (
     enqueue_due_epias_jobs,
@@ -73,7 +73,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.plants.preparation import prepare_calibration
-from pyracast.schema_objects import SCHEMA_OBJECTS
 from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
 from tests.support.historical_production_identity import record_identity
@@ -92,6 +91,7 @@ from tests.support.meter_periods import (
     release,
     revision_rows,
     second_plant,
+    seed_revision,
     snapshot_of,
 )
 from tests.support.metering import (
@@ -201,7 +201,7 @@ def test_the_writer_continues_a_meter_period_only_for_the_same_meter_held_withou
 
 
 @pytest.mark.parametrize("frozen", [True, False], ids=["same_instant", "apart"])
-def test_a_code_held_by_another_plant_in_between_starts_a_new_meter_period(
+def test_an_intervening_plant_keeps_the_local_meter_period_and_run(
     monkeypatch: pytest.MonkeyPatch, frozen: bool
 ) -> None:
     system, plant, _linked = connected(monkeypatch)
@@ -212,7 +212,12 @@ def test_a_code_held_by_another_plant_in_between_starts_a_new_meter_period(
     release(monkeypatch, neighbour, system.admin, next(moments))
     current = attach(monkeypatch, plant, system.admin, next(moments))
 
-    assert starts(current) == [(1, 1), (2, 2)]
+    assert starts(current) == [(1, 1), (2, 1)]
+    assert list(
+        EpiasConnectionRevision.objects.filter(connection=current)
+        .order_by("revision")
+        .values_list("code_run_start", flat=True)
+    ) == [1, 1]
     if frozen:
         assert len(set(EpiasConnectionRevision.objects.values_list("connected_at", flat=True))) == 1
 
@@ -230,7 +235,6 @@ def test_plan_connection_write_matches_what_the_writer_records(
         VerifiedMeter,
         _apply_connection_write,
         evidence_head,
-        lock_metering_codes,
         locked_connection,
         locked_metering_plant,
         plan_connection_write,
@@ -286,7 +290,6 @@ def test_plan_connection_write_matches_what_the_writer_records(
             clock.setattr(timezone, "now", lambda: moment)
             locked = locked_metering_plant(target.pk)
             assert locked is not None
-            lock_metering_codes(locked, verified.eic)
             existing = locked_connection(locked)
             before = snapshot(target)
             plan = plan_connection_write(
@@ -373,8 +376,8 @@ def test_plan_connection_write_matches_what_the_writer_records(
     assert neighbour_write == NewRevisionWrite(1, None, 1, 1)
     moment += HOUR
     release(monkeypatch, neighbour, admin, moment)
-    broken = apply(plant, Meter())
-    assert broken == NewRevisionWrite(11, 17, 11, 11)
+    continued = apply(plant, Meter())
+    assert continued == NewRevisionWrite(11, 17, 10, 10)
 
 
 def bare_connection(
@@ -391,7 +394,7 @@ def bare_connection(
 
 
 def stored(connection: EpiasConnection, revision: int, start: int, **values: Any) -> Any:
-    return EpiasConnectionRevision.objects.create(
+    return seed_revision(
         **{
             "connection": connection,
             "revision": revision,
@@ -402,6 +405,238 @@ def stored(connection: EpiasConnection, revision: int, start: int, **values: Any
             "code_run_start": start,
         }
         | values
+    )
+
+
+@pytest.mark.parametrize(
+    ("period", "run", "identifier", "reason", "outcome", "source", "scenario", "accepted"),
+    [
+        (2, 1, 10, "", "established", "activation", "direct", False),
+        (2, 1, 10, "settlement_changed", "established", "activation", "direct", False),
+        (1, 1, 20, "", "established", "activation", "direct", False),
+        (1, 1, 20, "settlement_changed", "established", "activation", "direct", False),
+        (2, 1, 20, "", "established", "activation", "direct", False),
+        (2, 2, 20, "settlement_changed", "established", "activation", "direct", False),
+        (1, 1, None, "", "absent", "activation", "direct", False),
+        (2, 1, None, "settlement_changed", "absent", "activation", "direct", False),
+        (2, 1, 10, "settlement_changed", "absent", "activation", "direct", False),
+        (1, 1, 20, "settlement_changed", "absent", "activation", "direct", False),
+        (2, 1, 20, "", "absent", "activation", "direct", False),
+        (2, 2, 20, "settlement_changed", "absent", "activation", "direct", False),
+        (2, 1, 20, "settlement_changed", "absent", "contradiction_resolution", "hold", False),
+        (2, 1, 20, "settlement_changed", "established", "activation", "direct", True),
+        (2, 1, 20, "settlement_changed", "established", "contradiction_resolution", "hold", True),
+        (2, 1, 20, "settlement_changed", "absent", "activation", "direct", True),
+        (2, 1, 20, "settlement_changed", "absent", "activation", "hold", True),
+        (2, 1, 20, "settlement_changed", "absent", "activation", "anonymous", False),
+        (1, 1, 10, "", "established", "activation", "inverted", False),
+    ],
+    ids=[
+        "split",
+        "split-with-reason",
+        "continuation",
+        "continuation-with-reason",
+        "missing-reason",
+        "wrong-code-run",
+        "lost-id",
+        "retained-dropped-id",
+        "retained-same-id-split",
+        "retained-continuation",
+        "retained-missing-reason",
+        "retained-wrong-code-run",
+        "contradiction-resolution-absent",
+        "verified-settlement-switch",
+        "contradiction-resolution-verified-switch",
+        "confirmed-retry-retained-settlement",
+        "confirmed-retry-retained-settlement-with-hold",
+        "anonymous-retained-settlement",
+        "inverted-knowledge",
+    ],
+)
+def test_opening_evidence_must_agree_with_the_enriched_predecessor(
+    monkeypatch: pytest.MonkeyPatch,
+    period: int,
+    run: int,
+    identifier: int | None,
+    reason: str,
+    outcome: str,
+    source: str,
+    scenario: str,
+    accepted: bool,
+) -> None:
+    from pyracast.metering.meter_periods import settlement_collection_eligible
+
+    system, plant = unconnected(monkeypatch)
+    meter = attach(monkeypatch, plant, system.admin, NOW, Meter())
+    record_settlement_identity(meter, 10, at=NOW + HOUR)
+    hold_id: int | None = None
+    if scenario == "hold":
+        hold_at = NOW + 90 * MINUTE
+        hold_id = EpiasMeterEvidence.objects.create(
+            connection=meter,
+            connection_revision=revision_rows(meter).get(revision=1),
+            entry_kind="update",
+            source="scheduled_settlement",
+            outcome="contradicted",
+            settlement_plant_id=10,
+            settlement_candidates=[{"directory": "settlement", "id": 20, "name": "New"}],
+            effective_at=hold_at,
+            observed_at=hold_at,
+            known_at=hold_at,
+        ).pk
+    EpiasConnection.objects.filter(pk=meter.pk).update(revision=2, settlement_plant_id=identifier)
+    meter.refresh_from_db()
+    at = NOW + (30 * MINUTE if scenario == "inverted" else 2 * HOUR)
+
+    def write() -> None:
+        with transaction.atomic():
+            revision = EpiasConnectionRevision.objects.create(
+                connection=meter,
+                revision=2,
+                provider_plant_id=7,
+                eic=CODE,
+                meter_period_start=period,
+                code_run_start=run,
+                connected_at=at,
+            )
+            EpiasMeterEvidence.objects.create(
+                connection=meter,
+                connection_revision=revision,
+                entry_kind="opening",
+                source=source,
+                outcome=outcome,
+                settlement_plant_id=identifier,
+                local_replacement_reason=reason,
+                resolves_id=hold_id,
+                operator=None if scenario == "anonymous" else system.admin,
+                effective_at=at,
+                observed_at=at,
+                known_at=at,
+            )
+
+    if not accepted:
+        with pytest.raises(IntegrityError) as error:
+            write()
+        assert refused(error) == "23514"
+        if scenario == "inverted":
+            assert "advance in knowledge order" in str(error.value)
+        if source == "contradiction_resolution" or scenario == "anonymous":
+            assert (
+                "Unconfirmed settlement switch requires activation by a recorded operator"
+                in str(error.value)
+            )
+        return
+    write()
+    assert starts(meter) == [(1, 1), (2, 2)]
+    assert revision_rows(meter).get(revision=2).code_run_start == 1
+    assert settlement_collection_eligible(meter) is (outcome == "established")
+
+
+@pytest.mark.parametrize("immediate", [False, True])
+def test_a_revision_requires_opening_evidence_at_commit(
+    monkeypatch: pytest.MonkeyPatch, immediate: bool
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    meter = bare_connection(plant.pk, system.admin)
+
+    def write_without_opening() -> None:
+        with transaction.atomic():
+            EpiasConnectionRevision.objects.create(
+                connection=meter,
+                revision=1,
+                provider_plant_id=7,
+                eic=CODE,
+                meter_period_start=1,
+                code_run_start=1,
+                connected_at=NOW,
+            )
+            assert revision_rows(meter).exists()
+            if immediate:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SET CONSTRAINTS epiasconnectionrevision_opening_evidence_chk IMMEDIATE"
+                    )
+
+    with pytest.raises(IntegrityError) as error:
+        write_without_opening()
+    assert refused(error) == "23514"
+    assert not revision_rows(meter).exists()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "fixed",
+        "past",
+        "missing_head",
+        "seed",
+        "unknown",
+        "backdated",
+        "out_of_order",
+        "resolution",
+        "unresolved_hold",
+    ],
+)
+def test_evidence_requires_the_current_revision_and_a_valid_source(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    initial_settlement = 10 if case == "unresolved_hold" else None
+    meter = attach(monkeypatch, plant, system.admin, NOW, Meter(settlement=initial_settlement))
+    first = revision_rows(meter).get()
+    if case == "past":
+        detach(monkeypatch, plant, system.admin, NOW)
+        attach(monkeypatch, plant, system.admin, NOW)
+    elif case == "missing_head":
+        EpiasConnection.objects.filter(pk=meter.pk).update(revision=2)
+    elif case == "out_of_order":
+        record_settlement_identity(meter, 10, at=NOW + HOUR)
+    elif case == "unresolved_hold":
+        EpiasMeterEvidence.objects.create(
+            connection=meter,
+            connection_revision=first,
+            entry_kind="update",
+            source="scheduled_settlement",
+            outcome="contradicted",
+            settlement_plant_id=10,
+            settlement_candidates=[{"directory": "settlement", "id": 99, "name": "Other"}],
+            effective_at=NOW + HOUR,
+            observed_at=NOW + HOUR,
+            known_at=NOW + HOUR,
+        )
+    source = {"seed": "migration_seed", "resolution": "contradiction_resolution"}.get(
+        case, "scheduled_settlement"
+    )
+    outcome = "unknown" if case == "unknown" else "established"
+    settlement_id = None if case == "unknown" else 10
+    effective_at = (
+        NOW - HOUR
+        if case == "backdated"
+        else (NOW + 2 * HOUR if case == "unresolved_hold" else NOW)
+    )
+    known_at = NOW + 2 * HOUR if case == "unresolved_hold" else NOW
+
+    def insert_evidence() -> None:
+        with transaction.atomic():
+            if case == "fixed":
+                with connection.cursor() as cursor:
+                    cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            EpiasMeterEvidence.objects.create(
+                connection=meter,
+                connection_revision=first,
+                entry_kind="update",
+                source=source,
+                outcome=outcome,
+                settlement_plant_id=settlement_id,
+                effective_at=effective_at,
+                observed_at=effective_at,
+                known_at=known_at,
+            )
+
+    with pytest.raises(DatabaseError) as error:
+        insert_evidence()
+    assert getattr(error.value.__cause__, "sqlstate", None) == (
+        "25001" if case == "fixed" else "23514"
     )
 
 
@@ -421,16 +656,18 @@ def test_the_database_refuses_a_meter_period_the_stored_revisions_do_not_support
             stored(**values)
         return refused(error)
 
+    EpiasConnection.objects.filter(pk=own.pk).update(revision=2)
     assert refusal(connection=own, revision=2, start=0) == "23514"
     assert refusal(connection=own, revision=2, start=3) == "23514"
-    assert refusal(connection=own, revision=3, start=1) == "23514"
     assert refusal(connection=own, revision=2, start=1, provider_plant_id=8) == "23514"
     assert refusal(connection=own, revision=2, start=1, eic=replacement) == "23514"
-    assert refusal(connection=other, revision=1, start=1, id=first.pk) == "23514"
+    assert refusal(connection=own, revision=2, start=2) == "23514"
     stored(other, 1, 1)
-    assert refusal(connection=own, revision=2, start=1) == "23514"
-    second = stored(own, 2, 2)
+    second = stored(own, 2, 1)
+    assert second.code_run_start == first.code_run_start
+    EpiasConnection.objects.filter(pk=own.pk).update(revision=3)
     stored(own, 3, 3, eic=replacement)
+    EpiasConnection.objects.filter(pk=own.pk).update(revision=4)
     assert refusal(connection=own, revision=4, start=2) == "23514"
     assert stored(own, 4, 4).meter_period_start == 4
 
@@ -438,55 +675,111 @@ def test_the_database_refuses_a_meter_period_the_stored_revisions_do_not_support
         EpiasConnectionRevision.objects.filter(pk=second.pk).update(connected_at=NOW + HOUR)
     assert refused(error) == "23514"
     with pytest.raises(IntegrityError) as error, transaction.atomic():
-        EpiasConnectionRevision.objects.filter(pk=second.pk).update(meter_period_start=1)
+        EpiasConnectionRevision.objects.filter(pk=second.pk).update(meter_period_start=2)
     assert refused(error) == "23514"
 
 
-def test_the_guard_takes_the_plant_code_lock_the_application_takes() -> None:
-    guard = next(
-        item
-        for item in SCHEMA_OBJECTS
-        if getattr(item, "name", "") == "epiasconnectionrevision_meter_period_guard"
-    )
-    assert f"pg_advisory_xact_lock({EIC_LOCK_SPACE}, hashtext(NEW.eic))" in getattr(
-        guard, "body", ""
-    )
+@pytest.mark.parametrize("revision", [2, 3])
+def test_a_revision_must_match_its_parent(monkeypatch: pytest.MonkeyPatch, revision: int) -> None:
+    _, _, linked = connected(monkeypatch)
+    with pytest.raises(IntegrityError) as error, transaction.atomic():
+        stored(linked, revision, 1 if revision == 2 else 3)
+    assert refused(error) == "23514"
 
 
-def test_an_insert_that_skips_the_code_lock_waits_and_cannot_land_before_a_later_revision(
+def test_a_gap_only_permits_a_fresh_period_and_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, _, linked = connected(monkeypatch)
+    EpiasConnection.objects.filter(pk=linked.pk).update(revision=3)
+    for period, run in ((1, 1), (3, 1), (1, 3)):
+        with pytest.raises(IntegrityError) as error, transaction.atomic():
+            stored(linked, 3, period, code_run_start=run)
+        assert refused(error) == "23514"
+    stored(linked, 3, 3)
+    assert starts(linked) == [(1, 1), (3, 3)]
+
+
+def test_the_guard_checks_the_parent_before_the_deferred_foreign_key() -> None:
+    with transaction.atomic(), pytest.raises(IntegrityError) as error, transaction.atomic():
+        stored(EpiasConnection(pk=-1, eic=CODE), 1, 1)
+    assert refused(error) == "23503"
+
+
+def test_a_revision_cannot_use_a_fixed_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, plant = unconnected(monkeypatch)
+
+    def insert() -> None:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            meter = EpiasConnection.objects.create(plant=plant, eic=CODE, provider_plant_id=7)
+            stored(meter, 1, 1)
+
+    with pytest.raises(DatabaseError) as error:
+        insert()
+    assert getattr(error.value.__cause__, "sqlstate", None) == "25001"
+
+
+def test_global_id_order_does_not_constrain_independent_connections(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant, linked = connected(monkeypatch)
-    neighbour = second_plant(system, monkeypatch)
-    other = bare_connection(neighbour.pk, system.admin, enabled=False)
-    stored(other, 1, 1)
-    detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    system, plant = unconnected(monkeypatch)
+    own = bare_connection(plant.pk, system.admin)
+    other = bare_connection(second_plant(system, monkeypatch).pk, system.admin, enabled=False)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT nextval(pg_get_serial_sequence('metering_epiasconnectionrevision','id'))"
+        )
+        row = cursor.fetchone()
+        assert row is not None
+        (reserved,) = row
+    later = stored(other, 1, 1)
+    first = stored(own, 1, 1, id=reserved)
+    assert first.pk < later.pk
 
-    def raw_insert(start: int) -> str | None:
-        try:
-            with transaction.atomic(), connection.cursor() as cursor:
-                cursor.execute(
-                    "INSERT INTO metering_epiasconnectionrevision "
-                    "(connection_id, revision, provider_plant_id, eic, connected_at, "
-                    "meter_period_start, code_run_start) VALUES (%s, 2, 7, %s, %s, %s, %s)",
-                    [other.pk, CODE, NOW, start, start],
-                )
-        except IntegrityError as error:
-            return getattr(error.__cause__, "sqlstate", None)
-        return None
 
-    reconnected, raced = paused_in(
-        monkeypatch,
-        EpiasConnectionRevision.objects,
-        "create",
-        lambda: attach(monkeypatch, plant, system.admin, NOW + 2 * HOUR),
-        lambda: raw_insert(2),
-        require_blocking=True,
+def test_concurrent_revision_writers_see_the_tail_after_the_parent_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    own = bare_connection(plant.pk, system.admin)
+
+    def append() -> None:
+        with transaction.atomic():
+            EpiasConnection.objects.filter(pk=own.pk).update(revision=2)
+            stored(own, 2, 1)
+
+    behind_open_transaction(lambda: stored(own, 1, 1), append, expect_waiter="blocks")
+    assert starts(own) == [(1, 1), (2, 1)]
+    with pytest.raises(IntegrityError) as error, transaction.atomic():
+        stored(own, 2, 1)
+    assert refused(error) == "23514"
+
+
+def test_a_waiting_insert_checks_the_new_tail_before_uniqueness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = unconnected(monkeypatch)
+    own = bare_connection(plant.pk, system.admin)
+
+    def repeat() -> str | None:
+        with pytest.raises(IntegrityError) as error, transaction.atomic():
+            stored(own, 1, 1)
+        return refused(error)
+
+    _, state = behind_open_transaction(lambda: stored(own, 1, 1), repeat, expect_waiter="blocks")
+    assert state == "23514"
+    assert starts(own) == [(1, 1)]
+
+
+def test_own_revision_ignores_an_uncommitted_foreign_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, own = connected(monkeypatch)
+    other = bare_connection(second_plant(system, monkeypatch).pk, system.admin, enabled=False)
+    EpiasConnection.objects.filter(pk=own.pk).update(revision=2)
+    behind_open_transaction(
+        lambda: stored(other, 1, 1), lambda: stored(own, 2, 1), expect_waiter="returns"
     )
-    assert starts(reconnected) == [(1, 1), (2, 2)]
-    assert raced == "23514"
-    assert raw_insert(1) == "23514"
-    assert linked.pk == reconnected.pk
+    assert starts(own) == [(1, 1), (2, 1)]
 
 
 def test_two_identical_reconnect_requests_queue_one_verification(
@@ -1066,7 +1359,7 @@ def outage_meter(site: CapacitySite) -> int | None:
 @pytest.mark.parametrize(
     "change", ["realtime_id", "code_and_back", "handover_same_instant", "handover", "settlement"]
 )
-def test_a_different_meter_needs_its_own_decision_and_history(
+def test_only_a_local_meter_change_restarts_outage_history(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     site = capacity_site
@@ -1074,9 +1367,12 @@ def test_a_different_meter_needs_its_own_decision_and_history(
     start = MORNING - 20 * DAY
     attach(monkeypatch, plant, admin, start, Meter(settlement=17))
     first = outage_meter(site)
-    scan_days(monkeypatch, {MORNING.date() - 15 * DAY: STOP_AT_END})
+    floor = history_limit(site)
+    stop_day = MORNING.date() - 15 * DAY
+    scan_days(monkeypatch, {stop_day: STOP_AT_END})
     scan = new_scan(site)
-    scan_through(scan, MORNING.date() - 15 * DAY)
+    scan_through(scan, stop_day)
+    scan.refresh_from_db()
     [open_stop] = OutageCandidate.objects.filter(plant=plant, ends_at__isnull=True)
     moment = MORNING - 10 * DAY
     if change == "realtime_id":
@@ -1097,14 +1393,20 @@ def test_a_different_meter_needs_its_own_decision_and_history(
     current = EpiasConnectionRevision.objects.get(
         connection__plant=plant, revision=F("connection__revision")
     )
-    assert outage_meter(site) == current.pk != first
-    first_full_day = current.connected_at.astimezone(TIMEZONE).date() + DAY
-    assert history_limit(site) == first_full_day
     OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
     claim = _claim(scan.pk, MORNING)
     assert claim is not None
-    assert claim.reference_source is None
-    assert claim.start_day == first_full_day
+    if change in ("handover", "handover_same_instant"):
+        assert outage_meter(site) == first != current.pk
+        assert history_limit(site) == floor
+        assert claim.start_day == stop_day + DAY
+        assert claim.state == scan.checkpoint["detector"]
+    else:
+        assert outage_meter(site) == current.pk != first
+        first_full_day = current.connected_at.astimezone(TIMEZONE).date() + DAY
+        assert history_limit(site) == first_full_day
+        assert claim.reference_source is None
+        assert claim.start_day == first_full_day
     open_stop.refresh_from_db()
     assert (open_stop.ends_at, open_stop.retired_at) == (None, None)
 

@@ -46,8 +46,10 @@ command and the console, which only reads it ([platform-console.md](platform-con
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
   Follow the plant link to Production data. Only a recorded resolution clears the contradiction.
   Disconnect, removal, retries and later directory reads leave it open.
-- An unresolved plant code requires a local check problem. Another plant's live or held connection
-  never raises this step. A confirmed code waiting to connect requires no operator action.
+- An unresolved plant code requires a local check problem on that plant. Another plant's live or
+  held connection using the same code never raises this step. Confirmed matches waiting for
+  automatic connection require no operator action. The count, list and review links use the same
+  local reasons.
 - A new step waiting for the platform administrator needs its `WaitingStep` member, query and decision in
   `src/pyracast/orchestration/waiting_steps.py` and its console link in `STEP_ACTIONS`
   (`src/pyracast/platform_admin/read_models.py`); the check and the alert stay unchanged.

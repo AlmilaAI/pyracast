@@ -42,7 +42,6 @@ from pyracast.metering.operations import (
     _apply_connection_write,
     _retire_proposal,
     evidence_head,
-    lock_metering_codes,
     locked_connection,
     locked_metering_plant,
     locked_open_proposal,
@@ -62,6 +61,7 @@ from pyracast.metering.plant_codes import (
     AutomaticResult,
     DirectoryMatches,
     automatic_result,
+    recheck_carried_acceptance,
     record_proposal_result,
 )
 from pyracast.metering.requirements import open_meter_incidents, seed_collection
@@ -242,6 +242,96 @@ def _matching(heads: Heads) -> QuerySet[PlantCodeProposal]:
             ),
         )
     return rows
+
+
+def _confirmed_by_directory(now: datetime) -> Q:
+    heads = _fresh(_current_heads(), now)
+    if RT not in heads or ST not in heads:
+        return Q(pk__in=[])
+    rt = DirectoryEntry.objects.filter(content_id=heads[RT].content_id, match_eic=OuterRef("eic"))
+    st = DirectoryEntry.objects.filter(content_id=heads[ST].content_id, match_eic=OuterRef("eic"))
+    realtime_only = Q(settlement_plant_id=None) | Q(
+        candidates__contains=[{"directory": "realtime"}],
+        candidates__1__isnull=True,
+    )
+    return (
+        Q(
+            Exists(
+                rt.filter(
+                    provider_plant_id=OuterRef("provider_plant_id"),
+                    name=OuterRef("epias_name"),
+                )
+            )
+        )
+        & ~Exists(rt[1:])
+        & (
+            (realtime_only & ~Exists(st))
+            | (
+                ~realtime_only
+                & Exists(st.filter(provider_plant_id=OuterRef("settlement_plant_id")))
+                & ~Exists(st[1:])
+            )
+        )
+    )
+
+
+def _identity_mismatch() -> Q:
+    return (
+        Q(epias_name__regex=r"^\s*$")
+        | ~Q(offer_registered_name=F("epias_name"))
+        | Q(offer_realtime_id__isnull=True)
+        | Q(provider_plant_id__isnull=True)
+        | (
+            Q(offer_realtime_id__isnull=False, provider_plant_id__isnull=False)
+            & ~Q(offer_realtime_id=F("provider_plant_id"))
+        )
+        | Q(offer_settlement_id__isnull=True, settlement_plant_id__isnull=False)
+        | Q(offer_settlement_id__isnull=False, settlement_plant_id__isnull=True)
+        | (
+            Q(offer_settlement_id__isnull=False, settlement_plant_id__isnull=False)
+            & ~Q(offer_settlement_id=F("settlement_plant_id"))
+        )
+        | ~Q(accepted_eic=F("eic"))
+        | ~Q(accepted_registered_name=F("epias_name"))
+        | Q(accepted_realtime_id__isnull=True)
+        | (
+            Q(accepted_realtime_id__isnull=False, provider_plant_id__isnull=False)
+            & ~Q(accepted_realtime_id=F("provider_plant_id"))
+        )
+        | (
+            Q(accepted_settlement_id__isnull=False)
+            & (
+                Q(offer_settlement_id__isnull=True)
+                | (
+                    Q(offer_settlement_id__isnull=False)
+                    & ~Q(accepted_settlement_id=F("offer_settlement_id"))
+                )
+            )
+        )
+    )
+
+
+def activation_candidates(now: datetime) -> QuerySet[PlantCodeProposal]:
+    # A genuine retry drops both edition stamps and keeps its decision until a result arrives.
+    invalid = (
+        Q(outcome__in=(LookupOutcome.AMBIGUOUS, LookupOutcome.NOT_FOUND))
+        | Q(outcome=LookupOutcome.PENDING, realtime_edition__isnull=False)
+        | Q(outcome=LookupOutcome.MATCHED)
+        & (
+            Q(manual_only=True)
+            | Q(operator_verified=True)
+            | ~Q(manual_error="")
+            | _identity_mismatch()
+        )
+    )
+    ready = Q(outcome=LookupOutcome.MATCHED, manual_error="") & _confirmed_by_directory(now)
+    return _proposals().filter(
+        _eligible(),
+        invalid | ready,
+        accepted_at__isnull=False,
+        verification__isnull=True,
+        available_at__lte=now,
+    )
 
 
 def _requires_settlement() -> Q:
@@ -481,6 +571,7 @@ def _record_match(
     ):
         return
     matches = DirectoryMatches(realtime, settlement)
+    recheck_carried_acceptance(plant, connection, proposal)
     proposal.realtime_edition = rt
     proposal.settlement_edition = st
     if manual_review:
@@ -509,7 +600,6 @@ def _apply_proposal(request: PlantCodeProposal) -> None:
     plant = locked_metering_plant(request.plant_id)
     if plant is None:
         return
-    lock_metering_codes(plant, request.eic)
     connection = locked_connection(plant)
     proposal = locked_open_proposal(plant)
     if proposal is None or proposal.pk != request.pk or proposal.eic != request.eic:
@@ -659,7 +749,6 @@ def _apply_connection(request: EpiasConnection) -> None:
     plant = locked_metering_plant(request.plant_id, region_id=request.plant.region_id)
     if plant is None:
         return
-    lock_metering_codes(plant, request.eic)
     connection = locked_connection(plant)
     if (
         connection is None
@@ -707,12 +796,16 @@ def _batch[M: models.Model](
     return 0
 
 
-def reconcile_market_directory(now: datetime) -> None:
-    heads = {
+def _current_heads() -> Heads:
+    return {
         DirectoryScope(row.scope): row.current_edition
         for row in DirectoryHead.objects.select_related("current_edition")
         if row.current_edition is not None
     }
+
+
+def reconcile_market_directory(now: datetime) -> None:
+    heads = _current_heads()
     fresh = _fresh(heads, now)
     failed = 0
     if fresh:

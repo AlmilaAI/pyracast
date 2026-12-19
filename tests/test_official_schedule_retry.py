@@ -38,6 +38,7 @@ from pyracast.trash import restore_region, trash_region
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.meter_periods import seed_activation
 from tests.support.metering import connect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.plant_operations import make_plant
@@ -88,15 +89,7 @@ def _discovery(plant: Plant, actor: User) -> ScheduleDiscoveryJob:
         name="Plant",
         connected_by=actor,
     )
-    revision = EpiasConnectionRevision.objects.create(
-        connection=meter,
-        revision=meter.revision,
-        meter_period_start=meter.revision,
-        code_run_start=meter.revision,
-        provider_plant_id=meter.provider_plant_id,
-        eic=meter.eic,
-        connected_at=NOW,
-    )
+    revision = seed_activation(meter, NOW, code_run_start=meter.revision)
     return ScheduleDiscoveryJob.objects.create(connection_revision=revision, available_at=NOW)
 
 

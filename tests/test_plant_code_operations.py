@@ -24,7 +24,7 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import approve_request, submit_production
 from pyracast.change_requests.queries import request_detail
 from pyracast.epias import AUTH_URL, BASE_URL, TIMEZONE, EpiasClient, EpiasError, EpiasPlant
-from pyracast.errors import DomainError, ErrorCode, ForbiddenError
+from pyracast.errors import DomainError, ForbiddenError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
@@ -113,7 +113,7 @@ from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.market_directory import UNRELATED, check_proposal, publish
-from tests.support.meter_periods import Meter, attach, detach, release
+from tests.support.meter_periods import Meter, attach, detach, release, seed_revision
 from tests.support.metering import NEXT_NIGHT, connect, connected
 from tests.support.official_schedule import record_basis, stored_snapshot
 from tests.support.plant_operations import make_plant, ready_run, saved_actuals
@@ -411,10 +411,6 @@ def _create_observation(**values: Any) -> ProductionObservation:
             config.measurement_basis if config is not None else "net_export"
         )
     return ProductionObservation.objects.create(**values)
-
-
-def _create_revision(**values: Any) -> EpiasConnectionRevision:
-    return EpiasConnectionRevision.objects.create(**values)
 
 
 def test_p1_put_refuses_eic_without_changing_plant(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2129,7 +2125,7 @@ def test_p8_stop_by_pyracast_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_p9_database_holds_one_live_plant_per_code_and_canonical_format(
+def test_a_plant_has_one_connection_with_a_canonical_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -2156,36 +2152,14 @@ def test_p9_database_holds_one_live_plant_per_code_and_canonical_format(
     )
     with pytest.raises(IntegrityError), transaction.atomic():
         EpiasConnection.objects.create(
-            plant=p2,
+            plant=p1,
             provider_plant_id=2,
             eic=CODE_A,
             name="Second",
             enabled=True,
             connected_by=sys2.admin,
         )
-    with pytest.raises(IntegrityError), transaction.atomic():
-        EpiasConnection.objects.create(
-            plant=p2,
-            provider_plant_id=2,
-            eic=CODE_A,
-            name="Second",
-            enabled=False,
-            reconnect_required=True,
-            connected_by=sys2.admin,
-        )
-    EpiasConnection.objects.filter(pk=c1.pk).update(enabled=False, reconnect_required=True)
-    with pytest.raises(IntegrityError), transaction.atomic():
-        EpiasConnection.objects.create(
-            plant=p2,
-            provider_plant_id=2,
-            eic=CODE_A,
-            name="Second",
-            enabled=False,
-            reconnect_required=True,
-            connected_by=sys2.admin,
-        )
-    EpiasConnection.objects.filter(pk=c1.pk).update(enabled=False, reconnect_required=False)
-    EpiasConnection.objects.create(
+    c2 = EpiasConnection.objects.create(
         plant=p2,
         provider_plant_id=2,
         eic=CODE_A,
@@ -2193,6 +2167,10 @@ def test_p9_database_holds_one_live_plant_per_code_and_canonical_format(
         enabled=True,
         connected_by=sys2.admin,
     )
+    assert EpiasConnection.objects.filter(eic=CODE_A, enabled=True).count() == 2
+    for meter in (c1, c2):
+        EpiasConnection.objects.filter(pk=meter.pk).update(enabled=False, reconnect_required=True)
+    assert EpiasConnection.objects.filter(eic=CODE_A, reconnect_required=True).count() == 2
 
 
 def test_a_released_code_is_available_to_both_workspaces_again(
@@ -2211,13 +2189,14 @@ def test_a_released_code_is_available_to_both_workspaces_again(
         expect_waiter="returns",
     )
     assert (first.status_code, second.status_code) == (200, 200)
-    assert reconcile_production() == [left["proposal"]["id"]]
-    assert EpiasConnection.objects.get(eic=CODE_A, enabled=True).plant_id == a.plant.pk
-    assert b.state() == second.json()
-    assert a.post("remove", a.state()).status_code == 200
-    assert b.state() == second.json()
     assert b.post("connect", right).json() == second.json()
-    assert reconcile_production() == [right["proposal"]["id"]]
+    assert reconcile_production() == [left["proposal"]["id"], right["proposal"]["id"]]
+    live = b.state()
+    assert live["connection"]["state"] == "connected"
+    assert a.post("remove", a.state()).status_code == 200
+    assert b.state() == live
+    assert b.post("connect", right).json() == live
+    assert reconcile_production() == []
     assert b.post("remove", b.state()).status_code == 200
     assert EpiasConnectionRevision.objects.filter(eic=CODE_A).count() == 2
     assert a.match()["proposal"]["state"] == "found"
@@ -2381,7 +2360,6 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     assert ev.details["accepted_by"] == system.member.pk
     assert ev.details["restored_from"] == orig_proposal.pk
 
-    # Only a voluntary release allows a handover.
     original = CodeApplicant(system, plant, client)
     assert original.post("remove", original.state()).status_code == 200
     region2 = Region.objects.create(
@@ -2424,9 +2402,9 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     reconcile_production()
     plant.refresh_from_db()
     cfg_handover = _current_cfg(plant)
-    assert cfg_handover.pk != cfg_orig
+    assert cfg_handover.pk == cfg_orig
     assert cfg_handover.created_by_id == system.member.pk
-    assert (cfg_handover.eic, _attr(cfg_handover, "code_run")) == (CODE_A, 3)
+    assert (cfg_handover.eic, _attr(cfg_handover, "code_run")) == (CODE_A, 1)
     ev_h = PlantEvent.objects.filter(plant=plant, action="plant_code_changed").latest("pk")
     assert ev_h.actor_id is None
     assert ev_h.details["origin"] == "system"
@@ -2519,12 +2497,12 @@ def test_p11_bin_restore_handover_mistyped_and_purge(monkeypatch: pytest.MonkeyP
     sibling = CodeApplicant(sys_sib, plant2, client)
     match = sibling.match()
     assert sibling.post("connect", match).status_code == 200
-    assert reconcile_production() == []
+    assert reconcile_production() == [match["proposal"]["id"]]
     _restore_applicant(original)
     _run_lookup(original.state()["proposal"]["id"], stub)
     assert original.state()["proposal"]["state"] == "accepted"
     assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting_steps(NOW).get(system.region.pk, ())
-    assert sibling.post("withdraw", sibling.state()).status_code == 200
+    assert sibling.post("remove", sibling.state()).status_code == 200
 
     # Confirmed MISTYPED restore (D9) and leaf-first purge of restored_from chain.
     console_client, _ = verified_admin()
@@ -2665,7 +2643,7 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
         name=PLANT_A.name,
         connected_by=system.admin,
     )
-    _create_revision(
+    seed_revision(
         connection=conn,
         revision=1,
         provider_plant_id=PLANT_A.id,
@@ -2674,8 +2652,9 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
         meter_period_start=1,
         code_run_start=1,
     )
+    EpiasConnection.objects.filter(pk=conn.pk).update(revision=2)
     with pytest.raises(IntegrityError), transaction.atomic():
-        _create_revision(
+        seed_revision(
             connection=conn,
             revision=2,
             provider_plant_id=PLANT_A.id + 1,
@@ -2684,7 +2663,7 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
             meter_period_start=2,
             code_run_start=2,
         )
-    _create_revision(
+    seed_revision(
         connection=conn,
         revision=2,
         provider_plant_id=PLANT_A.id + 1,
@@ -2693,8 +2672,9 @@ def test_p21_database_constraints_and_triggers_for_code_runs(
         meter_period_start=2,
         code_run_start=1,
     )
+    EpiasConnection.objects.filter(pk=conn.pk).update(revision=3)
     with pytest.raises(IntegrityError), transaction.atomic():
-        _create_revision(
+        seed_revision(
             connection=conn,
             revision=3,
             provider_plant_id=PLANT_B.id,
@@ -2855,8 +2835,8 @@ def test_match_version_is_independent_of_other_plants(
     assert current == found
     assert reply.status_code == 200
     assert reply.json()["proposal"]["state"] == "accepted"
-    assert reconcile_production() == ([] if other == "owner" else [found["proposal"]["id"]])
-    assert a.state()["connection"]["state"] == ("none" if other == "owner" else "connected")
+    assert reconcile_production() == [found["proposal"]["id"]]
+    assert a.state()["connection"]["state"] == "connected"
 
 
 @pytest.mark.parametrize("other", ["earlier", "later", "released", "local-id", "local-name"])
@@ -2986,14 +2966,16 @@ def test_purging_a_former_holder_preserves_the_open_match(
     assert reconcile_production() == [before["proposal"]["id"]]
 
 
-def test_concurrent_workspace_confirmations_have_one_holder(
+def test_concurrent_workspace_confirmations_connect_both_plants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     a, b = _applicant("north"), _applicant("south")
     initial_a, initial_b = a.state(), b.state()
     first, second = behind_open_transaction(
-        lambda: a.post("propose", initial_a), lambda: b.post("propose", initial_b)
+        lambda: a.post("propose", initial_a),
+        lambda: b.post("propose", initial_b),
+        expect_waiter="returns",
     )
     for response in (first, second):
         assert response.status_code == 200
@@ -3005,9 +2987,15 @@ def test_concurrent_workspace_confirmations_have_one_holder(
     for response in replies:
         assert response.status_code == 200
         assert response.json()["proposal"]["state"] == "accepted"
-    assert reconcile_production() == [left["proposal"]["id"]]
-    assert b.state() == replies[1].json()
-    assert EpiasConnection.objects.filter(eic=CODE_A, enabled=True).count() == 1
+    assert (a.system.region.latitude, a.system.region.longitude) == (
+        b.system.region.latitude,
+        b.system.region.longitude,
+    )
+    assert reconcile_production() == [left["proposal"]["id"], right["proposal"]["id"]]
+    for applicant in (a, b):
+        meter = EpiasConnection.objects.get(plant=applicant.plant, eic=CODE_A, enabled=True)
+        assert EpiasCollectionJob.objects.filter(plant=applicant.plant, connection=meter).exists()
+        assert applicant.state()["connection"]["state"] == "connected"
 
 
 def _approve_applicant(a: CodeApplicant) -> None:
@@ -3066,6 +3054,35 @@ def _confirm_snapshot(a: CodeApplicant, found: dict[str, Any]) -> tuple[object, 
     )
     PlantCodeProposal.objects.open().get(plant=a.plant).clear_acceptance()
     return result
+
+
+def test_an_open_approval_and_confirmation_survive_another_plants_purge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a, b = _applicant("north", pending=True), _applicant("south", pending=True)
+    admin, _ = verified_admin()
+    url = _console_url(a.plant)
+    found = a.match()
+    fields = form_fields(admin.get(url).content, "approve")
+    steps = waiting_steps(NOW).get(a.plant.region_id, ())
+    matched = b.match()
+    assert b.post("connect", matched).status_code == 200
+    _approve_applicant(b)
+    assert reconcile_production() == [matched["proposal"]["id"]]
+    assert b.state()["connection"]["state"] == "connected"
+    _bin_applicant(b)
+    _restore_applicant(b)
+    _bin_applicant(b)
+    assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
+
+    assert a.state() == found
+    assert form_fields(admin.get(url).content, "approve") == fields
+    assert waiting_steps(NOW).get(a.plant.region_id, ()) == steps
+    assert admin.post(url, fields | {"action": "approve"}).status_code == 302
+    assert a.post("connect", found).status_code == 200
+    assert reconcile_production() == [found["proposal"]["id"]]
+    assert a.state()["connection"]["state"] == "connected"
 
 
 def test_code_wait_preserves_the_local_match_and_approval_evidence(
@@ -3141,12 +3158,9 @@ def test_code_wait_records_before_activation_and_replays_only_the_same_decision(
     assert _decision(a.plant) == decision
     assert DISPATCH_POLL_SECONDS == 30
     if held:
-        assert reconcile_production() == []
         assert a.state() == accepted
         assert _decision(a.plant) == decision
         assert list(EpiasConnection.objects.values().order_by("pk")) == initial
-        release(monkeypatch, b.plant, b.system.admin, NOW)
-        assert _decision(a.plant) == decision
     assert reconcile_production() == [proposal_id]
     assert reconcile_production() == []
     live = a.state()
@@ -3186,7 +3200,6 @@ def test_code_wait_survives_succession_and_a_holders_lifecycle(
     attach(monkeypatch, b.plant, b.system.admin, NOW, Meter(PLANT_A.id, code=CODE_A))
     if not approved_first:
         _approve_applicant(a)
-    assert reconcile_production() == []
     assert _decision(a.plant) == decision
     Membership.objects.filter(tenant=a.system.tenant, user=a.system.member).update(
         role=WorkspaceRole.VIEWER
@@ -3196,26 +3209,30 @@ def test_code_wait_survives_succession_and_a_holders_lifecycle(
     )
     assert a.post("connect", found).status_code == 403
     assert decide_review(b.system.admin, b.plant.region_id, "suspend", reason="Review")
-    assert reconcile_production() == []
-    assert _decision(a.plant) == decision
+    assert reconcile_production() == [found["proposal"]["id"]]
+
+    def successor_state() -> dict[str, Any]:
+        return _get_code(b.client, a.system, a.plant)
+
+    live = successor_state()
+    assert live["connection"]["state"] == "connected"
     _approve_applicant(b)
     _bin_applicant(b)
     assert reconcile_production() == []
-    assert _decision(a.plant) == decision
+    assert successor_state() == live
     _restore_applicant(b)
     assert reconcile_production() == []
-    assert _decision(a.plant) == decision
+    assert successor_state() == live
     _bin_applicant(b)
     assert purge_expired(NOW + timedelta(days=31))["plants"] == 1
-    assert _decision(a.plant) == decision
-    assert reconcile_production() == [found["proposal"]["id"]]
+    assert successor_state() == live
     assert reconcile_production() == []
     event = PlantEvent.objects.get(plant=a.plant, action="plant_code_changed")
     assert (event.details["accepted_by"], event.details["accepted_origin"]) == decision[:2]
 
 
 @pytest.mark.parametrize("return_to_original", [False, True])
-def test_code_wait_protects_the_restored_code_during_correction(
+def test_a_restoring_plant_keeps_local_intent_while_others_connect(
     monkeypatch: pytest.MonkeyPatch, return_to_original: bool
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -3231,17 +3248,18 @@ def test_code_wait_protects_the_restored_code_during_correction(
     assert not EpiasCollectionJob.objects.filter(
         connection=meter, status__in=("pending", "running")
     ).exists()
-    assert reconcile_production() == []
-    with pytest.raises(DomainError) as conflict:
-        connect_proposal(
-            Platform(c.system.admin),
-            c.system.tenant.pk,
-            c.plant.region_id,
-            c.plant.pk,
-            other["proposal"]["id"],
-            plant_code_state(c.plant).version,
-        )
-    assert conflict.value.code == ErrorCode.EIC_CONNECTED_ELSEWHERE
+    waiting = PlantCodeProposal.objects.open().get(plant=b.plant)
+    assert reconcile_production() == [waiting.pk]
+    connect_proposal(
+        Platform(c.system.admin),
+        c.system.tenant.pk,
+        c.plant.region_id,
+        c.plant.pk,
+        other["proposal"]["id"],
+        plant_code_state(c.plant).version,
+    )
+    live = b.state(), c.state()
+    assert all(state["connection"]["state"] == "connected" for state in live)
     _restore_applicant(a)
     assert a.state()["connection"] == {"state": "none"}
     assert (
@@ -3267,8 +3285,8 @@ def test_code_wait_protects_the_restored_code_during_correction(
     meter = EpiasConnection.objects.get(pk=meter.pk)
     assert not meter.reconnect_required
     assert meter.disconnect_cause == "code_removed"
-    waiting = PlantCodeProposal.objects.open().get(plant=b.plant)
-    assert reconcile_production() == [waiting.pk]
+    assert (b.state(), c.state()) == live
+    assert reconcile_production() == []
 
 
 def _stored_confirmation(system: System, plant: Plant, code: str = CODE_A) -> PlantCodeProposal:
@@ -3302,22 +3320,97 @@ def _stored_confirmation(system: System, plant: Plant, code: str = CODE_A) -> Pl
     return proposal
 
 
+def test_renamed_directory_matches_do_not_delay_a_later_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    for index in range(300):
+        _stored_confirmation(*_make_other_workspace(f"older-{index}"))
+    ready = _stored_confirmation(*_make_other_workspace("ready"), CODE_B)
+    renamed = EpiasPlant(PLANT_A.id, CODE_A, "Renamed", "Renamed")
+    directory = MarketStub(realtime=(renamed, PLANT_B), settlement=(UNRELATED,))
+    later = NOW + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    for scope in DirectoryScope:
+        assert publish(scope, directory.client(), later).status == "succeeded"
+    reconcile_market_directory(later)
+    assert (
+        PlantCodeProposal.objects.open().filter(eic=CODE_A, accepted_at=NOW).count() > PUBLISH_BATCH
+    )
+    assert reconcile_production() == [ready.pk]
+    assert EpiasConnection.objects.get().plant_id == ready.plant_id
+
+
 def test_code_wait_skips_a_whole_batch_without_backoff_or_failure(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    for index in range(PUBLISH_BATCH):
-        _stored_confirmation(*_make_other_workspace(f"waiting-{index}"))
-    eligible = _stored_confirmation(*_make_other_workspace("eligible"), CODE_B)
+    from pyracast.background.clock import Clock
+    from pyracast.metering.acquisition import claim_requirement
+    from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_priority import METER
+    from pyracast.metering.models import MeterRequirement
+    from pyracast.metering.scheduler import enqueue_due_epias_jobs
+
+    system, plant = _make_other_workspace("eligible")
+    regions = Region.objects.bulk_create(
+        [
+            Region(
+                tenant=system.tenant,
+                name=f"Pending {index}",
+                latitude=39,
+                longitude=28 + index / 1000,
+                timezone="Europe/Istanbul",
+            )
+            for index in range(300)
+        ]
+    )
+    pending = Plant.objects.bulk_create(
+        [Plant(region=region, name=region.name) for region in regions]
+    )
+    PlantCodeProposal.objects.bulk_create(
+        [
+            PlantCodeProposal(
+                plant=target,
+                eic=CODE_A,
+                available_at=NOW,
+                outcome="matched",
+                provider_plant_id=PLANT_A.id,
+                epias_name=PLANT_A.name,
+                offer_realtime_id=PLANT_A.id,
+                offer_registered_name=PLANT_A.name,
+                accepted_by=system.member,
+                accepted_at=NOW,
+                accepted_origin="workspace",
+                accepted_version="a" * 64,
+                accepted_eic=CODE_A,
+                accepted_realtime_id=PLANT_A.id,
+                accepted_registered_name=PLANT_A.name,
+            )
+            for target in pending
+        ]
+    )
+    eligible = _stored_confirmation(system, plant)
     b = _applicant("south")
     attach(monkeypatch, b.plant, b.system.admin, NOW, Meter(PLANT_A.id, code=CODE_A))
-    waiting = PlantCodeProposal.objects.open().filter(eic=CODE_A).order_by("pk")
+    waiting = PlantCodeProposal.objects.open().exclude(pk=eligible.pk).order_by("pk")
     before = list(waiting.values())
-    assert len(before) == PUBLISH_BATCH
+    assert len(before) == 300 > PUBLISH_BATCH
     caplog.clear()
     assert reconcile_production() == [eligible.pk]
     assert list(waiting.values()) == before
     assert "meter_identity_reconciliation_failed" not in caplog.text
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
+    enqueue_due_epias_jobs(now=NEXT_NIGHT)
+    chosen = reserve(NEXT_NIGHT)
+    assert chosen is not None
+    assert chosen[0] == METER
+    urgent = MeterRequirement.objects.select_related("period__collection").get(pk=chosen[1])
+    assert urgent.retry_until is not None
+    assert urgent.retry_until > NEXT_NIGHT
+    assert urgent.period.collection.source_kind == EpiasSourceKind.REALTIME_GENERATION
+    assert urgent.period.period_start == NEXT_NIGHT.astimezone(TIMEZONE).date() - timedelta(days=1)
+    assert claim_requirement(urgent.pk, Clock(NEXT_NIGHT)) is not None
 
 
 @pytest.mark.parametrize("change", ["disconnect", "settlement", "candidates"])
@@ -3394,7 +3487,7 @@ def test_code_wait_does_not_revive_an_earlier_restore_decision(
     assert reconcile_production() == []
 
 
-def test_code_wait_rolls_back_activation_when_an_unlocked_writer_wins(
+def test_reconciliation_does_not_wait_for_another_plants_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -3412,15 +3505,19 @@ def test_code_wait_rolls_back_activation_when_an_unlocked_writer_wins(
             connected_by=b.system.admin,
         ),
         lambda: reconcile_eic_lookup(proposal.pk),
-        expect_waiter="blocks",
+        expect_waiter="returns",
     )
-    assert not activated
-    assert _decision(a.plant) == decision
-    assert PlantConfiguration.objects.values().get(plant=a.plant) == configuration
-    assert list(PlantEvent.objects.filter(plant=a.plant).values()) == events
-    assert not EpiasConnectionRevision.objects.filter(connection__plant=a.plant).exists()
-    assert not EpiasCollectionJob.objects.filter(plant=a.plant).exists()
-    assert EpiasConnection.objects.get(eic=CODE_A).plant_id == b.plant.pk
+    assert activated
+    proposal.refresh_from_db()
+    assert proposal.accepted_version == decision[3]
+    assert PlantConfiguration.objects.values().get(plant=a.plant) != configuration
+    assert PlantEvent.objects.filter(plant=a.plant).count() > len(events)
+    assert EpiasConnectionRevision.objects.filter(connection__plant=a.plant).count() == 1
+    assert EpiasCollectionJob.objects.filter(plant=a.plant).exists()
+    assert set(EpiasConnection.objects.filter(eic=CODE_A).values_list("plant_id", flat=True)) == {
+        a.plant.pk,
+        b.plant.pk,
+    }
 
 
 def test_code_wait_does_not_block_on_platform_activation_or_lose_a_confirmation(
@@ -3447,18 +3544,29 @@ def test_code_wait_does_not_block_on_platform_activation_or_lose_a_confirmation(
     assert reply.json()["proposal"]["state"] == "accepted"
     proposal_id = left["proposal"]["id"]
     decision = _decision(a.plant)
-    assert not reconcile_eic_lookup(proposal_id)
     _bin_applicant(b)
     _, changed = behind_open_transaction(
-        lambda: _restore_applicant(b), lambda: reconcile_eic_lookup(proposal_id)
+        lambda: _restore_applicant(b),
+        lambda: reconcile_eic_lookup(proposal_id),
+        expect_waiter="returns",
     )
-    assert not changed
+    assert changed
     _bin_applicant(b)
     _, reconciled = behind_open_transaction(
         lambda: purge_expired(NOW + timedelta(days=31)), reconcile_production
     )
     assert reconciled == []
-    assert _decision(a.plant) == decision
+    assert PlantCodeProposal.objects.get(pk=proposal_id).accepted_version == decision[3]
+    assert EpiasConnection.objects.get(eic=CODE_A).plant_id == a.plant.pk
+    assert EpiasConnectionRevision.objects.filter(connection__plant=a.plant).count() == 1
+
+
+def test_reconciling_the_same_proposal_concurrently_activates_it_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    proposal_id = _stored_confirmation(a.system, a.plant).pk
     first, second = behind_open_transaction(
         lambda: reconcile_eic_lookup(proposal_id), lambda: reconcile_eic_lookup(proposal_id)
     )
@@ -3554,12 +3662,15 @@ def test_code_wait_preserves_stored_consent_and_leaves_unconfirmed_matches_alone
     live = b.state()
     assert _decision(a.plant)[3] == stored
     assert open_match.state() == pending
-    assert reconcile_production() == []
-    assert _decision(a.plant)[3] == stored
+    assert reconcile_production() == [found["proposal"]["id"]]
+    assert PlantCodeProposal.objects.get(pk=found["proposal"]["id"]).accepted_version == stored
     for applicant in (open_match, cleared, changed):
         assert _decision(applicant.plant)[:4] == (None, "", None, "")
     assert b.state() == live
-    assert EpiasConnection.objects.get().plant_id == b.plant.pk
+    assert set(EpiasConnection.objects.values_list("plant_id", flat=True)) == {
+        a.plant.pk,
+        b.plant.pk,
+    }
 
 
 def test_activation_propagates_unrelated_database_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3597,6 +3708,41 @@ def test_identical_directory_retry_preserves_the_confirmation(
     assert _decision(a.plant) == decision
     assert a.state() == confirmed
     assert reconcile_production() == [proposal_id]
+
+
+def test_revalidation_and_renumbering_belong_to_each_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a, b = _applicant("north"), _applicant("south")
+    left, right = a.match(), b.match()
+    assert a.post("connect", left).status_code == 200
+    assert reconcile_production() == [left["proposal"]["id"]]
+    assert b.state() == right
+    assert b.post("connect", right).status_code == 200
+    assert reconcile_production() == [right["proposal"]["id"]]
+    south = b.state()
+    for reader in (a, b):
+        connect(
+            reader.plant,
+            reader.system.admin,
+            Meter(171, PLANT_A_ST.id, CODE_A),
+            identity=EpiasPlant(171, CODE_A, "Solar plant", "Solar"),
+        )
+        assert list(
+            EpiasConnectionRevision.objects.filter(connection__plant=reader.plant)
+            .order_by("revision")
+            .values_list("meter_period_start", "code_run_start")
+        ) == [(1, 1), (2, 1)]
+        if reader is a:
+            assert b.state() == south
+    detach(monkeypatch, a.plant, a.system.admin, NOW)
+    held = a.state()
+    assert held["connection"]["state"] == "held"
+    assert b.state()["connection"]["state"] == "connected"
+    _bin_applicant(b)
+    _restore_applicant(b)
+    assert a.state() == held
 
 
 def _visible_version(state: dict[str, Any]) -> str:
@@ -3781,11 +3927,16 @@ def test_accepted_proposal_survives_retry_failure_and_settlement_enrichment(
 def test_a_removed_connection_cannot_overrule_a_new_settlement_match_on_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.metering.meter_periods import settlement_collection_eligible
+    from pyracast.metering.models import EpiasMeterEvidence
+    from pyracast.metering.scheduler import enqueue_due_epias_jobs, enqueue_settlement_backfill
+
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     a = _applicant("north")
     meter = attach(monkeypatch, a.plant, a.system.admin, NOW, Meter(71, 81, CODE_A))
     assert a.post("remove", a.state()).status_code == 200
-    answer = MarketStub(settlement=(EpiasPlant(82, CODE_A, "New", "S"),))
+    settlement = EpiasPlant(82, CODE_A, "New", "S")
+    answer = MarketStub(settlement=(settlement,))
     found = _match_code(a, CODE_A, answer)
     assert a.post("connect", found).status_code == 200
     confirmed = a.state()
@@ -3796,7 +3947,59 @@ def test_a_removed_connection_cannot_overrule_a_new_settlement_match_on_retry(
     assert a.state() == confirmed
     assert reconcile_production() == [found["proposal"]["id"]]
     meter.refresh_from_db()
-    assert meter.settlement_plant_id == 82
+    assert (meter.revision, meter.settlement_plant_id) == (2, 82)
+    revision = EpiasConnectionRevision.objects.get(connection=meter, revision=2)
+    assert (revision.meter_period_start, revision.code_run_start) == (2, 1)
+    opening = EpiasMeterEvidence.objects.get(connection_revision=revision)
+    assert (
+        opening.entry_kind,
+        opening.source,
+        opening.outcome,
+        opening.settlement_plant_id,
+        opening.local_replacement_reason,
+    ) == ("opening", "activation", "absent", 82, "settlement_changed")
+    assert not settlement_collection_eligible(meter)
+    settlement_jobs = EpiasCollectionJob.objects.filter(
+        connection=meter, connection_revision=2, source_kind=EpiasSourceKind.SETTLEMENT_INJECTION
+    )
+    assert not settlement_jobs.exists()
+    assert enqueue_settlement_backfill(meter, NOW) == []
+
+    later = NOW + timedelta(hours=7)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    _publish_directory_pair(MarketStub(settlement=()).client(), later)
+    meter.refresh_from_db()
+    assert not settlement_collection_eligible(meter)
+    assert not settlement_jobs.exists()
+
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
+    enqueue_due_epias_jobs(now=NEXT_NIGHT)
+    assert not settlement_jobs.exists()
+    assert EpiasCollectionJob.objects.filter(
+        connection=meter, connection_revision=2, source_kind=EpiasSourceKind.REALTIME_GENERATION
+    ).exists()
+
+    _confirm_settlement_directory(monkeypatch, meter, settlement)
+    meter.refresh_from_db()
+    assert (meter.revision, meter.settlement_plant_id) == (2, 82)
+    assert list(
+        EpiasConnectionRevision.objects.filter(connection=meter)
+        .order_by("revision")
+        .values_list("revision", "meter_period_start", "code_run_start")
+    ) == [(1, 1, 1), (2, 2, 1)]
+    established = (
+        EpiasMeterEvidence.objects.filter(connection_revision=revision).order_by("pk").last()
+    )
+    assert established is not None
+    assert (
+        established.entry_kind,
+        established.source,
+        established.outcome,
+        established.settlement_plant_id,
+    ) == ("update", "scheduled_settlement", "established", 82)
+    assert settlement_collection_eligible(meter)
+    assert settlement_jobs.exists()
+    assert set(settlement_jobs.values_list("provider_plant__id", flat=True)) == {82}
 
 
 @pytest.mark.parametrize("route", ["removed", "reserved", "same"])
@@ -3998,6 +4201,31 @@ def _request_for_current_meter(meter: EpiasConnection, kind: EpiasSourceKind) ->
     return bind_request(job, NOW)
 
 
+def _publish_directory_pair(client: EpiasClient, now: datetime) -> None:
+    from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_directory import (
+        request_directory_refresh,
+        run_market_directory_refresh,
+    )
+    from pyracast.metering.market_priority import DIRECTORY
+
+    request_directory_refresh(DirectoryScope, now)
+    scopes: list[DirectoryScope] = []
+    for _ in DirectoryScope:
+        work = reserve(now, DIRECTORY)
+        assert work is not None
+        assert work[0] == DIRECTORY
+        refresh = DirectoryRefresh.objects.get(pk=work[1])
+        assert run_market_directory_refresh(
+            refresh.pk, client=client, now=now, require_reservation=True
+        )
+        refresh.refresh_from_db()
+        assert refresh.status == "succeeded"
+        scopes.append(DirectoryScope(refresh.scope))
+    assert set(scopes) == {DirectoryScope.REALTIME, DirectoryScope.SETTLEMENT}
+    reconcile_market_directory(now)
+
+
 def _confirm_settlement_directory(
     monkeypatch: pytest.MonkeyPatch, meter: EpiasConnection, settlement: EpiasPlant
 ) -> None:
@@ -4005,9 +4233,7 @@ def _confirm_settlement_directory(
     client = MarketStub(settlement=(settlement,)).client()
     with monkeypatch.context() as patch:
         patch.setattr(timezone, "now", lambda: night)
-        for scope in DirectoryScope:
-            assert publish(scope, client, night).status == "succeeded"
-        reconcile_market_directory(night)
+        _publish_directory_pair(client, night)
 
 
 def test_restore_keeps_the_reviewed_settlement_id_without_claiming_a_directory_match(
@@ -4122,7 +4348,222 @@ def test_reconfirming_a_replacement_keeps_the_last_directory_evidence(
     assert (settlement.eic, settlement.directory_matched_at) == ("", None)
 
 
-@pytest.mark.parametrize("change", ["revision", "resolution", "identity"])
+@pytest.mark.parametrize("path", ["activate", "directory", "confirm"])
+def test_a_carried_confirmation_must_still_match_its_source(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    a = _live_applicant(monkeypatch)
+    restored = _restore_again(a)
+    _run_lookup(restored.pk, MarketStub())
+    assert a.state()["proposal"]["state"] == "accepted"
+    assert restored.restored_from_id is not None
+    PlantCodeProposal.objects.filter(pk=restored.restored_from_id).update(accepted_origin="system")
+    if path == "directory":
+        _apply_proposal(restored)
+    elif path == "confirm":
+        assert a.post("connect", a.state()).status_code == 409
+    else:
+        assert reconcile_production() == []
+    restored.refresh_from_db()
+    assert restored.accepted_at is None
+    assert restored.retired_at is None
+    assert a.state()["proposal"]["state"] == "found"
+    assert not EpiasConnection.objects.get(plant=a.plant).enabled
+    assert a.post("connect", a.state()).status_code == 200
+    assert reconcile_production() == [restored.pk]
+
+
+@pytest.mark.parametrize(
+    "stage",
+    [
+        "live_bin",
+        "pre_trashed_chain",
+        "pre_restored_chain",
+        "pre_restored_not_found",
+        "pre_restored_ambiguous",
+        "unaccepted_bin",
+        "unaccepted_lookup",
+        "cycle",
+        "drifted_parent",
+        "invalid_root_origin",
+    ],
+)
+def test_laundering_foreign_restored_consent_through_bin_and_restore_never_activates(
+    monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    from pyracast.regions.models import AuditAction, AuditEvent
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    b = _applicant("south")
+    foreign = _match_code(b, CODE_A, MarketStub())
+    assert b.post("connect", foreign).status_code == 200
+    PlantCodeProposal.objects.filter(pk=foreign["proposal"]["id"]).update(
+        retired_at=NOW, resolution="superseded"
+    )
+    first = _match_code(a, CODE_A, MarketStub())
+    assert a.post("connect", first).status_code == 200
+    if stage == "drifted_parent":
+        PlantCodeProposal.objects.filter(pk=first["proposal"]["id"]).update(
+            retired_at=NOW, resolution="superseded", offer_settlement_id=999
+        )
+        second = _match_code(a, CODE_A, MarketStub())
+        assert a.post("connect", second).status_code == 200
+        local_id = second["proposal"]["id"]
+        parent_id = first["proposal"]["id"]
+    else:
+        local_id = first["proposal"]["id"]
+        parent_id = local_id if stage == "cycle" else foreign["proposal"]["id"]
+    if stage == "live_bin":
+        PlantCodeProposal.objects.filter(pk=local_id).update(
+            accepted_version="", accepted_receipt_digest=None, restored_from_id=parent_id
+        )
+    _bin_applicant(a)
+    if stage == "live_bin":
+        assert PlantCodeProposal.objects.get(pk=local_id).restored_from_id is None
+    elif stage == "invalid_root_origin":
+        PlantCodeProposal.objects.filter(pk=local_id).update(accepted_origin="system")
+    elif stage not in (
+        "pre_restored_chain",
+        "pre_restored_not_found",
+        "pre_restored_ambiguous",
+        "unaccepted_bin",
+        "unaccepted_lookup",
+    ):
+        PlantCodeProposal.objects.filter(pk=local_id).update(
+            accepted_version="", accepted_receipt_digest=None, restored_from_id=parent_id
+        )
+        AuditEvent.objects.filter(
+            region_id=a.plant.region_id, action=AuditAction.REGION_TRASHED
+        ).update(
+            details={
+                "interrupted_proposal_id": local_id,
+                "acceptance_source_id": local_id,
+            }
+        )
+    _restore_applicant(a)
+    restored = PlantCodeProposal.objects.open().get(plant=a.plant)
+    if stage in ("pre_restored_chain", "pre_restored_not_found", "pre_restored_ambiguous"):
+        PlantCodeProposal.objects.filter(pk=local_id).update(
+            accepted_version="", accepted_receipt_digest=None, restored_from_id=parent_id
+        )
+        PlantCodeProposal.objects.filter(pk=restored.pk).update(restored_from_id=local_id)
+        restored.refresh_from_db()
+    elif stage == "unaccepted_lookup":
+        PlantCodeProposal.objects.filter(pk=restored.pk).update(restored_from_id=parent_id)
+        restored.refresh_from_db()
+    elif stage == "unaccepted_bin":
+        PlantCodeProposal.objects.filter(pk=restored.pk).update(restored_from_id=parent_id)
+        _bin_applicant(a)
+        restored.refresh_from_db()
+        assert restored.restored_from_id is None
+        _restore_applicant(a)
+        restored = PlantCodeProposal.objects.open().get(plant=a.plant)
+    if stage == "pre_restored_not_found":
+        stub = MarketStub(realtime=())
+        expected_state = "not_found"
+    elif stage == "pre_restored_ambiguous":
+        stub = MarketStub(realtime=(PLANT_A, EpiasPlant(171, CODE_A, "Duplicate Solar GES", "DUP")))
+        expected_state = "needs_review"
+    else:
+        stub = MarketStub()
+        expected_state = "found"
+    _run_lookup(restored.pk, stub)
+    restored.refresh_from_db()
+    assert restored.accepted_at is None
+    assert a.state()["proposal"]["state"] == expected_state
+    assert reconcile_production() == []
+    assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+    if stage in (
+        "live_bin",
+        "pre_trashed_chain",
+        "pre_restored_chain",
+        "pre_restored_not_found",
+        "pre_restored_ambiguous",
+        "unaccepted_bin",
+        "unaccepted_lookup",
+    ):
+        _bin_applicant(b)
+        assert purge_expired(NOW + timedelta(days=31)) == {"regions": 1, "plants": 1}
+        assert not Plant.objects.filter(pk=b.plant.pk).exists()
+        assert not PlantCodeProposal.objects.filter(pk=foreign["proposal"]["id"]).exists()
+    if stage not in ("unaccepted_bin", "unaccepted_lookup", "invalid_root_origin"):
+        local = PlantCodeProposal.objects.get(pk=local_id)
+        assert local.accepted_at is None
+        assert local.accepted_receipt_digest is None
+        assert local.restored_from_id is None
+    else:
+        assert restored.restored_from_id is None
+
+
+def test_replacing_a_connected_code_with_retained_settlement_evidence_activates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import EpiasMeterEvidence
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _live_applicant(monkeypatch)
+    found = _match_code(a, CODE_B, MarketStub())
+    assert a.post("connect", found).status_code == 200
+    _retry_match(a, MarketStub(settlement=()))
+    assert reconcile_production() == [found["proposal"]["id"]]
+    meter = EpiasConnection.objects.get(plant=a.plant)
+    assert (meter.revision, meter.eic, meter.settlement_plant_id) == (2, CODE_B, PLANT_B_ST.id)
+    opening = EpiasMeterEvidence.objects.get(connection=meter, connection_revision__revision=2)
+    assert (
+        opening.entry_kind,
+        opening.outcome,
+        opening.settlement_plant_id,
+        opening.local_replacement_reason,
+    ) == ("opening", "absent", PLANT_B_ST.id, "eic_changed")
+
+
+def test_interrupted_consent_requires_the_recorded_source_at_activation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.regions.models import AuditAction, AuditEvent
+
+    a = _live_applicant(monkeypatch)
+    found = _match_code(a, CODE_B, MarketStub())
+    assert a.post("connect", found).status_code == 200
+    restored = _restore_again(a)
+    _run_lookup(restored.pk, MarketStub())
+    assert a.state()["proposal"]["state"] == "accepted"
+    AuditEvent.objects.filter(
+        region_id=a.plant.region_id, action=AuditAction.REGION_TRASHED
+    ).update(
+        details={"interrupted_proposal_id": restored.restored_from_id, "acceptance_source_id": None}
+    )
+    assert reconcile_production() == []
+    restored.refresh_from_db()
+    assert restored.accepted_at is None
+    assert restored.retired_at is None
+
+
+def test_connect_accepted_proposal_preserves_consent_during_a_genuine_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.plant_codes import connect_accepted_proposal
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a = _applicant("north")
+    found = _match_code(a, CODE_A, MarketStub())
+    assert a.post("connect", found).status_code == 200
+    proposal_id = found["proposal"]["id"]
+    assert retry_eic_lookup(
+        a.plant.pk,
+        access=Platform(a.system.admin),
+        proposal_id=proposal_id,
+        expected_version=plant_code_state(a.plant).version,
+    )
+    assert connect_accepted_proposal(proposal_id) is False
+    proposal = PlantCodeProposal.objects.get(pk=proposal_id)
+    assert proposal.accepted_at == NOW
+    assert proposal.outcome == "pending"
+    assert proposal.realtime_edition_id is None
+
+
+@pytest.mark.parametrize("change", ["revision", "resolution", "identity", "legacy_superseded"])
 def test_first_lookup_after_restore_requires_the_original_confirmation_evidence(
     monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -4138,6 +4579,11 @@ def test_first_lookup_after_restore_requires_the_original_confirmation_evidence(
         source.connected_revision += 1
     elif change == "resolution":
         source.resolution = "replaced"
+    elif change == "legacy_superseded":
+        source.accepted_eic = ""
+        source.accepted_realtime_id = None
+        source.accepted_settlement_id = None
+        source.accepted_registered_name = ""
     else:
         source.accepted_registered_name = "Another name"
     source.save()
@@ -4541,3 +4987,188 @@ def test_an_uninterrupted_replacement_can_return_without_a_known_settlement_iden
     _run_lookup(second.pk, MarketStub())
     assert _decision(a.plant)[:3] == decision
     assert reconcile_production() == [second.pk]
+
+
+@pytest.mark.parametrize("change", ["revision", "name", "operator_hold"])
+@pytest.mark.parametrize("stage", ["activate", "bin"])
+def test_confirmed_replacement_survives_live_connection_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    stage: str,
+) -> None:
+    a = _live_applicant(monkeypatch)
+    found = _match_code(a, CODE_B, MarketStub())
+    assert a.post("connect", found).status_code == 200
+    meter = EpiasConnection.objects.get(plant=a.plant)
+    later = NOW + timedelta(seconds=1)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    if change == "revision":
+        EpiasConnection.objects.filter(pk=meter.pk).update(revision=2, settlement_plant_id=912)
+        meter.refresh_from_db()
+        seed_revision(
+            connection=meter,
+            revision=2,
+            meter_period_start=2,
+            code_run_start=1,
+            provider_plant_id=meter.provider_plant_id,
+            eic=meter.eic,
+            connected_at=later,
+        )
+    elif change == "name":
+        EpiasConnection.objects.filter(pk=meter.pk).update(name="Alpha Solar Renamed")
+    else:
+        EpiasConnection.objects.filter(pk=meter.pk).update(
+            enabled=False, reconnect_required=True, disconnect_cause="operator"
+        )
+    if stage == "activate":
+        assert reconcile_production() == [found["proposal"]["id"]]
+    else:
+        restored = _restore_again(a)
+        assert restored.restored_from_id == found["proposal"]["id"]
+        _run_lookup(restored.pk, MarketStub())
+        assert a.state()["proposal"]["state"] == "accepted"
+        assert reconcile_production() == [restored.pk]
+    meter.refresh_from_db()
+    assert (meter.enabled, meter.eic) == (True, CODE_B)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "id",
+        "code",
+        "registered_name",
+        "origin_live",
+        "id_live",
+        "code_live",
+        "registered_name_live",
+    ],
+)
+@pytest.mark.parametrize("stage", ["activate", "bin"])
+def test_receipt_with_different_displayed_proposal_or_origin_is_cleared(
+    monkeypatch: pytest.MonkeyPatch,
+    invalid: str,
+    stage: str,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    live = invalid.endswith("_live")
+    a = _live_applicant(monkeypatch) if live else _applicant("north")
+    found = _match_code(a, CODE_B if live else CODE_A, MarketStub())
+    assert a.post("connect", found).status_code == 200
+    if invalid == "origin_live":
+        PlantCodeProposal.objects.filter(pk=found["proposal"]["id"]).update(
+            accepted_origin="system"
+        )
+    else:
+        field = invalid.removesuffix("_live")
+        altered = {
+            "connection": found["connection"],
+            "proposal": {
+                **found["proposal"],
+                field: {
+                    "id": found["proposal"]["id"] + 1,
+                    "code": CODE_A if live else CODE_B,
+                    "registered_name": "Different Solar GES",
+                }[field],
+            },
+        }
+        PlantCodeProposal.objects.filter(pk=found["proposal"]["id"]).update(
+            accepted_version=_visible_version(altered)
+        )
+    if stage == "activate":
+        assert reconcile_production() == []
+        proposal = PlantCodeProposal.objects.open().get(plant=a.plant)
+        assert proposal.pk == found["proposal"]["id"]
+        assert proposal.accepted_at is None
+        assert proposal.accepted_receipt_digest is None
+        assert a.state()["proposal"]["state"] == "found"
+        if live:
+            assert EpiasConnection.objects.get(plant=a.plant).eic == CODE_A
+        else:
+            assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+    else:
+        restored = _restore_again(a)
+        assert restored.restored_from_id is None
+        _run_lookup(restored.pk, MarketStub())
+        restored.refresh_from_db()
+        assert restored.accepted_at is None
+        assert a.state()["proposal"]["state"] == "found"
+        assert reconcile_production() == []
+
+
+@pytest.mark.parametrize("stage", ["activate", "bin"])
+def test_rejecting_foreign_consent_allows_the_source_plant_to_be_purged(
+    monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    a, b = _applicant("north"), _applicant("south")
+    foreign = _stored_confirmation(b.system, b.plant)
+    _bin_applicant(b)
+    local = _stored_confirmation(a.system, a.plant)
+    PlantCodeProposal.objects.filter(pk=local.pk).update(
+        accepted_version="", accepted_receipt_digest=None, restored_from=foreign
+    )
+    if stage == "activate":
+        assert reconcile_production() == []
+    else:
+        _bin_applicant(a)
+        _restore_applicant(a)
+    assert purge_expired(NOW + timedelta(days=31)) == {"regions": 1, "plants": 1}
+    assert not PlantCodeProposal.objects.filter(pk=foreign.pk).exists()
+    local.refresh_from_db()
+    assert local.accepted_at is None
+    assert local.accepted_receipt_digest is None
+    assert local.restored_from_id is None
+    assert not EpiasConnection.objects.filter(plant=a.plant).exists()
+
+
+@pytest.mark.parametrize("root_kind", ["superseded", "connected"])
+@pytest.mark.parametrize("stage", ["restore", "carry", "revalidate"])
+def test_restoration_rejects_post_binning_altered_root_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+    root_kind: str,
+    stage: str,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    b = _applicant("south")
+    other = _match_code(b, CODE_B if root_kind == "superseded" else CODE_A, MarketStub())
+    assert b.post("connect", other).status_code == 200
+    other_version = PlantCodeProposal.objects.get(pk=other["proposal"]["id"]).accepted_version
+    PlantCodeProposal.objects.filter(pk=other["proposal"]["id"]).update(
+        retired_at=NOW, resolution="superseded"
+    )
+
+    if root_kind == "superseded":
+        a = _live_applicant(monkeypatch)
+        found = _match_code(a, CODE_B, MarketStub())
+        assert a.post("connect", found).status_code == 200
+        root_id = found["proposal"]["id"]
+    else:
+        a = _applicant("north")
+        found = a.match()
+        assert a.post("connect", found).status_code == 200
+        root_id = found["proposal"]["id"]
+        assert reconcile_production() == [root_id]
+
+    _bin_applicant(a)
+    if stage == "restore":
+        PlantCodeProposal.objects.filter(pk=root_id).update(accepted_version=other_version)
+    _restore_applicant(a)
+    restored = PlantCodeProposal.objects.open().get(plant=a.plant)
+    if stage == "carry":
+        assert restored.restored_from_id == root_id
+        PlantCodeProposal.objects.filter(pk=root_id).update(accepted_version=other_version)
+    _run_lookup(restored.pk, MarketStub())
+    if stage == "revalidate":
+        restored.refresh_from_db()
+        assert restored.accepted_at is not None
+        assert restored.accepted_version == ""
+        PlantCodeProposal.objects.filter(pk=root_id).update(accepted_version=other_version)
+    assert reconcile_production() == []
+    restored.refresh_from_db()
+    assert restored.accepted_at is None
+    assert restored.accepted_receipt_digest is None
+    assert a.state()["proposal"]["state"] == "found"
+    meter = EpiasConnection.objects.get(plant=a.plant)
+    assert not meter.enabled
+    assert meter.eic == CODE_A

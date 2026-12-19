@@ -128,7 +128,6 @@ PAGES = (
     ("workspace_weather_runs", (), 200),
     ("workspace_weather_withdraw", ("run_id",), 200),
     ("workspace_plant", ("region_id",), 200),
-    ("workspace_plant_code_holder", ("region_id",), 200),
     ("workspace_plant_details", ("pending_region_id",), 200),
     ("workspace_plant_layout", ("region_id", "entry"), 200),
     ("workspace_historical_import", ("region_id",), 200),
@@ -760,7 +759,7 @@ def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
     UserLanguagePreference.objects.create(user=visit.user, language=language)
     tr = language == "tr"
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
-    holder = reverse("admin:workspace_plant_code_holder", args=(plant.region_id,))
+    holder = f"/admin/plants/{plant.region_id}/code-holder/"
     proposal = PlantCodeProposal.objects.open().get(plant=plant)
     proposal.outcome = "not_found"
     proposal.looked_up_at = NOW
@@ -781,17 +780,11 @@ def test_code_wait_denies_holder_reads_and_connection_actions_during_any_visit(
         )
         with CaptureQueriesContext(connection) as queries:
             refusal = session.get(holder)
-        assert refusal.status_code == 403
+        assert refusal.status_code == 404
         assert not any(
             'FROM "plants_plant"' in q["sql"] or "metering_epiasconnection" in q["sql"]
             for q in queries
         )
-        assert (
-            "Kod tutucular\u0131n\u0131 incelemeden önce etkin "
-            "destek ziyaretini sonland\u0131r\u0131n."
-            if tr
-            else "End the active support visit before inspecting code holders."
-        ) in refusal.content.decode()
         page = session.get(url)
         assert page.status_code == 200
         assert holder not in page.content.decode()

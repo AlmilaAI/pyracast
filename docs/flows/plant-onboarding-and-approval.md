@@ -41,8 +41,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 - A live connection takes precedence. A separate pending replacement remains outside that approval.
   Approval leaves open EIC proposals untouched.
 - A licence-and-sales declaration requires documentary evidence or a live market connection. For first
-  approval an unrestricted local match also qualifies, even before confirmation or while another plant
-  holds the code. A reservation alone never qualifies.
+  approval an unrestricted local match also qualifies, even before confirmation. Pending reconnection
+  alone is insufficient. Use of the same code by other plants has no effect on approval.
 - Approval needs no Solcast site. With one, it needs a validation under the account's current key and queues
   the first forecast collection ([solcast-collection](solcast-collection.md)).
 - Reject and suspend need a reason the customer reads. Each decision mails the workspace administrators; a
@@ -52,10 +52,10 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   and approval summaries list pending replacements separately.
 - Workspace administrators confirm the registered name of one unrestricted real-time match with at
   most one settlement result. Local evidence drives approval and confirmation; versions cover
-  visible state, receipts identify submissions and private evidence pins code, name and IDs.
-  Withdrawal ends consent; changed or lost matches replace offers; equivalent checks, delayed
-  refreshes and learned settlement IDs keep it. Pending retries pause activation; manual refusal
-  alone keeps matching offers.
+  visible state, receipts bind submissions to displayed proposals through live connection changes
+  and private evidence pins code, name and IDs. Withdrawal ends consent; changed or lost matches
+  replace offers; equivalent checks, delayed refreshes, administrator changes and learned settlement
+  IDs keep it. Pending retries pause activation; manual refusal alone keeps matching offers.
 - Plant review displays Licence and sales rows, regulatory warnings, derived 10-year unlicensed
   phase, consumption sites and workspace market participant details; platform administrators record
   documentary regime evidence and correct unlicensed grid levels there.

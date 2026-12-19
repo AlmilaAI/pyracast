@@ -119,6 +119,19 @@ BEFORE_METER_PERIODS = ("metering", "0014_plan_link_continuity")
 METER_PERIODS = ("metering", "0015_meter_periods")
 METER_PERIOD_GUARD = "epiasconnectionrevision_meter_period_guard"
 CODE_RUNS = ("metering", "0018_plant_code_proposal")
+INDEPENDENT_CONNECTIONS = ("metering", "0027_independent_connections")
+GLOBAL_ORDER = """
+          AND previous.id < metering_epiasconnectionrevision.id
+          AND NOT EXISTS (
+              SELECT 1 FROM metering_epiasconnectionrevision AS other
+              WHERE other.eic = metering_epiasconnectionrevision.eic
+                AND other.connection_id <> metering_epiasconnectionrevision.connection_id
+                AND other.id > previous.id
+                AND other.id < metering_epiasconnectionrevision.id)"""
+HISTORICAL_RULES = {
+    rule: rule.removesuffix("))") + GLOBAL_ORDER + "))"
+    for rule in (METER_PERIOD_RULE, CODE_RUN_RULE)
+}
 OBSERVATION_CODE_RUNS = ("plants", "0029_plant_code_run")
 IMPORT_JOBS = "plants_productionimportjob"
 DIRECTORY_REFRESHES = "metering_directoryrefresh"
@@ -191,6 +204,8 @@ def _held_rules() -> tuple[tuple[str, str], ...]:
         for entry in STORED_RULES
         if entry not in RULE_MIGRATIONS or RULE_MIGRATIONS[entry] in applied
     )
+    if INDEPENDENT_CONNECTIONS not in applied:
+        held = tuple((table, HISTORICAL_RULES.get(rule, rule)) for table, rule in held)
     with connection.cursor() as cursor:
         description = connection.introspection.get_table_description(
             cursor, "forecasts_collectionjob"
@@ -826,7 +841,7 @@ def test_the_meter_period_rule_is_audited_from_the_migration_that_adds_its_colum
             connected_at=first.connected_at,
             meter_period_start=first.meter_period_start,
         )
-        assert set(audit()) == {f"{REVISIONS}: {METER_PERIOD_RULE}"}
+        assert set(audit()) == {f"{REVISIONS}: {HISTORICAL_RULES[METER_PERIOD_RULE]}"}
         transaction.set_rollback(True)
 
 

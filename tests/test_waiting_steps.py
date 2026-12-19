@@ -65,6 +65,7 @@ from pyracast.regions.models import Region, RegionStatus
 from tests.support.budgets import captured_statements
 from tests.support.delivery_health import AnsweringBroker, dispatched, recent_forecast
 from tests.support.domain import NOW, System, declared_start
+from tests.support.meter_periods import seed_activation
 from tests.support.metering import disconnect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
@@ -111,15 +112,7 @@ def schedule_connection(plant: Plant, system: System) -> EpiasConnectionRevision
         name=plant.name,
         connected_by=system.admin,
     )
-    return EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=connection.revision,
-        meter_period_start=connection.revision,
-        code_run_start=connection.revision,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=NOW,
-    )
+    return seed_activation(connection, NOW, code_run_start=connection.revision)
 
 
 def discovery(revision: EpiasConnectionRevision, reason: str) -> ScheduleDiscoveryJob:
@@ -533,16 +526,9 @@ def test_a_replacement_meter_counts_only_hours_from_its_first_full_day(
     revision = schedule_connection(waiting, system)
     connection = revision.connection
     connection.revision = 2
-    connection.save(update_fields=("revision",))
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=2,
-        meter_period_start=2,
-        code_run_start=1,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=datetime(2026, 10, 13, 10, tzinfo=UTC),
-    )
+    connection.provider_plant_id += 1
+    connection.save(update_fields=("revision", "provider_plant_id"))
+    seed_activation(connection, datetime(2026, 10, 13, 10, tzinfo=UTC))
 
     assert gate(system, waiting, mondays=WEEKS) == 0
     assert gate(system, waiting, mondays=(date(2026, 10, 26), date(2026, 11, 2))) == 1
@@ -651,18 +637,10 @@ def test_a_plant_whose_reference_compared_other_series_shows_the_reference_step(
 
 
 def _p15_make_revision(connection: EpiasConnection) -> EpiasConnectionRevision:
-    return EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=connection.revision,
-        meter_period_start=connection.revision,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=NOW,
-        code_run_start=connection.revision,
-    )
+    return seed_activation(connection, NOW, code_run_start=connection.revision)
 
 
-def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
+def test_review_steps_follow_local_identity_even_with_another_reader(
     plant: tuple[System, Plant],
 ) -> None:
     system, waiting = plant
@@ -791,6 +769,7 @@ def test_p15_blocked_matched_unnamed_identity_differs_and_accepted_taken(
     )
     assert listed_regions() == []
     assert waiting_count() == 0
+    assert not read_models.waiting_step_actions(NOW).get(waiting.region_id)
     PlantCodeProposal.objects.filter(pk=acc_prop.pk).update(retired_at=NOW, resolution="withdrawn")
     assert waiting_count() == 0
 

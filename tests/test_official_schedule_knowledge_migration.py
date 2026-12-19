@@ -28,7 +28,7 @@ KNOWLEDGE = ("metering", "0019_official_schedule_knowledge")
 def test_migration_preserves_identities_and_withholds_uncertain_history_and_multi_unit_totals(
     plan_link_world: PlanLinkWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert ("metering", "0026_market_dispatch_cleanup") in leaf_nodes()
+    assert ("metering", "0027_independent_connections") in leaf_nodes()
     from pyracast.metering.models import ScheduleKnowledge, ScheduleReceipt
     from tests.support.official_schedule import legacy_schedule_sites
 

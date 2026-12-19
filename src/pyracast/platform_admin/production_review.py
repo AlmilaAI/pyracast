@@ -432,6 +432,8 @@ def _production_summary(
 def _resolution_options(
     state: PlantCodeState, hold: SettlementContradiction
 ) -> tuple[Recovery, ...]:
+    if not hold.resolution_available:
+        return ()
     proposal = state.proposal
     realtime = [hold.realtime_id]
     settlements: list[int | None] = [row["id"] for row in hold.candidates]
@@ -528,18 +530,24 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
     hold = code_state.contradiction
     notice = ""
     if hold:
-        notice = (
-            _(
+        if connection and connection.enabled:
+            notice = _(
                 "Settlement ID contradiction — settlement collection is paused while real-time "
                 "collection continues. Retained: %(retained)s · Found: %(found)s. "
                 "Verify both identities to resolve."
             )
-            if connection and connection.enabled
-            else _(
+        elif hold.resolution_available:
+            notice = _(
                 "Settlement ID contradiction. The connection is inactive. "
                 "Retained: %(retained)s · Found: %(found)s. Verify both identities to resolve."
             )
-        )
+        else:
+            notice = _(
+                "Settlement ID contradiction. The connection is inactive. "
+                "Retained: %(retained)s · Found: %(found)s. "
+                "This plant's connection history is incomplete and may need a repair "
+                "before the plant can be reconnected."
+            )
         notice = notice % {
             "retained": hold.retained_settlement_id,
             "found": ", ".join(str(row["id"]) for row in hold.candidates),

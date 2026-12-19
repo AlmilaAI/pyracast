@@ -6,7 +6,7 @@ import pytest
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import DomainError
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
+from pyracast.metering.models import EpiasConnection
 from pyracast.plants import training
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.measurement_policy import V3_MEASUREMENT_POLICY
@@ -21,7 +21,11 @@ from pyracast.plants.numerics import FitResult, fit_calibration
 from pyracast.plants.preparation import prepare_calibration
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.meter_periods import meter_source
+from tests.support.meter_periods import (
+    meter_source,
+    record_settlement_identity,
+    seed_activation,
+)
 from tests.support.plant_operations import make_plant
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
@@ -248,19 +252,11 @@ def test_identity_guard_handles_missing_or_disconnected_source(
         name="Plant",
         connected_by=system.member,
     )
-    EpiasConnectionRevision.objects.create(
-        connection=connection,
-        revision=1,
-        meter_period_start=1,
-        code_run_start=1,
-        provider_plant_id=connection.provider_plant_id,
-        eic=connection.eic,
-        connected_at=NOW,
-    )
+    seed_activation(connection, NOW)
     assert not production_identity_current(run)
-    connection.settlement_plant_id = 77
+    record_settlement_identity(connection, 77)
     connection.enabled = False
-    connection.save()
+    connection.save(update_fields=("enabled",))
     assert not production_identity_current(run)
     snapshot = settlement(connection, config, date(2026, 11, 1))
     run.production_snapshot_ids = [snapshot.pk]

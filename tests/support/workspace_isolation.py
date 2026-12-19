@@ -3,8 +3,9 @@ import hashlib
 import json
 import math
 import re
+import uuid
 from base64 import b64decode
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ from django.apps import apps
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.cache import caches
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, connections, models, transaction
 from django.test import Client
@@ -2499,6 +2501,16 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
     return calls
 
 
+@dataclass
+class _DeterministicUUID:
+    next_id: int = 1
+
+    def __call__(self) -> UUID:
+        current = self.next_id
+        self.next_id += 1
+        return UUID(int=current, version=4)
+
+
 WEATHER_ROTATIONS = ("_rollovers", "_admissions", "_progress_checks")
 
 
@@ -2539,10 +2551,7 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     patch.setattr("django.middleware.csrf._get_new_csrf_string", lambda: "a" * 32)
     for name in WEATHER_ROTATIONS:
         patch.setattr(weather_history_reconcile, name, weather_history_reconcile._Rotation())
-    ids = count(1)
-
-    def identifier() -> UUID:
-        return UUID(int=next(ids), version=4)
+    identifier = _DeterministicUUID()
 
     patch.setattr("uuid.uuid4", identifier)
     for module in (
@@ -2657,6 +2666,36 @@ class Market:
     settlement_directory: Mapping[int, str] = field(default_factory=lambda: DIRECTORY.copy())
     replies: dict[tuple[str, int, date], MarketReply] = field(default_factory=dict)
     production_responses: list[bytes] = field(default_factory=list)
+
+    def traffic_for(
+        self, plant_id: int, identities: tuple[int, ...] = (71, 91, 701)
+    ) -> dict[str, list[Attempt]]:
+        directory = {"powerplant-list", "injection-quantity-powerplant-list"}
+        relevant = [
+            call
+            for plant, call in self.calls
+            if plant == plant_id or (plant is None and call.identity in identities)
+        ]
+        schedules = [
+            call
+            for plant, call in self.calls
+            if (plant == plant_id and call.kind in ("discover_first_kgup", "collect_first_kgup"))
+            or (plant is None and call.kind == "collect_official_publication")
+        ]
+        return {
+            "directory": [
+                call
+                for plant, call in self.calls
+                if plant == plant_id and call.endpoint in directory
+            ],
+            "periods": [
+                call
+                for call in relevant
+                if call.kind == "acquire_meter_period" and call.period is not None
+            ],
+            "schedules": schedules,
+            "retries": [call for call in relevant if call.retry],
+        }
 
     def schedule_response(self, request: httpx.Request) -> httpx.Response:
         if str(request.url) == AUTH_URL:
@@ -2933,10 +2972,11 @@ def copied_history(
     market: Market,
     *,
     provider: EpiasClient | None = None,
+    applicants: Iterable[Applicant] = (),
     weather_calls: list[tuple[object, ...]] | None = None,
-    clients: Sequence[Client] = (),
+    clients: Iterable[Client] = (),
 ) -> Iterator[None]:
-    # Both mornings need real commits and fresh worker connections. A savepoint cannot
+    # Forked branches need real commits and fresh worker connections. A savepoint cannot
     # isolate them. PostgreSQL requires an idle source database while copying it.
     source = connection.settings_dict["NAME"]
     assert source.startswith("test_")
@@ -2962,16 +3002,23 @@ def copied_history(
                 patch.setattr(market, "calls", market.calls.copy())
                 patch.setattr(market, "sign_ins", market.sign_ins.copy())
                 patch.setattr(market, "settlement_downloads", market.settlement_downloads.copy())
+                patch.setattr(market, "scenario", market.scenario)
+                patch.setattr(market, "plan_market", market.plan_market)
+                patch.setattr(market, "settlement_directory", dict(market.settlement_directory))
                 patch.setattr(market, "replies", market.replies.copy())
                 patch.setattr(market, "production_responses", market.production_responses.copy())
-                patch.setattr(market, "plan_market", market.plan_market)
                 patch.setattr(mail, "outbox", mail.outbox.copy())
                 if provider is not None:
                     patch.setattr(provider, "_ticket", provider._ticket)
                     patch.setattr(provider, "_ticket_expires", provider._ticket_expires)
                     patch.setattr(provider, "_rejected", provider._rejected)
+                for space in applicants:
+                    patch.setattr(space, "responses", space.responses.copy())
+                    patch.setattr(space.client, "cookies", deepcopy(space.client.cookies))
                 for client in clients:
                     patch.setattr(client, "cookies", deepcopy(client.cookies))
+                if isinstance(uuid.uuid4, _DeterministicUUID):
+                    patch.setattr(uuid.uuid4, "next_id", uuid.uuid4.next_id)
                 for rotation in WEATHER_ROTATIONS:
                     patch.setattr(
                         weather_history_reconcile,
@@ -2988,8 +3035,10 @@ def copied_history(
                     "_planner",
                     deepcopy(retrospective_reconcile._planner),
                 )
+                caches["throttle"].clear()
                 yield
         finally:
+            caches["throttle"].clear()
             if weather_calls is not None and prior_weather is not None:
                 weather_calls[:] = prior_weather
             connections.close_all()

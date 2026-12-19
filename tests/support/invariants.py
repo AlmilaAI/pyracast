@@ -191,28 +191,14 @@ METER_PERIOD_RULE = """meter_period_start BETWEEN 1 AND revision AND (
           AND previous.revision = metering_epiasconnectionrevision.revision - 1
           AND previous.eic = metering_epiasconnectionrevision.eic
           AND previous.provider_plant_id = metering_epiasconnectionrevision.provider_plant_id
-          AND previous.meter_period_start = metering_epiasconnectionrevision.meter_period_start
-          AND previous.id < metering_epiasconnectionrevision.id
-          AND NOT EXISTS (
-              SELECT 1 FROM metering_epiasconnectionrevision AS other
-              WHERE other.eic = metering_epiasconnectionrevision.eic
-                AND other.connection_id <> metering_epiasconnectionrevision.connection_id
-                AND other.id > previous.id
-                AND other.id < metering_epiasconnectionrevision.id)))"""
+          AND previous.meter_period_start = metering_epiasconnectionrevision.meter_period_start))"""
 CODE_RUN_RULE = """code_run_start BETWEEN 1 AND revision AND (
     code_run_start = revision OR EXISTS (
         SELECT 1 FROM metering_epiasconnectionrevision AS previous
         WHERE previous.connection_id = metering_epiasconnectionrevision.connection_id
           AND previous.revision = metering_epiasconnectionrevision.revision - 1
           AND previous.eic = metering_epiasconnectionrevision.eic
-          AND previous.code_run_start = metering_epiasconnectionrevision.code_run_start
-          AND previous.id < metering_epiasconnectionrevision.id
-          AND NOT EXISTS (
-              SELECT 1 FROM metering_epiasconnectionrevision AS other
-              WHERE other.eic = metering_epiasconnectionrevision.eic
-                AND other.connection_id <> metering_epiasconnectionrevision.connection_id
-                AND other.id > previous.id
-                AND other.id < metering_epiasconnectionrevision.id)))"""
+          AND previous.code_run_start = metering_epiasconnectionrevision.code_run_start))"""
 # Every row invariant the database enforces on the constrained tables; archive immutability is
 # a before/after property and is audited by `rewritten_archive_rows`.
 STORED_RULES: tuple[tuple[str, str], ...] = (
