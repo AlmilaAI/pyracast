@@ -43,10 +43,12 @@ from pyracast.metering.models import (
 from pyracast.metering.period_store import Receipt
 from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.metering.requirements import (
-    _fully_withdrawn_from_rows,
+    FeedIdentity,
     admitted_requirement,
+    effective_feed_withdrawals,
     fully_withdrawn_editions,
     fully_withdrawn_editions_for_feed,
+    fully_withdrawn_from_rows,
     supersedes_generation,
 )
 from pyracast.metering.subscriptions import (
@@ -661,7 +663,7 @@ def _current_held_period(withdrawn_editions: Collection[int]) -> Exists:
 
 def _withdrawal_projection_context(now: datetime) -> tuple[set[int], set[int]]:
     rows = list(
-        MeterWithdrawal.objects.filter(effective_at__lte=now).values_list(
+        effective_feed_withdrawals(now).values_list(
             "edition_id",
             "edition__period_start",
             "edition__period_end",
@@ -676,12 +678,12 @@ def _withdrawal_projection_context(now: datetime) -> tuple[set[int], set[int]]:
     )
     if not rows:
         return set(), set()
-    withdrawn = _fully_withdrawn_from_rows(
+    withdrawn = fully_withdrawn_from_rows(
         (ed_id, p_start, p_end, starts_at, ends_at)
         for ed_id, p_start, p_end, starts_at, ends_at, *_ in rows
     )
     feed_identities = {
-        (provider, product, zone, identifier, contract)
+        FeedIdentity(provider, product, zone, identifier, contract)
         for _, _, _, _, _, provider, product, zone, identifier, contract in rows
     }
     fallbacks = eligible_fallback_job_ids(now, feed_identities)

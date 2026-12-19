@@ -9,7 +9,7 @@ from pyracast.metering.directory_reconcile import directory_fault
 from pyracast.metering.jobs import day_readings_complete, expected_day_hours
 from pyracast.metering.models import EpiasSourceKind
 from pyracast.metering.periods import lost_coverage_edition_id
-from pyracast.metering.requirements import _fully_withdrawn_from_rows, supersedes_generation
+from pyracast.metering.requirements import fully_withdrawn_from_rows, supersedes_generation
 from pyracast.metering.withdrawal_fallbacks import (
     CandidateReceipt,
     PrivateDaySnapshot,
@@ -104,8 +104,8 @@ def test_fully_withdrawn_from_rows_handles_adjoining_overlapping_and_gapped_span
         # Exact single full span -> fully withdrawn.
         (5, start, end, start, end),
     ]
-    assert _fully_withdrawn_from_rows(rows) == {1, 2, 5}
-    assert _fully_withdrawn_from_rows([]) == set()
+    assert fully_withdrawn_from_rows(rows) == {1, 2, 5}
+    assert fully_withdrawn_from_rows([]) == set()
 
 
 def _day_readings(day: date, mwh: str, *, hours: range = range(24)) -> list[dict[str, object]]:

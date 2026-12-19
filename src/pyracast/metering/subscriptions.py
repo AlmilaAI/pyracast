@@ -38,7 +38,9 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.operations import locked_metering_plant
 from pyracast.metering.requirements import (
+    FeedIdentity,
     admitted_requirement,
+    effective_feed_withdrawals,
     fully_withdrawn_editions_for_feed,
     reopen_collection,
     seed_collection,
@@ -332,14 +334,7 @@ def _needed_held_periods(
 
 
 def feed_has_effective_withdrawal(feed: MeterCollection, now: datetime) -> bool:
-    return MeterWithdrawal.objects.filter(
-        effective_at__lte=now,
-        edition__provider=feed.provider,
-        edition__product=feed.source_kind,
-        edition__market_zone=feed.timezone_name,
-        edition__provider_identifier=feed.provider_plant_id,
-        edition__normalization_contract=feed.contract_version,
-    ).exists()
+    return effective_feed_withdrawals(now, feed).exists()
 
 
 def _edition_hours_by_day(
@@ -590,14 +585,7 @@ def needed_fallback_days(
         return {}
     feed = sub.collection
     spans = list(
-        MeterWithdrawal.objects.filter(
-            effective_at__lte=now,
-            edition__provider=feed.provider,
-            edition__product=feed.source_kind,
-            edition__market_zone=feed.timezone_name,
-            edition__provider_identifier=feed.provider_plant_id,
-            edition__normalization_contract=feed.contract_version,
-        )
+        effective_feed_withdrawals(now, feed)
         .values_list("edition__wire_start_day", "edition__wire_end_day")
         .distinct()
     )
@@ -651,17 +639,11 @@ def fallback_days_for_job(
 
 def eligible_fallback_job_ids(
     now: datetime,
-    withdrawn_feed_identities: Collection[tuple[str, str, str, int, str]],
+    withdrawn_feed_identities: Collection[FeedIdentity],
 ) -> set[int]:
     feed_q = Q()
-    for provider, product, zone, identifier, contract in withdrawn_feed_identities:
-        feed_q |= Q(
-            subscription__collection__provider=provider,
-            subscription__collection__source_kind=product,
-            subscription__collection__timezone_name=zone,
-            subscription__collection__provider_plant_id=identifier,
-            subscription__collection__contract_version=contract,
-        )
+    for identity in withdrawn_feed_identities:
+        feed_q |= identity.collection_q("subscription__collection__")
     open_jobs = list(
         EpiasCollectionJob.objects.filter(
             feed_q,
