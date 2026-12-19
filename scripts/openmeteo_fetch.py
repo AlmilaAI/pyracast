@@ -2,7 +2,7 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import datetime
 
@@ -70,7 +70,12 @@ def _report(result: ModelSeries) -> dict[str, object]:
     }
 
 
-def main(argv: Sequence[str] | None = None, *, transport: httpx.BaseTransport | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    now: Callable[[], datetime] = timezone.now,
+    transport: httpx.BaseTransport | None = None,
+) -> int:
     parser = argparse.ArgumentParser(description="Fetch hourly Open-Meteo values for one model.")
     parser.add_argument("--model", type=Model, choices=list(Model), required=True)
     parser.add_argument("--point", type=_point, metavar="LAT,LON", required=True)
@@ -88,8 +93,6 @@ def main(argv: Sequence[str] | None = None, *, transport: httpx.BaseTransport | 
         django.setup()
 
     from pyracast.method_forecasts.weather_requests import diagnostic_meter
-
-    now = timezone.now
 
     try:
         access = configured_access()
