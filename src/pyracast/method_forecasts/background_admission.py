@@ -19,6 +19,7 @@ from pyracast.plants.models import (
 from pyracast.plants.models import (
     ProductionImportJobStatus as ImportStatus,
 )
+from pyracast.plants.production_import_jobs import summaries as production_import_summaries
 from pyracast.update_clock import in_update_window, update_windows
 
 from . import retrospective_throttle
@@ -127,15 +128,21 @@ def ready_weather(now: datetime) -> QuerySet[WeatherFeed]:
     )
 
 
+PRODUCTION_IMPORT_WAITING = (ImportStatus.UPLOADED, ImportStatus.QUEUED)
+
+
+def actionable_production_import(now: datetime) -> Q:
+    return Q(expires_at__gt=now) & (Q(fenced_until__isnull=True) | Q(fenced_until__lte=now))
+
+
 def ready_production_imports(now: datetime) -> QuerySet[ProductionImportJob]:
-    return ProductionImportJob.objects.defer("file_bytes", "refused_csv_gz").filter(
+    return production_import_summaries().filter(
         active_plant("plant__"),
-        Q(status__in=(ImportStatus.UPLOADED, ImportStatus.QUEUED))
+        actionable_production_import(now),
+        Q(status__in=PRODUCTION_IMPORT_WAITING)
         | claimable(ImportStatus.ANALYSING, now)
         | claimable(ImportStatus.WRITING, now),
-        Q(fenced_until__isnull=True) | Q(fenced_until__lte=now),
         available_at__lte=now,
-        expires_at__gt=now,
     )
 
 
