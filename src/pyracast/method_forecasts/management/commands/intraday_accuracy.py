@@ -1,4 +1,3 @@
-import re
 from dataclasses import asdict
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -17,7 +16,6 @@ from ...operator import require_market_zone, require_past_days, require_span
 
 MAX_SPAN_DAYS = 92
 MIN_LEAD_MINUTES = 60
-_NEGATIVE_VALUE = re.compile(r"^-(?:\d+\.?|\d*\.\d+|inf|infinity|nan)$", re.IGNORECASE)
 
 
 def _parse_tolerance(raw: str | None) -> Decimal | None:
@@ -50,7 +48,6 @@ class Command(BaseCommand):
         parser.add_argument("--lead-minutes", type=int, default=MIN_LEAD_MINUTES)
         parser.add_argument("--tolerance-percent", type=str, default=None)
         parser.add_argument("--json", action="store_true")
-        parser._negative_number_matcher = _NEGATIVE_VALUE
 
     def handle(self, *args: Any, **options: Any) -> None:
         operator(options["username"])

@@ -382,11 +382,13 @@ def test_intraday_accuracy_command_hand_case_tolerance_exclusions_and_meter_coho
             call_command(
                 "intraday_accuracy",
                 *base_args,
-                "--tolerance-percent",
-                bad_tolerance,
+                f"--tolerance-percent={bad_tolerance}",
                 stdout=StringIO(),
             )
         assert err.value.returncode == 2, bad_tolerance
+        assert str(err.value) == "--tolerance-percent must be a finite number between 0 and 100.", (
+            bad_tolerance
+        )
 
     with pytest.raises(CommandError) as bad_lead:
         call_command("intraday_accuracy", *base_args, "--lead-minutes", "59", stdout=StringIO())
