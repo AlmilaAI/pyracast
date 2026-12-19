@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -89,6 +89,7 @@ from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.models import (
     AUTOMATIC_CALIBRATION_ACTIONS,
+    OPEN_IMPORT_STATUSES,
     CalibrationError,
     CalibrationStatus,
     MountKind,
@@ -96,6 +97,8 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantEvent,
     PlantEventAction,
+    ProductionImportJobStatus,
+    ProductionImportStopReason,
     RegimeEvidenceKind,
     active_plant,
 )
@@ -148,7 +151,14 @@ class PlantSummary:
 
 PLANT_SCOPES: frozenset[Scope] = frozenset({"plants"})
 OPERATION_SCOPES: frozenset[Scope] = frozenset(
-    {"collections", "deliveries", "metering", "calibrations", "official_schedules"}
+    {
+        "collections",
+        "deliveries",
+        "metering",
+        "calibrations",
+        "production_imports",
+        "official_schedules",
+    }
 )
 LISTED_BECAUSE = {
     "meter_identity_contradictions": gettext_lazy(
@@ -965,12 +975,14 @@ WORK_ORDER: Mapping[Scope, str] = {
     "deliveries": "scheduled_for",
     "metering": "scheduled_for",
     "calibrations": "created_at",
+    "production_imports": "created_at",
 }
 WORK_REGION: Mapping[Scope, str] = {
     "collections": "binding__region_id",
     "deliveries": "schedule__region_id",
     "metering": "plant__region_id",
     "calibrations": "plant__region_id",
+    "production_imports": "plant__region_id",
 }
 WORK_WINDOW = timedelta(hours=24)
 WORK_PAGE_SIZE = 20
@@ -981,6 +993,7 @@ OPEN_WORK: Mapping[Scope, tuple[str, ...]] = {
     "deliveries": OPEN_DELIVERIES,
     "metering": (EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
     "calibrations": OPEN_CALIBRATIONS,
+    "production_imports": OPEN_IMPORT_STATUSES,
 }
 
 
@@ -1006,6 +1019,7 @@ def _work_tables(
         .prefetch_related("recipient_rows"),
         "metering": rows("metering").select_related("plant__region__tenant"),
         "calibrations": rows("calibrations").select_related("plant__region__tenant"),
+        "production_imports": rows("production_imports").select_related("plant__region__tenant"),
     }
     return {
         scope: (
@@ -1105,11 +1119,55 @@ def _calibration_row(run: Any) -> dict[str, Any]:
     }
 
 
+PRODUCTION_IMPORT_STATUS_LABELS: Mapping[str, StrPromise] = {
+    ProductionImportJobStatus.UPLOADED: gettext_lazy("Uploaded"),
+    ProductionImportJobStatus.ANALYSING: gettext_lazy("Analysing"),
+    ProductionImportJobStatus.REVIEW: gettext_lazy("Awaiting confirmation"),
+    ProductionImportJobStatus.QUEUED: gettext_lazy("Queued"),
+    ProductionImportJobStatus.WRITING: gettext_lazy("Writing"),
+    ProductionImportJobStatus.SUCCEEDED: gettext_lazy("Succeeded"),
+    ProductionImportJobStatus.STOPPED: gettext_lazy("Stopped"),
+    ProductionImportJobStatus.REFUSED: gettext_lazy("Refused"),
+    ProductionImportJobStatus.CANCELLED: gettext_lazy("Cancelled"),
+    ProductionImportJobStatus.EXPIRED: gettext_lazy("Expired"),
+}
+PRODUCTION_IMPORT_STOP_REASON_LABELS: Mapping[str, StrPromise] = {
+    ProductionImportStopReason.ATTEMPTS_EXHAUSTED: gettext_lazy("Attempts exhausted"),
+    ProductionImportStopReason.BASIS_CHANGED: gettext_lazy("Measurement basis changed"),
+    ProductionImportStopReason.CODE_RUN_CHANGED: gettext_lazy("Code run changed"),
+    ProductionImportStopReason.CONFIGURATION_CHANGED: gettext_lazy("Configuration changed"),
+    ProductionImportStopReason.CAPACITY_CHANGED: gettext_lazy("Capacity changed"),
+    ProductionImportStopReason.REVISIONS_CHANGED: gettext_lazy("Production records changed"),
+    ProductionImportStopReason.FILE_REFUSED: gettext_lazy("File refused"),
+    ProductionImportStopReason.NO_VALID_ROWS: gettext_lazy("No valid rows"),
+    ProductionImportStopReason.CANCELLED: gettext_lazy("Cancelled"),
+    ProductionImportStopReason.TRASHED: gettext_lazy("Plant moved to trash"),
+    ProductionImportStopReason.EXPIRED: gettext_lazy("Expired"),
+}
+
+
+def _production_import_row(job: Any) -> dict[str, Any]:
+    return {
+        "id": job.pk,
+        "plant_name": job.plant.name,
+        "company": job.plant.region.tenant.name,
+        "status": job.status,
+        "status_label": PRODUCTION_IMPORT_STATUS_LABELS[job.status],
+        "created_at": job.created_at,
+        "attempts": job.attempts,
+        "error_label": (
+            PRODUCTION_IMPORT_STOP_REASON_LABELS[job.stop_reason] if job.stop_reason else ""
+        ),
+        "review_url": production_review_url(job.plant.region_id),
+    }
+
+
 WORK_ROWS: Mapping[Scope, Callable[[Any], dict[str, Any]]] = {
     "collections": _collection_row,
     "deliveries": _delivery_row,
     "metering": _metering_row,
     "calibrations": _calibration_row,
+    "production_imports": _production_import_row,
 }
 
 
@@ -1119,11 +1177,13 @@ def recent_work_context(
     *,
     issue: str = "",
     now: datetime | None = None,
+    scopes: Collection[Scope] | None = None,
 ) -> dict[str, Any]:
     window = Window(now or timezone.now(), DISPATCH_LAG)
     tables = _work_tables(region_id, own_check(issue, OPERATION_SCOPES), window)
+    selected_scopes = tuple(tables) if scopes is None else scopes
     return {
-        scope: [WORK_ROWS[scope](row) for row in table[:limit]] for scope, table in tables.items()
+        scope: [WORK_ROWS[scope](row) for row in tables[scope][:limit]] for scope in selected_scopes
     }
 
 
@@ -1272,6 +1332,7 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
         "show_deliveries": not section or section == "deliveries",
         "show_metering": not section or section == "metering",
         "show_calibrations": not section or section == "calibrations",
+        "show_production_imports": not section or section == "production_imports",
         "show_dispatch": not section or section == "dispatch",
         "dispatch_phases": [
             {
@@ -1335,7 +1396,7 @@ def review_history(region_id: int) -> dict[str, Any]:
 def review_context(region_id: int, *, include_current_binding: bool = True) -> dict[str, Any]:
     region = workspace_regions(include_current_binding=include_current_binding).get(pk=region_id)
     summary = summarize_plant(region)
-    work = recent_work_context(region.pk, limit=5)
+    work = recent_work_context(region.pk, limit=5, scopes=("collections", "deliveries"))
     return {
         "plant_summary": summary,
         "has_provider_history": region.workspace_has_provider_history,

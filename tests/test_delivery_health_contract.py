@@ -62,6 +62,9 @@ COUNTERS = (
     "overdue_metering",
     "interrupted_metering",
     "failed_metering",
+    "overdue_production_imports",
+    "interrupted_production_imports",
+    "failed_production_imports",
     "saved_forecast_notifications",
     "paused_notifications",
 )

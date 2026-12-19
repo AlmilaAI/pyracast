@@ -29,8 +29,9 @@ review plants and workspaces, change settings and read records.
 - Record lists are read-only for models registered in `src/pyracast/platform_admin/records.py`;
   accounts, addresses, second factors, sessions and provider keys stay excluded.
 - Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
-- Overview, plant list and operations only read without provider or mail calls, counting from the
-  [health report](delivery-health-check.md).
+- Overview, plant list and operations are read-only with no provider or mail calls, counting from
+  the [health report](delivery-health-check.md); Operations also lists production import jobs without
+  file names or contents and filters them from production-import health checks.
 
 ## Weather grid review
 - Operations links to `/admin/weather-grid/` even with zero open changes. Counts separate
