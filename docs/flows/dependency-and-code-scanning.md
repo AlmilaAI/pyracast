@@ -12,7 +12,8 @@ Scans in `.github/workflows/` and Dependabot keep known vulnerabilities out of p
   image scans; a daily image rescan and a daily dependency audit report advisories published after a green
   run.
 - An enabled Sonar quality gate is part of `CI result`; CodeQL findings stay in GitHub code scanning and gate
-  nothing.
+  nothing. The CI scan step gets one waited retry when its first try fails, so a short connection fault does
+  not fail the job while a failing quality gate still does.
 - On a merge group Sonar analyses the queue commit as its pull request into `main` (`scripts/merge_queue.py`
   reads both from the queue ref), because the organization's Free plan analyses no branch but `main`. `main`'s
   analysis stays as it was; the pull request's analysis then shows the queue commit. `CI result` requires the

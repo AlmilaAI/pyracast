@@ -172,20 +172,24 @@ def test_each_sonar_report_path_receives_the_report_its_producer_uploaded() -> N
 def test_sonar_project_identity_comes_from_the_repository_variables() -> None:
     properties = SONAR.read_text(encoding="utf-8").splitlines()
     sonar = ci_jobs()["sonar"]
-    (scan,) = [candidate for candidate in sonar["steps"] if uses(candidate, "SonarSource/")]
+    first_scan, retry_scan = [
+        candidate for candidate in sonar["steps"] if uses(candidate, "SonarSource/")
+    ]
     assert "sonar.projectKey=${env.SONAR_PROJECT_KEY}" in properties
     assert "sonar.organization=${env.SONAR_ORGANIZATION}" in properties
-    assert scan["env"] == {
+    expected_env = {
         "SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}",
         "SONAR_PROJECT_KEY": "${{ vars.SONAR_PROJECT_KEY }}",
         "SONAR_ORGANIZATION": "${{ vars.SONAR_ORGANIZATION }}",
     }
-    assert scan["with"] == {
+    expected_with = {
         "args": "${{ github.event_name == 'merge_group' && "
         "format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} "
         "-Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, "
         "steps.queued.outputs.branch) || '' }}"
     }
+    assert first_scan["env"] == retry_scan["env"] == expected_env
+    assert first_scan["with"] == retry_scan["with"] == expected_with
 
 
 def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:

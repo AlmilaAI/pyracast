@@ -3011,12 +3011,12 @@ def test_sonar_labels_coverage_measured_while_tests_failed(
         for index, candidate in enumerate(steps)
         if str(candidate.get("uses", "")).startswith("actions/download-artifact@")
     ]
-    (scan,) = [
+    scan_first, scan_retry = [
         index
         for index, candidate in enumerate(steps)
         if str(candidate.get("uses", "")).startswith("SonarSource/")
     ]
-    assert steps.index(labelling) == max(downloads) + 1 < scan
+    assert steps.index(labelling) == max(downloads) + 1 < scan_first < scan_retry
     assert labelling["env"] == {
         "PYTHON_FAILED_TESTS": "${{ needs.python_coverage.outputs.failed-tests }}",
         "WEB_FAILED_TESTS": "${{ needs.web_coverage.outputs.failed-tests }}",
@@ -3273,12 +3273,176 @@ QUEUED_PULL_REQUEST_ARGS = (
     "-Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, "
     "steps.queued.outputs.branch) || '' }}"
 )
+SONAR_CONFIGURATION_ENV = {
+    "SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}",
+    "SONAR_PROJECT_KEY": "${{ vars.SONAR_PROJECT_KEY }}",
+    "SONAR_ORGANIZATION": "${{ vars.SONAR_ORGANIZATION }}",
+}
+SONAR_SCAN_RETRY_WAIT_CONDITION = "${{ success() && steps.scan_first.outcome != 'success' }}"
+SONAR_SCAN_RETRY_CONDITION = (
+    "${{ success() && steps.scan_first.outcome != 'success' && "
+    "steps.scan_wait.outcome == 'success' }}"
+)
+
+
+def sonar_scan_rule_problems(job: dict[str, Any]) -> list[str]:
+    problems = []
+    if "continue-on-error" in job:
+        problems.append("sonar job allows failure")
+    steps: list[dict[str, Any]] = job.get("steps", [])
+    if len(steps) < 4:
+        problems.append("sonar job has unexpected scan retry steps")
+        return problems
+    *prior, first, wait, retry = steps
+    if any("continue-on-error" in candidate for candidate in prior):
+        problems.append("earlier sonar step allows failure")
+    if any(str(candidate.get("uses", "")).startswith("SonarSource/") for candidate in prior):
+        problems.append("unexpected scan step outside the retry pair")
+    if prior[-1].get("name") != "Validate Sonar configuration":
+        problems.append("scan tries do not immediately follow Sonar configuration validation")
+    if not str(first.get("uses", "")).startswith("SonarSource/sonarqube-scan-action@"):
+        problems.append("first scan is not SonarSource/sonarqube-scan-action")
+    if first.get("id") != "scan_first" or "if" in first:
+        problems.append("first scan does not run unconditionally after prior steps")
+    if first.get("continue-on-error") is not True:
+        problems.append("first scan does not allow retry")
+    if first.get("env") != SONAR_CONFIGURATION_ENV or first.get("with") != {
+        "args": QUEUED_PULL_REQUEST_ARGS
+    }:
+        problems.append("first scan misses required inputs or environment")
+    first_limit = first.get("timeout-minutes")
+    if not isinstance(first_limit, int) or isinstance(first_limit, bool) or first_limit < 1:
+        problems.append("first scan has no time limit")
+    if wait.get("id") != "scan_wait" or wait.get("if") != SONAR_SCAN_RETRY_WAIT_CONDITION:
+        problems.append("wait does not run only after failed first scan")
+    if "continue-on-error" in wait:
+        problems.append("wait allows failure")
+    if not re.fullmatch(r"sleep [1-9][0-9]*", str(wait.get("run", "")).strip()):
+        problems.append("wait is not a bounded sleep")
+    if (
+        retry.get("uses") != first.get("uses")
+        or retry.get("with") != first.get("with")
+        or retry.get("env") != first.get("env")
+    ):
+        problems.append("retry scan does not match first scan")
+    if retry.get("id") != "scan_retry" or retry.get("if") != SONAR_SCAN_RETRY_CONDITION:
+        problems.append("retry scan does not run only after wait on failed first scan")
+    if "continue-on-error" in retry:
+        problems.append("retry scan allows failure")
+    retry_limit = retry.get("timeout-minutes")
+    if not isinstance(retry_limit, int) or isinstance(retry_limit, bool) or retry_limit < 1:
+        problems.append("retry scan has no time limit")
+    job_limit = job.get("timeout-minutes")
+    if (
+        isinstance(first_limit, int)
+        and not isinstance(first_limit, bool)
+        and isinstance(retry_limit, int)
+        and not isinstance(retry_limit, bool)
+        and isinstance(job_limit, int)
+        and not isinstance(job_limit, bool)
+        and first_limit + retry_limit + 1 > job_limit
+    ):
+        problems.append("sonar job time limit does not fit both scan tries and the wait")
+    return problems
+
+
+def test_the_sonar_job_retries_the_scan_once_and_passes_only_after_a_scan_succeeds() -> None:
+    raw = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+
+    assert sonar_scan_rule_problems(ci_jobs()["sonar"]) == []
+    assert raw.count("&sonar-configuration") == 1
+    assert raw.count("*sonar-configuration") == 2
+    assert raw.count("&sonar-scan-inputs") == 1
+    assert raw.count("*sonar-scan-inputs") == 1
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected_problem"),
+    [
+        pytest.param(
+            lambda job: job.update({"continue-on-error": True}),
+            "sonar job allows failure",
+            id="job absorbs failure",
+        ),
+        pytest.param(
+            lambda job: job["steps"][0].update({"continue-on-error": True}),
+            "earlier sonar step allows failure",
+            id="earlier step absorbs failure",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-3].update({"if": "${{ always() }}"}),
+            "first scan does not run unconditionally after prior steps",
+            id="first scan conditional",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-3].pop("continue-on-error", None),
+            "first scan does not allow retry",
+            id="first scan without retry",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-2].update({"continue-on-error": True}),
+            "wait allows failure",
+            id="wait absorbs failure",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-2].update(
+                {"if": "${{ !cancelled() && steps.scan_first.outcome != 'success' }}"}
+            ),
+            "wait does not run only after failed first scan",
+            id="wait runs after earlier step failure",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-1].update({"continue-on-error": True}),
+            "retry scan allows failure",
+            id="retry scan absorbs failure",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-1].update({"if": "${{ failure() }}"}),
+            "retry scan does not run only after wait on failed first scan",
+            id="retry scan on wrong condition",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-1].update({"with": {"args": ""}}),
+            "retry scan does not match first scan",
+            id="retry scan drifts on inputs",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-1].update(
+                {"env": {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}}
+            ),
+            "retry scan does not match first scan",
+            id="retry scan drifts on environment",
+        ),
+        pytest.param(
+            lambda job: job["steps"][-1].update({"uses": "SonarSource/sonarqube-scan-action@v0"}),
+            "retry scan does not match first scan",
+            id="retry scan drifts on action pin",
+        ),
+        pytest.param(
+            lambda job: job["steps"].append({"name": "Trailing step", "run": "true"}),
+            "scan tries do not immediately follow Sonar configuration validation",
+            id="trailing step after retry scan",
+        ),
+        pytest.param(
+            lambda job: job.update({"timeout-minutes": 14}),
+            "sonar job time limit does not fit both scan tries and the wait",
+            id="job timeout too small",
+        ),
+    ],
+)
+def test_each_broken_shape_of_the_sonar_scan_rule_is_named(
+    mutate: Callable[[dict[str, Any]], object], expected_problem: str
+) -> None:
+    job = ci_jobs()["sonar"]
+    mutate(job)
+
+    assert expected_problem in sonar_scan_rule_problems(job)
 
 
 def test_a_merge_queue_run_analyses_its_queue_commit_as_its_pull_request_into_main() -> None:
     sonar = ci_jobs()["sonar"]
     queued = step(sonar, "Name the queued pull request")
-    (scan,) = [
+    first_scan, retry_scan = [
         candidate
         for candidate in sonar["steps"]
         if str(candidate.get("uses", "")).startswith("SonarSource/sonarqube-scan-action@")
@@ -3290,7 +3454,7 @@ def test_a_merge_queue_run_analyses_its_queue_commit_as_its_pull_request_into_ma
     assert "${{" not in queued["run"]
     validate = step(sonar, "Validate Sonar configuration")
     assert sonar["steps"].index(queued) < sonar["steps"].index(validate)
-    assert scan["with"] == {"args": QUEUED_PULL_REQUEST_ARGS}
+    assert first_scan["with"] == retry_scan["with"] == {"args": QUEUED_PULL_REQUEST_ARGS}
     assert "sonar.branch.name" not in (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
 
 

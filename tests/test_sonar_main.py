@@ -692,17 +692,21 @@ def test_main_and_ci_scan_with_the_same_configuration_and_producer_names() -> No
     ci = ci_jobs()
     main = workflow("sonar-main.yml")["jobs"]["sonar"]
     *prior, scan = main["steps"]
-    (ci_scan,) = [
+    ci_scan_first, ci_scan_retry = [
         candidate
         for candidate in ci["sonar"]["steps"]
         if candidate.get("uses", "").startswith("SonarSource/sonarqube-scan-action@")
     ]
-    assert scan["uses"] == ci_scan["uses"]
-    assert scan["env"] == ci_scan["env"]
+    assert scan["uses"] == ci_scan_first["uses"] == ci_scan_retry["uses"]
+    assert scan["env"] == ci_scan_first["env"] == ci_scan_retry["env"]
     assert scan["with"]["args"] == f"-Dsonar.branch.name=main -Dsonar.scm.revision={SOURCE_SHA}"
     validate = step(main, "Validate Sonar configuration")
     ci_validate = step(ci["sonar"], validate["name"])
-    assert ci["sonar"]["steps"].index(ci_validate) < ci["sonar"]["steps"].index(ci_scan)
+    assert (
+        ci["sonar"]["steps"].index(ci_validate)
+        < ci["sonar"]["steps"].index(ci_scan_first)
+        < ci["sonar"]["steps"].index(ci_scan_retry)
+    )
     assert validate["run"] == ci_validate["run"] == "python3 scripts/sonar_configuration.py"
     assert validate["env"] == ci_validate["env"] == scan["env"]
     assert all("SONAR_TOKEN" not in str(candidate) for candidate in prior if candidate != validate)
