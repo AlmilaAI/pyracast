@@ -101,9 +101,8 @@ class _Stored:
 def _stored(plant: Plant, slots: Sequence[Slot]) -> tuple[set[Slot], dict[Slot, _Stored]]:
     requested = set(slots)
     rows = (
-        MethodIssue.objects.filter(
-            plant=plant, target_date__in={slot.target_date for slot in slots}
-        )
+        MethodIssue.objects.customer_visible()
+        .filter(plant=plant, target_date__in={slot.target_date for slot in slots})
         .annotate(
             day_ahead=Q(issued_at__lt=F("cutoff_at")),
             pinned=Q(inputs__has_any_keys=["incident_revision_ids", "facts_sha256"]),

@@ -82,7 +82,7 @@ def issue_at_current_basis() -> Q:
 def _eligible_issues(
     plant_id: int, known_by: datetime, *, current_basis_only: bool = True
 ) -> QuerySet[MethodIssue]:
-    issues = MethodIssue.objects.filter(
+    issues = MethodIssue.objects.customer_visible().filter(
         plant_id=plant_id,
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
@@ -116,14 +116,18 @@ def issue_at_current_location() -> Q:
 
 
 def latest_current_issue_at(region_id: OuterRef) -> Subquery:
-    issues = MethodIssue.objects.filter(
-        issue_at_current_location(),
-        plant__region_id=region_id,
-        version__in=METHOD_SERIES,
-        origin=MethodIssueOrigin.LIVE,
-        status=MethodIssueStatus.ISSUED,
-        mode="paid",
-    ).order_by("-issued_at", "-pk")
+    issues = (
+        MethodIssue.objects.customer_visible()
+        .filter(
+            issue_at_current_location(),
+            plant__region_id=region_id,
+            version__in=METHOD_SERIES,
+            origin=MethodIssueOrigin.LIVE,
+            status=MethodIssueStatus.ISSUED,
+            mode="paid",
+        )
+        .order_by("-issued_at", "-pk")
+    )
     return Subquery(issues.values("issued_at")[:1])
 
 
@@ -239,13 +243,18 @@ def _check_summary(summary: Mapping[str, object]) -> None:
 
 def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
     return _with_capacity(
-        MethodIssue.objects.filter(plant_id=plant_id).select_related("configuration")
+        MethodIssue.objects.customer_visible()
+        .filter(plant_id=plant_id)
+        .select_related("configuration")
     ).in_bulk(ids)
 
 
 def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
     return (
-        MethodIssue.objects.filter(plant_id=plant_id).only(*_COMPARISON_FIGURE_FIELDS).in_bulk(ids)
+        MethodIssue.objects.customer_visible()
+        .filter(plant_id=plant_id)
+        .only(*_COMPARISON_FIGURE_FIELDS)
+        .in_bulk(ids)
     )
 
 
@@ -271,7 +280,7 @@ def day_ahead_issues(
 
 
 def _plan_candidates(known_by: datetime) -> QuerySet[MethodIssue]:
-    return MethodIssue.objects.filter(
+    return MethodIssue.objects.customer_visible().filter(
         status=MethodIssueStatus.ISSUED,
         version__in=METHOD_SERIES,
         mode="paid",
@@ -355,7 +364,8 @@ def official_plan_issue_ids(
 
 def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIssue]:
     return (
-        MethodIssue.objects.filter(plant_id=plant_id, pk__in=ids)
+        MethodIssue.objects.customer_visible()
+        .filter(plant_id=plant_id, pk__in=ids)
         .select_related("facts")
         .only(
             "plant_id",
@@ -384,7 +394,7 @@ def retrospective_days(
 def _retrospective_issues(
     plant_id: int, first: date, last: date, today: date, *, known_by: datetime | None = None
 ) -> QuerySet[MethodIssue]:
-    paid_issues = MethodIssue.objects.filter(
+    paid_issues = MethodIssue.objects.customer_visible().filter(
         issue_at_current_basis(),
         plant_id=plant_id,
         status=MethodIssueStatus.ISSUED,

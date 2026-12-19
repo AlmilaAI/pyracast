@@ -16,7 +16,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
-from pyracast.background.lease import held, owns, release, take
+from pyracast.background.lease import held, holding, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.forecast_method.contract import Member, PlantFacts
 from pyracast.forecasts.timing import update_start
@@ -38,17 +38,21 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantMethodFacts,
 )
+from pyracast.plants.morning_work import available_slots
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import (
     catch_up_checks,
     is_morning,
+    is_shadow_slot,
+    morning_of,
     qualified_zone,
+    update_windows,
     window_checks,
 )
 
 from . import issue, morning_opportunities
-from .assemble import horizons, morning_day_over, slot_day
+from .assemble import CoverageIndex, daylight_starts, horizons, hours_on, morning_day_over, slot_day
 from .checking import (
     MorningCheck,
     Progress,
@@ -70,6 +74,7 @@ from .fetching import (
     RunRecord,
     aligned_checks,
 )
+from .gate import gate_run, target_candidates
 from .inputs import (
     WeatherSite,
     history_refusal,
@@ -78,11 +83,13 @@ from .inputs import (
     site_epoch_facts_queryset,
     undated_plant_facts,
     valid_site_facts_queryset,
+    visible_weather_snapshot,
 )
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
-from .slots import WAITING, due_slot_jobs
+from .retrospective_throttle import live_work_open
+from .slots import WAITING, due_slot_jobs, issuable
 
 logger = logging.getLogger(__name__)
 
@@ -1010,6 +1017,444 @@ def _yield_busy(job_id: int, retry_at: datetime) -> None:
         job.save(update_fields=("available_at",))
 
 
+def _shadow_days(slot_at: datetime, zone: str) -> tuple[date, ...]:
+    return (slot_day(slot_at, zone), *horizons(slot_at, zone))
+
+
+def _shadow_committed_days(job: MethodSlotJob) -> set[date]:
+    return set(
+        MethodIssue.objects.filter(
+            plant_id=job.plant_id,
+            reference_at=job.slot_at,
+            slot_at=job.slot_at,
+            origin=MethodIssueOrigin.SHADOW,
+        ).values_list("target_date", flat=True)
+    )
+
+
+def _prune_withdrawn_ids(
+    weather_ids: list[int] | tuple[int, ...], now: datetime
+) -> tuple[int, ...]:
+    removed = set(
+        HostedRunWithdrawal.objects.filter(
+            run_id__in=weather_ids, withdrawn_at__lte=now
+        ).values_list("run_id", flat=True)
+    )
+    return tuple(pk for pk in weather_ids if pk not in removed)
+
+
+def _claim_shadow(scope: Scope) -> Lease | None:
+    with transaction.atomic():
+        job = scope.lock()
+        now = timezone.now()
+        if (
+            job is None
+            or job.phase != SlotPhase.SHADOW
+            or job.status not in (*WAITING, SlotStatus.RUNNING)
+            or job.available_at > now
+            or held(job, SlotStatus.RUNNING, now)
+        ):
+            return None
+        region = job.plant.region
+        internal = region.tenant.is_internal
+        if (
+            region.status == RegionStatus.PENDING
+            or (
+                region.status == RegionStatus.APPROVED
+                and region.approved_revision != region.revision
+            )
+            or (
+                job.status in WAITING
+                and region.status != RegionStatus.SUSPENDED
+                and not qualified_zone(region.timezone)
+            )
+        ):
+            _end(job, SlotStatus.STALE, now, "region_changed")
+            return None
+        start = update_start(region)
+        if start is None:
+            return None
+        if not is_shadow_slot(job.slot_at):
+            _end(job, SlotStatus.STALE, now, "schedule_changed")
+            return None
+        if morning_day_over(job.slot_at, region.timezone, now):
+            _end(job, SlotStatus.STALE, now, "superseded")
+            return None
+        if start > job.slot_at:
+            _end(job, SlotStatus.STALE, now, "region_changed")
+            return None
+        configuration = _configuration(job)
+        if configuration is not None and configuration.region_revision != region.revision:
+            _end(job, SlotStatus.STALE, now, "region_changed")
+            return None
+        if (
+            update_windows(now, LEASE)
+            or live_work_open(now)
+            or MethodSlotJob.objects.filter(
+                holding(SlotStatus.RUNNING, now), phase=SlotPhase.SHADOW
+            )
+            .exclude(pk=job.pk)
+            .exists()
+        ):
+            return None
+        if (
+            internal
+            and MethodSlotJob.objects.filter(
+                available_slots(now),
+                issuable(),
+                phase=SlotPhase.SHADOW,
+                plant__region__tenant__is_internal=False,
+            ).exists()
+        ):
+            return None
+        facts = latest_site_facts(job.plant_id, region, as_of=job.slot_at, withdrawal_as_of=now)
+        if facts is None:
+            if (
+                site_epoch_facts_queryset()
+                .filter(plant_id=job.plant_id, recorded_at__lte=job.slot_at)
+                .exists()
+            ):
+                _end(job, SlotStatus.STALE, now, "waiting_for_weather")
+            elif PlantMethodFacts.objects.filter(
+                plant_id=job.plant_id, recorded_at__lte=job.slot_at
+            ).exists():
+                _end(job, SlotStatus.STALE, now, "region_changed")
+            return None
+        if job.check_retry and _withdrawn(job.check_retry["weather_ids"], now):
+            job.check_retry = {
+                **job.check_retry,
+                "weather_ids": list(_prune_withdrawn_ids(job.check_retry["weather_ids"], now)),
+            }
+            job.save(update_fields=("check_retry",))
+        capacity = latest_capacity(job.plant_id, as_of=job.slot_at)
+        if capacity is None:
+            _end(job, SlotStatus.FAILED, now, MethodIssueStatus.FACTS_INCOMPLETE)
+            return None
+        facts.plant = job.plant
+        if METHOD_ISSUE.exhausted(job.attempts):
+            site = _site(job, facts, capacity, Mode.PAID, configuration)
+            committed = _shadow_committed_days(job)
+            unwritten = tuple(
+                day for day in _shadow_days(job.slot_at, region.timezone) if day not in committed
+            )
+            if unwritten:
+                MethodIssue.objects.bulk_create(
+                    issue.failure_rows(
+                        site,
+                        configuration,
+                        MethodIssueStatus.ATTEMPTS_EXHAUSTED,
+                        {},
+                        days=unwritten,
+                        label=job.slot_at,
+                        origin=MethodIssueOrigin.SHADOW,
+                    )
+                )
+            _end(job, SlotStatus.FAILED, now, "attempts_exhausted")
+            return None
+        job.started_check_at = job.slot_at
+        token = take(job, SlotStatus.RUNNING, now, LEASE)
+        job.save(
+            update_fields=(
+                "status",
+                "attempts",
+                "lease_token",
+                "lease_expires_at",
+                "started_check_at",
+            )
+        )
+        advance_turn(
+            band("shadow_method", internal),
+            workspace_id=region.tenant_id,
+            item_id=job.plant_id,
+            is_internal=internal,
+            now=now,
+        )
+        return Lease(
+            scope,
+            job,
+            facts,
+            capacity,
+            configuration,
+            token,
+            region.revision,
+            now,
+            job.slot_at,
+        )
+
+
+def _has_newer_run(
+    site: WeatherSite,
+    index: CoverageIndex,
+    slot_at: datetime,
+    day_reference: datetime,
+    day: date,
+    previous: MethodIssue,
+) -> bool:
+    prev_runs = previous.inputs.get("target_runs", {})
+    daylight = daylight_starts(site.plant.site, hours_on(day, site.plant.timezone))
+    for member in Member:
+        selected = next(
+            index.complete(member, target_candidates(member, slot_at, day).ordered, daylight),
+            None,
+        )
+        if selected is None:
+            continue
+        prev_entry = prev_runs.get(member.value)
+        prev_init = (
+            datetime.fromisoformat(prev_entry["initialised_at"])
+            if isinstance(prev_entry, dict) and isinstance(prev_entry.get("initialised_at"), str)
+            else gate_run(member, day_reference)
+        )
+        if selected.first_hour > prev_init:
+            return True
+    return False
+
+
+def _compute_shadow(
+    lease: Lease,
+    site: WeatherSite,
+    attempt: CheckAttempt,
+    days: tuple[date, ...],
+    prev_by_day: dict[date, MethodIssue],
+    elapsed: Callable[[], float],
+) -> list[MethodIssue]:
+    if not days:
+        return []
+    _compute_start(elapsed)
+    prepared = prepare(
+        site,
+        attempt.snapshot_at,
+        {},
+        weather_ids=list(attempt.weather_ids),
+        target_days=days,
+    )
+    started = _compute_start(elapsed)
+    rows = issue.compute_rows(
+        site,
+        cast(PlantConfiguration, lease.configuration),
+        prepared,
+        lambda: elapsed() - started,
+        label=lease.job.slot_at,
+        origin=MethodIssueOrigin.SHADOW,
+    )
+    if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
+        raise ComputationError
+    for row in rows:
+        row.diagnostics["previous_issue_id"] = prev_by_day[row.target_date].pk
+    return rows
+
+
+def _finish_shadow(
+    lease: Lease,
+    rows: list[MethodIssue],
+    attempt: CheckAttempt,
+    status: SlotStatus,
+    *,
+    error: str = "",
+) -> None:
+    with transaction.atomic():
+        current = lease.current(attempt)
+        if current is None:
+            return
+        job, now = current
+        if rows:
+            MethodIssue.objects.bulk_create(rows)
+        job.attempts -= 1
+        _end(job, status, now, error)
+
+
+def _fail_shadow(
+    lease: Lease,
+    site: WeatherSite | None,
+    days: tuple[date, ...],
+    status: MethodIssueStatus,
+    *,
+    error: str,
+    retry: bool = False,
+    attempt: CheckAttempt | None = None,
+) -> None:
+    with transaction.atomic():
+        current = lease.current()
+        if current is None:
+            return
+        job, now = current
+        committed = _shadow_committed_days(job)
+        unwritten = tuple(day for day in days if day not in committed)
+        if not retry or METHOD_ISSUE.exhausted(job.attempts):
+            if site is not None and unwritten:
+                MethodIssue.objects.bulk_create(
+                    issue.failure_rows(
+                        site,
+                        lease.configuration,
+                        status,
+                        {},
+                        days=unwritten,
+                        label=job.slot_at,
+                        origin=MethodIssueOrigin.SHADOW,
+                    )
+                )
+            if not retry:
+                job.attempts -= 1
+            _end(job, SlotStatus.FAILED, now, error)
+        else:
+            if attempt is not None:
+                job.check_retry = attempt.record()
+            _retry_check(job, next_retry_at(now, job.attempts), error)
+
+
+def _deliver_shadow_attempt(
+    lease: Lease, mode: Mode, attempt: CheckAttempt, elapsed: Callable[[], float]
+) -> None:
+    job = lease.job
+    site = _site(job, lease.facts, lease.capacity, mode, lease.configuration)
+    zone = site.plant.timezone
+    today = slot_day(job.slot_at, zone)
+    ahead = horizons(job.slot_at, zone)
+    all_days = (today, *ahead)
+    committed = _shadow_committed_days(job)
+    remaining = tuple(day for day in all_days if day not in committed)
+    if not remaining:
+        _finish_shadow(lease, [], attempt, SlotStatus.SUCCEEDED)
+        return
+    day_reference = morning_of(job.slot_at)
+    prev_by_day = {
+        row.target_date: row
+        for row in MethodIssue.objects.filter(
+            plant_id=job.plant_id,
+            origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.SHADOW),
+            status=MethodIssueStatus.ISSUED,
+            mode=site.mode.value,
+            reference_at__gte=day_reference,
+            slot_at__lt=job.slot_at,
+            target_date__in=all_days,
+        )
+        .only("pk", "target_date", "inputs")
+        .order_by("target_date", "-slot_at", "-issued_at", "-pk")
+        .distinct("target_date")
+    }
+    if not prev_by_day:
+        _finish_shadow(lease, [], attempt, SlotStatus.NO_NEW_RUN, error="no_baseline")
+        return
+    snapshot = tuple(
+        map(summary, summaries(HostedRun.objects.filter(pk__in=attempt.weather_ids).order_by("pk")))
+    )
+    index = CoverageIndex(snapshot)
+    eligible_days = tuple(
+        day
+        for day in remaining
+        if day in prev_by_day
+        and _has_newer_run(site, index, job.slot_at, day_reference, day, prev_by_day[day])
+    )
+    if not eligible_days:
+        if not committed:
+            _finish_shadow(lease, [], attempt, SlotStatus.NO_NEW_RUN)
+        else:
+            _finish_shadow(lease, [], attempt, SlotStatus.SUCCEEDED)
+        return
+    try:
+        if (
+            refusals := history_refusal(
+                site,
+                eligible_days,
+                issue.HISTORY_THRESHOLDS,
+                as_of=attempt.snapshot_at,
+                weather_ids=list(attempt.weather_ids),
+            )
+        ) is not None:
+            rows = issue.history_refusal_rows(
+                site,
+                lease.configuration,
+                refusals,
+                {},
+                label=job.slot_at,
+                origin=MethodIssueOrigin.SHADOW,
+            )
+            _finish_shadow(lease, rows, attempt, SlotStatus.SUCCEEDED)
+            return
+        ahead_days = tuple(day for day in ahead if day in eligible_days)
+        today_days = (today,) if today in eligible_days else ()
+        ahead_rows = _compute_shadow(lease, site, attempt, ahead_days, prev_by_day, elapsed)
+        if today_days:
+            _store(lease, ahead_rows, attempt)
+            final_rows = _compute_shadow(lease, site, attempt, today_days, prev_by_day, elapsed)
+        else:
+            final_rows = ahead_rows
+        _finish_shadow(lease, final_rows, attempt, SlotStatus.SUCCEEDED)
+    except LeaseLostError:
+        return
+    except (ComputeBudgetError, ComputationError, ValueError) as error:
+        code = "compute_budget" if isinstance(error, ComputeBudgetError) else "method_error"
+        if isinstance(error, ValueError):
+            log_failure(logger, "method_inputs_failed", error, plant_id=lease.facts.plant_id)
+        status = (
+            MethodIssueStatus.ATTEMPTS_EXHAUSTED
+            if isinstance(error, ComputeBudgetError)
+            else MethodIssueStatus.METHOD_ERROR
+        )
+        _fail_shadow(lease, site, eligible_days, status, error=code, retry=True, attempt=attempt)
+
+
+def _deliver_shadow(lease: Lease, elapsed: Callable[[], float]) -> None:
+    try:
+        mode = morning_opportunities.configured_access().mode
+    except OpenMeteoError as error:
+        _fail_shadow(
+            lease, None, (), MethodIssueStatus.ATTEMPTS_EXHAUSTED, error=error.code, retry=True
+        )
+        return
+    job = lease.job
+    site = _site(job, lease.facts, lease.capacity, mode, lease.configuration)
+    refused = refusal(lease.configuration, lease.capacity, lease.facts, job.plant.region)
+    if refused is not None:
+        _fail_shadow(
+            lease, site, _shadow_days(job.slot_at, site.plant.timezone), refused, error=refused
+        )
+        return
+    if job.check_retry is not None:
+        attempt = CheckAttempt.from_record(job.check_retry)
+    else:
+        snapshot = visible_weather_snapshot(
+            site, as_of=job.slot_at, withdrawal_as_of=lease.started_at
+        )
+        attempt = CheckAttempt(
+            job.slot_at,
+            lease.started_at,
+            job.slot_at,
+            tuple(row.id for row in snapshot),
+            (),
+            {},
+        )
+    refreshed = False
+    while True:
+        try:
+            _deliver_shadow_attempt(lease, mode, attempt, elapsed)
+            return
+        except WeatherChangedError as changed:
+            with transaction.atomic():
+                if not (current := lease.current()):
+                    return
+                job, now = current
+                job.check_retry = None
+                if changed.facts is None:
+                    job.attempts -= 1
+                    _end(job, SlotStatus.STALE, now, "waiting_for_weather")
+                    return
+                if refreshed:
+                    _retry_check(job, next_retry_at(now, job.attempts), "weather_withdrawn")
+                    return
+                job.save(update_fields=("check_retry",))
+                changed.facts.plant = job.plant
+                lease = replace(lease, job=job, facts=changed.facts)
+                refreshed = True
+            attempt = replace(attempt, weather_ids=_prune_withdrawn_ids(attempt.weather_ids, now))
+
+
+def _deliver_shadow_job(scope: Scope, elapsed: Callable[[], float]) -> None:
+    lease = claim_unless_contended("method", scope.job_id, partial(_claim_shadow, scope))
+    if lease:
+        _deliver_shadow(lease, elapsed)
+
+
 def deliver_method_issue(
     job_id: int,
     *,
@@ -1039,6 +1484,9 @@ def deliver_method_issue(
             return
         region = job.plant.region
         scope = Scope(job_id, job.plant_id, region.pk, region.tenant_id)
+        if job.phase == SlotPhase.SHADOW:
+            _deliver_shadow_job(scope, elapsed)
+            return
         prepared = _prepare_check(job, elapsed, wait_budget, wait)
         if isinstance(prepared, OpportunityBusy):
             _yield_busy(job_id, prepared.retry_at)

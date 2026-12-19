@@ -33,16 +33,18 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - `weather_grid_cell_changed` counts open occurrences once each, regardless of age, plants or active
   feeds. It never pages. Review the evidence at `/admin/weather-grid/`.
 - The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
-- Overdue checks compare due times with lag; designed waits move their due time rather than gaining
-  an exemption. Morning updates share collections' overdue, interrupted and failed checks, listed by
-  plant. `failed_method_jobs` excludes `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping
-  `no_configuration`, `facts_incomplete` and runtime faults alarming. `tomorrow_missing` alarms only
-  for an enrolled plant that already has a live paid issue at its current location and measurement
-  basis with a computable layout; withdrawing altitude weather may hold issuance without unenrolling.
-  Approved plants refused by `LAYOUT_REFUSALS` or, with a computable layout in a supported time
-  zone, awaiting weather data, method facts or warm-up before their first live paid issue appear
-  under `plants_not_forecast_yet` (`alarm=False`), disjoint from `tomorrow_missing`, without adding
-  a `steps_waiting_for_platform_admin` step.
+- Overdue checks compare due times with lag; designed waits move their due time without exemption.
+  Morning updates share overdue, interrupted and failed checks, listed by plant; morning method
+  alarms (`overdue_method_jobs`, `interrupted_method_jobs`, `failed_method_jobs`,
+  `weather_key_refused`) exclude shadow slots, and `failed_method_jobs` excludes
+  `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
+  runtime faults alarming. `delayed_shadow_updates` (`delay`, `alarm=False`) surfaces a missing or
+  unfinished shadow slot after `SHADOW_DUE_AFTER` (60 minutes). `tomorrow_missing` alarms only for
+  enrolled plants with a live paid issue at their current location and basis and a computable
+  layout; withdrawn altitude weather can hold issuance without unenrolling. Approved plants refused
+  by `LAYOUT_REFUSALS` or awaiting weather data, method facts or warm-up in a supported time zone
+  before their first live paid issue appear under `plants_not_forecast_yet` (`alarm=False`),
+  disjoint from `tomorrow_missing`, adding no `steps_waiting_for_platform_admin` step.
 - The `plants_not_forecast_yet` count and console explanations use the same approved plants with reasons
   from `src/pyracast/method_forecasts/readiness.py`, including plants waiting for production data.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.

@@ -35,6 +35,7 @@ from pyracast.plants.events import CONSOLE_PLANT_EVENT_DETAILS
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
+    MethodIssue,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -64,6 +65,7 @@ LIVE_ROWS: dict[type[Model], Q] = {
     PlantConfiguration: active_plant("plant__"),
     CalibrationRun: active_plant("plant__"),
     CalibrationActivation: active_plant("plant__"),
+    MethodIssue: active_plant("plant__"),
     PlantEvent: active_plant("plant__"),
 }
 
@@ -132,6 +134,7 @@ def region_records(region_id: int, *, has_provider_history: bool) -> list[tuple[
             (gettext_lazy("Collection jobs"), "forecasts_collectionjob", has_provider_history),
             (gettext_lazy("Request attempts"), "forecasts_requestattempt", has_provider_history),
             (gettext_lazy("Forecast email history"), "notifications_notificationdelivery", True),
+            (gettext_lazy("Forecast issues"), "plants_methodissue", True),
             (gettext_lazy("Provider bindings"), "connections_sitebinding", has_provider_history),
         )
         if visible
@@ -298,6 +301,44 @@ class CalibrationRunAdmin(ReadOnlyAdmin):
     @admin.display(description=gettext_lazy("Reasons"))
     def reasons(self, obj: CalibrationRun) -> str:
         return ", ".join(obj.result.get("reasons", ()))
+
+
+class MethodIssueAdmin(ReadOnlyAdmin):
+    list_display = ("plant", "origin", "target_date", "slot_at", "issued_at", "status", "mode")
+    list_select_related = ("plant",)
+    list_filter = ("origin", "status", "mode", region_filter("plant__region_id"))
+    readonly_fields = ("weather_runs",)
+    fields = (
+        "plant",
+        "origin",
+        "status",
+        "mode",
+        "version",
+        "target_date",
+        "reference_at",
+        "slot_at",
+        "issued_at",
+        "cutoff_at",
+        "weather_runs",
+    )
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[MethodIssue]:
+        return (
+            super()
+            .get_queryset(request)
+            .defer("payloads", "outage_scenarios", "steps", "stages", "diagnostics")
+        )
+
+    @admin.display(description=gettext_lazy("Weather runs"))
+    def weather_runs(self, obj: MethodIssue) -> str:
+        runs = obj.inputs.get("target_runs")
+        if not isinstance(runs, dict) or not runs:
+            return ""
+        return ", ".join(
+            f"{member}: {entry.get('initialised_at', '')}"
+            for member, entry in sorted(runs.items())
+            if isinstance(entry, dict)
+        )
 
 
 class PlantAdmin(ReadOnlyAdmin):
@@ -569,6 +610,7 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     WorkspaceMemberRemoval: WorkspaceMemberRemovalAdmin,
     SupportVisit: SupportVisitAdmin,
     CalibrationRun: CalibrationRunAdmin,
+    MethodIssue: MethodIssueAdmin,
     **dict.fromkeys(
         (
             Tenant,

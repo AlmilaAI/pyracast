@@ -19,6 +19,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
+from pyracast.plants.morning_work import morning_phase
 
 from .inputs import (
     Prepared,
@@ -65,7 +66,9 @@ def regions_with_weather_key_refusal(since: datetime) -> QuerySet[MethodIssue, i
             "admission_paused",
         ),
     ).values_list("plant__region_id", flat=True)
-    jobs = MethodSlotJob.objects.filter(status__in=(SlotStatus.SUCCEEDED, SlotStatus.FAILED))
+    jobs = MethodSlotJob.objects.filter(
+        morning_phase(), status__in=(SlotStatus.SUCCEEDED, SlotStatus.FAILED)
+    )
     latest_job = (
         jobs.filter(plant_id=OuterRef("plant_id")).order_by("-slot_at").values("slot_at")[:1]
     )
@@ -104,7 +107,7 @@ def status(plant: Plant, limit: int) -> dict[str, object]:
     issues: dict[datetime, list[dict[str, object]]] = {}
     for row in MethodIssue.objects.filter(
         plant=plant,
-        origin=MethodIssueOrigin.LIVE,
+        origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.SHADOW),
         reference_at__in=[job["slot_at"] for job in jobs],
     ).order_by("slot_at", "version", "target_date"):
         issues.setdefault(row.reference_at, []).append(_issue(row))

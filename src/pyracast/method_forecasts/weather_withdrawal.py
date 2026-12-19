@@ -116,14 +116,18 @@ def _usage(issue: MethodIssue, run: HostedRun) -> ImpactUsageKind | None:
 
 
 def _candidates(run: HostedRun) -> QuerySet[MethodIssue]:
-    return MethodIssue.objects.filter(
-        Q(facts__source_run=run)
-        | Q(facts__validities__source_run=run)
-        | Q(inputs__weather_ids__contains=[run.pk])
-        | Q(inputs__target_runs__contains={run.model: {"id": run.pk}}),
-        status=MethodIssueStatus.ISSUED,
-        plant__region__purge_started_at=None,
-    ).distinct()
+    return (
+        MethodIssue.objects.customer_visible()
+        .filter(
+            Q(facts__source_run=run)
+            | Q(facts__validities__source_run=run)
+            | Q(inputs__weather_ids__contains=[run.pk])
+            | Q(inputs__target_runs__contains={run.model: {"id": run.pk}}),
+            status=MethodIssueStatus.ISSUED,
+            plant__region__purge_started_at=None,
+        )
+        .distinct()
+    )
 
 
 def _impacts(

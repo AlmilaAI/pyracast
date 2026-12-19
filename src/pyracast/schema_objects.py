@@ -2129,6 +2129,34 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         _MEMBER_ROLE_GUARD,
         ("notifications", "0011_recipient_roles"),
     ),
+    RowTrigger(
+        "notificationdelivery_no_shadow_issue_guard",
+        "notifications_notificationdelivery",
+        "BEFORE INSERT OR UPDATE",
+        "refuse_shadow_delivery_issue",
+        """
+        BEGIN
+            IF (
+                NEW.method_issue_id IS NOT NULL
+                AND EXISTS (
+                    SELECT 1 FROM plants_methodissue
+                    WHERE id = NEW.method_issue_id AND origin = 'shadow'
+                )
+            ) OR (
+                NEW.today_issue_id IS NOT NULL
+                AND EXISTS (
+                    SELECT 1 FROM plants_methodissue
+                    WHERE id = NEW.today_issue_id AND origin = 'shadow'
+                )
+            ) THEN
+                RAISE EXCEPTION 'Shadow forecast issues cannot be sent in customer email'
+                    USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+        ("notifications", "0024_no_shadow_delivery_issue"),
+    ),
     CompositeForeignKey(
         "plantregimerow_regime_plant_fk",
         "plants_plantregimerow",

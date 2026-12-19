@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from html import escape
 from urllib.parse import unquote_plus
@@ -16,6 +17,7 @@ from django.db.models import Model
 from django.test import Client, SimpleTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import URLPattern, reverse
+from django.utils import timezone
 from django.utils.translation import gettext, override
 
 from pyracast.accounts.authorization import Member
@@ -47,6 +49,9 @@ from pyracast.plants import events
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -109,6 +114,7 @@ RECORD_MODELS: tuple[type[Model], ...] = (
     OutboundMail,
     CalibrationActivation,
     CalibrationRun,
+    MethodIssue,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -434,6 +440,8 @@ def test_first_kgup_console_keeps_provider_values_scoped_to_the_selected_plant(
         (CalibrationRun, "result__power_regime_mw__maximum", str(MARKER_METER)),
         (CalibrationRun, "result__power_regime_mw__maximum__icontains", str(MARKER_METER)),
         (NotificationDelivery, "prepared_message__icontains", str(MARKER_FORECAST)),
+        (MethodIssue, "payloads__icontains", str(MARKER_FORECAST)),
+        (MethodIssue, "diagnostics__icontains", str(MARKER_FORECAST)),
     ],
 )
 def test_the_console_refuses_filters_on_hidden_values(
@@ -519,6 +527,82 @@ def test_calibration_pages_leave_large_inputs_unselected(
         "incident_revision_ids",
     )
     assert [field for field in deferred if f'"{field}"' in select_sql] == []
+
+
+def test_shadow_method_issues_stay_read_only_and_within_the_console_data_boundary(
+    console_records: ConsoleRecords,
+) -> None:
+    live = MethodIssue.objects.get(plant=console_records.plant)
+    shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
+    shadow = MethodIssue.objects.create(
+        plant=console_records.plant,
+        capacity=live.capacity,
+        facts=live.facts,
+        configuration=live.configuration,
+        version=live.version,
+        target_date=live.target_date,
+        slot_at=shadow_slot,
+        reference_at=shadow_slot,
+        issued_at=shadow_slot,
+        cutoff_at=live.cutoff_at,
+        mode=live.mode,
+        origin=MethodIssueOrigin.SHADOW,
+        status=MethodIssueStatus.ISSUED,
+        payloads={"60": {"energy_mwh": MARKER_FORECAST}},
+        outage_scenarios={"note": MARKER_OUTAGE_TITLE},
+        steps=[{"power_mw": MARKER_FORECAST}],
+        stages={"note": MARKER_OUTAGE_NOTE},
+        inputs={
+            "target_runs": {
+                "icon_global": {"id": 1, "initialised_at": "2026-12-20T00:00:00+00:00"},
+                "ecmwf_ifs025": {"id": 2, "initialised_at": "2026-12-20T00:00:00+00:00"},
+            }
+        },
+        diagnostics={"note": MARKER_OUTAGE_NOTE},
+    )
+    client, _ = verified_admin()
+    region_id = console_records.system.region.pk
+
+    plant_page = client.get(reverse("admin:workspace_plant", args=(region_id,)))
+    assert plant_page.status_code == 200
+    changelist_url = record_url(MethodIssue, "changelist")
+    assert f"{changelist_url}?region={region_id}".encode() in plant_page.content
+    assert b"Forecast issues" in plant_page.content
+
+    deferred = ("payloads", "outage_scenarios", "steps", "stages", "diagnostics")
+    with CaptureQueriesContext(connection) as list_queries:
+        listed = client.get(changelist_url, {"origin__exact": "shadow", "region": str(region_id)})
+    assert listed.status_code == 200
+    assert list(listed.context["cl"].result_list) == [shadow]
+    assert not leaked_markers(listed.content.decode())
+    list_sql = "\n".join(
+        q["sql"] for q in list_queries.captured_queries if q["sql"].startswith("SELECT")
+    )
+    assert [field for field in deferred if f'"{field}"' in list_sql] == []
+
+    change_url = record_url(MethodIssue, "change", shadow.pk)
+    with CaptureQueriesContext(connection) as detail_queries:
+        detail = client.get(change_url)
+    assert detail.status_code == 200
+    html = detail.content.decode()
+    assert "Weather runs" in html
+    assert "ecmwf_ifs025: 2026-12-20T00:00:00+00:00" in html
+    assert "icon_global: 2026-12-20T00:00:00+00:00" in html
+    assert not leaked_markers(html)
+    assert 'name="_save"' not in html
+    detail_sql = "\n".join(
+        q["sql"] for q in detail_queries.captured_queries if q["sql"].startswith("SELECT")
+    )
+    assert [field for field in deferred if f'"{field}"' in detail_sql] == []
+
+    assert client.post(change_url, {}).status_code == 403
+    assert client.get(f"{changelist_url}add/").status_code == 404
+    assert client.get(f"{changelist_url}{shadow.pk}/delete/").status_code == 404
+
+    Region.objects.filter(pk=region_id).update(deleted_at=timezone.now())
+    after_trash = client.get(changelist_url)
+    assert after_trash.status_code == 200
+    assert not after_trash.context["cl"].queryset.filter(pk=shadow.pk).exists()
 
 
 @pytest.mark.parametrize("path", ["forecasts/forecastresult", "plants/productionobservation"])

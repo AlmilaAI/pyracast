@@ -416,6 +416,15 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
         recent=False,
     ),
+    "delayed_shadow_updates": Presentation(
+        gettext_lazy("Delayed shadow updates"),
+        gettext_lazy(
+            "A scheduled shadow update is missing or unfinished 60 minutes after its time. "
+            "Customers are not affected."
+        ),
+        PLANTS,
+        "delay",
+    ),
 }
 
 

@@ -20,7 +20,12 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, covering
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.layout import plant_version
-from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    PlantConfiguration,
+)
 from pyracast.solar import daylight_window
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
@@ -67,6 +72,8 @@ def _row(
     inputs: dict[str, object],
     diagnostics: dict[str, object],
     label: datetime,
+    *,
+    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
     **values: object,
 ) -> MethodIssue:
     return MethodIssue(
@@ -81,6 +88,7 @@ def _row(
         cutoff_at=day_cutoff(day, site, configuration),
         issued_at=issued_at,
         mode=site.mode.value,
+        origin=origin,
         status=status,
         inputs=inputs,
         diagnostics=diagnostics,
@@ -98,6 +106,7 @@ def failure_rows(
     prepared: Prepared | None = None,
     days: tuple[date, ...] | None = None,
     label: datetime | None = None,
+    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
     label = site.slot if label is None else label
     now = max(timezone.now(), label)
@@ -119,6 +128,7 @@ def failure_rows(
             {"provider_outcomes": errors} if prepared is None else _inputs(prepared, day),
             {} if prepared is None else _diagnostics(site, prepared, day),
             label,
+            origin=origin,
         )
         for version in (
             (plant_version(capacity_rows(site.capacity)),) if versions is None else versions
@@ -134,6 +144,7 @@ def history_refusal_rows(
     errors: dict[str, str],
     *,
     label: datetime | None = None,
+    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
     label = site.slot if label is None else label
     now = max(timezone.now(), label)
@@ -155,6 +166,7 @@ def history_refusal_rows(
                 }
             },
             label,
+            origin=origin,
         )
         for day, refusal in sorted(refusals.items())
     ]
@@ -190,6 +202,8 @@ def _version_rows(
     version: str,
     elapsed: Callable[[], float],
     label: datetime,
+    *,
+    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
     output = checked_output(
         forecast(version, prepared.inputs), version, prepared.inputs.target_days
@@ -231,6 +245,7 @@ def _version_rows(
                 _inputs(prepared, day.day),
                 _diagnostics(site, prepared, day.day) | day_diagnostics(day),
                 label,
+                origin=origin,
                 **values,
             )
         )
@@ -248,11 +263,12 @@ def compute_rows(
     *,
     retry_database_errors: bool = False,
     label: datetime | None = None,
+    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
     label = site.slot if label is None else label
     version = choose_version(prepared.inputs.plant.layouts_by_date)
     try:
-        return _version_rows(site, configuration, prepared, version, elapsed, label)
+        return _version_rows(site, configuration, prepared, version, elapsed, label, origin=origin)
     except Exception as error:
         if retry_database_errors and isinstance(error, OperationalError):
             raise
@@ -271,4 +287,5 @@ def compute_rows(
             versions=(version,),
             prepared=prepared,
             label=label,
+            origin=origin,
         )

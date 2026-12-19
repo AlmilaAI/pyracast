@@ -26,12 +26,13 @@ review plants and workspaces, change settings and read records.
   unavailable during support visits.
 
 ## Records and pages
-- Record lists are read-only for models registered in `src/pyracast/platform_admin/records.py`;
-  accounts, addresses, second factors, sessions and provider keys stay excluded.
+- Record lists are read-only for models in `src/pyracast/platform_admin/records.py` (including
+  `MethodIssue` as Forecast issues: operational metadata and weather runs only, never forecast or
+  meter values); accounts, addresses, second factors, sessions and provider keys stay excluded.
 - Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
-- Overview, plant list and operations are read-only with no provider or mail calls, counting from
-  the [health report](delivery-health-check.md); Operations also lists production import jobs without
-  file names or contents and filters them from production-import health checks.
+- Overview, plant list and operations are read-only without provider or mail calls, counting from
+  the [health report](delivery-health-check.md); Operations also lists production imports without
+  file names or contents, filtered from production-import health checks.
 
 ## Weather grid review
 - Operations links to `/admin/weather-grid/` even with zero open changes. Counts separate
@@ -40,8 +41,8 @@ review plants and workspaces, change settings and read records.
   matches, not past use.
 - Occurrences stay open until a platform administrator records a reason for that exact pair;
   disposition, actor and time are permanent. Deactivating a reviewer keeps their username visible;
-  erased accounts show “Support”. Support visits block all of that operator's sessions from reading
-  or writing these pages.
+  erased accounts show “Support”. Support visits block that operator's sessions from reading or
+  writing these pages.
 - Run `pyracast inspect_weather_grid_changes --json` for read-only transition inspection. Date
   filters apply to the later UTC initialisation. Current neighbours may differ after late inserts;
   the archive cannot establish upstream reconstruction.
@@ -61,21 +62,19 @@ review plants and workspaces, change settings and read records.
   exposure estimates, and resolve incidents with dated evidence; stale forms never clear new
   refusals, and point retries need restored access. Plant pages show local coverage and weight
   estimates; plant changes leave [audit events](audit-trail.md).
-- Only platform administrators may confirm a plant code whose sole fault is its check character
-  (some registry codes fail it), waiving no other rule and recording it in history. The console
-  handles that confirmation, lookup retries, disconnects and held-code removal for any plant;
+- Only platform administrators may confirm a plant code failing only its check character (some
+  registry codes fail it), waiving no other rule and recording it in history. The console handles that confirmation, lookup retries, disconnects and held-code removal for any plant;
   resolving review reasons, picking ambiguous candidates, rechecking held codes (retiring open
   proposals for other codes) and rechecking enabled codes (blocked by open non-platform proposals
   for another code; platform proposals retire) require a current approved configuration. Ordinary code
   changes and withdrawing another code's proposal on an approved plant use an editing support visit
   ([support-visit](support-visit.md)).
-- Production data shows paused settlement reads and contradiction IDs and times, and shows only this
-  plant's connection; approval summaries never identify another plant. “Reconnection pending” means
-  the previously enabled connection awaits checks after restoration. Outside support visits, verify
-  pairs against both directories; mismatches refresh choices and keep the hold, while the console
-  shows active checks and errors. After workspace code removal, verification closes the hold without
-  reconnecting only if current revision evidence matches; otherwise the connection history is
-  incomplete and may need a repair before the plant can be reconnected. Support visits remove console
-  connection and reconnection actions across all of that operator's sessions. Approval and restore rules
-  live in [plant-onboarding-and-approval](plant-onboarding-and-approval.md) and
+- Production data shows paused settlement reads, contradiction IDs and times, and only this plant's
+  connection; approval summaries never identify another plant. “Reconnection pending” means the
+  prior enabled connection awaits checks after restoration. Outside support visits, verify pairs
+  against both directories; mismatches refresh choices and keep the hold, while the console shows
+  active checks and errors. After workspace code removal, verification closes the hold without
+  reconnecting only if current revision evidence matches; otherwise history is incomplete and may
+  need repair before reconnecting. Support visits remove console connection and reconnection actions
+  across that operator's sessions. Approval and restore rules live in [plant-onboarding-and-approval](plant-onboarding-and-approval.md) and
   [plant-trash-and-restore](plant-trash-and-restore.md).

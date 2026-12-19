@@ -198,6 +198,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "notifications/reminder_slot.py": {"issued_days", "issued_forecasts"},
         "notifications/report_data.py": {"issued_forecasts"},
         "platform_admin/read_models.py": {"issued_forecasts", "latest_current_issue_at"},
+        "platform_admin/records.py": {"MethodIssue", "plants_methodissue"},
         "schema_objects.py": tables,
     }.get(relative.as_posix(), set())
     reads = set()
@@ -240,6 +241,44 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
 def test_plan_comparison_modules_cannot_query_method_issues_directly(module: str) -> None:
     direct_read = "from pyracast.plants.models import MethodIssue\nMethodIssue.objects.all()"
     assert _unexpected_forecast_reads(Path(module), direct_read) == {"MethodIssue.objects"}
+
+
+def _unguarded_method_issue_queries(source: str) -> list[int]:
+    tree = ast.parse(source)
+    parents: dict[ast.AST, ast.AST] = {}
+    for owner in ast.walk(tree):
+        for child in ast.iter_child_nodes(owner):
+            parents[child] = owner
+    unguarded: list[int] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == "objects"
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "MethodIssue"
+        ):
+            parent = parents.get(node)
+            grandparent = parents.get(parent) if parent is not None else None
+            if not (
+                isinstance(parent, ast.Attribute)
+                and parent.attr == "customer_visible"
+                and isinstance(grandparent, ast.Call)
+                and grandparent.func is parent
+            ):
+                unguarded.append(node.lineno)
+    return sorted(unguarded)
+
+
+def test_issued_forecasts_guards_every_method_issue_query_with_customer_visible() -> None:
+    source = (PACKAGE / "plants" / "issued_forecasts.py").read_text(encoding="utf-8")
+    assert _unguarded_method_issue_queries(source) == []
+
+
+def test_customer_visible_guard_detector_catches_unguarded_method_issue_queries() -> None:
+    assert _unguarded_method_issue_queries("MethodIssue.objects.filter(pk=1)") == [1]
+    assert (
+        _unguarded_method_issue_queries("MethodIssue.objects.customer_visible().filter(pk=1)") == []
+    )
 
 
 def test_the_console_reads_a_forecast_summary_through_the_shared_selector() -> None:
