@@ -1,4 +1,4 @@
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -323,36 +323,53 @@ def snapshot_of(
 def collected(
     jobs: Iterable[EpiasCollectionJob],
     at: datetime,
-    *,
-    competing: Collection[tuple[str, int]] = (),
-    expect_next: tuple[str, int] | None = None,
 ) -> None:
     """Store each job as the worker ends a complete reply: succeeded with a complete snapshot of
     every day it covers."""
     from pyracast.metering.models import MeterRequirement
-    from tests.support.job_states import complete_meter_requirements
+    from tests.support.job_states import seed_completed_meter_history
 
     jobs = list(jobs)
+    if not jobs:
+        return
     checks = MeterRequirement.objects.filter(
         pk__in=[j.requirement_id for j in jobs if j.requirement_id],
         status="pending",
     )
-    complete_meter_requirements(
-        checks,
-        now=at,
-        extra_live_due=lambda *_: False,
-        competing=competing,
-        expect_next=expect_next,
-    )
+    seed_completed_meter_history(checks, now=at)
+    readings_by_day: dict[date, list[dict[str, Any]]] = {}
+    snapshots: list[EpiasSnapshot] = []
     for job in jobs:
         last = job.period_end_day or job.target_date
         day = job.target_date
         while day <= last:
-            snapshot_of(job, day, at)
+            readings = readings_by_day.get(day)
+            if readings is None:
+                readings = hourly_readings(["1"] * 24, day)
+                readings_by_day[day] = readings
+            snapshots.append(
+                EpiasSnapshot(
+                    job=job,
+                    attempt=1,
+                    connection_id=job.connection_id,
+                    configuration_id=job.configuration_id,
+                    target_date=day,
+                    source_kind=job.source_kind,
+                    provider_plant=job.provider_plant,
+                    collected_at=at,
+                    available_at=at,
+                    raw_payload={},
+                    readings=readings,
+                    content_sha256="0" * 64,
+                    complete=True,
+                )
+            )
             day += timedelta(days=1)
-        EpiasCollectionJob.objects.filter(pk=job.pk).update(
-            status=EpiasJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-        )
+    if snapshots:
+        EpiasSnapshot.objects.bulk_create(snapshots, batch_size=500)
+    EpiasCollectionJob.objects.filter(pk__in=[job.pk for job in jobs]).update(
+        status=EpiasJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
+    )
 
 
 def job_for(

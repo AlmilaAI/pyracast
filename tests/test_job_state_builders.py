@@ -1,28 +1,54 @@
-from datetime import datetime, timedelta
+from collections.abc import Mapping
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
 
 import pytest
+from django.apps import apps
+from django.core.management import call_command
 from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
-from pyracast.epias import EpiasError
+from pyracast.epias import (
+    BASE_URL,
+    TIMEZONE,
+    EpiasDay,
+    EpiasError,
+    EpiasPlant,
+    EpiasReading,
+)
 from pyracast.metering.collection_controls import set_collection_active
 from pyracast.metering.collection_models import (
     CallKind,
     Coverage,
+    Fault,
     MeterCollection,
+    MeterIncident,
     MeterPeriod,
     MeterRequirement,
+    MeterSubscription,
     MeterTransmission,
     Outcome,
     RequirementState,
 )
+from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
 from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_directory import _publish as publish_directory
+from pyracast.metering.market_directory import _validated as validate_directory
 from pyracast.metering.market_priority import DISCOVERY, METER, PLAN
 from pyracast.metering.models import (
+    EpiasCollectionJob,
     EpiasJobError,
     EpiasJobStatus,
     EpiasSourceKind,
     MarketAccount,
+    MeterEdition,
+    MeterPublication,
+    MeterReceipt,
+    MeterRequest,
+    MeterSend,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
@@ -30,6 +56,7 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import DAY, queue_official_schedule_backfill
 from pyracast.metering.official_schedules import revoke_official_schedule
+from pyracast.metering.periods import withdraw_meter_edition
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.job_states import (
@@ -39,13 +66,16 @@ from tests.support.job_states import (
     complete_meter_requirements,
     fail_meter_requirement,
     fail_meter_requirements,
+    seed_completed_meter_history,
     succeed_official_schedule_job,
     succeed_schedule_discovery_job,
     supersede_official_schedule_job,
 )
+from tests.support.meter_acquisition import Fetcher
 from tests.support.metering import connect
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -577,3 +607,373 @@ def test_single_row_builder_query_budgets_stay_bounded(
     with CaptureQueriesContext(connection) as q_disc:
         succeed_schedule_discovery_job(discovery, now=NOW, competing=(), expect_next=None)
     assert len(q_disc) <= 240
+
+
+_EXPECTED_FOOTPRINT_TABLES: frozenset[str] = frozenset(
+    {
+        MarketAccount._meta.db_table,
+        MeterCollection._meta.db_table,
+        MeterPeriod._meta.db_table,
+        MeterRequirement._meta.db_table,
+        MeterRequest._meta.db_table,
+        MeterSend._meta.db_table,
+        MeterEdition._meta.db_table,
+        MeterReceipt._meta.db_table,
+        MeterPublication._meta.db_table,
+        MeterTransmission._meta.db_table,
+        MeterIncident._meta.db_table,
+        EpiasCollectionJob._meta.db_table,
+    }
+)
+
+
+def _all_managed_models() -> list[type[Any]]:
+    return [
+        model
+        for model in apps.get_models(include_auto_created=True)
+        if model._meta.managed and not model._meta.proxy
+    ]
+
+
+def _snapshot_database() -> dict[str, list[dict[str, Any]]]:
+    snap: dict[str, list[dict[str, Any]]] = {}
+    for model in _all_managed_models():
+        pk_name = model._meta.pk.attname
+        snap[model._meta.db_table] = list(model.objects.order_by(pk_name).values())
+    return snap
+
+
+def _fk_targets_by_table() -> dict[str, dict[str, str]]:
+    mapping: dict[str, dict[str, str]] = {}
+    for model in _all_managed_models():
+        fk_map: dict[str, str] = {}
+        for field in model._meta.concrete_fields:
+            if field.is_relation and field.related_model is not None:
+                fk_map[field.attname] = field.related_model._meta.db_table
+        mapping[model._meta.db_table] = fk_map
+    return mapping
+
+
+def _pk_name_by_table() -> dict[str, str]:
+    return {model._meta.db_table: model._meta.pk.attname for model in _all_managed_models()}
+
+
+def _normalize_footprint(
+    before: Mapping[str, list[dict[str, Any]]],
+    after: Mapping[str, list[dict[str, Any]]],
+) -> tuple[set[str], dict[str, list[dict[str, Any]]]]:
+    touched = {table for table in after if before.get(table) != after[table]}
+    pk_names = _pk_name_by_table()
+    fk_targets = _fk_targets_by_table()
+    id_map: dict[tuple[str, Any], tuple[str, str, int]] = {}
+    for table, rows in before.items():
+        pk_col = pk_names[table]
+        for idx, row in enumerate(rows):
+            id_map[(table, row[pk_col])] = ("existing", table, idx)
+    for table, rows in after.items():
+        pk_col = pk_names[table]
+        before_pks = {row[pk_col] for row in before.get(table, ())}
+        new_idx = 0
+        for row in rows:
+            pk_val = row[pk_col]
+            if pk_val not in before_pks:
+                id_map[(table, pk_val)] = ("new", table, new_idx)
+                new_idx += 1
+
+    normalized: dict[str, list[dict[str, Any]]] = {}
+    for table in sorted(touched):
+        pk_col = pk_names[table]
+        fk_map = fk_targets[table]
+        before_by_pk = {row[pk_col]: row for row in before.get(table, ())}
+        norm_rows: list[dict[str, Any]] = []
+        for row in after[table]:
+            pk_val = row[pk_col]
+            if before_by_pk.get(pk_val) == row:
+                continue
+            is_new = pk_val not in before_by_pk
+            norm: dict[str, Any] = {}
+            for key, value in row.items():
+                if key == pk_col:
+                    norm[key] = id_map[(table, value)]
+                elif key in fk_map and value is not None:
+                    target_table = fk_map[key]
+                    norm[key] = id_map.get((target_table, value), value)
+                elif key in ("request_uuid", "token") and isinstance(value, UUID):
+                    norm[key] = "<uuid>"
+                elif key == "created_at" and is_new and isinstance(value, datetime):
+                    norm[key] = "<created_at>"
+                else:
+                    norm[key] = value
+            norm_rows.append(norm)
+        normalized[table] = norm_rows
+    return touched, normalized
+
+
+def _day_answer(
+    *,
+    feed: MeterCollection,
+    period: MeterPeriod,
+    value: Decimal,
+    collected_at: datetime,
+) -> EpiasDay:
+    settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+    plant = EpiasPlant(feed.provider_plant_id, feed.eic, "", "")
+    days = (period.period_end - period.period_start).days + 1
+    readings = tuple(
+        EpiasReading(
+            datetime.combine(
+                period.period_start + timedelta(days=offset), time.min, tzinfo=TIMEZONE
+            )
+            + timedelta(hours=hour),
+            f"{hour:02}:00",
+            value,
+            None,
+        )
+        for offset in range(days)
+        for hour in range(24)
+    )
+    endpoint = "injection-quantity" if settlement else "realtime-generation"
+    return EpiasDay(
+        plant,
+        period.period_start,
+        readings,
+        collected_at,
+        f'{{"items": [{{"total": "{value}", "sun": null}}]}}',
+        f"{BASE_URL}/{endpoint}",
+        "settlement_injection" if settlement else "realtime_generation",
+        period.period_end if settlement else None,
+    )
+
+
+def _stage_footprint_case(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> tuple[MeterRequirement, Fetcher | None]:
+    call_command("flush", verbosity=0, interactive=False)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    eic = "40X000000000001R"
+    plant_id = 7
+    if case == "foreground-settlement":
+        feed = MeterCollection.objects.create(
+            eic=eic,
+            provider_plant_id=plant_id,
+            source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+            opened_at=NOW - 5 * DAY,
+        )
+        first = date(2026, 10, 1)
+        last = date(2026, 10, 31)
+        period = MeterPeriod.objects.create(collection=feed, period_start=first, period_end=last)
+        req = MeterRequirement.objects.create(
+            period=period,
+            check_key="initial:2026-10",
+            reason="initial",
+            background=False,
+            scheduled_for=NOW,
+            available_at=NOW,
+        )
+        return req, None
+
+    if case == "foreground-realtime":
+        system, plant = make_plant(monkeypatch, label="footprint-fg")
+        link = connect(plant, system.admin)
+        EpiasCollectionJob.objects.all().delete()
+        MeterRequirement.objects.all().delete()
+        MeterPeriod.objects.all().delete()
+        feed = MeterCollection.objects.get(source_kind=EpiasSourceKind.REALTIME_GENERATION)
+        head, _ = DirectoryHead.objects.get_or_create(scope=DirectoryScope.REALTIME)
+        publish_directory(
+            head,
+            validate_directory(
+                DirectoryScope.REALTIME,
+                (EpiasPlant(feed.provider_plant_id, feed.eic, "Solar", "S"),),
+                NOW - HOUR,
+            ),
+        )
+        day = TODAY - 2 * DAY
+        period = MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day)
+        req = MeterRequirement.objects.create(
+            period=period,
+            check_key=f"nightly:{day}",
+            reason="nightly",
+            background=False,
+            scheduled_for=NOW,
+            available_at=NOW,
+        )
+        assert MeterSubscription.objects.filter(
+            connection=link, collection=feed, active=True
+        ).exists()
+        return req, None
+
+    feed = MeterCollection.objects.create(
+        eic=eic,
+        provider_plant_id=plant_id,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        opened_at=NOW - 5 * DAY,
+    )
+    day = TODAY - 2 * DAY
+    period = MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day)
+
+    if case == "background-realtime":
+        req = MeterRequirement.objects.create(
+            period=period,
+            check_key=f"initial:{day}",
+            reason="initial",
+            background=True,
+            scheduled_for=NOW,
+            available_at=NOW,
+        )
+        return req, None
+
+    if case == "earlier-receipt-same-edition":
+        first_req = MeterRequirement.objects.create(
+            period=period,
+            check_key=f"initial:{day}",
+            reason="initial",
+            background=False,
+            scheduled_for=NOW - DAY,
+            available_at=NOW - DAY,
+        )
+        complete_meter_requirement(
+            first_req,
+            now=NOW - DAY,
+            competing=(),
+            expect_next=None,
+            extra_live_due=lambda *_: False,
+        )
+        second_req = MeterRequirement.objects.create(
+            period=period,
+            check_key=f"nightly:{day}",
+            reason="nightly",
+            background=False,
+            scheduled_for=NOW,
+            available_at=NOW,
+        )
+        return second_req, None
+
+    if case == "second-generation":
+        first_req = MeterRequirement.objects.create(
+            period=period,
+            check_key=f"initial:{day}",
+            reason="initial",
+            background=False,
+            scheduled_for=NOW - DAY,
+            available_at=NOW - DAY,
+        )
+        fail_meter_requirement(
+            first_req,
+            now=NOW - DAY,
+            mode="sent_failure",
+            competing=(),
+            expect_next=None,
+            extra_live_due=lambda *_: False,
+        )
+        causal_tx = MeterTransmission.objects.get(requirement=first_req)
+        MeterIncident.objects.create(
+            collection=feed,
+            period=period,
+            required_edition=feed.public_scope_key,
+            fault_kind=Fault.CHANGED,
+            causal_transmission=causal_tx,
+            opened_at=NOW - DAY,
+        )
+        second_req = MeterRequirement.objects.create(
+            period=period,
+            check_key=f"repair:{day}",
+            reason="repair",
+            background=False,
+            scheduled_for=NOW,
+            available_at=NOW,
+        )
+        return second_req, None
+
+    if case == "withdrawn-edition-before-it":
+        system, _ = make_plant(monkeypatch, label="footprint-withdrawn")
+        first_req = MeterRequirement.objects.create(
+            period=period,
+            check_key=f"initial:{day}",
+            reason="initial",
+            background=False,
+            scheduled_for=NOW - 2 * DAY,
+            available_at=NOW - 2 * DAY,
+        )
+        done = complete_meter_requirement(
+            first_req,
+            now=NOW - 2 * DAY,
+            fetch=lambda _p, _d: _day_answer(
+                feed=feed, period=period, value=Decimal("2.5"), collected_at=NOW - 2 * DAY
+            ),
+            competing=(),
+            expect_next=None,
+            extra_live_due=lambda *_: False,
+        )
+        assert done.receipt is not None
+        assert done.receipt.edition is not None
+        ed = done.receipt.edition
+        withdraw_meter_edition(
+            system.admin.pk,
+            edition_id=ed.pk,
+            expected_content_sha256=ed.content_sha256,
+            starts_at=ed.period_start,
+            ends_at=ed.period_end,
+            notice_reference="footprint-withdrawal",
+            notice_sha256="9" * 64,
+            reason="Replaced before re-collection",
+            now=NOW - DAY,
+        )
+        second_req = MeterRequirement.objects.create(
+            period=period,
+            check_key=f"withdrawal:{day}",
+            reason="withdrawal_recheck",
+            background=False,
+            scheduled_for=NOW,
+            available_at=NOW,
+        )
+        return (
+            second_req,
+            lambda _p, _d: _day_answer(
+                feed=feed, period=period, value=Decimal("4.0"), collected_at=NOW
+            ),
+        )
+
+    raise AssertionError(f"Unknown case {case!r}")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "foreground-realtime",
+        "background-realtime",
+        "foreground-settlement",
+        "earlier-receipt-same-edition",
+        "second-generation",
+        "withdrawn-edition-before-it",
+    ],
+)
+def test_seed_completed_meter_history_matches_real_completion_footprint(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    req_real, fetch_real = _stage_footprint_case(monkeypatch, case)
+    before_real = _snapshot_database()
+    complete_meter_requirement(
+        req_real,
+        now=NOW,
+        fetch=fetch_real,
+        competing=(),
+        expect_next=None,
+        extra_live_due=lambda *_: False,
+    )
+    after_real = _snapshot_database()
+    real_touched, real_rows = _normalize_footprint(before_real, after_real)
+
+    unlisted = sorted(real_touched - _EXPECTED_FOOTPRINT_TABLES)
+    assert real_touched <= _EXPECTED_FOOTPRINT_TABLES, (
+        f"Real completion touched unlisted tables: {unlisted!r}"
+    )
+
+    req_bulk, fetch_bulk = _stage_footprint_case(monkeypatch, case)
+    before_bulk = _snapshot_database()
+    seed_completed_meter_history([req_bulk], now=NOW, fetch=fetch_bulk)
+    after_bulk = _snapshot_database()
+    bulk_touched, bulk_rows = _normalize_footprint(before_bulk, after_bulk)
+
+    assert bulk_touched == real_touched
+    assert bulk_rows == real_rows

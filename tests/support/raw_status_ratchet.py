@@ -22,6 +22,18 @@ ALLOWLIST: dict[tuple[str, str, str, str], tuple[int, str]] = {
             "holds an active account permit."
         ),
     ),
+    (
+        "tests/support/job_states.py",
+        "seed_completed_meter_history",
+        "MeterRequirement",
+        "completed",
+    ): (
+        1,
+        (
+            "Audited set-based bulk backdrop builder proved equivalent to "
+            "acquire_meter_period by the footprint-equivalence pin."
+        ),
+    ),
 }
 
 ENUM_VALUES: dict[tuple[str, str], str] = {

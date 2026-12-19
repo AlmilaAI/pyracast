@@ -330,7 +330,7 @@ class WeatherScenario:
         link = connect(plant, self.admin, provider, identity=provider.identity)
         if measured:
             from pyracast.metering.models import MeterRequirement
-            from tests.support.job_states import complete_meter_requirements
+            from tests.support.job_states import seed_completed_meter_history
 
             collected(EpiasCollectionJob.objects.filter(connection=link), self.clock.now)
             remaining = list(
@@ -339,13 +339,7 @@ class WeatherScenario:
                 )
             )
             if remaining:
-                complete_meter_requirements(
-                    remaining,
-                    now=self.clock.now,
-                    extra_live_due=lambda *_: False,
-                    competing=(),
-                    expect_next=None,
-                )
+                seed_completed_meter_history(remaining, now=self.clock.now)
         return link
 
     def phase(self, phase: str) -> None:

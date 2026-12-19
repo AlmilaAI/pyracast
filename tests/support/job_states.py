@@ -1,20 +1,27 @@
+import hashlib
 import json
+import uuid
+from collections import defaultdict
 from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from math import ceil
-from typing import Literal, NoReturn, cast
+from typing import Any, Literal, NoReturn, cast
 
 import pytest
-from django.db.models import Q
+from django.db import connection, transaction
+from django.db.models import Exists, F, OuterRef, Q
 
 from pyracast import epias
 from pyracast.background import clock as job_clock
 from pyracast.background.clock import Clock
+from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import (
     BASE_URL,
+    READ_KEYS,
     TIMEZONE,
     EpiasCall,
     EpiasClient,
@@ -29,15 +36,22 @@ from pyracast.epias import (
     SourceKind,
     _before,
 )
-from pyracast.metering import acquisition, official_schedules, period_store
+from pyracast.metering import acquisition, official_schedules, period_store, periods
 from pyracast.metering.collection_models import (
     CallKind,
+    CollectionState,
     Coverage,
+    MeterCollection,
+    MeterIncident,
     MeterRequirement,
+    MeterSubscription,
     MeterTransmission,
     Outcome,
     RequirementState,
+    TransmissionState,
 )
+from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
+from pyracast.metering.directory_reconcile import feed_directory_fault
 from pyracast.metering.market_priority import (
     DIRECTORY,
     DISCOVERY,
@@ -55,10 +69,17 @@ from pyracast.metering.market_priority import (
     provider_pause_ended,
 )
 from pyracast.metering.models import (
+    EpiasCollectionJob,
     EpiasJobError,
     EpiasJobStatus,
     EpiasSourceKind,
     MarketAccount,
+    MeterEdition,
+    MeterPublication,
+    MeterReceipt,
+    MeterReceiptOutcome,
+    MeterRequest,
+    MeterSend,
     OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
@@ -70,7 +91,13 @@ from pyracast.metering.official_schedule_runtime import (
     run_official_schedule_job,
 )
 from pyracast.metering.official_schedules import OfficialScheduleUnitInput
-from pyracast.metering.period_store import PlatformMeterStore
+from pyracast.metering.period_store import PlatformMeterStore, Receipt
+from pyracast.metering.requirements import open_meter_incidents
+from pyracast.metering.subscriptions import (
+    fully_withdrawn_editions_for_feed,
+    private_start,
+)
+from pyracast.plants.models import MeasurementBasis, PlantConfiguration
 from tests.support.meter_acquisition import Fetcher, FixtureMeter, ProductionAdmission
 from tests.support.official_schedule_jobs import JobProvider
 
@@ -592,6 +619,748 @@ def _drain_meter_requirements(
             results[next_id] = settled
             remaining.remove(next_id)
     return [results[req.pk] for req in targets]
+
+
+def _reconcile_bulk_projections(
+    reqs: Sequence[MeterRequirement],
+    now: datetime,
+) -> None:
+    reqs_by_feed: dict[int, list[MeterRequirement]] = defaultdict(list)
+    for req in reqs:
+        reqs_by_feed[req.period.collection_id].append(req)
+    subs = list(
+        MeterSubscription.objects.filter(
+            collection_id__in=reqs_by_feed,
+            active=True,
+            connection__enabled=True,
+            plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+        )
+        .select_related("plant__current_configuration", "collection", "connection")
+        .order_by("pk")
+    )
+    if not subs:
+        return
+    withdrawn_by_feed: dict[int, set[int]] = {}
+    for sub in subs:
+        config = cast("PlantConfiguration", sub.plant.current_configuration)
+        link = sub.connection
+        feed = sub.collection
+        if feed.pk not in withdrawn_by_feed:
+            withdrawn_by_feed[feed.pk] = fully_withdrawn_editions_for_feed(feed, now)
+        excluded = withdrawn_by_feed[feed.pk]
+        min_day = max(sub.entry_floor_day, private_start(sub, config).astimezone(TIMEZONE).date())
+        sub_reqs = [
+            req
+            for req in reqs_by_feed[feed.pk]
+            if req.period.period_end >= min_day
+            and (req.receipt is None or req.receipt.edition_id not in excluded)
+        ]
+        if not sub_reqs:
+            continue
+        sub_req_ids = [req.pk for req in sub_reqs]
+        existing = EpiasCollectionJob.objects.filter(
+            subscription=sub,
+            configuration=config,
+            connection_revision=link.revision,
+            requirement_id__in=sub_req_ids,
+        )
+        existing.filter(status="pending", attempts=0, available_at__lt=now).update(
+            available_at=now, dispatched_at=None
+        )
+        existing.filter(status="superseded").update(
+            status="pending", available_at=now, dispatched_at=None
+        )
+        covered_ids = set(
+            existing.exclude(status="superseded").values_list("requirement_id", flat=True)
+        )
+        settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+        delivered_ids = set(
+            MeterRequirement.objects.filter(pk__in=sub_req_ids)
+            .filter(
+                Exists(
+                    EpiasCollectionJob.objects.filter(
+                        target_date=OuterRef("period__period_start"),
+                        provider_plant__id=feed.provider_plant_id,
+                        provider_plant__eic=feed.eic,
+                        period_end_day=OuterRef("period__period_end") if settlement else None,
+                        subscription=sub,
+                        configuration=config,
+                        requirement_id=OuterRef("pk"),
+                        status="succeeded",
+                    )
+                )
+            )
+            .values_list("pk", flat=True)
+        )
+        skip_ids = covered_ids | delivered_ids
+        provider = {
+            "id": feed.provider_plant_id,
+            "eic": feed.eic,
+            "name": link.name,
+            "short_name": "",
+        }
+        to_create = [
+            EpiasCollectionJob(
+                subscription=sub,
+                requirement=req,
+                receipt_id=req.receipt_id,
+                plant_id=link.plant_id,
+                connection=link,
+                connection_revision=link.revision,
+                configuration=config,
+                source_kind=feed.source_kind,
+                target_date=req.period.period_start,
+                period_end_day=req.period.period_end if settlement else None,
+                scheduled_for=max(
+                    req.available_at if req.publication_checks else req.scheduled_for,
+                    config.created_at,
+                    link.updated_at,
+                ),
+                available_at=now,
+                background=req.background,
+                retry_until=req.retry_until,
+                provider_plant=provider,
+            )
+            for req in sorted(sub_reqs, key=lambda item: item.period.period_start, reverse=True)
+            if req.pk not in skip_ids
+        ]
+        if to_create:
+            EpiasCollectionJob.objects.bulk_create(to_create, ignore_conflicts=True)
+
+
+_EMPTY_PAGES_SHA256 = periods._digest([])
+_DEFAULT_RAW_ITEMS: list[dict[str, object]] = [{"total": "1.5", "sun": None}]
+_DEFAULT_RAW_ITEMS_JSON = json.dumps(_DEFAULT_RAW_ITEMS, separators=(",", ":"))
+
+
+@lru_cache(maxsize=2048)
+def _default_edition_payload(period_start: date, period_end: date) -> tuple[str, str, int]:
+    readings: list[dict[str, object]] = []
+    days_meta: dict[str, dict[str, object]] = {}
+    total_hours = 0
+    for offset in range((period_end - period_start).days + 1):
+        day = period_start + timedelta(days=offset)
+        day_start = datetime.combine(day, time.min, TIMEZONE)
+        for hour in range(24):
+            start = day_start + timedelta(hours=hour)
+            end = start + timedelta(hours=1)
+            readings.append(
+                {
+                    "period_start": start.isoformat(),
+                    "period_end": end.isoformat(),
+                    "hour": f"{hour:02}:00",
+                    "total_mwh": "1.5",
+                    "sun_mwh": None,
+                    "total_present": True,
+                    "sun_present": False,
+                    "echoed_identifier": None,
+                }
+            )
+        days_meta[str(day)] = {"expected_hours": 24, "reported_hours": 24, "complete": True}
+        total_hours += 24
+    readings_json = json.dumps(readings, sort_keys=True, separators=(",", ":"))
+    days_json = json.dumps(days_meta, separators=(",", ":"))
+    return readings_json, days_json, total_hours
+
+
+def _default_edition_digest(request: MeterRequest, readings_json: str) -> str:
+    skeleton = json.dumps(
+        {
+            **periods._identity(request),
+            "period_start": request.period_start.astimezone(UTC).isoformat(),
+            "period_end": request.period_end.astimezone(UTC).isoformat(),
+            "energy_unit": "MWh",
+            "readings": "__READINGS__",
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).replace('"__READINGS__"', readings_json)
+    return hashlib.sha256(skeleton.encode()).hexdigest()
+
+
+type _EditionKey = tuple[str, str, str, int, datetime, datetime, str, str]
+
+
+def seed_completed_meter_history(
+    requirements: Iterable[MeterRequirement],
+    *,
+    now: datetime,
+    fetch: Fetcher | None = None,
+) -> list[MeterRequirement]:
+    """Audited set-based bulk backdrop builder for completed meter history.
+
+    Writes the complete production footprint of ``acquire_meter_period`` in bulk
+    queries. Equivalence against real completion is pinned in
+    ``tests/test_job_state_builders.py``.
+    """
+    targets = list(requirements)
+    if not targets:
+        return []
+    req_ids = [req.pk for req in targets]
+    loaded_by_id = {
+        req.pk: req
+        for req in MeterRequirement.objects.select_related("period__collection").filter(
+            pk__in=req_ids
+        )
+    }
+    reqs: list[MeterRequirement] = [loaded_by_id[pk] for pk in req_ids]
+    seen_periods: set[int] = set()
+    for req in reqs:
+        if req.status != RequirementState.PENDING:
+            raise AssertionError(
+                f"MeterRequirement(pk={req.pk}) cannot transition to "
+                f"{str(RequirementState.COMPLETE)!r} from {req.status!r}"
+            )
+        if req.period.collection.status != CollectionState.ACTIVE:
+            raise AssertionError(
+                f"MeterRequirement(pk={req.pk}) cannot transition to "
+                f"{str(RequirementState.COMPLETE)!r}: collection status is "
+                f"{req.period.collection.status!r}"
+            )
+        if req.period_id in seen_periods:
+            raise AssertionError(f"Duplicate MeterPeriod(pk={req.period_id}) in bulk history seed")
+        seen_periods.add(req.period_id)
+
+    scopes = {
+        DirectoryScope.SETTLEMENT
+        if req.period.collection.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+        else DirectoryScope.REALTIME
+        for req in reqs
+    }
+    heads = {
+        head.scope: head.current_edition
+        for head in DirectoryHead.objects.select_related("current_edition").filter(
+            scope__in=scopes, current_edition__isnull=False
+        )
+        if head.current_edition is not None
+    }
+    dir_meta_by_feed: dict[int, tuple[str, datetime | None, str]] = {}
+    for req in reqs:
+        feed = req.period.collection
+        if feed.pk in dir_meta_by_feed:
+            continue
+        scope = (
+            DirectoryScope.SETTLEMENT
+            if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+            else DirectoryScope.REALTIME
+        )
+        edition = heads.get(scope)
+        if edition is None:
+            dir_meta_by_feed[feed.pk] = ("", None, "")
+        else:
+            fault = feed_directory_fault(edition, feed.eic, feed.provider_plant_id)
+            if fault is not None:
+                raise AssertionError(
+                    f"MeterRequirement(pk={req.pk}) cannot transition to "
+                    f"{str(RequirementState.COMPLETE)!r}: directory fault {str(fault)!r}"
+                )
+            dir_meta_by_feed[feed.pk] = (feed.eic, edition.acquired_at, f"edition:{edition.pk}")
+
+    days_data: list[EpiasDay] | None = None
+    if fetch is not None:
+        days_data = []
+        for req in reqs:
+            period = req.period
+            feed = period.collection
+            plant = EpiasPlant(feed.provider_plant_id, feed.eic, "", "")
+            data = fetch(plant, period.period_start)
+            expected = ((period.period_end - period.period_start).days + 1) * 24
+            supplied = sum(reading.total is not None for reading in data.readings)
+            if supplied != expected:
+                raise AssertionError(
+                    f"MeterRequirement(pk={req.pk}) cannot reach "
+                    f"{str(RequirementState.COMPLETE)!r} in bulk seed: "
+                    f"supplied {supplied} of {expected} hours"
+                )
+            days_data.append(data)
+
+    with transaction.atomic():
+        account, _ = MarketAccount.objects.get_or_create(pk=1)
+        account.last_call = ""
+        account.last_call_status = ""
+        account.kind = ""
+        account.work_id = None
+        account.lease_token = None
+        account.lease_expires_at = None
+        account.reserved_until = None
+        account.save()
+
+        bg_feed_ids = {req.period.collection_id for req in reqs if req.background}
+        if bg_feed_ids:
+            MeterCollection.objects.filter(pk__in=bg_feed_ids).update(last_served_at=now)
+
+        request_objs: list[MeterRequest] = []
+        for req in reqs:
+            period = req.period
+            feed = period.collection
+            settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+            endpoint = "injection-quantity" if settlement else "realtime-generation"
+            dir_eic, dir_matched_at, dir_edition_ref = dir_meta_by_feed[feed.pk]
+            request_objs.append(
+                MeterRequest(
+                    request_uuid=uuid.uuid4(),
+                    provider=feed.provider,
+                    product=feed.source_kind,
+                    market_zone=TIMEZONE.key,
+                    endpoint=f"{BASE_URL}/{endpoint}",
+                    provider_identifier=feed.provider_plant_id,
+                    wire_start_day=period.period_start,
+                    wire_end_day=period.period_end,
+                    period_start=datetime.combine(
+                        period.period_start, time.min, TIMEZONE
+                    ).astimezone(UTC),
+                    period_end=datetime.combine(
+                        period.period_end + timedelta(days=1), time.min, TIMEZONE
+                    ).astimezone(UTC),
+                    normalization_contract=feed.contract_version,
+                    eic=dir_eic,
+                    directory_matched_at=dir_matched_at,
+                    directory_edition_ref=dir_edition_ref,
+                    requested_at=now,
+                )
+            )
+        requests = MeterRequest.objects.bulk_create(request_objs)
+
+        MeterSend.objects.bulk_create(
+            [
+                MeterSend(
+                    request=request,
+                    sequence=1,
+                    call_kind=(
+                        EpiasCall.SETTLEMENT_INJECTION
+                        if req.period.collection.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+                        else EpiasCall.REALTIME_GENERATION
+                    ),
+                    page_number=1,
+                    page_size=None,
+                    started_at=now,
+                )
+                for req, request in zip(reqs, requests, strict=True)
+            ]
+        )
+
+        edition_specs: list[
+            tuple[
+                _EditionKey,
+                str,
+                str,
+                str,
+                str,
+                str,
+                int,
+                int,
+                bool,
+                datetime,
+            ]
+        ] = []
+        if days_data is None:
+            for req, request in zip(reqs, requests, strict=True):
+                readings_json, days_json, total_hours = _default_edition_payload(
+                    req.period.period_start, req.period.period_end
+                )
+                digest = _default_edition_digest(request, readings_json)
+                ed_key = f"content:{digest}"
+                nat_key: _EditionKey = (
+                    request.provider,
+                    request.product,
+                    request.market_zone,
+                    request.provider_identifier,
+                    request.period_start,
+                    request.period_end,
+                    request.normalization_contract,
+                    ed_key,
+                )
+                edition_specs.append(
+                    (
+                        nat_key,
+                        "",
+                        digest,
+                        readings_json,
+                        _DEFAULT_RAW_ITEMS_JSON,
+                        days_json,
+                        total_hours,
+                        total_hours,
+                        True,
+                        now,
+                    )
+                )
+        else:
+            for request, data in zip(requests, days_data, strict=True):
+                readings = [
+                    periods._reading(row)
+                    for row in sorted(data.readings, key=lambda r: r.period_start)
+                ]
+                keys = READ_KEYS[EpiasCall(request.product)]
+                raw = [
+                    {k: item[k] for k in keys if k in item}
+                    for item in json.loads(data.raw_payload)["items"]
+                ]
+                digest = periods.edition_content_sha256(request, readings)
+                revision = data.supplied_revision
+                ed_key = f"supplied:{revision}" if revision else f"content:{digest}"
+                nat_key = (
+                    request.provider,
+                    request.product,
+                    request.market_zone,
+                    request.provider_identifier,
+                    request.period_start,
+                    request.period_end,
+                    request.normalization_contract,
+                    ed_key,
+                )
+                cov = periods._coverage(request, data)
+                edition_specs.append(
+                    (
+                        nat_key,
+                        revision,
+                        digest,
+                        json.dumps(readings, separators=(",", ":")),
+                        json.dumps(raw, separators=(",", ":")),
+                        json.dumps(cov["day_completeness"], separators=(",", ":")),
+                        int(cov["expected_hours"]),
+                        int(cov["reported_hours"]),
+                        bool(cov["period_complete"]),
+                        data.collected_at,
+                    )
+                )
+
+        existing_edition_ids: dict[_EditionKey, tuple[int, str]] = {}
+        for row in MeterEdition.objects.filter(
+            edition_key__in={spec[0][7] for spec in edition_specs},
+            provider_identifier__in={spec[0][3] for spec in edition_specs},
+        ).values_list(
+            "id",
+            "provider",
+            "product",
+            "market_zone",
+            "provider_identifier",
+            "period_start",
+            "period_end",
+            "normalization_contract",
+            "edition_key",
+            "content_sha256",
+        ):
+            existing_key: _EditionKey = (
+                row[1],
+                row[2],
+                row[3],
+                row[4],
+                row[5],
+                row[6],
+                row[7],
+                row[8],
+            )
+            existing_edition_ids[existing_key] = (row[0], row[9])
+
+        new_edition_rows: list[
+            tuple[
+                _EditionKey,
+                MeterRequest,
+                str,
+                str,
+                str,
+                str,
+                str,
+                int,
+                int,
+                bool,
+                datetime,
+            ]
+        ] = []
+        planned_digests: dict[_EditionKey, str] = {}
+        for request, spec in zip(requests, edition_specs, strict=True):
+            (
+                nat_key,
+                revision,
+                digest,
+                readings_json,
+                raw_json,
+                days_json,
+                expected_hours,
+                reported_hours,
+                period_complete,
+                first_acquired_at,
+            ) = spec
+            if nat_key in existing_edition_ids:
+                if existing_edition_ids[nat_key][1] != digest:
+                    raise AssertionError(
+                        f"Conflicting supplied revision {revision!r} in bulk meter history seed"
+                    )
+                continue
+            if nat_key in planned_digests:
+                if planned_digests[nat_key] != digest:
+                    raise AssertionError(
+                        f"Conflicting supplied revision {revision!r} in bulk meter history seed"
+                    )
+                continue
+            planned_digests[nat_key] = digest
+            new_edition_rows.append(
+                (
+                    nat_key,
+                    request,
+                    revision,
+                    digest,
+                    readings_json,
+                    raw_json,
+                    days_json,
+                    expected_hours,
+                    reported_hours,
+                    period_complete,
+                    first_acquired_at,
+                )
+            )
+        if new_edition_rows:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO metering_meteredition (
+                        provider, product, market_zone, provider_identifier,
+                        wire_start_day, wire_end_day, period_start, period_end,
+                        normalization_contract, edition_key, supplied_revision,
+                        content_sha256, energy_unit, readings, raw_items,
+                        expected_hours, reported_hours, period_complete,
+                        day_completeness, first_acquired_at
+                    )
+                    SELECT
+                        provider, product, market_zone, provider_identifier,
+                        wire_start_day, wire_end_day, period_start, period_end,
+                        normalization_contract, edition_key, supplied_revision,
+                        content_sha256, 'MWh', readings::jsonb, raw_items::jsonb,
+                        expected_hours, reported_hours, period_complete,
+                        day_completeness::jsonb, first_acquired_at
+                    FROM unnest(
+                        %s::text[], %s::text[], %s::text[], %s::bigint[],
+                        %s::date[], %s::date[], %s::timestamptz[], %s::timestamptz[],
+                        %s::text[], %s::text[], %s::text[],
+                        %s::text[], %s::text[], %s::text[],
+                        %s::integer[], %s::integer[], %s::boolean[],
+                        %s::text[], %s::timestamptz[]
+                    ) AS t(
+                        provider, product, market_zone, provider_identifier,
+                        wire_start_day, wire_end_day, period_start, period_end,
+                        normalization_contract, edition_key, supplied_revision,
+                        content_sha256, readings, raw_items,
+                        expected_hours, reported_hours, period_complete,
+                        day_completeness, first_acquired_at
+                    )
+                    RETURNING id
+                    """,
+                    [
+                        [r[1].provider for r in new_edition_rows],
+                        [r[1].product for r in new_edition_rows],
+                        [r[1].market_zone for r in new_edition_rows],
+                        [r[1].provider_identifier for r in new_edition_rows],
+                        [r[1].wire_start_day for r in new_edition_rows],
+                        [r[1].wire_end_day for r in new_edition_rows],
+                        [r[1].period_start for r in new_edition_rows],
+                        [r[1].period_end for r in new_edition_rows],
+                        [r[1].normalization_contract for r in new_edition_rows],
+                        [r[0][7] for r in new_edition_rows],
+                        [r[2] for r in new_edition_rows],
+                        [r[3] for r in new_edition_rows],
+                        [r[4] for r in new_edition_rows],
+                        [r[5] for r in new_edition_rows],
+                        [r[7] for r in new_edition_rows],
+                        [r[8] for r in new_edition_rows],
+                        [r[9] for r in new_edition_rows],
+                        [r[6] for r in new_edition_rows],
+                        [r[10] for r in new_edition_rows],
+                    ],
+                )
+                inserted_ids = [int(row[0]) for row in cursor.fetchall()]
+            for item, ed_id in zip(new_edition_rows, inserted_ids, strict=True):
+                existing_edition_ids[item[0]] = (ed_id, item[3])
+
+        receipt_objs: list[MeterReceipt] = []
+        edition_ids_for_reqs: list[int] = []
+        for idx, (request, spec) in enumerate(zip(requests, edition_specs, strict=True)):
+            nat_key = spec[0]
+            revision = spec[1]
+            acquired_at = spec[9]
+            edition_id = existing_edition_ids[nat_key][0]
+            edition_ids_for_reqs.append(edition_id)
+            if days_data is None:
+                pages: list[dict[str, Any]] = []
+                pages_sha = _EMPTY_PAGES_SHA256
+                total_bytes = 0
+                received_items = 0
+            else:
+                pages = [asdict(page) for page in days_data[idx].pages]
+                pages_sha = periods._digest(pages) if pages else _EMPTY_PAGES_SHA256
+                total_bytes = sum(p["body_bytes"] for p in pages)
+                received_items = sum(p["item_count"] for p in pages)
+            receipt_objs.append(
+                MeterReceipt(
+                    request=request,
+                    outcome=MeterReceiptOutcome.ADMITTED,
+                    edition_id=edition_id,
+                    acquired_at=acquired_at,
+                    recorded_at=now,
+                    http_status=200,
+                    pages=pages,
+                    page_count=len(pages),
+                    pages_sha256=pages_sha,
+                    total_bytes=total_bytes,
+                    received_item_count=received_items,
+                    supplied_revision=revision,
+                )
+            )
+        receipts = MeterReceipt.objects.bulk_create(receipt_objs)
+
+        edition_id_set = set(edition_ids_for_reqs)
+        pubs_by_edition: dict[int, MeterPublication] = {
+            pub.edition_id: pub
+            for pub in MeterPublication.objects.filter(edition_id__in=edition_id_set)
+        }
+        new_pubs: dict[int, MeterPublication] = {}
+        for edition_id, receipt in zip(edition_ids_for_reqs, receipts, strict=True):
+            if edition_id not in pubs_by_edition and edition_id not in new_pubs:
+                new_pubs[edition_id] = MeterPublication(
+                    edition_id=edition_id, receipt=receipt, available_at=now
+                )
+        if new_pubs:
+            for pub in MeterPublication.objects.bulk_create(list(new_pubs.values())):
+                pubs_by_edition[pub.edition_id] = pub
+
+        tx_objs: list[MeterTransmission] = []
+        period_ids: list[int] = []
+        period_receipt_ids: list[int] = []
+        req_update_ids: list[int] = []
+        req_generations: list[int] = []
+        req_receipt_ids: list[int] = []
+        receipt_by_req_id = {req.pk: receipt for req, receipt in zip(reqs, receipts, strict=True)}
+        for req in reqs:
+            receipt = receipt_by_req_id[req.pk]
+            period = req.period
+            new_gen = period.next_generation
+            tx_objs.append(
+                MeterTransmission(
+                    requirement=req,
+                    token=uuid.uuid4(),
+                    generation=new_gen,
+                    page_number=1,
+                    call_kind=CallKind.PAGE,
+                    status=TransmissionState.SETTLED,
+                    reserved_at=now,
+                    armed_at=now,
+                    claim_expires_at=now + LEASE,
+                    settled_at=now,
+                    expired_at=None,
+                    http_status=200,
+                    outcome_code=Outcome.COMPLETE,
+                    stored_receipt=receipt,
+                )
+            )
+            period.next_generation = new_gen + 1
+            period.missing_hours = 0
+            period.latest_checked_at = now
+            period.coverage_state = Coverage.COMPLETE
+            period.latest_complete_at = now
+            period.repair_exhausted_at = None
+            period.latest_receipt = receipt
+            period_ids.append(period.pk)
+            period_receipt_ids.append(receipt.pk)
+
+            req.generation = new_gen
+            req.attempts += 1
+            req.dispatched_at = None
+            req.lease_token = None
+            req.lease_expires_at = None
+            req.active_meter_request = None
+            req.receipt = receipt
+            req.last_error = ""
+            req.last_call = ""
+            req.last_call_status = ""
+            req.attempt_ended_at = now
+            req_update_ids.append(req.pk)
+            req_generations.append(new_gen)
+            req_receipt_ids.append(receipt.pk)
+
+        transmissions = MeterTransmission.objects.bulk_create(tx_objs)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE metering_meterperiod AS p
+                SET next_generation = p.next_generation + 1,
+                    missing_hours = 0,
+                    latest_checked_at = %s,
+                    coverage_state = %s,
+                    latest_complete_at = %s,
+                    repair_exhausted_at = NULL,
+                    latest_receipt_id = v.receipt_id
+                FROM unnest(%s::bigint[], %s::bigint[]) AS v(id, receipt_id)
+                WHERE p.id = v.id
+                """,
+                [now, str(Coverage.COMPLETE), now, period_ids, period_receipt_ids],
+            )
+            cursor.execute(
+                """
+                UPDATE metering_meterrequirement AS r
+                SET generation = v.generation,
+                    receipt_id = v.receipt_id
+                FROM unnest(
+                    %s::bigint[], %s::integer[], %s::bigint[]
+                ) AS v(id, generation, receipt_id)
+                WHERE r.id = v.id
+                """,
+                [req_update_ids, req_generations, req_receipt_ids],
+            )
+        MeterRequirement.objects.filter(pk__in=req_update_ids).update(
+            status=RequirementState.COMPLETE,
+            attempts=F("attempts") + 1,
+            dispatched_at=None,
+            lease_token=None,
+            lease_expires_at=None,
+            active_meter_request=None,
+            last_error="",
+            last_call="",
+            last_call_status="",
+            attempt_ended_at=now,
+        )
+
+        tx_by_scope = {
+            (req.period_id, req.period.collection_id, req.period.collection.public_scope_key): tx
+            for req, tx in zip(reqs, transmissions, strict=True)
+        }
+        open_incidents = list(
+            open_meter_incidents().filter(period_id__in=[req.period_id for req in reqs])
+        )
+        resolved_incidents: list[MeterIncident] = []
+        for incident in open_incidents:
+            matched_tx = tx_by_scope.get(
+                (incident.period_id, incident.collection_id, incident.required_edition)
+            )
+            if matched_tx is not None:
+                incident.resolved_at = now
+                incident.resolved_by_transmission = matched_tx
+                resolved_incidents.append(incident)
+        if resolved_incidents:
+            MeterIncident.objects.bulk_update(
+                resolved_incidents, ("resolved_at", "resolved_by_transmission")
+            )
+
+    if period_store.store is not None and not isinstance(period_store.store, PlatformMeterStore):
+        for idx, (req, receipt, edition_id) in enumerate(
+            zip(reqs, receipts, edition_ids_for_reqs, strict=True)
+        ):
+            data = days_data[idx] if days_data is not None else _default_meter_day(req, now)
+            period_store.store.retain(
+                req,
+                Receipt(
+                    data,
+                    now,
+                    publication=pubs_by_edition[edition_id],
+                    record=receipt,
+                ),
+            )
+    _reconcile_bulk_projections(reqs, now)
+    refreshed = {
+        row.pk: row
+        for row in MeterRequirement.objects.select_related("period__collection", "receipt").filter(
+            pk__in=req_ids
+        )
+    }
+    return [refreshed[pk] for pk in req_ids]
 
 
 def complete_meter_requirements(

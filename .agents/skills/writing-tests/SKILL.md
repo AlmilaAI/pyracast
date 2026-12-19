@@ -34,7 +34,10 @@ status writes (`.update(status=...)`, `objects.create(..., status=...)`,
 builder in `tests/support/job_states.py`, use it: it drives the production
 transitions with an explicit clock and proves the resulting state, competing
 work and next dispatch before returning, and `tests/test_suite_conventions.py`
-refuses new raw writes for guarded states. If a test needs a state no
+refuses new raw writes for guarded states. For bulk completed-history backdrops
+whose subject is not the transition itself, use `seed_completed_meter_history`
+in `tests/support/job_states.py`, which writes the audited completion footprint
+set-based and is pinned equivalent to real completion. If a test needs a state no
 production transition can reach, stop and record it as a finding rather than
 faking the row or inventing a transition.
 

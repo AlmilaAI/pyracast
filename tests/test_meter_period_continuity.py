@@ -1272,21 +1272,27 @@ def test_the_source_status_follows_yesterdays_job_across_a_same_meter_reconnect(
     assert failed() is True
     monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
     from pyracast.metering.models import MeterRequirement
+    from tests.support.job_states import complete_meter_requirements
 
-    daily = EpiasCollectionJob.objects.filter(
-        pk__in=enqueue_due_epias_jobs(now=NEXT_NIGHT), target_date=market_day(NEXT_NIGHT) - DAY
+    daily = list(
+        EpiasCollectionJob.objects.filter(
+            pk__in=enqueue_due_epias_jobs(now=NEXT_NIGHT), target_date=market_day(NEXT_NIGHT) - DAY
+        )
     )
+    daily_req_ids = [job.requirement_id for job in daily if job.requirement_id]
     remaining_fg = list(
         MeterRequirement.objects.filter(status="pending", background=False)
-        .exclude(pk__in=daily.values("requirement_id"))
+        .exclude(pk__in=daily_req_ids)
         .order_by("available_at", "pk")
     )
-    collected(
-        daily,
-        NEXT_NIGHT,
+    complete_meter_requirements(
+        MeterRequirement.objects.filter(pk__in=daily_req_ids, status="pending"),
+        now=NEXT_NIGHT,
+        extra_live_due=lambda *_: False,
         competing=[(METER, req.pk) for req in remaining_fg],
         expect_next=(METER, remaining_fg[0].pk) if remaining_fg else None,
     )
+    collected(daily, NEXT_NIGHT)
     assert failed() is False
 
 
