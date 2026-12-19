@@ -39,9 +39,10 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   `no_configuration`, `facts_incomplete` and runtime faults alarming. `tomorrow_missing` alarms only
   for an enrolled plant that already has a live paid issue at its current location and measurement
   basis with a computable layout; withdrawing altitude weather may hold issuance without unenrolling.
-  Approved plants refused by `LAYOUT_REFUSALS` or awaiting weather data, method facts or warm-up
-  before their first live paid issue appear under `plants_not_forecast_yet` (`alarm=False`), disjoint
-  from `tomorrow_missing`, without adding a `steps_waiting_for_platform_admin` step.
+  Approved plants refused by `LAYOUT_REFUSALS` or, with a computable layout in a supported time
+  zone, awaiting weather data, method facts or warm-up before their first live paid issue appear
+  under `plants_not_forecast_yet` (`alarm=False`), disjoint from `tomorrow_missing`, without adding
+  a `steps_waiting_for_platform_admin` step.
 - The `plants_not_forecast_yet` count and console explanations use the same approved plants with reasons
   from `src/pyracast/method_forecasts/readiness.py`, including plants waiting for production data.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.

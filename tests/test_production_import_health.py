@@ -1,7 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import uuid4
 
 import pytest
 from django.contrib.auth.models import User
@@ -11,7 +10,7 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils import timezone
+from django.utils import timezone, translation
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import (
@@ -177,7 +176,6 @@ def test_overdue_production_imports_respects_wait_quiet_window_and_eligibility(
     sys_q, plant_q = _make_plant_at(monkeypatch, clock, label="queued")
     sys_yield, plant_yield = _make_plant_at(monkeypatch, clock, label="yield")
     sys_exp, plant_exp = _make_plant_at(monkeypatch, clock, label="expired-open")
-    sys_fence, plant_fence = _make_plant_at(monkeypatch, clock, label="fenced")
     sys_trash, plant_trash = _make_plant_at(monkeypatch, clock, label="trashed")
 
     # Morning quiet-window upload: never alarms during 05:31 -> 06:10 quiet window.
@@ -230,14 +228,8 @@ def test_overdue_production_imports_respects_wait_quiet_window_and_eligibility(
     expired_open = _upload(sys_exp, plant_exp)
     clock.set(morning_upload)
 
-    # Fenced open job: excluded by shared actionable predicate while fenced_until > now.
-    check_at = morning_upload + timedelta(hours=3)
-    fenced = _upload(sys_fence, plant_fence)
-    ProductionImportJob.objects.filter(pk=fenced.pk).update(
-        fenced_token=uuid4(), fenced_until=check_at + timedelta(minutes=5)
-    )
-
     # Trashed plant: excluded.
+    check_at = morning_upload + timedelta(hours=3)
     _upload(sys_trash, plant_trash)
     trash_region(Member(sys_trash.member), sys_trash.tenant.pk, sys_trash.region.pk)
 
@@ -251,7 +243,6 @@ def test_overdue_production_imports_respects_wait_quiet_window_and_eligibility(
     assert report.counts["overdue_production_imports"] == len(expected_ids)
     assert listed_ids == expected_ids
     assert expired_open.pk not in listed_ids
-    assert fenced.pk not in listed_ids
     assert review_job.pk not in listed_ids
     assert listed_ids <= set(ready_production_imports(check_at).values_list("pk", flat=True))
 
@@ -284,16 +275,22 @@ def test_interrupted_production_imports_tracks_expired_leases_and_excludes_ineli
 
     # At exact lease expiry: both analysing and writing alarm.
     at_expiry = start + LEASE
-    # Add an expired-but-unreaped leased job (uploaded 25h ago) and a fenced leased job.
+    # Add an expired-but-unreaped leased job (uploaded 25h ago) and a leased job fenced by trashing
+    # its plant. The product fences a job only in finish(..., fence=True), which ends it in the
+    # same call.
     clock.set(start - timedelta(hours=25))
     expired_leased = _upload(sys_exp, plant_exp)
     assert _claim(expired_leased.pk) is not None
-    clock.set(start)
+    fence_at = start + timedelta(seconds=1)
+    clock.set(fence_at)
     fenced_leased = _upload(sys_fence, plant_fence)
     assert _claim(fenced_leased.pk) is not None
-    ProductionImportJob.objects.filter(pk=fenced_leased.pk).update(
-        fenced_token=uuid4(), fenced_until=at_expiry + timedelta(minutes=5)
-    )
+    trash_region(Member(sys_fence.member), sys_fence.tenant.pk, sys_fence.region.pk)
+    fenced_leased.refresh_from_db()
+    assert fenced_leased.status == "cancelled"
+    assert fenced_leased.stop_reason == "trashed"
+    assert fenced_leased.fenced_token is not None
+    assert fenced_leased.fenced_until == fence_at + LEASE
 
     report = delivery_health(at_expiry, LAG)
     listed_ids = set(
@@ -302,9 +299,18 @@ def test_interrupted_production_imports_tracks_expired_leases_and_excludes_ineli
         )
     )
     assert report.counts["interrupted_production_imports"] == 2
+    assert report.counts["overdue_production_imports"] == 0
+    assert report.counts["failed_production_imports"] == 0
     assert listed_ids == {analysing.pk, writing.pk}
     assert expired_leased.pk not in listed_ids
-    assert fenced_leased.pk not in listed_ids
+    for key in (
+        "overdue_production_imports",
+        "interrupted_production_imports",
+        "failed_production_imports",
+    ):
+        assert fenced_leased.pk not in set(
+            listed(check(key), Window(at_expiry, LAG)).values_list("pk", flat=True)
+        )
     assert listed_ids <= set(ready_production_imports(at_expiry).values_list("pk", flat=True))
 
 
@@ -510,7 +516,8 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
     interrupted = _upload(sys_i, plant_i, name="secret-interrupted.csv")
     assert _claim(interrupted.pk) is not None
     review_job = _upload(sys_r, plant_r, name="secret-review.csv")
-    _deliver(review_job.pk)
+    review_job = _deliver(review_job.pk)
+    assert review_job.status == "review"
     int_failed = _upload(sys_if, plant_if, name="secret-internal.csv")
     _exhaust_attempts(clock, int_failed)
 
@@ -546,6 +553,7 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
             ),
             "action_label": "Review production imports",
             "heading": "Production imports",
+            "status_review": "Awaiting confirmation",
             "status_stopped": "Stopped",
             "reason_exhausted": "Attempts exhausted",
             "forbidden_recent": "Scheduled in the last 24 hours",
@@ -564,6 +572,7 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
             ),
             "action_label": "Üretim içe aktarmalar\u0131n\u0131 incele",
             "heading": "Üretim içe aktarmalar\u0131",
+            "status_review": "Onay bekliyor",
             "status_stopped": "Durduruldu",
             "reason_exhausted": "Deneme s\u0131n\u0131r\u0131na ulaş\u0131ld\u0131",
             "forbidden_recent": "Son 24 saat için planlanan",
@@ -605,6 +614,10 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
         assert "secret-interrupted.csv" not in unfiltered_html
         assert "secret-review.csv" not in unfiltered_html
         assert "secret-internal.csv" not in unfiltered_html
+        unfiltered_rows = {row["id"]: row for row in unfiltered.context["production_imports"]}
+        with translation.override(language):
+            assert str(unfiltered_rows[review_job.pk]["status_label"]) == text["status_review"]
+        assert text["status_review"] in unfiltered_html
         internal_keys = {item.key for item in unfiltered.context["internal_checks"]}
         assert "failed_production_imports" in internal_keys
 

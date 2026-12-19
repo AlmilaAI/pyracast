@@ -614,6 +614,9 @@ msgstr ""
 msgid "Available days"
 msgstr "Verisi olan günler"
 
+msgid "Awaiting confirmation"
+msgstr "Onay bekliyor"
+
 msgid "Awaiting publication"
 msgstr "Yayımlama bekleniyor"
 

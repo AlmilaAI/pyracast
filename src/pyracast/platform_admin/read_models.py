@@ -1122,7 +1122,7 @@ def _calibration_row(run: Any) -> dict[str, Any]:
 PRODUCTION_IMPORT_STATUS_LABELS: Mapping[str, StrPromise] = {
     ProductionImportJobStatus.UPLOADED: gettext_lazy("Uploaded"),
     ProductionImportJobStatus.ANALYSING: gettext_lazy("Analysing"),
-    ProductionImportJobStatus.REVIEW: gettext_lazy("In review"),
+    ProductionImportJobStatus.REVIEW: gettext_lazy("Awaiting confirmation"),
     ProductionImportJobStatus.QUEUED: gettext_lazy("Queued"),
     ProductionImportJobStatus.WRITING: gettext_lazy("Writing"),
     ProductionImportJobStatus.SUCCEEDED: gettext_lazy("Succeeded"),
