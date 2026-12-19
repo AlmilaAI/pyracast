@@ -1097,6 +1097,7 @@ class PublishedSeries(models.Model):
 class MethodIssueOrigin(models.TextChoices):
     LIVE = "live", "Live"
     RETROSPECTIVE = "retrospective", "Retrospective"
+    SHADOW = "shadow", gettext_lazy("Shadow")
 
 
 class MethodIssueStatus(models.TextChoices):
@@ -1250,6 +1251,11 @@ class PlantFactsValidity(models.Model):
         )
 
 
+class MethodIssueQuerySet[M: MethodIssue = MethodIssue, Row = M](models.QuerySet[M, Row]):
+    def customer_visible(self) -> Self:
+        return self.filter(origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.RETROSPECTIVE))
+
+
 class MethodIssue(models.Model):
     capacity = models.ForeignKey(PlantCapacity, on_delete=models.PROTECT)
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
@@ -1279,6 +1285,8 @@ class MethodIssue(models.Model):
     inputs = models.JSONField(default=dict)
     diagnostics = models.JSONField(default=dict)
 
+    objects = MethodIssueQuerySet.as_manager()
+
     class Meta:
         indexes = (
             models.Index(fields=("plant", "reference_at"), name="methodissue_reference_idx"),
@@ -1289,7 +1297,13 @@ class MethodIssue(models.Model):
             ),
             models.UniqueConstraint(
                 fields=("plant", "slot_at", "target_date"),
+                condition=Q(origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.RETROSPECTIVE)),
                 name="methodissue_slot_day_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("plant", "slot_at", "target_date"),
+                condition=Q(origin=MethodIssueOrigin.SHADOW),
+                name="methodissue_shadow_slot_day_uniq",
             ),
             choices_check("status", MethodIssueStatus),
             models.CheckConstraint(
@@ -1323,7 +1337,7 @@ class MethodIssue(models.Model):
             ),
             choices_check("origin", MethodIssueOrigin),
             models.CheckConstraint(
-                condition=Q(origin=MethodIssueOrigin.LIVE)
+                condition=Q(origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.SHADOW))
                 | Q(status=MethodIssueStatus.ISSUED, issued_at__gte=F("cutoff_at")),
                 name="methodissue_retrospective_chk",
             ),

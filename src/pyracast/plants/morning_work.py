@@ -2,6 +2,7 @@ from datetime import datetime
 
 from django.db import models
 from django.db.models import Q
+from django.utils.translation import gettext_lazy
 
 from pyracast.plants.models import Plant, active_plant
 from pyracast.regions.models import approved_at_current_revision
@@ -13,6 +14,7 @@ class SlotStatus(models.TextChoices):
     RUNNING = "running", "Running"
     RETRY = "retry", "Retry"
     SUCCEEDED = "succeeded", "Succeeded"
+    NO_NEW_RUN = "no_new_run", gettext_lazy("No new run")
     FAILED = "failed", "Failed"
     STALE = "stale", "Stale"
 
@@ -20,6 +22,7 @@ class SlotStatus(models.TextChoices):
 class SlotPhase(models.TextChoices):
     WINDOW = "window", "Window"
     CATCH_UP = "catch_up", "Catch-up"
+    SHADOW = "shadow", gettext_lazy("Shadow")
 
 
 MORNING_PHASES = (SlotPhase.WINDOW, SlotPhase.CATCH_UP)

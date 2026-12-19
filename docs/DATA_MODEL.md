@@ -1114,12 +1114,13 @@ erDiagram
 - `methodissue_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_methodissue_update()`
 - `methodissue_issued_at_chk`: `CHECK ("issued_at" >= ("slot_at"))`
 - `methodissue_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
-- `methodissue_origin_chk`: `CHECK ("origin" IN ('live', 'retrospective'))`
+- `methodissue_origin_chk`: `CHECK ("origin" IN ('live', 'retrospective', 'shadow'))`
 - `methodissue_payload_chk`: `CHECK ((("configuration_id" IS NOT NULL AND "outage_scenarios" IS NOT NULL AND "payloads" IS NOT NULL AND "status" = 'issued' AND "steps" IS NOT NULL) OR (NOT ("status" = 'issued') AND "outage_scenarios" IS NULL AND "payloads" IS NULL AND "steps" IS NULL)))`
 - `methodissue_reference_chk`: `CHECK ("reference_at" <= ("slot_at"))`
 - `methodissue_reference_idx`: `INDEX ("plant_id", "reference_at")`
-- `methodissue_retrospective_chk`: `CHECK (("origin" = 'live' OR ("issued_at" >= ("cutoff_at") AND "status" = 'issued')))`
-- `methodissue_slot_day_uniq`: `UNIQUE ("plant_id", "slot_at", "target_date")`
+- `methodissue_retrospective_chk`: `CHECK (("origin" IN ('live', 'shadow') OR ("issued_at" >= ("cutoff_at") AND "status" = 'issued')))`
+- `methodissue_shadow_slot_day_uniq`: `UNIQUE INDEX ("plant_id", "slot_at", "target_date") WHERE "origin" = 'shadow'`
+- `methodissue_slot_day_uniq`: `UNIQUE INDEX ("plant_id", "slot_at", "target_date") WHERE "origin" IN ('live', 'retrospective')`
 - `methodissue_stages_chk`: `CHECK (("stages" IS NULL OR ("status" = 'issued' AND jsonb_typeof("stages") = 'object')))`
 - `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'undeclared_array_direction', 'unsupported_export_limit', 'missing_inverter_capacity', 'unsupported_site_equipment', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
 - `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2', 'open-blend-v3', 'open-blend-v4'))`
@@ -1377,7 +1378,7 @@ erDiagram
 
 - `withdrawalissueimpact_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_withdrawalissueimpact_update()`
 - `withdrawalissueimpact_issue_chk`: `CHECK ("recorded_issue_id" > 0)`
-- `withdrawalissueimpact_issue_origin_chk`: `CHECK ("issue_origin" IN ('live', 'retrospective'))`
+- `withdrawalissueimpact_issue_origin_chk`: `CHECK ("issue_origin" IN ('live', 'retrospective', 'shadow'))`
 - `withdrawalissueimpact_mail_status_chk`: `CHECK ("mail_status" IN ('sent', 'pending', 'none'))`
 - `withdrawalissueimpact_usage_kind_chk`: `CHECK ("usage_kind" IN ('target_weather', 'history_weather', 'facts_source', 'multiple'))`
 - `withdrawalissueimpact_withdrawal_issue_uniq`: `UNIQUE ("withdrawal_id", "recorded_issue_id")`
@@ -1668,6 +1669,7 @@ erDiagram
 - `notificationdelivery_language_chk`: `CHECK ("language" IN ('en', 'tr'))`
 - `notificationdelivery_last_error_chk`: `CHECK ("last_error" IN ('', 'missed_schedule', 'delivery_deadline_exceeded', 'cancelled_by_settings_change', 'schedule_or_authority_changed', 'no_recipients', 'invalid_recipient', 'recipient_limit_exceeded', 'definition_trashed', 'interrupted_send', 'interrupted_connection', 'mail_not_sent', 'mail_configuration_invalid', 'mail_credentials_rejected', 'mail_authorization_revoked', 'mail_rate_limited', 'mail_rejected', 'mail_sender_forbidden', 'mail_preparation_failed', 'mail_outcome_uncertain', 'restored'))`
 - `notificationdelivery_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('sending', 'uncertain')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('sending')))))`
+- `notificationdelivery_no_shadow_issue_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_shadow_delivery_issue()`
 - `notificationdelivery_one_forecast_source_chk`: `CHECK (("snapshot_id" IS NULL OR "method_issue_id" IS NULL))`
 - `notificationdelivery_prepared_at_chk`: `CHECK ((("forecast_complete" IS NULL AND "forecast_kind" = '' AND "prepared_at" IS NULL) OR (NOT ("forecast_kind" = '') AND "prepared_at" IS NOT NULL)))`
 - `notificationdelivery_prepared_format_chk`: `CHECK (("prepared_message" -> 'format') IN ('"xlsx"'::jsonb, '"plain"'::jsonb))`
@@ -3863,9 +3865,9 @@ erDiagram
 - `methodslotjob_check_retry_chk`: `CHECK ((jsonb_typeof("check_retry") = 'object' AND "check_retry" ?& '{check_at,started_at,snapshot_at,weather_ids,runs,outcomes}' AND jsonb_typeof(("check_retry" -> 'check_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'started_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'snapshot_at')) = 'string' AND jsonb_typeof(("check_retry" -> 'weather_ids')) = 'array' AND NOT (jsonb_path_exists(("check_retry" -> 'weather_ids'), '$[*] ? (@.type() != "number")'::jsonpath, '{}', true)) AND jsonb_typeof(("check_retry" -> 'runs')) = 'array' AND NOT (jsonb_path_exists(("check_retry" -> 'runs'), '$[*] ? (@.type() != "object")'::jsonpath, '{}', true)) AND jsonb_typeof(("check_retry" -> 'outcomes')) = 'object'))`
 - `methodslotjob_due_idx`: `INDEX ("status", "available_at")`
 - `methodslotjob_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
-- `methodslotjob_phase_chk`: `CHECK ("phase" IN ('window', 'catch_up'))`
+- `methodslotjob_phase_chk`: `CHECK ("phase" IN ('window', 'catch_up', 'shadow'))`
 - `methodslotjob_plant_slot_uniq`: `UNIQUE ("plant_id", "slot_at")`
-- `methodslotjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'retry', 'succeeded', 'failed', 'stale'))`
+- `methodslotjob_status_chk`: `CHECK ("status" IN ('pending', 'running', 'retry', 'succeeded', 'no_new_run', 'failed', 'stale'))`
 - column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
 
 #### `method_forecasts_outageshadowsample`
