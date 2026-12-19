@@ -189,19 +189,32 @@ def test_an_existing_future_job_waits_and_then_keeps_its_attempt_budget(
         "late-return": (late, 2, 3, "pending", "epias_provider_failure"),
     }[shape]
     jobs = OfficialScheduleJob.objects.filter(mapping=mapping, target_date=DELIVERY_DAY)
-    job = jobs.create(
-        mapping=mapping,
-        target_date=DELIVERY_DAY,
-        available_at=available,
-        retry_until=DAILY_DEADLINE,
-        status=status,
-        attempts=attempts,
-        automatic_returns=returns,
-        last_error=reason,
-        dispatched_at=NOW,
-        lease_token=uuid4() if status == "running" else None,
-        lease_expires_at=NOW + timedelta(minutes=1) if status == "running" else None,
-    )
+    if status == "running":
+        job = jobs.create(
+            mapping=mapping,
+            target_date=DELIVERY_DAY,
+            available_at=available,
+            retry_until=DAILY_DEADLINE,
+            status="running",
+            attempts=attempts,
+            automatic_returns=returns,
+            last_error=reason,
+            dispatched_at=NOW,
+            lease_token=uuid4(),
+            lease_expires_at=NOW + timedelta(minutes=1),
+        )
+    else:
+        assert status == "pending"
+        job = jobs.create(
+            mapping=mapping,
+            target_date=DELIVERY_DAY,
+            available_at=available,
+            retry_until=DAILY_DEADLINE,
+            attempts=attempts,
+            automatic_returns=returns,
+            last_error=reason,
+            dispatched_at=NOW,
+        )
     before = jobs.values().get()
     monkeypatch.setattr(timezone, "now", lambda: EVENING)
     reserved = reserve_official_schedule_jobs(EVENING)

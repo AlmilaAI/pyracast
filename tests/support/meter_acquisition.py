@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -36,14 +36,28 @@ def install_store(monkeypatch: pytest.MonkeyPatch) -> MemoryPeriods:
 
 
 def ready_projection(
-    store: MemoryPeriods, job: EpiasCollectionJob, answer: EpiasDay, now: datetime
+    store: MemoryPeriods,
+    job: EpiasCollectionJob,
+    answer: EpiasDay,
+    now: datetime,
+    *,
+    competing: Collection[tuple[str, int]] = (),
+    expect_next: tuple[str, int] | None = None,
 ) -> None:
+    from tests.support.job_states import complete_meter_requirement
+
     req = job.requirement
     assert req is not None
-    req.generation = 1
-    req.status = "completed"
-    req.save()
-    store.retain(req, Receipt(answer, now))
+    req = complete_meter_requirement(
+        req,
+        now=now,
+        fetch=lambda *_: answer,
+        competing=competing,
+        expect_next=expect_next,
+        extra_live_due=lambda *_: False,
+    )
+    if store.held(req) is None:
+        store.retain(req, Receipt(answer, now))
 
 
 def claim_market_job(
@@ -103,11 +117,20 @@ class FixtureMeter:
         return self.fetch(plant, day)
 
 
-def bind_projection(job: EpiasCollectionJob, *, answered: bool = False) -> MeterRequirement:
+def bind_projection(
+    job: EpiasCollectionJob,
+    *,
+    answered: bool = False,
+    reason: str = "nightly",
+    check_key: str | None = None,
+    competing: Collection[tuple[str, int]] = (),
+    expect_next: tuple[str, int] | None = None,
+) -> MeterRequirement:
     from pyracast.epias import TIMEZONE
     from pyracast.metering.market_calendar import entry_floor
     from pyracast.metering.meter_periods import meter_period_start
     from pyracast.metering.models import MeterCollection, MeterPeriod, MeterSubscription
+    from tests.support.job_states import complete_meter_requirement
 
     link = job.connection
     at = job.scheduled_for
@@ -141,12 +164,18 @@ def bind_projection(job: EpiasCollectionJob, *, answered: bool = False) -> Meter
         period=period,
         scheduled_for=at,
         available_at=at,
-        reason="nightly",
-        check_key=f"nightly:{day}:{period.meterrequirement_set.count()}",
-        status="completed" if answered else "pending",
-        generation=int(answered),
+        reason=reason,
+        check_key=check_key or f"{reason}:{day}:{period.meterrequirement_set.count()}",
     )
     job.requirement = req
     job.subscription = sub
     job.save(update_fields=("subscription", "requirement"))
+    if answered:
+        req = complete_meter_requirement(
+            req,
+            now=at,
+            competing=competing,
+            expect_next=expect_next,
+            extra_live_due=lambda *_: False,
+        )
     return req

@@ -9,6 +9,9 @@ from typing import Literal, NoReturn, cast
 import pytest
 from django.db.models import Q
 
+from pyracast import epias
+from pyracast.background import clock as job_clock
+from pyracast.background.clock import Clock
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import (
     BASE_URL,
@@ -393,6 +396,8 @@ def _complete_meter_requirement(
     with pytest.MonkeyPatch.context() as patch:
         if period_store.store is None:
             patch.setattr(period_store, "store", PlatformMeterStore())
+        patch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+        patch.setattr(epias, "time", vars(job_clock)["time"])
         patch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(answer_fetch))
         acquisition.acquire_meter_period(
             req.pk,
@@ -473,6 +478,8 @@ def _fail_meter_requirement(
     with pytest.MonkeyPatch.context() as patch:
         if period_store.store is None:
             patch.setattr(period_store, "store", PlatformMeterStore())
+        patch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+        patch.setattr(epias, "time", vars(job_clock)["time"])
         patch.setattr(acquisition, "get_epias_client", lambda: _FailingMeter(failure))
         acquisition.acquire_meter_period(
             req.pk,
@@ -740,6 +747,7 @@ def succeed_official_schedule_job(
         )
     client = provider if provider is not None else _schedule_provider_for_job(row, now=now)
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Clock, "elapsed", lambda _clock: 0.0)
         patch.setattr(official_schedules, "get_epias_client", lambda: client)
         run_official_schedule_job(row.pk, now=now, extra_live_due=extra_live_due)
     row.refresh_from_db()
@@ -791,6 +799,7 @@ def supersede_official_schedule_job(
             f"mapping_available={_available(row)!r}"
         )
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Clock, "elapsed", lambda _clock: 0.0)
         patch.setattr(official_schedules, "get_epias_client", _RefusalScheduleProvider)
         run_official_schedule_job(row.pk, now=now, extra_live_due=extra_live_due)
     row.refresh_from_db()
@@ -858,6 +867,7 @@ def await_official_schedule_publication(
     )
     max_iterations = PROVIDER_JOB.max_attempts + len(RETURN_PAUSES)
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Clock, "elapsed", lambda _clock: 0.0)
         patch.setattr(official_schedules, "get_epias_client", lambda: client)
         for _ in range(max_iterations):
             if row.status != EpiasJobStatus.PENDING or at > now:
@@ -911,6 +921,7 @@ def succeed_schedule_discovery_job(
         )
     client = provider if provider is not None else _discovery_provider_for_job(row, now=now)
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Clock, "elapsed", lambda _clock: 0.0)
         patch.setattr(official_schedules, "get_epias_client", lambda: client)
         run_official_schedule_discovery(row.pk, now=now, extra_live_due=extra_live_due)
     row.refresh_from_db()

@@ -23,7 +23,7 @@ from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_directory import (
     run_market_directory_refresh,
 )
-from pyracast.metering.market_priority import DIRECTORY, due_directory_refreshes
+from pyracast.metering.market_priority import DIRECTORY, METER, due_directory_refreshes
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -52,6 +52,7 @@ from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.errors import raises_code
+from tests.support.job_states import complete_meter_requirements
 from tests.support.market_directory import UNRELATED, publish
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_periods import Meter, seed_activation
@@ -63,6 +64,7 @@ from tests.support.trash_operations import (
     sibling,
     sibling_plant,
 )
+from tests.support.workspace_isolation import sample_meter_horizon
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -285,8 +287,24 @@ def test_a_full_market_queue_leaves_acquisition_and_projection_due_until_it_drai
     job = EpiasCollectionJob.objects.get(
         connection=other, target_date=NOW.date(), source_kind="realtime_generation"
     )
+    assert job.requirement_id is not None
+    siblings = list(
+        MeterRequirement.objects.filter(status="pending", background=False)
+        .exclude(pk=job.requirement_id)
+        .order_by("available_at", "pk")
+    )
+    urgent = (
+        MeterRequirement.objects.filter(period__period_start=NOW.date(), status="pending")
+        .exclude(pk=job.requirement_id)
+        .get()
+    )
     ready_projection(
-        install_store(monkeypatch), job, day_data(other_meter.identity, job.target_date), NEXT_NIGHT
+        install_store(monkeypatch),
+        job,
+        day_data(other_meter.identity, job.target_date),
+        NEXT_NIGHT,
+        competing=[(METER, req.pk) for req in siblings],
+        expect_next=(METER, urgent.pk),
     )
     broker = StubBroker()
     actors = register_actors(broker)
@@ -388,6 +406,7 @@ def test_each_group_of_due_feeds_downloads_the_settlement_directory_once(
 def test_due_connections_share_one_settlement_list_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    sample_meter_horizon(monkeypatch)
     system, _, first = connected(monkeypatch)
     second = EpiasConnection.objects.create(
         plant=sibling_plant(system),
@@ -435,7 +454,14 @@ def test_due_connections_share_one_settlement_list_request(
     now = NEXT_NIGHT + timedelta(hours=1)
     enqueue_due_epias_jobs(now=now)
     assert lists == []
-    MeterRequirement.objects.update(status="completed")
+    due_dirs = list(due_directory_refreshes(now).order_by("available_at", "pk"))
+    complete_meter_requirements(
+        MeterRequirement.objects.filter(status="pending"),
+        now=now,
+        extra_live_due=lambda *_: False,
+        competing=[(DIRECTORY, row.pk) for row in due_dirs],
+        expect_next=(DIRECTORY, due_dirs[0].pk) if due_dirs else None,
+    )
     EpiasCollectionJob.objects.update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: now)
     reconcile_market_directory(now)
@@ -453,6 +479,7 @@ def test_due_connections_share_one_settlement_list_request(
 def test_a_failed_settlement_lookup_is_retried_after_a_short_delay(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
+    sample_meter_horizon(monkeypatch)
     _, _, linked = connected(monkeypatch)
     EpiasConnection.objects.update(settlement_checked_at=None)
     lists: list[httpx.Request] = []
@@ -468,7 +495,14 @@ def test_a_failed_settlement_lookup_is_retried_after_a_short_delay(
     failed_at = NEXT_NIGHT + timedelta(hours=1)
     enqueue_due_epias_jobs(now=failed_at)
     assert lists == []
-    MeterRequirement.objects.update(status="completed")
+    due_dirs = list(due_directory_refreshes(failed_at).order_by("available_at", "pk"))
+    complete_meter_requirements(
+        MeterRequirement.objects.filter(status="pending"),
+        now=failed_at,
+        extra_live_due=lambda *_: False,
+        competing=[(DIRECTORY, row.pk) for row in due_dirs],
+        expect_next=(DIRECTORY, due_dirs[0].pk) if due_dirs else None,
+    )
     EpiasCollectionJob.objects.update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: failed_at)
     refresh = publish(DirectoryScope.SETTLEMENT, client, failed_at)

@@ -782,7 +782,10 @@ def _seed_directories(provider_plant_id: int = 7) -> None:
         name = "Public"
 
         def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
-            return (EpiasPlant(provider_plant_id, CODE, self.name, "S"),)
+            return (
+                EpiasPlant(provider_plant_id, CODE, self.name, "S"),
+                EpiasPlant(7, "40X000000000002R", "Other", "O"),
+            )
 
     client = Directory()
     for name in ("Public", "Renamed"):
@@ -949,6 +952,9 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     platform_observations(Point(float(run.latitude), float(run.longitude)))
     from uuid import uuid4
 
+    from pyracast.epias import EpiasError
+    from tests.support.job_states import fail_meter_requirement
+
     feed = MeterCollection.objects.create(
         source_kind="realtime_generation",
         eic="40X000000000002R",
@@ -964,18 +970,20 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         check_key="initial",
         scheduled_for=NOW,
         available_at=NOW,
-        status="failed",
     )
-    tx = MeterTransmission.objects.create(
-        requirement=req, generation=1, token=uuid4(), reserved_at=NOW
+    req = fail_meter_requirement(
+        req,
+        now=NOW,
+        mode="sent_failure",
+        error=EpiasError("epias_response_changed", retryable=False, received=True),
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
     )
-    MeterIncident.objects.create(
-        collection=feed,
-        period=period,
-        fault_kind="response_changed",
-        causal_transmission=tx,
-        opened_at=NOW,
-    )
+    assert MeterTransmission.objects.filter(requirement=req, generation=req.generation).exists()
+    assert MeterIncident.objects.filter(
+        collection=feed, period=period, fault_kind="response_changed"
+    ).exists()
     start, _ = local_day_bounds(facts.history_from, system.binding.timezone)
     hour = timedelta(hours=1)
     import_file(

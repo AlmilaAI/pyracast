@@ -2516,12 +2516,24 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         weather.requests.clear()
         weather.client, weather.admin = verified_admin()
         WeatherHistorySettings.objects.get_or_create()
+        from tests.support.job_states import fail_meter_requirements
+        from tests.support.workspace_isolation import sample_meter_horizon
+
         a = weather.plant("North", first=first)
-        link = weather.connect(a, measured=False)
-        MeterRequirement.objects.filter(
-            period__collection__metersubscription__connection=link,
-            status="pending",
-        ).update(status="failed")
+        with pytest.MonkeyPatch.context() as patch:
+            sample_meter_horizon(patch)
+            link = weather.connect(a, measured=False)
+        fail_meter_requirements(
+            MeterRequirement.objects.filter(
+                period__collection__metersubscription__connection=link,
+                status="pending",
+            ),
+            now=weather.clock.now,
+            mode="sent_failure",
+            extra_live_due=lambda *_: False,
+            competing=(),
+            expect_next=None,
+        )
         EpiasCollectionJob.objects.filter(connection=link).update(status=EpiasJobStatus.FAILED)
         facts = store_facts(
             weather.admin,
@@ -3459,7 +3471,6 @@ def _meter_twin(together: bool) -> dict[str, Any]:
             )
         attach(patch, a.plant, operator, clock.now, Meter(72, 31))
         link = attach(patch, a.plant, operator, clock.now, Meter(72))
-        archived_realtime(a.plant, clock.now, 72)
         from pyracast.epias import EpiasPlant
         from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
         from pyracast.metering.market_directory import _publish, _validated
@@ -3479,6 +3490,7 @@ def _meter_twin(together: bool) -> dict[str, Any]:
             )
 
         publish_realtime()
+        archived_realtime(a.plant, clock.now, 72)
         drain(clock)
         clock.advance(timedelta(days=1, hours=17))
         publish_realtime()

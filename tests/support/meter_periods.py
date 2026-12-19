@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -320,19 +320,30 @@ def snapshot_of(
     )
 
 
-def collected(jobs: Iterable[EpiasCollectionJob], at: datetime) -> None:
+def collected(
+    jobs: Iterable[EpiasCollectionJob],
+    at: datetime,
+    *,
+    competing: Collection[tuple[str, int]] = (),
+    expect_next: tuple[str, int] | None = None,
+) -> None:
     """Store each job as the worker ends a complete reply: succeeded with a complete snapshot of
     every day it covers."""
-    from pyracast.metering.models import MeterPeriod, MeterRequirement
+    from pyracast.metering.models import MeterRequirement
+    from tests.support.job_states import complete_meter_requirements
 
     jobs = list(jobs)
     checks = MeterRequirement.objects.filter(
-        pk__in=[j.requirement_id for j in jobs if j.requirement_id]
+        pk__in=[j.requirement_id for j in jobs if j.requirement_id],
+        status="pending",
     )
-    MeterPeriod.objects.filter(pk__in=checks.values("period_id")).update(
-        coverage_state="complete", latest_checked_at=at, latest_complete_at=at
+    complete_meter_requirements(
+        checks,
+        now=at,
+        extra_live_due=lambda *_: False,
+        competing=competing,
+        expect_next=expect_next,
     )
-    checks.update(status="completed", lease_token=None, lease_expires_at=None, generation=1)
     for job in jobs:
         last = job.period_end_day or job.target_date
         day = job.target_date

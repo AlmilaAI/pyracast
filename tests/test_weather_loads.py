@@ -32,6 +32,8 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem, Kind
+from pyracast.metering.jobs import run_epias_job
+from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -42,6 +44,7 @@ from pyracast.metering.models import (
     MeterRequirement,
     MeterTransmission,
 )
+from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts import weather_feed_planning
 from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
 from pyracast.method_forecasts.weather_feeds import point_fields
@@ -72,8 +75,8 @@ from pyracast.trash import RETENTION, purge_expired, restore_region, trash_regio
 from tests.support.admin_setup import form_fields
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
+from tests.support.job_states import complete_meter_requirements, fail_meter_requirements
 from tests.support.meter_acquisition import install_store
-from tests.support.meter_periods import collected
 from tests.support.method_issues import enrol_capacity, fake_version
 from tests.support.openmeteo import body
 from tests.support.production_changes import edit
@@ -471,7 +474,14 @@ def test_only_private_preparation_waits_for_the_first_current_meter_day(
     plant = weather.plant()
     link = weather.connect(plant, measured=False)
     jobs = EpiasCollectionJob.objects.filter(connection=link)
-    MeterRequirement.objects.filter(epiascollectionjob__in=jobs).update(status="failed")
+    fail_meter_requirements(
+        MeterRequirement.objects.filter(epiascollectionjob__in=jobs, status="pending"),
+        now=weather.clock.now,
+        mode="sent_failure",
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
     original_req = MeterRequirement.objects.get(
         period__collection__metersubscription__connection=link,
         period__collection__source_kind=EpiasSourceKind.REALTIME_GENERATION,
@@ -489,24 +499,51 @@ def test_only_private_preparation_waits_for_the_first_current_meter_day(
     assert "Waiting for production data" in weather.page(plant)
     original = weather.feeds(plant).get()
     assert _allowance(AS_OF) == 0
-    collected(
-        jobs.filter(source_kind=EpiasSourceKind.REALTIME_GENERATION, target_date=TODAY - DAY),
-        weather.clock.now,
-    )
-    original_req.refresh_from_db()
-    assert original_req.status == "failed"
-    assert (
+    next_night = datetime(2026, 12, 11, 1, 0, tzinfo=ZONE).astimezone(UTC)
+    weather.clock.now = next_night
+    enqueue_due_epias_jobs(now=next_night)
+    nightly_reqs = list(
         MeterRequirement.objects.filter(
-            period=original_req.period,
-            status="completed",
-            receipt__isnull=False,
-        )
-        .exclude(pk=original_req.pk)
-        .exists()
+            period__collection__metersubscription__connection=link,
+            period__collection__source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            status="pending",
+            background=False,
+        ).select_related("period")
     )
+    yesterday_req = next(req for req in nightly_reqs if req.period.period_start == TODAY)
+    target_req = next(req for req in nightly_reqs if req.period.period_start == TODAY - DAY)
+    other_fg = list(
+        MeterRequirement.objects.filter(status="pending", background=False)
+        .exclude(pk__in=(yesterday_req.pk, target_req.pk))
+        .order_by("available_at", "pk")
+    )
+    complete_meter_requirements(
+        [yesterday_req, target_req],
+        now=next_night,
+        extra_live_due=lambda *_: False,
+        competing=[(METER, req.pk) for req in other_fg],
+        expect_next=(METER, other_fg[0].pk) if other_fg else None,
+    )
+    for req in (yesterday_req, target_req):
+        projection = EpiasCollectionJob.objects.get(connection=link, requirement=req)
+        assert run_epias_job(projection.pk, now=next_night + SECOND)
+    original_req.refresh_from_db()
+    target_req.refresh_from_db()
+    assert original_req.status == "failed"
+    assert target_req.pk != original_req.pk
+    assert target_req.status == "completed"
+    assert target_req.receipt_id is not None
+    assert EpiasSnapshot.objects.filter(
+        connection=link,
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        target_date=TODAY - DAY,
+        complete=True,
+    ).exists()
+    assert "Waiting for production data" not in weather.page(plant)
     load = _new_load(weather, plant)
     assert (load.entry_first_day, load.opened_at, charged(load)) == (ANNUAL_FLOOR, AS_OF, 0)
     assert load == original
+    assert _allowance(next_night) == 0
     assert weather.requests == []
 
 

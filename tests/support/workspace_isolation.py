@@ -2228,7 +2228,7 @@ def start_weather(patch: pytest.MonkeyPatch | None = None) -> None:
 
 
 def archived_realtime(plant: Plant, now: datetime, identity: int) -> None:
-    from pyracast.metering.models import MeterPeriod
+    from tests.support.job_states import complete_meter_requirements
     from tests.support.meter_periods import snapshot_of
 
     jobs = list(
@@ -2243,15 +2243,14 @@ def archived_realtime(plant: Plant, now: datetime, identity: int) -> None:
     checks = MeterRequirement.objects.filter(
         pk__in=[job.requirement_id for job in jobs if job.requirement_id]
     )
-    MeterPeriod.objects.filter(pk__in=checks.values("period_id")).update(
-        coverage_state="complete", latest_checked_at=now, latest_complete_at=now
-    )
-    checks.update(
-        status="completed",
-        attempt_ended_at=now,
-        lease_token=None,
-        lease_expires_at=None,
-        generation=1,
+    earlier = now - timedelta(hours=1)
+    checks.update(available_at=earlier)
+    complete_meter_requirements(
+        checks,
+        now=earlier,
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
     )
     sample = jobs[0]
     if meter_horizon_sampled():

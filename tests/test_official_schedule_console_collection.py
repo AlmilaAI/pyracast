@@ -10,6 +10,7 @@ from django.utils import timezone
 from django.utils.dateformat import format as format_date
 
 from pyracast.epias import EpiasError
+from pyracast.metering.market_priority import PLAN
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobError,
@@ -31,9 +32,15 @@ from pyracast.metering.official_schedule_scheduler import (
     retry_missed_official_schedules,
 )
 from pyracast.metering.official_schedules import configure_official_schedule
+from pyracast.plants.approval import decide_review
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import NOW, System
+from tests.support.job_states import (
+    await_official_schedule_publication,
+    supersede_official_schedule_job,
+)
 from tests.support.meter_periods import seed_activation
 from tests.support.metering import connect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
@@ -62,15 +69,26 @@ def test_the_console_counts_and_offers_retry_only_from_the_delivery_day(
     mapping = manual_mapping(system, plant)
     delivery_day = TODAY + DAY
     jobs = OfficialScheduleJob.objects.filter(mapping=mapping, target_date=delivery_day)
-    jobs.create(
-        mapping=mapping,
-        target_date=delivery_day,
-        available_at=EVENING,
-        status=status,
-        last_error=EpiasJobError.PROVIDER_FAILURE,
-        retry_until=MIDNIGHT + timedelta(days=1, hours=9),
-        attempts=1,
-    )
+    if status == EpiasJobStatus.FAILED:
+        jobs.create(
+            mapping=mapping,
+            target_date=delivery_day,
+            available_at=EVENING,
+            status=EpiasJobStatus.FAILED,
+            last_error=EpiasJobError.PROVIDER_FAILURE,
+            retry_until=MIDNIGHT + timedelta(days=1, hours=9),
+            attempts=1,
+        )
+    else:
+        assert status == EpiasJobStatus.PENDING
+        jobs.create(
+            mapping=mapping,
+            target_date=delivery_day,
+            available_at=EVENING,
+            last_error=EpiasJobError.PROVIDER_FAILURE,
+            retry_until=MIDNIGHT + timedelta(days=1, hours=9),
+            attempts=1,
+        )
     client, operator = verified_admin()
     plan_url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     overview_url = reverse("admin:index")
@@ -567,13 +585,31 @@ def test_missed_dates_show_five_per_reason_and_retry_all_days(
     failed = tuple(TODAY - offset * DAY for offset in range(7))
     unpublished = tuple(TODAY - (offset + 7) * DAY for offset in range(6))
     OfficialScheduleJob.objects.bulk_create(
-        OfficialScheduleJob(mapping=mapping, target_date=day, available_at=NOW, status=status)
-        for status, days in (
-            (EpiasJobStatus.FAILED, failed),
-            (EpiasJobStatus.AWAITING_PUBLICATION, unpublished),
+        OfficialScheduleJob(
+            mapping=mapping,
+            target_date=day,
+            available_at=NOW,
+            status=EpiasJobStatus.FAILED,
         )
-        for day in days
+        for day in failed
     )
+    unpub_jobs = OfficialScheduleJob.objects.bulk_create(
+        OfficialScheduleJob(
+            mapping=mapping,
+            target_date=day,
+            available_at=NOW - timedelta(hours=2),
+        )
+        for day in unpublished
+    )
+    for idx, unpub_job in enumerate(unpub_jobs):
+        pending_rest = unpub_jobs[idx + 1 :]
+        await_official_schedule_publication(
+            unpub_job,
+            now=NOW,
+            partial=False,
+            competing=[(PLAN, row.pk) for row in pending_rest],
+            expect_next=(PLAN, pending_rest[0].pk) if pending_rest else None,
+        )
     client, _ = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     html = client.get(url).content.decode()
@@ -619,13 +655,30 @@ def test_an_older_day_with_a_manual_mapping_today_shows_progress_only_if_it_can_
             "available_at": NOW,
         },
     )
-    OfficialScheduleJob.objects.create(
-        mapping=automatic,
-        target_date=TODAY - DAY,
-        status=status,
-        available_at=NOW,
-        retry_until=NOW + DAY,
-    )
+    if status == EpiasJobStatus.FAILED:
+        OfficialScheduleJob.objects.create(
+            mapping=automatic,
+            target_date=TODAY - DAY,
+            status=EpiasJobStatus.FAILED,
+            available_at=NOW,
+            retry_until=NOW + DAY,
+        )
+    else:
+        assert status == EpiasJobStatus.SUPERSEDED
+        sup_job = OfficialScheduleJob.objects.create(
+            mapping=automatic,
+            target_date=TODAY - DAY,
+            available_at=NOW,
+            retry_until=NOW + DAY,
+        )
+        if reason == OfficialScheduleDiscoveryError.UNMATCHED:
+            assert decide_review(system.admin, plant.region_id, "suspend", reason="Supersede")
+            supersede_official_schedule_job(sup_job, now=NOW, competing=(), expect_next=None)
+            approve_region(
+                system.admin, plant.region_id, system.binding.pk, NOW, verified_market_code=False
+            )
+        else:
+            supersede_official_schedule_job(sup_job, now=NOW, competing=(), expect_next=None)
     client, _ = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     html = client.get(url).content.decode()

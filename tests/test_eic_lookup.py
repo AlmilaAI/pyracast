@@ -45,6 +45,7 @@ from pyracast.metering.code_state import (
     workspace_code_state,
 )
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
+from pyracast.metering.market_controls import stop_official_resource
 from pyracast.metering.market_directory import request_directory_refresh
 from pyracast.metering.models import (
     EicVerification,
@@ -55,6 +56,7 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
     MarketAccount,
+    OfficialResource,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSource,
@@ -63,6 +65,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_discovery import run_official_schedule_discovery
 from pyracast.metering.official_schedule_scheduler import eligible_collection_mappings
+from pyracast.metering.official_schedules import revoke_official_schedule
 from pyracast.metering.operations import connect_epias
 from pyracast.metering.plant_codes import connect_accepted_proposal
 from pyracast.notifications.models import NotificationDelivery
@@ -93,6 +96,10 @@ from tests.support.concurrency import (
 )
 from tests.support.domain import make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.job_states import (
+    succeed_official_schedule_job,
+    succeed_schedule_discovery_job,
+)
 from tests.support.official_schedule import stored_snapshot
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
@@ -1697,12 +1704,12 @@ def test_a_legacy_enabled_feed_survives_an_unrelated_edit_or_proposing_its_eic(
         pms_plant_id=971,
     )
     stored_snapshot(mapping, NOW.date(), NOW)
-    OfficialScheduleJob.objects.create(
+    job = OfficialScheduleJob.objects.create(
         mapping=mapping,
         target_date=NOW.date(),
         available_at=NOW,
-        status=EpiasJobStatus.SUCCEEDED,
     )
+    succeed_official_schedule_job(job, now=NOW, competing=(), expect_next=None)
     scheduler.enqueue_connection(linked, NOW, initial=True)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     initial = dict(jobs.values_list("pk", "status"))
@@ -1799,11 +1806,21 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
     admin, operator = verified_admin()
     approve(plant, admin)
     linked = legacy_connection(plant, operator, stored_settlement)
-    ScheduleDiscoveryJob.objects.create(
+    discovery = ScheduleDiscoveryJob.objects.create(
         connection_revision=EpiasConnectionRevision.objects.get(connection=linked),
         available_at=NOW,
-        status=EpiasJobStatus.SUCCEEDED,
     )
+    succeed_schedule_discovery_job(discovery, now=NOW, competing=(), expect_next=None)
+    assert revoke_official_schedule(
+        OfficialScheduleMapping.objects.get(plant=plant).pk, actor=operator
+    )
+    for resource in OfficialResource.objects.all():
+        stop_official_resource(
+            resource.pk,
+            actor=operator,
+            expected_revision=resource.revision,
+            reason="Clear unrelated official resource",
+        )
     scheduler.enqueue_connection(linked, NOW, initial=True)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     expected = dict(jobs.values_list("pk", "status"))

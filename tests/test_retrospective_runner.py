@@ -22,7 +22,13 @@ from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import ACTORS
 from pyracast.db import read_snapshot, violated_constraint
 from pyracast.forecasts.models import CollectionJob, DispatcherStatus
-from pyracast.metering.market_priority import METER, leading
+from pyracast.metering.market_priority import (
+    DIRECTORY,
+    DISCOVERY,
+    METER,
+    due_directory_refreshes,
+    leading,
+)
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
@@ -53,6 +59,11 @@ from pyracast.trash import trash_region
 from pyracast.update_clock import morning_of, update_windows
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.domain import System
+from tests.support.job_states import (
+    complete_meter_requirement,
+    complete_meter_requirements,
+    succeed_schedule_discovery_job,
+)
 from tests.support.meter_acquisition import install_store
 from tests.support.metering import connect
 from tests.support.method_issues import (
@@ -74,6 +85,7 @@ from tests.support.retrospective import (
     retrospective_plant,
 )
 from tests.support.trash_operations import sibling_plant
+from tests.support.workspace_isolation import sample_meter_horizon
 
 if TYPE_CHECKING:
     from pytest_django.fixtures import DjangoAssertNumQueries
@@ -273,11 +285,19 @@ def test_the_phase_yields_to_metering_that_can_be_published_now(
 ) -> None:
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
-    meter = connect(plant, system.admin)
+    with pytest.MonkeyPatch.context() as patch:
+        sample_meter_horizon(patch)
+        meter = connect(plant, system.admin)
     jobs = MeterRequirement.objects.filter(epiascollectionjob__connection=meter)
     job = jobs.order_by("pk").first()
     assert job is not None
-    jobs.exclude(pk=job.pk).update(status="completed")
+    complete_meter_requirements(
+        jobs.exclude(pk=job.pk),
+        now=NOW,
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
     jobs.filter(pk=job.pk).update(
         available_at=NOW + timedelta(days=1) if state == "future" else NOW,
         background=False,
@@ -297,10 +317,18 @@ def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes
     system, _, facts = site
     unit = request_days(system, facts).units.get()
     other = sibling_plant(system)
-    meter = connect(other, system.admin)
+    with pytest.MonkeyPatch.context() as patch:
+        sample_meter_horizon(patch)
+        meter = connect(other, system.admin)
     jobs = MeterRequirement.objects.filter(epiascollectionjob__connection=meter)
     job = jobs.earliest("pk")
-    jobs.exclude(pk=job.pk).update(status="completed")
+    complete_meter_requirements(
+        jobs.exclude(pk=job.pk),
+        now=NOW,
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
     jobs.filter(pk=job.pk).update(available_at=NOW, retry_until=None, background=False)
     for done in jobs.exclude(pk=job.pk).select_related("period"):
         assert done.receipt_id is not None
@@ -315,8 +343,13 @@ def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes
     dispatcher.dispatch_epias(register_actors(StubBroker()), now=NOW)
     job.refresh_from_db()
     assert (job.status, job.lease_token, job.lease_expires_at) == ("pending", None, None)
-    jobs.filter(pk=job.pk).update(status="completed")
-    job.refresh_from_db()
+    job = complete_meter_requirement(
+        job,
+        now=NOW,
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
     assert job.receipt_id is not None
     assert job.period.coverage_state == "complete"
     assert leading(NOW) is None
@@ -342,11 +375,19 @@ def make_live_retry(system: System, plant: Plant, kind: str, due: datetime) -> N
         slot = pending_slot(plant, NOW)
         type(slot).objects.filter(pk=slot.pk).update(status="retry", available_at=due)
     else:
-        meter = connect(plant, system.admin)
+        with pytest.MonkeyPatch.context() as patch:
+            sample_meter_horizon(patch)
+            meter = connect(plant, system.admin)
         jobs = MeterRequirement.objects.filter(epiascollectionjob__connection=meter).order_by("pk")
         job = jobs.first()
         assert job is not None
-        jobs.exclude(pk=job.pk).update(status="completed")
+        complete_meter_requirements(
+            jobs.exclude(pk=job.pk),
+            now=NOW,
+            extra_live_due=lambda *_: False,
+            competing=(),
+            expect_next=None,
+        )
         jobs.filter(pk=job.pk).update(
             attempts=1,
             available_at=due,
@@ -1027,11 +1068,22 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
     unit.refresh_from_db()
     assert unit.dispatched_at is None
 
-    MeterRequirement.objects.update(status="completed")
-    production.update(status=EpiasJobStatus.SUCCEEDED)
-    ScheduleDiscoveryJob.objects.filter(pk=discovery.pk).update(
-        status=EpiasJobStatus.SUCCEEDED, dispatched_at=None
+    complete_meter_requirements(
+        MeterRequirement.objects.filter(status="pending", background=False),
+        now=now,
+        extra_live_due=lambda *_: False,
+        competing=[(DISCOVERY, discovery.pk)],
+        expect_next=(DISCOVERY, discovery.pk),
     )
+    due_dirs = list(due_directory_refreshes(now).order_by("available_at", "pk"))
+    succeed_schedule_discovery_job(
+        discovery,
+        now=now,
+        extra_live_due=lambda *_: False,
+        competing=[(DIRECTORY, item.pk) for item in due_dirs],
+        expect_next=(DIRECTORY, due_dirs[0].pk) if due_dirs else None,
+    )
+    production.update(status=EpiasJobStatus.SUCCEEDED)
     actor = broker.get_actor(RETROSPECTIVE_UNIT.actor)
     assert publish_background(actor) == 1
     assert queued(broker, "retrospective") == [unit.pk]

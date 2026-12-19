@@ -27,6 +27,7 @@ from pyracast.metering.market_controls import (
     reopen_official_resource,
     stop_official_resource,
 )
+from pyracast.metering.market_priority import PUBLICATION
 from pyracast.metering.models import (
     MarketAccount,
     OfficialAttempt,
@@ -63,6 +64,7 @@ from pyracast.plants.models import Plant
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System
+from tests.support.job_states import supersede_official_schedule_job
 from tests.support.metering import connect
 from tests.support.official_schedule_jobs import MOVED_UNIT, TODAY, UNIT, JobProvider, refused
 from tests.support.plant_operations import make_plant
@@ -1028,7 +1030,12 @@ def test_stop_during_retryable_failure_suppresses_all_ordinary_work(
     resource = OfficialResource.objects.get()
     row = OfficialRequest.objects.get(resource=resource)
     provider = JobProvider()
-    OfficialScheduleJob.objects.filter(pk=job.pk).update(status="superseded")
+    supersede_official_schedule_job(
+        job,
+        now=NOW,
+        competing=[(PUBLICATION, row.pk)],
+        expect_next=(PUBLICATION, row.pk),
+    )
 
     def stop() -> None:
         stop_official_resource(
@@ -1446,8 +1453,17 @@ def test_plans_continues_past_unit_failure_binds_by_identity_and_stops_on_deadli
     from pyracast.metering.official_evidence import UnitIdentity
     from pyracast.metering.official_publications import OfficialPublications
 
-    _, _, provider, job = _job(monkeypatch, 0, 1)
-    OfficialScheduleJob.objects.filter(pk=job.pk).update(status="superseded")
+    system, _, provider, job = _job(monkeypatch, 0, 1)
+    assert revoke_official_schedule(job.mapping_id, actor=system.admin)
+    pending_pubs = list(
+        OfficialRequest.objects.filter(status="pending").order_by("available_at", "pk")
+    )
+    supersede_official_schedule_job(
+        job,
+        now=NOW,
+        competing=[(PUBLICATION, item.pk) for item in pending_pubs],
+        expect_next=(PUBLICATION, pending_pubs[0].pk) if pending_pubs else None,
+    )
     identities = (
         UnitIdentity(UNIT.organization_id, UNIT.uevcb_id, UNIT.uevcb_eic),
         UnitIdentity(MOVED_UNIT.organization_id, MOVED_UNIT.uevcb_id, MOVED_UNIT.uevcb_eic),

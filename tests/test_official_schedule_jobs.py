@@ -26,7 +26,7 @@ from pyracast.epias import (
 from pyracast.metering import official_schedule_scheduler, official_schedules
 from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_admission import SOURCE_LOCK, finish_permit, grant, may_claim, reserve
-from pyracast.metering.market_priority import CONSOLE, METER
+from pyracast.metering.market_priority import CONSOLE, METER, PLAN
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobError,
@@ -69,6 +69,7 @@ from pyracast.platform_admin import official_schedules as schedules_console
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction, paused_in
 from tests.support.domain import NOW, System
+from tests.support.job_states import await_official_schedule_publication
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.meter_periods import record_settlement_identity, seed_activation
@@ -698,12 +699,19 @@ def test_archived_terminal_or_unavailable_job_reconciles_without_a_provider_call
     system, plant, provider = setup
     mapping = manual_mapping(system, plant)
     far_past = TODAY - 6 * DAY
-    queue_official_schedule_backfill(system.admin, plant.pk, far_past, TODAY - DAY, now=NOW)
+    queue_official_schedule_backfill(
+        system.admin, plant.pk, far_past, TODAY - DAY, now=NOW - timedelta(hours=2)
+    )
     rows = list(OfficialScheduleJob.objects.filter(mapping=mapping).order_by("target_date"))
     stored_snapshot(mapping, rows[0].target_date, NOW, digest="0" * 64)
-    rows[1].status = EpiasJobStatus.AWAITING_PUBLICATION
-    rows[1].last_error = EpiasJobError.PARTIAL_DATA
-    rows[1].save()
+    siblings = [rows[0], *rows[2:]]
+    rows[1] = await_official_schedule_publication(
+        rows[1],
+        now=NOW,
+        partial=True,
+        competing=[(PLAN, row.pk) for row in siblings],
+        expect_next=(PLAN, min(siblings, key=lambda row: row.pk).pk),
+    )
     OfficialScheduleJob.objects.filter(pk=rows[2].pk).update(
         retry_until=NOW, status=EpiasJobStatus.FAILED, last_error=EpiasJobError.PROVIDER_FAILURE
     )
