@@ -22,6 +22,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import ACTORS
 from pyracast.db import read_snapshot, violated_constraint
 from pyracast.forecasts.models import CollectionJob, DispatcherStatus
+from pyracast.metering.market_priority import METER, leading
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
@@ -301,6 +302,12 @@ def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes
     job = jobs.earliest("pk")
     jobs.exclude(pk=job.pk).update(status="completed")
     jobs.filter(pk=job.pk).update(available_at=NOW, retry_until=None, background=False)
+    for done in jobs.exclude(pk=job.pk).select_related("period"):
+        assert done.receipt_id is not None
+        assert done.period.coverage_state == "complete"
+    winner = leading(NOW)
+    assert winner is not None
+    assert (winner.kind, winner.work_id) == (METER, job.pk)
     assert live_work_open(NOW)
     assert decide_review(system.admin, other.region_id, "suspend", reason="Verify the meter")
 
@@ -309,6 +316,10 @@ def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes
     job.refresh_from_db()
     assert (job.status, job.lease_token, job.lease_expires_at) == ("pending", None, None)
     jobs.filter(pk=job.pk).update(status="completed")
+    job.refresh_from_db()
+    assert job.receipt_id is not None
+    assert job.period.coverage_state == "complete"
+    assert leading(NOW) is None
     assert not live_work_open(NOW)
     actor = MagicMock()
     assert publish_background(actor) == 1

@@ -40,6 +40,7 @@ from pyracast.metering.models import (
     EpiasSourceKind,
     MeterCollection,
     MeterRequirement,
+    MeterTransmission,
 )
 from pyracast.method_forecasts import weather_feed_planning
 from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
@@ -471,6 +472,13 @@ def test_only_private_preparation_waits_for_the_first_current_meter_day(
     link = weather.connect(plant, measured=False)
     jobs = EpiasCollectionJob.objects.filter(connection=link)
     MeterRequirement.objects.filter(epiascollectionjob__in=jobs).update(status="failed")
+    original_req = MeterRequirement.objects.get(
+        period__collection__metersubscription__connection=link,
+        period__collection__source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        period__period_start=TODAY - DAY,
+    )
+    assert original_req.status == "failed"
+    assert MeterTransmission.objects.filter(requirement=original_req, status="settled").exists()
     jobs.filter(source_kind=EpiasSourceKind.SETTLEMENT_INJECTION).update(
         status=EpiasJobStatus.FAILED
     )
@@ -484,6 +492,17 @@ def test_only_private_preparation_waits_for_the_first_current_meter_day(
     collected(
         jobs.filter(source_kind=EpiasSourceKind.REALTIME_GENERATION, target_date=TODAY - DAY),
         weather.clock.now,
+    )
+    original_req.refresh_from_db()
+    assert original_req.status == "failed"
+    assert (
+        MeterRequirement.objects.filter(
+            period=original_req.period,
+            status="completed",
+            receipt__isnull=False,
+        )
+        .exclude(pk=original_req.pk)
+        .exists()
     )
     load = _new_load(weather, plant)
     assert (load.entry_first_day, load.opened_at, charged(load)) == (ANNUAL_FLOOR, AS_OF, 0)

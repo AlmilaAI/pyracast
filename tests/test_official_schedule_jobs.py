@@ -32,6 +32,7 @@ from pyracast.metering.models import (
     EpiasJobError,
     EpiasJobStatus,
     MarketAccount,
+    OfficialResource,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialScheduleMapping,
@@ -77,7 +78,7 @@ from tests.support.metering import (
     day_data,
     run_admitted_epias_job,
 )
-from tests.support.official_schedule import stored_snapshot
+from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import (
     MIDNIGHT,
     MOVED_UNIT,
@@ -1384,6 +1385,27 @@ def test_an_earlier_historical_plan_becoming_due_displaces_an_outstanding_reserv
     assert not run_official_schedule_job(later.pk, now=NOW)
     assert provider.requests == []
     assert reserve_official_schedule_jobs(NOW) == [earlier.pk]
+
+
+def test_collect_official_schedule_propagates_publication_clock_to_resource_opening(
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, provider = setup
+    day = TODAY - DAY
+    mapping = automatic_mapping(system, plant, day, NOW, unit=UNIT)
+    assert not OfficialResource.objects.filter(uevcb_eic=UNIT.uevcb_eic).exists()
+    job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=day, available_at=NOW)
+    wall = NOW + timedelta(days=30)
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    monkeypatch.setattr(timezone, "now", lambda: wall)
+    provider.retrieved_at = NOW
+
+    assert run_official_schedule_job(job.pk, now=NOW)
+
+    resource = OfficialResource.objects.get(uevcb_eic=UNIT.uevcb_eic)
+    assert resource.opened_at == NOW
+    assert resource.opened_at != wall
 
 
 def test_a_direct_delivery_with_a_later_daily_deadline_yields_to_the_closing_plan(

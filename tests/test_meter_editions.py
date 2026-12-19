@@ -39,6 +39,7 @@ from pyracast.metering.jobs import (
     reconcile_completed_meter_jobs,
 )
 from pyracast.metering.market_checks import stored_meter_hours
+from pyracast.metering.market_priority import METER, leading
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -52,6 +53,7 @@ from pyracast.metering.models import (
     MeterRequest,
     MeterRequirement,
     MeterSend,
+    MeterTransmission,
     MeterWithdrawal,
 )
 from pyracast.metering.periods import (
@@ -1196,6 +1198,16 @@ def test_confirmed_withdrawal_masks_effective_readers_and_preserves_historical_i
     ids = repair_connection(link, config, NEXT_NIGHT)
     MeterRequirement.objects.filter(reason="nightly", status="pending").update(status="completed")
     repair = EpiasCollectionJob.objects.get(pk__in=ids, target_date=day)
+    nightly_reqs = list(MeterRequirement.objects.filter(reason="nightly"))
+    assert nightly_reqs
+    assert all(nightly.status == "failed" for nightly in nightly_reqs)
+    assert all(
+        MeterTransmission.objects.filter(requirement=nightly, status="settled").exists()
+        for nightly in nightly_reqs
+    )
+    winner = leading(NEXT_NIGHT)
+    assert winner is not None
+    assert (winner.kind, winner.work_id) == (METER, repair.requirement_id)
     assert not collect(repair, daily(job, "3"), NEXT_NIGHT)
     repair.refresh_from_db()
     assert repair.status == "superseded"
