@@ -607,3 +607,69 @@ def test_latest_comparison_without_production_falls_back_to_yesterday(
     [day] = series_reads.read("performance")["days"]
     assert day["date"] == local_day(-1).isoformat()
     assert day["reason"] == "production_not_in_yet"
+
+
+def test_comparison_falls_back_from_15_to_60_with_identical_scores_and_no_fault(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    from copy import deepcopy
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.method_forecasts.plan_replay import verified_plan_replays
+    from pyracast.plants.performance import plant_production_comparison, production_comparison
+
+    read = series_reads
+    read.meter(-1, 0, by_hour={hour: float(a) for hour, (a, _, _) in enumerate(DECEMBER_HOURS, 7)})
+    issue = read.issue(
+        -1,
+        issued_at=_morning(-1),
+        power_mw=0,
+        by_hour={hour: float(f) for hour, (_, f, _) in enumerate(DECEMBER_HOURS, 7)},
+    )
+    assert issue.payloads is not None
+    assert issue.outage_scenarios is not None
+    stored_again(
+        issue,
+        payloads={"60": deepcopy(issue.payloads["60"])},
+        outage_scenarios={"60": deepcopy(issue.outage_scenarios["60"])},
+    )
+    day = local_day(-1)
+    caplog.clear()
+    baseline = production_comparison(
+        read.plant,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=60,
+    )
+    fallback = production_comparison(
+        read.plant,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=15,
+    )
+    assert fallback == baseline | {"evaluated_at": fallback["evaluated_at"]}
+
+    plant_baseline = plant_production_comparison(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=60,
+    )
+    plant_fallback = plant_production_comparison(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=15,
+    )
+    assert plant_fallback == plant_baseline | {"evaluated_at": plant_fallback["evaluated_at"]}
+    assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]

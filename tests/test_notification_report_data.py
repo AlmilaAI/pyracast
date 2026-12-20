@@ -275,3 +275,118 @@ def test_the_sent_workbook_lists_the_daylight_hours_of_both_days_under_the_total
             assert start < end
             assert start < sunset
             assert end > sunrise
+
+
+def test_mail_composition_falls_back_from_15_to_60_and_freezes_interval(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    stable_workbook: None,
+) -> None:
+    from pyracast.notifications.mail import render_message
+    from pyracast.notifications.models import PreparedMessageKind
+    from pyracast.notifications.presentation import present_report
+    from pyracast.notifications.reminder_slot import published_days
+    from pyracast.notifications.report_data import report_context
+    from tests.support.invariants import stored_again
+
+    system, plant, delivery, facts = method_email
+    selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    assert selected.payloads is not None
+    selected.payloads["60"]["resolution_minutes"] = 60
+    stored_again(selected, payloads={"60": selected.payloads["60"]})
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
+    incident(system, plant, SLOT - timedelta(hours=2), None)
+
+    prepared_60 = compose(delivery, SLOT, resolution_minutes=60)
+    prepared_15 = compose(delivery, SLOT, resolution_minutes=15)
+    assert prepared_60.context["resolution_minutes"] == 60
+    assert prepared_15.context["resolution_minutes"] == 15
+    tomorrow_15 = cast(list[dict[str, Any]], prepared_15.context["days"])[1]
+    assert tomorrow_15["normal"]["resolution_minutes"] == 60
+    assert tomorrow_15["outage"]["resolution_minutes"] == 60
+    assert len(tomorrow_15["normal"]["intervals"]) == 24
+    assert len(tomorrow_15["outage"]["intervals"]) == 24
+
+    days = published_days(delivery, plant.pk, SLOT)
+    ctx_15 = report_context(delivery, days, plant=plant, known_at=SLOT, resolution_minutes=15)
+    assert ctx_15 == prepared_15.context
+
+    report = present_report(prepared_15.context, prepared_at=SLOT, stale=False)
+    assert report.resolution_minutes == 15
+    assert report.days[1].resolution_minutes == 60
+
+    msg_60 = render_message(
+        delivery,
+        prepared_60.context,
+        prepared_at=SLOT,
+        stale=prepared_60.kind == PreparedMessageKind.SAVED_COMPLETE,
+    )
+    msg_15 = render_message(
+        delivery,
+        prepared_15.context,
+        prepared_at=SLOT,
+        stale=prepared_15.kind == PreparedMessageKind.SAVED_COMPLETE,
+    )
+    assert msg_15.subject == msg_60.subject
+    assert msg_15.body == msg_60.body
+    assert msg_15.alternatives == msg_60.alternatives
+    assert msg_15.attachments == msg_60.attachments
+
+
+def test_mail_report_serves_quarter_intervals_and_decodes_legacy_context(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+) -> None:
+    from copy import deepcopy
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.notifications.presentation import present_report
+    from pyracast.notifications.reminder_slot import published_days
+    from pyracast.notifications.report_data import report_context
+    from pyracast.notifications.workbook import build_workbook
+    from tests.support.invariants import stored_again
+
+    _, plant, delivery, facts = method_email
+    selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    assert selected.payloads is not None
+    hourly = deepcopy(selected.payloads["60"])
+    hourly["resolution_minutes"] = 60
+    start, end = local_day_bounds(TOMORROW, "Europe/Istanbul")
+    daylight_start = start + timedelta(hours=9)
+    daylight_end = daylight_start + timedelta(hours=2)
+    step = timedelta(minutes=15)
+    quarter_rows = []
+    cursor = start
+    while cursor < end:
+        stop = cursor + step
+        energy = 12.5 if daylight_start <= cursor < daylight_end else 0.0
+        quarter_rows.append(
+            {
+                "start": cursor.isoformat(),
+                "end": stop.isoformat(),
+                "energy_mwh": energy,
+                "complete": True,
+            }
+        )
+        cursor = stop
+    quarter_payload = deepcopy(hourly)
+    quarter_payload["resolution_minutes"] = 15
+    quarter_payload["intervals"] = quarter_rows
+    stored_again(selected, payloads={"15": quarter_payload, "60": hourly})
+
+    days = published_days(delivery, plant.pk, SLOT)
+    ctx_15 = report_context(delivery, days, plant=plant, known_at=SLOT, resolution_minutes=15)
+    report = present_report(ctx_15, prepared_at=SLOT, stale=False)
+    assert report.resolution_minutes == 15
+    assert report.days[1].resolution_minutes == 15
+    assert len(report.days[1].intervals) == 8
+
+    book = load_workbook(BytesIO(build_workbook(report)))
+    (sheet,) = book.worksheets
+    cells = [[cell.value for cell in row] for row in sheet.iter_rows()]
+    heading = next(row for row, values in enumerate(cells) if values[0] == "Hourly values")
+    quarter_data_rows = [
+        row
+        for row in cells[heading + 1 :]
+        if isinstance(row[0], datetime) and isinstance(row[1], datetime) and row[1] - row[0] == step
+    ]
+    assert len(quarter_data_rows) == 8

@@ -666,3 +666,12 @@ def test_a_shared_basis_omits_unrecorded_limits_and_history(
         else:
             assert text.count("History from: 15 Nov 2026") == (count if first else 0)
             assert "History used" not in text
+
+
+def test_present_report_defaults_legacy_frozen_context_to_60_minutes() -> None:
+    legacy = context(payload())
+    assert "resolution_minutes" not in legacy
+    report = present_report(legacy, prepared_at=START, stale=False)
+    assert report.resolution_minutes == 60
+    assert report.days[0].resolution_minutes == 60
+    assert report.days[1].resolution_minutes == 60

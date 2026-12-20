@@ -395,3 +395,14 @@ def test_expired_location_purge_removes_issuance_before_protected_history(
     assert purge_expired(NOW + RETENTION) == {"plants": 1, "regions": 1}
     assert not ForecastIssuance.objects.exists()
     assert not ForecastSnapshot.objects.filter(pk=source.pk).exists()
+
+
+def test_archive_issuance_writes_only_60_minute_payload_and_scenario(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    source = snapshot_for(system, DAY, collected_at=NOW)
+    issuance = freeze(source, plant)
+    assert set(issuance.payloads) == {"60"}
+    assert set(issuance.outage_scenarios) == {"60"}
+    assert issuance.model_version == issuance.payloads["60"]["model_version"]

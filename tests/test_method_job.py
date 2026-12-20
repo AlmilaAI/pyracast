@@ -103,6 +103,27 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     assert len(inputs) == 2
 
 
+def test_method_issuance_writes_only_60_minute_payload_and_scenario(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    fake_version(monkeypatch)
+    weather_transport(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    deliver_method_issue(pending_slot(plant).pk)
+    saved = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
+    assert len(saved) == 3
+    for row in saved:
+        assert row.payloads is not None
+        assert row.outage_scenarios is not None
+        assert set(row.payloads) == {"60"}
+        assert set(row.outage_scenarios) == {"60"}
+
+
 @pytest.mark.parametrize("binding_timezone", ["Europe/Istanbul", "UTC"])
 def test_issued_days_and_outage_scenarios_use_the_region_daylight(
     monkeypatch: pytest.MonkeyPatch, binding_timezone: str

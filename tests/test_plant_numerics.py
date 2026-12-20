@@ -410,6 +410,62 @@ def test_invalid_bounds_resolution_and_overlap_rejected() -> None:
         )
 
 
+def test_forecast_accepts_quarter_hours_and_refuses_30_minutes() -> None:
+    end = START + timedelta(days=1)
+    step = timedelta(minutes=15)
+    quarters = tuple(
+        PowerInterval(START + index * step, START + (index + 1) * step, float(index % 10 + 1))
+        for index in range(96)
+    )
+    result = forecast(quarters, start=START, end=end, resolution_minutes=15, limit_mw=100)
+    assert result["resolution_minutes"] == 15
+    assert result["complete"] is True
+    records = cast(list[dict[str, object]], result["intervals"])
+    assert len(records) == 96
+    assert all(
+        datetime.fromisoformat(cast(str, row["end"]))
+        - datetime.fromisoformat(cast(str, row["start"]))
+        == step
+        for row in records
+    )
+    expected_energy = sum(cast(float, item.power_mw) * 0.25 for item in quarters)
+    assert result["energy_mwh"] == pytest.approx(expected_energy)
+    assert sum(cast(float, row["energy_mwh"]) for row in records) == pytest.approx(expected_energy)
+    assert "uniform_mean_proration" not in cast(list[str], result["quality_flags"])
+    with pytest.raises(ValueError, match="15 or 60"):
+        forecast((), start=START, end=end, resolution_minutes=30, limit_mw=100)
+    with pytest.raises(ValueError, match="15 or 60"):
+        forecast((), start=START, end=end, resolution_minutes=True, limit_mw=100)
+
+
+@pytest.mark.parametrize(("month", "day", "quarters"), [(3, 29, 92), (10, 25, 100)])
+def test_dst_quarter_forecast_emits_92_and_100_utc_intervals(
+    month: int, day: int, quarters: int
+) -> None:
+    zone = ZoneInfo("Europe/Berlin")
+    start = datetime(2026, month, day, tzinfo=zone).astimezone(UTC)
+    end = datetime(2026, month, day + 1, tzinfo=zone).astimezone(UTC)
+    step = timedelta(minutes=15)
+    pieces = tuple(
+        PowerInterval(start + index * step, start + (index + 1) * step, 12.0)
+        for index in range(quarters)
+    )
+    result = forecast(pieces, start=start, end=end, resolution_minutes=15, limit_mw=100)
+    assert result["resolution_minutes"] == 15
+    records = cast(list[dict[str, object]], result["intervals"])
+    assert len(records) == quarters
+    starts = [datetime.fromisoformat(cast(str, row["start"])) for row in records]
+    ends = [datetime.fromisoformat(cast(str, row["end"])) for row in records]
+    assert len(set(starts)) == quarters
+    assert starts[0] == start
+    assert ends[-1] == end
+    assert all(
+        left_end == right_start for left_end, right_start in zip(ends[:-1], starts[1:], strict=True)
+    )
+    assert result["energy_mwh"] == pytest.approx(quarters * 3.0)
+    assert "uniform_mean_proration" not in cast(list[str], result["quality_flags"])
+
+
 @pytest.mark.parametrize("days", [7, 10, 30])
 def test_known_factor_is_shrunk_and_evaluated_on_future_days(days: int) -> None:
     result = fit_calibration(_samples(days), timezone="UTC", normalization_mw=100, limit_mw=100)

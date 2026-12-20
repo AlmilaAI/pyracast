@@ -216,3 +216,98 @@ def test_rounding_helpers_respect_custom_display_quantum() -> None:
         "matched_hours": 1,
         "hourly_mae_mwh": 0.004,
     }
+
+
+def _quarter_interval(start: datetime, energy: object) -> dict[str, Any]:
+    return {
+        "start": start.isoformat(),
+        "end": (start + timedelta(minutes=15)).isoformat(),
+        "energy_mwh": energy,
+    }
+
+
+def test_quarter_hour_accuracy_converts_energy_error_to_power_unit() -> None:
+    from pyracast.plants.compared_hours import ComparedHour, hourly_accuracy
+
+    quarters = tuple(
+        ComparedHour(
+            _at(10 + idx * 0.25),
+            _at(10 + (idx + 1) * 0.25),
+            measured_energy_mwh=1.0,
+            predicted_energy_mwh=1.25,
+            provisional_production=False,
+        )
+        for idx in range(4)
+    )
+    assert hourly_accuracy(quarters) == {"matched_hours": 4, "hourly_mae_mwh": 1.0}
+
+
+def test_quarter_comparison_matches_quarters_and_coarsens_forecast_without_splitting_meter() -> (
+    None
+):
+    from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
+
+    intervals = [_quarter_interval(_at(10 + idx * 0.25), 1.25) for idx in range(4)]
+    quarter_slots = tuple(_slot(10 + idx * 0.25, 10 + (idx + 1) * 0.25, 1.0) for idx in range(4))
+    quarter_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), 4.0, True, quarter_slots)
+    matched = compared_hours(intervals, quarter_day, resolution_minutes=15)
+    assert len(matched) == 4
+    assert all(row.end - row.start == timedelta(minutes=15) for row in matched)
+    assert [row.error_mwh for row in matched] == [0.25, 0.25, 0.25, 0.25]
+    assert hourly_accuracy(matched) == {"matched_hours": 4, "hourly_mae_mwh": 1.0}
+
+    half_slots = (_slot(10, 10.5, 2.0), _slot(10.5, 11, 2.0))
+    half_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), 4.0, True, half_slots)
+    at_half = compared_hours(intervals, half_day, resolution_minutes=15)
+    assert len(at_half) == 2
+    assert all(row.end - row.start == timedelta(minutes=30) for row in at_half)
+    assert [row.predicted_energy_mwh for row in at_half] == [2.5, 2.5]
+    assert [row.measured_energy_mwh for row in at_half] == [2.0, 2.0]
+    assert [row.error_mwh for row in at_half] == [0.5, 0.5]
+    assert hourly_accuracy(at_half) == {"matched_hours": 2, "hourly_mae_mwh": 1.0}
+
+    hour_slots = (_slot(10, 11, 4.0),)
+    hour_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), 4.0, True, hour_slots)
+    at_hour = compared_hours(intervals, hour_day, resolution_minutes=15)
+    assert len(at_hour) == 1
+    assert at_hour[0].end - at_hour[0].start == HOUR
+    assert at_hour[0].predicted_energy_mwh == 5.0
+    assert at_hour[0].measured_energy_mwh == 4.0
+    assert at_hour[0].error_mwh == 1.0
+    assert hourly_accuracy(at_hour) == {"matched_hours": 1, "hourly_mae_mwh": 1.0}
+
+
+@pytest.mark.parametrize(("day", "quarters"), [(date(2026, 3, 29), 92), (date(2026, 10, 25), 100)])
+def test_quarter_comparison_matches_92_and_100_dst_intervals_by_utc_instant(
+    day: date, quarters: int
+) -> None:
+    from pyracast.plants.compared_hours import compared_hours
+
+    zone = ZoneInfo("Europe/Berlin")
+    start = datetime.combine(day, time.min, zone).astimezone(UTC)
+    step = timedelta(minutes=15)
+    instants = [start + index * step for index in range(quarters + 1)]
+    boundaries = list(pairwise(instants))
+    slots = tuple(
+        NativeSlot(
+            begin.astimezone(zone),
+            end.astimezone(zone),
+            {"energy_mwh": float(index), "quality": "valid", "provisional": False},
+        )
+        for index, (begin, end) in enumerate(boundaries)
+    )
+    intervals = [
+        _quarter_interval(begin, float(index)) for index, (begin, _) in enumerate(boundaries)
+    ]
+    production = NativeProductionDay(
+        day,
+        ((instants[0].astimezone(zone), instants[-1].astimezone(zone)),),
+        None,
+        False,
+        slots,
+    )
+    compared = compared_hours(intervals, production, resolution_minutes=15)
+    assert len(compared) == quarters
+    assert [row.start for row in compared] == instants[:-1]
+    assert len({row.start for row in compared}) == quarters
+    assert all(row.error_mwh == 0.0 for row in compared)
