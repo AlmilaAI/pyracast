@@ -1,6 +1,7 @@
 import logging
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
+from math import fsum
 from typing import Any
 
 import pytest
@@ -478,20 +479,20 @@ def test_production_reads_support_15_30_60_sum_complete_only_and_preserve_native
     assert [
         row["effective"]["energy_mwh"] if row["effective"] else None
         for row in body_15["intervals"][:8]
-    ] == pytest.approx([0.1, 0.2, 0.3, 0.4, 0.5, 0.5, 0.5, None])
+    ] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.5, 0.5, None]
 
     grid_30 = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
     assert grid_30["resolution_minutes"] == 30
     assert len(grid_30["intervals"]) == 48
-    assert grid_30["intervals"][0]["effective"]["energy_mwh"] == pytest.approx(0.3)
-    assert grid_30["intervals"][1]["effective"]["energy_mwh"] == pytest.approx(0.7)
-    assert grid_30["intervals"][2]["effective"]["energy_mwh"] == pytest.approx(1.0)
+    assert grid_30["intervals"][0]["effective"]["energy_mwh"] == fsum((0.1, 0.2))
+    assert grid_30["intervals"][1]["effective"]["energy_mwh"] == fsum((0.3, 0.4))
+    assert grid_30["intervals"][2]["effective"]["energy_mwh"] == 1.0
     assert grid_30["intervals"][3]["effective"] is None
 
     grid_60 = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=60)
     assert grid_60["resolution_minutes"] == 60
     assert len(grid_60["intervals"]) == 24
-    assert grid_60["intervals"][0]["effective"]["energy_mwh"] == pytest.approx(1.0)
+    assert grid_60["intervals"][0]["effective"]["energy_mwh"] == 1.0
     assert grid_60["intervals"][1]["effective"] is None
 
     native = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
@@ -499,7 +500,7 @@ def test_production_reads_support_15_30_60_sum_complete_only_and_preserve_native
     assert native["intervals"][0]["ends_at"] - native["intervals"][0]["starts_at"] == timedelta(
         hours=1
     )
-    assert native["intervals"][0]["effective"]["energy_mwh"] == pytest.approx(1.0)
+    assert native["intervals"][0]["effective"]["energy_mwh"] == 1.0
     assert native["intervals"][1]["effective"] is None
 
 
@@ -590,9 +591,9 @@ def test_dst_quarter_production_history_emits_92_and_100_intervals_with_midnight
     assert rows[-1]["ends_at"] == end
     assert len({row["starts_at"] for row in rows}) == quarters
     assert all(left["ends_at"] == right["starts_at"] for left, right in pairwise(rows))
-    assert all(row["effective"]["energy_mwh"] == pytest.approx(0.25) for row in rows)
+    assert all(row["effective"]["energy_mwh"] == 0.25 for row in rows)
     assert result["days"][0]["complete"] is True
-    assert result["days"][0]["total_mwh"] == pytest.approx(quarters * 0.25)
+    assert result["days"][0]["total_mwh"] == quarters * 0.25
 
     previous_day = day - timedelta(days=1)
     previous = production_history(
@@ -600,4 +601,4 @@ def test_dst_quarter_production_history_emits_92_and_100_intervals_with_midnight
     )
     assert previous["intervals"][-1]["starts_at"] == start - q
     assert previous["intervals"][-1]["ends_at"] == start
-    assert previous["intervals"][-1]["effective"]["energy_mwh"] == pytest.approx(9.0)
+    assert previous["intervals"][-1]["effective"]["energy_mwh"] == 9.0

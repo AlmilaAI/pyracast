@@ -384,10 +384,21 @@ def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None
             },
         ],
     )
+    from pyracast.plants.forecasting import power_intervals
+    from pyracast.plants.numerics import MODEL_VERSION
+    from tests.support.method_issues import rows_at
+
     publish_snapshot(snapshot)
     stored = ForecastIssuance.objects.get(snapshot=snapshot)
+    rows = rows_at(configuration.plant_id, snapshot.collected_at)
+    assert [
+        interval.power_mw
+        for interval in power_intervals(
+            snapshot, configuration, model_version=MODEL_VERSION, rows=rows
+        )
+    ] == [1.0, 0.2]
     assert set(stored.payloads) == {"60"}
-    assert stored.payloads["60"]["intervals"][0]["energy_mwh"] == pytest.approx(0.35)
+    assert stored.payloads["60"]["intervals"][0]["energy_mwh"] == 0.5 * 0.5 + 0.2 * 0.5
     query = f"{detail}forecast/?date={target.isoformat()}"
     quarter = client.get(query + "&resolution_minutes=15")
     hour = client.get(query + "&resolution_minutes=60")

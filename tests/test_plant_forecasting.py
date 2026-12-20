@@ -40,11 +40,20 @@ def test_native_clipping_zero_missingness_and_immutable_issuance(
     source.normalized_intervals[0]["power_kw"] = 120 / 130
     source.normalized_intervals[1]["power_kw"] = 80 / 130
     stored_again(source)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    rows = rows_at(plant.pk, source.collected_at)
+    assert [
+        interval.power_mw
+        for interval in power_intervals(
+            source, configuration, model_version=MODEL_VERSION, rows=rows
+        )[:2]
+    ] == [120.0, 80.0]
     publish_snapshot(source)
     issuance = ForecastIssuance.objects.get(plant=plant, snapshot=source)
     numerical = issuance.payloads["60"]
-    assert numerical["energy_mwh"] == pytest.approx(90)
-    assert numerical["intervals"][0]["energy_mwh"] == pytest.approx(90)
+    assert numerical["energy_mwh"] == 90.0
+    assert numerical["intervals"][0]["energy_mwh"] == 90.0
     assert numerical["intervals"][1]["energy_mwh"] == 0
     assert numerical["complete"]
     assert "geometry_not_modeled" in numerical["quality_flags"]
@@ -169,7 +178,10 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
     assert stored.configuration_id != revised.current_configuration_id
     assert stored.payloads == original
     assert set(stored.payloads) == {"60"}
-    assert stored.payloads["60"]["energy_mwh"] == original["60"]["energy_mwh"]
+    assert stored.payloads["60"]["energy_mwh"] == 24 * (0.4 * 130.0)
+    assert stored.payloads["60"]["energy_mwh"] == sum(
+        row["energy_mwh"] for row in stored.payloads["60"]["intervals"]
+    )
 
 
 def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) -> None:

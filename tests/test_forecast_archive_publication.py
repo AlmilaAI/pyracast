@@ -69,7 +69,10 @@ def test_collection_publishes_electricity_without_an_archive_read(
     assert issuance.published_at == snapshot.available_at
     assert issuance.published_at == ForecastResult.objects.get(snapshot=snapshot).published_at
     assert set(issuance.payloads) == {"60"}
-    assert issuance.payloads["60"]["energy_mwh"] is not None
+    assert issuance.payloads["60"]["energy_mwh"] == 24 * (0.4 * 130.0)
+    assert issuance.payloads["60"]["energy_mwh"] == sum(
+        row["energy_mwh"] for row in issuance.payloads["60"]["intervals"]
+    )
     assert not RequestAttempt.objects.filter(purpose="forecast").exists()
     original = issuance.payloads
     assert not collect(snapshot.job_id, FakeAdapter(), calculate, MORNING)

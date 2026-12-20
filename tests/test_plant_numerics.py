@@ -429,8 +429,8 @@ def test_forecast_accepts_quarter_hours_and_refuses_30_minutes() -> None:
         for row in records
     )
     expected_energy = sum(cast(float, item.power_mw) * 0.25 for item in quarters)
-    assert result["energy_mwh"] == pytest.approx(expected_energy)
-    assert sum(cast(float, row["energy_mwh"]) for row in records) == pytest.approx(expected_energy)
+    assert result["energy_mwh"] == expected_energy
+    assert sum(cast(float, row["energy_mwh"]) for row in records) == expected_energy
     assert "uniform_mean_proration" not in cast(list[str], result["quality_flags"])
     with pytest.raises(ValueError, match="15 or 60"):
         forecast((), start=START, end=end, resolution_minutes=30, limit_mw=100)
@@ -462,7 +462,7 @@ def test_dst_quarter_forecast_emits_92_and_100_utc_intervals(
     assert all(
         left_end == right_start for left_end, right_start in zip(ends[:-1], starts[1:], strict=True)
     )
-    assert result["energy_mwh"] == pytest.approx(quarters * 3.0)
+    assert result["energy_mwh"] == quarters * 3.0
     assert "uniform_mean_proration" not in cast(list[str], result["quality_flags"])
 
 

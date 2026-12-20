@@ -11,7 +11,7 @@ from pyracast.plants import tracking
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.capacity import Row
-from pyracast.plants.forecasting import forecast_payload, power_limit
+from pyracast.plants.forecasting import forecast_payload, power_intervals, power_limit
 from pyracast.plants.incident_forecasts import incident_scenario
 from pyracast.plants.models import CalibrationRun, ForecastIssuance, Plant, PlantConfiguration
 from pyracast.plants.numerics import MODEL_VERSION
@@ -100,27 +100,27 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
     limit = power_limit(configuration, Row(1, DAY, 100.0, 130.0))
     assert limit is not None
     rows = rows_at(configuration.plant_id, snapshot.collected_at)
-    half_hour_powers = [
-        min(
-            limit,
-            reference_power_mw(
-                configuration,
-                datetime.fromisoformat(row["start"]),
-                datetime.fromisoformat(row["end"]),
-                row["power_kw"],
-                model_version=default,
-                dc_capacity_mw=130.0,
-                rows=rows,
-            ),
+    native_powers = [
+        reference_power_mw(
+            configuration,
+            datetime.fromisoformat(row["start"]),
+            datetime.fromisoformat(row["end"]),
+            row["power_kw"],
+            model_version=default,
+            dc_capacity_mw=130.0,
+            rows=rows,
         )
         for row in snapshot.normalized_intervals
     ]
-    assert _powers(payload) == pytest.approx(
-        [
-            (half_hour_powers[index] + half_hour_powers[index + 1]) / 2
-            for index in range(0, len(half_hour_powers), 2)
-        ]
-    )
+    assert [
+        interval.power_mw
+        for interval in power_intervals(snapshot, configuration, model_version=default, rows=rows)
+    ] == native_powers
+    half_hour_powers = [min(limit, power) for power in native_powers]
+    assert _powers(payload) == [
+        half_hour_powers[index] * 0.5 + half_hour_powers[index + 1] * 0.5
+        for index in range(0, len(half_hour_powers), 2)
+    ]
     history(system, plant)
     run = request_run(system, plant)
     assert run_calibration(run.pk, NOW)
