@@ -666,10 +666,13 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     from pyracast.accounts.authorization import Member
-    from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind
+    from pyracast.incidents.open_losses import (
+        OpenLossPrompt,
+        OpenLossQuestionKind,
+        open_loss_prompts_known_at,
+    )
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
     from pyracast.irradiance import local_day_bounds
-    from pyracast.notifications import report_data
     from tests.support.method_issues import count_stations
 
     system, _ = configured()
@@ -713,15 +716,16 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     # 1. DatabaseError during first-preparation open-loss lookup propagates and retries after lease.
     (db_delivery_id,) = enqueue_due(SLOT)
     db_delivery = NotificationDelivery.objects.get(pk=db_delivery_id)
-    original_prompts = report_data.open_loss_prompts_known_at
     db_failures = [OperationalError("Database unavailable during open-loss lookup.")]
 
     def fail_db_once(plant_id: int, known_at: datetime, tz_name: str) -> tuple[OpenLossPrompt, ...]:
         if db_failures:
             raise db_failures.pop()
-        return original_prompts(plant_id, known_at, tz_name)
+        return open_loss_prompts_known_at(plant_id, known_at, tz_name)
 
-    monkeypatch.setattr(report_data, "open_loss_prompts_known_at", fail_db_once)
+    monkeypatch.setattr(
+        "pyracast.notifications.report_data.open_loss_prompts_known_at", fail_db_once
+    )
     monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
     caplog.clear()
     with replying(lambda _: None) as sent:
