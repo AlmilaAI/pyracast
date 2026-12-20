@@ -821,7 +821,6 @@ def test_production_proposal_approval_preserves_mwh_energy_bit_for_bit(
 ) -> None:
     from pyracast.plants.production_changes import ObservationInput
     from tests.support.production_files import import_file
-
     case = make_request_case(monkeypatch)
     cfg = case.plant.current_configuration
     assert cfg is not None

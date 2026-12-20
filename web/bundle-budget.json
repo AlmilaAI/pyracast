@@ -2,7 +2,7 @@
     "tolerancePercent": 1,
     "firstLoad": {
         "/app": 680379,
-        "/app/w/[tenantId]": 714682,
+        "/app/w/[tenantId]": 723487,
         "/app/w/[tenantId]/plants/[siteId]/[section]": 824838
     },
     "onDemand": {
@@ -19,9 +19,10 @@
         "PlantCode": 7645,
         "RegimeSection": 29303,
         "PlantOnboarding": 43165,
+        "NewWorkspaceDialog": 5233,
         "copyState": 7747,
-        "english": 84375,
-        "turkish": 91250
+        "english": 85263,
+        "turkish": 92237
     },
-    "otherOnDemand": 36137
+    "otherOnDemand": 37387
 }

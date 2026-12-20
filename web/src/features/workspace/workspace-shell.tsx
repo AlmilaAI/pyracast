@@ -1,6 +1,7 @@
 "use client";
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import {
     createContext,
@@ -8,16 +9,25 @@ import {
     useContext,
     useEffect,
     useId,
+    useState,
     useTransition,
     type ReactNode,
 } from "react";
 import type { Tenant } from "@/lib/api";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
+import { workspaceLabel } from "@/lib/identity";
 import { useNavigate } from "@/lib/leave-guard";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { contactEmail } from "@/lib/public-metadata";
 import { keys } from "@/lib/api/keys";
-import { answerSentAt, cadence, QueryOwner, useApiList } from "@/lib/api/query";
+import {
+    answerSentAt,
+    cadence,
+    QueryOwner,
+    useApiList,
+    useRefresh,
+} from "@/lib/api/query";
 import { routes, screenOf, type Screen } from "@/lib/routes";
 import {
     confirmAnswer,
@@ -40,9 +50,17 @@ import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
 import { InstallApp } from "./install-app";
 import { SupportWorkspace } from "./support-workspace";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
+import type { PaginatedTenantList } from "./workspace-opening";
+
+const NewWorkspaceDialog = dynamic(() =>
+    import("./new-workspace-dialog").then(
+        (module) => module.NewWorkspaceDialog,
+        sectionUnavailable,
+    ),
+);
 
 const Workspace = createContext<{
-    tenant?: Tenant;
+    workspace?: { tenant: Tenant; tenantLabel: string };
     member?: Tenant;
     user: SessionUser;
     navigating: boolean;
@@ -55,13 +73,17 @@ function useWorkspaceContext() {
 }
 
 export function useWorkspace() {
-    const { tenant, user } = useWorkspaceContext();
-    if (!tenant) throw new Error("A workspace screen needs a workspace.");
-    return { tenant, user };
+    const { workspace, user } = useWorkspaceContext();
+    if (!workspace) throw new Error("A workspace screen needs a workspace.");
+    return {
+        tenant: workspace.tenant,
+        tenantLabel: workspace.tenantLabel,
+        user,
+    };
 }
 
 export function useOptionalWorkspace() {
-    return useWorkspaceContext().tenant;
+    return useWorkspaceContext().workspace?.tenant;
 }
 
 export function useWorkspaceMembership() {
@@ -199,6 +221,12 @@ function Shell({
         tenantId === undefined
             ? chooseWorkspace(rows)
             : rows.find((row) => row.id === tenantId);
+    const workspace = tenant
+        ? { tenant, tenantLabel: workspaceLabel(rows, tenant, t("workspace")) }
+        : undefined;
+    const tenantLabel = workspace?.tenantLabel;
+    const refresh = useRefresh();
+    const [creatingWorkspace, setCreatingWorkspace] = useState(false);
     const canManage = tenant?.role === "admin";
     const pendingCount = canManage ? (tenant?.pending_review_count ?? 0) : 0;
     const unreadCount = tenant?.unread_outcome_count ?? 0;
@@ -215,6 +243,21 @@ function Shell({
         startNavigation(() => {
             navigate(target);
         });
+    const handleWorkspaceCreated = (
+        created: Tenant,
+        merged: PaginatedTenantList,
+    ) => {
+        tenants.replace(merged);
+        void refresh.tenants();
+        rememberWorkspace(created.id);
+        if (created.id === tenantId) setCreatingWorkspace(false);
+        go(routes.portfolio(created.id));
+    };
+    const handleOpenExistingWorkspace = (id: number) => {
+        rememberWorkspace(id);
+        if (id === tenantId) setCreatingWorkspace(false);
+        go(routes.portfolio(id));
+    };
     const entry = (active: boolean) => ({
         className: active ? "active" : "",
         "aria-current": active ? ("page" as const) : undefined,
@@ -252,31 +295,48 @@ function Shell({
                 {!user.is_platform_account && (
                     <>
                         <div className="workspace-label">{t("workspace")}</div>
-                        <label className="tenant-select">
-                            <span className="sr-only">{t("workspace")}</span>
-                            <select
-                                value={tenant?.id ?? ""}
-                                onChange={(event) => {
-                                    const next = rows.find(
-                                        (row) =>
-                                            row.id ===
-                                            Number(event.target.value),
-                                    );
-                                    if (next) go(switchTarget(screen, next));
-                                }}
+                        <div className="workspace-switcher">
+                            <label className="tenant-select">
+                                <span className="sr-only">
+                                    {t("workspace")}
+                                </span>
+                                <select
+                                    value={tenant?.id ?? ""}
+                                    onChange={(event) => {
+                                        const next = rows.find(
+                                            (row) =>
+                                                row.id ===
+                                                Number(event.target.value),
+                                        );
+                                        if (next)
+                                            go(switchTarget(screen, next));
+                                    }}
+                                >
+                                    {!tenant && (
+                                        <option value="">
+                                            {t("noWorkspaces")}
+                                        </option>
+                                    )}
+                                    {rows.map((row) => (
+                                        <option key={row.id} value={row.id}>
+                                            {workspaceLabel(
+                                                rows,
+                                                row,
+                                                t("workspace"),
+                                            )}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            <button
+                                type="button"
+                                className="workspace-new"
+                                disabled={navigating}
+                                onClick={() => setCreatingWorkspace(true)}
                             >
-                                {!tenant && (
-                                    <option value="">
-                                        {t("noWorkspaces")}
-                                    </option>
-                                )}
-                                {rows.map((row) => (
-                                    <option key={row.id} value={row.id}>
-                                        {row.name}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
+                                {t("newWorkspace")}
+                            </button>
+                        </div>
                     </>
                 )}
                 {tenant?.role === "viewer" && (
@@ -377,7 +437,7 @@ function Shell({
                         {t("workspace")} <span className="separator">/</span>{" "}
                         <strong>{title}</strong>
                     </span>
-                    <span className="topbar-label">{tenant?.name}</span>
+                    <span className="topbar-label">{tenantLabel}</span>
                 </header>
                 <main
                     id="main"
@@ -400,7 +460,7 @@ function Shell({
                     >
                         <Workspace
                             value={{
-                                tenant,
+                                workspace,
                                 member: visit ? undefined : tenant,
                                 user,
                                 navigating,
@@ -434,7 +494,26 @@ function Shell({
                                         {children}
                                     </Suspense>
                                 ) : tenantId === undefined ? (
-                                    <Empty page title={t("noWorkspace")}>
+                                    <Empty
+                                        page
+                                        title={t("noWorkspace")}
+                                        action={
+                                            !user.is_platform_account && (
+                                                <button
+                                                    type="button"
+                                                    className="button"
+                                                    disabled={navigating}
+                                                    onClick={() =>
+                                                        setCreatingWorkspace(
+                                                            true,
+                                                        )
+                                                    }
+                                                >
+                                                    {t("newWorkspace")}
+                                                </button>
+                                            )
+                                        }
+                                    >
                                         {t("contactAdmin", {
                                             contact: contactEmail,
                                         })}
@@ -449,6 +528,17 @@ function Shell({
                     </WorkspaceCapabilities>
                 </main>
             </div>
+            {!user.is_platform_account && creatingWorkspace && (
+                <NewWorkspaceDialog
+                    open
+                    tenantsData={tenants.data}
+                    rows={rows}
+                    reloadTenants={tenants.reload}
+                    onClose={() => setCreatingWorkspace(false)}
+                    onCreated={handleWorkspaceCreated}
+                    onOpenWorkspace={handleOpenExistingWorkspace}
+                />
+            )}
         </div>
     );
 }

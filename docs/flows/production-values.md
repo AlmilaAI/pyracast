@@ -38,19 +38,18 @@ The plants application owns entered values and file imports.
   proposals require current, removable revisions; exact retries return the original by idempotency key.
 - Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Manual edits and proposals parse exact decimals, enforce `hourly_step` in MWh regardless of unit
-  (exempting untouched energy on quality-only edits, replays and approvals), refuse `>= 1e9` MWh,
-  and store `numeric(15,6)` MWh (1 Wh, half away from zero; `-0` → `0`). The editor shows
-  `hourly_decimals`, sends typed values unrounded, and keeps untouched MWh verbatim on quality-only
-  edits.
+  (exempting untouched energy on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store
+  `numeric(15,6)` MWh (1 Wh, half away from zero; `-0` → `0`). The editor shows fixed `hourly_decimals`,
+  sends typed values unrounded and keeps untouched MWh verbatim on quality-only edits.
 
 ## File imports
 
-- Workspace admins upload one CSV or `.xlsx` per plant at a time; the worker reads it whole first.
-  Times use plant-local time; explicit offsets distinguish repeated hours. Semicolon CSV and Excel text accept
-  decimal commas and unambiguous points like `0.250`, refusing `12.345`. Numeric Excel cells keep their value.
-  Energy or mean power converts from the exact decimal to `numeric(15,6)` MWh (1 Wh, half away from
-  zero; `-0` → `0`). Only a unique capacity match preselects; low-output
-  columns keep their unit; single time columns require a start/end choice. Review shows the inclusive local
+- Workspace admins upload one CSV or `.xlsx` per plant; the worker reads it whole first. Times use
+  plant-local time; explicit offsets distinguish repeated hours. Semicolon CSV and Excel text accept decimal
+  commas and unambiguous points (`0.250`), refusing `12.345`. Numeric Excel cells keep their value. Energy or
+  mean power converts from exact decimals to `numeric(15,6)` MWh (1 Wh, half away from zero; `-0` → `0`). Only
+  a unique capacity match preselects; low-output columns keep their unit; single time columns require a
+  start/end choice. Review shows the inclusive local date
   range with gaps; midnight-ending intervals belong to the prior day. Conflicting meter points stop import.
   EN/TR exports preserve status and source; mixed statuses fail.
 - Support can review imports and download refused rows during a visit; editing enabled is required to upload
@@ -72,8 +71,8 @@ The plants application owns entered values and file imports.
 ## CSV download
 
 - The browser exports screen columns without a request or audit using `display_units` (`Actual (kWh)` /
-  `Actual (MWh)`). Intervals write unquoted `.`-decimal numbers at storage scale (3 kWh or 6 MWh decimals,
-  half away from zero) so re-uploads keep 1 Wh readings. Omit
-  provenance, internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with one apostrophe unless
-  it is a plain signed number; import strips it.
+  `Actual (MWh)`). Intervals round half away from zero at storage scale (3 kWh or 6 MWh decimals), written
+  without trailing zeros as unquoted `.`-decimal numbers so re-uploads keep 1 Wh readings. Omit provenance,
+  internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with one apostrophe unless it is a plain
+  signed number; import strips it.
 - Refused-rows downloads include stable reason codes and translated headings and reasons.

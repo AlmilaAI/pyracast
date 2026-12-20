@@ -61,10 +61,11 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - API figures stay in MW/MWh; `PlantOutput`, `PerformanceOutput`, `PlantDaysOutput` and `ChangeRequestOutput`
   carry `display_units` (wire keys `hourly_step` and `hourly_decimals`). Open editors bind unit and decimals
   and guard ambiguous thousands separators.
-- Interval displays and Forecast/Comparison exports show fixed `hourly_decimals`; totals show fixed
+- Interval displays, mails and Excel exports show fixed `hourly_decimals`; totals show fixed
   `summary_decimals` (summed unrounded and rounded once, so totals may differ from shown rows without
-  adjustment or note). Production CSVs write storage scale (3 kWh, 6 MWh decimals). All surfaces round half
-  away from zero from exact shifted decimal text.
+  adjustment or note). Forecast CSVs are rounded at `hourly_decimals` and production CSVs at storage scale
+  (3 kWh, 6 MWh decimals), both written without trailing zeros. All surfaces round half away from zero from
+  exact shifted decimal text.
 
 ## Location
 - Service continues during a proposed move. Approval changes the site and requires renewed review.

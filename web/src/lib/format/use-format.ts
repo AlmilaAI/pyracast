@@ -5,6 +5,7 @@ import {
     formatArrayPower,
     formatComputed,
     formatEditableDecimal,
+    formatEditableHourly,
     formatHourly,
     formatHourlyQuantity,
     formatPanelPower,
@@ -53,6 +54,8 @@ export function useFormat() {
             ) => formatRecordedQuantityScaled(locale, value, unit, scale),
             editableDecimal: (value: number | null | undefined) =>
                 formatEditableDecimal(locale, value),
+            editableHourly: (value: number, units: HourlyPolicy) =>
+                formatEditableHourly(locale, value, units),
             computed: (value: unknown) => formatComputed(locale, value),
             panelPower: (
                 value: number,

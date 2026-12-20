@@ -639,6 +639,8 @@ def test_comparison_hourly_display_uses_hourly_decimals_without_changing_scores_
     assert plan_hour["actual_energy_mwh"] == 1.234
     assert plan_hour["forecast_energy_mwh"] == 1.236
     assert plan_hour["planned_energy_mwh"] == 1.227
+    assert day["hourly_mae_mwh"] == 0.01
+    assert answer["hourly_mae_mwh"] == 0.01
     assert plan["forecast_hourly_mae_mwh"] == 0.01
     assert plan["plan_hourly_mae_mwh"] == 0.00
     assert answer["plan_comparison"]["forecast_hourly_error_sum_mwh"] == 0.11

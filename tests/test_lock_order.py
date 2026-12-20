@@ -42,6 +42,7 @@ from pyracast.plants.models import CalibrationRun, Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.preparation import prepare_requested_calibrations
+from pyracast.regions.workspaces import open_workspace
 from tests.support.calibration_automation import evaluated_run, import_fit_history
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system
@@ -379,6 +380,18 @@ def test_removing_an_account_that_is_no_member_of_the_workspace_locks_no_account
 
     assert PERSON not in order.locked
     assert "accounts_tenant" in order.locked
+    assert order.late == []
+
+
+def test_opening_a_workspace_locks_only_the_account() -> None:
+    system = make_system()
+
+    with lock_order() as order:
+        membership = open_workspace(system.member, "Second workspace")
+
+    assert membership.role == WorkspaceRole.ADMIN
+    assert PERSON in order.locked
+    assert order.row_locks == [[PERSON]]
     assert order.late == []
 
 

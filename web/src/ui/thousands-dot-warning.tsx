@@ -10,6 +10,19 @@ import { Notice } from "@/ui/ui";
 
 type ConfigTranslate = ReturnType<typeof useTranslations<"PlantConfiguration">>;
 
+function formatWholeChoice(
+    whole: string,
+    format: ReturnType<typeof useFormat>,
+    decimals?: number,
+): string {
+    return decimals === undefined
+        ? format.recorded(Number(whole))
+        : format.editableHourly(Number(whole), {
+              scale: 1,
+              hourly_decimals: decimals,
+          });
+}
+
 function formatChoice(
     value: number,
     format: ReturnType<typeof useFormat>,
@@ -41,7 +54,7 @@ export function thousandsDotText(
     const whole =
         decimals === undefined
             ? issue.whole
-            : formatChoice(Number(issue.whole), format, decimals);
+            : formatWholeChoice(issue.whole, format, decimals);
     if (!allowDecimal)
         return t(
             issue.kind === "single_comma"
@@ -117,8 +130,8 @@ export function ThousandsDotWarning({
                             onClick={() => onUseWhole(issue.whole)}
                         >
                             {t("confirmWholeValue", {
-                                whole: formatChoice(
-                                    Number(issue.whole),
+                                whole: formatWholeChoice(
+                                    issue.whole,
                                     format,
                                     decimals,
                                 ),

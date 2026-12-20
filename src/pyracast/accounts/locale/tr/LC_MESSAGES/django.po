@@ -72,11 +72,11 @@ msgstr "Cihaz"
 msgid "Enter a reason of at most 500 characters."
 msgstr "En fazla 500 karakterlik bir gerekçe girin."
 
-msgid "Enter the company name without a web or email address."
-msgstr "Şirket adını web veya e-posta adresi olmadan girin."
+msgid "Enter the name without a web or email address."
+msgstr "Adı web veya e-posta adresi olmadan girin."
 
-msgid "Enter the company name."
-msgstr "Şirket adını girin."
+msgid "Enter the name."
+msgstr "Adı girin."
 
 msgid "Enter this code in the Pyracast window where you requested it."
 msgstr "Bu kodu, kod istediğiniz Pyracast penceresine girin."
@@ -161,9 +161,6 @@ msgstr ""
 "Birisi %(email)s adresini Pyracast'te kullanmayı denedi, ancak bu adresi "
 "kullanan bir hesap yok."
 
-msgid "The company name contains an invisible character. Type the name again."
-msgstr "Şirket adında görünmeyen bir karakter var. Adı yeniden yazın."
-
 msgid "The forecast email can be turned on once Pyracast approves the plant."
 msgstr "Tahmin e-postası, Pyracast santrali onayladıktan sonra açılabilir."
 
@@ -172,6 +169,9 @@ msgid ""
 "again."
 msgstr ""
 "Tahmin e-postası ayarları bu arada değişti. Kontrol edip yeniden kaydedin."
+
+msgid "The name contains an invisible character. Type the name again."
+msgstr "Adda görünmeyen bir karakter var. Adı yeniden yazın."
 
 msgid ""
 "The plant's technical details changed after this change request was sent, so"

@@ -1522,7 +1522,7 @@ test("a reason of nothing but the outer whitespace the server strips is missing"
     expect(sent.screen.draft?.send).toEqual({ status: "reason_missing" });
 });
 
-test("an editor counts as unsaved while its values differ from those it opened with or a write of it runs or is unconfirmed", () => {
+test("an editor counts as unsaved once its energy has been typed, its quality differs, or a write of it runs or is unconfirmed", () => {
     const eight = row(DAY, 8, { can_edit: true, can_revert: true });
     const open = (rows: Interval[]) =>
         [

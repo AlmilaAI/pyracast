@@ -1229,6 +1229,15 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         every(listing(lambda objects: {objects.tenant_id})),
         no_input,
     ),
+    ("api/tenants/", "POST"): unscoped(
+        "Opens a new workspace administered by the caller.",
+        {
+            "administrator": CREATED,
+            "viewer": CREATED,
+            "visit": Outcome(400, "platform_account_cannot_join"),
+        },
+        body(lambda _pair, _values: {"name": "Opened Workspace"}),
+    ),
     ("api/invitations/accept/", "POST"): unscoped(
         "The token is a capability for its bearer: tests/test_invitation_acceptance.py.",
         every(INVITATION_UNAVAILABLE),
@@ -1893,6 +1902,7 @@ INCIDENT_FORM = _body({pointer: _incident_value(pointer) for pointer in INCIDENT
 # Inputs that name no record of any workspace, each with the reason it cannot reach another one.
 NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **{(route, "GET", "query:page"): PAGE for route in PAGED},
+    ("api/tenants/", "POST", "body:/name"): TEXT,
     ("api/invitations/accept/", "POST", "body:/token"): CAPABILITY.format("acceptance"),
     ("api/invitations/preview/", "POST", "body:/token"): CAPABILITY.format("preview"),
     (CHANGE_REQUESTS + "<int:request_id>/approve/", "POST", "body:/review_fingerprint"): VERSION,

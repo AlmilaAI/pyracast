@@ -307,7 +307,7 @@ export function formatFileEnergy(
     if (!Number.isFinite(value)) return "";
     return decimalText("en", scaleDecimalText(value, scale), {
         useGrouping: false,
-        minimumFractionDigits: decimals,
+        minimumFractionDigits: 0,
         maximumFractionDigits: decimals,
         roundingMode: ENERGY_ROUNDING_MODE,
     });
