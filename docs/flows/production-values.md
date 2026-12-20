@@ -34,45 +34,46 @@ The plants application owns entered values and file imports.
   or run blocks writes and invalidates proposals.
 - Changes name the current revision; removals name the post-undo outcome (`expected_revert_token`).
   Preview combined removals from one snapshot. Stale revisions or changed outcomes refuse the batch;
-  applied batches replay their original answer; mixing applied and new changes fails. New member
+  applied batches replay their answer; mixing applied and new changes fails. New member
   proposals require current, removable revisions; exact retries return the original by idempotency key.
 - Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Manual edits and proposals parse exact decimals, enforce `hourly_step` in MWh regardless of unit
   (exempting untouched energy on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store
   `numeric(15,6)` MWh (1 Wh, half away from zero; `-0` → `0`). The editor shows `hourly_decimals`, sends
-  typed values unrounded and keeps untouched MWh verbatim on quality-only edits.
+  typed values unrounded and keeps untouched MWh verbatim.
 
 ## File imports
 
-- Workspace admins upload one CSV or `.xlsx` per plant, read whole first. Times use
-  plant-local time; explicit offsets distinguish repeated hours. Semicolon CSV and Excel text accept decimal
-  commas and unambiguous points (`0.250`), refusing `12.345`. Numeric Excel cells use the double's shortest
-  decimal text; CSV and Excel text keep the written decimal. Energy or mean power converts to `numeric(15,6)`
+- Workspace admins upload one CSV or `.xlsx` per plant, read whole. Times are plant-local;
+  explicit offsets distinguish repeated hours. Semicolon CSV and Excel text accept decimal
+  commas and unambiguous points (`0.250`), refusing `12.345`. Numeric Excel cells use shortest
+  double text; CSV and Excel text keep written decimals. Energy or mean power converts to `numeric(15,6)`
   MWh (1 Wh, half away from zero; `-0` → `0`). Only a unique capacity match preselects; low-output columns
-  keep their unit; single time columns require a start/end choice. Review shows the inclusive local date
-  range with gaps; midnight-ending intervals belong to the prior day. Conflicting meter points stop import.
+  keep their unit; single time columns need a start/end choice. Review shows inclusive local date
+  range with gaps; midnight-ending intervals belong to prior day. Conflicting meter points stop import.
   EN/TR exports preserve status and source; mixed statuses fail.
-- Support can review imports and download refused rows during a visit; editing enabled allows upload
+- Support can review imports and download refused rows during a visit; editing allows uploads
   or import changes.
 - Each local day uses dated capacity; zero permitted export stops export imports. Well-covered solar days
   refuse median raw-reading shifts of an hour or more. For panels alone, valid night readings zero before
   plausibility checks; daytime negatives within 0.5% of the ceiling zero; frozen daylight readings become
   invalid, allowing for clipping.
-- Confirmation names the review version. Before each day group the worker rechecks configuration, code run,
-  capacity and readings; writes and cursor advance commit together. The table warns during review and import.
-  Progress survives requeues and page close; stopping requires confirmation and keeps saved days.
+- Confirmation names the review version. Each day group rechecks configuration, code run,
+  capacity and readings; writes and cursor commit together. The table warns during review and import.
+  Progress survives requeues and page close; stopping confirms and keeps saved days.
 - One immutable `ProductionImport` links revisions. Matching energy and quality keep the source; repeating a
   file returns the result by plant and digest. Interval-length changes require full coverage of displaced
   entries, pre-meter and provider readings. Absent intervals stay gaps; refused rows can leave incomplete hours.
-- Files accept 15, 30 or 60 minutes (correct quarters by re-importing); manual edits and proposals accept halves
-  and hours. The table groups quarters; incomplete hours contribute nothing to totals. New forecasts use
-  complete contiguous valid UTC hours (`complete_utc_hours_v3`).
+- Files and reads accept 15, 30 or 60 minutes; reads default to 60, sum only complete finer intervals without
+  splitting, and refuse grid views finer than effective rows. Re-import to correct quarters; manual edits and
+  proposals accept halves and hours. The table groups quarters; incomplete hours contribute nothing to totals.
+  New forecasts use complete contiguous valid UTC hours (`complete_utc_hours_v3`).
 
 ## CSV download
 
 - The browser exports screen columns without a request or audit using `display_units` (`Actual (kWh)` /
   `Actual (MWh)`). Intervals round half away from zero at storage scale (3 kWh, 6 MWh decimals), unquoted
   `.`-decimal without trailing zeros, keeping 1 Wh on re-upload. Omit provenance,
-  internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with one apostrophe unless it is a plain
+  internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with an apostrophe unless a plain
   signed number; import strips it.
 - Refused-rows downloads include stable reason codes and translated headings and reasons.

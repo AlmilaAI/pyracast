@@ -66,6 +66,11 @@ from pyracast.plants.display_units import (
     UNIT_SCALES,
     plant_display_units,
 )
+from pyracast.plants.intervals import (
+    DEFAULT_FORECAST_INTERVAL_MINUTES,
+    FORECAST_INTERVAL_MINUTES,
+    SUPPORTED_INTERVAL_MINUTES,
+)
 from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
@@ -809,7 +814,7 @@ class ObservationOutput(serializers.ModelSerializer[ProductionObservation]):
 class ProductionQuery(InputSerializer):
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)
-    resolution_minutes = serializers.ChoiceField(choices=(30, 60), default=60)
+    resolution_minutes = serializers.ChoiceField(choices=SUPPORTED_INTERVAL_MINUTES, default=60)
     daylight_only = serializers.BooleanField(default=False)
     native_intervals = serializers.BooleanField(default=False)
 
@@ -1110,7 +1115,7 @@ class ProductionHistoryOutput(serializers.Serializer[dict[str, Any]]):
     available_end_date = serializers.DateField(allow_null=True)
     start_date = serializers.DateField()
     end_date = serializers.DateField()
-    resolution_minutes = serializers.ChoiceField(choices=(30, 60))
+    resolution_minutes = serializers.ChoiceField(choices=SUPPORTED_INTERVAL_MINUTES)
     native_intervals = serializers.BooleanField()
     slot_scope = serializers.ChoiceField(choices=("daylight", "full_day"))
     daylight_policy = serializers.CharField()
@@ -1125,7 +1130,9 @@ class EmptyInput(InputSerializer):
 class PlantForecastQuery(InputSerializer):
     date = serializers.DateField()
     forecast_id = serializers.IntegerField(min_value=1, required=False)
-    resolution_minutes = serializers.ChoiceField(choices=(30, 60), default=30)
+    resolution_minutes = serializers.ChoiceField(
+        choices=FORECAST_INTERVAL_MINUTES, default=DEFAULT_FORECAST_INTERVAL_MINUTES
+    )
     selection_mode = SingleChoice(choices=REQUESTED_MODES, required=False)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:

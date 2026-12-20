@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from itertools import product
@@ -12,6 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.plants.models import ForecastSeries, MethodIssue, PlantConfiguration
 from tests.support.domain import NOW
+from tests.support.invariants import stored_again
 from tests.support.method_issues import enroll
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -127,7 +129,7 @@ def assert_missing_issued_forecast(body: dict[str, Any]) -> None:
         assert body[key] is None, key
 
 
-@pytest.mark.parametrize("resolution", [30, 60])
+@pytest.mark.parametrize("resolution", [15, 60])
 def test_past_estimates_and_issued_forecasts_have_separate_states(
     series_reads: SeriesReads,
     stored_days: dict[int, MethodIssue],
@@ -164,7 +166,7 @@ def test_past_estimates_and_issued_forecasts_have_separate_states(
         if plant is sibling or -6 <= offset <= -3:
             assert_missing_issued_forecast(body)
             assert set(value) == FIGURE
-            assert value["resolution_minutes"] == resolution
+            assert value["resolution_minutes"] == 60
             assert value["assumed_state"] is None
             assert value["forecast_basis"]["simulated"] is True
         elif offset in (-2, 0, 1):
@@ -362,3 +364,46 @@ def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(
             assert all(
                 f'"{name}"' not in columns for name in ("steps", "stages", "outage_scenarios")
             )
+
+
+def test_retrospective_read_falls_back_from_15_to_60_without_logging_damage(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    issue = series_reads.retrospective(-3, LATE, power_mw=22 / 24)
+    assert issue.payloads is not None
+    assert issue.outage_scenarios is not None
+    stored_again(
+        issue,
+        payloads={"60": deepcopy(issue.payloads["60"])},
+        outage_scenarios={"60": deepcopy(issue.outage_scenarios["60"])},
+    )
+    viewer = User.objects.create_user("retro-interval-viewer")
+    Membership.objects.create(
+        user=viewer, tenant=series_reads.system.tenant, role=WorkspaceRole.VIEWER
+    )
+    for actor in (series_reads.system.member, viewer):
+        series_reads.client.force_login(actor)
+        caplog.clear()
+
+        default_resp = series_reads.client.get(
+            series_reads.path("forecast"), {"date": local_day(-3).isoformat()}
+        )
+        assert default_resp.status_code == 200, default_resp.content
+        assert default_resp.json()["retrospective"]["resolution_minutes"] == 60
+
+        refused = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(-3).isoformat(), "resolution_minutes": "30"},
+        )
+        assert refused.status_code == 400
+
+        fallback = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(-3).isoformat(), "resolution_minutes": "15"},
+        )
+        assert fallback.status_code == 200, fallback.content
+        retro = fallback.json()["retrospective"]
+        assert retro["resolution_minutes"] == 60
+        assert len(retro["intervals"]) == 24
+        assert retro["energy_mwh"] == pytest.approx(22)
+        assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]

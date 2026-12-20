@@ -57,7 +57,7 @@ def test_trashed_location_blocks_domain_and_restores_access(
             system.region.pk,
             plant.pk,
             target_date=date(2026, 11, 10),
-            resolution_minutes=30,
+            resolution_minutes=15,
         )
     restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert configuration_is_current(configuration)

@@ -51,6 +51,7 @@ per plant for today and the following two days.
   (`origin='retrospective'`) replace atomically when plant records change. Both pin facts, capacity,
   weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
   and outage revisions known at cutoff. Claims and outage/capacity writers share `lock_incident_plant`.
+- Issuance writes only `"60"` payloads and outage scenarios; no flat-split `"30"` payload is stored.
 - `forecast_method_status` inspects morning and shadow slots read-only (`--export-inputs --origin shadow`
   replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores paired morning and
   shadow issues on common post-lead daylight hours read-only, adding excess energy only when

@@ -1,5 +1,6 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, cast
@@ -19,7 +20,12 @@ from pyracast.plants.availability import (
     interval_is_covered,
     reference_intervals,
 )
-from pyracast.plants.intervals import EDITABLE_INTERVAL_MINUTES, sum_tiled_energy, tile_exact
+from pyracast.plants.intervals import (
+    EDITABLE_INTERVAL_MINUTES,
+    SUPPORTED_INTERVAL_MINUTES,
+    sum_tiled_energy,
+    tile_exact,
+)
 from pyracast.plants.intervals import aligned as interval_aligned
 from pyracast.plants.measurements import (
     Measurement,
@@ -131,15 +137,22 @@ def _provider(row: Measurement) -> dict[str, Any]:
     }
 
 
+def _has_coarser_rows(rows: Sequence[Measurement], resolution_minutes: int) -> bool:
+    limit = timedelta(minutes=resolution_minutes)
+    return any(row.ends_at - row.starts_at > limit for row in rows)
+
+
 def _slots(
     rows: list[Measurement],
     start: datetime,
     end: datetime,
     resolution_minutes: int,
     native_intervals: bool,
+    *,
+    preserve_quarters: bool = False,
 ) -> list[tuple[datetime, datetime]]:
     result = []
-    hours = _quarter_hours(rows, start)
+    hours = _quarter_hours(rows, start) if native_intervals and not preserve_quarters else set()
     cursor = start
     while cursor < end:
         if cursor in hours:
@@ -221,6 +234,7 @@ def native_production_days(
     now: datetime,
     *,
     configuration: PlantConfiguration | None = None,
+    preserve_quarters: bool = False,
 ) -> NativeProduction:
     configuration = configuration or _current_configuration(plant)
     location = configuration or plant.region
@@ -252,7 +266,14 @@ def native_production_days(
                 provisional_production=_provisional_production(rows),
                 slots=tuple(
                     NativeSlot(begin, finish, slot_value(rows, begin, finish))
-                    for begin, finish in _slots(rows, start, end, 60, native_intervals=True)
+                    for begin, finish in _slots(
+                        rows,
+                        start,
+                        end,
+                        60,
+                        native_intervals=True,
+                        preserve_quarters=preserve_quarters,
+                    )
                 ),
             )
         )
@@ -288,7 +309,7 @@ def production_history(
             if daylight_only
             else max(first or end_date - timedelta(days=6), end_date - timedelta(days=6))
         )
-    if resolution_minutes not in {30, 60}:
+    if isinstance(resolution_minutes, bool) or resolution_minutes not in SUPPORTED_INTERVAL_MINUTES:
         raise ValidationError(UNEXPECTED)
     if not 1 <= (end_date - start_date).days + 1 <= 31:
         raise ValidationError(gettext("Choose a date range of 1 to 31 days."))
@@ -307,6 +328,8 @@ def production_history(
         )
     )
     providers, effective = selected.selection.providers, selected.selection.effective
+    if not native_intervals and _has_coarser_rows(effective, resolution_minutes):
+        raise ValidationError({"resolution_minutes": [UNEXPECTED]})
     revert_index = (
         RevertPreviewIndex(
             configuration.code_run, selected.eligible_manual, providers, selected.incidents

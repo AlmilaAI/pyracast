@@ -439,7 +439,7 @@ class SeriesReads:
 
         assert capacity.export_limit_mw is not None
         payloads: dict[str, Any] = {
-            str(resolution): result(resolution, capacity.export_limit_mw) for resolution in (30, 60)
+            str(resolution): result(resolution, capacity.export_limit_mw) for resolution in (60,)
         }
         if damage:
             payloads["60"]["intervals"] = "damaged"
@@ -455,7 +455,7 @@ class SeriesReads:
                 if frozen
                 else None
             )
-            for resolution in (30, 60)
+            for resolution in (60,)
         }
         return (
             payloads,
@@ -531,7 +531,7 @@ def answers(read: SeriesReads) -> dict[str, Any]:
         f"{offset}/{resolution}/{mode}": read.forecast(
             offset, resolution, **({"selection_mode": mode} if mode == "best" else {})
         )
-        for offset, resolution in product((-3, -1, 0, 1, 2), (30, 60))
+        for offset, resolution in product((-3, -1, 0, 1, 2), (15, 60))
         for mode in (("auto", "best") if offset < 0 else ("auto",))
     }
     tomorrow = forecast_answers["1/60/auto"]["selection"]

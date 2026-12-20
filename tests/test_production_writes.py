@@ -341,7 +341,7 @@ def test_production_history_payload_holds_only_declared_fields_within_a_ceiling(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
-    write(system, plant, [edit(start, 2)])
+    write(system, plant, [edit(start, 2, minutes=30)])
     client = admin(system)
     response = client.get(
         production_url(system, plant),

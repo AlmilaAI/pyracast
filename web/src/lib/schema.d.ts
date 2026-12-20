@@ -4051,11 +4051,12 @@ export interface components {
             | "inspect_settings"
             | "inspect_forecast";
         /**
-         * @description * `30` - 30
+         * @description * `15` - 15
+         *     * `30` - 30
          *     * `60` - 60
          * @enum {integer}
          */
-        ResolutionMinutesEnum: 30 | 60;
+        ResolutionMinutesEnum: 15 | 30 | 60;
         ResolveInput: {
             expected_revision: number;
             /** Format: date-time */
@@ -7049,10 +7050,10 @@ export interface operations {
                 date: string;
                 forecast_id?: number;
                 /**
-                 * @description * `30` - 30
+                 * @description * `15` - 15
                  *     * `60` - 60
                  */
-                resolution_minutes?: 30 | 60;
+                resolution_minutes?: 15 | 60;
                 /**
                  * @description * `auto` - auto
                  *     * `best` - best
@@ -8090,10 +8091,11 @@ export interface operations {
                 end_date?: string;
                 native_intervals?: boolean;
                 /**
-                 * @description * `30` - 30
+                 * @description * `15` - 15
+                 *     * `30` - 30
                  *     * `60` - 60
                  */
-                resolution_minutes?: 30 | 60;
+                resolution_minutes?: 15 | 30 | 60;
                 start_date?: string;
             };
             header?: never;
