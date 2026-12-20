@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
 from pyracast.forecasts.models import ForecastSnapshot
@@ -12,16 +12,23 @@ from pyracast.plants.forecasting import (
     forecast_daylight,
     power_intervals,
     power_limit,
+    stored_figure,
+    stored_instant,
 )
 from pyracast.plants.incident_policy import exclusions_changed, impact_unknown
+from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
-from pyracast.solar import Daylight, TimeWindows
+from pyracast.plants.quarter_forecast import copy_hourly_day_totals
+from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows
 
 SCENARIO_POLICY = "reported-operating-limits-v3"
 EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
+_HOUR = timedelta(hours=1)
+_QUARTER = timedelta(seconds=900)
+_ZERO = timedelta()
 
 
 @dataclass(frozen=True)
@@ -35,6 +42,7 @@ class MethodDayPower:
     steps: tuple[PowerInterval, ...]
     daylight: Daylight
     capacity: Row
+    hourly_steps: tuple[PowerInterval, ...] | None = None
 
 
 def with_calibration_evidence(result: dict[str, object], changed: bool) -> dict[str, object]:
@@ -53,6 +61,109 @@ def operating_limits(incidents: Iterable[IncidentEvidence]) -> tuple[OperatingLi
     return tuple(OperatingLimit(row.starts_at, row.ends_at, row.stops_plant) for row in incidents)
 
 
+def _limits_hour_aligned(
+    limits: tuple[OperatingLimit, ...], start: datetime, end: datetime
+) -> bool:
+    start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
+    for limit in limits:
+        for boundary in (limit.start, limit.end):
+            if boundary is None:
+                continue
+            moment = boundary.astimezone(UTC)
+            if start_utc < moment < end_utc and (moment - start_utc) % _HOUR != _ZERO:
+                return False
+    return True
+
+
+def issue_power_intervals(
+    normal: Mapping[str, Any],
+    resolution_minutes: int,
+    *,
+    hourly_steps: tuple[PowerInterval, ...] | None = None,
+    allow_incomplete: bool = False,
+) -> tuple[PowerInterval, ...]:
+    require_forecast_interval(resolution_minutes)
+    if resolution_minutes == 60:
+        if hourly_steps is None:
+            raise ValueError("Hourly steps are required for 60-minute scenarios.")
+        return hourly_steps
+    start = stored_instant(normal["start"])
+    end = stored_instant(normal["end"])
+    if end <= start:
+        raise ValueError("Stored quarter forecast end must follow start.")
+    rows = normal["intervals"]
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Stored quarter intervals must be a nonempty array.")
+    steps: list[PowerInterval] = []
+    expected_start = start
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise TypeError("Stored quarter interval is not an object.")
+        row_start = stored_instant(row["start"])
+        row_end = stored_instant(row["end"])
+        if row_start != expected_start or row_end - row_start != _QUARTER:
+            raise ValueError("Stored quarter intervals must tile the day in 15-minute steps.")
+        complete = row.get("complete")
+        raw_energy = row.get("energy_mwh")
+        if allow_incomplete and (complete is False or raw_energy is None):
+            if raw_energy is not None or row.get("mean_power_mw") is not None:
+                raise ValueError("Incomplete quarter interval must not carry energy or mean power.")
+            steps.append(PowerInterval(row_start, row_end, None))
+        else:
+            if "complete" in row and complete is not True:
+                raise ValueError("Stored quarter interval must be complete.")
+            energy = stored_figure(row["energy_mwh"])
+            if energy is None or energy < 0.0:
+                raise ValueError("Stored quarter energy must be finite and nonnegative.")
+            power_mw = energy * 4.0
+            if "mean_power_mw" in row:
+                mean_power = stored_figure(row["mean_power_mw"])
+                if mean_power is None or mean_power != power_mw:
+                    raise ValueError("Stored quarter mean power must equal 4 * energy_mwh.")
+            steps.append(PowerInterval(row_start, row_end, power_mw))
+        expected_start = row_end
+    if expected_start != end:
+        raise ValueError("Stored quarter intervals must cover the full day.")
+    return tuple(steps)
+
+
+def quarter_archive_scenario(
+    normal: dict[str, Any],
+    configuration: PlantConfiguration,
+    capacity: Row,
+    quarter_steps: tuple[PowerInterval, ...],
+    incidents: tuple[IncidentEvidence, ...],
+    bounds: tuple[datetime, datetime],
+    daylight: Daylight,
+    energy_windows: TimeWindows,
+    known_at: datetime,
+    *,
+    evidence_changed: bool,
+    hourly_scenario: Mapping[str, Any] | None = None,
+) -> dict[str, object] | None:
+    if not incidents:
+        return None
+    limits = operating_limits(incidents)
+    result = _limited_forecast(
+        normal,
+        configuration,
+        capacity,
+        quarter_steps,
+        limits,
+        bounds,
+        15,
+        daylight,
+        energy_windows=energy_windows,
+        factor=1.0,
+        method=False,
+    )
+    if hourly_scenario is not None and _limits_hour_aligned(limits, bounds[0], bounds[1]):
+        copy_hourly_day_totals(result, cast(Mapping[str, Any], hourly_scenario["result"]))
+    return _scenario_envelope(
+        normal, result, incidents, known_at, evidence_changed=evidence_changed
+    )
+
+
 def _limited_forecast(
     normal: dict[str, Any],
     configuration: PlantConfiguration,
@@ -64,8 +175,10 @@ def _limited_forecast(
     daylight: Daylight,
     *,
     energy_windows: TimeWindows | None = None,
+    factor: float | None = None,
     method: bool = False,
 ) -> dict[str, Any]:
+    effective_factor = (1.0 if method else normal["factor"]) if factor is None else factor
     result: dict[str, Any] = forecast(
         affected_power(
             intervals,
@@ -73,7 +186,7 @@ def _limited_forecast(
             normal_limit_mw=method_cap_mw(capacity, configuration.measurement_basis)
             if method
             else power_limit(configuration, capacity),
-            factor=1.0 if method else normal["factor"],
+            factor=effective_factor,
         ),
         start=bounds[0],
         end=bounds[1],
@@ -90,6 +203,39 @@ def _limited_forecast(
     if method:
         result["quality_flags"].remove("unvalidated_plant_proxy")
     return result
+
+
+def _scenario_envelope(
+    normal: dict[str, Any],
+    result: dict[str, Any],
+    incidents: tuple[IncidentEvidence, ...],
+    known_at: datetime,
+    *,
+    evidence_changed: bool,
+) -> dict[str, object]:
+    unknown = any(impact_unknown(row) for row in incidents)
+    provenance = normal.get("provenance")
+    result["provenance"] = {
+        **(provenance if isinstance(provenance, dict) else {}),
+        "scenario_policy": SCENARIO_POLICY,
+        "evaluated_at": known_at.isoformat(),
+        "incident_revision_ids": [row.revision_id for row in incidents],
+    }
+    result["quality_flags"] = list(
+        dict.fromkeys(
+            cast(list[str], with_calibration_evidence(normal, evidence_changed)["quality_flags"])
+            + result["quality_flags"]
+            + ["conditional_on_reported_availability"]
+            + (["unknown_outage_impact"] if unknown else [])
+        )
+    )
+    return {
+        "evaluated_at": known_at.isoformat(),
+        "status": "unknown_impact" if unknown else "estimated",
+        "incident_revision_ids": [row.revision_id for row in incidents],
+        "incidents": [{**asdict(row), "id": row.incident_id} for row in incidents],
+        "result": result,
+    }
 
 
 def scenario_records(
@@ -118,13 +264,27 @@ def incident_scenario(
     *,
     evidence_changed: bool | None = None,
     method_day: MethodDayPower | None = None,
+    configuration: PlantConfiguration | None = None,
+    incidents: tuple[IncidentEvidence, ...] | None = None,
+    hourly_scenario: Mapping[str, Any] | None = None,
 ) -> ScenarioResult:
     normal: dict[str, Any] = outlook["result"]
-    configurations = PlantConfiguration.objects.filter(
-        pk=outlook["configuration_id"], plant_id=outlook["plant_id"]
-    )
+    if configuration is not None:
+        if (
+            configuration.pk != outlook["configuration_id"]
+            or configuration.plant_id != outlook["plant_id"]
+        ):
+            raise ValueError("Preloaded configuration does not match outlook.")
+    else:
+        configurations = PlantConfiguration.objects.filter(
+            pk=outlook["configuration_id"], plant_id=outlook["plant_id"]
+        )
+        configuration = (
+            configurations.select_related("binding").get()
+            if method_day is None
+            else configurations.get()
+        )
     if method_day is None:
-        configuration = configurations.select_related("binding").get()
         start, end = local_day_bounds(target_date, configuration.timezone)
         if evidence_changed is None and outlook["calibration_id"] is not None:
             calibration = CalibrationRun.objects.select_related("binding").get(
@@ -132,10 +292,10 @@ def incident_scenario(
             )
             evidence_changed = exclusions_changed(calibration, known_at)
     else:
-        configuration = configurations.get()
         start, end = method_day.steps[0].start, method_day.steps[-1].end
     evidence_changed = bool(evidence_changed)
-    incidents = scenario_records(configuration.plant_id, start, end, known_at)
+    if incidents is None:
+        incidents = scenario_records(configuration.plant_id, start, end, known_at)
     if not incidents:
         return ScenarioResult(None, evidence_changed)
     if method_day is None:
@@ -167,38 +327,57 @@ def incident_scenario(
             energy_windows=energy_windows,
         )
     else:
+        limits = operating_limits(incidents)
+        energy_windows_15 = (
+            daylight_energy_windows(
+                method_day.daylight,
+                (
+                    (piece.start, piece.end)
+                    for piece in affected_power(
+                        method_day.hourly_steps,
+                        limits,
+                        normal_limit_mw=None,
+                        factor=1.0,
+                    )
+                ),
+            )
+            if resolution_minutes == 15 and method_day.hourly_steps is not None
+            else None
+        )
         result = _limited_forecast(
             normal,
             configuration,
             method_day.capacity,
             method_day.steps,
-            operating_limits(incidents),
+            limits,
             (start, end),
             resolution_minutes,
             method_day.daylight,
+            energy_windows=energy_windows_15,
             method=True,
         )
-    unknown = any(impact_unknown(row) for row in incidents)
-    provenance = normal.get("provenance")
-    result["provenance"] = {
-        **(provenance if isinstance(provenance, dict) else {}),
-        "scenario_policy": SCENARIO_POLICY,
-        "evaluated_at": known_at.isoformat(),
-        "incident_revision_ids": [row.revision_id for row in incidents],
-    }
-    result["quality_flags"] = list(
-        dict.fromkeys(
-            cast(list[str], with_calibration_evidence(normal, evidence_changed)["quality_flags"])
-            + result["quality_flags"]
-            + ["conditional_on_reported_availability"]
-            + (["unknown_outage_impact"] if unknown else [])
-        )
+        if (
+            resolution_minutes == 15
+            and method_day.hourly_steps is not None
+            and _limits_hour_aligned(limits, start, end)
+        ):
+            hourly_result = (
+                cast(Mapping[str, Any], hourly_scenario["result"])
+                if hourly_scenario is not None
+                else _limited_forecast(
+                    normal,
+                    configuration,
+                    method_day.capacity,
+                    method_day.hourly_steps,
+                    limits,
+                    (start, end),
+                    60,
+                    method_day.daylight,
+                    method=True,
+                )
+            )
+            copy_hourly_day_totals(result, hourly_result)
+    return ScenarioResult(
+        _scenario_envelope(normal, result, incidents, known_at, evidence_changed=evidence_changed),
+        evidence_changed,
     )
-    scenario: dict[str, object] = {
-        "evaluated_at": known_at.isoformat(),
-        "status": "unknown_impact" if unknown else "estimated",
-        "incident_revision_ids": [row.revision_id for row in incidents],
-        "incidents": [{**asdict(row), "id": row.incident_id} for row in incidents],
-        "result": result,
-    }
-    return ScenarioResult(scenario, evidence_changed)

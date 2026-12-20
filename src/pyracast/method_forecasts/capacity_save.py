@@ -17,6 +17,7 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.incidents.capacity_in_service import check_capacity_change
 from pyracast.incidents.operations import live_partial_outages
 from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
+from pyracast.method_forecasts.outage_sources import current_reference_models
 from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
@@ -447,7 +448,15 @@ def record_capacity_change(
         },
     )
     supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
-    if (changed := first_difference(before, after)) is not None and changed <= local_day(
-        now, plant.region.timezone
-    ):
-        recheck_capacity_history(plant, changed, now)
+    changed = first_difference(before, after)
+    past_limit_change = (
+        changed
+        if changed is not None and changed <= local_day(now, plant.region.timezone)
+        else None
+    )
+    configuration = plant.current_configuration
+    models_changed = configuration is not None and current_reference_models(
+        configuration, before
+    ) != current_reference_models(configuration, after)
+    if past_limit_change is not None or models_changed:
+        recheck_capacity_history(plant, past_limit_change, now, models_changed=models_changed)

@@ -296,6 +296,13 @@ def fresh_throttle_counters() -> None:
 
 
 @pytest.fixture(autouse=True)
+def fresh_deferrals(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.support.deferrals import reset_deferrals
+
+    reset_deferrals(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
 def retry_jitter(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
     def set_jitter(seconds: int) -> None:
         checked = provider_retry.checked_jitter_seconds(seconds)

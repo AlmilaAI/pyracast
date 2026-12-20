@@ -94,8 +94,12 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
     _default(monkeypatch, default)
     snapshot = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
     issuance = ForecastIssuance.objects.get()
-    assert set(issuance.payloads) == {"60"}
+    assert set(issuance.payloads) == {"15", "60"}
     payload = issuance.payloads["60"]
+    quarter_payload = issuance.payloads["15"]
+    assert quarter_payload["resolution_minutes"] == 15
+    assert quarter_payload["energy_mwh"] == payload["energy_mwh"]
+    assert len(quarter_payload["intervals"]) == 4 * len(payload["intervals"])
     assert issuance.model_version == payload["model_version"] == default
     limit = power_limit(configuration, Row(1, DAY, 100.0, 130.0))
     assert limit is not None

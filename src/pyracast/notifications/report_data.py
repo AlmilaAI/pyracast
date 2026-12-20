@@ -17,7 +17,11 @@ from pyracast.plants.display_units import (
     display_units_for,
     plant_display_units,
 )
-from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
+from pyracast.plants.incident_forecasts import (
+    MethodDayPower,
+    incident_scenario,
+    issue_power_intervals,
+)
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
     require_forecast_interval,
@@ -95,15 +99,17 @@ def _issued_day(
     normal = deepcopy(cast(dict[str, Any], raw_normal))
     daylight = normal["daylight"]
     row["normal"] = normal
+    hourly_steps = tuple(
+        PowerInterval(
+            datetime.fromisoformat(step["start"]),
+            datetime.fromisoformat(step["end"]),
+            step["power_mw"],
+        )
+        for step in cast(list[dict[str, Any]], issue.steps)
+    )
+    scenario_steps = issue_power_intervals(normal, served_minutes, hourly_steps=hourly_steps)
     method_day = MethodDayPower(
-        tuple(
-            PowerInterval(
-                datetime.fromisoformat(step["start"]),
-                datetime.fromisoformat(step["end"]),
-                step["power_mw"],
-            )
-            for step in cast(list[dict[str, Any]], issue.steps)
-        ),
+        scenario_steps,
         Daylight(
             tuple(
                 (datetime.fromisoformat(window["start"]), datetime.fromisoformat(window["end"]))
@@ -116,6 +122,7 @@ def _issued_day(
             daylight["status"],
         ),
         issued.capacity,
+        hourly_steps=hourly_steps if served_minutes == 15 else None,
     )
     scenario = incident_scenario(
         {

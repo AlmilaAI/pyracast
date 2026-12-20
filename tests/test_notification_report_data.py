@@ -369,6 +369,8 @@ def test_mail_report_serves_quarter_intervals_and_decodes_legacy_context(
         )
         cursor = stop
     quarter_payload = deepcopy(hourly)
+    quarter_payload["start"] = start.isoformat()
+    quarter_payload["end"] = end.isoformat()
     quarter_payload["resolution_minutes"] = 15
     quarter_payload["intervals"] = quarter_rows
     stored_again(selected, payloads={"15": quarter_payload, "60": hourly})
@@ -396,3 +398,152 @@ def test_mail_report_serves_quarter_intervals_and_decodes_legacy_context(
             compose(delivery, SLOT, plant=plant, resolution_minutes=invalid)
         with pytest.raises(ValueError, match="15 or 60"):
             report_context(delivery, days, plant=plant, known_at=SLOT, resolution_minutes=invalid)
+
+
+def test_report_context_15m_outage_uses_asymmetric_quarter_powers(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from copy import deepcopy
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.notifications.reminder_slot import published_days
+    from pyracast.notifications.report_data import report_context
+    from tests.support.invariants import stored_again
+
+    system, plant, delivery, facts = method_email
+    selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 8.0)
+    assert selected.payloads is not None
+    hourly = deepcopy(selected.payloads["60"])
+    start, end = local_day_bounds(TOMORROW, "Europe/Istanbul")
+    asymmetric_mw = (2.0, 6.0, 10.0, 14.0)
+    step = timedelta(minutes=15)
+    quarter_rows = []
+    cursor = start
+    while cursor < end:
+        stop = cursor + step
+        hour_offset = int((cursor - start).total_seconds() // 3600)
+        q_idx = int(((cursor - start).total_seconds() % 3600) // 900)
+        power = asymmetric_mw[q_idx] if hour_offset in (9, 10) else 0.0
+        energy = power * 0.25
+        quarter_rows.append(
+            {
+                "start": cursor.isoformat(),
+                "end": stop.isoformat(),
+                "mean_power_mw": power,
+                "energy_mwh": energy,
+                "partial_energy_mwh": energy,
+                "coverage_fraction": 1.0,
+                "complete": True,
+            }
+        )
+        cursor = stop
+    quarter_payload = deepcopy(hourly)
+    quarter_payload["start"] = start.isoformat()
+    quarter_payload["end"] = end.isoformat()
+    quarter_payload["resolution_minutes"] = 15
+    quarter_payload["intervals"] = quarter_rows
+    stored_again(selected, payloads={"15": quarter_payload, "60": hourly})
+
+    # Full stop covering [09:00, 09:35) local -> +5 min into Q3 of hour 9.
+    stop_start = start + timedelta(hours=9)
+    stop_end = start + timedelta(hours=9, minutes=35)
+    known_at = end
+    monkeypatch.setattr(timezone, "now", lambda: known_at - timedelta(minutes=1))
+    incident(system, plant, stop_start, stop_end)
+
+    days = published_days(delivery, plant.pk, known_at)
+    ctx_15 = report_context(delivery, days, plant=plant, known_at=known_at, resolution_minutes=15)
+    tomorrow = cast(list[dict[str, Any]], ctx_15["days"])[1]
+    outage = tomorrow["outage"]
+    assert outage is not None
+    assert outage["resolution_minutes"] == 15
+    q3 = outage["intervals"][4 * 9 + 2]
+    q4 = outage["intervals"][4 * 9 + 3]
+    assert q3["energy_mwh"] == pytest.approx((10.0 / 15.0) * (10.0 * 0.25), rel=0, abs=1e-12)
+    assert q4["energy_mwh"] == pytest.approx(14.0 * 0.25, rel=0, abs=1e-12)
+    assert "uniform_mean_proration" not in outage["quality_flags"]
+
+
+@pytest.mark.parametrize(
+    ("effect", "start_min", "end_min", "expected_complete", "expected_daylight_mwh"),
+    [
+        ("plant_stopped", 20, None, True, 0.0),
+        ("unknown", 0, 20, True, 8.0),
+    ],
+    ids=["pre_sunrise_mid_hour_stop", "pre_sunrise_unknown_effect"],
+)
+def test_report_context_60m_preserves_twilight_mid_hour_incident_daylight_windows(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    effect: str,
+    start_min: int,
+    end_min: int | None,
+    expected_complete: bool,
+    expected_daylight_mwh: float,
+) -> None:
+    from copy import deepcopy
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.notifications.reminder_slot import published_days
+    from pyracast.notifications.report_data import report_context
+    from pyracast.plants.numerics import PowerInterval, forecast
+    from pyracast.solar import Daylight
+    from tests.support.invariants import stored_again
+
+    system, plant, delivery, facts = method_email
+    selected = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 12.0)
+    assert selected.payloads is not None
+    start, end = local_day_bounds(TOMORROW, "Europe/Istanbul")
+
+    # Sunrise falls mid-hour inside hour 7 at 07:35 local, with hour 7 carrying 12.0 MW.
+    sunrise = start + timedelta(hours=7, minutes=35)
+    sunset = start + timedelta(hours=17, minutes=35)
+    daylight = Daylight(((sunrise, sunset),), sunrise, sunset, "normal")
+    hourly_steps = tuple(
+        PowerInterval(
+            start + timedelta(hours=h),
+            start + timedelta(hours=h + 1),
+            12.0 if h == 7 else 0.0,
+        )
+        for h in range(24)
+    )
+    normal_60 = forecast(
+        hourly_steps,
+        start=start,
+        end=end,
+        resolution_minutes=60,
+        limit_mw=100.0,
+        daylight=daylight,
+    )
+    normal_60["provenance"] = deepcopy(selected.payloads["60"]["provenance"])
+    normal_60["configuration"] = deepcopy(selected.payloads["60"]["configuration"])
+    normal_60["quality_flags"] = []
+    stored_again(
+        selected,
+        payloads={"60": normal_60},
+        steps=[
+            {
+                "start": item.start.isoformat(),
+                "end": item.end.isoformat(),
+                "power_mw": item.power_mw,
+                "source": "blend",
+            }
+            for item in hourly_steps
+        ],
+    )
+
+    inc_start = start + timedelta(hours=7, minutes=start_min)
+    inc_end = start + timedelta(hours=7, minutes=end_min) if end_min is not None else None
+    known_at = inc_start + timedelta(minutes=5) if inc_end is None else end
+    monkeypatch.setattr(timezone, "now", lambda: known_at - timedelta(minutes=1))
+    incident(system, plant, inc_start, inc_end, effect=effect)
+
+    days = published_days(delivery, plant.pk, known_at)
+    ctx_60 = report_context(delivery, days, plant=plant, known_at=known_at, resolution_minutes=60)
+    tomorrow = cast(list[dict[str, Any]], ctx_60["days"])[1]
+    assert tomorrow["outage"] is not None
+    assert tomorrow["outage"]["daylight"]["complete"] is expected_complete
+    assert tomorrow["outage"]["daylight"]["energy_mwh"] == pytest.approx(
+        expected_daylight_mwh, rel=0, abs=1e-12
+    )

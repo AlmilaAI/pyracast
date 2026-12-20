@@ -116,12 +116,14 @@ def reference_models_of(configuration: PlantConfiguration) -> dict[str, str]:
         and 0 <= binding.losses_percent < 100
     )
     plane = "tracking-geometry-transfer-v1" if tracker else "horizontal-irradiance-v1"
-    return {
+    models: dict[str, str] = {
         OutageReferenceSource.SATELLITE: f"dwd_sis_europe_africa_v4/{plane}",
-        OutageReferenceSource.SOLCAST: (
-            "tracking-geometry-transfer-v1" if solcast_tracker else "reference-power-transfer-v1"
-        ),
     }
+    if binding is not None:
+        models[OutageReferenceSource.SOLCAST] = (
+            "tracking-geometry-transfer-v1" if solcast_tracker else "reference-power-transfer-v1"
+        )
+    return models
 
 
 def reference_series(configuration: PlantConfiguration, source: str) -> dict[str, str]:

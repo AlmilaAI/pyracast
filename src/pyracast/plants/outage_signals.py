@@ -367,6 +367,37 @@ def recover_stop(
     return signal
 
 
+def reference_expected_mwh(
+    hour: DetectionHour,
+    *,
+    factor: float,
+    dc_mw: float,
+    cap_mw: float,
+) -> float | None:
+    if not hour.reference or any(
+        piece.clipped or piece.power_mw * factor >= 0.98 * cap_mw for piece in hour.reference
+    ):
+        return None
+    expected = hour.expected_mwh(factor, cap_mw)
+    if not (isfinite(expected) and expected > 0) or expected < 0.20 * dc_mw:
+        return None
+    return expected
+
+
+def comparable_hour(
+    hour: DetectionHour,
+    *,
+    factor: float,
+    dc_mw: float,
+    cap_mw: float,
+) -> tuple[float, float] | None:
+    expected = reference_expected_mwh(hour, factor=factor, dc_mw=dc_mw, cap_mw=cap_mw)
+    actual = hour.valid_actual
+    if expected is None or actual is None or actual >= 0.98 * cap_mw:
+        return None
+    return actual, expected
+
+
 def daily_comparison(
     day: date,
     hours: tuple[DetectionHour, ...],
@@ -378,12 +409,8 @@ def daily_comparison(
     expected_support = 0.0
     compared = []
     for hour in hours:
-        if not hour.reference or any(
-            piece.clipped or piece.power_mw * factor >= 0.98 * cap_mw for piece in hour.reference
-        ):
-            continue
-        expected = hour.expected_mwh(factor, cap_mw)
-        if not (isfinite(expected) and expected > 0) or expected < 0.20 * dc_mw:
+        expected = reference_expected_mwh(hour, factor=factor, dc_mw=dc_mw, cap_mw=cap_mw)
+        if expected is None:
             continue
         actual = hour.valid_actual
         if actual is not None and actual >= 0.98 * cap_mw:

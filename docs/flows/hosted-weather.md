@@ -6,8 +6,9 @@
 - Production requires `PYRACAST_OPENMETEO_API_KEY`. Only debug without a key uses free hosts.
   Paid readers exclude free runs. Scrub keys from logs and reject echoes.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
-  Paid operations (morning, satellite) keep a fifth; history and diagnostics share the rest.
-  Free usage has rolling minute, hour and day limits.
+  Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and outage reference
+  satellite backfill share the rest (backfill bypasses the monthly history guard, yields to morning work and
+  keeps site-scoped minimization). Free usage has rolling minute, hour and day limits.
 
 ## Which weather is held
 - Derive the zone at six decimals and the request point at hundredths. Round ties away from zero
@@ -66,16 +67,13 @@
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata alone cannot authorize spending.
-- Twenty first misses trigger hourly trials. Account refusals require dated evidence in Settings.
-  Buyers share the exact rate limit deadline. Reconciliation clears expired deadlines.
-  Service delays follow the item.
-  A refused diagnostic or scan blocks only that use of its endpoint.
+- Twenty first misses trigger hourly trials. Account refusals need dated evidence in Settings.
+  Buyers share the rate limit deadline; reconciliation clears expired ones; delays follow the item.
+  A refused diagnostic, scan or backfill blocks only that endpoint use.
 
 ## Release and recovery
-- Drain workers and sweep claims. Run `rehearse_weather_feeds --username USER` on the migrated
-  copy. Resolve spending shortfalls and incidents before release. Restore the backup before
-  traffic or repair forward afterwards.
-- Rotate outside morning checks. Run `attest_weather_credential --username USER` with `--pause`,
-  then `--status` until drained. Deploy the changed credential to every worker. Use
-  `--attest --deployment-ref ID` once, then verify status everywhere. Use `--resume` only
-  to cancel with the original credential. Resolve authentication incidents separately.
+- Drain workers, sweep claims and run `rehearse_weather_feeds --username USER` on a migrated copy.
+  Resolve shortfalls and incidents first; restore before traffic or repair forward after.
+- Rotate outside morning checks: `attest_weather_credential --username USER` with `--pause`, wait via
+  `--status`, deploy everywhere, run `--attest --deployment-ref ID`, verify status. `--resume` cancels with
+  the original key; resolve authentication incidents separately.

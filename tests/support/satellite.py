@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 import pytest
 
+from pyracast.hosted_weather.models import Usage
 from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.weather_requests import fetch_outage_satellite
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
@@ -66,6 +67,13 @@ def serve_satellite(
     transport = satellite_provider(answer, requests)
 
     def fetch(request: SatelliteRequest, access: Any, **options: Any) -> SatelliteSeries:
-        return fetch_outage_satellite(request, access, now=options["now"], transport=transport)
+        return fetch_outage_satellite(
+            request,
+            access,
+            now=options["now"],
+            transport=transport,
+            usage=options.get("usage", Usage.SATELLITE),
+            debit_day=options.get("debit_day"),
+        )
 
     monkeypatch.setattr(outage_runtime, "fetch_satellite", fetch)

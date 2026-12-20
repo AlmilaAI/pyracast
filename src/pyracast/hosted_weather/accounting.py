@@ -14,6 +14,7 @@ from .models import (
     ACTIVE_CLAIMS,
     OPERATIONS,
     RECEIPT_TIMES,
+    SATELLITE_USAGES,
     AttemptStatus,
     ChargeBucket,
     HostedRunRecheck,
@@ -98,10 +99,12 @@ def reserve_receipt(
         if attempt
         else "outage_scan"
         if usage == Usage.SATELLITE
+        else "outage_backfill"
+        if usage == Usage.SATELLITE_BACKFILL
         else "diagnostic",
         endpoint=spec.endpoint,
         exchange_kind=spec.kind,
-        site_scoped=usage == Usage.SATELLITE,
+        site_scoped=usage in SATELLITE_USAGES,
         estimated_weight=decision.weight,
         billed_weight=decision.weight,
         reserved_at=at,

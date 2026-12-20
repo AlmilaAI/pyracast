@@ -1,11 +1,12 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 import httpx
 from django.db import transaction
 
+from pyracast.background.deadlines import LEASE
 from pyracast.hosted_weather.accounting import (
     arm_receipt,
     lock_receipt,
@@ -18,8 +19,20 @@ from pyracast.hosted_weather.models import AttemptStatus, Usage
 from pyracast.openmeteo.access import Access
 from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec, OpenMeteoError
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries, fetch_satellite
+from pyracast.update_clock import update_windows
 
+from .morning_schedule import morning_opportunity_open
 from .retrospective_throttle import live_priority
+from .slots import open_method_slots
+
+
+def morning_forecast_active(now: datetime, horizon: timedelta = LEASE) -> bool:
+    lookahead = now + horizon
+    return bool(
+        update_windows(now, horizon)
+        or open_method_slots(now, lookahead).exists()
+        or morning_opportunity_open(now, lookahead)
+    )
 
 
 @dataclass(frozen=True)
@@ -27,12 +40,17 @@ class DatabaseExchangeMeter:
     access: Access
     usage: Usage
     clock: Callable[[], datetime]
+    debit_day: date | None = None
 
     @transaction.atomic(durable=True)
     def prepare(self, spec: ExchangeSpec, at: datetime) -> PendingExchange:
         service = lock_service(self.access.mode, self.access)
         now = self.clock()
+        if self.debit_day is not None and now.astimezone(UTC).date() != self.debit_day:
+            raise OpenMeteoError("debit_day_changed", retryable=True)
         if self.usage == Usage.DIAGNOSTIC and live_priority(now):
+            raise OpenMeteoError("live_priority", retryable=True)
+        if self.usage == Usage.SATELLITE_BACKFILL and morning_forecast_active(now, LEASE):
             raise OpenMeteoError("live_priority", retryable=True)
         decision = admission(service, self.access, spec, self.usage, now)
         if isinstance(decision, str):
@@ -56,10 +74,18 @@ class PendingExchange:
             result = admission(
                 receipt.service, self.meter.access, self.spec, receipt.usage_class, now, own=receipt
             )
-            if receipt.usage_class == Usage.DIAGNOSTIC and live_priority(now):
+            if (receipt.usage_class == Usage.DIAGNOSTIC and live_priority(now)) or (
+                receipt.usage_class == Usage.SATELLITE_BACKFILL
+                and morning_forecast_active(now, LEASE)
+            ):
                 result = "live_priority"
             final = self.meter.clock()
             if (
+                self.meter.debit_day is not None
+                and final.astimezone(UTC).date() != self.meter.debit_day
+            ):
+                result = "debit_day_changed"
+            elif (
                 not receipt.expires_at
                 or final >= receipt.expires_at
                 or not reservation_current(receipt, final)
@@ -83,13 +109,15 @@ def fetch_outage_satellite(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
+    usage: Usage = Usage.SATELLITE,
+    debit_day: date | None = None,
 ) -> SatelliteSeries:
     return fetch_satellite(
         request,
         access,
         now=now,
         transport=transport,
-        meter=DatabaseExchangeMeter(access, Usage.SATELLITE, now),
+        meter=DatabaseExchangeMeter(access, usage, now, debit_day=debit_day),
     )
 
 
