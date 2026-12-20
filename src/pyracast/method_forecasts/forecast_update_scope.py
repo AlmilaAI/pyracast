@@ -5,28 +5,29 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet
 
 from pyracast.forecasts.faults import DamagedStoredDataError
+from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
-from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import (
     Row,
     capacity_rows,
-    covering,
     details,
     latest_capacity,
 )
 from pyracast.plants.incident_policy import excludes_meter_hours
+from pyracast.plants.issued_forecasts import issue_at_current_location
 from pyracast.plants.models import (
+    METHOD_SERIES,
     ForecastUpdateCallScope,
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
     IssueVersionReason,
+    MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueRefusal,
@@ -35,6 +36,7 @@ from pyracast.plants.models import (
     Plant,
     PlantCapacity,
 )
+from pyracast.regions.models import RegionStatus
 
 from .assemble import canonical_json, horizons, slot_day
 from .inputs import RecordedCall, meter_window, pinned_ids, pins_reads, recorded_call
@@ -42,6 +44,11 @@ from .inputs import RecordedCall, meter_window, pinned_ids, pins_reads, recorded
 logger = logging.getLogger(__name__)
 PAST_TRAINING_TAIL_DAYS = 31
 _MALFORMED_EVIDENCE_ERRORS = (KeyError, TypeError, ValueError, LookupError, DamagedStoredDataError)
+
+type EffectiveValue = tuple[object, ...]
+type EffectiveSeries = tuple[tuple[date, EffectiveValue], ...]
+type LayoutSeries = tuple[tuple[date, dict[str, object]], ...]
+type UtcSpan = tuple[datetime, datetime]
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +95,16 @@ class PlantAssessment:
     retained_refused: Mapping[CallKey, str] = field(default_factory=dict)
 
 
+def plant_is_update_eligible(plant: Plant) -> bool:
+    region = plant.region
+    return (
+        region.deleted_at is None
+        and region.status == RegionStatus.APPROVED
+        and region.revision == region.approved_revision
+        and plant.current_configuration is not None
+    )
+
+
 def call_scope_for_issue(issue: MethodIssue, zone: str) -> str:
     if issue.target_date == slot_day(issue.reference_at, zone):
         return ForecastUpdateCallScope.TODAY
@@ -102,25 +119,34 @@ def call_key_for_issue(issue: MethodIssue, zone: str) -> CallKey:
     )
 
 
-def eligible_live_issues(plant: Plant) -> QuerySet[MethodIssue]:
-    rows = MethodIssue.objects.filter(
+def eligible_live_issues(plant: Plant, *, today: date | None = None) -> QuerySet[MethodIssue]:
+    if not plant_is_update_eligible(plant) or (config := plant.current_configuration) is None:
+        return MethodIssue.objects.none()
+    rows = MethodIssue.objects.customer_visible().filter(
         plant=plant,
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
         mode="paid",
+        version__in=METHOD_SERIES,
         configuration__isnull=False,
+        configuration__measurement_basis=config.measurement_basis,
     )
-    if plant.current_configuration is not None:
+    if today is not None:
         rows = rows.filter(
-            configuration__measurement_basis=plant.current_configuration.measurement_basis
+            (Q(target_date__gte=today) & issue_at_current_location())
+            | Q(target_date__lt=today, issued_at__lt=F("cutoff_at"))
         )
     return rows
 
 
-def eligible_call_issues(plant: Plant, call_key: CallKey) -> list[MethodIssue]:
+def eligible_call_issues(
+    plant: Plant, call_key: CallKey, *, today: date | None = None
+) -> list[MethodIssue]:
+    if not plant_is_update_eligible(plant):
+        return []
     zone = plant.region.timezone
     candidates = list(
-        eligible_live_issues(plant)
+        eligible_live_issues(plant, today=today)
         .filter(reference_at=call_key.reference_at, slot_at=call_key.slot_at)
         .select_related("configuration", "facts", "capacity")
         .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
@@ -129,37 +155,174 @@ def eligible_call_issues(plant: Plant, call_key: CallKey) -> list[MethodIssue]:
     return [row for row in candidates if call_scope_for_issue(row, zone) == call_key.call_scope]
 
 
-def _incident_sig(row: IncidentEvidence) -> dict[str, object]:
+def merge_time_spans(spans: Sequence[UtcSpan]) -> tuple[UtcSpan, ...]:
+    if not spans:
+        return ()
+    ordered = sorted(spans)
+    merged: list[UtcSpan] = [ordered[0]]
+    for start, end in ordered[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return tuple(merged)
+
+
+def clipped_meter_exclusions(
+    incidents: Sequence[IncidentEvidence], start_at: datetime, end_at: datetime
+) -> tuple[UtcSpan, ...]:
+    start_utc = start_at.astimezone(UTC)
+    end_utc = end_at.astimezone(UTC)
+    if end_utc <= start_utc:
+        return ()
+    clipped: list[UtcSpan] = []
+    for row in incidents:
+        if row.cancelled_at is not None or not excludes_meter_hours(row):
+            continue
+        seg_start = max(row.starts_at.astimezone(UTC), start_utc)
+        seg_end = end_utc if row.ends_at is None else min(row.ends_at.astimezone(UTC), end_utc)
+        if seg_end > seg_start:
+            clipped.append((seg_start, seg_end))
+    return merge_time_spans(clipped)
+
+
+def _layout_value(row: Row) -> dict[str, object]:
+    full = details(row)
     return {
-        "id": row.incident_id,
-        "starts_at": row.starts_at.astimezone(UTC).isoformat(),
-        "ends_at": None if row.ends_at is None else row.ends_at.astimezone(UTC).isoformat(),
-        "effect": row.effect,
-        "stations_out": list(row.stations_out),
-        "available_dc_mw": row.available_dc_mw,
+        "arrays": full["arrays"],
+        "storage": full["storage"],
+        "other_generation": full["other_generation"],
     }
 
 
-def _row_sig(row: Row, effective_start: date) -> dict[str, object]:
-    payload: dict[str, object] = dict(details(row))
-    payload.pop("provenance", None)
-    payload["first_day"] = effective_start.isoformat()
-    return payload
+def effective_layouts_series(rows: Sequence[Row]) -> LayoutSeries:
+    built: list[tuple[date, dict[str, object]]] = []
+    for row in rows:
+        value = _layout_value(row)
+        if not built or built[-1][1] != value:
+            built.append((row.first_day, value))
+    return tuple(built)
+
+
+def effective_facts_series(
+    rows: Sequence[Row],
+    incidents: Sequence[IncidentEvidence],
+    zone: str,
+    measurement_basis: str,
+) -> EffectiveSeries:
+    try:
+        facts = dated_facts_in_service(rows, partial_outages(incidents), zone, measurement_basis)
+    except ValueError:
+        built: list[tuple[date, EffectiveValue]] = []
+        for row in rows:
+            val: EffectiveValue = (
+                row.dc_capacity_mw,
+                row.export_limit_mw,
+                row.inverter_capacity_mw,
+            )
+            if not built or built[-1][1] != val:
+                built.append((row.first_day, val))
+        return tuple(built)
+    return tuple((entry.first_day, (entry.dc_mw, entry.export_limit_mw)) for entry in facts)
+
+
+def value_on_day[T](series: Sequence[tuple[date, T]], day: date) -> T | None:
+    chosen: T | None = None
+    for start_day, value in series:
+        if start_day <= day:
+            chosen = value
+        else:
+            break
+    return chosen
+
+
+def clipped_series[T](
+    series: Sequence[tuple[date, T]], first_day: date, last_day: date
+) -> list[dict[str, object]]:
+    if first_day > last_day or not series:
+        return []
+    initial = value_on_day(series, first_day)
+    if initial is None:
+        return []
+    clipped: list[tuple[date, T]] = [(first_day, initial)]
+    for step_day, value in series:
+        if first_day < step_day <= last_day and value != clipped[-1][1]:
+            clipped.append((step_day, value))
+    return [{"first_day": d.isoformat(), "value": val} for d, val in clipped]
+
+
+def _series_changed_spans[T](
+    before: Sequence[tuple[date, T]],
+    after: Sequence[tuple[date, T]],
+    *,
+    first_day: date,
+    last_day: date,
+) -> list[tuple[date, date]]:
+    if first_day > last_day:
+        return []
+    points = sorted(
+        {
+            first_day,
+            last_day + timedelta(days=1),
+            *(d for d, _ in before if first_day < d <= last_day),
+            *(d for d, _ in after if first_day < d <= last_day),
+        }
+    )
+    spans: list[tuple[date, date]] = []
+    for left, right in itertools.pairwise(points):
+        if value_on_day(before, left) != value_on_day(after, left):
+            spans.append((left, right - timedelta(days=1)))
+    return spans
+
+
+def _point_in_spans(moment: datetime, spans: Sequence[UtcSpan]) -> bool:
+    return any(start <= moment < end for start, end in spans)
+
+
+def exclusion_changed_spans(
+    before: Sequence[UtcSpan], after: Sequence[UtcSpan], *, zone: str
+) -> list[tuple[date, date]]:
+    if before == after:
+        return []
+    edges = sorted({edge for start, end in (*before, *after) for edge in (start, end)})
+    tz = ZoneInfo(zone)
+    spans: list[tuple[date, date]] = []
+    for left, right in itertools.pairwise(edges):
+        if left >= right:
+            continue
+        if _point_in_spans(left, before) != _point_in_spans(left, after):
+            s_day = left.astimezone(tz).date()
+            e_day = (right - timedelta(microseconds=1)).astimezone(tz).date()
+            if e_day >= s_day:
+                spans.append((s_day, e_day))
+    return spans
+
+
+def effective_changed_spans(
+    *,
+    before_layouts: LayoutSeries,
+    after_layouts: LayoutSeries,
+    before_facts: EffectiveSeries,
+    after_facts: EffectiveSeries,
+    before_exclusions: tuple[UtcSpan, ...],
+    after_exclusions: tuple[UtcSpan, ...],
+    first_day: date,
+    last_day: date,
+    zone: str,
+) -> tuple[list[tuple[date, date]], list[tuple[date, date]], list[tuple[date, date]]]:
+    layout_spans = _series_changed_spans(
+        before_layouts, after_layouts, first_day=first_day, last_day=last_day
+    )
+    fact_spans = _series_changed_spans(
+        before_facts, after_facts, first_day=first_day, last_day=last_day
+    )
+    excl_spans = exclusion_changed_spans(before_exclusions, after_exclusions, zone=zone)
+    return layout_spans, fact_spans, excl_spans
 
 
 def _history_start(history_from: date, rows: Sequence[Row]) -> date:
     return max(history_from, rows[0].first_day)
-
-
-def _capacity_sig(rows: Sequence[Row], last_day: date, history_from: date) -> dict[str, object]:
-    first = _history_start(history_from, rows)
-    active: list[dict[str, object]] = []
-    initial = covering(rows, first)
-    active.append(_row_sig(initial, first))
-    for row in rows:
-        if first < row.first_day <= last_day:
-            active.append(_row_sig(row, row.first_day))
-    return {"history_start": first.isoformat(), "rows": active}
 
 
 def _overlaps(row: IncidentEvidence, start: datetime, end: datetime) -> bool:
@@ -168,22 +331,17 @@ def _overlaps(row: IncidentEvidence, start: datetime, end: datetime) -> bool:
     return row.starts_at < end and (row.ends_at is None or row.ends_at > start)
 
 
-def _relevant_incidents(
-    incidents: Sequence[IncidentEvidence],
-    *,
-    history_start_at: datetime,
-    meter_end_at: datetime,
-    target_end_at: datetime,
-) -> list[IncidentEvidence]:
-    selected: list[IncidentEvidence] = []
-    for row in incidents:
-        if row.effect in PARTIAL_EFFECTS:
-            if _overlaps(row, history_start_at, target_end_at):
-                selected.append(row)
-        elif excludes_meter_hours(row) and _overlaps(row, history_start_at, meter_end_at):
-            selected.append(row)
-    selected.sort(key=lambda row: row.incident_id)
-    return selected
+def recorded_meter_window_end(
+    reference_at: datetime,
+    inputs: Mapping[str, object],
+    target_days: tuple[date, ...],
+    zone: str,
+) -> datetime:
+    max_meter_end, _ = local_day_bounds(min(target_days), zone)
+    slot_start, slot_end = local_day_bounds(slot_day(reference_at, zone), zone)
+    raw_known = inputs.get("meter_known_by")
+    window_end = slot_start if isinstance(raw_known, str) else slot_end
+    return min(max_meter_end, window_end)
 
 
 def day_fingerprint(
@@ -193,21 +351,29 @@ def day_fingerprint(
     history_from: date,
     incidents: Sequence[IncidentEvidence],
     zone: str,
+    measurement_basis: str = MeasurementBasis.NET_EXPORT,
+    layouts_series: LayoutSeries | None = None,
+    facts_series: EffectiveSeries | None = None,
 ) -> str:
     first = _history_start(history_from, capacity_rows_list)
     history_start_at, _ = local_day_bounds(first, zone)
-    day_start, day_end = local_day_bounds(target_date, zone)
-    relevant = _relevant_incidents(
-        incidents,
-        history_start_at=history_start_at,
-        meter_end_at=day_start,
-        target_end_at=day_end,
+    day_start, _ = local_day_bounds(target_date, zone)
+    layouts = (
+        effective_layouts_series(capacity_rows_list) if layouts_series is None else layouts_series
     )
+    facts = (
+        effective_facts_series(capacity_rows_list, incidents, zone, measurement_basis)
+        if facts_series is None
+        else facts_series
+    )
+    exclusions = clipped_meter_exclusions(incidents, history_start_at, day_start)
     payload = {
-        "v": 1,
+        "v": 2,
         "day": target_date.isoformat(),
-        "capacity": _capacity_sig(capacity_rows_list, target_date, history_from),
-        "incidents": [_incident_sig(row) for row in relevant],
+        "history_start": first.isoformat(),
+        "layouts": clipped_series(layouts, first, target_date),
+        "facts": clipped_series(facts, first, target_date),
+        "exclusions": [[s.isoformat(), e.isoformat()] for s, e in exclusions],
     }
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
@@ -221,24 +387,32 @@ def call_fingerprint(
     incidents: Sequence[IncidentEvidence],
     effective_meter_end: datetime,
     zone: str,
+    measurement_basis: str = MeasurementBasis.NET_EXPORT,
+    layouts_series: LayoutSeries | None = None,
+    facts_series: EffectiveSeries | None = None,
 ) -> str:
     first = _history_start(history_from, capacity_rows_list)
     history_start_at, _ = local_day_bounds(first, zone)
-    _, target_end_at = local_day_bounds(max(target_days), zone)
-    relevant = _relevant_incidents(
-        incidents,
-        history_start_at=history_start_at,
-        meter_end_at=effective_meter_end,
-        target_end_at=target_end_at,
+    last_day = max(target_days)
+    layouts = (
+        effective_layouts_series(capacity_rows_list) if layouts_series is None else layouts_series
     )
+    facts = (
+        effective_facts_series(capacity_rows_list, incidents, zone, measurement_basis)
+        if facts_series is None
+        else facts_series
+    )
+    exclusions = clipped_meter_exclusions(incidents, history_start_at, effective_meter_end)
     payload = {
-        "v": 1,
+        "v": 2,
         "scope": call_key.call_scope,
         "reference_at": call_key.reference_at.astimezone(UTC).isoformat(),
         "slot_at": call_key.slot_at.astimezone(UTC).isoformat(),
         "target_days": [day.isoformat() for day in target_days],
-        "capacity": _capacity_sig(capacity_rows_list, max(target_days), history_from),
-        "incidents": [_incident_sig(row) for row in relevant],
+        "history_start": first.isoformat(),
+        "layouts": clipped_series(layouts, first, last_day),
+        "facts": clipped_series(facts, first, last_day),
+        "exclusions": [[s.isoformat(), e.isoformat()] for s, e in exclusions],
     }
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
@@ -256,89 +430,10 @@ def _recorded_target_days(issues: Sequence[MethodIssue], zone: str) -> tuple[dat
     return horizons(first.reference_at, zone)
 
 
-def _call_effective_meter_end(
-    representative: MethodIssue,
-    target_days: tuple[date, ...],
-    zone: str,
-) -> datetime:
-    max_meter_end, _ = local_day_bounds(min(target_days), zone)
-    raw_known = representative.inputs.get("meter_known_by")
-    cutoff = (
-        datetime.fromisoformat(raw_known)
-        if isinstance(raw_known, str)
-        else representative.reference_at
-    )
-    return min(max_meter_end, cutoff)
-
-
 def _is_automatic_candidate(issue: MethodIssue, zone: str) -> bool:
     return (
         slot_day(issue.reference_at, zone) < issue.target_date and issue.issued_at < issue.cutoff_at
     )
-
-
-def _incident_span_days(
-    row: IncidentEvidence, *, floor_day: date, ceil_day: date, zone: str
-) -> tuple[date, date] | None:
-    tz = ZoneInfo(zone)
-    start_day = max(floor_day, row.starts_at.astimezone(tz).date())
-    if row.ends_at is None:
-        end_day = ceil_day
-    else:
-        end_day = min(ceil_day, (row.ends_at - timedelta(microseconds=1)).astimezone(tz).date())
-    if end_day < start_day:
-        return None
-    return start_day, end_day
-
-
-def _capacity_changed_spans(
-    before_rows: Sequence[Row],
-    after_rows: Sequence[Row],
-    *,
-    first_day: date,
-    last_day: date,
-) -> tuple[bool, list[tuple[date, date]]]:
-    points = sorted(
-        {
-            first_day,
-            last_day + timedelta(days=1),
-            *(r.first_day for r in before_rows if first_day < r.first_day <= last_day),
-            *(r.first_day for r in after_rows if first_day < r.first_day <= last_day),
-        }
-    )
-    spans: list[tuple[date, date]] = []
-    for left, right in itertools.pairwise(points):
-        if _row_sig(covering(before_rows, left), left) != _row_sig(
-            covering(after_rows, left), left
-        ):
-            spans.append((left, right - timedelta(days=1)))
-    return bool(spans), spans
-
-
-def _incident_changed_spans(
-    before: Sequence[IncidentEvidence],
-    after: Sequence[IncidentEvidence],
-    *,
-    floor_day: date,
-    ceil_day: date,
-    zone: str,
-) -> tuple[bool, list[tuple[date, date]]]:
-    before_map = {row.incident_id: row for row in before}
-    after_map = {row.incident_id: row for row in after}
-    spans: list[tuple[date, date]] = []
-    for inc_id in sorted(set(before_map) | set(after_map)):
-        old = before_map.get(inc_id)
-        new = after_map.get(inc_id)
-        if old is not None and new is not None and _incident_sig(old) == _incident_sig(new):
-            continue
-        for candidate in (old, new):
-            if candidate is not None:
-                span = _incident_span_days(
-                    candidate, floor_day=floor_day, ceil_day=ceil_day, zone=zone
-                )
-                if span is not None:
-                    spans.append(span)
-    return bool(spans), spans
 
 
 def _baseline_incidents_for_call(
@@ -378,32 +473,14 @@ def _baseline_incidents_for_call(
 def _direct_day_changed(
     day: date,
     *,
-    before_cap: Sequence[Row],
-    after_cap: Sequence[Row],
-    before_incidents: Sequence[IncidentEvidence],
-    after_incidents: Sequence[IncidentEvidence],
-    zone: str,
+    before_layouts: LayoutSeries,
+    after_layouts: LayoutSeries,
+    before_facts: EffectiveSeries,
+    after_facts: EffectiveSeries,
 ) -> bool:
-    if _row_sig(covering(before_cap, day), day) != _row_sig(covering(after_cap, day), day):
-        return True
-    day_start, day_end = local_day_bounds(day, zone)
-    before_partial = sorted(
-        (
-            _incident_sig(r)
-            for r in before_incidents
-            if r.effect in PARTIAL_EFFECTS and _overlaps(r, day_start, day_end)
-        ),
-        key=lambda item: cast(int, item["id"]),
-    )
-    after_partial = sorted(
-        (
-            _incident_sig(r)
-            for r in after_incidents
-            if r.effect in PARTIAL_EFFECTS and _overlaps(r, day_start, day_end)
-        ),
-        key=lambda item: cast(int, item["id"]),
-    )
-    return before_partial != after_partial
+    return value_on_day(before_layouts, day) != value_on_day(after_layouts, day) or value_on_day(
+        before_facts, day
+    ) != value_on_day(after_facts, day)
 
 
 def _validate_call_evidence(call_issues: Sequence[MethodIssue]) -> tuple[RecordedCall, ...]:
@@ -427,6 +504,9 @@ def _safe_refused_call(
     *,
     current_cap_rows: Sequence[Row],
     current_incidents: Sequence[IncidentEvidence],
+    current_layouts: LayoutSeries,
+    current_facts: EffectiveSeries,
+    measurement_basis: str,
     zone: str,
     today: date,
     reason: ForecastUpdateRefusalReason,
@@ -434,8 +514,8 @@ def _safe_refused_call(
 ) -> RefusedCall:
     rep = call_issues[0]
     target_days = tuple(sorted({row.target_date for row in call_issues}))
-    max_meter_end, _ = local_day_bounds(min(target_days), zone)
-    effective_meter_end = min(max_meter_end, rep.reference_at)
+    inputs_map: Mapping[str, object] = rep.inputs if isinstance(rep.inputs, dict) else {}
+    effective_meter_end = recorded_meter_window_end(rep.reference_at, inputs_map, target_days, zone)
     target_fp = call_fingerprint(
         key,
         target_days,
@@ -444,6 +524,9 @@ def _safe_refused_call(
         incidents=current_incidents,
         effective_meter_end=effective_meter_end,
         zone=zone,
+        measurement_basis=measurement_basis,
+        layouts_series=current_layouts,
+        facts_series=current_facts,
     )
     day_fps = {
         row.target_date: day_fingerprint(
@@ -452,6 +535,9 @@ def _safe_refused_call(
             history_from=rep.facts.history_from,
             incidents=current_incidents,
             zone=zone,
+            measurement_basis=measurement_basis,
+            layouts_series=current_layouts,
+            facts_series=current_facts,
         )
         for row in call_issues
     }
@@ -481,8 +567,9 @@ def assess_plant_calls(
     today_date: date | None = None,
     target_dates: Iterable[date] | None = None,
 ) -> PlantAssessment:
-    if plant.current_configuration is None:
+    if not plant_is_update_eligible(plant) or (config := plant.current_configuration) is None:
         return PlantAssessment((), (), {})
+    measurement_basis = config.measurement_basis
     current_cap = latest_capacity(plant.pk, as_of=now)
     if current_cap is None:
         return PlantAssessment((), (), {})
@@ -490,7 +577,7 @@ def assess_plant_calls(
     zone = plant.region.timezone
     today = now.astimezone(ZoneInfo(zone)).date() if today_date is None else today_date
 
-    base_qs = eligible_live_issues(plant)
+    base_qs = eligible_live_issues(plant, today=today)
     if target_dates is not None:
         wanted = set(target_dates)
         if not wanted:
@@ -529,14 +616,19 @@ def assess_plant_calls(
         refusals_by_issue[issue_id].add((call_fp, day_fp))
 
     earliest_history = min(
-        _history_start(row.facts.history_from, current_cap_rows) for row in issues
+        min(row.facts.history_from, current_cap_rows[0].first_day) for row in issues
     )
     latest_target = max(row.target_date for row in issues)
     global_start, _ = local_day_bounds(earliest_history, zone)
-    _, global_end = local_day_bounds(latest_target, zone)
+    _, global_end = local_day_bounds(max(latest_target, earliest_history), zone)
     current_incidents = select_incidents(plant.pk, global_start, global_end, now)
+    current_layouts = effective_layouts_series(current_cap_rows)
+    current_facts = effective_facts_series(
+        current_cap_rows, current_incidents, zone, measurement_basis
+    )
 
     cap_rows_cache: dict[int, tuple[Row, ...]] = {current_cap.pk: current_cap_rows}
+    layouts_cache: dict[int, LayoutSeries] = {current_cap.pk: current_layouts}
     revision_cache: dict[int, IncidentEvidence] = {
         row.revision_id: row for row in current_incidents
     }
@@ -551,9 +643,11 @@ def assess_plant_calls(
     for key, call_issues in grouped.items():
         rep = call_issues[0]
         try:
-            _validate_call_evidence(call_issues)
+            validated_calls = _validate_call_evidence(call_issues)
             target_days = _recorded_target_days(call_issues, zone)
-            effective_meter_end = _call_effective_meter_end(rep, target_days, zone)
+            rep_call = validated_calls[0]
+            max_meter_end, _ = local_day_bounds(min(target_days), zone)
+            effective_meter_end = min(max_meter_end, rep_call.window.end)
         except _MALFORMED_EVIDENCE_ERRORS as exc:
             logger.warning(
                 "forecast_update_malformed_evidence plant_id=%s call_scope=%s slot_at=%s "
@@ -563,23 +657,39 @@ def assess_plant_calls(
                 key.slot_at.isoformat(),
                 type(exc).__name__,
             )
-            refused.append(
-                _safe_refused_call(
-                    key,
-                    call_issues,
-                    current_cap_rows=current_cap_rows,
-                    current_incidents=current_incidents,
-                    zone=zone,
-                    today=today,
-                    reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
-                    detail=f"malformed_recorded_inputs:{type(exc).__name__}",
-                )
+            malformed_ref = _safe_refused_call(
+                key,
+                call_issues,
+                current_cap_rows=current_cap_rows,
+                current_incidents=current_incidents,
+                current_layouts=current_layouts,
+                current_facts=current_facts,
+                measurement_basis=measurement_basis,
+                zone=zone,
+                today=today,
+                reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
+                detail=f"malformed_recorded_inputs:{type(exc).__name__}",
             )
+            if all(
+                (
+                    malformed_ref.target_call_fingerprint,
+                    malformed_ref.day_fingerprints[r.target_date],
+                )
+                in refusals_by_issue[r.pk]
+                for r in call_issues
+            ):
+                retained_refused[key] = malformed_ref.target_call_fingerprint
+            else:
+                refused.append(malformed_ref)
             continue
 
         if rep.capacity_id not in cap_rows_cache:
             cap_rows_cache[rep.capacity_id] = capacity_rows(rep.capacity)
+            layouts_cache[rep.capacity_id] = effective_layouts_series(
+                cap_rows_cache[rep.capacity_id]
+            )
         issue_cap_rows = cap_rows_cache[rep.capacity_id]
+        issue_layouts = layouts_cache[rep.capacity_id]
 
         latest_versions = [
             versions_by_issue[row.pk][0] if versions_by_issue[row.pk] else None
@@ -595,8 +705,10 @@ def assess_plant_calls(
             incidents=current_incidents,
             effective_meter_end=effective_meter_end,
             zone=zone,
+            measurement_basis=measurement_basis,
+            layouts_series=current_layouts,
+            facts_series=current_facts,
         )
-
         day_fps = {
             row.target_date: day_fingerprint(
                 row.target_date,
@@ -604,6 +716,9 @@ def assess_plant_calls(
                 history_from=rep.facts.history_from,
                 incidents=current_incidents,
                 zone=zone,
+                measurement_basis=measurement_basis,
+                layouts_series=current_layouts,
+                facts_series=current_facts,
             )
             for row in call_issues
         }
@@ -620,7 +735,32 @@ def assess_plant_calls(
             retained_refused[key] = target_fp
             continue
 
-        call_first = _history_start(rep.facts.history_from, current_cap_rows)
+        # Detect incompatible history bounds before any covering lookup outside either history.
+        current_start = _history_start(rep.facts.history_from, current_cap_rows)
+        issue_start = _history_start(rep.facts.history_from, issue_cap_rows)
+        if (
+            current_start != issue_start
+            or current_cap_rows[0].first_day > min(target_days)
+            or issue_cap_rows[0].first_day > min(target_days)
+        ):
+            refused.append(
+                _safe_refused_call(
+                    key,
+                    call_issues,
+                    current_cap_rows=current_cap_rows,
+                    current_incidents=current_incidents,
+                    current_layouts=current_layouts,
+                    current_facts=current_facts,
+                    measurement_basis=measurement_basis,
+                    zone=zone,
+                    today=today,
+                    reason=ForecastUpdateRefusalReason.HISTORY_START_CHANGED,
+                    detail="history_start_changed",
+                )
+            )
+            continue
+
+        call_first = current_start
         call_history_start, _ = local_day_bounds(call_first, zone)
         _, call_target_end = local_day_bounds(max(target_days), zone)
 
@@ -634,11 +774,14 @@ def assess_plant_calls(
                 effective_meter_end=effective_meter_end,
                 revision_cache=revision_cache,
             )
-            # Baseline for scope/priority/reason is the served state (latest version or as-issued).
             if rep_version is not None:
                 if rep_version.capacity_id not in cap_rows_cache:
                     cap_rows_cache[rep_version.capacity_id] = capacity_rows(rep_version.capacity)
+                    layouts_cache[rep_version.capacity_id] = effective_layouts_series(
+                        cap_rows_cache[rep_version.capacity_id]
+                    )
                 baseline_cap_rows = cap_rows_cache[rep_version.capacity_id]
+                baseline_layouts = layouts_cache[rep_version.capacity_id]
                 baseline_incidents = _baseline_incidents_for_call(
                     plant.pk,
                     rep,
@@ -650,6 +793,7 @@ def assess_plant_calls(
                 )
             else:
                 baseline_cap_rows = issue_cap_rows
+                baseline_layouts = issue_layouts
                 baseline_incidents = as_issued_incidents
         except _MALFORMED_EVIDENCE_ERRORS as exc:
             logger.warning(
@@ -666,6 +810,9 @@ def assess_plant_calls(
                     call_issues,
                     current_cap_rows=current_cap_rows,
                     current_incidents=current_incidents,
+                    current_layouts=current_layouts,
+                    current_facts=current_facts,
+                    measurement_basis=measurement_basis,
                     zone=zone,
                     today=today,
                     reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
@@ -674,6 +821,9 @@ def assess_plant_calls(
             )
             continue
 
+        as_issued_facts = effective_facts_series(
+            issue_cap_rows, as_issued_incidents, zone, measurement_basis
+        )
         as_issued_fp = call_fingerprint(
             key,
             target_days,
@@ -682,52 +832,51 @@ def assess_plant_calls(
             incidents=as_issued_incidents,
             effective_meter_end=effective_meter_end,
             zone=zone,
+            measurement_basis=measurement_basis,
+            layouts_series=issue_layouts,
+            facts_series=as_issued_facts,
         )
         if all(ver is None for ver in latest_versions) and target_fp == as_issued_fp:
             continue
+
+        baseline_facts = (
+            as_issued_facts
+            if rep_version is None
+            else effective_facts_series(
+                baseline_cap_rows, baseline_incidents, zone, measurement_basis
+            )
+        )
 
         direct_changed_days = [
             day
             for day in target_days
             if _direct_day_changed(
                 day,
-                before_cap=baseline_cap_rows,
-                after_cap=current_cap_rows,
-                before_incidents=baseline_incidents,
-                after_incidents=current_incidents,
-                zone=zone,
+                before_layouts=baseline_layouts,
+                after_layouts=current_layouts,
+                before_facts=baseline_facts,
+                after_facts=current_facts,
             )
         ]
 
-        baseline_relevant = _relevant_incidents(
-            baseline_incidents,
-            history_start_at=call_history_start,
-            meter_end_at=effective_meter_end,
-            target_end_at=call_target_end,
+        before_exclusions = clipped_meter_exclusions(
+            baseline_incidents, call_history_start, effective_meter_end
         )
-        current_relevant = _relevant_incidents(
-            current_incidents,
-            history_start_at=call_history_start,
-            meter_end_at=effective_meter_end,
-            target_end_at=call_target_end,
+        after_exclusions = clipped_meter_exclusions(
+            current_incidents, call_history_start, effective_meter_end
         )
-        meter_ceil_day = (
-            (effective_meter_end - timedelta(microseconds=1)).astimezone(ZoneInfo(zone)).date()
-        )
-        cap_changed, cap_spans = _capacity_changed_spans(
-            baseline_cap_rows,
-            current_cap_rows,
+        layout_spans, fact_spans, excl_spans = effective_changed_spans(
+            before_layouts=baseline_layouts,
+            after_layouts=current_layouts,
+            before_facts=baseline_facts,
+            after_facts=current_facts,
+            before_exclusions=before_exclusions,
+            after_exclusions=after_exclusions,
             first_day=call_first,
             last_day=max(target_days),
-        )
-        outage_changed, outage_spans = _incident_changed_spans(
-            baseline_relevant,
-            current_relevant,
-            floor_day=call_first,
-            ceil_day=max(max(target_days), meter_ceil_day),
             zone=zone,
         )
-        changed_spans = [*cap_spans, *outage_spans]
+        changed_spans = [*layout_spans, *fact_spans, *excl_spans]
 
         is_forward = max(target_days) >= today
         auto_candidate = any(_is_automatic_candidate(row, zone) for row in call_issues)
@@ -752,6 +901,14 @@ def assess_plant_calls(
             else:
                 priority_band = 3 if auto_candidate else 5
 
+        cap_only_facts = effective_facts_series(
+            baseline_cap_rows, (), zone, measurement_basis
+        ) != effective_facts_series(current_cap_rows, (), zone, measurement_basis)
+        cap_changed = bool(layout_spans) or cap_only_facts
+        outage_changed = bool(excl_spans) or (
+            effective_facts_series(current_cap_rows, baseline_incidents, zone, measurement_basis)
+            != current_facts
+        )
         if outage_changed:
             reason = IssueVersionReason.OUTAGE_RECORD
         elif cap_changed:

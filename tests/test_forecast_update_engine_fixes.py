@@ -303,3 +303,412 @@ def test_r16_replayed_payloads_and_steps_equal_timely_control_canonically(
         }
         assert canonical_json(late_norm) == canonical_json(timely_norm)
         assert canonical_json(ver.steps) == canonical_json(timely_issue.steps)
+
+
+def test_r4_effective_state_ignores_late_return_redundant_records_and_outside_stops(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from pyracast.incidents.operations import finish_incident
+    from pyracast.method_forecasts.forecast_update_scope import (
+        assess_plant_due_calls,
+        call_key_for_issue,
+    )
+
+    rp = _seed_plant(monkeypatch, settings)
+    day0 = LIVE_SLOT.date()
+    day0_start, _ = local_day_bounds(day0, ZONE)
+    open_loss = rp.outage(
+        day0_start,
+        None,
+        recorded_at=LIVE_SLOT - timedelta(hours=1),
+        effect="reduced_capacity",
+        panels_mw=60.0,
+    )
+    rp.morning(LIVE_SLOT)
+    day1_issue = rp.issue_on(FIRST)
+    day1_key = call_key_for_issue(day1_issue, ZONE)
+
+    # 1. Close the open partial loss on FIRST + 2 days (after Day 1 call's target horizon FIRST+1).
+    # Effective capacity on every day through FIRST+1 is IDENTICAL (60 MW)!
+    return_day = FIRST + timedelta(days=2)
+    return_at, _ = local_day_bounds(return_day, ZONE)
+    close_at = return_at + timedelta(hours=1)
+    rp.at(close_at)
+    open_loss.refresh_from_db()
+    finish_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        incident_id=open_loss.pk,
+        expected_revision=open_loss.revision,
+        ends_at=return_at,
+    )
+    due_after_close = assess_plant_due_calls(rp.plant, close_at + timedelta(seconds=10))
+    assert day1_key not in {item.call_key for item in due_after_close}
+
+    # 2. Add a redundant overlapping partial loss (80 MW when 60 MW already governs the same days).
+    redundant_at = close_at + timedelta(minutes=5)
+    rp.outage(
+        day0_start,
+        return_at,
+        recorded_at=redundant_at,
+        effect="reduced_capacity",
+        panels_mw=80.0,
+    )
+    due_after_redundant = assess_plant_due_calls(rp.plant, redundant_at + timedelta(seconds=10))
+    assert day1_key not in {item.call_key for item in due_after_redundant}
+
+    # 3. Add a disjoint full stop AFTER Day 1 call's meter window (on FIRST + 1).
+    disjoint_start, disjoint_end = local_day_bounds(FIRST + timedelta(days=1), ZONE)
+    disjoint_at = disjoint_end + timedelta(hours=1)
+    rp.outage(disjoint_start, disjoint_end, recorded_at=disjoint_at, effect="plant_stopped")
+    due_after_disjoint = assess_plant_due_calls(rp.plant, disjoint_at + timedelta(seconds=10))
+    assert day1_key not in {item.call_key for item in due_after_disjoint}
+
+    # 4. Add a stop INSIDE Day 1 call's meter window (on HISTORY_DAYS[-1]): MUST become due!
+    meter_stop_start, meter_stop_end = local_day_bounds(HISTORY_DAYS[-1], ZONE)
+    inside_at = disjoint_at + timedelta(minutes=5)
+    rp.outage(meter_stop_start, meter_stop_end, recorded_at=inside_at, effect="plant_stopped")
+    due_after_inside = assess_plant_due_calls(rp.plant, inside_at + timedelta(seconds=10))
+    assert day1_key in {item.call_key for item in due_after_inside}
+
+
+def test_r5_one_day_historical_loss_with_over_31_unchanged_live_days_needs_no_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from pyracast.incidents.models import OutageEffect, PlantIncident
+    from pyracast.method_forecasts.forecast_update_impact import (
+        LARGE_UPDATE_CONFIRMATION_THRESHOLD,
+        incident_impact_for_write,
+    )
+    from pyracast.plants.models import MethodIssue
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning(LIVE_SLOT)
+    template = rp.issue_on(FIRST)
+
+    # Clone 36 consecutive live issued days (FIRST + 2 .. FIRST + 37) so >31 live days follow FIRST.
+    extras: list[MethodIssue] = []
+    for offset in range(2, 38):
+        day = FIRST + timedelta(days=offset)
+        slot = LIVE_SLOT + timedelta(days=offset)
+        extras.append(
+            MethodIssue(
+                plant=rp.plant,
+                configuration=template.configuration,
+                capacity=template.capacity,
+                facts=template.facts,
+                version=template.version,
+                slot_at=slot,
+                reference_at=slot,
+                target_date=day,
+                cutoff_at=template.cutoff_at + timedelta(days=offset),
+                issued_at=slot,
+                mode="paid",
+                origin=template.origin,
+                status=template.status,
+                inputs={**template.inputs, "target_days": [day.isoformat()]},
+                diagnostics=template.diagnostics,
+                payloads=template.payloads,
+                outage_scenarios=template.outage_scenarios,
+                steps=template.steps,
+                stages=template.stages,
+            )
+        )
+    MethodIssue.objects.bulk_create(extras)
+
+    # Record a 1-day partial loss on FIRST + 2 days (after the 2026-11-30 capacity row),
+    # leaving 35 unchanged live days following it whose restored DatedFacts gets a new first_day!
+    loss_day = FIRST + timedelta(days=2)
+    loss_start, loss_end = local_day_bounds(loss_day, ZONE)
+    read_at = LIVE_SLOT + timedelta(days=60)
+    rp.at(read_at)
+    proposed = PlantIncident(
+        plant=rp.plant,
+        declared_configuration_id=rp.configuration.pk,
+        kind="other",
+        title="One-day loss",
+        notes="",
+        starts_at=loss_start,
+        ends_at=loss_end,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=60.0,
+    )
+    impact = incident_impact_for_write(rp.plant, proposed, read_at)
+    assert impact.changed_days == 1
+    assert impact.changed_days <= LARGE_UPDATE_CONFIRMATION_THRESHOLD
+    assert impact.first_date == loss_day
+    assert impact.last_date == loss_day
+
+    # Public POST /outages/ without confirm_large_update must succeed (HTTP 201), not 409!
+    client = Client()
+    client.force_login(rp.system.member)
+    url = (
+        f"/api/tenants/{rp.system.tenant.pk}/regions/{rp.system.region.pk}"
+        f"/plants/{rp.plant.pk}/outages/"
+    )
+    resp = client.post(
+        url,
+        {
+            "kind": "other",
+            "title": "One-day loss",
+            "notes": "",
+            "starts_at": loss_start.isoformat(),
+            "ends_at": loss_end.isoformat(),
+            "effect": "reduced_capacity",
+            "stations_out": [],
+            "available_dc_mw": 60.0,
+        },
+        content_type="application/json",
+    )
+    assert resp.status_code == 201, resp.content
+
+
+def test_r6_mounting_only_and_station_layout_capacity_changes_stamp_dirty_mark(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from dataclasses import replace
+
+    from pyracast.method_forecasts.capacity_save import revise_plant_declaration, save_capacity
+    from pyracast.plants.capacity import Correct, capacity_rows, latest_capacity
+    from pyracast.plants.models import MountingType
+    from pyracast.plants.parameters import PlantParameters
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning(LIVE_SLOT)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since is None
+
+    # 1. Mounting-only change (tracking -> fixed) with identical MW limits must stamp dirty_since.
+    t1 = LIVE_SLOT + timedelta(hours=1)
+    rp.at(t1)
+    config = rp.configuration
+    params = PlantParameters(
+        name=rp.plant.name,
+        production_start=config.production_start,
+        measurement_basis=config.measurement_basis,
+    )
+    revise_plant_declaration(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        params,
+        expected_revision=rp.plant.parameters_revision,
+        mounting_type=MountingType.FIXED,
+    )
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == t1
+
+    # Clear dirty mark via sweep, then change only inverter_station_count (same DC/export/AC MW).
+    t2 = t1 + timedelta(minutes=5)
+    rp.at(t2)
+    reconcile_forecast_updates(t2)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since is None
+
+    t3 = t2 + timedelta(minutes=5)
+    rp.at(t3)
+    latest = latest_capacity(rp.plant.pk, as_of=t3)
+    assert latest is not None
+    rows = capacity_rows(latest)
+    updated_row = replace(rows[-1], inverter_station_count=12)
+    save_capacity(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        latest.revision,
+        Correct(updated_row),
+    )
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == t3
+
+
+def test_r9_history_start_moves_in_both_directions_refuse_without_crashing_reconcile(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from dataclasses import replace
+
+    from pyracast.method_forecasts.capacity_save import save_capacity
+    from pyracast.plants.capacity import Add, Correct, capacity_rows, latest_capacity
+    from pyracast.plants.models import MethodIssueRefusal, PlantConfiguration
+
+    # Direction 1: Adding an earlier capacity entry moves history_start earlier than issued rows.
+    rp1 = _seed_plant(monkeypatch, settings, label="r9_earlier", seed_weather=True)
+    # rp1.facts.history_from is already 2025-11-01; start initial capacity at 2026-11-24.
+    PlantConfiguration.objects.filter(pk=rp1.configuration.pk).update(
+        production_start=date(2026, 11, 15)
+    )
+    rp1.configuration.refresh_from_db()
+    cap0 = latest_capacity(rp1.plant.pk, as_of=LIVE_SLOT)
+    assert cap0 is not None
+    row0 = capacity_rows(cap0)[-1]
+    rp1.capacity(
+        (replace(row0, entry=1, first_day=date(2026, 11, 24)),), LIVE_SLOT - timedelta(days=2)
+    )
+    rp1.morning(LIVE_SLOT)
+
+    # Second dirty plant that must still be reconciled cleanly alongside rp1.
+    rp2 = _seed_plant(monkeypatch, settings, label="r9_other", seed_weather=False)
+    rp2.morning(LIVE_SLOT)
+
+    t1 = LIVE_SLOT + timedelta(hours=1)
+    rp1.at(t1)
+    cap1 = latest_capacity(rp1.plant.pk, as_of=t1)
+    assert cap1 is not None
+    r1_row = capacity_rows(cap1)[0]
+    save_capacity(
+        WorkspaceMember(rp1.system.member),
+        rp1.system.tenant.pk,
+        rp1.system.region.pk,
+        rp1.plant.pk,
+        cap1.revision,
+        Add(replace(r1_row, first_day=date(2026, 11, 20), dc_capacity_mw=95.0)),
+    )
+    start_other, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    rp2.outage(start_other, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60.0)
+
+    sweep1 = t1 + timedelta(minutes=1)
+    rp1.at(sweep1)
+    reconcile_forecast_updates(sweep1)
+
+    state1 = ForecastUpdateState.objects.get(plant=rp1.plant, call_scope="ahead")
+    assert state1.status == ForecastUpdateStatus.REFUSED
+    assert state1.last_error == ForecastUpdateRefusalReason.HISTORY_START_CHANGED
+    assert MethodIssueRefusal.objects.filter(
+        plant=rp1.plant, reason=ForecastUpdateRefusalReason.HISTORY_START_CHANGED
+    ).exists()
+    assert ForecastUpdateState.objects.filter(
+        plant=rp2.plant, status=ForecastUpdateStatus.PENDING
+    ).exists()
+
+    # Direction 2: Moving the first capacity entry forward PAST an existing target day (FIRST).
+    rp3 = _seed_plant(monkeypatch, settings, label="r9_later", seed_weather=False)
+    cap3_init = latest_capacity(rp3.plant.pk, as_of=LIVE_SLOT)
+    assert cap3_init is not None
+    rp3.capacity(
+        (replace(capacity_rows(cap3_init)[-1], entry=1, first_day=date(2026, 11, 24)),),
+        LIVE_SLOT - timedelta(days=2),
+    )
+    rp3.morning(LIVE_SLOT)
+    t2 = LIVE_SLOT + timedelta(days=5)
+    rp3.at(t2)
+    PlantConfiguration.objects.filter(pk=rp3.configuration.pk).update(
+        production_start=date(2026, 11, 15)
+    )
+    cap3 = latest_capacity(rp3.plant.pk, as_of=t2)
+    assert cap3 is not None
+    r3_row = capacity_rows(cap3)[0]
+    save_capacity(
+        WorkspaceMember(rp3.system.member),
+        rp3.system.tenant.pk,
+        rp3.system.region.pk,
+        rp3.plant.pk,
+        cap3.revision,
+        Correct(replace(r3_row, first_day=FIRST + timedelta(days=3))),
+    )
+    sweep2 = t2 + timedelta(minutes=1)
+    rp3.at(sweep2)
+    reconcile_forecast_updates(sweep2)
+
+    state3 = ForecastUpdateState.objects.get(plant=rp3.plant, call_scope="ahead")
+    assert state3.status == ForecastUpdateStatus.REFUSED
+    assert state3.last_error == ForecastUpdateRefusalReason.HISTORY_START_CHANGED
+
+
+def test_r10_eligibility_and_publication_recheck_location_approval_and_cutoff(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from pyracast.incidents.models import OutageEffect, PlantIncident
+    from pyracast.method_forecasts import issue as issue_mod
+    from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
+    from pyracast.method_forecasts.forecast_update_scope import assess_plant_due_calls
+    from pyracast.plants.models import MethodIssue
+    from pyracast.regions.models import Region, RegionStatus
+    from tests.support.forecast_replay import rewrite
+
+    # Part A: Late past issue (issued_at >= cutoff_at) & moved-location forward issue excluded.
+    rp = _seed_plant(monkeypatch, settings, label="r10_elig", seed_weather=True)
+    rp.morning(LIVE_SLOT)
+    first_issue = rp.issue_on(FIRST)
+    rewrite(first_issue, issued_at=first_issue.cutoff_at + timedelta(minutes=1))
+    # Advance to after FIRST so FIRST is a past day with issued_at >= cutoff_at.
+    later = LIVE_SLOT + timedelta(days=3)
+    rp.at(later)
+    start, _ = local_day_bounds(FIRST, ZONE)
+    proposed = PlantIncident(
+        plant=rp.plant,
+        declared_configuration_id=rp.configuration.pk,
+        kind="other",
+        title="Check eligibility",
+        notes="",
+        starts_at=start,
+        ends_at=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=60.0,
+    )
+    impact = incident_impact_for_write(rp.plant, proposed, later)
+    # FIRST is excluded (past & issued_at >= cutoff_at); only FIRST + 1 (still valid) counts!
+    assert impact.first_date == FIRST + timedelta(days=1)
+    assert impact.changed_days == 1
+
+    # Region awaiting reapproval must exclude all issues from eligibility.
+    Region.objects.filter(pk=rp.system.region.pk).update(revision=rp.system.region.revision + 1)
+    rp.plant.region.refresh_from_db()
+    assert incident_impact_for_write(rp.plant, proposed, later).changed_days == 0
+    assert assess_plant_due_calls(rp.plant, later) == []
+
+    # Part B: Approval withdrawal DURING delivery must write zero versions and clear state.
+    day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    rp_app = _seed_plant(monkeypatch, settings, label="r10_approval", seed_weather=False)
+    rp_app.morning(LIVE_SLOT)
+    t_app = LIVE_SLOT + timedelta(hours=1)
+    rp_app.outage(day0_start, None, recorded_at=t_app, effect="reduced_capacity", panels_mw=60.0)
+    rp_app.at(t_app + timedelta(minutes=1))
+    reconcile_forecast_updates(t_app + timedelta(minutes=1))
+    state_app = ForecastUpdateState.objects.get(plant=rp_app.plant, call_scope="ahead")
+
+    real_forecast = issue_mod.forecast
+
+    def withdraw_approval_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
+        result = real_forecast(version, inputs)
+        Region.objects.filter(pk=rp_app.system.region.pk).update(status=RegionStatus.PENDING)
+        return result
+
+    with monkeypatch.context() as mp:
+        mp.setattr(issue_mod, "forecast", withdraw_approval_during_fit)
+        deliver_forecast_update(state_app.pk, bypass_admission=True)
+
+    assert not MethodIssueVersion.objects.filter(plant=rp_app.plant).exists()
+    assert not ForecastUpdateState.objects.filter(pk=state_app.pk).exists()
+
+    # Part C: Location move DURING delivery must write zero versions for forward issues & clear.
+    rp_loc = _seed_plant(monkeypatch, settings, label="r10_location", seed_weather=False)
+    rp_loc.morning(LIVE_SLOT)
+    t_loc = LIVE_SLOT + timedelta(hours=1)
+    rp_loc.outage(day0_start, None, recorded_at=t_loc, effect="reduced_capacity", panels_mw=60.0)
+    rp_loc.at(t_loc + timedelta(minutes=1))
+    reconcile_forecast_updates(t_loc + timedelta(minutes=1))
+    state_loc = ForecastUpdateState.objects.get(plant=rp_loc.plant, call_scope="ahead")
+
+    def move_location_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
+        result = real_forecast(version, inputs)
+        Region.objects.filter(pk=rp_loc.system.region.pk).update(latitude=40.5, longitude=36.5)
+        return result
+
+    with monkeypatch.context() as mp:
+        mp.setattr(issue_mod, "forecast", move_location_during_fit)
+        deliver_forecast_update(state_loc.pk, bypass_admission=True)
+
+    assert not MethodIssueVersion.objects.filter(plant=rp_loc.plant).exists()
+    assert not ForecastUpdateState.objects.filter(pk=state_loc.pk).exists()
+    assert MethodIssue.objects.filter(plant=rp_loc.plant).exists()

@@ -1,22 +1,28 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
-from pyracast.incidents.models import PARTIAL_EFFECTS, OutageEffect, PlantIncident
+from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, latest_capacity
-from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.models import Plant
 
 from .forecast_update_scope import (
     PAST_TRAINING_TAIL_DAYS,
     call_fingerprint,
     call_key_for_issue,
+    clipped_meter_exclusions,
+    effective_changed_spans,
+    effective_facts_series,
+    effective_layouts_series,
     eligible_live_issues,
+    merge_time_spans,
+    plant_is_update_eligible,
+    recorded_meter_window_end,
+    value_on_day,
 )
 
 LARGE_UPDATE_CONFIRMATION_THRESHOLD = 31
@@ -80,22 +86,6 @@ def _evidence_from_row(row: PlantIncident, now: datetime) -> IncidentEvidence:
     )
 
 
-def _merge_spans(
-    spans: Sequence[tuple[datetime, datetime]],
-) -> tuple[tuple[datetime, datetime], ...]:
-    if not spans:
-        return ()
-    ordered = sorted(spans)
-    merged: list[tuple[datetime, datetime]] = [ordered[0]]
-    for start, end in ordered[1:]:
-        prev_start, prev_end = merged[-1]
-        if start <= prev_end:
-            merged[-1] = (prev_start, max(prev_end, end))
-        else:
-            merged.append((start, end))
-    return tuple(merged)
-
-
 def _overlay_spans_on_day(
     incidents: Sequence[IncidentEvidence],
     day_start: datetime,
@@ -105,6 +95,8 @@ def _overlay_spans_on_day(
 ) -> tuple[tuple[datetime, datetime], ...]:
     clipped: list[tuple[datetime, datetime]] = []
     for row in incidents:
+        if row.cancelled_at is not None:
+            continue
         if unknown:
             if not row.effect_unknown:
                 continue
@@ -118,17 +110,7 @@ def _overlay_spans_on_day(
         )
         if end > start:
             clipped.append((start, end))
-    return _merge_spans(clipped)
-
-
-def _fact_on_day(facts: Sequence[Any], day: date) -> Any | None:
-    chosen = None
-    for entry in facts:
-        if entry.first_day <= day:
-            chosen = entry
-        else:
-            break
-    return chosen
+    return merge_time_spans(clipped)
 
 
 def _apply_hypothetical(
@@ -150,71 +132,49 @@ def incident_forecast_impact(
     after_incidents: Sequence[IncidentEvidence],
     now: datetime,
 ) -> ForecastUpdateImpact:
-    if plant.current_configuration is None:
+    if not plant_is_update_eligible(plant) or (config := plant.current_configuration) is None:
         return ForecastUpdateImpact(0, None, None, 0, None, None)
     cap = latest_capacity(plant.pk, as_of=now)
     if cap is None:
         return ForecastUpdateImpact(0, None, None, 0, None, None)
     cap_rows = capacity_rows(cap)
     zone = plant.region.timezone
-    basis = plant.current_configuration.measurement_basis
+    basis = config.measurement_basis
     today = now.astimezone(ZoneInfo(zone)).date()
 
     issues = list(
-        eligible_live_issues(plant)
+        eligible_live_issues(plant, today=today)
         .select_related("facts")
+        .only(
+            "id",
+            "plant_id",
+            "target_date",
+            "reference_at",
+            "slot_at",
+            "inputs",
+            "facts__history_from",
+        )
         .order_by("target_date", "reference_at", "slot_at", "pk")
     )
     if not issues:
         return ForecastUpdateImpact(0, None, None, 0, None, None)
 
-    before_facts = dated_facts_in_service(cap_rows, partial_outages(before_incidents), zone, basis)
-    after_facts = dated_facts_in_service(cap_rows, partial_outages(after_incidents), zone, basis)
+    layouts = effective_layouts_series(cap_rows)
+    before_facts = effective_facts_series(cap_rows, before_incidents, zone, basis)
+    after_facts = effective_facts_series(cap_rows, after_incidents, zone, basis)
 
     distinct_days = sorted({row.target_date for row in issues})
     direct_changed: set[date] = set()
     for day in distinct_days:
         day_start, day_end = local_day_bounds(day, zone)
         if (
-            _fact_on_day(before_facts, day) != _fact_on_day(after_facts, day)
+            value_on_day(before_facts, day) != value_on_day(after_facts, day)
             or _overlay_spans_on_day(before_incidents, day_start, day_end, unknown=False)
             != _overlay_spans_on_day(after_incidents, day_start, day_end, unknown=False)
             or _overlay_spans_on_day(before_incidents, day_start, day_end, unknown=True)
             != _overlay_spans_on_day(after_incidents, day_start, day_end, unknown=True)
         ):
             direct_changed.add(day)
-
-    # Identify changed training spans for partial and meter-excluding incidents.
-    before_map = {row.incident_id: row for row in before_incidents}
-    after_map = {row.incident_id: row for row in after_incidents}
-    changed_spans: list[tuple[date, date]] = []
-    tz = ZoneInfo(zone)
-    max_day = max(distinct_days)
-    for inc_id in set(before_map) | set(after_map):
-        old = before_map.get(inc_id)
-        new = after_map.get(inc_id)
-        if (
-            old is not None
-            and new is not None
-            and (
-                old.starts_at == new.starts_at
-                and old.ends_at == new.ends_at
-                and old.effect == new.effect
-                and old.stations_out == new.stations_out
-                and old.available_dc_mw == new.available_dc_mw
-            )
-        ):
-            continue
-        for item in (old, new):
-            if item is not None and (item.effect in PARTIAL_EFFECTS or excludes_meter_hours(item)):
-                s_day = item.starts_at.astimezone(tz).date()
-                e_day = (
-                    max_day
-                    if item.ends_at is None
-                    else (item.ends_at - timedelta(microseconds=1)).astimezone(tz).date()
-                )
-                if e_day >= s_day:
-                    changed_spans.append((s_day, e_day))
 
     # Determine which live forecast days require a replay update (version write).
     updating: set[date] = set()
@@ -223,14 +183,14 @@ def incident_forecast_impact(
         key = call_key_for_issue(row, zone)
         grouped.setdefault((key.reference_at, key.slot_at, key.call_scope), []).append(row)
 
-    for (ref_at, _slot_at, _scope), call_issues in grouped.items():
+    for call_issues in grouped.values():
         rep = call_issues[0]
         call_days = tuple(sorted({r.target_date for r in call_issues}))
         key = call_key_for_issue(rep, zone)
-        max_meter_end, _ = local_day_bounds(min(call_days), zone)
-        raw_known = rep.inputs.get("meter_known_by")
-        cutoff = datetime.fromisoformat(raw_known) if isinstance(raw_known, str) else ref_at
-        effective_meter_end = min(max_meter_end, cutoff)
+        inputs_map: Mapping[str, object] = rep.inputs if isinstance(rep.inputs, dict) else {}
+        effective_meter_end = recorded_meter_window_end(
+            rep.reference_at, inputs_map, call_days, zone
+        )
         fp_before = call_fingerprint(
             key,
             call_days,
@@ -239,6 +199,9 @@ def incident_forecast_impact(
             incidents=before_incidents,
             effective_meter_end=effective_meter_end,
             zone=zone,
+            measurement_basis=basis,
+            layouts_series=layouts,
+            facts_series=before_facts,
         )
         fp_after = call_fingerprint(
             key,
@@ -248,6 +211,9 @@ def incident_forecast_impact(
             incidents=after_incidents,
             effective_meter_end=effective_meter_end,
             zone=zone,
+            measurement_basis=basis,
+            layouts_series=layouts,
+            facts_series=after_facts,
         )
         if fp_before == fp_after:
             continue
@@ -255,6 +221,26 @@ def incident_forecast_impact(
         if is_forward:
             updating.update(call_days)
             continue
+        call_first = max(rep.facts.history_from, cap_rows[0].first_day)
+        call_history_start, _ = local_day_bounds(call_first, zone)
+        before_excl = clipped_meter_exclusions(
+            before_incidents, call_history_start, effective_meter_end
+        )
+        after_excl = clipped_meter_exclusions(
+            after_incidents, call_history_start, effective_meter_end
+        )
+        _, fact_spans, excl_spans = effective_changed_spans(
+            before_layouts=layouts,
+            after_layouts=layouts,
+            before_facts=before_facts,
+            after_facts=after_facts,
+            before_exclusions=before_excl,
+            after_exclusions=after_excl,
+            first_day=call_first,
+            last_day=max(call_days),
+            zone=zone,
+        )
+        changed_spans = [*fact_spans, *excl_spans]
         call_direct = any(day in direct_changed for day in call_days)
         call_tail = any(
             s_day < day <= e_day + timedelta(days=PAST_TRAINING_TAIL_DAYS)
@@ -279,7 +265,7 @@ def incident_impact_for_write(
     proposed: PlantIncident,
     now: datetime,
 ) -> ForecastUpdateImpact:
-    if plant.current_configuration is None:
+    if not plant_is_update_eligible(plant):
         return ForecastUpdateImpact(0, None, None, 0, None, None)
     cap = latest_capacity(plant.pk, as_of=now)
     if cap is None:

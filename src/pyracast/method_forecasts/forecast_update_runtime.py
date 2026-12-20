@@ -3,6 +3,7 @@ import time
 from datetime import datetime, timedelta
 from typing import cast
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
@@ -30,6 +31,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     active_plant,
 )
+from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_pre_morning_quiet
 
 from . import issue
@@ -39,6 +41,7 @@ from .forecast_update_scope import (
     DueCall,
     assess_plant_due_calls,
     eligible_call_issues,
+    plant_is_update_eligible,
 )
 from .inputs import (
     has_complete_pre_exclusion_meter_pin,
@@ -66,6 +69,7 @@ class _PermanentRefusalError(Exception):
 def ready_forward_forecast_updates(now: datetime) -> QuerySet[ForecastUpdateState]:
     return ForecastUpdateState.objects.filter(
         active_plant("plant__"),
+        approved_at_current_revision("plant__region__"),
         lane=ForecastUpdateLane.FORWARD,
     ).filter(
         (
@@ -85,7 +89,11 @@ def _claim_state(
         row = (
             ForecastUpdateState.objects.select_for_update(of=("self",), skip_locked=True)
             .select_related("plant__region", "plant__current_configuration")
-            .filter(active_plant("plant__"), pk=state_id)
+            .filter(
+                active_plant("plant__"),
+                approved_at_current_revision("plant__region__"),
+                pk=state_id,
+            )
             .first()
         )
         if row is None:
@@ -167,6 +175,9 @@ def _record_refusal(
             return
         row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
         if row is None or not owns(row, token, ForecastUpdateStatus.RUNNING, now):
+            return
+        if not plant_is_update_eligible(locked):
+            row.delete()
             return
         live_due = _current_due_for_key(locked, due.call_key, now)
         if live_due is None or live_due.target_call_fingerprint != due.target_call_fingerprint:
@@ -279,7 +290,8 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
     now = timezone.now()
 
     try:
-        call_issues = eligible_call_issues(plant, key)
+        today = now.astimezone(ZoneInfo(plant.region.timezone)).date()
+        call_issues = eligible_call_issues(plant, key, today=today)
         if not call_issues:
             _clear_state(plant, state_id, token)
             return
@@ -432,6 +444,9 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
             if state_row is None or not owns(
                 state_row, token, ForecastUpdateStatus.RUNNING, now_commit
             ):
+                return
+            if not plant_is_update_eligible(locked):
+                state_row.delete()
                 return
             live_due = _current_due_for_key(locked, key, now_commit)
             if live_due is None:

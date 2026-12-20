@@ -23,6 +23,7 @@ from pyracast.plants.models import (
     ProductionImportJobStatus as ImportStatus,
 )
 from pyracast.plants.production_import_jobs import summaries as production_import_summaries
+from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window, update_windows
 
 from . import retrospective_throttle
@@ -171,6 +172,7 @@ def due_background_epias_jobs(now: datetime) -> QuerySet[MeterRequirement]:
 def ready_background_forecast_updates(now: datetime) -> QuerySet[ForecastUpdateState]:
     return ForecastUpdateState.objects.filter(
         active_plant("plant__"),
+        approved_at_current_revision("plant__region__"),
         lane=ForecastUpdateLane.BACKGROUND,
     ).filter(
         (

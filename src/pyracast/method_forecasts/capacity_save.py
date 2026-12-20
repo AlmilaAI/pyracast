@@ -449,7 +449,7 @@ def record_capacity_change(
     )
     supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
     changed = first_difference(before, after)
-    if changed is not None:
+    if stored.revision > 1:
         Plant.objects.filter(pk=plant.pk, forecast_updates_dirty_since__isnull=True).update(
             forecast_updates_dirty_since=now
         )
