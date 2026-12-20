@@ -17,7 +17,15 @@ export type ForecastQuery = {
 };
 
 export function useForecastRead(
-    { scope, date, forecastInterval, forecastId, best, asIssued, poll }: ForecastQuery,
+    {
+        scope,
+        date,
+        forecastInterval,
+        forecastId,
+        best,
+        asIssued,
+        poll,
+    }: ForecastQuery,
     enabled = true,
 ): Loaded<Forecast> {
     return useApiQuery(

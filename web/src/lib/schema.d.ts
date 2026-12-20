@@ -1225,6 +1225,11 @@ export interface components {
         BindingHealthEnum: "unknown" | "healthy" | "error";
         /** @enum {unknown} */
         BlankEnum: "";
+        CancelInput: {
+            expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
+        };
         CapacityArrayOutput: {
             position: number;
             dc_share: string;
@@ -2740,8 +2745,6 @@ export interface components {
         OutageCandidateKindEnum: "short_stop" | "persistent_derating";
         OutageCandidateLink: {
             expected_revision: number;
-            /** @default false */
-            confirm_large_update?: boolean;
             incident_id: number;
         };
         OutageCandidatePage: {
@@ -2761,8 +2764,6 @@ export interface components {
         };
         OutageCandidateReject: {
             expected_revision: number;
-            /** @default false */
-            confirm_large_update?: boolean;
             /** @default  */
             reason?: string;
         };
@@ -4278,11 +4279,6 @@ export interface components {
         };
         ReviewVersionInput: {
             review_version: number;
-        };
-        RevisionInput: {
-            expected_revision: number;
-            /** @default false */
-            confirm_large_update?: boolean;
         };
         SavedProductionDayOutput: {
             /** Format: date */
@@ -7979,7 +7975,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RevisionInput"];
+                "application/json": components["schemas"]["CancelInput"];
             };
         };
         responses: {

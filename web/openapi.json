@@ -4599,7 +4599,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/RevisionInput"
+                                "$ref": "#/components/schemas/CancelInput"
                             }
                         }
                     },
@@ -8210,6 +8210,20 @@
             "BlankEnum": {
                 "enum": [""]
             },
+            "CancelInput": {
+                "type": "object",
+                "properties": {
+                    "expected_revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "confirm_large_update": {
+                        "type": "boolean",
+                        "default": false
+                    }
+                },
+                "required": ["expected_revision"]
+            },
             "CapacityArrayOutput": {
                 "type": "object",
                 "properties": {
@@ -11449,10 +11463,6 @@
                         "type": "integer",
                         "minimum": 1
                     },
-                    "confirm_large_update": {
-                        "type": "boolean",
-                        "default": false
-                    },
                     "incident_id": {
                         "type": "integer",
                         "minimum": 1
@@ -11518,10 +11528,6 @@
                     "expected_revision": {
                         "type": "integer",
                         "minimum": 1
-                    },
-                    "confirm_large_update": {
-                        "type": "boolean",
-                        "default": false
                     },
                     "reason": {
                         "type": "string",
@@ -15607,20 +15613,6 @@
                     }
                 },
                 "required": ["review_version"]
-            },
-            "RevisionInput": {
-                "type": "object",
-                "properties": {
-                    "expected_revision": {
-                        "type": "integer",
-                        "minimum": 1
-                    },
-                    "confirm_large_update": {
-                        "type": "boolean",
-                        "default": false
-                    }
-                },
-                "required": ["expected_revision"]
             },
             "SavedProductionDayOutput": {
                 "type": "object",
