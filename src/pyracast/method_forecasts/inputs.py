@@ -26,6 +26,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, capacity_rows, history_start
+from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY,
@@ -38,6 +39,7 @@ from pyracast.plants.measurements import (
     MeterHourPolicy,
     meter_configuration_snapshot,
     meter_configurations_at,
+    pre_exclusion_meter_evidence,
     select_configuration_meter,
     select_plant_meter,
 )
@@ -328,6 +330,7 @@ def prepare(
     meter_known_by: datetime | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
     incident_revision_ids: list[int] | None = None,
+    meter_incident_revision_ids: list[int] | None = None,
     measurement_selection_policy: str = MEASUREMENT_POLICY,
     max_meter_end: datetime | None = None,
 ) -> Prepared:
@@ -345,6 +348,14 @@ def prepare(
         else pinned_incidents(site.facts.plant_id, incident_revision_ids)
     )
     revision_ids = sorted(row.revision_id for row in outages)
+    meter_revision_ids = (
+        revision_ids
+        if meter_incident_revision_ids is None
+        else sorted(
+            row.revision_id
+            for row in pinned_incidents(site.facts.plant_id, meter_incident_revision_ids)
+        )
+    )
     plant = _plant_in_service(site, outages)
     if snapshot_ids is None and meter_evidence_id_cutoff is None:
         configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
@@ -369,7 +380,7 @@ def prepare(
             evidence_id_cutoff=meter_evidence_id_cutoff,
             meter_withdrawal_ids=meter_withdrawal_ids,
             evidence=evidence,
-            incident_revision_ids=revision_ids,
+            incident_revision_ids=meter_revision_ids,
             meter_policy=meter_policy,
             policy=measurement_selection_policy,
         )
@@ -454,6 +465,7 @@ class RecordedCall:
         self,
         *,
         incident_revision_ids: list[int] | None = None,
+        meter_incident_revision_ids: list[int] | None = None,
         max_meter_end: datetime | None = None,
     ) -> Prepared:
         """Other revision ids replay a counterfactual; by default the issue's own are read."""
@@ -481,6 +493,7 @@ class RecordedCall:
                 if incident_revision_ids is None
                 else incident_revision_ids
             ),
+            meter_incident_revision_ids=meter_incident_revision_ids,
             measurement_selection_policy=self.measurement_selection_policy,
             max_meter_end=effective_max_end,
         )
@@ -539,9 +552,76 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
 def has_complete_pre_exclusion_meter_pin(row: MethodIssue) -> bool:
     if row.configuration is None or not pins_reads(row.inputs):
         return False
+    if row.inputs.get("measurement_selection_policy") != MEASUREMENT_POLICY:
+        return False
     if row.configuration.measurement_basis == MeasurementBasis.AC_GENERATION:
         return True
-    return "meter_withdrawal_ids" in row.inputs
+    call = recorded_call(row)
+    window = call.window
+    if window.end <= window.start or window.cutoff <= window.start:
+        return True
+    configurations = meter_configurations_at(
+        row.plant, window.cutoff, evidence_id_cutoff=call.meter_evidence_id_cutoff
+    )
+    expected = pre_exclusion_meter_evidence(
+        configurations,
+        window.start,
+        window.end,
+        window.cutoff,
+        evidence_id_cutoff=call.meter_evidence_id_cutoff,
+        meter_withdrawal_ids=call.meter_withdrawal_ids,
+        policy=call.measurement_selection_policy,
+    )
+    if not expected.snapshot_ids.issubset(set(call.snapshot_ids)):
+        return False
+    return (
+        not expected.withdrawal_ids
+        or set(call.meter_withdrawal_ids or ()) == expected.withdrawal_ids
+    )
+
+
+def _original_stop_revision_ids(row: MethodIssue, call: RecordedCall) -> list[int]:
+    records = (
+        outage_records_known_at(
+            call.site,
+            call.window.cutoff,
+            target_days=call.target_days,
+            meter_known_by=call.meter_known_by,
+        )
+        if call.incident_revision_ids is None
+        else pinned_incidents(row.plant_id, call.incident_revision_ids)
+    )
+    return [record.revision_id for record in records if excludes_meter_hours(record)]
+
+
+def prepare_counterfactual_call(
+    row: MethodIssue,
+    *,
+    capacity: PlantCapacity,
+    incident_revision_ids: list[int],
+    max_meter_end: datetime | None = None,
+) -> tuple[RecordedCall, Prepared]:
+    """Prepare a counterfactual replay using current records, falling back to the union of
+    original and current meter exclusions whenever the issue lacks a complete pre-exclusion pin."""
+    changed = recorded_call(row, capacity=capacity)
+    meter_revision_ids: list[int] | None = None
+    if not has_complete_pre_exclusion_meter_pin(row):
+        original_stops = _original_stop_revision_ids(row, recorded_call(row))
+        meter_revision_ids = sorted({*incident_revision_ids, *original_stops})
+    if meter_revision_ids is None and max_meter_end is None:
+        prepared = changed.prepare(incident_revision_ids=incident_revision_ids)
+    elif meter_revision_ids is None:
+        prepared = changed.prepare(
+            incident_revision_ids=incident_revision_ids,
+            max_meter_end=max_meter_end,
+        )
+    else:
+        prepared = changed.prepare(
+            incident_revision_ids=incident_revision_ids,
+            meter_incident_revision_ids=meter_revision_ids,
+            max_meter_end=max_meter_end,
+        )
+    return changed, prepared
 
 
 def prepare_recorded_issue(

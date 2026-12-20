@@ -323,35 +323,55 @@ def test_refusal_history_start_changed(
     assert state.last_error == ForecastUpdateRefusalReason.HISTORY_START_CHANGED
 
 
-def test_refusal_incomplete_meter_pin_on_legacy_issue(
+def test_incomplete_meter_pin_falls_back_to_exclusion_union_and_applies_partial_correction(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
     from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
     from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
     from pyracast.plants.models import (
-        ForecastUpdateRefusalReason,
         ForecastUpdateState,
-        ForecastUpdateStatus,
         MethodIssue,
+        MethodIssueRefusal,
+        MethodIssueVersion,
     )
-    from tests.support.forecast_replay import rewrite, without
+    from tests.support.forecast_replay import history_hours, rewrite
 
     rp = replay_plant(monkeypatch, settings)
     rp.register()
-    for day in HISTORY_DAYS:
-        rp.meters(day, kind="realtime_generation", value="20")
-    stop_start, stop_end = local_day_bounds(HISTORY_DAYS[0], rp.system.region.timezone)
+    snaps = {day: rp.meters(day, kind="realtime_generation", value="20") for day in HISTORY_DAYS}
+    stop_day = HISTORY_DAYS[0]
+    stop_start, stop_end = local_day_bounds(stop_day, rp.system.region.timezone)
     stop_inc = rp.outage(stop_start, stop_end, recorded_at=LIVE_SLOT - timedelta(days=2))
     rp.morning(LIVE_SLOT)
+    stopped_snap_id = snaps[stop_day].pk
     for row in list(MethodIssue.objects.filter(plant=rp.plant)):
-        rewrite(row, inputs=without(row.inputs, "meter_withdrawal_ids"))
+        updated = dict(row.inputs)
+        updated["meter_snapshot_ids"] = [
+            sid for sid in updated["meter_snapshot_ids"] if sid != stopped_snap_id
+        ]
+        rewrite(row, inputs=updated)
+
     cancel_at = LIVE_SLOT + timedelta(hours=1)
     rp.cancel(stop_inc, cancel_at)
+    today_start, _ = local_day_bounds(LIVE_SLOT.date(), rp.system.region.timezone)
+    rp.outage(
+        today_start,
+        None,
+        recorded_at=cancel_at + timedelta(seconds=30),
+        effect="reduced_capacity",
+        panels_mw=60.0,
+    )
     rp.at(cancel_at + timedelta(minutes=1))
     reconcile_forecast_updates(cancel_at + timedelta(minutes=1))
     state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    calls_before = len(rp.issued_calls)
     deliver_forecast_update(state.pk, bypass_admission=True)
-    state.refresh_from_db()
-    assert state.status == ForecastUpdateStatus.REFUSED
-    assert state.last_error == ForecastUpdateRefusalReason.INPUTS_MISMATCHED
+
+    assert not ForecastUpdateState.objects.filter(pk=state.pk).exists()
+    assert not MethodIssueRefusal.objects.filter(plant=rp.plant).exists()
+    assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
+    replayed = rp.issued_calls[calls_before]
+    assert history_hours(replayed, stop_day) == set()
+    target_fact = next(f for f in reversed(replayed.plant.facts_by_date) if f.first_day <= FIRST)
+    assert target_fact.dc_mw == pytest.approx(60.0)

@@ -1293,6 +1293,36 @@ def merge_configuration_provider_hours(
     return sorted(merged.values(), key=lambda row: row.starts_at)
 
 
+def pre_exclusion_meter_evidence(
+    configurations: Sequence[PlantConfiguration],
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    *,
+    evidence_id_cutoff: int | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    policy: str = MEASUREMENT_POLICY,
+) -> MeterEvidence:
+    evidence = MeterEvidence()
+    net_export = [
+        row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT
+    ]
+    if not net_export or end <= start or cutoff <= start:
+        return evidence
+    _latest_meter_snapshots(
+        net_export,
+        start,
+        end,
+        cutoff,
+        production_snapshot_ids=None,
+        evidence_id_cutoff=evidence_id_cutoff,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        evidence=evidence,
+        policy=policy,
+    )
+    return evidence
+
+
 def select_configuration_provider_hours(
     configurations: Sequence[PlantConfiguration],
     start: datetime,

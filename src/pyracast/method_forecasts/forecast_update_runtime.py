@@ -15,7 +15,6 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding, owns, release, take
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
-from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, history_start
 from pyracast.plants.layout import layout_refusal
@@ -45,13 +44,10 @@ from .forecast_update_scope import (
     plant_is_update_eligible,
 )
 from .inputs import (
-    has_complete_pre_exclusion_meter_pin,
-    outage_records_known_at,
-    recorded_call,
+    prepare_counterfactual_call,
     recorded_weather_inputs_match,
 )
 from .payloads import day_diagnostics
-from .replay_reads import _covers, _stops
 from .retrospective_throttle import live_work_open
 from .runtime import lock_plant_for_forecast
 
@@ -160,16 +156,6 @@ def _claim_state(
             )
         )
         return row, token, row.plant
-
-
-def _stops_at_slot(row: MethodIssue) -> tuple[IncidentEvidence, ...]:
-    call = recorded_call(row)
-    records = (
-        outage_records_known_at(call.site, call.window.cutoff, meter_known_by=call.meter_known_by)
-        if call.incident_revision_ids is None
-        else pinned_incidents(row.plant_id, call.incident_revision_ids)
-    )
-    return _stops(records)
 
 
 def _current_due_for_key(plant: Plant, key: CallKey, now: datetime) -> DueCall | None:
@@ -449,15 +435,9 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
 
             max_meter_end, _ = local_day_bounds(min(due.target_days), zone)
             try:
-                call = recorded_call(rep, capacity=current_cap)
-                call_records = pinned_incidents(plant.pk, list(due.incident_revision_ids))
-                if not has_complete_pre_exclusion_meter_pin(rep) and not _covers(
-                    _stops(call_records), _stops_at_slot(rep), call.window
-                ):
-                    raise _PermanentRefusalError(
-                        ForecastUpdateRefusalReason.INPUTS_MISMATCHED, "incomplete_meter_pin"
-                    )
-                prepared = call.prepare(
+                call, prepared = prepare_counterfactual_call(
+                    rep,
+                    capacity=current_cap,
                     incident_revision_ids=list(due.incident_revision_ids),
                     max_meter_end=max_meter_end,
                 )
