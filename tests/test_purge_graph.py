@@ -391,12 +391,11 @@ def _recording(
 def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.incidents.models import IncidentRevision, OpenLossAnswer
-    from pyracast.incidents.operations import save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.incidents.models import OpenLossAnswer
     from pyracast.plants.models import PublishedSeries
     from tests.support.method_email import TODAY, TOMORROW
     from tests.support.method_email import issue as held_issue
+    from tests.support.plant_operations import record_answered_partial_loss
 
     system, plant = make_plant(monkeypatch)
     publication = PublishedSeries.objects.create(
@@ -408,25 +407,14 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
         reason="Publish the new series",
     )
     facts = enroll(system, plant, monkeypatch, at=NOW)
-    partial_loss = save_incident(
-        Member(system.member),
+    _, answer = record_answered_partial_loss(
+        monkeypatch,
+        system.member,
         system.tenant.pk,
         system.region.pk,
-        plant.pk,
-        kind="panels",
-        title="Reduced panels",
-        notes="",
-        starts_at=local_day_bounds(NOW.date(), system.region.timezone)[0],
-        ends_at=None,
-        effect="reduced_capacity",
-        stations_out=[],
-        available_dc_mw=80,
-    )
-    answer = OpenLossAnswer.objects.create(
-        revision=IncidentRevision.objects.get(incident=partial_loss, revision=1),
-        actor=system.member,
+        plant,
         answered_at=NOW,
-        answered_on=NOW.date(),
+        title="Reduced panels",
     )
     previous = NOW - timedelta(days=1)
     retrospective = RetrospectiveRequest.objects.create(

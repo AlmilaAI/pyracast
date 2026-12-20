@@ -642,7 +642,7 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
     row = client.get(outages_url(system, plant)).json()["results"][0]
     assert row["open_loss_question"] == "still_so"
 
-    # (b) Loss-state changes break hold immediately and reverting does NOT resurrect it
+    # Staying in trash past the hold's end and restoring on day 8+ asks at once, history unchanged
     set_clock(monkeypatch, local_dt(date(2026, 12, 22), 10, 0, ISTANBUL))
     res = client.post(
         still_open_url(system, plant, incident.pk),
@@ -650,6 +650,41 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
             "expected_revision": 3,
             "question": "still_so",
             "previous_answer_id": row["open_loss_answer_id"],
+        },
+        content_type="application/json",
+    )
+    assert res.status_code == 200
+    assert res.json()["open_loss_question"] is None
+    assert res.json()["open_loss_next_ask_on"] == "2026-12-29"
+    dec22_answer_id = res.json()["open_loss_answer_id"]
+    history_before_trash = list(
+        OpenLossAnswer.objects.filter(revision__incident=incident)
+        .order_by("pk")
+        .values_list("pk", "revision_id", "answered_on", "answered_at")
+    )
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    set_clock(monkeypatch, local_dt(date(2026, 12, 30), 10, 0, ISTANBUL))
+    restore_region(Member(system.member), system.tenant.pk, system.region.pk)
+    restored_row = client.get(outages_url(system, plant)).json()["results"][0]
+    assert restored_row["open_loss_question"] == "still_so"
+    assert restored_row["open_loss_next_ask_on"] is None
+    assert restored_row["open_loss_answer_id"] == dec22_answer_id
+    assert (
+        list(
+            OpenLossAnswer.objects.filter(revision__incident=incident)
+            .order_by("pk")
+            .values_list("pk", "revision_id", "answered_on", "answered_at")
+        )
+        == history_before_trash
+    )
+
+    # (b) Loss-state changes break hold immediately and reverting does NOT resurrect it
+    res = client.post(
+        still_open_url(system, plant, incident.pk),
+        {
+            "expected_revision": 3,
+            "question": "still_so",
+            "previous_answer_id": dec22_answer_id,
         },
         content_type="application/json",
     )

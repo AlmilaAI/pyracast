@@ -97,7 +97,6 @@ from pyracast.incidents.models import (
     PlantIncident,
 )
 from pyracast.incidents.operations import create_incident
-from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import reviewed_market_code, workspace_code_state
 from pyracast.metering.directory_models import (
     DirectoryContent,
@@ -187,6 +186,7 @@ from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
 from tests.support.plan_link import MarketServer
+from tests.support.plant_operations import record_answered_partial_loss
 from tests.support.production_changes import edit, revert_token
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
@@ -328,32 +328,18 @@ def _active_incident(screens: WorkspaceScreens, canary: str) -> PlantIncident:
 
 
 def _open_partial_loss(
-    screens: WorkspaceScreens, canary: str
+    monkeypatch: pytest.MonkeyPatch, screens: WorkspaceScreens, canary: str
 ) -> tuple[PlantIncident, OpenLossAnswer]:
-    incident = create_incident(
-        Member(screens.admin),
+    return record_answered_partial_loss(
+        monkeypatch,
+        screens.admin,
         screens.tenant.pk,
         screens.plant.region_id,
-        screens.plant.pk,
-        idempotency_key=uuid4(),
-        kind="panels",
+        screens.plant,
+        answered_at=NOW - timedelta(days=8),
         title=labelled("Reduced panel output", canary),
         notes=labelled("Waiting for module check", canary),
-        starts_at=local_day_bounds(NOW.date(), screens.plant.region.timezone)[0],
-        ends_at=None,
-        effect="reduced_capacity",
-        stations_out=[],
-        available_dc_mw=80,
     )
-    revision = IncidentRevision.objects.get(incident=incident, revision=1)
-    answered_at = NOW - timedelta(days=8)
-    answer = OpenLossAnswer.objects.create(
-        revision=revision,
-        actor=screens.admin,
-        answered_at=answered_at,
-        answered_on=answered_at.date(),
-    )
-    return incident, answer
 
 
 def _administrator_address(screens: WorkspaceScreens, canary: str) -> None:
@@ -519,7 +505,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         },
         recorded_by=screens.admin,
     )
-    partial_incident, open_loss_answer = _open_partial_loss(screens, canary)
+    partial_incident, open_loss_answer = _open_partial_loss(monkeypatch, screens, canary)
     return WorkspaceObjects(
         screens,
         canary,

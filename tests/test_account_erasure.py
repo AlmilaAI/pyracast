@@ -62,12 +62,7 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.forecasts.revalidation import RevalidationOutcome, revalidate_account
 from pyracast.forecasts.validation import validate_binding
-from pyracast.incidents.models import (
-    IncidentRevision,
-    OpenLossAnswer,
-    OutageCandidate,
-    PlantIncident,
-)
+from pyracast.incidents.models import OutageCandidate
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -110,7 +105,7 @@ from tests.support.concurrency import (
 )
 from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, provider_key
 from tests.support.notifications import SLOT, member_set, prepare_without_wait, saved
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, record_answered_partial_loss
 from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
 from tests.support.workspaces import administered_workspace, signed_in
 
@@ -365,6 +360,15 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
     saved(system)
     (delivery_id,) = enqueue_due(SLOT)
     prepare_without_wait(NotificationDelivery.objects.get(pk=delivery_id), NOW)
+    record_answered_partial_loss(
+        monkeypatch,
+        person,
+        system.tenant.pk,
+        system.region.pk,
+        plant,
+        answered_at=NOW,
+        title="Inverter maintenance",
+    )
     successor = User.objects.create(username="successor", email="successor@example.com")
     Membership.objects.create(tenant=system.tenant, user=successor)
     reassign_workspace_admin(
@@ -398,40 +402,6 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         timezone="Europe/Istanbul",
     )
     PlantSubmission.objects.create(production_start=plant_today(), plant=plant, submitted_by=person)
-    assert plant.current_configuration is not None
-    incident = PlantIncident.objects.create(
-        plant=plant,
-        declared_configuration_id=plant.current_configuration_id,
-        effect="unknown",
-        kind="inverter",
-        title="Inverter maintenance",
-        starts_at=NOW - timedelta(hours=2),
-        created_by=person,
-        updated_by=person,
-    )
-    incident_revision = IncidentRevision.objects.create(
-        incident=incident,
-        revision=1,
-        snapshot={
-            "kind": incident.kind,
-            "title": incident.title,
-            "notes": "",
-            "starts_at": incident.starts_at.isoformat(),
-            "ends_at": None,
-            "effect": "unknown",
-            "stations_out": [],
-            "available_dc_mw": None,
-            "declared_configuration_id": plant.current_configuration_id,
-            "cancelled_at": None,
-        },
-        actor=person,
-    )
-    OpenLossAnswer.objects.create(
-        revision=incident_revision,
-        actor=person,
-        answered_at=NOW,
-        answered_on=NOW.date(),
-    )
     inviter = User.objects.create(username="inviter", email="inviter@example.com")
     other = Tenant.objects.create(name="Other workspace")
     Membership.objects.create(tenant=other, user=inviter, role=WorkspaceRole.ADMIN)

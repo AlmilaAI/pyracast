@@ -1,8 +1,10 @@
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
+from uuid import uuid4
 
 import pytest
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.test import Client
 from django.utils import timezone
@@ -10,6 +12,8 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
+from pyracast.incidents.models import OpenLossAnswer, PlantIncident
+from pyracast.incidents.operations import create_incident, record_open_loss_answer
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.plant_codes import propose_code
 from pyracast.plants.capacity import (
@@ -30,6 +34,7 @@ from pyracast.plants.operations import (
     request_calibration,
 )
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.production import plant_today
 from tests.support.domain import NOW, System, labelled, make_system
 from tests.support.invariants import stored_again
 
@@ -254,3 +259,45 @@ def set_plant_inverter(plant: Plant, inverter_capacity_mw: float | None) -> None
         revision=latest.revision + 1,
         recorded_at=latest.recorded_at,
     )
+
+
+def record_answered_partial_loss(
+    monkeypatch: pytest.MonkeyPatch,
+    actor: User,
+    tenant_id: int,
+    region_id: int,
+    plant: Plant,
+    *,
+    answered_at: datetime,
+    title: str = "Reduced panel output",
+    notes: str = "",
+    available_dc_mw: float = 80.0,
+) -> tuple[PlantIncident, OpenLossAnswer]:
+    started_on = plant_today(plant, answered_at) - timedelta(days=1)
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: answered_at)
+        incident = create_incident(
+            Member(actor),
+            tenant_id,
+            region_id,
+            plant.pk,
+            idempotency_key=uuid4(),
+            kind="panels",
+            title=title,
+            notes=notes,
+            starts_at=local_day_bounds(started_on, plant.region.timezone)[0],
+            ends_at=None,
+            effect="reduced_capacity",
+            stations_out=[],
+            available_dc_mw=available_dc_mw,
+        )
+        recorded = record_open_loss_answer(
+            Member(actor),
+            tenant_id,
+            region_id,
+            plant.pk,
+            incident_id=incident.pk,
+            expected_revision=1,
+            question="still_so",
+        )
+    return recorded.incident, recorded.answer
