@@ -397,8 +397,15 @@ def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None
             snapshot, configuration, model_version=MODEL_VERSION, rows=rows
         )
     ] == [1.0, 0.2]
-    assert set(stored.payloads) == {"60"}
+    import math
+
+    assert set(stored.payloads) == {"15", "60"}
     assert stored.payloads["60"]["intervals"][0]["energy_mwh"] == 0.5 * 0.5 + 0.2 * 0.5
+    assert stored.payloads["15"]["resolution_minutes"] == 15
+    assert (
+        math.fsum(row["energy_mwh"] for row in stored.payloads["15"]["intervals"][:4])
+        == stored.payloads["60"]["intervals"][0]["energy_mwh"]
+    )
     query = f"{detail}forecast/?date={target.isoformat()}"
     quarter = client.get(query + "&resolution_minutes=15")
     hour = client.get(query + "&resolution_minutes=60")

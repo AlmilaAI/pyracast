@@ -77,6 +77,10 @@ data a forecast is issued is in [flows/forecast-issuance.md](flows/forecast-issu
 - The cell is heated by the array's effective irradiance, after the optical losses. A negative wind speed is
   refused on the days whose layout has an array whose heat loss depends on wind.
 - Power is floored at zero, and the same chain on clear-sky light gives the reference the correction needs.
+- At issuance, `src/pyracast/forecast_method/quarters.py` disaggregates each issued hour into four
+  `"15"` quarters by uncapped five-minute clear-sky power share inside that hour, capping each quarter
+  at the in-service limit with excess redistributed inside the hour so the four quarters sum exactly to
+  the hour while the hourly chain keeps six ten-minute sub-steps.
 - The solar and irradiance code derives from pvlib (`src/pyracast/forecast_method/LICENSE-pvlib.txt`). CI's
   scientific check compares fixed and tracking arrays with pvlib's models composed in this sequence, and
   `tests/fixtures/forecast_method/` pins its results.

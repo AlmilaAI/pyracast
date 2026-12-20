@@ -267,7 +267,7 @@ def stored_scenario(scenario: object) -> None:
     scenario = _stored_object(scenario)
     if scenario["status"] not in SCENARIO_STATUSES:
         raise ValueError("A stored outage scenario has no known status.")
-    _stored_instant(scenario["evaluated_at"])
+    stored_instant(scenario["evaluated_at"])
     revisions = scenario["incident_revision_ids"]
     if not isinstance(revisions, list) or any(type(revision) is not int for revision in revisions):
         raise TypeError("Stored outage revision IDs are not an array of integers.")
@@ -298,7 +298,7 @@ def stored_result(result: object) -> dict[str, Any]:
     _stored_figures(result, *SUMMARY_FIGURES, "limit_mw")
     for key in ("start", "end"):
         if key in result:
-            _stored_instant(result[key])
+            stored_instant(result[key])
     if "daylight" in result:
         _stored_daylight(result["daylight"])
     if "configuration" in result:
@@ -307,8 +307,8 @@ def stored_result(result: object) -> dict[str, Any]:
         _stored_fields(configuration, (str,), "measurement_basis")
         _stored_figures(configuration, "dc_capacity_mw", "inverter_capacity_mw", "export_limit_mw")
     for row in _stored_rows(result["intervals"]):
-        _stored_instant(row["start"])
-        _stored_instant(row["end"])
+        stored_instant(row["start"])
+        stored_instant(row["end"])
         _stored_fields(row, (bool,), "complete")
         _stored_figures(row, *SUMMARY_FIGURES, "mean_power_mw")
         if "quality_flags" in row:
@@ -332,7 +332,7 @@ def _stored_daylight(value: object) -> None:
     )
     if "windows" in daylight:
         for row in _stored_rows(daylight["windows"]):
-            if _stored_instant(row["end"]) <= _stored_instant(row["start"]):
+            if stored_instant(row["end"]) <= stored_instant(row["start"]):
                 raise ValueError("A stored daylight window does not end after it starts.")
 
 
@@ -374,7 +374,7 @@ def stored_figure(value: object) -> float | None:
     return number
 
 
-def _stored_instant(value: object) -> datetime:
+def stored_instant(value: object) -> datetime:
     if not isinstance(value, str):
         raise TypeError("A stored instant is not text.")
     moment = datetime.fromisoformat(value)

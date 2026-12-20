@@ -223,7 +223,7 @@ def _version_rows(
         values = (
             figures(
                 day,
-                site.plant,
+                prepared.inputs.plant,
                 covering(capacity, day.day),
                 configuration,
                 version,

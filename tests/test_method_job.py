@@ -79,7 +79,7 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
         assert row.steps is not None
         assert row.payloads is not None
         assert [step["power_mw"] for step in row.steps] == [0] * 9 + [limit] * 6 + [0] * 9
-        assert set(row.payloads) == {"60"}
+        assert set(row.payloads) == {"15", "60"}
         for payload in row.payloads.values():
             assert payload["energy_mwh"] == 6 * limit
             assert payload["limit_mw"] == limit
@@ -103,9 +103,11 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     assert len(inputs) == 2
 
 
-def test_method_issuance_writes_only_60_minute_payload_and_scenario(
+def test_method_issuance_writes_60_and_15_minute_payloads_and_scenarios(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import math
+
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
@@ -120,8 +122,14 @@ def test_method_issuance_writes_only_60_minute_payload_and_scenario(
     for row in saved:
         assert row.payloads is not None
         assert row.outage_scenarios is not None
-        assert set(row.payloads) == {"60"}
-        assert set(row.outage_scenarios) == {"60"}
+        assert set(row.payloads) == {"15", "60"}
+        assert set(row.outage_scenarios) == {"15", "60"}
+        assert row.payloads["60"]["resolution_minutes"] == 60
+        assert row.payloads["15"]["resolution_minutes"] == 15
+        assert row.payloads["15"]["energy_mwh"] == row.payloads["60"]["energy_mwh"]
+        for hour_idx, hourly in enumerate(row.payloads["60"]["intervals"]):
+            quarters = row.payloads["15"]["intervals"][4 * hour_idx : 4 * (hour_idx + 1)]
+            assert math.fsum(q["energy_mwh"] for q in quarters) == hourly["energy_mwh"]
 
 
 @pytest.mark.parametrize("binding_timezone", ["Europe/Istanbul", "UTC"])
@@ -173,12 +181,13 @@ def test_issued_days_and_outage_scenarios_use_the_region_daylight(
         windows = [
             {"start": start.isoformat(), "end": end.isoformat()} for start, end in daylight.windows
         ]
-        assert set(row.payloads) == {"60"}
-        assert set(row.outage_scenarios) == {"60"}
-        for resolution in ("60",):
+        assert set(row.payloads) == {"15", "60"}
+        assert set(row.outage_scenarios) == {"15", "60"}
+        for resolution in ("15", "60"):
             scenario = row.outage_scenarios[resolution]
             assert scenario["status"] == "estimated"
             for result in (row.payloads[resolution], scenario["result"]):
+                assert result["resolution_minutes"] == int(resolution)
                 assert result["start"] == start.isoformat()
                 assert result["end"] == end.isoformat()
                 assert result["complete"] is True
