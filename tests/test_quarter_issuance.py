@@ -1,0 +1,633 @@
+import math
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from django.conf import LazySettings
+from django.contrib.auth.models import User
+from django.core import mail
+from django.db import connection
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.authorization import Platform
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.connections.models import SiteBinding
+from pyracast.forecast_method.contract import (
+    DayDiagnostics,
+    DayForecast,
+    DayStatus,
+    HourForecast,
+    Member,
+)
+from pyracast.forecasts.models import CollectionJob
+from pyracast.incidents.operations import save_incident
+from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts import issue
+from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
+from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+from pyracast.method_forecasts.retrospective import start_retrospective
+from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
+from pyracast.plants.activation import activate_calibration
+from pyracast.plants.capacity import CapacityArray, Row, record_capacity
+from pyracast.plants.forecast_archive import prepare_forecast_issuances, save_forecast_issuances
+from pyracast.plants.issued_forecasts import issued_days
+from pyracast.plants.models import (
+    ArrayPlacement,
+    CapacityOrigin,
+    ForecastIssuance,
+    MethodIssue,
+    MethodIssueOrigin,
+    MountKind,
+    ThermalClass,
+)
+from tests.support.domain import NOW
+from tests.support.incident_calibration import incident
+from tests.support.method_email import stable_workbook as stable_workbook
+from tests.support.method_issues import (
+    HISTORY_FROM,
+    capacity_of,
+    enrol_capacity,
+    enroll,
+    fake_version,
+    neutral_plant,
+    recorded_access,
+    sample_stages,
+    weather_transport,
+)
+from tests.support.morning import (
+    DAY,
+    HOUR,
+    MINUTE,
+    REFERENCE,
+    TICK,
+    TODAY,
+    TOMORROW,
+    Morning,
+    hold_run,
+    weather,
+)
+from tests.support.morning import morning as morning
+from tests.support.plant_operations import (
+    make_plant,
+    publish_snapshot,
+    ready_run,
+    snapshot_for,
+)
+from tests.support.retrospective import (
+    DAY as RETRO_DAY,
+)
+from tests.support.retrospective import (
+    NOW as RETRO_NOW,
+)
+from tests.support.retrospective import (
+    SLOT as RETRO_SLOT,
+)
+from tests.support.retrospective import (
+    held_run,
+    retrospective_plant,
+)
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+EAST_FIXED = (
+    CapacityArray(
+        dc_share=Decimal("1.000000"),
+        placement=ArrayPlacement.ROOF,
+        mount=MountKind.FIXED,
+        tilt=25.0,
+        azimuth=90.0,
+        gamma_pdc=-0.0038,
+        thermal_class=ThermalClass.SEMI_INTEGRATED,
+    ),
+)
+WEST_FIXED = (
+    CapacityArray(
+        dc_share=Decimal("1.000000"),
+        placement=ArrayPlacement.ROOF,
+        mount=MountKind.FIXED,
+        tilt=25.0,
+        azimuth=270.0,
+        gamma_pdc=-0.0038,
+        thermal_class=ThermalClass.SEMI_INTEGRATED,
+    ),
+)
+SOUTH_FIXED = (
+    CapacityArray(
+        dc_share=Decimal("1.000000"),
+        placement=ArrayPlacement.ROOF,
+        mount=MountKind.FIXED,
+        tilt=20.0,
+        azimuth=180.0,
+        gamma_pdc=-0.0038,
+        thermal_class=ThermalClass.SEMI_INTEGRATED,
+    ),
+)
+
+
+def _subcap_day(
+    day: date,
+    status: DayStatus,
+    members: tuple[Member, ...],
+    hours: tuple[HourForecast, ...],
+    diagnostics: DayDiagnostics,
+) -> DayForecast:
+    # Sub-cap daylight hours preserve asymmetric clear-sky quarter ratios.
+    shaped = tuple(
+        HourForecast(hour.start, 24.0 if 8 <= index < 16 else 0.0, hour.source)
+        for index, hour in enumerate(hours)
+    )
+    return DayForecast(day, status, members, shaped, diagnostics, stages=sample_stages(len(hours)))
+
+
+def _assert_coherent_quarter_payload(
+    hourly: dict[str, Any],
+    quarter: dict[str, Any],
+    *,
+    cap_mw: float,
+    expect_method_provenance: bool = True,
+) -> None:
+    assert quarter["resolution_minutes"] == 15
+    assert quarter["complete"] is True
+    assert "uniform_mean_proration" not in quarter["quality_flags"]
+    assert quarter["energy_mwh"] == hourly["energy_mwh"]
+    assert quarter["partial_energy_mwh"] == hourly["partial_energy_mwh"]
+    if hourly["daylight"]["complete"] is True:
+        assert quarter["daylight"]["complete"] is True
+        assert quarter["daylight"]["energy_mwh"] == hourly["daylight"]["energy_mwh"]
+        assert quarter["daylight"]["partial_energy_mwh"] == hourly["daylight"]["partial_energy_mwh"]
+    if expect_method_provenance:
+        assert set(quarter["provenance"]) == {"series", "slot_at", "issued_at", "members"}
+
+    hourly_rows = hourly["intervals"]
+    quarter_rows = quarter["intervals"]
+    assert len(quarter_rows) == 4 * len(hourly_rows)
+    cap_q = cap_mw / 4.0
+    for hour_index, h_row in enumerate(hourly_rows):
+        h_energy = float(h_row["energy_mwh"])
+        group = quarter_rows[4 * hour_index : 4 * (hour_index + 1)]
+        energies = [float(q["energy_mwh"]) for q in group]
+        assert math.fsum(energies) == h_energy
+        for q_row, q_energy in zip(group, energies, strict=True):
+            assert q_row["complete"] is True
+            assert 0.0 <= q_energy <= cap_q
+            assert q_row["mean_power_mw"] == 4.0 * q_energy
+
+
+def test_method_issuance_writes_coherent_quarters_across_dated_layout_change_and_partial_outage(
+    morning: Morning,
+) -> None:
+    configuration = morning.plant.current_configuration
+    assert configuration is not None
+
+    # Dated layout transition on TOMORROW: east-facing through TODAY, west-facing from TOMORROW.
+    record_capacity(
+        morning.plant,
+        (
+            Row(1, HISTORY_FROM, 70.0, 92.0, arrays=EAST_FIXED),
+            Row(2, TOMORROW, 76.0, 100.0, arrays=WEST_FIXED),
+        ),
+        actor=morning.system.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=REFERENCE - 3 * DAY,
+        revision=capacity_of(morning.plant).revision + 1,
+    )
+
+    # Ongoing partial outage reduces DC in service without derating the power cap.
+    morning.now = REFERENCE - HOUR
+    outage_start, _ = local_day_bounds(TODAY, configuration.timezone)
+    save_incident(
+        WorkspaceMember(morning.system.member),
+        morning.system.tenant.pk,
+        morning.system.region.pk,
+        morning.plant.pk,
+        kind="panels",
+        title="Half capacity offline",
+        notes="",
+        starts_at=outage_start,
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=50.0,
+    )
+
+    morning.hold_previous()
+    fake_version(morning.monkeypatch, make_day=_subcap_day)
+    morning.cycle(REFERENCE + TICK, deliver=False)
+    job = morning.job()
+    deliver_method_issue(job.pk)
+
+    reloaded = list(MethodIssue.objects.filter(plant=morning.plant).order_by("target_date"))
+    assert len(reloaded) == 3
+    by_day = {row.target_date: row for row in reloaded}
+
+    for day, cap in ((TODAY, 70.0), (TOMORROW, 76.0)):
+        row = by_day[day]
+        assert row.payloads is not None
+        assert row.outage_scenarios is not None
+        assert set(row.payloads) == {"15", "60"}
+        assert set(row.outage_scenarios) == {"15", "60"}
+        _assert_coherent_quarter_payload(row.payloads["60"], row.payloads["15"], cap_mw=cap)
+
+    # Confirm TOMORROW used the west-facing layout effective on TOMORROW rather than TODAY's east.
+    today_h11 = by_day[TODAY].payloads["15"]["intervals"][4 * 11 : 4 * 12]  # type: ignore[index]
+    tomorrow_h11 = by_day[TOMORROW].payloads["15"]["intervals"][4 * 11 : 4 * 12]  # type: ignore[index]
+    # East-facing peaks earlier (declining across hour 11); west-facing ramps upward across hour 11.
+    assert today_h11[0]["energy_mwh"] > today_h11[3]["energy_mwh"]
+    assert tomorrow_h11[3]["energy_mwh"] > tomorrow_h11[0]["energy_mwh"]
+
+    # Idempotent retry preserves identical rows.
+    deliver_method_issue(job.pk)
+    after_retry = list(MethodIssue.objects.filter(plant=morning.plant).order_by("target_date"))
+    assert [row.pk for row in after_retry] == [row.pk for row in reloaded]
+    assert [row.payloads for row in after_retry] == [row.payloads for row in reloaded]
+
+    # Tenant isolation on 15-minute reads.
+    client = Client()
+    client.force_login(morning.system.member)
+    url = (
+        f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+        f"/plants/{morning.plant.pk}/forecast/"
+    )
+    own_resp = client.get(url, {"date": TOMORROW.isoformat(), "resolution_minutes": "15"})
+    assert own_resp.status_code == 200
+    assert own_resp.json()["result"]["resolution_minutes"] == 15
+    assert len(own_resp.json()["result"]["intervals"]) == 96
+
+    foreign_tenant = Tenant.objects.create(name="Other tenant")
+    outsider = User.objects.create_user("quarter-outsider")
+    Membership.objects.create(user=outsider, tenant=foreign_tenant, role=WorkspaceRole.ADMIN)
+    client.force_login(outsider)
+    assert (
+        client.get(url, {"date": TOMORROW.isoformat(), "resolution_minutes": "15"}).status_code
+        == 403
+    )
+
+
+def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shadow_isolated(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    # 1. Shadow issuance writes coherent "15" alongside "60" while staying hidden from customers.
+    morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
+    shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
+    run_00z = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=morning_ref - 4 * DAY)
+    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    recorded_access(monkeypatch, settings)
+    now = morning_ref
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    fake_version(monkeypatch, make_day=_subcap_day)
+    for member in Member:
+        for offset in (1, 2, 3):
+            slot = morning_ref - offset * DAY
+            hold_run(member, gate_run(member, slot), slot)
+    weather_transport(monkeypatch, weather)
+
+    def run_method(at: datetime) -> None:
+        nonlocal now
+        now = at
+        broker = StubBroker()
+        actors = register_actors(broker)
+        try:
+            outcome = dict(phases(actors, at))["method"]()
+            assert not outcome.error
+            deliveries: dict[str, Callable[[int], None]] = {
+                METHOD_ISSUE.actor: deliver_method_issue,
+                MORNING_WEATHER.actor: deliver_morning_opportunity,
+            }
+            queue = broker.queues[METHOD_ISSUE.queue]
+            for _ in range(queue.qsize()):
+                msg = Message.decode(queue.get_nowait())
+                deliveries[msg.actor_name](msg.args[0])
+        finally:
+            broker.close()
+
+    run_method(morning_ref)
+    hold_run(Member.AIFS025, run_00z, shadow_slot - 5 * MINUTE)
+    hold_run(Member.IFS025, run_00z, shadow_slot - 5 * MINUTE)
+    run_method(shadow_slot)
+
+    shadow_rows = list(
+        MethodIssue.objects.filter(plant=plant, origin=MethodIssueOrigin.SHADOW).order_by(
+            "target_date"
+        )
+    )
+    assert len(shadow_rows) == 3
+    for row in shadow_rows:
+        assert row.payloads is not None
+        assert row.outage_scenarios is not None
+        assert set(row.payloads) == {"15", "60"}
+        assert set(row.outage_scenarios) == {"15", "60"}
+        _assert_coherent_quarter_payload(row.payloads["60"], row.payloads["15"], cap_mw=76.0)
+    visible = issued_days(plant.pk, date(2026, 12, 20), date(2026, 12, 22), known_by=shadow_slot)
+    assert all(entry.issue.origin == MethodIssueOrigin.LIVE for entry in visible.values())
+
+    # 2. Retrospective replacement writes coherent "15" alongside "60".
+    retro_system, retro_plant, _ = retrospective_plant(monkeypatch, label="retro")
+    recorded_access(monkeypatch, settings)
+    monkeypatch.setattr(timezone, "now", lambda: RETRO_NOW)
+    fake_version(monkeypatch, make_day=_subcap_day)
+    for member in Member:
+        held_run(member, RETRO_SLOT)
+    request = start_retrospective(
+        Platform(retro_system.admin),
+        retro_plant.pk,
+        RETRO_DAY,
+        RETRO_DAY,
+        reason="Quarter verification",
+    )
+    unit = request.units.get()
+    deliver_retrospective_unit(unit.pk)
+    retro_issue = MethodIssue.objects.get(
+        plant=retro_plant, target_date=RETRO_DAY, origin=MethodIssueOrigin.RETROSPECTIVE
+    )
+    assert retro_issue.payloads is not None
+    assert retro_issue.outage_scenarios is not None
+    assert set(retro_issue.payloads) == {"15", "60"}
+    assert set(retro_issue.outage_scenarios) == {"15", "60"}
+    _assert_coherent_quarter_payload(
+        retro_issue.payloads["60"], retro_issue.payloads["15"], cap_mw=70.0
+    )
+
+
+def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants import tracking
+
+    day = date(2026, 11, 10)
+
+    # 1. Computable single-axis tracker with calibration factor=0.5 and ongoing stop at publish.
+    system_t, plant_t = make_plant(monkeypatch, mounting_type="tracking", label="trk")
+    SiteBinding.objects.filter(pk=system_t.binding.pk).update(dc_capacity_kw=1)
+    cal = ready_run(system_t, plant_t)
+    cal.result["transfer_model"] = tracking.DEFAULT_MODEL
+    cal.save(update_fields=("result",))
+    activate_calibration(
+        Platform(system_t.admin), system_t.tenant.pk, system_t.region.pk, plant_t.pk, cal.pk
+    )
+    start_t, end_t = local_day_bounds(day, system_t.binding.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(minutes=1))
+    ongoing = incident(system_t, plant_t, NOW - timedelta(hours=1), None)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    snap_t = publish_snapshot(snapshot_for(system_t, day, collected_at=NOW))
+
+    issuance_t = ForecastIssuance.objects.get(plant=plant_t, target_date=day)
+    assert set(issuance_t.payloads) == {"15", "60"}
+    assert set(issuance_t.outage_scenarios) == {"15", "60"}
+    _assert_coherent_quarter_payload(
+        issuance_t.payloads["60"],
+        issuance_t.payloads["15"],
+        cap_mw=100.0,
+        expect_method_provenance=False,
+    )
+    assert issuance_t.payloads["15"]["provenance"]["quarter_shape_altitude_m"] == 0.0
+    assert issuance_t.payloads["15"]["factor"] == 0.5
+    scenario_15 = issuance_t.outage_scenarios["15"]
+    assert scenario_15 is not None
+    assert scenario_15["result"]["resolution_minutes"] == 15
+    assert scenario_15["result"]["factor"] == 0.5
+    assert scenario_15["result"]["energy_mwh"] == 0.0
+    assert "uniform_mean_proration" not in scenario_15["result"]["quality_flags"]
+    # Multi-resolution save_forecast_issuances serialized incident timestamps cleanly.
+    assert isinstance(scenario_15["incidents"][0]["starts_at"], str)
+    assert isinstance(issuance_t.outage_scenarios["60"]["incidents"][0]["starts_at"], str)
+
+    # Verify quarter_archive_scenario applies mid-quarter stop to asymmetric quarter power without
+    # reloading ForecastSnapshot or double-applying calibration factor.
+    from pyracast.incidents.operations import finish_incident
+    from pyracast.plants.capacity import capacity_rows, covering
+    from pyracast.plants.forecasting import forecast_daylight
+    from pyracast.plants.incident_forecasts import (
+        issue_power_intervals,
+        quarter_archive_scenario,
+        scenario_records,
+    )
+
+    stop_end = start_t + timedelta(hours=11, minutes=35)
+    monkeypatch.setattr(timezone, "now", lambda: end_t)
+    finish_incident(
+        WorkspaceMember(system_t.member),
+        system_t.tenant.pk,
+        system_t.region.pk,
+        plant_t.pk,
+        incident_id=ongoing.pk,
+        expected_revision=ongoing.revision,
+        ends_at=stop_end,
+    )
+    configuration_t = plant_t.current_configuration
+    assert configuration_t is not None
+    cap_row_t = covering(capacity_rows(capacity_of(plant_t)), day)
+    daylight_t, windows_t = forecast_daylight(configuration_t, day, snap_t.normalized_intervals)
+    incidents_t = scenario_records(plant_t.pk, start_t, end_t, end_t)
+    quarter_steps_t = issue_power_intervals(issuance_t.payloads["15"], 15, allow_incomplete=True)
+    with CaptureQueriesContext(connection) as archive_queries:
+        mid_quarter = quarter_archive_scenario(
+            issuance_t.payloads["15"],
+            configuration_t,
+            cap_row_t,
+            quarter_steps_t,
+            incidents_t,
+            (start_t, end_t),
+            daylight_t,
+            windows_t,
+            end_t,
+            evidence_changed=False,
+        )
+    assert not any("forecastsnapshot" in q["sql"].lower() for q in archive_queries)
+    assert mid_quarter is not None
+    mid_result = mid_quarter["result"]
+    assert isinstance(mid_result, dict)
+    assert mid_result["resolution_minutes"] == 15
+    assert mid_result["factor"] == 0.5
+    assert "uniform_mean_proration" not in mid_result["quality_flags"]
+    q3_normal_energy = float(issuance_t.payloads["15"]["intervals"][46]["energy_mwh"])
+    q3_scenario_energy = float(mid_result["intervals"][46]["energy_mwh"])
+    assert q3_normal_energy > 0.0
+    assert q3_scenario_energy == pytest.approx((10.0 / 15.0) * q3_normal_energy, rel=0, abs=1e-12)
+    assert float(mid_result["intervals"][47]["energy_mwh"]) == float(
+        issuance_t.payloads["15"]["intervals"][47]["energy_mwh"]
+    )
+
+    # 2. Declared-azimuth fixed plant with partial snapshot (incomplete hours -> missing quarters).
+    system_f, plant_f = make_plant(monkeypatch, mounting_type="fixed", label="dec")
+    enrol_capacity(
+        plant_f,
+        system_f.admin,
+        NOW - timedelta(days=10),
+        (Row(1, date(2025, 10, 23), 100.0, 130.0, arrays=SOUTH_FIXED),),
+    )
+    start_f, _ = local_day_bounds(day, system_f.binding.timezone)
+    partial_rows = [
+        {
+            "start": (start_f + timedelta(minutes=30 * i)).isoformat(),
+            "end": (start_f + timedelta(minutes=30 * (i + 1))).isoformat(),
+            "power_kw": 0.4,
+        }
+        for i in range(24)  # first 12 hours only -> hours 12..23 incomplete
+    ]
+    publish_snapshot(
+        snapshot_for(system_f, day, collected_at=NOW, normalized_intervals=partial_rows)
+    )
+    issuance_f = ForecastIssuance.objects.get(plant=plant_f, target_date=day)
+    assert set(issuance_f.payloads) == {"15", "60"}
+    q_payload = issuance_f.payloads["15"]
+    assert q_payload["complete"] is False
+    assert q_payload["energy_mwh"] is None
+    assert "incomplete" in q_payload["quality_flags"]
+    assert q_payload["provenance"]["quarter_shape_altitude_m"] == 0.0
+    # First 48 quarters complete and conserve their 12 complete hours; last 48 quarters missing.
+    for h_idx in range(12):
+        group = q_payload["intervals"][4 * h_idx : 4 * (h_idx + 1)]
+        assert math.fsum(float(q["energy_mwh"]) for q in group) == float(
+            issuance_f.payloads["60"]["intervals"][h_idx]["energy_mwh"]
+        )
+    for q_row in q_payload["intervals"][48:]:
+        assert q_row["complete"] is False
+        assert q_row["energy_mwh"] is None
+        assert q_row["mean_power_mw"] is None
+
+    # 3. Fixed plant with assumed azimuth -> refused by layout_refusal, zero PlantMethodFacts.
+    system_r, plant_r = make_plant(monkeypatch, mounting_type="fixed", label="ref")
+    snap_r = snapshot_for(system_r, day, collected_at=NOW)
+    with CaptureQueriesContext(connection) as queries:
+        prepared_r = prepare_forecast_issuances(snap_r)
+        save_forecast_issuances(prepared_r, snap_r, NOW, plant=plant_r)
+    assert not any("plantmethodfacts" in q["sql"].lower() for q in queries)
+    issuance_r = ForecastIssuance.objects.get(plant=plant_r, target_date=day)
+    assert set(issuance_r.payloads) == {"60"}
+    assert set(issuance_r.outage_scenarios) == {"60"}
+
+
+@pytest.mark.parametrize("failure_stage", ["disaggregate", "scenario"])
+def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email(
+    morning: Morning,
+    failure_stage: str,
+    caplog: pytest.LogCaptureFixture,
+    stable_workbook: None,
+) -> None:
+    import pyracast.forecast_method.quarters as quarters_mod
+
+    from pyracast.method_forecasts import payloads as payloads_mod
+
+    morning.hold_previous()
+    fake_version(morning.monkeypatch)
+    morning.cycle(REFERENCE + TICK, deliver=False)
+
+    # First run baseline email expectations on an active configuration with forced failure.
+    if failure_stage == "disaggregate":
+
+        def boom_disaggregate(*args: object, **kwargs: object) -> object:
+            raise RuntimeError("quarter math fault")
+
+        morning.monkeypatch.setattr(quarters_mod, "quarter_energies", boom_disaggregate)
+    else:
+        original_scenario = payloads_mod.incident_scenario
+
+        def boom_scenario(*args: Any, **kwargs: Any) -> Any:
+            if args[2] == 15:
+                raise RuntimeError("quarter scenario fault")
+            return original_scenario(*args, **kwargs)
+
+        morning.monkeypatch.setattr(payloads_mod, "incident_scenario", boom_scenario)
+
+    caplog.clear()
+    deliver_method_issue(morning.job().pk)
+
+    rows = list(morning.rows())
+    assert len(rows) == 3
+    for row in rows:
+        assert row.status == "issued"
+        assert row.payloads is not None
+        assert row.outage_scenarios is not None
+        assert set(row.payloads) == {"60"}
+        assert set(row.outage_scenarios) == {"60"}
+        assert "15" not in row.payloads
+        assert "15" not in row.outage_scenarios
+
+    logged = [
+        record.getMessage()
+        for record in caplog.records
+        if "method_quarter_payload_failed" in record.getMessage()
+    ]
+    assert len(logged) == 3
+    assert all(f"plant_id={morning.plant.pk}" in message for message in logged)
+
+    # Morning email still sends cleanly, and 15-minute API read falls back to "60".
+    when = REFERENCE + 20 * MINUTE
+    morning.cycle(when)
+    delivery = NotificationDelivery.objects.get(
+        schedule__region_id=morning.system.region.pk, scheduled_for=when
+    )
+    assert process_notification(delivery.pk, when)
+    assert len(mail.outbox) == 1
+
+    client = Client()
+    client.force_login(morning.system.member)
+    resp = client.get(
+        f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+        f"/plants/{morning.plant.pk}/forecast/",
+        {"date": TOMORROW.isoformat(), "resolution_minutes": "15"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["result"]["resolution_minutes"] == 60
+
+
+@pytest.mark.parametrize("failure_stage", ["disaggregate", "scenario"])
+def test_archive_quarter_failure_is_isolated_and_preserves_hourly_issuance(
+    monkeypatch: pytest.MonkeyPatch,
+    failure_stage: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import pyracast.forecast_method.quarters as quarters_mod
+
+    from pyracast.plants import forecast_archive as archive_mod
+
+    day = date(2026, 11, 10)
+    system, plant = make_plant(monkeypatch, mounting_type="tracking", label=f"fail-{failure_stage}")
+    SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=1)
+    snap = snapshot_for(system, day, collected_at=NOW)
+
+    if failure_stage == "disaggregate":
+
+        def boom_disaggregate(*args: object, **kwargs: object) -> object:
+            raise RuntimeError("archive quarter math fault")
+
+        monkeypatch.setattr(quarters_mod, "quarter_energies", boom_disaggregate)
+    else:
+
+        def boom_scenario(*args: object, **kwargs: object) -> object:
+            raise RuntimeError("archive quarter scenario fault")
+
+        monkeypatch.setattr(archive_mod, "quarter_archive_scenario", boom_scenario)
+
+    caplog.clear()
+    prepared = prepare_forecast_issuances(snap)
+    save_forecast_issuances(prepared, snap, NOW, plant=plant)
+
+    issuance = ForecastIssuance.objects.get(plant=plant, target_date=day)
+    assert set(issuance.payloads) == {"60"}
+    assert set(issuance.outage_scenarios) == {"60"}
+    assert issuance.payloads["60"]["complete"] is True
+    logged = [
+        record.getMessage()
+        for record in caplog.records
+        if "archive_quarter_payload_failed" in record.getMessage()
+    ]
+    assert len(logged) == 1
+    assert f"plant_id={plant.pk}" in logged[0]
+    assert f"day={day.isoformat()}" in logged[0]

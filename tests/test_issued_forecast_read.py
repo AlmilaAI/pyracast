@@ -1143,3 +1143,64 @@ def test_day_outlook_and_method_outlook_default_to_60_minutes_keyword_only(
             cast(Any, method_outlook)(
                 series_reads.plant, issue, day, 60, NOW, past=past, selection=None
             )
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        "empty_intervals",
+        "gap_between_quarters",
+        "overlap_between_quarters",
+        "incomplete_day_coverage",
+        "wrong_quarter_duration",
+        "negative_energy",
+        "mismatched_mean_power",
+    ],
+)
+def test_corrupt_quarter_intervals_are_rejected_as_damaged_stored_data(
+    series_reads: SeriesReads,
+    corruption: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    zone = series_reads.system.region.timezone
+    day = local_day(1)
+    issue = series_reads.issue(1)
+    assert issue.payloads is not None
+    valid_60 = deepcopy(issue.payloads["60"])
+    bad_15 = _quarter_payload_from_hourly(valid_60, day, zone)
+
+    if corruption == "empty_intervals":
+        bad_15["intervals"] = []
+    elif corruption == "gap_between_quarters":
+        del bad_15["intervals"][10]
+    elif corruption == "overlap_between_quarters":
+        bad_15["intervals"][10]["start"] = bad_15["intervals"][9]["start"]
+        bad_15["intervals"][10]["end"] = bad_15["intervals"][9]["end"]
+    elif corruption == "incomplete_day_coverage":
+        bad_15["intervals"] = bad_15["intervals"][:-1]
+    elif corruption == "wrong_quarter_duration":
+        end_dt = datetime.fromisoformat(bad_15["intervals"][10]["start"]) + timedelta(minutes=10)
+        bad_15["intervals"][10]["end"] = end_dt.isoformat()
+        bad_15["intervals"][11]["start"] = end_dt.isoformat()
+    elif corruption == "negative_energy":
+        bad_15["intervals"][10]["energy_mwh"] = -1.0
+        bad_15["intervals"][10]["mean_power_mw"] = -4.0
+    elif corruption == "mismatched_mean_power":
+        bad_15["intervals"][10]["mean_power_mw"] = (
+            float(bad_15["intervals"][10]["energy_mwh"]) * 4.0 + 1.0
+        )
+
+    stored_again(issue, payloads={"15": bad_15, "60": valid_60})
+
+    caplog.clear()
+    response = series_reads.client.get(
+        series_reads.path("forecast"),
+        {"date": day.isoformat(), "resolution_minutes": "15"},
+    )
+    assert response.status_code == 400, (corruption, response.content)
+    assert response.json()["code"] == "calculation_out_of_range"
+    assert [
+        record.getMessage().split("record=")[-1]
+        for record in caplog.records
+        if "forecast_read_fault" in record.getMessage()
+    ] == [f"method_issue:{issue.pk} error=ValueError"]

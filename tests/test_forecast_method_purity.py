@@ -99,3 +99,22 @@ def test_derived_calculations_ship_with_their_license() -> None:
         source = package.joinpath(module).read_text(encoding="utf-8")
         assert "pvlib 0.16.1" in source.splitlines()[0]
         assert "LICENSE-pvlib.txt" in source.splitlines()[0]
+
+
+def test_quarter_disaggregation_module_is_pure_and_isolated_from_hourly_method() -> None:
+    package = importlib.import_module(PACKAGE)
+    root = Path(package.__path__[0])
+    quarters_path = root / "quarters.py"
+    tree = ast.parse(quarters_path.read_text(encoding="utf-8"), filename=str(quarters_path))
+    names = _imported_names(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            assert _qualified_name(node.func, names) not in CLOCK, node.lineno
+
+    for isolated in ("method.py", "open_blend.py", "chain.py"):
+        isolated_tree = ast.parse((root / isolated).read_text(encoding="utf-8"), filename=isolated)
+        imported = set(_imported_names(isolated_tree).values())
+        assert not any(
+            target == f"{PACKAGE}.quarters" or target.startswith(f"{PACKAGE}.quarters.")
+            for target in imported
+        ), (isolated, imported)

@@ -105,3 +105,282 @@ def test_outage_scenario_uses_the_method_steps_and_slot_vintage_and_skips_partia
             assert forecast["complete"] is False
             assert forecast["energy_mwh"] is None
             assert "incomplete" in forecast["quality_flags"]
+
+
+def test_live_method_outlook_15m_scenario_uses_asymmetric_quarter_powers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from copy import deepcopy
+    from datetime import date
+
+    from pyracast.plants.method_outlook import method_outlook
+    from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
+    from pyracast.plants.numerics import forecast
+    from tests.support.method_issues import capacity_of, enroll
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    day = date(2026, 11, 29)
+    start, end = local_day_bounds(day, configuration.timezone)
+    daylight = daylight_window(
+        day, configuration.timezone, configuration.latitude, configuration.longitude
+    )
+
+    # Hour 11 has hourly mean 8.0 MW with asymmetric quarters [2.0, 6.0, 10.0, 14.0] MW.
+    asymmetric_mw = (2.0, 6.0, 10.0, 14.0)
+    hourly_intervals = tuple(
+        PowerInterval(
+            start + timedelta(hours=h),
+            start + timedelta(hours=h + 1),
+            8.0 if h == 11 else 0.0,
+        )
+        for h in range(24)
+    )
+    quarter_intervals = tuple(
+        PowerInterval(
+            start + timedelta(hours=h, minutes=15 * q),
+            start + timedelta(hours=h, minutes=15 * (q + 1)),
+            asymmetric_mw[q] if h == 11 else 0.0,
+        )
+        for h in range(24)
+        for q in range(4)
+    )
+    payload_60 = forecast(
+        hourly_intervals,
+        start=start,
+        end=end,
+        resolution_minutes=60,
+        limit_mw=70.0,
+        daylight=daylight,
+    )
+    payload_60["configuration"] = {
+        "id": configuration.pk,
+        "revision": configuration.revision,
+        "dc_capacity_mw": 92.0,
+        "inverter_capacity_mw": None,
+        "export_limit_mw": 70.0,
+        "measurement_basis": str(configuration.measurement_basis),
+    }
+    payload_60["provenance"] = {"series": VERSION}
+    payload_60["quality_flags"] = []
+    payload_15 = forecast(
+        quarter_intervals,
+        start=start,
+        end=end,
+        resolution_minutes=15,
+        limit_mw=70.0,
+        daylight=daylight,
+    )
+    payload_15["configuration"] = deepcopy(payload_60["configuration"])
+    payload_15["provenance"] = {"series": VERSION}
+    payload_15["quality_flags"] = []
+    steps = [
+        {
+            "start": item.start.isoformat(),
+            "end": item.end.isoformat(),
+            "power_mw": item.power_mw,
+            "source": "blend",
+        }
+        for item in hourly_intervals
+    ]
+    row = MethodIssue.objects.create(
+        plant=plant,
+        configuration=configuration,
+        facts=facts,
+        capacity=capacity_of(plant),
+        version=VERSION,
+        slot_at=SLOT,
+        reference_at=SLOT,
+        target_date=day,
+        cutoff_at=start + timedelta(hours=5),
+        issued_at=SLOT,
+        mode="paid",
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        payloads={"15": payload_15, "60": payload_60},
+        outage_scenarios={"15": None, "60": None},
+        steps=steps,
+        inputs={"target_runs": {}},
+        diagnostics={},
+    )
+
+    # Full stop ending +5 minutes into Q3 of hour 11 ([11:30, 11:35) stopped, [11:35, 11:45) open).
+    stop_start = start + timedelta(hours=11)
+    stop_end = start + timedelta(hours=11, minutes=35)
+    monkeypatch.setattr(timezone, "now", lambda: end)
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="Mid-quarter stop",
+        notes="",
+        starts_at=stop_start,
+        ends_at=stop_end,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+
+    outlook = method_outlook(
+        plant, row, day, end, resolution_minutes=15, past=False, selection=None
+    )
+    scenario = outlook["outage_scenario"]
+    assert scenario is not None
+    result = scenario["result"]
+    assert result["resolution_minutes"] == 15
+    q3 = result["intervals"][4 * 11 + 2]
+    q4 = result["intervals"][4 * 11 + 3]
+    expected_q3 = (10.0 / 15.0) * (10.0 * 0.25)
+    expected_q4 = 14.0 * 0.25
+    assert q3["energy_mwh"] == pytest.approx(expected_q3, rel=0, abs=1e-12)
+    assert q4["energy_mwh"] == pytest.approx(expected_q4, rel=0, abs=1e-12)
+    assert "uniform_mean_proration" not in result["quality_flags"]
+
+
+@pytest.mark.parametrize(
+    ("effect", "start_min", "end_min", "expected_complete", "expected_daylight_mwh"),
+    [
+        ("plant_stopped", 20, None, True, 0.0),
+        ("unknown", 0, 20, True, 8.0),
+    ],
+    ids=["pre_sunrise_mid_hour_stop", "pre_sunrise_unknown_effect"],
+)
+def test_twilight_mid_hour_incident_preserves_hourly_daylight_windows(
+    monkeypatch: pytest.MonkeyPatch,
+    effect: str,
+    start_min: int,
+    end_min: int | None,
+    expected_complete: bool,
+    expected_daylight_mwh: float,
+) -> None:
+    from datetime import date
+
+    from pyracast.forecast_method.contract import (
+        DatedFacts,
+        DatedLayout,
+        DayDiagnostics,
+        DayForecast,
+        HourForecast,
+        PlantFacts,
+        Site,
+    )
+    from pyracast.forecast_method.contract import (
+        Member as WeatherMember,
+    )
+    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.method_forecasts.payloads import figures
+    from pyracast.plants.method_outlook import method_outlook
+    from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
+    from tests.support.method_issues import capacity_of, enroll
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+
+    # On 2026-11-27 at (39N, 35E, Europe/Istanbul), Astral sunrise is 07:35:50 local.
+    day = date(2026, 11, 27)
+    start, end = local_day_bounds(day, configuration.timezone)
+    daylight = daylight_window(
+        day, configuration.timezone, configuration.latitude, configuration.longitude
+    )
+    assert daylight.sunrise is not None
+    assert start + timedelta(hours=7, minutes=30) < daylight.sunrise < start + timedelta(hours=8)
+
+    # Hour 7 ([07:00, 08:00) local) carries 12.0 MW; all other hours 0.0 MW.
+    inc_start = start + timedelta(hours=7, minutes=start_min)
+    inc_end = start + timedelta(hours=7, minutes=end_min) if end_min is not None else None
+    known_at = inc_start + timedelta(minutes=5) if inc_end is None else end
+    monkeypatch.setattr(timezone, "now", lambda: known_at - timedelta(minutes=1))
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="Twilight incident",
+        notes="",
+        starts_at=inc_start,
+        ends_at=inc_end,
+        effect=effect,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+
+    hour_forecasts = tuple(
+        HourForecast(start + timedelta(hours=h), 12.0 if h == 7 else 0.0, "blend")
+        for h in range(24)
+    )
+    day_forecast = DayForecast(
+        day=day,
+        status="issued",
+        members_used=(WeatherMember.ICON_GLOBAL, WeatherMember.GFS),
+        hours=hour_forecasts,
+        diagnostics=DayDiagnostics({}, {}, 12.0, 400, 30),
+        stages=None,
+    )
+    plant_facts = PlantFacts(
+        Site(configuration.latitude, configuration.longitude, 1000.0),
+        configuration.timezone,
+        (DatedFacts(date(2025, 11, 1), 92.0, 70.0),),
+        (DatedLayout(date(2025, 11, 1), (OPEN_BLEND_V2_TRACKER,)),),
+    )
+    cap_row = Row(1, date(2025, 11, 1), 70.0, 92.0)
+    built = figures(
+        day_forecast,
+        plant_facts,
+        cap_row,
+        configuration,
+        VERSION,
+        known_at,
+        known_at,
+        label=known_at,
+    )
+    outage_scenarios = built["outage_scenarios"]
+    assert isinstance(outage_scenarios, dict)
+    frozen_60 = outage_scenarios["60"]
+    assert frozen_60 is not None
+    assert frozen_60["result"]["daylight"]["complete"] is expected_complete
+    assert frozen_60["result"]["daylight"]["energy_mwh"] == pytest.approx(
+        expected_daylight_mwh, rel=0, abs=1e-12
+    )
+
+    # Live method_outlook at 60 matches frozen "60" daylight invariance identically.
+    issue_row = MethodIssue.objects.create(
+        plant=plant,
+        configuration=configuration,
+        facts=facts,
+        capacity=capacity_of(plant),
+        version=VERSION,
+        slot_at=known_at,
+        reference_at=known_at,
+        target_date=day,
+        cutoff_at=start + timedelta(hours=5),
+        issued_at=known_at,
+        mode="paid",
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        payloads=built["payloads"],
+        outage_scenarios=outage_scenarios,
+        steps=built["steps"],
+        inputs={"target_runs": {}},
+        diagnostics={},
+    )
+    live_60 = method_outlook(
+        plant, issue_row, day, known_at, resolution_minutes=60, past=False, selection=None
+    )
+    assert live_60["outage_scenario"] is not None
+    assert live_60["outage_scenario"]["result"]["daylight"] == frozen_60["result"]["daylight"]
+    if "15" in outage_scenarios and outage_scenarios["15"] is not None:
+        frozen_15 = outage_scenarios["15"]
+        assert frozen_15["result"]["daylight"]["complete"] is expected_complete
+        live_15 = method_outlook(
+            plant, issue_row, day, known_at, resolution_minutes=15, past=False, selection=None
+        )
+        assert live_15["outage_scenario"] is not None
+        assert live_15["outage_scenario"]["result"]["daylight"] == frozen_15["result"]["daylight"]
