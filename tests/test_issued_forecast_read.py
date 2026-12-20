@@ -466,6 +466,42 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
             for record in caplog.records
             if "forecast_read_fault" in record.getMessage()
         ] == [f"method_issue:{issue.pk} error={fault}"]
+    if frozen:
+        series_reads.meter(-2)
+        series_reads.meter(-1)
+        series_reads.issue(-2)
+        # Current comparison and current forecast ignore the unused damaged frozen scenario;
+        # both the damaged-frozen day and its healthy neighbour stay matched.
+        comparison = series_reads.read(
+            "performance",
+            start_date=local_day(-2).isoformat(),
+            end_date=local_day(-1).isoformat(),
+        )
+        neighbour, current_day = comparison["days"]
+        assert comparison["matched_days"] == 2
+        assert neighbour["status"] == "matched"
+        assert current_day["status"] == "matched"
+        assert current_day["predicted_energy_mwh"] is not None
+        assert current_day["reason"] is None
+
+        current_forecast = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(-1).isoformat(), "resolution_minutes": resolution},
+        )
+        assert current_forecast.status_code == 200
+        assert current_forecast.json()["outage_scenario"] is None
+
+        # The as-issued route still refuses the damaged day (verified above) while keeping
+        # its healthy neighbour readable.
+        healthy_as_issued = series_reads.client.get(
+            series_reads.path("forecast"),
+            {
+                "date": local_day(-2).isoformat(),
+                "resolution_minutes": resolution,
+                "as_issued": "true",
+            },
+        )
+        assert healthy_as_issued.status_code == 200
 
 
 def test_the_forecast_refuses_a_damaged_outage_overlapping_today(

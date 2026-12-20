@@ -2,6 +2,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
 from django.conf import LazySettings
 from django.test import Client
@@ -20,12 +21,23 @@ from pyracast.forecast_method.contract import (
     MethodOutput,
 )
 from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.forecasts.models import RequestAttempt
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    MorningOpportunity,
+    WeatherFeed,
+    WeatherPointSpend,
+    WeatherPurchaseAttempt,
+    WeatherReceipt,
+    WeatherUsage,
+)
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.models import MethodIssue
+from pyracast.plants.models import MethodIssue, MethodIssueVersion
+from pyracast.regions.models import Region
 from tests.support.forecast_replay import (
     FIRST,
     HOUR,
@@ -47,8 +59,17 @@ from tests.support.method_issues import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
-
 ZONE = "Europe/Istanbul"
+_FORBIDDEN_PROVIDER_ACTORS = frozenset(
+    {
+        "collect_morning_weather",
+        "deliver_weather_feed",
+        "deliver_collection",
+        "deliver_epias_job",
+        "deliver_meter_acquisition",
+        "refresh_market_directory",
+    }
+)
 
 
 def _capacity_and_meter_method(
@@ -128,6 +149,46 @@ def _capacity_and_meter_method(
     return run
 
 
+def _spend_ledger_snapshot() -> dict[str, object]:
+    return {
+        "usage": list(
+            WeatherUsage.objects.order_by("pk").values_list(
+                "pk",
+                "calls",
+                "billed_weight",
+                "reported_weight",
+                "ambiguous_calls",
+                "ambiguous_weight",
+            )
+        ),
+        "receipts": WeatherReceipt.objects.count(),
+        "attempts": WeatherPurchaseAttempt.objects.count(),
+        "point_spend": list(
+            WeatherPointSpend.objects.order_by("pk").values_list("pk", "entry_calls")
+        ),
+        "hosted_runs": HostedRun.objects.count(),
+        "opportunities": MorningOpportunity.objects.count(),
+        "request_attempts": RequestAttempt.objects.count(),
+    }
+
+
+def _settle_steady_state_feeds(until: datetime) -> None:
+    """Mark enrolled feeds as caught up to `until` while keeping the provider account enabled."""
+    WeatherFeed.objects.update(
+        recent_entry_complete_at=LIVE_SLOT,
+        entry_complete_at=LIVE_SLOT,
+        entry_remaining_items=0,
+        forward_cursor=until,
+        next_work_at=until,
+        next_work_tier=1,
+    )
+    WeatherPointSpend.objects.update(
+        extension_revision=1,
+        extension_complete_at=LIVE_SLOT,
+        extension_next_work_at=None,
+    )
+
+
 def _run_dispatch_until_idle(now: datetime, max_cycles: int = 10) -> None:
     broker = StubBroker()
     actors = register_actors(broker)
@@ -141,9 +202,9 @@ def _run_dispatch_until_idle(now: datetime, max_cycles: int = 10) -> None:
                 except Exception:
                     break
                 message = Message.decode(raw)
-                assert message.actor_name != "collect_morning_weather"
-                if message.actor_name == "deliver_weather_feed":
-                    continue
+                assert message.actor_name not in _FORBIDDEN_PROVIDER_ACTORS, (
+                    f"Unexpected provider actor scheduled: {message.actor_name}"
+                )
                 actors[message.actor_name].fn(*message.args, **message.kwargs)
                 ran = True
         if not ran:
@@ -186,6 +247,33 @@ def _canonical_intervals(payload: Mapping[str, Any]) -> str:
     )
 
 
+def _normalize_stored_payloads(payloads: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        res: {**body, "configuration": {**body["configuration"], "id": 0}}
+        for res, body in payloads.items()
+    }
+
+
+def _assert_stored_matches_timely(
+    late: ReplayPlant, timely: ReplayPlant, slot_at: datetime, target: date
+) -> None:
+    timely_issue = MethodIssue.objects.get(plant=timely.plant, slot_at=slot_at, target_date=target)
+    late_issue = MethodIssue.objects.get(plant=late.plant, slot_at=slot_at, target_date=target)
+    latest_version = (
+        MethodIssueVersion.objects.filter(issue=late_issue).order_by("-version_number").first()
+    )
+    late_payloads = latest_version.payloads if latest_version is not None else late_issue.payloads
+    late_steps = latest_version.steps if latest_version is not None else late_issue.steps
+    assert timely_issue.payloads is not None
+    assert late_payloads is not None
+    assert "60" in late_payloads
+    assert "15" in late_payloads
+    assert canonical_json(_normalize_stored_payloads(late_payloads)) == canonical_json(
+        _normalize_stored_payloads(timely_issue.payloads)
+    )
+    assert canonical_json(late_steps) == canonical_json(timely_issue.steps)
+
+
 def _setup_plant(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
@@ -193,17 +281,19 @@ def _setup_plant(
     label: str,
     with_stations: bool = False,
     seed_weather: bool = False,
-) -> ReplayPlant:
+) -> tuple[ReplayPlant, list[httpx.Request]]:
     system, plant = neutral_plant(monkeypatch, label=label)
+    Region.objects.filter(pk=plant.region_id).update(approved_binding=None)
+    plant.region.refresh_from_db()
     facts = enroll(system, plant, monkeypatch, rows=FACTS)
     configuration = plant.current_configuration
     assert configuration is not None
     connection = meter_source(plant, system.member, name=f"Meter {label}")
     recorded_access(monkeypatch, settings)
-    weather_transport(monkeypatch)
+    received_requests = weather_transport(monkeypatch)
     rp = ReplayPlant(system, plant, facts, configuration, connection, monkeypatch)
-    system.account.enabled = False
-    system.account.save(update_fields=("enabled",))
+    # Keep the provider account enabled so any update-triggered weather fetch would be observed.
+    assert system.account.enabled is True
     rp.issue_with(_capacity_and_meter_method(rp.issued_calls))
     if with_stations:
         count_stations(rp.plant, rp.system.admin, LIVE_SLOT - timedelta(days=5), count=10)
@@ -218,7 +308,7 @@ def _setup_plant(
             (Member.ICON_GLOBAL, Member.GFS),
             LIVE_SLOT - timedelta(hours=1),
         )
-    return rp
+    return rp, received_requests
 
 
 @pytest.mark.parametrize(
@@ -252,7 +342,7 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
     late_at = slot1 + timedelta(hours=4)
 
     # 1. Build independent timely control fixture with the final record state known before issuance.
-    timely = _setup_plant(
+    timely, _ = _setup_plant(
         monkeypatch, settings, label=f"timely-{scenario}", with_stations=True, seed_weather=True
     )
     timely.meters(
@@ -324,7 +414,9 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
         timely.morning(slot1)
 
     # 2. Build late/edited fixture starting from an earlier (wrong/missing) record state.
-    late = _setup_plant(monkeypatch, settings, label=f"late-{scenario}", with_stations=True)
+    late, provider_requests = _setup_plant(
+        monkeypatch, settings, label=f"late-{scenario}", with_stations=True
+    )
     late.meters(
         day0, kind="realtime_generation", value="25", collected_at=slot1 - timedelta(hours=1)
     )
@@ -358,7 +450,7 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
     late.morning(slot0)
     late.morning(slot1)
 
-    # Snapshot immutable as-issued MethodIssue payloads before any late edit.
+    # Snapshot immutable as-issued MethodIssue payloads and spend ledger before the late edit.
     as_issued_before = {
         (row.slot_at, row.target_date): (
             canonical_json(row.payloads),
@@ -366,6 +458,9 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
         )
         for row in MethodIssue.objects.filter(plant=late.plant)
     }
+    _settle_steady_state_feeds(late_at + timedelta(days=5))
+    requests_before = len(provider_requests)
+    ledger_before = _spend_ledger_snapshot()
 
     # Apply the late record change at late_at.
     late.at(late_at)
@@ -449,6 +544,10 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
     late.at(late_at + timedelta(minutes=1))
     _run_dispatch_until_idle(late_at + timedelta(minutes=1))
 
+    # Zero weather provider HTTP requests and unchanged spend ledger across the update cycle.
+    assert len(provider_requests) == requests_before
+    assert _spend_ledger_snapshot() == ledger_before
+
     # Original live MethodIssue rows must remain byte-identical.
     as_issued_after = {
         (row.slot_at, row.target_date): (
@@ -459,11 +558,12 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
     }
     assert as_issued_after == as_issued_before
 
-    # Compare customer-visible Forecast outputs at both 60 and 15 minutes.
+    # Compare complete stored payloads ("60" and "15") and steps AND public Forecast reads.
     read_moment = datetime(day3.year, day3.month, day3.day, 12, tzinfo=UTC)
     late.at(read_moment)
     compare_days = (day2,) if scenario == "late_end" else (day1, day2)
     for target in compare_days:
+        _assert_stored_matches_timely(late, timely, slot1, target)
         for res in (60, 15):
             assert _canonical_intervals(_forecast_json(late, target, res)) == _canonical_intervals(
                 _forecast_json(timely, target, res)
@@ -478,7 +578,7 @@ def test_today_call_clamped_replay_matches_timely_today_issue_with_pre_cutoff_me
     timely_at = LIVE_SLOT - timedelta(hours=2)
     late_at = LIVE_SLOT + timedelta(hours=1)
 
-    timely = _setup_plant(monkeypatch, settings, label="timely-today", seed_weather=True)
+    timely, _ = _setup_plant(monkeypatch, settings, label="timely-today", seed_weather=True)
     timely.meters(
         today,
         kind="realtime_generation",
@@ -490,7 +590,7 @@ def test_today_call_clamped_replay_matches_timely_today_issue_with_pre_cutoff_me
     )
     timely.morning(LIVE_SLOT)
 
-    late = _setup_plant(monkeypatch, settings, label="late-today")
+    late, provider_requests = _setup_plant(monkeypatch, settings, label="late-today")
     late.meters(
         today,
         kind="realtime_generation",
@@ -498,6 +598,11 @@ def test_today_call_clamped_replay_matches_timely_today_issue_with_pre_cutoff_me
         collected_at=LIVE_SLOT - timedelta(minutes=10),
     )
     late.morning(LIVE_SLOT)
+
+    _settle_steady_state_feeds(late_at + timedelta(days=5))
+    requests_before = len(provider_requests)
+    ledger_before = _spend_ledger_snapshot()
+
     late.outage(
         _day_midnight(today), None, recorded_at=late_at, effect="reduced_capacity", panels_mw=55.0
     )
@@ -505,6 +610,10 @@ def test_today_call_clamped_replay_matches_timely_today_issue_with_pre_cutoff_me
     late.at(late_at + timedelta(minutes=1))
     _run_dispatch_until_idle(late_at + timedelta(minutes=1))
 
+    assert len(provider_requests) == requests_before
+    assert _spend_ledger_snapshot() == ledger_before
+
+    _assert_stored_matches_timely(late, timely, LIVE_SLOT, today)
     late.at(late_at + timedelta(minutes=5))
     for res in (60, 15):
         assert _canonical_intervals(_forecast_json(late, today, res)) == _canonical_intervals(

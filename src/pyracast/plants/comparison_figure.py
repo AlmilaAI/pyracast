@@ -66,7 +66,10 @@ def comparison_figure(
             )
         else:
             result, public_issue, _ = past_method_issue(
-                issue, resolution_minutes, version=active_version
+                issue,
+                resolution_minutes,
+                version=active_version,
+                include_frozen_scenario=False,
             )
 
         if scenario is not None:

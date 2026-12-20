@@ -124,8 +124,32 @@ def test_three_bands_skip_superseded_forward_and_order_tomorrow_before_today_bef
     rp.named_runs(day3, (Member.ICON_GLOBAL, Member.GFS), slot1 - timedelta(hours=1))
     rp.morning(slot1)
 
-    # Create a separate newer forward call covering ONLY D+2 (day3) so day3 is isolated in Band 1
-    # while slot1's ahead call covers tomorrow (day2) in Band 0 and slot1's today call covers day1.
+    # Create a newer catch-up today issue superseding slot1's post-cutoff today issue
+    # (so slot1's today issue gets NO update at all!), plus a newer call covering ONLY D+2 (day3)
+    # so day3 is isolated in Band 1 while slot1's ahead call covers tomorrow (day2) in Band 0.
+    today_catchup_slot = slot1 + timedelta(minutes=5)
+    slot1_today = MethodIssue.objects.get(plant=rp.plant, slot_at=slot1, target_date=day1)
+    MethodIssue.objects.create(
+        plant=rp.plant,
+        configuration=slot1_today.configuration,
+        capacity=slot1_today.capacity,
+        facts=slot1_today.facts,
+        version=slot1_today.version,
+        slot_at=today_catchup_slot,
+        reference_at=today_catchup_slot,
+        target_date=day1,
+        cutoff_at=slot1_today.cutoff_at,
+        issued_at=today_catchup_slot,
+        mode="paid",
+        origin=slot1_today.origin,
+        status=slot1_today.status,
+        inputs={**slot1_today.inputs, "target_days": [day1.isoformat()]},
+        diagnostics=slot1_today.diagnostics,
+        payloads=slot1_today.payloads,
+        outage_scenarios=slot1_today.outage_scenarios,
+        steps=slot1_today.steps,
+        stages=slot1_today.stages,
+    )
     d2_slot = slot1 + timedelta(minutes=10)
     slot1_d2 = MethodIssue.objects.get(plant=rp.plant, slot_at=slot1, target_date=day3)
     MethodIssue.objects.create(
@@ -168,13 +192,19 @@ def test_three_bands_skip_superseded_forward_and_order_tomorrow_before_today_bef
     rp.at(sweep_at)
     reconcile_forecast_updates(sweep_at)
 
-    # Superseded slot0 forward issues (day1, day2) MUST NOT be queued!
+    # Superseded post-cutoff today issue (slot1 today) MUST NOT be queued at all!
     assert not ForecastUpdateState.objects.filter(
-        plant=rp.plant, slot_at=slot0, call_scope="ahead"
+        plant=rp.plant, slot_at=slot1, call_scope="today"
     ).exists()
+    # Superseded day-ahead slot0 MUST NOT enter the forward lane (demotes to background band 2).
+    st_slot0 = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=slot0, call_scope="ahead")
+    assert st_slot0.lane == ForecastUpdateLane.BACKGROUND
+    assert st_slot0.priority_band == 2
 
     st_tomorrow = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=slot1, call_scope="ahead")
-    st_today = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=slot1, call_scope="today")
+    st_today = ForecastUpdateState.objects.get(
+        plant=rp.plant, slot_at=today_catchup_slot, call_scope="today"
+    )
     st_d2 = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=d2_slot, call_scope="ahead")
 
     # Band 0: tomorrow (even training-only!) and today (direct); Band 1: D+2.

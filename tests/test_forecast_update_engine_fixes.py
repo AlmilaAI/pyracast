@@ -80,7 +80,7 @@ def _seed_plant(
     return rp
 
 
-def test_r1_return_to_earlier_state_appends_third_version_across_forecast_and_comparison(
+def test_return_to_earlier_state_appends_third_version_across_forecast_and_comparison(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -177,7 +177,7 @@ def test_r1_return_to_earlier_state_appends_third_version_across_forecast_and_co
     assert comp["days"][0]["predicted_energy_mwh"] == pytest.approx(180.0)
 
 
-def test_r13_settled_refusal_survives_unrelated_edit_and_keys_by_day_fingerprint(
+def test_settled_refusal_survives_unrelated_edit_and_keys_by_day_fingerprint(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -251,7 +251,7 @@ def test_r13_settled_refusal_survives_unrelated_edit_and_keys_by_day_fingerprint
     assert state.target_call_fingerprint != first_fp
 
 
-def test_r16_replayed_payloads_and_steps_equal_timely_control_canonically(
+def test_replayed_payloads_and_steps_equal_timely_control_canonically(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -305,7 +305,7 @@ def test_r16_replayed_payloads_and_steps_equal_timely_control_canonically(
         assert canonical_json(ver.steps) == canonical_json(timely_issue.steps)
 
 
-def test_r4_effective_state_ignores_late_return_redundant_records_and_outside_stops(
+def test_effective_state_ignores_late_return_redundant_records_and_outside_stops(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -375,7 +375,7 @@ def test_r4_effective_state_ignores_late_return_redundant_records_and_outside_st
     assert day1_key in {item.call_key for item in due_after_inside}
 
 
-def test_r5_one_day_historical_loss_with_over_31_unchanged_live_days_needs_no_confirmation(
+def test_one_day_historical_loss_with_over_31_unchanged_live_days_needs_no_confirmation(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -468,7 +468,7 @@ def test_r5_one_day_historical_loss_with_over_31_unchanged_live_days_needs_no_co
     assert resp.status_code == 201, resp.content
 
 
-def test_r6_mounting_only_and_station_layout_capacity_changes_stamp_dirty_mark(
+def test_mounting_only_and_station_layout_capacity_changes_stamp_dirty_mark(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -530,7 +530,7 @@ def test_r6_mounting_only_and_station_layout_capacity_changes_stamp_dirty_mark(
     assert rp.plant.forecast_updates_dirty_since == t3
 
 
-def test_r9_history_start_moves_in_both_directions_refuse_without_crashing_reconcile(
+def test_history_start_moves_in_both_directions_refuse_without_crashing_reconcile(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -623,7 +623,7 @@ def test_r9_history_start_moves_in_both_directions_refuse_without_crashing_recon
     assert state3.last_error == ForecastUpdateRefusalReason.HISTORY_START_CHANGED
 
 
-def test_r10_eligibility_and_publication_recheck_location_approval_and_cutoff(
+def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:

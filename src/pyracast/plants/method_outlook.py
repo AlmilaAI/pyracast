@@ -121,13 +121,17 @@ def past_method_issue(
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     *,
     version: MethodIssueVersion | None = None,
+    include_frozen_scenario: bool = True,
 ) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
     require_resolution(resolution_minutes)
-    source = issue_figure_source(issue, version, include_steps=False)
+    decode_frozen = include_frozen_scenario and version is None
+    source = issue_figure_source(
+        issue, version, include_steps=False, include_outage_scenarios=decode_frozen
+    )
     with decoding("method_issue", source.issue_id):
         served_minutes, result, public_issue = _issue_result(source, resolution_minutes)
         scenario = (
-            _frozen_scenario(source.outage_scenarios, served_minutes) if version is None else None
+            _frozen_scenario(source.outage_scenarios, served_minutes) if decode_frozen else None
         )
         return result, public_issue, scenario
 

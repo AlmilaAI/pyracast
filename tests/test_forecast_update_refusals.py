@@ -7,10 +7,16 @@ from django.test import Client
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
-from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    HostedRunWithdrawal,
+    WeatherFeed,
+    WeatherPointSpend,
+)
 from pyracast.irradiance import local_day_bounds
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
+from pyracast.regions.models import Region
 from tests.support.forecast_replay import FIRST, replay_plant
 from tests.support.method_issues import LIVE_SLOT
 
@@ -50,11 +56,22 @@ def test_weather_withdrawal_records_refusal_keeps_previous_figure_and_shows_fail
     )
 
     # Trigger an outage edit covering FIRST so the call is swept and attempted.
+    Region.objects.filter(pk=rp.plant.region_id).update(approved_binding=None)
+    rp.plant.region.refresh_from_db()
     save_at = LIVE_SLOT + timedelta(hours=1)
     today_start, _ = local_day_bounds(LIVE_SLOT.date(), rp.system.region.timezone)
     rp.outage(today_start, None, recorded_at=save_at, effect="reduced_capacity", panels_mw=60.0)
-    rp.system.account.enabled = False
-    rp.system.account.save(update_fields=("enabled",))
+    WeatherFeed.objects.update(
+        recent_entry_complete_at=LIVE_SLOT,
+        entry_complete_at=LIVE_SLOT,
+        entry_remaining_items=0,
+        forward_cursor=save_at + timedelta(days=5),
+        next_work_at=save_at + timedelta(days=5),
+        next_work_tier=1,
+    )
+    WeatherPointSpend.objects.update(
+        extension_revision=1, extension_complete_at=LIVE_SLOT, extension_next_work_at=None
+    )
 
     run_at = save_at + timedelta(minutes=1)
     rp.at(run_at)
@@ -69,9 +86,7 @@ def test_weather_withdrawal_records_refusal_keeps_previous_figure_and_shows_fail
                 except Exception:
                     break
                 msg = Message.decode(raw)
-                assert msg.actor_name != "collect_morning_weather"
-                if msg.actor_name == "deliver_weather_feed":
-                    continue
+                assert msg.actor_name not in {"collect_morning_weather", "deliver_weather_feed"}
                 actors[msg.actor_name].fn(*msg.args, **msg.kwargs)
 
     refusal = refusal_model.objects.get(issue=issue)
