@@ -138,6 +138,7 @@ def _assert_conservation(
     for index, (row, total) in enumerate(zip(quarters, hourly, strict=True)):
         values = [float(value) for value in row]
         assert all(math.isfinite(v) and 0.0 <= v <= cap_q and 4.0 * v <= cap for v in values)
+        assert all((4.0 * v) * 0.25 == v for v in values)
         assert all(math.copysign(1.0, v) > 0 for v in values)
         assert math.fsum(values) == float(total)
         decoded = json.loads(json.dumps(values, allow_nan=False))
@@ -162,6 +163,7 @@ def _assert_conservation(
 def test_quarter_energies_match_reference_on_synthetic_day(
     layout: DatedLayout, expected: tuple[tuple[float, float, float, float], ...]
 ) -> None:
+    from pyracast.forecast_method import sun
     from pyracast.forecast_method.quarters import quarter_energies
 
     starts = _local_day_starts(SYNTHETIC_DAY, "Europe/Istanbul")
@@ -170,11 +172,18 @@ def test_quarter_energies_match_reference_on_synthetic_day(
 
     actual = quarter_energies(SYNTHETIC_SITE, facts, layout, starts, hourly)
 
+    edges = starts[:, None] + np.arange(5) * np.timedelta64(900, "s")
+    up = sun.solar_positions(SYNTHETIC_SITE, edges, 12.0).apparent_elevation > -0.27
+    lit = up[:, :-1] | up[:, 1:]
+
     assert actual.shape == (24, 4)
     assert actual.dtype == np.float64
-    _assert_conservation(actual, hourly, SYNTHETIC_CAP_MW)
+    _assert_conservation(actual, hourly, SYNTHETIC_CAP_MW, lit)
     for hour_index, (row, reference) in enumerate(zip(actual, expected, strict=True)):
-        assert tuple(float(value) for value in row) == reference, (hour_index, row, reference)
+        # Vectorized trig differs in the last binary digits across CPUs; shape drift is far larger.
+        assert tuple(float(value) for value in row) == pytest.approx(
+            reference, rel=1e-12, abs=0.0
+        ), (hour_index, row, reference)
 
 
 def test_quarter_energies_redistribute_capped_excess_and_apply_fallbacks() -> None:
