@@ -10,13 +10,11 @@ from pyracast.accounts.invitations import pending_invitation
 from pyracast.accounts.operations import register_account
 
 WORKSPACE_NAME_MAX_LENGTH = 200
-WORKSPACE_NAME_REQUIRED = gettext_lazy("Enter the company name.")
+WORKSPACE_NAME_REQUIRED = gettext_lazy("Enter the name.")
 WORKSPACE_NAME_INVISIBLE_CHARACTER = gettext_lazy(
-    "The company name contains an invisible character. Type the name again."
+    "The name contains an invisible character. Type the name again."
 )
-WORKSPACE_NAME_ADDRESS_FORBIDDEN = gettext_lazy(
-    "Enter the company name without a web or email address."
-)
+WORKSPACE_NAME_ADDRESS_FORBIDDEN = gettext_lazy("Enter the name without a web or email address.")
 # Control, format (zero-width, bidirectional) and line or paragraph separator characters.
 HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 # Mail clients turn these into links, so a name in the invitation mail cannot carry one.

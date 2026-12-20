@@ -125,6 +125,10 @@ function OpenNewWorkspaceDialog({
     const [state, setState] = useState<CreateState>({ status: "idle" });
 
     const busy = state.status === "submitting" || state.status === "checking";
+    const limitReached =
+        state.status === "failed" &&
+        state.error instanceof ApiError &&
+        state.error.code === "unapproved_workspace_limit";
     useSubmissionGuard(busy ? state.active : null);
 
     useLayoutEffect(() => {
@@ -187,7 +191,7 @@ function OpenNewWorkspaceDialog({
 
     async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (running.current || busy) return;
+        if (running.current || busy || limitReached) return;
         if (
             state.status === "unconfirmed" &&
             (state.outcome === "found" || state.outcome === "check_failed")
@@ -203,7 +207,6 @@ function OpenNewWorkspaceDialog({
                 body: { name },
             });
             active.confirm();
-            running.current = false;
             onCreated(created, mergeCreatedWorkspace(tenantsData, created));
         } catch (error) {
             if (error instanceof UnconfirmedError) {
@@ -230,10 +233,11 @@ function OpenNewWorkspaceDialog({
     }
 
     const canSubmit =
-        state.status === "idle" ||
-        state.status === "failed" ||
-        state.status === "submitting" ||
-        (state.status === "unconfirmed" && state.outcome === "not_found");
+        !limitReached &&
+        (state.status === "idle" ||
+            state.status === "failed" ||
+            state.status === "submitting" ||
+            (state.status === "unconfirmed" && state.outcome === "not_found"));
 
     const fields = state.status === "failed" ? state.fields : {};
 
@@ -242,6 +246,7 @@ function OpenNewWorkspaceDialog({
             ref={dialog}
             className={styles.dialog}
             aria-labelledby={`${id}-title`}
+            aria-describedby={`${id}-intro`}
             onCancel={(event) => {
                 event.preventDefault();
                 closeWhenIdle();
@@ -249,6 +254,9 @@ function OpenNewWorkspaceDialog({
             onClose={closeWhenIdle}
         >
             <h2 id={`${id}-title`}>{t("newWorkspaceTitle")}</h2>
+            <p id={`${id}-intro`} className={styles.intro}>
+                {t("newWorkspaceIntro")}
+            </p>
             <form ref={form} onSubmit={(event) => void handleSubmit(event)}>
                 <FieldErrors value={fields}>
                     <Field
@@ -259,7 +267,7 @@ function OpenNewWorkspaceDialog({
                         maxLength={200}
                         required
                         autoComplete="organization"
-                        disabled={busy}
+                        disabled={busy || limitReached}
                         ref={input}
                     />
                 </FieldErrors>
@@ -283,11 +291,17 @@ function OpenNewWorkspaceDialog({
                 {state.status === "unconfirmed" &&
                     state.outcome === "found" && (
                         <>
-                            <FormAlert
-                                alertRef={alert}
-                                title={errors("unconfirmedTitle")}
-                                message={t("newWorkspaceUnconfirmedFound")}
-                            />
+                            <div
+                                className="notice"
+                                role="status"
+                                tabIndex={-1}
+                                ref={alert}
+                            >
+                                <strong>
+                                    {t("newWorkspaceUnconfirmedFoundTitle")}
+                                </strong>
+                                <p>{t("newWorkspaceUnconfirmedFound")}</p>
+                            </div>
                             <ul className={styles.appeared}>
                                 {state.appeared.map((row) => (
                                     <li key={row.id}>
@@ -366,7 +380,7 @@ function OpenNewWorkspaceDialog({
                         disabled={busy}
                         onClick={closeWhenIdle}
                     >
-                        {state.status === "unconfirmed"
+                        {state.status === "unconfirmed" || limitReached
                             ? t("close")
                             : t("cancel")}
                     </button>

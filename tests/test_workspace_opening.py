@@ -56,15 +56,16 @@ pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth
 
 EN_LIMIT_MESSAGE = (
     "You can open at most 3 workspaces without an approved plant. "
-    "Finish setting up one of them and wait for approval, or write to Pyracast support."
+    "Finish setting up one of them and wait for approval, or write to Pyracast: info@pyracast.app"
 )
 TR_LIMIT_MESSAGE = (
     "Onayl\u0131 santrali olmayan en fazla 3 çal\u0131şma alan\u0131 açabilirsiniz. "
-    "Birinin kurulumunu tamamlay\u0131p onay bekleyin veya Pyracast destek ekibine yaz\u0131n."
+    "Bunlardan birinin kurulumunu tamamlay\u0131p onay bekleyin veya "
+    "Pyracast'e yaz\u0131n: info@pyracast.app"
 )
 INVISIBLE_CHARACTER_MESSAGES = {
-    "en": "The company name contains an invisible character. Type the name again.",
-    "tr": "Şirket ad\u0131nda görünmeyen bir karakter var. Ad\u0131 yeniden yaz\u0131n.",
+    "en": "The name contains an invisible character. Type the name again.",
+    "tr": "Adda görünmeyen bir karakter var. Ad\u0131 yeniden yaz\u0131n.",
 }
 
 _pausing = threading.local()
@@ -464,145 +465,151 @@ def test_viewer_in_workspace_a_opens_b_and_stays_isolated() -> None:
     assert cross_delete.status_code == 404
 
 
-def test_open_workspace_refuses_ineligible_callers() -> None:
-    # Anonymous
-    anonymous = _post_tenant(Client(), "Anon Solar")
-    assert anonymous.status_code == 401
-    assert anonymous.json()["code"] == "not_authenticated"
+def test_anonymous_caller_cannot_open_workspace() -> None:
+    response = _post_tenant(Client(), "Anon Solar")
+    assert response.status_code == 401
+    assert response.json()["code"] == "not_authenticated"
 
-    # Unverified sign-up session
-    unverified_client = Client(enforce_csrf_checks=True)
+
+def test_unverified_signup_session_cannot_open_workspace() -> None:
+    client = Client(enforce_csrf_checks=True)
     signup_response = signup(
-        unverified_client, {"email": "unverified@example.com", "company_name": "Pending Co"}
+        client, {"email": "unverified@example.com", "company_name": "Pending Co"}
     )
     assert signup_response.status_code == 401
-    unverified_csrf = unverified_client.get("/api/session/").json()["csrf_token"]
-    unverified_post = unverified_client.post(
+    csrf = client.get("/api/session/").json()["csrf_token"]
+    response = client.post(
         "/api/tenants/",
         {"name": "Sneak Co"},
         content_type="application/json",
-        HTTP_X_CSRFTOKEN=unverified_csrf,
+        HTTP_X_CSRFTOKEN=csrf,
     )
-    assert unverified_post.status_code == 401
-    assert unverified_post.json()["code"] == "not_authenticated"
+    assert response.status_code == 401
+    assert response.json()["code"] == "not_authenticated"
 
-    # MFA-pending session
-    mfa_user = verified_account("mfa-user", "mfa@example.com")
-    mfa_user.set_password(PASSWORD)
-    mfa_user.save(update_fields=["password"])
-    TOTP.activate(mfa_user, generate_totp_secret())
-    mfa_client = Client(enforce_csrf_checks=True)
-    login_response = submit(
-        mfa_client, "auth/login", {"email": mfa_user.email, "password": PASSWORD}
-    )
+
+def test_mfa_pending_session_cannot_open_workspace() -> None:
+    user = verified_account("mfa-user", "mfa@example.com")
+    user.set_password(PASSWORD)
+    user.save(update_fields=["password"])
+    TOTP.activate(user, generate_totp_secret())
+    client = Client(enforce_csrf_checks=True)
+    login_response = submit(client, "auth/login", {"email": user.email, "password": PASSWORD})
     assert login_response.status_code == 401
-    mfa_csrf = mfa_client.get("/api/session/").json()["csrf_token"]
-    mfa_post = mfa_client.post(
+    csrf = client.get("/api/session/").json()["csrf_token"]
+    response = client.post(
         "/api/tenants/",
         {"name": "MFA Pending Co"},
         content_type="application/json",
-        HTTP_X_CSRFTOKEN=mfa_csrf,
+        HTTP_X_CSRFTOKEN=csrf,
     )
-    assert mfa_post.status_code == 401
-    assert mfa_post.json()["code"] == "not_authenticated"
+    assert response.status_code == 401
+    assert response.json()["code"] == "not_authenticated"
 
-    # Already-inactive account (plain 401 and stale session tag 409 session_changed)
-    inactive_user = verified_account("inactive-user", "inactive@example.com")
-    inactive_client = signed_in(inactive_user)
-    stale_tag = str(inactive_client.session[TAG])
-    inactive_user.is_active = False
-    inactive_user.save(update_fields=["is_active"])
 
-    inactive_plain = _post_tenant(inactive_client, "Inactive Co")
-    assert inactive_plain.status_code == 401
-    assert inactive_plain.json()["code"] == "not_authenticated"
+def test_inactive_account_cannot_open_workspace() -> None:
+    user = verified_account("inactive-user", "inactive@example.com")
+    client = signed_in(user)
+    stale_tag = str(client.session[TAG])
+    user.is_active = False
+    user.save(update_fields=["is_active"])
 
-    inactive_tagged = inactive_client.post(
+    plain = _post_tenant(client, "Inactive Co")
+    assert plain.status_code == 401
+    assert plain.json()["code"] == "not_authenticated"
+
+    tagged = client.post(
         "/api/tenants/",
         {"name": "Inactive Tagged Co"},
         content_type="application/json",
         headers={"X-Session-Tag": stale_tag},
     )
-    assert inactive_tagged.status_code == 409
-    assert inactive_tagged.json()["code"] == "session_changed"
+    assert tagged.status_code == 409
+    assert tagged.json()["code"] == "session_changed"
 
-    # Platform admin (staff + superuser, and staff-only)
+
+@pytest.mark.parametrize("is_superuser", [True, False])
+def test_platform_account_cannot_open_workspace(is_superuser: bool) -> None:
     tenants_before = Tenant.objects.count()
-    for is_superuser in (True, False):
-        operator = User.objects.create_user(
-            username=f"staff-{is_superuser}",
-            email=f"staff-{is_superuser}@example.com",
-            is_staff=True,
-            is_superuser=is_superuser,
-        )
-        operator_response = _post_tenant(signed_in(operator), "Operator Co")
-        assert operator_response.status_code == 400
-        assert operator_response.json()["code"] == "platform_account_cannot_join"
-        assert not Membership.objects.filter(user=operator).exists()
+    operator = User.objects.create_user(
+        username=f"staff-{is_superuser}",
+        email=f"staff-{is_superuser}@example.com",
+        is_staff=True,
+        is_superuser=is_superuser,
+    )
+    response = _post_tenant(signed_in(operator), "Operator Co")
+    assert response.status_code == 400
+    assert response.json()["code"] == "platform_account_cannot_join"
+    assert not Membership.objects.filter(user=operator).exists()
     assert Tenant.objects.count() == tenants_before
 
-    # Platform admin with active support visit and editing turned on
+
+def test_support_visit_with_editing_cannot_open_workspace() -> None:
     customer_owner, visited_tenant = _customer_with_workspace(
         "visited-owner", "visited@example.com", "Visited Co"
     )
     visit_client, visit = operator_in_visit(visited_tenant)
     editing_on(visit_client, visit)
-    tenants_before_visit = Tenant.objects.count()
+    tenants_before = Tenant.objects.count()
     changes_before = changes().objects.count()
 
-    visit_response = visit_client.post(
+    response = visit_client.post(
         "/api/tenants/",
         {"name": "Support Created Co"},
         content_type="application/json",
         headers=support_headers(visit_client, visit),
     )
-    assert visit_response.status_code == 400
-    assert visit_response.json()["code"] == "platform_account_cannot_join"
-    assert Tenant.objects.count() == tenants_before_visit
+    assert response.status_code == 400
+    assert response.json()["code"] == "platform_account_cannot_join"
+    assert Tenant.objects.count() == tenants_before
     assert not Membership.objects.filter(user=visit.user).exists()
     assert changes().objects.count() == changes_before
     assert Membership.objects.filter(user=customer_owner).count() == 1
 
 
-def test_concurrent_promotion_never_coexists_with_workspace_membership() -> None:
-    # Ordering (a): promotion commits before open_workspace acquires lock_account
-    user_a = verified_account("promo-before", "promo-before@example.com")
-    client_a = signed_in(user_a)
-    user_a.is_staff = True
-    user_a.save(update_fields=["is_staff"])
+def test_account_promoted_before_lock_cannot_open_workspace() -> None:
+    user = verified_account("promo-before", "promo-before@example.com")
+    client = signed_in(user)
+    user.is_staff = True
+    user.save(update_fields=["is_staff"])
 
-    refused_a = _post_tenant(client_a, "Late Co")
-    assert refused_a.status_code == 400
-    assert refused_a.json()["code"] == "platform_account_cannot_join"
-    assert not Membership.objects.filter(user=user_a).exists()
+    refused = _post_tenant(client, "Late Co")
+    assert refused.status_code == 400
+    assert refused.json()["code"] == "platform_account_cannot_join"
+    assert not Membership.objects.filter(user=user).exists()
 
-    # Ordering (b): open_workspace commits 201 first; promotion then fails at DB trigger
-    user_b = verified_account("promo-after", "promo-after@example.com")
-    client_b = signed_in(user_b)
-    created_b = _post_tenant(client_b, "First Co")
-    assert created_b.status_code == 201
+
+def test_workspace_member_cannot_be_promoted_to_platform_account() -> None:
+    user = verified_account("promo-after", "promo-after@example.com")
+    client = signed_in(user)
+    created = _post_tenant(client, "First Co")
+    assert created.status_code == 201
 
     with pytest.raises(IntegrityError):
-        User.objects.filter(pk=user_b.pk).update(is_staff=True)
-    user_b.refresh_from_db()
-    assert user_b.is_staff is False
-    assert Membership.objects.filter(user=user_b).count() == 1
+        User.objects.filter(pk=user.pk).update(is_staff=True)
+    user.refresh_from_db()
+    assert user.is_staff is False
+    assert Membership.objects.filter(user=user).count() == 1
 
 
-def test_invited_and_reassigned_memberships_bypass_guard(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    platform_admin = _platform_admin("invite-pa")
+def _clock_advancer(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     base_time = timezone.now()
     step = 0
 
-    def advance_clock() -> None:
+    def advance() -> None:
         nonlocal step
         step += 1
         current = base_time + timedelta(days=step * 2)
         monkeypatch.setattr(timezone, "now", lambda current=current: current)
 
-    # 1. Account administers 3 self-opened unapproved workspaces and accepts VIEWER + ADMIN invites
+    return advance
+
+
+def test_account_at_guard_limit_still_accepts_viewer_and_admin_invitations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    platform_admin = _platform_admin("invite-limit-pa")
+    advance_clock = _clock_advancer(monkeypatch)
     owner = verified_account("owner-inv", "owner-inv@example.com")
     client = signed_in(owner)
     for index in range(1, 4):
@@ -625,8 +632,12 @@ def test_invited_and_reassigned_memberships_bypass_guard(
     assert Membership.objects.get(user=owner, tenant=viewer_tenant).role == WorkspaceRole.VIEWER
     assert Membership.objects.get(user=owner, tenant=console_tenant).role == WorkspaceRole.ADMIN
 
-    # 2. Account accepts 3 console ADMIN invitations (including 1 viewer upgrade), then invitations
-    # are purged by retention -> account can still open 3 of its own before the 4th is refused.
+
+def test_console_admin_invitations_do_not_consume_self_opening_slots_after_retention(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    platform_admin = _platform_admin("invite-retention-pa")
+    advance_clock = _clock_advancer(monkeypatch)
     invited_admin = verified_account("invited-admin", "invited-admin@example.com")
     for index in range(1, 4):
         tenant = Tenant.objects.create(name=f"Console Admin {index}")
@@ -649,7 +660,9 @@ def test_invited_and_reassigned_memberships_bypass_guard(
     assert fourth.status_code == 409
     assert fourth.json()["code"] == "unapproved_workspace_limit"
 
-    # 3. Reassigned administration does not consume a self-opening slot
+
+def test_reassigned_workspace_administration_does_not_consume_self_opening_slots() -> None:
+    platform_admin = _platform_admin("reassign-pa")
     reassigned_user = verified_account("reassigned", "reassigned@example.com")
     prev_admin, reassigned_tenant = _customer_with_workspace(
         "prev-admin", "prev-admin@example.com", "Reassigned Co"
@@ -668,7 +681,8 @@ def test_invited_and_reassigned_memberships_bypass_guard(
         assert _post_tenant(reassigned_client, f"Self After Reassign {index}").status_code == 201
     assert _post_tenant(reassigned_client, "Self After Reassign 4").status_code == 409
 
-    # 4. Viewer in 4 unapproved workspaces can still open 3 of its own
+
+def test_viewer_memberships_do_not_consume_self_opening_slots() -> None:
     viewer_only = verified_account("viewer-many", "viewer-many@example.com")
     for index in range(1, 5):
         tenant = Tenant.objects.create(name=f"Observed {index}")
@@ -679,9 +693,8 @@ def test_invited_and_reassigned_memberships_bypass_guard(
     assert _post_tenant(viewer_client, "Viewer Own 4").status_code == 409
 
 
-def test_open_workspace_refuses_deactivated_account_and_direct_name_violations() -> None:
+def test_account_deactivated_before_lock_is_refused() -> None:
     user = verified_account("deactivating", "deactivating@example.com")
-    # Account deactivated after authentication and before lock_account
     User.objects.filter(pk=user.pk).update(is_active=False)
     with pytest.raises(ForbiddenError) as exc_info:
         open_workspace(user, "After Deactivation")
@@ -689,10 +702,14 @@ def test_open_workspace_refuses_deactivated_account_and_direct_name_violations()
     assert not Tenant.objects.exists()
     assert not Membership.objects.exists()
 
-    # Direct require_workspace_name coverage
+
+def test_require_workspace_name_collapses_whitespace() -> None:
     assert require_workspace_name("  Clean   Name  ") == "Clean Name"
-    for bad in ("", "   ", "Sun\u200bCo", "https://example.test", "a" * 201):
-        with pytest.raises(DomainError) as name_exc:
-            require_workspace_name(bad)
-        assert name_exc.value.code == ErrorCode.INVALID_REQUEST
-        assert name_exc.value.field == "name"
+
+
+@pytest.mark.parametrize("bad_name", ["", "   ", "Sun\u200bCo", "https://example.test", "a" * 201])
+def test_require_workspace_name_refuses_invalid_values(bad_name: str) -> None:
+    with pytest.raises(DomainError) as exc_info:
+        require_workspace_name(bad_name)
+    assert exc_info.value.code == ErrorCode.INVALID_REQUEST
+    assert exc_info.value.field == "name"

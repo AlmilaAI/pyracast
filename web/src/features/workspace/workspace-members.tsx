@@ -10,11 +10,11 @@ import { PendingInvitations } from "./members/pending-invitations";
 
 export function WorkspaceMembers({
     tenant,
-    tenantLabel = tenant.name,
+    tenantLabel,
     userId,
 }: {
     tenant: Pick<Tenant, "id" | "name">;
-    tenantLabel?: string;
+    tenantLabel: string;
     userId: number;
 }) {
     const t = useTranslations("WorkspaceMembers");

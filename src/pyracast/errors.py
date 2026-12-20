@@ -113,6 +113,7 @@ class ErrorCode(models.TextChoices):
     UNAPPROVED_WORKSPACE_LIMIT = "unapproved_workspace_limit"
 
 
+CONTACT_EMAIL = "info@pyracast.app"
 UNEXPECTED = _("Something went wrong. Try again.")
 FORECAST_UPDATE_DELAYED = _("Forecast update delayed. Pyracast will try again.")
 FUTURE_TIME = _("Choose now or an earlier time.")

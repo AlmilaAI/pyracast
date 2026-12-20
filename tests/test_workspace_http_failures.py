@@ -32,7 +32,8 @@ OWN_MESSAGES = {
     "resend_an_accepted_invitation": ALREADY_ACCEPTED["message"],
     "open_workspace_at_limit": (
         "You can open at most 3 workspaces without an approved plant. "
-        "Finish setting up one of them and wait for approval, or write to Pyracast support."
+        "Finish setting up one of them and wait for approval, "
+        "or write to Pyracast: info@pyracast.app"
     ),
 }
 
@@ -113,7 +114,6 @@ def immediate_resend(space: Workspace) -> Any:
 
 
 def held_account(user: User, request: Callable[[Client], Any]) -> Any:
-    """Answers `request` while another transaction holds the account row."""
     client = signed_in(user)
 
     def contended() -> Any:

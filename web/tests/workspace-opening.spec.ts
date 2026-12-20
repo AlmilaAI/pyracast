@@ -56,6 +56,11 @@ test("customer with zero workspaces opens a first workspace from the empty state
         page.getByRole("heading", { name: "No workspace yet", level: 1 }),
     ).toBeVisible();
     await expect(
+        page.getByText(
+            "Open your own workspace, or ask a workspace administrator to invite you. Write to Pyracast: info@pyracast.app",
+        ),
+    ).toBeVisible();
+    await expect(
         page.locator("main").getByRole("button", { name: "New workspace" }),
     ).toBeVisible();
     await expect(
@@ -70,6 +75,9 @@ test("customer with zero workspaces opens a first workspace from the empty state
         .click();
     const dialog = page.getByRole("dialog", { name: "New workspace" });
     await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAccessibleDescription(
+        "It starts empty and you become its administrator.",
+    );
     await dialog.getByLabel("Workspace name").fill("First Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
 
@@ -345,8 +353,93 @@ test("viewer opens a new workspace and lands in it as administrator", async ({
     await expect(page.getByRole("button", { name: "Add plant" })).toBeVisible();
 });
 
+test("clicking New workspace right after opening a workspace opens the dialog on the new workspace", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    const tenants: Tenant[] = [
+        tenantRow({ id: 1, name: "Sunfield Energy", role: "admin" }),
+    ];
+    let releaseNavigation!: () => void;
+    const navigationGate = new Promise<void>((resolve) => {
+        releaseNavigation = resolve;
+    });
+    let navigationArrived!: () => void;
+    const sawNavigation = new Promise<void>((resolve) => {
+        navigationArrived = resolve;
+    });
+    let postDone!: () => void;
+    const postFinished = new Promise<void>((resolve) => {
+        postDone = resolve;
+    });
+
+    await page.route("**/api/tenants/", async (route) => {
+        if (route.request().method() === "POST") {
+            const body = route.request().postDataJSON() as { name: string };
+            const created = tenantRow({
+                id: 2,
+                name: body.name.trim(),
+                role: "admin",
+            });
+            tenants.push(created);
+            await route.fulfill({
+                status: 201,
+                json: answer("TenantOutput", created),
+            });
+            postDone();
+            return;
+        }
+        await route.fulfill({
+            json: answer("PaginatedTenantOutputList", paged(tenants)),
+        });
+    });
+    await page.route("**/api/tenants/2/sites/", async (route) => {
+        await route.fulfill({
+            json: answer("PaginatedSiteOutputList", paged([])),
+        });
+    });
+    await page.route(/\/app\/w\/2\b/, async (route) => {
+        if (route.request().headers()["rsc"]) {
+            navigationArrived();
+            await navigationGate;
+        }
+        await route.continue();
+    });
+
+    await page.goto("/app/w/1/");
+    await expect(
+        page.getByRole("heading", { name: "Start with your first plant" }),
+    ).toBeVisible();
+
+    const newWorkspaceButton = page
+        .locator("aside.sidebar")
+        .getByRole("button", { name: "New workspace" });
+    await newWorkspaceButton.click();
+    const dialog = page.getByRole("dialog", { name: "New workspace" });
+    await dialog.getByLabel("Workspace name").fill("North Solar");
+    await dialog.getByRole("button", { name: "Create workspace" }).click();
+
+    await postFinished;
+    await sawNavigation;
+    const nextClick = newWorkspaceButton.click();
+    await page.evaluate(
+        () =>
+            new Promise<void>((resolve) =>
+                requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve()),
+                ),
+            ),
+    );
+    releaseNavigation();
+    await nextClick;
+
+    await expect(page).toHaveURL(/\/app\/w\/2\/?$/);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Workspace name")).toBeVisible();
+});
+
 for (const language of ["en", "tr"] as const) {
-    test(`guard refusal renders verbatim in the dialog (${language})`, async ({
+    test(`guard refusal renders verbatim and offers Close only (${language})`, async ({
         page,
     }) => {
         const account = await mockApi(page, { empty: true });
@@ -357,10 +450,12 @@ for (const language of ["en", "tr"] as const) {
         );
         const message =
             language === "tr"
-                ? "Onaylı santrali olmayan en fazla 3 çalışma alanı açabilirsiniz. Birinin kurulumunu tamamlayıp onay bekleyin veya Pyracast destek ekibine yazın."
-                : "You can open at most 3 workspaces without an approved plant. Finish setting up one of them and wait for approval, or write to Pyracast support.";
+                ? "Onaylı santrali olmayan en fazla 3 çalışma alanı açabilirsiniz. Bunlardan birinin kurulumunu tamamlayıp onay bekleyin veya Pyracast'e yazın: info@pyracast.app"
+                : "You can open at most 3 workspaces without an approved plant. Finish setting up one of them and wait for approval, or write to Pyracast: info@pyracast.app";
+        let postCount = 0;
         await page.route("**/api/tenants/", async (route) => {
             if (route.request().method() === "POST") {
+                postCount++;
                 await route.fulfill({
                     status: 409,
                     json: errorBody("unapproved_workspace_limit", message),
@@ -377,11 +472,15 @@ for (const language of ["en", "tr"] as const) {
                       newWorkspace: "Yeni çalışma alanı",
                       name: "Çalışma alanı adı",
                       create: "Çalışma alanı oluştur",
+                      close: "Kapat",
+                      cancel: "Vazgeç",
                   }
                 : {
                       newWorkspace: "New workspace",
                       name: "Workspace name",
                       create: "Create workspace",
+                      close: "Close",
+                      cancel: "Cancel",
                   };
         await page
             .locator("aside.sidebar")
@@ -393,7 +492,18 @@ for (const language of ["en", "tr"] as const) {
 
         await expect(dialog).toBeVisible();
         await expect(dialog.getByRole("alert")).toContainText(message);
+        await expect(
+            dialog.getByRole("button", { name: labels.create }),
+        ).toHaveCount(0);
+        await expect(
+            dialog.getByRole("button", { name: labels.cancel }),
+        ).toHaveCount(0);
+        await expect(
+            dialog.getByRole("button", { name: labels.close }),
+        ).toBeVisible();
+        await expect(dialog.getByLabel(labels.name)).toBeDisabled();
         await expect(page).toHaveURL(/\/app\/w\/1\/?$/);
+        expect(postCount).toBe(1);
     });
 }
 
@@ -447,7 +557,6 @@ test("lost creation response refreshes workspaces and prevents duplicate creatio
     await submit.click();
     await postArrived;
 
-    // While pending, Escape and Cancel cannot close and submit is disabled
     await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
@@ -457,9 +566,12 @@ test("lost creation response refreshes workspaces and prevents duplicate creatio
 
     allowAbort();
 
-    await expect(dialog.getByRole("alert")).toContainText(
-        "A new workspace appeared in your list",
+    const statusNotice = dialog.getByRole("status");
+    await expect(statusNotice).toContainText("Your workspace was created");
+    await expect(statusNotice).toContainText(
+        "The connection dropped before the answer arrived, but the workspace is in your list.",
     );
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
     await expect(dialog.getByLabel("Workspace name")).toHaveValue(
         "Dropped Response Co",
     );
@@ -526,7 +638,6 @@ test("lost creation response handles missing workspace and failed recheck", asyn
     await dialog.getByLabel("Workspace name").fill("Retry Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
 
-    // First refresh failed -> check_failed state without Create workspace button
     await expect(dialog.getByRole("alert")).toContainText(
         "workspace list could not be checked yet",
     );
@@ -534,7 +645,6 @@ test("lost creation response handles missing workspace and failed recheck", asyn
         dialog.getByRole("button", { name: "Create workspace" }),
     ).toHaveCount(0);
 
-    // Second refresh succeeds with empty diff -> not_found state allowing retry
     failRefresh = false;
     await dialog.getByRole("button", { name: "Check again" }).click();
     await expect(dialog.getByRole("alert")).toContainText(
@@ -544,22 +654,23 @@ test("lost creation response handles missing workspace and failed recheck", asyn
         "Retry Solar",
     );
 
-    // Explicit resubmit now succeeds
     await dialog.getByRole("button", { name: "Create workspace" }).click();
     await expect(page).toHaveURL(/\/app\/w\/2\/?$/);
     expect(postCount).toBe(2);
 });
 
-// Green control: platform administrator and support visit never see "New workspace".
-test("platform administrator and support visit never see New workspace", async ({
-    page,
-}) => {
+test("platform administrator never sees New workspace", async ({ page }) => {
     await mockApi(page, { admin: true });
     await page.goto("/app/account/");
     await expect(
         page.getByRole("button", { name: "New workspace" }),
     ).toHaveCount(0);
+});
 
+test("support visit with editing never sees New workspace", async ({
+    page,
+}) => {
+    await mockApi(page, { admin: true });
     await page.route("**/api/session/", async (route) => {
         await route.fulfill({
             json: answer("SessionOutput", {

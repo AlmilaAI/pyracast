@@ -75,13 +75,19 @@ def domain(kind: str, code: str, **options: Any) -> Trigger:
 
 
 def limit_refusal(
-    code: str, text: str, limit: int, field: str | None = None, *, kind: str = "DomainError"
+    code: str,
+    text: str,
+    limit: int,
+    field: str | None = None,
+    *,
+    kind: str = "DomainError",
+    **params: object,
 ) -> Trigger:
     def factory() -> BaseException:
         from pyracast import errors
 
         error_type: type[errors.DomainError] = getattr(errors, kind)
-        message = gettext(text) % {"limit": limit}
+        message = gettext(text) % {"limit": limit, **params}
         return error_type(errors.ErrorCode(code), message, field=field)
 
     return raising(factory)
@@ -919,15 +925,19 @@ CASES: dict[str, Case] = {
     "unapproved_workspace_limit": Case(
         409,
         "You can open at most 3 workspaces without an approved plant. "
-        "Finish setting up one of them and wait for approval, or write to Pyracast support.",
+        "Finish setting up one of them and wait for approval, "
+        "or write to Pyracast: info@pyracast.app",
         "Onayl\u0131 santrali olmayan en fazla 3 çal\u0131şma alan\u0131 açabilirsiniz. "
-        "Birinin kurulumunu tamamlay\u0131p onay bekleyin veya Pyracast destek ekibine yaz\u0131n.",
+        "Bunlardan birinin kurulumunu tamamlay\u0131p onay bekleyin veya "
+        "Pyracast'e yaz\u0131n: info@pyracast.app",
         limit_refusal(
             "unapproved_workspace_limit",
             "You can open at most %(limit)s workspaces without an approved plant. "
-            "Finish setting up one of them and wait for approval, or write to Pyracast support.",
+            "Finish setting up one of them and wait for approval, "
+            "or write to Pyracast: %(contact)s",
             3,
             kind="ConflictError",
+            contact="info@pyracast.app",
         ),
     ),
 }

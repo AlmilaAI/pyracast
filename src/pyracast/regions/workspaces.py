@@ -14,7 +14,7 @@ from pyracast.accounts.forms import (
 from pyracast.accounts.models import Membership, WorkspaceAdminChange, WorkspaceRole
 from pyracast.accounts.operations import create_workspace
 from pyracast.accounts.processes import lock_account
-from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
+from pyracast.errors import CONTACT_EMAIL, ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.regions.models import Region, approved_at_current_revision
 
 MAX_UNAPPROVED_ADMINISTERED_WORKSPACES = 3
@@ -61,8 +61,9 @@ def open_workspace(actor: User, name: str) -> Membership:
             ErrorCode.UNAPPROVED_WORKSPACE_LIMIT,
             _(
                 "You can open at most %(limit)s workspaces without an approved plant. "
-                "Finish setting up one of them and wait for approval, or write to Pyracast support."
+                "Finish setting up one of them and wait for approval, "
+                "or write to Pyracast: %(contact)s"
             )
-            % {"limit": MAX_UNAPPROVED_ADMINISTERED_WORKSPACES},
+            % {"limit": MAX_UNAPPROVED_ADMINISTERED_WORKSPACES, "contact": CONTACT_EMAIL},
         )
     return create_workspace(actor, cleaned_name)

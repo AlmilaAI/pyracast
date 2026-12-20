@@ -20,7 +20,6 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
 
     const firstUrl = page.url();
 
-    // 1. Open unapproved workspace #1 in English
     await page
         .locator("aside.sidebar")
         .getByRole("button", { name: "New workspace" })
@@ -29,13 +28,13 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
     await dialog.getByLabel("Workspace name").fill("North Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
 
+    await expect(page.locator(".topbar-label")).toHaveText("North Solar");
     await expect(
         page.getByRole("heading", { name: "Start with your first plant" }),
     ).toBeVisible();
     const northUrl = page.url();
     expect(northUrl).not.toBe(firstUrl);
 
-    // Switch back and forth via switcher
     const switcher = page.getByRole("combobox", { name: "Workspace" });
     const firstOptionValue = await switcher
         .locator("option")
@@ -47,7 +46,6 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
     await switcher.selectOption({ label: "North Solar" });
     await expect(page).toHaveURL(northUrl);
 
-    // 2. Open unapproved workspace #2 in English
     await page
         .locator("aside.sidebar")
         .getByRole("button", { name: "New workspace" })
@@ -55,11 +53,11 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
     dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("East Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
+    await expect(page.locator(".topbar-label")).toHaveText("East Solar");
     await expect(
         page.getByRole("heading", { name: "Start with your first plant" }),
     ).toBeVisible();
 
-    // 3. Switch UI language to Turkish and open unapproved workspace #3
     await page
         .locator("aside.sidebar")
         .getByLabel("Language")
@@ -76,11 +74,11 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
     dialog = page.getByRole("dialog", { name: "Yeni çalışma alanı" });
     await dialog.getByLabel("Çalışma alanı adı").fill("Güney Enerji");
     await dialog.getByRole("button", { name: "Çalışma alanı oluştur" }).click();
+    await expect(page.locator(".topbar-label")).toHaveText("Güney Enerji");
     await expect(
         page.getByRole("heading", { name: "İlk santralinizi ekleyin" }),
     ).toBeVisible();
 
-    // 4. Try opening a 4th in Turkish -> real Turkish 409 sentence
     await page
         .locator("aside.sidebar")
         .getByRole("button", { name: "Yeni çalışma alanı" })
@@ -90,11 +88,13 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
     await dialog.getByRole("button", { name: "Çalışma alanı oluştur" }).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("alert")).toContainText(
-        "Onaylı santrali olmayan en fazla 3 çalışma alanı açabilirsiniz.",
+        "Onaylı santrali olmayan en fazla 3 çalışma alanı açabilirsiniz. Bunlardan birinin kurulumunu tamamlayıp onay bekleyin veya Pyracast'e yazın: info@pyracast.app",
     );
-    await dialog.getByRole("button", { name: "Vazgeç" }).click();
+    await expect(
+        dialog.getByRole("button", { name: "Çalışma alanı oluştur" }),
+    ).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Kapat" }).click();
 
-    // 5. Switch UI language to English and try opening a 4th -> real English 409 sentence
     await page.locator("aside.sidebar").getByLabel("Dil").selectOption("en");
     await expect(
         page
@@ -110,6 +110,10 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
     await dialog.getByRole("button", { name: "Create workspace" }).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("alert")).toContainText(
-        "You can open at most 3 workspaces without an approved plant.",
+        "You can open at most 3 workspaces without an approved plant. Finish setting up one of them and wait for approval, or write to Pyracast: info@pyracast.app",
     );
+    await expect(
+        dialog.getByRole("button", { name: "Create workspace" }),
+    ).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Close" }).click();
 });

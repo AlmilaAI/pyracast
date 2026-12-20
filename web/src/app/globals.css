@@ -31,6 +31,12 @@ summary[aria-disabled="true"],
     cursor: not-allowed;
     opacity: 0.5;
 }
+dialog {
+    box-shadow: var(--dialog-shadow);
+}
+dialog::backdrop {
+    background: var(--dialog-backdrop);
+}
 h1,
 h2,
 h3,
@@ -1741,10 +1747,6 @@ details details {
     border-radius: 12px;
     background: var(--white);
     color: var(--ink);
-    box-shadow: var(--shadow);
-}
-.import-panel dialog::backdrop {
-    background: var(--neutral-0-a16);
 }
 .import-panel dialog h3 {
     margin: 0;

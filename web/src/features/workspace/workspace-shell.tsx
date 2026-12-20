@@ -60,8 +60,7 @@ const NewWorkspaceDialog = dynamic(() =>
 );
 
 const Workspace = createContext<{
-    tenant?: Tenant;
-    tenantLabel?: string;
+    workspace?: { tenant: Tenant; tenantLabel: string };
     member?: Tenant;
     user: SessionUser;
     navigating: boolean;
@@ -74,14 +73,17 @@ function useWorkspaceContext() {
 }
 
 export function useWorkspace() {
-    const { tenant, tenantLabel, user } = useWorkspaceContext();
-    if (!tenant || tenantLabel === undefined)
-        throw new Error("A workspace screen needs a workspace.");
-    return { tenant, tenantLabel, user };
+    const { workspace, user } = useWorkspaceContext();
+    if (!workspace) throw new Error("A workspace screen needs a workspace.");
+    return {
+        tenant: workspace.tenant,
+        tenantLabel: workspace.tenantLabel,
+        user,
+    };
 }
 
 export function useOptionalWorkspace() {
-    return useWorkspaceContext().tenant;
+    return useWorkspaceContext().workspace?.tenant;
 }
 
 export function useWorkspaceMembership() {
@@ -219,9 +221,10 @@ function Shell({
         tenantId === undefined
             ? chooseWorkspace(rows)
             : rows.find((row) => row.id === tenantId);
-    const tenantLabel = tenant
-        ? workspaceLabel(rows, tenant, t("workspace"))
+    const workspace = tenant
+        ? { tenant, tenantLabel: workspaceLabel(rows, tenant, t("workspace")) }
         : undefined;
+    const tenantLabel = workspace?.tenantLabel;
     const refresh = useRefresh();
     const [creatingWorkspace, setCreatingWorkspace] = useState(false);
     const canManage = tenant?.role === "admin";
@@ -247,12 +250,12 @@ function Shell({
         tenants.replace(merged);
         void refresh.tenants();
         rememberWorkspace(created.id);
-        setCreatingWorkspace(false);
+        if (created.id === tenantId) setCreatingWorkspace(false);
         go(routes.portfolio(created.id));
     };
     const handleOpenExistingWorkspace = (id: number) => {
         rememberWorkspace(id);
-        setCreatingWorkspace(false);
+        if (id === tenantId) setCreatingWorkspace(false);
         go(routes.portfolio(id));
     };
     const entry = (active: boolean) => ({
@@ -328,6 +331,7 @@ function Shell({
                             <button
                                 type="button"
                                 className="workspace-new"
+                                disabled={navigating}
                                 onClick={() => setCreatingWorkspace(true)}
                             >
                                 {t("newWorkspace")}
@@ -456,8 +460,7 @@ function Shell({
                     >
                         <Workspace
                             value={{
-                                tenant,
-                                tenantLabel,
+                                workspace,
                                 member: visit ? undefined : tenant,
                                 user,
                                 navigating,
@@ -491,17 +494,15 @@ function Shell({
                                         {children}
                                     </Suspense>
                                 ) : tenantId === undefined ? (
-                                    <>
-                                        <Empty page title={t("noWorkspace")}>
-                                            {t("contactAdmin", {
-                                                contact: contactEmail,
-                                            })}
-                                        </Empty>
-                                        {!user.is_platform_account && (
-                                            <div className="empty-action">
+                                    <Empty
+                                        page
+                                        title={t("noWorkspace")}
+                                        action={
+                                            !user.is_platform_account && (
                                                 <button
                                                     type="button"
                                                     className="button"
+                                                    disabled={navigating}
                                                     onClick={() =>
                                                         setCreatingWorkspace(
                                                             true,
@@ -510,9 +511,13 @@ function Shell({
                                                 >
                                                     {t("newWorkspace")}
                                                 </button>
-                                            </div>
-                                        )}
-                                    </>
+                                            )
+                                        }
+                                    >
+                                        {t("contactAdmin", {
+                                            contact: contactEmail,
+                                        })}
+                                    </Empty>
                                 ) : (
                                     <Notice error>
                                         {t("workspaceUnavailable")}
