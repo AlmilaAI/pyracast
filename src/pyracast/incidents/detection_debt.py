@@ -38,20 +38,16 @@ def outage_records_changed(
     configuration_id = plant.current_configuration_id
     if scan is None or configuration_id is None:
         return
-    if scan.processed_through is None:
-        if (
-            scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
-            or bool(scan.reference_unresolved_reason)
-        ) and before != after:
-            scan.next_scan_at = now
-            scan.save(update_fields=("next_scan_at",))
-        return
-    first = first_detection_change(
-        capacity_rows(current_capacity(plant.pk)),
-        before,
-        after,
-        plant.region.timezone,
-        since=scan.scanned_from,
+    first = (
+        None
+        if scan.processed_through is None
+        else first_detection_change(
+            capacity_rows(current_capacity(plant.pk)),
+            before,
+            after,
+            plant.region.timezone,
+            since=scan.scanned_from,
+        )
     )
     if first is None or not has_scanned(scan, configuration_id, first):
         if (

@@ -46,14 +46,13 @@ from pyracast.method_forecasts.outage_reference_runtime import (
     StoredCheckpoint,
     advance_outage_reference,
     cached_satellite_series,
+    cap_supported,
     clear_unresolved_fields,
     debit_satellite_attempt,
+    evidence_floor,
     historical_limit,
     meter_identity,
     prune_cached_batches,
-)
-from pyracast.method_forecasts.outage_reference_runtime import (
-    MAX_DAILY_SATELLITE_ATTEMPTS as MAX_DAILY_SATELLITE_ATTEMPTS,
 )
 from pyracast.method_forecasts.outage_reference_runtime import (
     RECHECK as RECHECK,
@@ -395,22 +394,103 @@ def request_outage_rescan(access: Platform, plant_id: int, *, reason: str, now: 
     return first
 
 
-def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> None:
+def recheck_capacity_history(
+    plant: Plant,
+    first_day: date | None,
+    now: datetime,
+    *,
+    models_changed: bool = False,
+) -> None:
     scan = OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
     configuration = plant.current_configuration
-    if scan is None or configuration is None:
+    if configuration is None or (scan is None and not models_changed):
         return
-    if not has_scanned(scan, configuration.pk, first_day):
-        if scan.data_status in (
-            DetectionDataStatus.REFERENCE_UNVERIFIED,
-            DetectionDataStatus.UNSUPPORTED_CONFIGURATION,
-        ) or bool(scan.reference_unresolved_reason):
-            scan.next_scan_at = now
-            scan.save(update_fields=("next_scan_at",))
-        return
-    meter = _checkpoint_meter(scan, configuration, _meter_identity(configuration))
+    meter_info = _meter_identity(configuration)
     rows = capacity_rows(current_capacity(plant.pk))
-    _restart_scan(scan, configuration, meter, rows, now, actor_id=None)
+    meter = (
+        _checkpoint_meter(scan, configuration, meter_info)
+        if scan is not None
+        else meter_info.identity
+    )
+    decision = _steering_decision(configuration, meter, rows)
+    if models_changed:
+        _reconcile_candidates(configuration, decision, rows, now)
+    if scan is None:
+        return
+    if first_day is not None and has_scanned(scan, configuration.pk, first_day):
+        _restart_scan(scan, configuration, meter, rows, now, actor_id=None)
+        return
+    today = now.astimezone(ZoneInfo(configuration.timezone)).date()
+    if models_changed:
+        if scan.restart_owed_from is not None:
+            clear_unresolved_fields(scan)
+            scan.data_status = DetectionDataStatus.PENDING
+            scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
+            scan.claimed_until = None
+            scan.next_scan_at = now
+            scan.save()
+            return
+        if decision is not None:
+            _restart_scan(scan, configuration, meter, rows, now, actor_id=None)
+            return
+        clear_unresolved_fields(scan)
+        cap_first = evidence_floor(
+            configuration, today, meter_info.replacement_starts_at, rows=rows
+        )
+        supported = cap_supported(configuration, rows, today, cap_first, today - DAY)
+        scan.configuration = configuration
+        scan.processed_through = None
+        scan.scanned_from = None
+        scan.last_usable_at = None
+        scan.evaluated_at = None
+        scan.data_status = (
+            DetectionDataStatus.REFERENCE_UNVERIFIED
+            if supported
+            else DetectionDataStatus.UNSUPPORTED_CONFIGURATION
+        )
+        scan.checkpoint = StoredCheckpoint(
+            detector=_series_state(configuration, None, rows),
+            meter_identity=meter,
+            generation=uuid4().hex,
+            requested_by_id=None,
+        )
+        work = dict(scan.reference_work)
+        work.pop("replay_open", None)
+        scan.reference_work = work
+        scan.claimed_until = None
+        scan.next_scan_at = now
+        scan.save()
+        return
+    if scan.data_status == DetectionDataStatus.UNSUPPORTED_CONFIGURATION:
+        cap_first = (
+            evidence_floor(configuration, today, meter_info.replacement_starts_at, rows=rows)
+            if decision is None
+            else historical_limit(configuration, today, meter_info.replacement_starts_at, rows=rows)
+        )
+        if scan.restart_owed_from is None and cap_supported(
+            configuration, rows, today, cap_first, today - DAY
+        ):
+            scan.data_status = (
+                DetectionDataStatus.PENDING
+                if decision is not None
+                else DetectionDataStatus.REFERENCE_UNVERIFIED
+            )
+            scan.evaluated_at = None
+            scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
+            if decision is not None and cap_first < today:
+                scan.reference_work = {**scan.reference_work, "replay_open": True}
+            scan.claimed_until = None
+            scan.next_scan_at = now
+            scan.save()
+            return
+        scan.next_scan_at = now
+        scan.save(update_fields=("next_scan_at",))
+        return
+    if scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED or bool(
+        scan.reference_unresolved_reason
+    ):
+        scan.next_scan_at = now
+        scan.save(update_fields=("next_scan_at",))
 
 
 @transaction.atomic
@@ -484,9 +564,21 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     if previous is not None:
         first = max(first, previous + DAY)
     last = min(today - DAY, first + (MAX_BATCH_DAYS - 1) * DAY)
+    replay_open = bool(scan.reference_work.get("replay_open"))
+    opened_replay = (
+        source is not None
+        and first <= last
+        and not replay_open
+        and (previous is None or last < today - DAY or (today - DAY - first) > RECENT_RETRY_DAYS)
+    )
+    if opened_replay:
+        replay_open = True
+        scan.reference_work = {**scan.reference_work, "replay_open": True}
     lease_end = now + LEASE
     scan.claimed_until = lease_end
-    scan.save(update_fields=("claimed_until",))
+    scan.save(
+        update_fields=("claimed_until", "reference_work") if opened_replay else ("claimed_until",)
+    )
     link = EpiasConnection.objects.filter(plant=plant).first()
     window = (
         (
@@ -531,6 +623,7 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
         reference_unresolved_meter_id=scan.reference_unresolved_meter_id,
         reference_unresolved_models=dict(scan.reference_unresolved_models),
         reference_work=dict(scan.reference_work),
+        replaying=replay_open if source is not None else False,
     )
 
 
@@ -541,9 +634,7 @@ def _incident_revision_ids(
     return () if window is None else current_incident_revision_ids(plant_id, *window)
 
 
-def _satellite(
-    claim: ScanClaim, start: datetime, end: datetime, now: datetime | None = None
-) -> SatelliteSeries | None:
+def _satellite(claim: ScanClaim, start: datetime, end: datetime) -> SatelliteSeries | None:
     request = satellite_request(claim.configuration, start, end)
     if request is None:
         return None
@@ -552,30 +643,28 @@ def _satellite(
     )
     if cached is not None:
         return cached
-    is_backfill = (
-        claim.previous is None
-        or claim.end_day < claim.today - DAY
-        or (claim.today - DAY - claim.start_day) > RECENT_RETRY_DAYS
-    )
-    debit = debit_satellite_attempt(
-        claim,
-        now if now is not None else (claim.measured_at or timezone.now()),
-        require_unverified=False,
-    )
+    debit = debit_satellite_attempt(claim, require_unverified=False)
     if debit.status == "cap_reached" and debit.next_scan_at is not None:
         raise SatelliteCapReachedError(debit.next_scan_at)
     if debit.status == "aborted":
         raise ClaimLostError()
-    usage = Usage.SATELLITE_BACKFILL if is_backfill else Usage.SATELLITE
+    usage = Usage.SATELLITE_BACKFILL if claim.replaying else Usage.SATELLITE
     try:
-        return fetch_satellite(request, configured_access(), now=timezone.now, usage=usage)
-    except OpenMeteoError as error:
-        log_failure(
-            logger,
-            "outage_satellite_source_unavailable",
-            error,
-            code=error.code,
+        return fetch_satellite(
+            request,
+            configured_access(),
+            now=timezone.now,
+            usage=usage,
+            debit_day=debit.debit_day,
         )
+    except OpenMeteoError as error:
+        if error.code != "debit_day_changed":
+            log_failure(
+                logger,
+                "outage_satellite_source_unavailable",
+                error,
+                code=error.code,
+            )
         if error.retryable:
             raise
         return None
@@ -616,7 +705,7 @@ def _collect(
             ),
             None,
         )
-    return ReferenceHours({}, _satellite(claim, start, end, now))
+    return ReferenceHours({}, _satellite(claim, start, end))
 
 
 def _attach_scope(
@@ -740,7 +829,17 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                     None,
                     next_scan_at=cap_error.next_scan_at,
                 )
-            except OpenMeteoError, ClaimLostError:
+            except OpenMeteoError as error:
+                return ScanResult(
+                    [],
+                    claim.previous,
+                    claim.last_usable_at,
+                    claim.state,
+                    DetectionDataStatus.PENDING,
+                    None,
+                    next_scan_at=timezone.now() if error.code == "debit_day_changed" else None,
+                )
+            except ClaimLostError:
                 return ScanResult(
                     [],
                     claim.previous,
@@ -914,8 +1013,13 @@ def _publish(claim: ScanClaim, result: ScanResult, now: datetime) -> None:
     caught_up = claim.start_day > claim.end_day or (
         result.processed_through is not None and result.processed_through >= claim.today - DAY
     )
-    if caught_up and "batches" in scan.reference_work:
-        scan.reference_work = prune_cached_batches(scan.reference_work)
+    replay_done = caught_up or result.status == DetectionDataStatus.UNSUPPORTED_CONFIGURATION
+    if (caught_up and "batches" in scan.reference_work) or (
+        replay_done and scan.reference_work.get("replay_open")
+    ):
+        work = prune_cached_batches(scan.reference_work) if caught_up else dict(scan.reference_work)
+        work.pop("replay_open", None)
+        scan.reference_work = work
     scan.checkpoint = StoredCheckpoint(
         detector=result.state,
         meter_identity=claim.measured_identity,

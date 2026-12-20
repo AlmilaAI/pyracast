@@ -160,18 +160,50 @@ def test_paired_builder_produces_deterministic_aggregate_and_matches_pre_or1_dig
     assert benchmark.weeks[0].satellite_absolute == 60
     assert benchmark.weeks[0].satellite_signed == -60
 
-    # Byte-for-byte canonical paired digest check.
-    payload = paired_report_payload(
-        benchmark_id="paired-test",
-        scope_sha256=scope,
-        fit_through=FIRST,
-        holdout_start=FIRST,
-        holdout_end=holdout_end,
-        weeks=benchmark.weeks,
-        reference_models=MODELS_PAIRED,
-    )
-    expected_digest = sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+    # Byte-for-byte independent pre-OR1 seven-field paired digest check (never built via helper).
+    expected_payload: dict[str, object] = {
+        "benchmark_id": "paired-test",
+        "scope_sha256": scope,
+        "fit_through": FIRST.isoformat(),
+        "holdout_start": FIRST.isoformat(),
+        "holdout_end": holdout_end.isoformat(),
+        "weekly": [
+            {
+                "starts_on": "2026-09-28",
+                "hours": 20,
+                "actual_mwh": 200.0,
+                "solcast_absolute": 40.0,
+                "solcast_signed": 40.0,
+                "satellite_absolute": 60.0,
+                "satellite_signed": -60.0,
+            },
+            {
+                "starts_on": "2026-10-05",
+                "hours": 24,
+                "actual_mwh": 240.0,
+                "solcast_absolute": 48.0,
+                "solcast_signed": 48.0,
+                "satellite_absolute": 72.0,
+                "satellite_signed": -72.0,
+            },
+            {
+                "starts_on": "2026-10-12",
+                "hours": 24,
+                "actual_mwh": 230.0,
+                "solcast_absolute": 46.0,
+                "solcast_signed": 46.0,
+                "satellite_absolute": 69.0,
+                "satellite_signed": -69.0,
+            },
+        ],
+        "reference_models": {
+            "solcast_estimated_actuals": "reference-power-transfer-v1",
+            "dwd_mtg_open_meteo": "dwd_sis_europe_africa_v4/horizontal-irradiance-v1",
+        },
+    }
+    expected_digest = sha256(canonical_json(expected_payload).encode("utf-8")).hexdigest()
     assert benchmark.evidence_sha256 == expected_digest
+    assert proof["reference_models"] == expected_payload["reference_models"]
     assert (
         paired_evidence_digest(
             benchmark_id="paired-test",
@@ -184,11 +216,79 @@ def test_paired_builder_produces_deterministic_aggregate_and_matches_pre_or1_dig
         )
         == expected_digest
     )
+    assert (
+        paired_report_payload(
+            benchmark_id="paired-test",
+            scope_sha256=scope,
+            fit_through=FIRST,
+            holdout_start=FIRST,
+            holdout_end=holdout_end,
+            weeks=benchmark.weeks,
+            reference_models=MODELS_PAIRED,
+        )
+        == expected_payload
+    )
+
+    # Both reference model names participate in the digest.
+    for source in (OutageReferenceSource.SOLCAST, OutageReferenceSource.SATELLITE):
+        altered_models = {**MODELS_PAIRED, source: f"{MODELS_PAIRED[source]}-alt"}
+        altered = build_paired_benchmark(
+            benchmark_id="paired-test",
+            scope_sha256=scope,
+            fit_through=FIRST,
+            holdout_start=FIRST,
+            holdout_end=holdout_end,
+            actuals=actuals,
+            solcast_hours=solcast,
+            satellite_hours=satellite,
+            reference_models=altered_models,
+        )
+        assert altered.evidence_sha256 != expected_digest
+
+    # Reversing input order leaves weekly aggregates and digest byte-for-byte unchanged.
+    reversed_benchmark = build_paired_benchmark(
+        benchmark_id="paired-test",
+        scope_sha256=scope,
+        fit_through=FIRST,
+        holdout_start=FIRST,
+        holdout_end=holdout_end,
+        actuals=dict(reversed(list(actuals.items()))),
+        solcast_hours=dict(reversed(list(solcast.items()))),
+        satellite_hours=dict(reversed(list(satellite.items()))),
+        reference_models=MODELS_PAIRED,
+    )
+    assert reversed_benchmark.weeks == benchmark.weeks
+    assert reversed_benchmark.evidence_sha256 == expected_digest
 
 
 def test_disjoint_reference_hours_cannot_count_as_paired_coverage() -> None:
     actuals, solcast, satellite = _paired_series()
     shifted_sat = {hour + DAY: value for hour, value in satellite.items()}
+    for hour in shifted_sat:
+        actuals[hour.astimezone(UTC)] = 10.0
+
+    # Establish each reference source independently has sufficient measured coverage.
+    sol_matched = [
+        hour.astimezone(UTC)
+        for hour, value in solcast.items()
+        if value is not None and actuals.get(hour.astimezone(UTC)) is not None
+    ]
+    sat_matched = [
+        hour.astimezone(UTC)
+        for hour, value in shifted_sat.items()
+        if value is not None and actuals.get(hour.astimezone(UTC)) is not None
+    ]
+    assert coverage_suffices(
+        len(sol_matched),
+        len({iso_week_start(h) for h in sol_matched}),
+        sum(float(actuals[h] or 0.0) for h in sol_matched),
+    )
+    assert coverage_suffices(
+        len(sat_matched),
+        len({iso_week_start(h) for h in sat_matched}),
+        sum(float(actuals[h] or 0.0) for h in sat_matched),
+    )
+
     assert paired_weeks(actuals, solcast, shifted_sat) == ()
     benchmark = build_paired_benchmark(
         benchmark_id="paired-disjoint",

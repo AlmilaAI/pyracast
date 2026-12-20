@@ -73,6 +73,7 @@ def serve_satellite(
             now=options["now"],
             transport=transport,
             usage=options.get("usage", Usage.SATELLITE),
+            debit_day=options.get("debit_day"),
         )
 
     monkeypatch.setattr(outage_runtime, "fetch_satellite", fetch)

@@ -5,14 +5,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from math import fsum, isfinite
-from typing import Any, Literal, NotRequired, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, Protocol, TypedDict, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from astral import Observer
 from astral.sun import elevation
 from django.db import connection, transaction
-from django.db.models import F, Max, OuterRef, QuerySet, Subquery
+from django.db.models import Case, CharField, F, Max, OuterRef, Q, QuerySet, Subquery, Value, When
+from django.db.models.functions import Cast, Coalesce, JSONObject
 from django.utils import timezone
 
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
@@ -20,8 +21,14 @@ from pyracast.background.failures import log_failure
 from pyracast.connections.models import SiteBinding
 from pyracast.db import read_snapshot
 from pyracast.forecasts.trust import reference_problems
-from pyracast.hosted_weather.capacity import admission
-from pyracast.hosted_weather.models import Usage, WeatherService
+from pyracast.hosted_weather.capacity import account_refusal, admission, capacity
+from pyracast.hosted_weather.models import (
+    IncidentKind,
+    Usage,
+    WeatherIncident,
+    WeatherService,
+    WeatherTerms,
+)
 from pyracast.incidents.candidate_retirement import (
     CandidateScope,
     pay_owed_restart,
@@ -46,6 +53,7 @@ from pyracast.incidents.detection_state import (
 )
 from pyracast.incidents.evidence import current_incident_revision_ids, pinned_incidents
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.meter_periods import current_meter_period_start
 from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
 from pyracast.metering.subscriptions import expected_meter_delivery_days
 from pyracast.method_forecasts import outage_sources
@@ -85,7 +93,7 @@ from pyracast.method_forecasts.weather_requests import (
     fetch_outage_satellite,
     morning_forecast_active,
 )
-from pyracast.openmeteo.access import Mode, configured_access
+from pyracast.openmeteo.access import Access, Mode, configured_access
 from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeSpec, OpenMeteoError
 from pyracast.openmeteo.satellite import (
     ARCHIVE_START,
@@ -97,10 +105,13 @@ from pyracast.openmeteo.satellite import (
 )
 from pyracast.plants import measurements
 from pyracast.plants.capacity import (
+    CapacityRowJSON,
     Row,
     capacity_rows,
+    capacity_rows_subquery,
     covering,
     current_capacity,
+    decode_capacity_rows,
     first_capacity_day,
     in_force,
     latest_capacity,
@@ -109,7 +120,9 @@ from pyracast.plants.capacity import (
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.incident_policy import hides_detection_hours
 from pyracast.plants.models import (
+    MeasurementBasis,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     ProductionImportJob,
     ProductionImportJobStatus,
@@ -125,6 +138,9 @@ from pyracast.plants.outage_signals import (
 )
 from pyracast.plants.transfer import HORIZONTAL_IRRADIANCE_MODEL, satellite_transfer_model
 from pyracast.regions.models import Region, approved_at_current_revision
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +231,7 @@ class ScanClaim:
     reference_unresolved_meter_id: int | None = None
     reference_unresolved_models: Mapping[str, str] = field(default_factory=dict)
     reference_work: Mapping[str, Any] = field(default_factory=dict)
+    replaying: bool = False
 
 
 type OutageBenchmark = ReferenceBenchmark | SingleSourceBenchmark
@@ -233,13 +250,15 @@ class DecisionApplier(Protocol):
         now: datetime,
         *,
         scan: OutageDetectionScan | None = None,
-    ) -> OutageReferenceDecision: ...
+    ) -> OutageReferenceDecision:
+        """Validate and persist a reference decision under held Region -> Plant locks."""
 
 
 @dataclass(frozen=True, slots=True)
 class DebitOutcome:
     status: Literal["debited", "cap_reached", "aborted"]
     next_scan_at: datetime | None = None
+    debit_day: date | None = None
 
 
 class SatelliteCapReachedError(Exception):
@@ -516,6 +535,12 @@ def restart_scan(
     )
     scan.claimed_until = None
     scan.next_scan_at = now
+    work = dict(scan.reference_work)
+    if decision is not None and first < today:
+        work["replay_open"] = True
+    else:
+        work.pop("replay_open", None)
+    scan.reference_work = work
     scan.checkpoint = StoredCheckpoint(
         detector=series_state(configuration, None if decision is None else decision.source, rows),
         meter_identity=identity,
@@ -525,9 +550,38 @@ def restart_scan(
     scan.save()
 
 
+class _UnresolvedAnnotations(TypedDict):
+    active_meter_id: int | None
+    latest_capacity_payload: dict[str, list[CapacityRowJSON]]
+    latest_decision_evidence: dict[str, object] | None
+
+
 def current_unresolved_references() -> dict[int, OutageReferenceUnresolvedReason]:
     """Map region_id to the current scoped unresolved reason for active approved plants."""
-    candidates = list(
+    active_meter = EpiasConnectionRevision.objects.filter(
+        connection__plant_id=OuterRef("plant_id"),
+        connection__enabled=True,
+        revision=current_meter_period_start(),
+    ).values("pk")[:1]
+    latest_capacity_json = (
+        PlantCapacity.objects.filter(plant_id=OuterRef("plant_id"))
+        .order_by("-revision")
+        .values(item=JSONObject(rows=capacity_rows_subquery(OuterRef("pk"))))[:1]
+    )
+    latest_decision = (
+        OutageReferenceDecision.objects.filter(
+            configuration_id=OuterRef("reference_unresolved_configuration_id"),
+        )
+        .alias(decision_meter=Coalesce(Cast("meter_identity_id", CharField()), Value("")))
+        .filter(
+            decision_meter=Coalesce(
+                Cast(OuterRef("reference_unresolved_meter_id"), CharField()), Value("")
+            )
+        )
+        .order_by("-pk")
+        .values("evidence")[:1]
+    )
+    candidates: QuerySet[WithAnnotations[OutageDetectionScan, _UnresolvedAnnotations]] = (
         OutageDetectionScan.objects.filter(
             plant__in=eligible_plants(),
             reference_unresolved_configuration_id=F("plant__current_configuration_id"),
@@ -538,20 +592,33 @@ def current_unresolved_references() -> dict[int, OutageReferenceUnresolvedReason
             "plant__current_configuration",
             "plant__current_configuration__binding",
         )
+        .defer("reference_work", "checkpoint")
+        .annotate(
+            active_meter_id=Case(
+                When(
+                    plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+                    then=Subquery(active_meter),
+                )
+            ),
+            latest_capacity_payload=Subquery(latest_capacity_json),
+            latest_decision_evidence=Subquery(latest_decision),
+        )
         .order_by("pk")
     )
-    if not candidates:
-        return {}
     result: dict[int, OutageReferenceUnresolvedReason] = {}
     for scan in candidates:
         configuration = cast(PlantConfiguration, scan.plant.current_configuration)
-        identity = meter_identity(configuration).identity
-        if scan.reference_unresolved_meter_id != identity:
+        if scan.reference_unresolved_meter_id != scan.active_meter_id:
             continue
-        rows = capacity_rows(current_capacity(scan.plant_id))
-        if scan.reference_unresolved_models != current_reference_models(configuration, rows):
+        rows = decode_capacity_rows(scan.latest_capacity_payload["rows"])
+        current_models = current_reference_models(configuration, rows)
+        if scan.reference_unresolved_models != current_models:
             continue
-        if steering_decision(configuration, identity, rows) is not None:
+        decision_evidence = scan.latest_decision_evidence
+        if (
+            isinstance(decision_evidence, Mapping)
+            and decision_evidence.get("reference_models") == current_models
+        ):
             continue
         result[scan.plant.region_id] = OutageReferenceUnresolvedReason(
             scan.reference_unresolved_reason
@@ -826,7 +893,6 @@ def _next_missing_batch(
 def _lock_claimed_scan(
     claim: ScanClaim,
     *,
-    now: datetime | None = None,
     lock_region: bool = False,
     select_config: bool = False,
 ) -> tuple[Plant, OutageDetectionScan, datetime] | None:
@@ -848,7 +914,7 @@ def _lock_claimed_scan(
         .filter(pk=claim.scan_id, plant=plant)
         .first()
     )
-    current_now = timezone.now() if now is None else now
+    current_now = timezone.now()
     if (
         scan is None
         or scan.claimed_until != claim.lease_end
@@ -867,16 +933,15 @@ def _lock_claimed_scan(
 @transaction.atomic
 def debit_satellite_attempt(
     claim: ScanClaim,
-    now: datetime,
     *,
     clear_actionable: bool = False,
     require_unverified: bool = False,
 ) -> DebitOutcome:
     """Durably debit one satellite attempt under Plant -> OutageDetectionScan lock before HTTP."""
-    locked = _lock_claimed_scan(claim, now=now)
+    locked = _lock_claimed_scan(claim)
     if locked is None:
         return DebitOutcome("aborted")
-    plant, scan, _ = locked
+    plant, scan, now = locked
     if (
         plant.current_configuration_id != claim.configuration.pk
         or scan.restart_owed_from is not None
@@ -913,7 +978,29 @@ def debit_satellite_attempt(
         if clear_actionable:
             fields.extend(clear_unresolved_fields(scan))
     scan.save(update_fields=fields)
-    return DebitOutcome("debited")
+    return DebitOutcome("debited", debit_day=utc_day)
+
+
+def _durable_satellite_blocker(
+    service: WeatherService,
+    terms: WeatherTerms,
+    access: Access,
+    probe: ExchangeSpec,
+    now: datetime,
+) -> str | None:
+    if reason := account_refusal(service, access):
+        return reason
+    blocked = Q(kind=IncidentKind.ENDPOINT, endpoint=probe.endpoint) | Q(
+        kind=IncidentKind.PRICE, endpoint=probe.endpoint, exchange_kind=probe.kind
+    )
+    if WeatherIncident.objects.filter(blocked, service=service, status="open").exists():
+        return "request_refused"
+    room = capacity(service, terms, now)
+    if terms.monthly_allowance is None or (
+        room.rolling and service.unverified_opening_weight is None
+    ):
+        return "no_safe_capacity_bound"
+    return None
 
 
 def _satellite_access_probe(
@@ -926,15 +1013,17 @@ def _satellite_access_probe(
         return error.code, None
     if access.mode != Mode.PAID:
         return "paid_mode_required", None
-    service = WeatherService.objects.select_related("active_terms").get(mode=Mode.PAID)
+    service = WeatherService.objects.select_related("active_terms").filter(mode=Mode.PAID).first()
+    if service is None or (terms := service.active_terms) is None:
+        return "no_safe_capacity_bound", None
     hours = 24 if request is None else (request.end - request.start) // HOUR
     probe = ExchangeSpec(
         Mode.PAID, Endpoint.SATELLITE, ExchangeKind.SATELLITE, "/v1/archive", 1, hours
     )
+    if (blocker := _durable_satellite_blocker(service, terms, access, probe, now)) is not None:
+        return blocker, None
     decision = admission(service, access, probe, Usage.SATELLITE_BACKFILL, now)
     if isinstance(decision, str):
-        if decision in SATELLITE_ACCESS_BLOCKER_CODES:
-            return decision, None
         return None, decision
     return None, None
 
@@ -1035,7 +1124,18 @@ def _publish_unsupported(claim: ScanClaim) -> None:
         scan.save(update_fields=("claimed_until", "next_scan_at"))
         return
     scan.configuration = configuration
-    scan.checkpoint = {**scan.checkpoint, "meter_identity": claim.measured_identity}
+    scan.processed_through = claim.previous
+    scan.scanned_from = None
+    scan.last_usable_at = claim.last_usable_at
+    scan.checkpoint = StoredCheckpoint(
+        detector=claim.state,
+        meter_identity=claim.measured_identity,
+        generation=claim.generation,
+        requested_by_id=claim.requested_by_id,
+    )
+    work = dict(scan.reference_work)
+    work.pop("replay_open", None)
+    scan.reference_work = work
     scan.data_status = DetectionDataStatus.UNSUPPORTED_CONFIGURATION
     scan.evaluated_at = now
     clear_unresolved_fields(scan)
@@ -1107,6 +1207,8 @@ def _finish_unverified(
 
 def _quiet_backoff_for_code(code: str, now: datetime) -> tuple[datetime, bool]:
     """Map non-blocker OpenMeteoError codes to (next_scan_at, increment_backoff)."""
+    if code == "debit_day_changed":
+        return now, False
     if code == "live_priority" or code in _QUICK_TRANSIENT_CODES:
         return now + CATCHUP, False
     if code == "insufficient_capacity":
@@ -1157,7 +1259,7 @@ class _SnapshotInputs:
     ]
 
 
-def _cap_supported(
+def cap_supported(
     configuration: PlantConfiguration, rows: tuple[Row, ...], today: date, first: date, last: date
 ) -> bool:
     current = in_force(rows, today)
@@ -1795,7 +1897,7 @@ def advance_outage_reference(
     ev_last = claim.today - DAY
 
     # Step 1: configuration cap check (0 HTTP calls).
-    if not _cap_supported(configuration, claim.capacity_rows, claim.today, ev_first, ev_last):
+    if not cap_supported(configuration, claim.capacity_rows, claim.today, ev_first, ev_last):
         _publish_unsupported(claim)
         return
 
@@ -1813,8 +1915,8 @@ def advance_outage_reference(
         claim.reference_unresolved_reason
         == OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
     ):
-        blocker, transient = _satellite_access_probe(now)
-        if blocker is None and transient in (None, "insufficient_capacity"):
+        blocker, _ = _satellite_access_probe(now)
+        if blocker is None:
             clear_actionable = True
 
     # Step 3: defer while a production import is queued or writing (0 HTTP calls).
@@ -1988,7 +2090,7 @@ def advance_outage_reference(
             )
             return
         debit = debit_satellite_attempt(
-            claim, now, clear_actionable=clear_actionable, require_unverified=True
+            claim, clear_actionable=clear_actionable, require_unverified=True
         )
         if debit.status != "debited":
             return
@@ -1998,6 +2100,7 @@ def advance_outage_reference(
                 configured_access(),
                 now=timezone.now,
                 usage=Usage.SATELLITE_BACKFILL,
+                debit_day=debit.debit_day,
             )
         except OpenMeteoError as error:
             now = timezone.now()

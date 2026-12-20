@@ -1176,13 +1176,11 @@ def test_fenced_exits_and_stale_claims_protect_concurrent_state(
     assert claim is not None
     # Expired lease -> debit aborts and _satellite raises ClaimLostError; locked helpers no-op.
     expired = now + LEASE + timedelta(seconds=1)
-    assert ref_rt.debit_satellite_attempt(claim, expired, require_unverified=True).status == (
-        "aborted"
-    )
+    monkeypatch.setattr(timezone, "now", lambda: expired)
+    assert ref_rt.debit_satellite_attempt(claim, require_unverified=True).status == "aborted"
     start_utc, end_utc = local_day_bounds(date(2026, 6, 1), harness.configuration.timezone)
     with pytest.raises(ref_rt.ClaimLostError):
-        _satellite(claim, start_utc, end_utc, now=expired)
-    monkeypatch.setattr(timezone, "now", lambda: expired)
+        _satellite(claim, start_utc, end_utc)
     ref_rt._publish_unsupported(claim)
     ref_rt._finish_unverified(claim, next_scan_at=expired, set_evaluated_at=False)
     monkeypatch.setattr(timezone, "now", lambda: now)
@@ -1257,7 +1255,7 @@ def test_fenced_exits_and_stale_claims_protect_concurrent_state(
     OutageDetectionScan.objects.filter(pk=scan.pk).update(
         restart_owed_from=date(2026, 6, 1), restart_owed_configuration=harness.configuration
     )
-    assert ref_rt.debit_satellite_attempt(claim3, now, require_unverified=True).status == "aborted"
+    assert ref_rt.debit_satellite_attempt(claim3, require_unverified=True).status == "aborted"
     ref_rt._finish_unverified(
         claim3, next_scan_at=now + RECHECK, set_evaluated_at=False, clear_unresolved=False
     )
@@ -1311,7 +1309,7 @@ def test_fenced_exits_and_stale_claims_protect_concurrent_state(
         source=OutageReferenceSource.SATELLITE,
         evidence=decision_evidence(harness.configuration),
     )
-    assert ref_rt.debit_satellite_attempt(claim6, now, require_unverified=True).status == "aborted"
+    assert ref_rt.debit_satellite_attempt(claim6, require_unverified=True).status == "aborted"
     dummy_req = SatelliteRequest(
         harness.configuration.latitude,
         harness.configuration.longitude,
@@ -1353,7 +1351,7 @@ def test_fenced_exits_and_stale_claims_protect_concurrent_state(
     )
     day2_start, day2_end = local_day_bounds(date(2026, 6, 2), harness.configuration.timezone)
     with pytest.raises(OpenMeteoError):
-        _satellite(decided_claim, day2_start, day2_end, now=now)
+        _satellite(decided_claim, day2_start, day2_end)
     # Expired lease during _save_gathered_batch / _commit_evaluation returns cleanly.
     monkeypatch.setattr(timezone, "now", lambda: expired)
     ref_rt._save_gathered_batch(

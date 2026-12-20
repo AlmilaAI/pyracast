@@ -350,7 +350,7 @@ def cycle_outage_until(
         if windows:
             now = windows[0][1] + timedelta(seconds=1)
         if max_clock is not None and now > max_clock:
-            return cycles, now
+            break
         delivered = drain_outage_queue(monkeypatch, now)
         cycles += 1
         if stop():
@@ -362,9 +362,9 @@ def cycle_outage_until(
                 .first()
             )
             if next_due is None or next_due <= now:
-                return cycles, now
+                break
             if max_clock is not None and next_due > max_clock:
-                return cycles, now
+                break
             now = next_due
         else:
             next_due = (
@@ -374,11 +374,14 @@ def cycle_outage_until(
             )
             if next_due is not None and next_due > now:
                 if max_clock is not None and next_due > max_clock:
-                    return cycles, now
+                    break
                 now = next_due
             else:
                 now = now + timedelta(seconds=1)
-    return cycles, now
+    raise AssertionError(
+        f"cycle_outage_until did not reach expected state after {cycles} cycles "
+        f"(clock={now.isoformat()})"
+    )
 
 
 def day_range(first: date, last: date) -> list[date]:

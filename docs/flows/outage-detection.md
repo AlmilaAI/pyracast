@@ -26,11 +26,11 @@ recording and review are in [outage-management.md](outage-management.md).
   reads dated AC and export limits from `Row.limits`. A `None` or `<= 0` ceiling on the current row or any
   evaluated day refuses the claim with `UNSUPPORTED_CONFIGURATION`.
 - A recorded reference steers only while its compared series match the plant's current ones ([reference
-  models](../IRRADIANCE.md#tracking-geometry-transfer)); otherwise detection re-verifies automatically and
-  retires pending candidates of the old series on the next scan. Recording a reference retires pending
-  candidates when its series differs; when the checkpoint already holds that series, a first meter keeps
-  them and a replacement meter restarts from its first full day. Rescans retire them; the shadow reads
-  references as recorded.
+  models](../IRRADIANCE.md#tracking-geometry-transfer)); a capacity or layout edit changing those models
+  invalidates the scan, retires obsolete pending candidates and schedules re-verification in the edit
+  transaction (preserving owed restarts). Recording a reference retires pending candidates when its series
+  differs; when the checkpoint already holds that series, a first meter keeps them and a replacement meter
+  restarts from its first full day. Rescans retire them; the shadow reads references as recorded.
 - At every scan and recording, a pending candidate whose reference series the product no longer builds for
   its configuration is retired. A pending candidate still observed, whose configuration, meter, source or
   series the scan no longer evaluates, reads "evidence out of date" and stays reviewable.

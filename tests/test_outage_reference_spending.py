@@ -33,8 +33,8 @@ from pyracast.incidents.detection_state import (
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.outage_reference_runtime import MAX_DAILY_SATELLITE_ATTEMPTS
 from pyracast.method_forecasts.outage_runtime import (
-    MAX_DAILY_SATELLITE_ATTEMPTS,
     _claim,
     deliver_outage_detection,
     dispatch_outage_detection,
@@ -535,3 +535,437 @@ def test_backfill_yields_to_morning_windows_slots_and_opportunities_across_all_g
     MorningOpportunity.objects.filter(pk=opp.pk).update(status=MorningOpportunityStatus.SUPERSEDED)
     drain_outage_queue(monkeypatch, off_peak)
     assert len(requests) == 1
+
+
+# ---------------------------------------------------------------------------
+# Round 1 pins: replay marker, R5 blocker clearing, R6 midnight debit, R11 missing service
+# ---------------------------------------------------------------------------
+
+
+def test_uncached_rescan_keeps_backfill_usage_and_guards_through_last_short_batch(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    approved_at = midday(date(2026, 7, 1))
+    now = midday(date(2026, 7, 14))
+    # 13-day history: July 1..July 13 (batch 1 = 11 days July 1..11, batch 2 = 2 days July 12..13).
+    harness = make_unbound_plant(
+        monkeypatch,
+        approved_at=approved_at,
+        first_day=date(2026, 7, 1),
+        mounting_type=MountingType.TRACKING,
+        label="replay-marker",
+    )
+    seed_satellite_matched_production(
+        harness,
+        day_range(date(2026, 7, 1), date(2026, 7, 14)),
+        ghi_wm2=400.0,
+        recorded_at=approved_at,
+    )
+    cfg = harness.configuration
+    OutageReferenceDecision.objects.create(
+        configuration=cfg,
+        source=OutageReferenceSource.SATELLITE,
+        evidence=decision_evidence(cfg),
+    )
+    scan = OutageDetectionScan.objects.create(
+        plant=harness.plant,
+        configuration=cfg,
+        next_scan_at=now + timedelta(hours=2),
+        processed_through=date(2026, 7, 13),
+        data_status=DetectionDataStatus.AVAILABLE,
+        checkpoint={
+            "detector": initial_checkpoint()
+            | reference_series(cfg, OutageReferenceSource.SATELLITE),
+            "meter_identity": None,
+        },
+    )
+    requests: list[httpx.Request] = []
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0), requests)
+    service = WeatherService.objects.select_related("active_terms").get(mode=Mode.PAID)
+    assert service.active_terms is not None
+
+    request_outage_rescan(Platform(harness.admin), harness.plant.pk, reason="Uncached 13d", now=now)
+
+    # Batch 1: first 11 days (July 1..11) billed as SATELLITE_BACKFILL.
+    drain_outage_queue(monkeypatch, now)
+    assert len(requests) == 1
+    scan.refresh_from_db()
+    assert scan.processed_through == date(2026, 7, 11)
+    assert WeatherUsage.objects.filter(usage_class=Usage.SATELLITE).count() == 0
+    assert WeatherUsage.objects.get(usage_class=Usage.SATELLITE_BACKFILL).calls == 1
+
+    # Simulate crash between batches: claim batch 2 without publishing, let lease expire.
+    t_crash = scan.next_scan_at
+    monkeypatch.setattr(timezone, "now", lambda: t_crash)
+    crashed = _claim(scan.pk)
+    assert crashed is not None
+    assert crashed.start_day == date(2026, 7, 12)
+    assert crashed.end_day == date(2026, 7, 13)
+    t_after_crash = crashed.lease_end + timedelta(seconds=5)
+
+    # Exhaust room.other while keeping the 20% operations reserve intact:
+    # remaining 2-day batch MUST NOT spend the morning reserve.
+    q = service.active_terms.monthly_allowance or Decimal(0)
+    reserve = q * service.active_terms.operations_reserve_fraction
+    WeatherService.objects.filter(pk=service.pk).update(unverified_opening_weight=q - reserve)
+    drain_outage_queue(monkeypatch, t_after_crash)
+    assert len(requests) == 1
+    assert WeatherUsage.objects.filter(usage_class=Usage.SATELLITE).count() == 0
+    scan.refresh_from_db()
+    assert scan.processed_through == date(2026, 7, 11)
+
+    # Restore non-ops room, open a morning slot guard -> backfill pre-send guard blocks batch 2.
+    WeatherService.objects.filter(pk=service.pk).update(unverified_opening_weight=Decimal("100000"))
+    t_guard = scan.next_scan_at
+    slot = MethodSlotJob.objects.create(
+        plant=harness.plant,
+        slot_at=t_guard,
+        available_at=t_guard + timedelta(minutes=1),
+        status=SlotStatus.PENDING,
+    )
+    drain_outage_queue(monkeypatch, t_guard)
+    assert len(requests) == 1
+    slot.delete()
+
+    # Clear guard -> batch 2 runs as SATELLITE_BACKFILL, leaves ops reserve untouched.
+    drain_outage_queue(monkeypatch, t_guard)
+    assert len(requests) == 2
+    scan.refresh_from_db()
+    assert scan.processed_through == date(2026, 7, 13)
+    assert WeatherUsage.objects.filter(usage_class=Usage.SATELLITE).count() == 0
+    assert WeatherUsage.objects.get(usage_class=Usage.SATELLITE_BACKFILL).calls == 2
+    assert (
+        WeatherReceipt.objects.filter(
+            usage_class=Usage.SATELLITE_BACKFILL, purpose="outage_backfill"
+        ).count()
+        == 2
+    )
+
+    # Next day (July 15): replay is closed, so steady-state 1-day scan uses Usage.SATELLITE.
+    next_day = midday(date(2026, 7, 15))
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=next_day)
+    drain_outage_queue(monkeypatch, next_day)
+    assert len(requests) == 3
+    assert WeatherUsage.objects.get(usage_class=Usage.SATELLITE).calls == 1
+
+
+def test_resolved_satellite_blocker_clears_directly_into_cooldown_and_processing_busy(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    approved_at = midday(date(2026, 6, 1))
+    now = midday(date(2026, 7, 11))
+    harness = make_unbound_plant(
+        monkeypatch,
+        approved_at=approved_at,
+        first_day=date(2026, 6, 1),
+        mounting_type=MountingType.TRACKING,
+        label="r5-clear",
+    )
+    seed_satellite_matched_production(
+        harness,
+        day_range(date(2026, 6, 1), date(2026, 7, 10)),
+        ghi_wm2=400.0,
+        recorded_at=approved_at,
+    )
+    requests: list[httpx.Request] = []
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0), requests)
+    service = WeatherService.objects.select_related("active_terms").get(mode=Mode.PAID)
+    assert service.active_terms is not None
+
+    # 1. Enter actionable SATELLITE_ACCESS_UNAVAILABLE via paused admission (account_refusal).
+    WeatherService.objects.filter(pk=service.pk).update(admission_paused=True)
+    drain_outage_queue(monkeypatch, now)
+    scan = OutageDetectionScan.objects.get(plant=harness.plant)
+    assert (
+        scan.reference_unresolved_reason
+        == OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
+    )
+    assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(now).get(harness.region.pk, ())
+
+    # Resume admission but clear opening weight alongside a 429 cooldown: blocker must NOT clear.
+    t_still_blocked = now + timedelta(hours=2, minutes=10)
+    WeatherService.objects.filter(pk=service.pk).update(
+        admission_paused=False,
+        unverified_opening_weight=None,
+        rate_limited_until=t_still_blocked + timedelta(hours=4),
+    )
+    drain_outage_queue(monkeypatch, t_still_blocked)
+    scan.refresh_from_db()
+    assert (
+        scan.reference_unresolved_reason
+        == OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
+    )
+
+    # 2. Fix opening weight while shared 429 cooldown is STILL active -> blocker clears immediately!
+    t_cooldown = t_still_blocked + timedelta(hours=3)
+    WeatherService.objects.filter(pk=service.pk).update(
+        unverified_opening_weight=Decimal("100000"),
+        rate_limited_until=t_cooldown + timedelta(hours=2),
+    )
+    drain_outage_queue(monkeypatch, t_cooldown)
+    scan.refresh_from_db()
+    assert requests == []
+    assert scan.reference_unresolved_reason == ""
+    assert scan.next_scan_at >= t_cooldown + timedelta(hours=2)
+    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(t_cooldown).get(
+        harness.region.pk, ()
+    )
+
+    # 3. Re-enter SATELLITE_ACCESS_UNAVAILABLE via open ENDPOINT incident, then resolve it while
+    # account is processing_busy (armed receipts filling max_processing_slots).
+    t_ep = t_cooldown + timedelta(hours=3)
+    WeatherService.objects.filter(pk=service.pk).update(rate_limited_until=None)
+    day_midnight = datetime.combine(t_ep.date(), time.min, UTC)
+    incident = WeatherIncident.objects.create(
+        service=service,
+        kind=IncidentKind.ENDPOINT,
+        scope="endpoint",
+        scope_key="endpoint:satellite",
+        endpoint=Endpoint.SATELLITE,
+        credential_generation=service.credential_generation,
+        generation=1,
+        opened_at=day_midnight,
+        last_observed_at=day_midnight,
+        site_scoped_origin=True,
+        status="open",
+    )
+    drain_outage_queue(monkeypatch, t_ep)
+    scan.refresh_from_db()
+    assert (
+        scan.reference_unresolved_reason
+        == OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
+    )
+    resolve_weather_incident(
+        Platform(harness.admin),
+        incident.pk,
+        expected_generation=incident.generation,
+        evidence_kind="endpoint_fixed",
+        evidence_at=t_ep,
+        evidence_reference="REF-R5",
+        now=t_ep,
+    )
+    t_busy = t_ep + timedelta(hours=2, minutes=10)
+    busy_spec = ExchangeSpec(
+        Mode.PAID, Endpoint.SATELLITE, ExchangeKind.SATELLITE, "/v1/archive", 1, 24
+    )
+    busy_meter = DatabaseExchangeMeter(
+        configured_access(), Usage.SATELLITE_BACKFILL, lambda: t_busy
+    )
+    armed_handles = [
+        busy_meter.prepare(busy_spec, t_busy)
+        for _ in range(service.active_terms.max_processing_slots)
+    ]
+    for handle in armed_handles:
+        handle.before_send()
+    drain_outage_queue(monkeypatch, t_busy)
+    scan.refresh_from_db()
+    assert requests == []
+    assert scan.reference_unresolved_reason == ""
+    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(t_busy).get(
+        harness.region.pk, ()
+    )
+
+
+def test_clock_crossing_utc_midnight_during_gathering_and_replay_respects_daily_bounds(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.hosted_weather import accounting
+    from pyracast.plants import measurements
+
+    day1 = date(2026, 7, 11)
+    day2 = date(2026, 7, 12)
+    before_midnight = datetime(2026, 7, 11, 23, 57, 0, tzinfo=UTC)
+    after_midnight = datetime(2026, 7, 12, 0, 1, 0, tzinfo=UTC)
+
+    # (a) Gathering: debit runs on day1 (attempt 40 of 40), clock crosses midnight before prepare().
+    gather = make_unbound_plant(
+        monkeypatch,
+        approved_at=midday(date(2026, 6, 1)),
+        first_day=date(2026, 6, 1),
+        mounting_type=MountingType.TRACKING,
+        label="r6-gather",
+    )
+    seed_satellite_matched_production(
+        gather,
+        day_range(date(2026, 6, 1), date(2026, 7, 10)),
+        ghi_wm2=400.0,
+        recorded_at=midday(date(2026, 6, 1)),
+    )
+    gather_scan = OutageDetectionScan.objects.create(
+        plant=gather.plant,
+        configuration=gather.configuration,
+        next_scan_at=before_midnight,
+        data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
+        satellite_attempt_day=day1,
+        satellite_attempts=MAX_DAILY_SATELLITE_ATTEMPTS - 1,
+    )
+    gather_requests: list[httpx.Request] = []
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0), gather_requests)
+
+    clock = {"now": before_midnight}
+    monkeypatch.setattr(timezone, "now", lambda: clock["now"])
+    real_fetch = outage_runtime.fetch_satellite
+
+    def cross_before_prepare(req: Any, access: Any, **opts: Any) -> Any:
+        # Advance clock past UTC midnight after debit_satellite_attempt committed on day1.
+        clock["now"] = after_midnight
+        return real_fetch(req, access, **opts)
+
+    monkeypatch.setattr(outage_runtime, "fetch_satellite", cross_before_prepare)
+    deliver_outage_detection(gather_scan.pk)
+
+    assert gather_requests == []
+    gather_scan.refresh_from_db()
+    assert gather_scan.claimed_until is None
+    assert gather_scan.satellite_attempt_day == day1
+    assert gather_scan.satellite_attempts == MAX_DAILY_SATELLITE_ATTEMPTS
+
+    # Next claim on day2 debits day2 and sends the request cleanly.
+    monkeypatch.setattr(outage_runtime, "fetch_satellite", real_fetch)
+    clock["now"] = after_midnight + timedelta(seconds=5)
+    deliver_outage_detection(gather_scan.pk)
+    assert len(gather_requests) == 1
+    gather_scan.refresh_from_db()
+    assert gather_scan.satellite_attempt_day == day2
+    assert gather_scan.satellite_attempts == 1
+
+    # (b) Replay crossing midnight during select_measurements (before debit):
+    # claim started at 23:57 on day1 (day1 already at cap=40), measurements finish at 00:01 day2.
+    replay = make_unbound_plant(
+        monkeypatch,
+        approved_at=midday(date(2026, 6, 1)),
+        first_day=date(2026, 6, 1),
+        mounting_type=MountingType.TRACKING,
+        label="r6-replay",
+        admin=gather.admin,
+    )
+    seed_satellite_matched_production(
+        replay,
+        day_range(date(2026, 6, 1), date(2026, 7, 10)),
+        ghi_wm2=400.0,
+        recorded_at=midday(date(2026, 6, 1)),
+    )
+    r_cfg = replay.configuration
+    OutageReferenceDecision.objects.create(
+        configuration=r_cfg,
+        source=OutageReferenceSource.SATELLITE,
+        evidence=decision_evidence(r_cfg),
+    )
+    replay_scan = OutageDetectionScan.objects.create(
+        plant=replay.plant,
+        configuration=r_cfg,
+        next_scan_at=before_midnight,
+        data_status=DetectionDataStatus.PENDING,
+        satellite_attempt_day=day1,
+        satellite_attempts=MAX_DAILY_SATELLITE_ATTEMPTS,
+        checkpoint={
+            "detector": initial_checkpoint()
+            | reference_series(r_cfg, OutageReferenceSource.SATELLITE),
+            "meter_identity": None,
+        },
+    )
+    replay_requests: list[httpx.Request] = []
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0), replay_requests)
+
+    clock["now"] = before_midnight
+    monkeypatch.setattr(timezone, "now", lambda: clock["now"])
+    real_select = measurements.select_measurements
+
+    def slow_select(*args: Any, **kwargs: Any) -> Any:
+        result = real_select(*args, **kwargs)
+        clock["now"] = after_midnight
+        return result
+
+    monkeypatch.setattr(outage_runtime, "select_measurements", slow_select)
+    deliver_outage_detection(replay_scan.pk)
+    monkeypatch.setattr(outage_runtime, "select_measurements", real_select)
+
+    # Debit ran after locks at 00:01 day2, so it charged day2 (not day1) and succeeded.
+    assert len(replay_requests) == 1
+    replay_scan.refresh_from_db()
+    assert replay_scan.satellite_attempt_day == day2
+    assert replay_scan.satellite_attempts == 1
+
+    # (c) Replay crossing midnight between reserve_receipt (prepare) and before_send:
+    # debited on day2 (attempt 40), crosses to day3 before send -> receipt refunded, 0 sent.
+    day3 = date(2026, 7, 13)
+    before_midnight_2 = datetime(2026, 7, 12, 23, 57, 0, tzinfo=UTC)
+    after_midnight_3 = datetime(2026, 7, 13, 0, 1, 0, tzinfo=UTC)
+    OutageDetectionScan.objects.filter(pk=replay_scan.pk).update(
+        next_scan_at=before_midnight_2,
+        claimed_until=None,
+        satellite_attempt_day=day2,
+        satellite_attempts=MAX_DAILY_SATELLITE_ATTEMPTS - 1,
+    )
+    clock["now"] = before_midnight_2
+    real_reserve = accounting.reserve_receipt
+
+    def cross_after_reserve(*args: Any, **kwargs: Any) -> Any:
+        receipt = real_reserve(*args, **kwargs)
+        clock["now"] = after_midnight_3
+        return receipt
+
+    from pyracast.method_forecasts import weather_requests
+
+    monkeypatch.setattr(weather_requests, "reserve_receipt", cross_after_reserve)
+    deliver_outage_detection(replay_scan.pk)
+    monkeypatch.setattr(weather_requests, "reserve_receipt", real_reserve)
+
+    # Request was NOT sent on day3 under day2's debit, receipt was refunded, and day2 stays at 40.
+    assert len(replay_requests) == 1
+    replay_scan.refresh_from_db()
+    assert replay_scan.satellite_attempt_day == day2
+    assert replay_scan.satellite_attempts == MAX_DAILY_SATELLITE_ATTEMPTS
+    cancelled = WeatherReceipt.objects.filter(status=AttemptStatus.CANCELLED_UNSENT).latest("pk")
+    assert cancelled.charge_refunded is True
+
+    # Next claim on day3 debits day3 and sends cleanly; reaching 40 on day3 stops further sends.
+    clock["now"] = after_midnight_3 + timedelta(seconds=5)
+    deliver_outage_detection(replay_scan.pk)
+    assert len(replay_requests) == 2
+    replay_scan.refresh_from_db()
+    assert replay_scan.satellite_attempt_day == day3
+    assert replay_scan.satellite_attempts == 1
+    OutageDetectionScan.objects.filter(pk=replay_scan.pk).update(
+        next_scan_at=clock["now"],
+        satellite_attempts=MAX_DAILY_SATELLITE_ATTEMPTS,
+    )
+    deliver_outage_detection(replay_scan.pk)
+    assert len(replay_requests) == 2
+
+
+def test_missing_paid_weather_service_records_satellite_access_unavailable_without_transport(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    approved_at = midday(date(2026, 6, 1))
+    now = midday(date(2026, 7, 11))
+    harness = make_unbound_plant(
+        monkeypatch,
+        approved_at=approved_at,
+        first_day=date(2026, 6, 1),
+        mounting_type=MountingType.TRACKING,
+        label="r11-missing-service",
+    )
+    seed_satellite_matched_production(
+        harness,
+        day_range(date(2026, 6, 1), date(2026, 7, 10)),
+        ghi_wm2=400.0,
+        recorded_at=approved_at,
+    )
+    requests: list[httpx.Request] = []
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0), requests)
+
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute("TRUNCATE TABLE hosted_weather_weatherservice CASCADE")
+
+    drain_outage_queue(monkeypatch, now)
+    scan = OutageDetectionScan.objects.get(plant=harness.plant)
+    assert (
+        scan.reference_unresolved_reason
+        == OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
+    )
+    assert scan.satellite_attempts == 0
+    assert requests == []
+    assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(now).get(harness.region.pk, ())
