@@ -1,13 +1,14 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import Decimal, localcontext
 from typing import Any, Literal, TypedDict
 
 from django.db.models import Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from pyracast.energy import ENERGY_ROUNDING
 from pyracast.plants.capacity import decode_capacity_rows, in_force, local_day
 from pyracast.plants.models import (
     LicenceKind,
@@ -33,8 +34,6 @@ POWER_UNITS: tuple[PowerUnit, ...] = ("MW", "kW")
 DC_POWER_UNITS: tuple[DcPowerUnit, ...] = ("MWp", "kWp")
 AC_POWER_UNITS: tuple[AcPowerUnit, ...] = ("MW AC", "kW AC")
 UNIT_SCALES: tuple[UnitScale, ...] = (1, 1000)
-
-ENERGY_ROUNDING = ROUND_HALF_UP
 
 
 def round_energy_decimal(value: float | Decimal, *, scale: int = 1, decimals: int) -> Decimal:

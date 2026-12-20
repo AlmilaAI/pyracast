@@ -6,7 +6,7 @@ from itertools import pairwise
 from math import fsum, isfinite
 from typing import TYPE_CHECKING, Any, overload
 
-from pyracast.plants.display_units import ENERGY_ROUNDING
+from pyracast.energy import ENERGY_ROUNDING
 from pyracast.plants.intervals import sum_tiled_energy, tile_exact
 
 if TYPE_CHECKING:

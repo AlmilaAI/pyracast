@@ -5,9 +5,10 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import groupby, pairwise
 from statistics import median
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from pyracast.energy import EnergyInputUnit, interval_energy_to_mwh
 from pyracast.plants.capacity import Row, in_force
 from pyracast.plants.forecasting import power_ceiling_mw, power_limit
 from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, aligned
@@ -82,13 +83,7 @@ class Analysis:
 
 
 def interval_energy(value: Decimal, unit: str, minutes: int) -> Decimal:
-    if unit == "kW":
-        return value * minutes / 60000
-    if unit == "MW":
-        return value * minutes / 60
-    if unit == "kWh":
-        return value / 1000
-    return value
+    return interval_energy_to_mwh(value, cast(EnergyInputUnit, unit), minutes)
 
 
 def _stamps(
