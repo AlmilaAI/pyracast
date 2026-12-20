@@ -156,8 +156,8 @@ for (const role of ["admin", "viewer"] as const) {
             ).toBeVisible();
         if (role === "admin") {
             const values = table.locator(".production-value");
-            await expect(values.nth(0)).toHaveText(/^0\s/);
-            await expect(values.nth(1)).toHaveText(/^1\.25\s/);
+            await expect(values.nth(0)).toHaveText(/^0\.000\s/);
+            await expect(values.nth(1)).toHaveText(/^1\.250\s/);
             expect(writes).toEqual([
                 "2026-10-25T00:00:00Z",
                 "2026-10-25T01:00:00Z",

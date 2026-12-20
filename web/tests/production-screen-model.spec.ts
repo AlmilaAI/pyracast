@@ -134,9 +134,16 @@ const events = {
             type: "open",
             row: rows.find((row) => intervalKey(row) === EIGHT) ?? row(DAY, 8),
             reveal: true,
+            unit: "MWh",
+            decimals: 3,
         })),
     openRow: (step: Step) =>
-        onShownRow(step, (rows) => ({ type: "open", row: rows[2]! })),
+        onShownRow(step, (rows) => ({
+            type: "open",
+            row: rows[2]!,
+            unit: "MWh",
+            decimals: 3,
+        })),
     change: (step: Step) => apply(step, { type: "change", energy: "0,7" }),
     cancel: (step: Step) => apply(step, { type: "cancel" }),
     remove: (step: Step) => apply(step, { type: "remove", key: EIGHT }),
@@ -258,7 +265,7 @@ const start: Step = {
 };
 const staged = apply(
     start,
-    { type: "open", row: dayRows(DAY)[0]! },
+    { type: "open", row: dayRows(DAY)[0]!, unit: "MWh", decimals: 3 },
     { type: "change", energy: "0,5" },
     {
         type: "stage",
@@ -271,7 +278,12 @@ const sendingStep = apply(
     { type: "reason", text: "metered" },
     { type: "send", rows: dayRows(DAY) },
 );
-const editingNine = apply(start, { type: "open", row: dayRows(DAY)[1]! });
+const editingNine = apply(start, {
+    type: "open",
+    row: dayRows(DAY)[1]!,
+    unit: "MWh",
+    decimals: 3,
+});
 const failedNine = apply(
     editingNine,
     { type: "change", energy: "x" },
@@ -281,12 +293,22 @@ const failedNine = apply(
         action: "set",
     },
 );
-const draftEditing = apply(staged, { type: "open", row: dayRows(DAY)[1]! });
+const draftEditing = apply(staged, {
+    type: "open",
+    row: dayRows(DAY)[1]!,
+    unit: "MWh",
+    decimals: 3,
+});
 const admin: Step = {
     screen: initialScreen(DAY, "direct"),
     rows: adminRows(DAY),
 };
-const adminEditing = apply(admin, { type: "open", row: adminRows(DAY)[1]! });
+const adminEditing = apply(admin, {
+    type: "open",
+    row: adminRows(DAY)[1]!,
+    unit: "MWh",
+    decimals: 3,
+});
 const adminSaving = apply(adminEditing, {
     type: "save",
     row: adminRows(DAY)[1]!,
@@ -805,7 +827,7 @@ test("an access change tells once that it dropped a draft or an open editor", ()
 test("a refusal names its item by key and leaves with that item's next edit or removal", () => {
     const two = apply(
         staged,
-        { type: "open", row: dayRows(DAY)[1]! },
+        { type: "open", row: dayRows(DAY)[1]!, unit: "MWh", decimals: 3 },
         {
             type: "stage",
             row: dayRows(DAY)[1]!,
@@ -833,7 +855,12 @@ test("a refusal names its item by key and leaves with that item's next edit or r
         refusals(
             apply(
                 two,
-                { type: "open", row: dayRows(DAY)[0]! },
+                {
+                    type: "open",
+                    row: dayRows(DAY)[0]!,
+                    unit: "MWh",
+                    decimals: 3,
+                },
                 {
                     type: "stage",
                     row: dayRows(DAY)[0]!,
@@ -900,6 +927,7 @@ test("a staged change keeps the revision its editor opened on", () => {
     expect(staged.screen.draft).toEqual({
         day: DAY,
         unit: "MWh",
+        decimals: 3,
         reason: "",
         send: { status: "idle" },
         batchPreview: { status: "idle" },
@@ -916,7 +944,7 @@ test("a staged change keeps the revision its editor opened on", () => {
         ],
     });
     expect(states["idle/staged+full"].screen.editor).toMatchObject({
-        energy: "0.5",
+        energy: "0.500",
     });
     expect(states["idle/staged+full"].screen.fullDay).toBe(true);
 });
@@ -1009,7 +1037,9 @@ test("rows of a day reconcile the editor by the viewer's access", () => {
         status: "editing",
         key,
         unit: "MWh",
+        decimals: 3,
         energy: "2",
+        energyDirty: false,
         quality: "valid",
         opened: { energy: "2", quality: "valid" },
         expectedRevision: null,
@@ -1043,6 +1073,8 @@ test("rows of a day reconcile the editor by the viewer's access", () => {
                 write: {
                     payload: "",
                     unit: "MWh",
+                    displayUnit: "MWh",
+                    decimals: 3,
                     action: "set",
                     change: {
                         starts_at: row(DAY, 8).starts_at,
@@ -1194,7 +1226,7 @@ test("a revert whose answer was lost can be sent again after the rows show it ap
     }));
     const opened = apply(
         { screen: initialScreen(DAY, "direct"), rows },
-        { type: "open", row: rows[1]! },
+        { type: "open", row: rows[1]!, unit: "MWh", decimals: 3 },
         { type: "save", row: rows[1]!, action: "revert" },
         { type: "saveFailed", error: lostAnswer(), implausible: false },
     );
@@ -1226,7 +1258,7 @@ test("a revert whose answer was lost can be sent again after the rows show it ap
     });
     const fresh = apply(
         { screen: initialScreen(DAY, "direct"), rows: reverted },
-        { type: "open", row: reverted[1]! },
+        { type: "open", row: reverted[1]!, unit: "MWh", decimals: 3 },
         { type: "save", row: reverted[1]!, action: "revert" },
     );
     expect(fresh.screen.editor.status).toBe("editing");
@@ -1268,7 +1300,7 @@ test("reloading after a revert refusal refreshes the displayed post-undo outcome
     }));
     const refused = apply(
         { screen: initialScreen(DAY, "direct"), rows: rowsBefore },
-        { type: "open", row: rowsBefore[1]! },
+        { type: "open", row: rowsBefore[1]!, unit: "MWh", decimals: 3 },
         { type: "save", row: rowsBefore[1]!, action: "revert" },
         {
             type: "saveFailed",
@@ -1319,7 +1351,7 @@ const lostSet = (revision: number) => {
     }));
     return apply(
         { screen: initialScreen(DAY, "direct"), rows },
-        { type: "open", row: rows[1]! },
+        { type: "open", row: rows[1]!, unit: "MWh", decimals: 3 },
         { type: "change", energy: "0,5" },
         { type: "save", row: rows[1]!, action: "set" },
         { type: "saveFailed", error: lostAnswer(), implausible: false },
@@ -1490,12 +1522,12 @@ test("a reason of nothing but the outer whitespace the server strips is missing"
     expect(sent.screen.draft?.send).toEqual({ status: "reason_missing" });
 });
 
-test("an editor counts as unsaved while its values differ from those it opened with or a write of it runs or is unconfirmed", () => {
+test("an editor counts as unsaved once its energy has been typed, its quality differs, or a write of it runs or is unconfirmed", () => {
     const eight = row(DAY, 8, { can_edit: true, can_revert: true });
     const open = (rows: Interval[]) =>
         [
             { type: "dayShown", day: DAY },
-            { type: "open", row: eight },
+            { type: "open", row: eight, unit: "MWh", decimals: 3 },
             { type: "rowsLoaded", day: DAY, history: history(rows) },
         ] satisfies ScreenEvent[];
     const opened = (open([eight]) as ScreenEvent[]).reduce(
@@ -1532,9 +1564,9 @@ test("an editor counts as unsaved while its values differ from those it opened w
     expect(editorUnsaved(changed.editor)).toBe(true);
     expect(
         editorUnsaved(
-            reduceScreen(changed, { type: "change", energy: "1" }).editor,
+            reduceScreen(changed, { type: "change", energy: "1.000" }).editor,
         ),
-    ).toBe(false);
+    ).toBe(true);
     expect(
         editorUnsaved(
             reduceScreen(opened, { type: "change", quality: "outage" }).editor,
@@ -1574,6 +1606,8 @@ test("input counts as unsent while a staged proposal is not on its way or lost, 
     const opened = reduceScreen(initialScreen(DAY, "direct"), {
         type: "open",
         row: eight,
+        unit: "MWh",
+        decimals: 3,
     });
     expect(unsentInput(opened)).toBe(false);
     const changed = reduceScreen(opened, { type: "change", energy: "0,5" });
@@ -1610,6 +1644,8 @@ test("input counts as unsent while a staged proposal is not on its way or lost, 
     const proposing = reduceScreen(initialScreen(DAY, "propose"), {
         type: "open",
         row: row(DAY, 8),
+        unit: "MWh",
+        decimals: 3,
     });
     const steps: ScreenEvent[] = [
         { type: "change", energy: "0,5" },
@@ -1648,14 +1684,14 @@ test("staging multiple items with a removal gates send on batch preview until re
     });
     const rows = [first, second];
     const oneStaged = [
-        { type: "open", row: first } as const,
+        { type: "open", row: first, unit: "MWh", decimals: 3 } as const,
         { type: "stage", row: first, action: "revert" } as const,
     ].reduce(reduceScreen, initialScreen(DAY, "propose"));
     expect(oneStaged.draft?.batchPreview).toEqual({ status: "idle" });
     expect(controls(oneStaged, rows).send).toBe(true);
 
     const bothStaged = [
-        { type: "open", row: second } as const,
+        { type: "open", row: second, unit: "MWh", decimals: 3 } as const,
         { type: "stage", row: second, action: "revert" } as const,
     ].reduce(reduceScreen, oneStaged);
     expect(bothStaged.draft?.batchPreview.status).toBe("loading");
@@ -1715,4 +1751,133 @@ test("staging multiple items with a removal gates send on batch preview until re
     });
     expect(backToOne.draft?.batchPreview).toEqual({ status: "idle" });
     expect(controls(backToOne, rows).send).toBe(true);
+});
+
+test("editor preserves untouched MWh across same-unit tier changes and marks retyped values dirty", () => {
+    const exactEnergy = 0.123456;
+    const item = row(DAY, 8, {
+        can_edit: true,
+        effective: {
+            energy_mwh: exactEnergy,
+            quality: "valid",
+            source: "manual",
+            source_kind: "manual",
+            provisional: false,
+            aggregated: false,
+        },
+    });
+    const opened = reduceScreen(initialScreen(DAY, "direct"), {
+        type: "open",
+        row: item,
+        unit: "kWh",
+        decimals: 0,
+        locale: "en",
+    });
+    expect(opened.editor).toMatchObject({
+        status: "editing",
+        unit: "kWh",
+        decimals: 0,
+        energy: "123",
+        energyDirty: false,
+        preservedEnergyMwh: exactEnergy,
+    });
+
+    const tierChanged = reduceScreen(opened, {
+        type: "unitChanged",
+        unit: "kWh",
+        decimals: 1,
+        locale: "en",
+    });
+    expect(tierChanged.editor).toMatchObject({
+        status: "editing",
+        unit: "kWh",
+        decimals: 1,
+        energy: "123.5",
+        energyDirty: false,
+        preservedEnergyMwh: exactEnergy,
+    });
+
+    const qualityOnly = reduceScreen(
+        reduceScreen(tierChanged, { type: "change", quality: "curtailed" }),
+        { type: "save", row: item, action: "set", locale: "en" },
+    );
+    expect(qualityOnly.editor).toMatchObject({
+        status: "saving",
+        write: {
+            unit: "MWh",
+            displayUnit: "kWh",
+            decimals: 1,
+            change: { energy: exactEnergy, quality: "curtailed" },
+        },
+    });
+
+    // Editing "123" to "124" and back to "123" keeps energyDirty true and sends typed 123 kWh.
+    const retyped = [
+        { type: "change", energy: "124" } as const,
+        { type: "change", energy: "123" } as const,
+        { type: "save", row: item, action: "set", locale: "en" } as const,
+    ].reduce(reduceScreen, opened);
+    expect(retyped.editor).toMatchObject({
+        status: "saving",
+        energyDirty: true,
+        write: {
+            unit: "kWh",
+            displayUnit: "kWh",
+            decimals: 0,
+            change: { energy: 123, quality: "valid" },
+        },
+    });
+
+    // Staged draft binds its unit and decimals across subsequent opens even if live tier changes.
+    const stagedPreserved = [
+        {
+            type: "open",
+            row: row(DAY, 8, {
+                effective: {
+                    energy_mwh: exactEnergy,
+                    quality: "valid",
+                    source: "manual",
+                    source_kind: "manual",
+                    provisional: false,
+                    aggregated: false,
+                },
+            }),
+            unit: "kWh",
+            decimals: 0,
+            locale: "en",
+        } as const,
+        { type: "change", quality: "curtailed" } as const,
+        {
+            type: "stage",
+            row: row(DAY, 8),
+            action: "set",
+            locale: "en",
+        } as const,
+    ].reduce(reduceScreen, initialScreen(DAY, "propose"));
+    expect(stagedPreserved.draft).toMatchObject({
+        unit: "kWh",
+        decimals: 0,
+        items: [
+            expect.objectContaining({
+                action: "set",
+                preservedEnergyMwh: exactEnergy,
+                quality: "curtailed",
+            }),
+        ],
+    });
+    const reopenedWithDifferentTier = reduceScreen(stagedPreserved, {
+        type: "open",
+        row: row(DAY, 8),
+        unit: "MWh",
+        decimals: 3,
+        locale: "en",
+    });
+    expect(reopenedWithDifferentTier.editor).toMatchObject({
+        status: "editing",
+        unit: "kWh",
+        decimals: 0,
+        energy: "123",
+        energyDirty: false,
+        preservedEnergyMwh: exactEnergy,
+    });
 });

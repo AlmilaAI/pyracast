@@ -6,12 +6,15 @@ import { withFont } from "./support/font";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
+    licensed100MwUnits,
+    licensed1MwUnits,
     mockApi,
     paged,
     plant,
     region,
     sessionIdentity,
     tenantRow,
+    unlicensed800KwUnits,
 } from "./support/workspace";
 
 const settingsPath = "/app/w/1/plants/11/settings/";
@@ -233,11 +236,13 @@ function makePlant({
     mountingType,
     forecastUnavailableReason = null,
     inverterCapacityMw = null,
+    displayUnits = plant.display_units,
 }: {
     rows: LayoutRow[];
     mountingType: "fixed" | "tracking" | null;
     forecastUnavailableReason?: Parameters<typeof reasonFor>[0] | null;
     inverterCapacityMw?: number | null;
+    displayUnits?: typeof plant.display_units;
 }): LayoutPlant {
     return {
         id: plant.id,
@@ -275,7 +280,7 @@ function makePlant({
             rows,
         },
         parameters_revision: 1,
-        display_units: plant.display_units,
+        display_units: displayUnits,
     };
 }
 
@@ -1251,3 +1256,79 @@ for (const language of ["en", "tr"] as const) {
         }
     });
 }
+
+test("multi-array layout keeps variable-decimal DC power across licensed and unlicensed tiers", async ({
+    page,
+}) => {
+    const cases: {
+        label: string;
+        dcCapacityMw: number;
+        shares: [string, string];
+        displayUnits: typeof plant.display_units;
+        expected: [string, string];
+        forbidden: string[];
+    }[] = [
+        {
+            label: "licensed 3 MWp",
+            dcCapacityMw: 3,
+            shares: ["0.600000", "0.400000"],
+            displayUnits: licensed1MwUnits,
+            expected: ["1.8\u00a0MWp", "1.2\u00a0MWp"],
+            forbidden: ["1.800\u00a0MWp", "1.200\u00a0MWp"],
+        },
+        {
+            label: "licensed 12.346 MWp",
+            dcCapacityMw: 12.346,
+            shares: ["0.500000", "0.500000"],
+            displayUnits: licensed100MwUnits,
+            expected: ["6.173\u00a0MWp", "6.173\u00a0MWp"],
+            forbidden: ["6.17\u00a0MWp"],
+        },
+        {
+            label: "unlicensed 800 kWp",
+            dcCapacityMw: 0.8,
+            shares: ["0.333333", "0.666667"],
+            displayUnits: unlicensed800KwUnits,
+            expected: ["267\u00a0kWp", "533\u00a0kWp"],
+            forbidden: ["266.67\u00a0kWp", "533.33\u00a0kWp"],
+        },
+    ];
+
+    for (const scenario of cases) {
+        const row: LayoutRow = {
+            entry: 1,
+            first_day: "2025-10-01",
+            export_limit_mw: null,
+            dc_capacity_mw: scenario.dcCapacityMw,
+            inverter_capacity_mw: scenario.dcCapacityMw,
+            inverter_station_count: null,
+            state: "current",
+            arrays: [
+                { ...multiFaceArrays[0]!, dc_share: scenario.shares[0] },
+                { ...multiFaceArrays[1]!, dc_share: scenario.shares[1] },
+            ],
+            stations: [],
+            storage: emptyStorage,
+            other_generation: emptyOtherGeneration,
+            field_sources: {},
+        };
+        await mockLayoutSettings(page, {
+            plantData: makePlant({
+                rows: [row],
+                mountingType: null,
+                inverterCapacityMw: scenario.dcCapacityMw,
+                displayUnits: scenario.displayUnits,
+            }),
+            role: "admin",
+            language: "en",
+        });
+        await page.goto(settingsPath);
+        const capacity = sectionByHeading(page, "Capacity");
+        for (const text of scenario.expected) {
+            await expect(capacity, scenario.label).toContainText(text);
+        }
+        for (const text of scenario.forbidden) {
+            await expect(capacity, scenario.label).not.toContainText(text);
+        }
+    }
+});

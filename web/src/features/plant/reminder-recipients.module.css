@@ -141,10 +141,6 @@
     background: var(--white);
     color: var(--ink);
     overflow-wrap: anywhere;
-    box-shadow: var(--shadow);
-}
-.dialog::backdrop {
-    background: var(--neutral-0-a16);
 }
 .dialog h2 {
     margin: 0 0 var(--space-2);

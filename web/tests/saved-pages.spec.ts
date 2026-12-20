@@ -909,7 +909,11 @@ if (workerState === "figures")
                     expect(bars(body, "energy")).toBe(2);
                     expect(bars(body, "affected")).toBe(0);
                     expect(tableRows(body)).toEqual([
-                        ["09:00–10:00", language === "en" ? "0.5" : "0,5", "—"],
+                        [
+                            "09:00–10:00",
+                            language === "en" ? "0.500" : "0,500",
+                            "—",
+                        ],
                         [
                             "10:00–11:00",
                             language === "en" ? "1.235" : "1,235",
@@ -947,10 +951,10 @@ if (workerState === "figures")
                 expect(bars(body, "energy")).toBe(3);
                 expect(bars(body, "affected")).toBe(3);
                 expect(tableRows(body).map((row) => row.slice(1))).toEqual([
-                    ["1", "0.5"],
-                    ["—", "1"],
-                    ["2", "—"],
-                    ["3", "3"],
+                    ["1.000", "0.500"],
+                    ["—", "1.000"],
+                    ["2.000", "—"],
+                    ["3.000", "3.000"],
                 ]);
             });
 
@@ -1235,16 +1239,16 @@ if (workerState === "figures")
                 expect(body).toContain('<p class="mark">Incomplete day</p>');
                 expect(body).toContain(totalText("Day total", "0.75"));
                 expect(tableRows(body)).toEqual([
-                    ["09:00–10:00", "0.25", "Valid", "epias", "—"],
+                    ["09:00–10:00", "0.250", "Valid", "epias", "—"],
                     [
                         "10:00–11:00",
-                        "0.5",
+                        "0.500",
                         "Curtailed",
                         "manual &lt;entry&gt;",
                         "Provisional",
                     ],
                     ["11:00–12:00", "—", "—", "—", "—"],
-                    ["12:00–13:00", "9", "Invalid", "manual", "—"],
+                    ["12:00–13:00", "9.000", "Invalid", "manual", "—"],
                 ]);
                 expect(body).toContain('aria-current="page">Production');
                 expect(body).toContain(
@@ -1266,7 +1270,7 @@ if (workerState === "figures")
                 expect(body).toContain(totalText("Gün toplamı", "0,75"));
                 expect(tableRows(body)[1]).toEqual([
                     "10:00–11:00",
-                    "0,5",
+                    "0,500",
                     "Kısıtlanmış",
                     "manual &lt;entry&gt;",
                     "Geçici",
@@ -2928,5 +2932,91 @@ test("a saved whole plant names the stations once", async () => {
                 : "santralin tamamı devrede (28 inverter istasyonu, 90 MWp",
         );
         expect(body).not.toContain("28 of 28");
+    }
+});
+
+test("saved forecast and production pages render fixed hourly decimals and exact scaling", async () => {
+    const date = "2026-11-11";
+    const small5KwUnits = {
+        ...unlicensed800KwUnits,
+        summary_step: 0.01,
+        hourly_step: 0.01,
+        summary_decimals: 2,
+        hourly_decimals: 2,
+    };
+    for (const language of ["en", "tr"] as const) {
+        const forecastBody = await savedPage(
+            plantAddress("forecast", date),
+            copy({
+                holder: holder({ language }),
+                days: [
+                    forecastDay(date, {
+                        total_mwh: 1.73456,
+                        rows: [
+                            {
+                                start: "2026-11-11T09:00:00Z",
+                                end: "2026-11-11T10:00:00Z",
+                                mwh: 0.5,
+                                affected_mwh: null,
+                            },
+                            {
+                                start: "2026-11-11T10:00:00Z",
+                                end: "2026-11-11T11:00:00Z",
+                                mwh: 1.23456,
+                                affected_mwh: null,
+                            },
+                            {
+                                start: "2026-11-11T11:00:00Z",
+                                end: "2026-11-11T12:00:00Z",
+                                mwh: 0,
+                                affected_mwh: null,
+                            },
+                        ],
+                    }),
+                ],
+            }),
+        );
+        expect(tableRows(forecastBody)).toEqual(
+            language === "en"
+                ? [
+                      ["09:00–10:00", "0.500"],
+                      ["10:00–11:00", "1.235"],
+                      ["11:00–12:00", "0.000"],
+                  ]
+                : [
+                      ["09:00–10:00", "0,500"],
+                      ["10:00–11:00", "1,235"],
+                      ["11:00–12:00", "0,000"],
+                  ],
+        );
+
+        const smallBody = await savedPage(
+            plantAddress("production", date),
+            copy({
+                holder: holder({ language }),
+                plants: [plant({ displayUnits: small5KwUnits })],
+                days: [
+                    productionDay(date, {
+                        total_mwh: 0.0010049999999999998,
+                        rows: [
+                            {
+                                start: "2026-11-11T09:00:00Z",
+                                end: "2026-11-11T10:00:00Z",
+                                mwh: 0.0010049999999999998,
+                                quality: "valid",
+                                source: "manual",
+                                provisional: false,
+                            },
+                        ],
+                    }),
+                ],
+            }),
+        );
+        expect(smallBody).toContain(
+            `<strong>${language === "en" ? "1.00" : "1,00"} <span>kWh</span></strong>`,
+        );
+        expect(tableRows(smallBody)[0]?.[1]).toBe(
+            language === "en" ? "1.00" : "1,00",
+        );
     }
 });

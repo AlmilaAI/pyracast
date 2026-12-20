@@ -20,6 +20,7 @@ from pyracast.api.serializers import (
     LocationChangeOutput,
     RegionOutput,
     ResubmitInput,
+    TenantInput,
     TenantOutput,
 )
 from pyracast.change_requests.policy import pending_reviews, workspace_counters
@@ -28,6 +29,7 @@ from pyracast.plants.serializers import EmptyInput
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import request_location_change, withdraw_location_change
 from pyracast.regions.review import with_review_outcome
+from pyracast.regions.workspaces import open_workspace
 
 
 def tenant_region(tenant_id: int, region_id: int) -> Region:
@@ -83,6 +85,31 @@ class TenantsView(GenericAPIView[Membership]):
         changed = support.changed_at([row["id"] for row in rows])
         rows = [{**row, "support_changed_at": changed.get(row["id"])} for row in rows]
         return self.get_paginated_response(TenantOutput(cast(Any, rows), many=True).data)
+
+    @extend_schema(
+        request=TenantInput,
+        responses={201: TenantOutput, 409: {"$ref": "#/components/schemas/Error"}},
+    )
+    def post(self, request: Request) -> Response:
+        serializer = TenantInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        membership = open_workspace(cast(User, request.user), serializer.validated_data["name"])
+        return Response(
+            TenantOutput(
+                cast(
+                    Any,
+                    {
+                        "id": membership.tenant_id,
+                        "name": membership.tenant.name,
+                        "role": membership.role,
+                        "pending_review_count": 0,
+                        "unread_outcome_count": 0,
+                        "support_changed_at": None,
+                    },
+                )
+            ).data,
+            status=201,
+        )
 
 
 class RegionView(APIView):

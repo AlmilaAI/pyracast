@@ -222,7 +222,7 @@ test("the forecast shows its figure without a production shortfall notice on a p
     ).toHaveCount(0);
     await expect(page.getByRole("columnheader")).toHaveCount(2);
     await expect(page.getByRole("table").locator(".interval-value")).toHaveText(
-        ["5"],
+        ["5.000"],
     );
     await expect(page.locator(".provenance")).toHaveCount(0);
     expect(

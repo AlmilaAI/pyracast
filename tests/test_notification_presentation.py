@@ -539,25 +539,34 @@ def stored_cells(message: dict[str, str], references: tuple[str, ...]) -> list[s
 
 
 @pytest.mark.parametrize(
-    ("language", "figure", "without"),
-    [("en", "24.13", "30.13"), ("tr", "24,13", "30,13")],
+    ("language", "below", "figure", "without", "cells", "totals"),
+    [
+        ("en", False, "24.13", "30.13", ["24.13", "30.13"], [24.13, 30.13]),
+        ("tr", False, "24,13", "30,13", ["24.13", "30.13"], [24.13, 30.13]),
+        ("en", True, "24.12", "30.12", ["24.12", "30.12"], [24.12, 30.12]),
+        ("tr", True, "24,12", "30,12", ["24.12", "30.12"], [24.12, 30.12]),
+    ],
 )
-@pytest.mark.parametrize("below", [False, True], ids=["half cent", "just below half cent"])
 def test_a_half_cent_rounds_up_in_the_mail_as_the_file_displays_it(
-    language: str, figure: str, without: str, below: bool
+    language: str,
+    below: bool,
+    figure: str,
+    without: str,
+    cells: list[str],
+    totals: list[float],
 ) -> None:
     tomorrow, outage = (nextafter(value, 0) if below else value for value in (24.125, 30.125))
     source = context(payload(total=outage), payload(total=tomorrow), status="estimated")
     message = rendered(source, language)
-    assert stored_cells(message, ("C11", "D11")) == ["24.125", "30.125"]
+    assert stored_cells(message, ("C11", "D11")) == cells
     assert f">{figure}&nbsp;<span" in message["html"]
     assert f"{figure} MWh" in message["body"]
     assert f"{without}\u00a0MWh." in message["html"]
     assert f"{without} MWh." in message["body"]
     book = load_workbook(BytesIO(b64decode(message["attachment_base64"])))
     summary = book.worksheets[0]
-    totals = [summary.cell(11, column).value for column in (3, 4)]
-    assert totals == [24.125, 30.125]
+    actual_totals = [summary.cell(11, column).value for column in (3, 4)]
+    assert actual_totals == totals
     formats = {summary.cell(11, column).number_format for column in (3, 4)}
     assert formats == {"#,##0.00"}
 
@@ -689,3 +698,53 @@ def test_present_report_defaults_legacy_frozen_context_to_60_minutes() -> None:
         source["resolution_minutes"] = 15
         presented = present_report(source, prepared_at=START, stale=False)
         assert presented.days[1].resolution_minutes == 15
+
+
+@pytest.mark.parametrize(
+    ("language", "below_text", "exact_text", "power_note"),
+    [
+        ("en", "24.12", "24.13", "24.14\u00a0MWp"),
+        ("tr", "24,12", "24,13", "24,14\u00a0MWp"),
+    ],
+)
+def test_mail_and_workbook_match_browser_rounding_and_keep_power_notes(
+    language: str, below_text: str, exact_text: str, power_note: str
+) -> None:
+    from pyracast.plants.display_units import display_units_for
+    from pyracast.plants.models import LicenceKind
+
+    below_value = nextafter(24.125, 0)
+    below_source = context(payload(total=30.125), payload(total=below_value), status="estimated")
+    days = cast(list[dict[str, object]], below_source["days"])
+    days[1]["assumed_state"] = {
+        "stations_in_service": 3,
+        "station_count": 4,
+        "panels_mwp": 24.134999999999998,
+        "whole_plant": False,
+        "since": None,
+    }
+    below_message = rendered(below_source, language)
+    assert f">{below_text}&nbsp;<span" in below_message["html"]
+    assert f"{below_text} MWh" in below_message["body"]
+    assert power_note in below_message["html"]
+    book = load_workbook(BytesIO(b64decode(below_message["attachment_base64"])))
+    assert book.worksheets[0]["C11"].value == 24.12
+    assert book.worksheets[0]["C11"].number_format == "#,##0.00"
+    assert book.worksheets[0]["D11"].value == 30.13
+
+    exact_source = context(payload(total=24.125))
+    exact_message = rendered(exact_source, language)
+    assert f">{exact_text}&nbsp;<span" in exact_message["html"]
+    exact_book = load_workbook(BytesIO(b64decode(exact_message["attachment_base64"])))
+    assert exact_book.worksheets[0]["C11"].value == 24.13
+
+    small_units = display_units_for(0.005, LicenceKind.UNLICENSED)
+    small_source = context(payload(total=0.0010049999999999998))
+    small_source["display_units"] = small_units.as_dict()
+    small_message = rendered(small_source, language)
+    small_text = "1.00" if language == "en" else "1,00"
+    assert f">{small_text}&nbsp;<span" in small_message["html"]
+    assert f"{small_text} kWh" in small_message["body"]
+    small_book = load_workbook(BytesIO(b64decode(small_message["attachment_base64"])))
+    assert small_book.worksheets[0]["C11"].value == 1.0
+    assert small_book.worksheets[0]["C11"].number_format == "#,##0.00"

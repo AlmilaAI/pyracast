@@ -83,8 +83,8 @@ export function Portfolio() {
     const label = useLabel();
     const navigate = useNavigate();
     const refresh = useRefresh();
-    const { tenant } = useWorkspace();
-    usePageTitle(`${t("plants")} · ${tenant.name}`);
+    const { tenant, tenantLabel } = useWorkspace();
+    usePageTitle(`${t("plants")} · ${tenantLabel}`);
     const { manage: canManage, keep } = useWorkspaceCapabilities();
     const { session } = useSessionState();
     const keptPref = useKeptFiguresPreference();
@@ -140,7 +140,7 @@ export function Portfolio() {
         <>
             <div className="page-heading">
                 <div>
-                    <p className="eyebrow name">{tenant.name}</p>
+                    <p className="eyebrow name">{tenantLabel}</p>
                     <h1>
                         {t("plants")}{" "}
                         {sites.data && (

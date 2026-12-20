@@ -336,16 +336,16 @@ def test_complete_plan_total_rounds_only_after_adding_the_decimal_amounts(
 
 def test_comparison_rounds_inputs_before_deriving_hourly_errors(series_reads: SeriesReads) -> None:
     read = series_reads
-    read.meter(-1, 0.605)
-    read.issue(-1, issued_at=_morning(-1), power_mw=2.675)
+    read.meter(-1, 0.6055)
+    read.issue(-1, issued_at=_morning(-1), power_mw=2.6755)
     answer = read.read(
         "performance", start_date=local_day(-1).isoformat(), end_date=local_day(-1).isoformat()
     )
     [day] = answer["days"]
     hour = day["hours"][4]
     assert (hour["measured_energy_mwh"], hour["predicted_energy_mwh"], hour["error_mwh"]) == (
-        0.61,
-        2.68,
+        0.606,
+        2.676,
         2.07,
     )
     daily_difference = Decimal(str(day["predicted_energy_mwh"])) - Decimal(
@@ -357,7 +357,7 @@ def test_comparison_rounds_inputs_before_deriving_hourly_errors(series_reads: Se
         for row in day["hours"]
     ]
     assert [Decimal(str(row["error_mwh"])) for row in day["hours"]] == differences
-    assert Decimal(str(day["hourly_mae_mwh"])) == sum(map(abs, differences)) / len(differences)
+    assert Decimal(str(day["hourly_mae_mwh"])) == Decimal("2.07")
     assert answer["hourly_mae_mwh"] == day["hourly_mae_mwh"]
     assert Decimal(str(answer["daily_mae_mwh"])) == abs(daily_difference)
 
@@ -450,12 +450,12 @@ def test_overlapping_forecast_hours_are_absent_from_both_readers_and_excel(
 def test_rounding_plan_figures_preserves_raw_precision_in_costs(series_reads: SeriesReads) -> None:
     company_plan(series_reads, -1, {12: 1}, priced=True)
     series_reads.issue(-1, issued_at=_morning(-1), power_mw=0)
-    series_reads.meter(-1, 0, by_hour={12: 0.605})
+    series_reads.meter(-1, 0, by_hour={12: 0.6055})
     [day] = series_reads.read("performance", plan_source="company")["days"]
     [hour] = day["plan_comparison"]["hours"]
-    assert hour["actual_energy_mwh"] == 0.61
-    assert Decimal(hour["plan_cost"]) == Decimal("3.95")
-    assert Decimal(hour["pyracast_cost"]) == Decimal("2.42")
+    assert hour["actual_energy_mwh"] == 0.606
+    assert Decimal(hour["plan_cost"]) == Decimal("3.945")
+    assert Decimal(hour["pyracast_cost"]) == Decimal("2.422")
 
 
 def test_plan_counts_rounded_ties_and_omits_incomplete_days(series_reads: SeriesReads) -> None:
@@ -981,3 +981,43 @@ def test_comparison_day_result_reports_served_resolution_without_changing_http_o
     http_days = read.compare(-3, -1)
     assert len(http_days) == 3
     assert all("resolution_minutes" not in row for row in http_days)
+
+
+def test_comparison_hourly_display_uses_hourly_decimals_without_changing_scores_or_winner(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    daylight_hours = range(7, 18)
+    read.meter(-1, 0, by_hour={hour: 1.234 for hour in daylight_hours})
+    read.issue(
+        -1,
+        issued_at=_morning(-1),
+        power_mw=0,
+        by_hour={hour: 1.236 for hour in daylight_hours},
+    )
+    official_day(read, mapping, -1, energy={hour: Decimal("1.227") for hour in daylight_hours})
+
+    answer = read.read("performance", plan_mode="automatic")
+    [day] = answer["days"]
+    plan = day["plan_comparison"]
+    noon = (plan_day_start(read, -1) + timedelta(hours=12)).isoformat()
+    [hour] = [
+        row
+        for row in day["hours"]
+        if datetime.fromisoformat(row["start"]) == datetime.fromisoformat(noon)
+    ]
+    [plan_hour] = [row for row in plan["hours"] if row["start"] == hour["start"]]
+    assert hour["measured_energy_mwh"] == 1.234
+    assert hour["predicted_energy_mwh"] == 1.236
+    assert plan_hour["actual_energy_mwh"] == 1.234
+    assert plan_hour["forecast_energy_mwh"] == 1.236
+    assert plan_hour["planned_energy_mwh"] == 1.227
+    assert day["hourly_mae_mwh"] == 0.01
+    assert answer["hourly_mae_mwh"] == 0.01
+    assert plan["forecast_hourly_mae_mwh"] == 0.01
+    assert plan["plan_hourly_mae_mwh"] == 0.00
+    assert answer["plan_comparison"]["forecast_hourly_error_sum_mwh"] == 0.11
+    assert answer["plan_comparison"]["plan_hourly_error_sum_mwh"] == 0.00
+    assert answer["plan_comparison"]["plan_closer_days"] == 1
+    assert answer["plan_comparison"]["forecast_closer_days"] == 0

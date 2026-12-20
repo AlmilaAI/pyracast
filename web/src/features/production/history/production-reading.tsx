@@ -38,10 +38,7 @@ export function ProductionReading({
             <div className="production-value">
                 {effective == null
                     ? t("missing")
-                    : format.recordedScaled(
-                          effective.energy_mwh,
-                          units.scale,
-                      )}{" "}
+                    : format.hourly(effective.energy_mwh, units)}{" "}
                 {effective && (
                     <span className="fine">
                         {source === "settlement" ? settlement : t(source)}
@@ -78,10 +75,9 @@ export function ProductionReading({
                                     : "provider_original",
                                 {
                                     interval: `${time(original.starts_at)}–${time(original.ends_at)}`,
-                                    value: format.recordedQuantityScaled(
+                                    value: format.hourlyQuantity(
                                         original.energy_mwh,
-                                        units.energy,
-                                        units.scale,
+                                        units,
                                     ),
                                 },
                             )}
@@ -101,10 +97,9 @@ export function ProductionReading({
                         {
                             basis: basisName(observation.measurement_basis),
                             interval: `${time(observation.starts_at)}–${time(observation.ends_at)}`,
-                            value: format.recordedQuantityScaled(
+                            value: format.hourlyQuantity(
                                 observation.energy_mwh,
-                                units.energy,
-                                units.scale,
+                                units,
                             ),
                         },
                     )}

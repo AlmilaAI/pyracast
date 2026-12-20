@@ -37,7 +37,8 @@ Daily recipients and timing (`src/pyracast/notifications/`).
 - Each composition selects as of its own moment: the issues labelled and issued by then, the morning that makes
   one current and the full outages and outages of unknown effect known; a partial outage is in the issue's
   figures. Totals, hourly rows, Excel headers and number formats follow the plant's `display_units`
-  ([plant-details](plant-details.md#display-units)). Only an issue of that moment's morning is current. An
+  ([plant-details](plant-details.md#display-units)), and both email totals and attached workbook cells round
+  half away from zero from the exact decimal value so mail, workbook, screens and downloads agree. Only an issue of that moment's morning is current. An
   unknown effect is only said to be left out; how to enter it stays on the Forecast screen, as the email may
   reach addresses outside the workspace. Without the morning forecast it uses the newest issued one or says none
   is available.

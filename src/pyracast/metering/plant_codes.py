@@ -19,7 +19,7 @@ from pyracast.accounts.authorization import (
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.eic import AcceptedEic, EicRefusal, check_eic, check_eic_format, normalize_eic
 from pyracast.epias import EpiasPlant
-from pyracast.errors import DomainError, ErrorCode, ForbiddenError
+from pyracast.errors import CONTACT_EMAIL, DomainError, ErrorCode, ForbiddenError
 from pyracast.metering.code_state import (
     CONSOLE_CONNECTABLE_REASONS,
     AcceptedProposal,
@@ -137,7 +137,6 @@ __all__ = [
     "workspace_code_state",
 ]
 
-CONTACT_EMAIL = "info@pyracast.app"
 EIC_MISTYPED = _("This code looks mistyped. Check each character.")
 EIC_REFUSALS: Mapping[EicRefusal, StrOrPromise] = {
     EicRefusal.LENGTH: _("Enter 16 characters."),

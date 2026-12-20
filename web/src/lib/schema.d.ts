@@ -109,7 +109,7 @@ export interface paths {
         };
         get: operations["tenants_list"];
         put?: never;
-        post?: never;
+        post: operations["tenants_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1738,6 +1738,7 @@ export interface components {
          *     * `participant_changed` - Participant Changed
          *     * `balance_group_overlap` - Balance Group Overlap
          *     * `plant_edit_blocked` - Plant Edit Blocked
+         *     * `unapproved_workspace_limit` - Unapproved Workspace Limit
          * @enum {string}
          */
         ErrorCode:
@@ -1836,7 +1837,8 @@ export interface components {
             | "regime_entry_changed"
             | "participant_changed"
             | "balance_group_overlap"
-            | "plant_edit_blocked";
+            | "plant_edit_blocked"
+            | "unapproved_workspace_limit";
         ForecastBasisOutput: {
             /** Format: double */
             panel_capacity_mwp: number;
@@ -4411,6 +4413,9 @@ export interface components {
          * @enum {string}
          */
         TariffTimeStructureEnum: "single_rate" | "time_of_use";
+        TenantInput: {
+            name: string;
+        };
         TenantOutput: {
             readonly id: number;
             readonly name: string;
@@ -4902,6 +4907,91 @@ export interface operations {
             };
             /** @description The addressed item or page does not exist. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

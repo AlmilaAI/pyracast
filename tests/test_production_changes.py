@@ -1,4 +1,5 @@
 import math
+import struct
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace as dc_replace
 from datetime import date, datetime, timedelta
@@ -2284,3 +2285,46 @@ def test_direct_undo_refuses_when_settlement_changes_displayed_outcome_and_prese
     rev2 = write(system, plant, [edit(h10, 6.0, revision_id=applied.json()["ids"][0])])["ids"][0]
     with pytest.raises(ValidationError):
         write(system, plant, [edit(h10, revision_id=rev2, action="revert")])
+
+
+def test_direct_quality_edit_preserves_mwh_energy_bit_for_bit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    cfg = plant.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = h10 + timedelta(hours=1)
+    exact_energy = 0.0010049999999999998
+    initial_rev = write(system, plant, [edit(h10, exact_energy)], unit="MWh")["ids"][0]
+
+    client = Client()
+    client.force_login(system.member)
+    base = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+        f"/plants/{plant.pk}/production/changes/"
+    )
+    response = client.post(
+        base,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h10.isoformat(),
+                    "ends_at": h11.isoformat(),
+                    "expected_revision_id": initial_rev,
+                    "action": "set",
+                    "energy": exact_energy,
+                    "quality": "curtailed",
+                    "source": "operator",
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
+    saved = ProductionObservation.objects.get(pk=response.json()["ids"][0])
+    assert saved.quality == "curtailed"
+    assert struct.pack("!d", saved.energy_mwh) == struct.pack("!d", exact_energy)

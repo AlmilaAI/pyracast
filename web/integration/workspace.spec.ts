@@ -140,7 +140,7 @@ test("a customer manages one plant site through the real API", async ({
             .getByRole("columnheader"),
     ).toHaveText(["Time", "Forecast (MWh)"]);
     await page.locator(".interval-details > summary").click();
-    async function daylightForecast(resolution: 30 | 60) {
+    async function daylightForecast(resolution: 15 | 60) {
         const response = await page.request.get(`${plantUrl}forecast/`, {
             params: {
                 date: process.env.BROWSER_DATE!,
@@ -150,6 +150,7 @@ test("a customer manages one plant site through the real API", async ({
         expect(response.status()).toBe(200);
         const forecast = (await response.json()) as {
             result: {
+                resolution_minutes: number;
                 daylight: {
                     complete: boolean;
                     coverage_fraction: number;
@@ -160,9 +161,11 @@ test("a customer manages one plant site through the real API", async ({
         expect(forecast.result.daylight.complete).toBe(true);
         expect(forecast.result.daylight.coverage_fraction).toBe(1);
         expect(forecast.result.daylight.energy_mwh).toBeGreaterThan(0);
-        return forecast.result.daylight;
+        return forecast.result;
     }
-    const hourlyDaylight = await daylightForecast(60);
+    const hourlyForecast = await daylightForecast(60);
+    expect(hourlyForecast.resolution_minutes).toBe(60);
+    const hourlyDaylight = hourlyForecast.daylight;
     const dailyTotal = page
         .locator(".stat")
         .filter({ hasText: /^Daily total/ })
@@ -203,9 +206,9 @@ test("a customer manages one plant site through the real API", async ({
         expect(localTime(positive.at(-1)?.End ?? "")).toBe("18:00");
     }
     await expectFullForecastCsv();
-    expect((await daylightForecast(30)).energy_mwh).toBe(
-        hourlyDaylight.energy_mwh,
-    );
+    const quarterFallback = await daylightForecast(15);
+    expect(quarterFallback.resolution_minutes).toBe(60);
+    expect(quarterFallback.daylight.energy_mwh).toBe(hourlyDaylight.energy_mwh);
     // Outage times are entered on the plant's wall clock, whatever zone the browser runs in.
     const outageTimes = await page.evaluate(() => {
         const plantInput = (minutesAgo: number) =>

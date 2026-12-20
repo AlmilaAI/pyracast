@@ -514,7 +514,8 @@ def test_automatic_workbook_exports_both_measures_and_hourly_values(
         provisional,
         reference_heading,
     )
-    assert daily["B2"].number_format == hourly["C2"].number_format == "#,##0.00"
+    assert daily["B2"].number_format == "#,##0.00"
+    assert hourly["C2"].number_format == "#,##0.000"
     assert daily_rows[0] == (
         datetime.combine(target, time.min),
         measured_mwh,
@@ -1121,3 +1122,57 @@ def test_comparison_exports_keep_a_complete_day_until_its_correction(
                 )
             )
             workbook.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_comparison_workbook_uses_hourly_decimals_on_hourly_and_plan_sheets(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    target = local_day(-1)
+    read.meter(-1, 0, by_hour={12: 1.234})
+    read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR, power_mw=0, by_hour={12: 1.240})
+    official_day(read, mapping, -1, energy={12: Decimal("1.230")})
+    noon = datetime.combine(target, time(12))
+
+    auto_response = read.client.get(
+        read.path("performance/export"),
+        {
+            "start_date": target.isoformat(),
+            "end_date": target.isoformat(),
+            "plan_mode": "automatic",
+        },
+        headers={"Accept-Language": "en"},
+    )
+    assert auto_response.status_code == 200, auto_response.content
+    auto_book = load_workbook(BytesIO(auto_response.content))
+    try:
+        daily, hourly, _basis = auto_book.worksheets
+        assert daily["B2"].number_format == "#,##0.00"
+        hourly_rows = list(hourly.iter_rows(min_row=2))
+        [noon_cells] = [cells for cells in hourly_rows if cells[0].value == noon]
+        assert [cell.value for cell in noon_cells[2:7]] == [1.234, 1.24, 1.23, 0.006, -0.004]
+        assert {cell.number_format for cell in noon_cells[2:7]} == {"#,##0.000"}
+    finally:
+        auto_book.close()
+
+    live_response = read.client.get(
+        read.path("performance/export"),
+        {
+            "start_date": target.isoformat(),
+            "end_date": target.isoformat(),
+            "plan_mode": "live",
+        },
+        headers={"Accept-Language": "en"},
+    )
+    assert live_response.status_code == 200, live_response.content
+    live_book = load_workbook(BytesIO(live_response.content))
+    try:
+        plan_sheet = live_book["First KGÜP"]
+        plan_rows = list(plan_sheet.iter_rows(min_row=2))
+        [plan_cells] = [cells for cells in plan_rows if cells[0].value == noon]
+        assert [cell.value for cell in plan_cells[1:5]] == [1.23, 1.234, 1.24, -0.002]
+        assert {cell.number_format for cell in plan_cells[1:5]} == {"#,##0.000"}
+    finally:
+        live_book.close()

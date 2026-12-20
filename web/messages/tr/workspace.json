@@ -235,6 +235,8 @@
         "limitAbovePanels": "Veriş sınırı panel gücünü aşıyor. İki değeri kontrol edin.",
         "ambiguousThousandsDot": "{typed} içindeki noktayı kontrol edin: {whole} {unit} için noktayı kaldırın ya da {decimal} {unit} olarak onaylayın.",
         "ambiguousThousandsComma": "{typed} içindeki virgülü kontrol edin: {whole} {unit} için virgülü kaldırın ya da {decimal} {unit} olarak onaylayın.",
+        "thousandsDotWholeOnly": "{typed} içindeki noktayı kontrol edin: {whole} {unit} için noktayı kaldırın.",
+        "thousandsCommaWholeOnly": "{typed} içindeki virgülü kontrol edin: {whole} {unit} için virgülü kaldırın.",
         "confirmWholeValue": "{whole} {unit} kullan",
         "confirmDecimalValue": "{decimal} {unit} kullan",
         "multiDotThousands": "{typed} içindeki noktaları kaldırın ({whole} yazın).",

@@ -69,7 +69,7 @@ export function InForceLayout({
             showShare &&
                 Number.isFinite(dc) &&
                 dc > 0 &&
-                `${format.hourly(dc * shareValue, units)}\u00a0${units.dc_power}`,
+                format.arrayPower(dc * shareValue, units),
             showShare && `${format.percent(shareValue, 2)}${badge(s.dc_share)}`,
             tilt !== null && `${t("tilt", { deg: fmt(tilt) })}${badge(s.tilt)}`,
             azimuth !== null &&

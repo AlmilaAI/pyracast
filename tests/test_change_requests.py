@@ -1,4 +1,5 @@
 import ast
+import struct
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -788,3 +789,68 @@ def test_pending_production_request_follows_basis_and_code_run_scope(
         )
     assert code_err.value.code == ErrorCode.REQUEST_CONFLICT
     assert str(DETAILS_CHANGED) in str(code_err.value)
+
+
+def test_production_proposal_approval_preserves_mwh_energy_bit_for_bit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = h10 + timedelta(hours=1)
+    exact_energy = 0.0010049999999999998
+    initial_rev = change_production(
+        *case.scope(case.system.member),
+        configuration_id=cfg.pk,
+        unit="MWh",
+        changes=[ProductionChange(h10, h11, None, "set", exact_energy)],
+    )["ids"][0]
+
+    proposer_client = Client()
+    proposer_client.force_login(case.proposer)
+    submit_url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}"
+        f"/plants/{case.plant.pk}/change-requests/production/"
+    )
+    submitted = proposer_client.post(
+        submit_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h10.isoformat(),
+                    "ends_at": h11.isoformat(),
+                    "expected_revision_id": initial_rev,
+                    "action": "set",
+                    "energy": exact_energy,
+                    "quality": "curtailed",
+                    "source": "operator",
+                }
+            ],
+            "reason": "Curtailed hour",
+            "idempotency_key": str(uuid4()),
+        },
+        content_type="application/json",
+    )
+    assert submitted.status_code == 201, submitted.content
+    request_id = submitted.json()["id"]
+
+    admin_client = Client()
+    admin_client.force_login(case.system.member)
+    detail_url = f"/api/tenants/{case.system.tenant.pk}/change-requests/{request_id}/"
+    detail = admin_client.get(detail_url)
+    assert detail.status_code == 200, detail.content
+    approved = admin_client.post(
+        detail_url + "approve/",
+        {"review_fingerprint": detail.json()["review_fingerprint"]},
+        content_type="application/json",
+    )
+    assert approved.status_code == 200, approved.content
+    saved = ProductionObservation.objects.get(
+        plant=case.plant, starts_at=h10, ends_at=h11, is_current=True
+    )
+    assert saved.quality == "curtailed"
+    assert struct.pack("!d", saved.energy_mwh) == struct.pack("!d", exact_energy)
