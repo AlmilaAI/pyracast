@@ -614,6 +614,7 @@ test("member outage reports remain proposals and use explicit action envelopes",
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        expected_return_on: null,
         effect: "unknown",
         stations_out: [],
         available_dc_mw: null,
@@ -2781,6 +2782,7 @@ function activeOutage(): OutageRow {
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        expected_return_on: null,
         effect: "unknown",
         stations_out: [],
         available_dc_mw: null,
@@ -5186,3 +5188,149 @@ test("coverage refusal in the change request panel offers to add the other quart
         ).toBeEnabled();
     }
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`the inbox shows Expected back on for partial outage proposals and clears it on resolve in ${language}`, async ({
+        page,
+    }) => {
+        const en = language === "en";
+        const words = partialWords[language];
+        const expectedLabel = en ? "Expected back on" : "Beklenen dönüş günü";
+        const dayBefore = en ? "16 Dec 2026" : "16 Aralık 2026";
+        const dayAfter = en ? "20 Dec 2026" : "20 Aralık 2026";
+        const account = await mockApi(page);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        const updateItem = {
+            ...proposal(31),
+            kind: "incident",
+            production_items: [],
+            status: "pending",
+            can_review: true,
+            decision_reason: "",
+            conflict: null,
+            incident: {
+                action: "update",
+                incident_id: 4,
+                expected_revision: 1,
+                values: {
+                    ...partialBefore,
+                    effect: "reduced_capacity",
+                    stations_out: [],
+                    available_dc_mw: 122,
+                    expected_return_on: "2026-12-20",
+                },
+                ends_at: null,
+                before: {
+                    ...partialBefore,
+                    effect: "reduced_capacity",
+                    stations_out: [],
+                    available_dc_mw: 122,
+                    expected_return_on: "2026-12-16",
+                },
+                applied_revision_id: null,
+            },
+        };
+        const resolveItem = {
+            ...proposal(32),
+            kind: "incident",
+            production_items: [],
+            status: "pending",
+            can_review: true,
+            decision_reason: "",
+            conflict: null,
+            incident: {
+                action: "resolve",
+                incident_id: 4,
+                expected_revision: 1,
+                values: null,
+                ends_at: "2026-12-15T21:00:00Z",
+                before: {
+                    ...partialBefore,
+                    effect: "reduced_capacity",
+                    stations_out: [],
+                    available_dc_mw: 122,
+                    expected_return_on: "2026-12-16",
+                },
+                applied_revision_id: null,
+            },
+        };
+        const fullItem = {
+            ...proposal(33),
+            kind: "incident",
+            production_items: [],
+            status: "pending",
+            can_review: true,
+            decision_reason: "",
+            conflict: null,
+            incident: {
+                action: "update",
+                incident_id: 5,
+                expected_revision: 1,
+                values: {
+                    ...partialBefore,
+                    effect: "plant_stopped",
+                    stations_out: [],
+                    available_dc_mw: null,
+                    expected_return_on: null,
+                },
+                ends_at: null,
+                before: {
+                    ...partialBefore,
+                    effect: "plant_stopped",
+                    stations_out: [],
+                    available_dc_mw: null,
+                    expected_return_on: null,
+                },
+                applied_revision_id: null,
+            },
+        };
+        await page.route("**/change-requests/?*", (route) =>
+            route.fulfill({ json: paged([updateItem, resolveItem, fullItem]) }),
+        );
+        for (const item of [updateItem, resolveItem, fullItem])
+            await page.route(`**/change-requests/${item.id}/`, (route) =>
+                route.fulfill({ json: item }),
+            );
+
+        await page.goto("/app/w/1/inbox/");
+        const detailRow = (id: number) =>
+            page
+                .locator(`#request-${id} .incident-proposal-values > div`)
+                .filter({
+                    has: page.locator("dt", { hasText: expectedLabel }),
+                });
+
+        // Open update proposal (first card) -> shows before and proposed expected days.
+        const cards = page.locator("article.inbox-card");
+        await cards
+            .nth(0)
+            .getByRole("button", { name: words.details, exact: true })
+            .click();
+        await expect(detailRow(31).locator("dd")).toHaveText(
+            words.value(dayBefore, dayAfter),
+        );
+
+        // Open resolve proposal (second card) -> shows before expected day cleared to —.
+        await cards
+            .nth(1)
+            .getByRole("button", { name: words.details, exact: true })
+            .click();
+        await expect(detailRow(32).locator("dd")).toHaveText(
+            words.value(dayBefore, "—"),
+        );
+
+        // Open full outage proposal (third card) -> hides Expected back on row.
+        await cards
+            .nth(2)
+            .getByRole("button", { name: words.details, exact: true })
+            .click();
+        await expect(
+            page.locator("#request-33 .incident-proposal-values"),
+        ).toBeVisible();
+        await expect(detailRow(33)).toHaveCount(0);
+    });
+}

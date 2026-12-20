@@ -8,6 +8,7 @@ import { expect, test } from "@playwright/test";
 import { ApiError, UnconfirmedError } from "../src/lib/api/errors";
 import {
     attemptPayload,
+    changedFields,
     INITIAL_OUTAGES,
     outageControls,
     reduceOutages,
@@ -34,6 +35,7 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        expected_return_on: null,
         effect,
         stations_out: [],
         available_dc_mw: null,
@@ -129,6 +131,7 @@ const valuesOf = (row: Outage): Values => ({
     notes: row.notes,
     starts_at: row.starts_at,
     ends_at: row.ends_at,
+    expected_return_on: row.expected_return_on,
     effect: row.effect,
     stations_out: row.stations_out,
     available_dc_mw: row.available_dc_mw,
@@ -1148,6 +1151,7 @@ test("a direct edit refused as stale ends as saved only when an unanswered try o
         { notes: "" },
         { starts_at: "2026-11-09T08:00:01Z" },
         { ends_at: "2026-11-09T10:30:00Z" },
+        { expected_return_on: "2026-11-16" },
         { effect: "reduced_capacity", stations_out: [], available_dc_mw: 2 },
         { stations_out: [3] },
         { stations_out: [3, 8] },
@@ -1575,4 +1579,58 @@ test("only a return for an active partial loss gets a return receipt", () => {
             null,
         ),
     ).toBeNull();
+});
+
+test("expected return day changes appear in stale diffs and expected_return placement hides the card resolve button", () => {
+    const base = outage(4, {
+        effect: "reduced_capacity",
+        available_dc_mw: 122,
+        expected_return_on: null,
+    });
+    const setDay = { ...base, expected_return_on: "2026-12-16" };
+    const movedDay = { ...base, expected_return_on: "2026-12-20" };
+    expect(changedFields(base, setDay)).toEqual(["expected_return_on"]);
+    expect(changedFields(setDay, movedDay)).toEqual(["expected_return_on"]);
+    expect(changedFields(setDay, base)).toEqual(["expected_return_on"]);
+    expect(changedFields(setDay, { ...setDay })).toEqual([]);
+
+    const due = outage(4, {
+        effect: "reduced_capacity",
+        available_dc_mw: 122,
+        expected_return_on: "2026-12-16",
+        open_loss_question: "expected_return",
+    });
+    expect(
+        openLossPlacement(due, {
+            propose: false,
+            hasCard: true,
+            timezone: "Europe/Istanbul",
+            today: "2026-12-16",
+        }),
+    ).toEqual({
+        upper: {
+            kind: "question",
+            question: "expected_return",
+            returnHeld: false,
+            link: null,
+        },
+        card: { showResolveAction: false, link: null, restingUntil: null },
+    });
+    expect(
+        openLossPlacement(
+            { ...due, pending_return_request_id: 9 },
+            {
+                propose: true,
+                hasCard: true,
+                timezone: "Europe/Istanbul",
+                today: "2026-12-16",
+            },
+        ),
+    ).toEqual({
+        upper: {
+            kind: "waiting_return",
+            link: { requestId: 9, purpose: "single" },
+        },
+        card: { showResolveAction: false, link: null, restingUntil: null },
+    });
 });

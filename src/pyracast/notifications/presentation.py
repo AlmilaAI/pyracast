@@ -5,7 +5,11 @@ from math import fsum
 from typing import Any, Literal, cast
 
 from pyracast.incidents.models import OutageEffect
-from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind
+from pyracast.incidents.open_losses import (
+    OpenLossPrompt,
+    OpenLossQuestionKind,
+    decode_optional_day,
+)
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.method_forecasts.issue_basis import ForecastBasis
@@ -309,6 +313,7 @@ def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
         question=OpenLossQuestionKind(cast(str, row["question"])),
         panels_mwp=None if panels is None else float(panels),
         stations_out_count=cast(int | None, row["stations_out_count"]),
+        expected_return_on=decode_optional_day(row.get("expected_return_on")),
     )
 
 

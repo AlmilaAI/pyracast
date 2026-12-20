@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -27,10 +28,12 @@ from pyracast.plants.models import Plant
 from pyracast.plants.production import plant_today
 
 REST_DAYS = timedelta(days=7)
+_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class OpenLossQuestionKind(models.TextChoices):
     STILL_SO = "still_so", "Still so"
+    EXPECTED_RETURN = "expected_return", "Expected return"
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,17 @@ class OpenLossQuestionState:
     kind: OpenLossQuestionKind | None
     next_ask_on: date | None
     latest_answer_id: int | None
+    expected_return_on: date | None = None
+
+
+def decode_optional_day(value: object) -> date | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError("A stored calendar day is not text.")
+    if not _ISO_DAY.match(value):
+        raise ValueError("A stored calendar day must be an ISO YYYY-MM-DD date.")
+    return date.fromisoformat(value)
 
 
 def is_open_partial(row: PlantIncident) -> bool:
@@ -76,31 +90,65 @@ def unchanged_loss_state_revisions(
     return tuple(suffix)
 
 
-def effective_latest_answer(suffix_answers: Sequence[OpenLossAnswer]) -> OpenLossAnswer | None:
-    return max(suffix_answers, key=lambda answer: (answer.answered_on, answer.pk), default=None)
+def effective_latest_answer(
+    suffix_answers: Sequence[OpenLossAnswer],
+    *,
+    current_revision_id: int | None = None,
+    expected_return_on: date | None = None,
+) -> OpenLossAnswer | None:
+    eligible = (
+        answer
+        for answer in suffix_answers
+        if current_revision_id is None
+        or answer.revision_id == current_revision_id
+        or expected_return_on is None
+        or expected_return_on > answer.answered_on
+    )
+    return max(eligible, key=lambda answer: (answer.answered_on, answer.pk), default=None)
 
 
 def evaluate_open_loss_question(
     *,
+    expected_return_on: date | None = None,
     latest_answer_on: date | None,
     latest_answer_id: int | None,
     today: date,
 ) -> OpenLossQuestionState:
+    effective_expected = (
+        expected_return_on
+        if expected_return_on is not None
+        and (latest_answer_on is None or latest_answer_on < expected_return_on)
+        else None
+    )
+    if effective_expected is not None and today >= effective_expected:
+        return OpenLossQuestionState(
+            kind=OpenLossQuestionKind.EXPECTED_RETURN,
+            expected_return_on=effective_expected,
+            next_ask_on=None,
+            latest_answer_id=latest_answer_id,
+        )
     if latest_answer_on is None:
         return OpenLossQuestionState(
             kind=OpenLossQuestionKind.STILL_SO,
+            expected_return_on=effective_expected,
             next_ask_on=None,
             latest_answer_id=None,
         )
-    resume_on = latest_answer_on + REST_DAYS
+    resume_on = (
+        latest_answer_on + REST_DAYS
+        if effective_expected is None
+        else min(latest_answer_on + REST_DAYS, effective_expected)
+    )
     if today < resume_on:
         return OpenLossQuestionState(
             kind=None,
+            expected_return_on=effective_expected,
             next_ask_on=resume_on,
             latest_answer_id=latest_answer_id,
         )
     return OpenLossQuestionState(
         kind=OpenLossQuestionKind.STILL_SO,
+        expected_return_on=effective_expected,
         next_ask_on=None,
         latest_answer_id=latest_answer_id,
     )
@@ -141,8 +189,13 @@ def current_open_loss_state(
     )
     suffix_by_incident, answers_by_incident = _load_suffix_answers({row.pk: revisions_desc})
     suffix = suffix_by_incident[row.pk]
-    latest = effective_latest_answer(answers_by_incident[row.pk])
+    latest = effective_latest_answer(
+        answers_by_incident[row.pk],
+        current_revision_id=suffix[0].pk,
+        expected_return_on=row.expected_return_on,
+    )
     state = evaluate_open_loss_question(
+        expected_return_on=row.expected_return_on,
         latest_answer_on=None if latest is None else latest.answered_on,
         latest_answer_id=None if latest is None else latest.pk,
         today=plant_today(plant, now),
@@ -150,24 +203,50 @@ def current_open_loss_state(
     return suffix[0], state
 
 
+def latest_open_loss_answer_id(plant: Plant, incident_id: int) -> int | None:
+    row = PlantIncident.objects.filter(pk=incident_id, plant=plant).first()
+    if row is None or not is_open_partial(row):
+        return None
+    revisions_desc = list(
+        IncidentRevision.objects.filter(incident=row, revision__lte=row.revision).order_by(
+            "-revision"
+        )
+    )
+    suffix_by_incident, answers_by_incident = _load_suffix_answers({row.pk: revisions_desc})
+    suffix = suffix_by_incident[row.pk]
+    latest = effective_latest_answer(
+        answers_by_incident[row.pk],
+        current_revision_id=suffix[0].pk,
+        expected_return_on=row.expected_return_on,
+    )
+    return None if latest is None else latest.pk
+
+
 def open_loss_states_for_incidents(
     plant: Plant, rows: Sequence[PlantIncident], now: datetime
 ) -> dict[int, OpenLossQuestionState]:
-    revision_by_incident = {row.pk: row.revision for row in rows if is_open_partial(row)}
-    if not revision_by_incident:
+    row_by_incident = {row.pk: row for row in rows if is_open_partial(row)}
+    if not row_by_incident:
         return {}
-    by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in revision_by_incident}
-    for revision in IncidentRevision.objects.filter(incident_id__in=revision_by_incident).order_by(
+    by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in row_by_incident}
+    for revision in IncidentRevision.objects.filter(incident_id__in=row_by_incident).order_by(
         "incident_id", "-revision"
     ):
-        if revision.revision <= revision_by_incident[revision.incident_id]:
+        if revision.revision <= row_by_incident[revision.incident_id].revision:
             by_incident[revision.incident_id].append(revision)
-    _suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident)
+    suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident)
     today = plant_today(plant, now)
     states: dict[int, OpenLossQuestionState] = {}
     for incident_id, suffix_answers in answers_by_incident.items():
-        latest = effective_latest_answer(suffix_answers)
+        row = row_by_incident[incident_id]
+        suffix = suffix_by_incident[incident_id]
+        latest = effective_latest_answer(
+            suffix_answers,
+            current_revision_id=suffix[0].pk,
+            expected_return_on=row.expected_return_on,
+        )
         states[incident_id] = evaluate_open_loss_question(
+            expected_return_on=row.expected_return_on,
             latest_answer_on=None if latest is None else latest.answered_on,
             latest_answer_id=None if latest is None else latest.pk,
             today=today,
@@ -182,6 +261,7 @@ class OpenLossPrompt:
     question: OpenLossQuestionKind
     panels_mwp: float | None = None
     stations_out_count: int | None = None
+    expected_return_on: date | None = None
 
 
 def open_loss_prompts_known_at(
@@ -190,7 +270,7 @@ def open_loss_prompts_known_at(
     if known_at.utcoffset() is None:
         raise ValueError("An aware instant is required.")
     zone = ZoneInfo(timezone)
-    active: list[tuple[datetime, int, OutageEffect, int | None, float | None]] = []
+    active: list[tuple[datetime, int, OutageEffect, int | None, float | None, date | None]] = []
     for revision in _newest_revisions(plant_id, known_at):
         with decoding("incident_revision", revision.pk):
             data = decode_recorded(revision)
@@ -203,6 +283,7 @@ def open_loss_prompts_known_at(
             if effect not in PARTIAL_EFFECTS:
                 continue
             starts_at = decode_instant(data["starts_at"])
+            expected_return_on = decode_optional_day(data.get("expected_return_on"))
             if effect == OutageEffect.STATIONS_OUT:
                 stations_out = decode_stations(data["stations_out"])
                 if not stations_out:
@@ -215,7 +296,16 @@ def open_loss_prompts_known_at(
                     raise ValueError("A panel capacity loss has no available panel capacity.")
                 stations_count = None
                 panels_mwp = float(panels)
-            active.append((starts_at, revision.incident_id, effect, stations_count, panels_mwp))
+            active.append(
+                (
+                    starts_at,
+                    revision.incident_id,
+                    effect,
+                    stations_count,
+                    panels_mwp,
+                    expected_return_on,
+                )
+            )
     if not active:
         return ()
     active.sort(key=lambda item: (item[0], item[1]))
@@ -225,12 +315,18 @@ def open_loss_prompts_known_at(
         incident_id__in=incident_ids, created_at__lte=known_at
     ).order_by("incident_id", "-revision"):
         by_incident[revision.incident_id].append(revision)
-    _suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident, known_at=known_at)
+    suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident, known_at=known_at)
     today = known_at.astimezone(zone).date()
     prompts: list[OpenLossPrompt] = []
-    for starts_at, incident_id, effect, stations_count, panels_mwp in active:
-        latest = effective_latest_answer(answers_by_incident[incident_id])
+    for starts_at, incident_id, effect, stations_count, panels_mwp, expected_return_on in active:
+        suffix = suffix_by_incident[incident_id]
+        latest = effective_latest_answer(
+            answers_by_incident[incident_id],
+            current_revision_id=suffix[0].pk,
+            expected_return_on=expected_return_on,
+        )
         state = evaluate_open_loss_question(
+            expected_return_on=expected_return_on,
             latest_answer_on=None if latest is None else latest.answered_on,
             latest_answer_id=None if latest is None else latest.pk,
             today=today,
@@ -243,6 +339,11 @@ def open_loss_prompts_known_at(
                     question=state.kind,
                     panels_mwp=panels_mwp,
                     stations_out_count=stations_count,
+                    expected_return_on=(
+                        state.expected_return_on
+                        if state.kind == OpenLossQuestionKind.EXPECTED_RETURN
+                        else None
+                    ),
                 )
             )
     return tuple(prompts)

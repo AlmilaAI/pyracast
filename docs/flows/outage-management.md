@@ -16,35 +16,38 @@ is in [outage-detection.md](outage-detection.md).
 - Forecast (today and later) and Outages name each open partial loss with an active question. Forecast
   filters before paging; Outages gathers all pages and puts active questions first. While asked, its card
   keeps editing and cancellation without repeating the return action or link. While resting, the question
-  hides (leaving no empty heading); its Outages card notes the next-ask day quietly and keeps the return
-  action (`Back in service` / `Propose return`) from the day after the start in plant time. An open return
-  form stays mounted if the loss goes to rest while its revision stays eligible.
-- For an administrator (or editing support visit), “Still so” records an append-only `OpenLossAnswer`
-  (`POST .../still-open/`) without writing a revision or changing any forecast. The question rests seven
-  plant calendar days and returns on day eight at plant-local midnight. The focused receipt names the loss
-  and next-ask day and clears once that answer no longer governs. The hold follows the recorded loss state
-  (`effect`, `starts_at`, `ends_at`, `cancelled_at`, `stations_out`, `available_dc_mw`): metadata edits,
-  unchanged proposals, restores within seven days and configuration switches keep it without extending it;
-  any loss-state change, return, cancellation or reopen ends it without resurrecting earlier answers. A
-  read-only support visit is refused (`403 support_read_only`) once through the support strip (focusing the
-  editing switch), keeps the question unchanged and writes nothing.
-- For a viewer, “Still so” rereads without writing and acknowledges the revision for this visit only, noting
-  that only an administrator's answer is saved. Both pages keep a failed check (including an uncertain save
-  whose follow-up read also fails) beside its question for retry while leaving the list refresh banner to its
-  own owner. A conflict notice stands inside its loss card without repeating the title while the card stays
-  listed, or above with the title once it leaves.
-- Only a viewer's own pending return (a resolution or an edit with an end day) replaces the question
-  with a receipt and approval link (and stays visible above the cards even while the loss rests). A pending
-  edit without an end or a cancellation holds new proposals but keeps “Still so” while asked. If a newer
-  change also waits, Outages labels its link on the card separately from the latest return above. A decision
-  or withdrawal reveals the remaining pending proposals on refresh.
-- Recording a return from either the question or the editor shows one receipt for that record.
-  The viewer's receipt takes focus once beside the matching approval link. If the first refresh
-  cannot show that link, the receipt names the record instead. Once the link appears, later
-  refreshes show only the current proposal, if any.
-  The administrator's receipt gives the morning forecast cutoff once (05:40 UTC, 08:40 in Istanbul).
-  Later changes wait until the next morning. Returns default to today in plant time, but a partial
-  outage starting today can first end tomorrow because it covers whole days.
+  hides (leaving no empty heading); its Outages card notes the next-ask day and keeps `Back in service` /
+  `Propose return` from the day after the start in plant time. An open return form stays mounted if the
+  loss goes to rest while its revision stays eligible.
+- For an administrator (or editing support visit), “Still so” and “Not yet” append an `OpenLossAnswer`
+  (`POST .../still-open/`) without writing a revision or changing forecasts. The question rests seven
+  plant days (or until an earlier expected return day), returning at plant-local midnight. The focused
+  receipt names the loss and next-ask day and clears once that answer no longer governs. The hold follows
+  the recorded loss state (`effect`, `starts_at`, `ends_at`, `cancelled_at`, `stations_out`,
+  `available_dc_mw`): metadata or expected-day edits, unchanged proposals, restores within seven days and
+  configuration switches keep it without extending it, while a new expected day wakes on that day; any
+  loss-state edit, return, cancellation or reopen ends it without resurrecting earlier answers. Read-only
+  support visits get one refusal (`403 support_read_only`) at the support strip editing switch, write
+  nothing and leave the question unchanged.
+- An open partial outage (or its create/edit proposal) may carry an optional expected return day after
+  its first day out; closed, full and unknown-effect records hold none, and resolving or cancelling
+  clears it. Forecasts never read it and nothing auto-closes a record. On that day, both pages ask if it
+  is back in service, prefill the return form with that day without submitting it, and offer “Not yet”
+  (which consumes the passed day for an administrator and rests seven plant days; stale edits or
+  proposals carrying the consumed day are refused). Entering a new expected day after “Not yet” keeps the
+  hold until that day.
+- For a viewer, “Still so” and “Not yet” reread without writing and confirm the revision and question for
+  this visit only. Failed checks (including uncertain saves whose follow-up read fails) stay beside the
+  question for retry while the list refresh banner keeps its own owner. Conflict notices sit inside the
+  card without repeating its title while listed, or above with the title once unlisted.
+- Only a viewer's own pending return replaces the question with a receipt and approval link (staying
+  visible even while resting). Pending edits without an end or cancellations hold new proposals while
+  keeping the active question; if a newer change also waits, Outages labels its card link separately.
+  Decisions or withdrawals reveal remaining pending proposals on refresh.
+- Recording a return shows one receipt. The viewer's focuses once beside the matching approval link (or
+  names the record if the first refresh cannot show the link). The administrator's states the morning
+  forecast cutoff once (05:40 UTC, 08:40 Istanbul); later changes wait until next morning. Returns default
+  to today in plant time, except a partial loss starting today can first end tomorrow.
 - Detection only proposes candidates; an administrator confirms one, links it to an outage or rejects it.
   Reviewed candidates never change.
 - A candidate confirmed as or linked to a partial outage does not cover a further loss on the days that

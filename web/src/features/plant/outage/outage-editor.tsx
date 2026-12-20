@@ -37,7 +37,7 @@ import {
 } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { plantMidnight } from "@/lib/outage-days";
+import { dayAfter, plantMidnight } from "@/lib/outage-days";
 import { Cutoff } from "./cutoff";
 import { ProposalReason } from "./proposal-reason";
 import { isPartial, type Effect } from "@/lib/outages";
@@ -238,6 +238,15 @@ export function outageValues(
         throw new DisplayError(
             t(partial ? "backAfterFirstDay" : "resolutionAfterStart"),
         );
+    const expectedReturnOn =
+        partial && !ends ? formText(data, "expected_return_on") || null : null;
+    if (
+        expectedReturnOn &&
+        expectedReturnOn <= toPlantInput(starts, timezone).slice(0, 10)
+    )
+        throw new ApiError(t("backAfterFirstDay"), {
+            fields: { expected_return_on: t("backAfterFirstDay") },
+        });
     const kind = INCIDENT_KINDS.find((value) => value === data.get("kind"));
     if (!kind) throw new DisplayError(t("chooseAValidOutageType"));
     const stations =
@@ -261,6 +270,7 @@ export function outageValues(
         notes: serverTrim(formText(data, "notes")),
         starts_at: starts,
         ends_at: ends,
+        expected_return_on: expectedReturnOn,
         effect,
         stations_out: stations,
         available_dc_mw:
@@ -380,6 +390,9 @@ export function OutageFields({
         )?.toISOString(),
         ends: instant(outage?.ends_at ?? candidate?.ends_at)?.toISOString(),
     }));
+    const [expectedReturnOn, setExpectedReturnOn] = useState(
+        outage?.expected_return_on ?? "",
+    );
     const partial = isPartial(effect);
     // The fields of the other effect are mounted again from this draft, so a change of effect keeps the entered period.
     const edit = (end: keyof typeof period) => (value: string) => {
@@ -455,6 +468,18 @@ export function OutageFields({
                             onEdit={edit("ends")}
                         />
                     </div>
+                    {!period.ends && (
+                        <Field
+                            label={t("expectedBackOn")}
+                            name="expected_return_on"
+                            type="date"
+                            value={expectedReturnOn}
+                            min={startDay ? dayAfter(startDay) : undefined}
+                            onChange={(event) =>
+                                setExpectedReturnOn(event.currentTarget.value)
+                            }
+                        />
+                    )}
                     {!candidate && (
                         <Cutoff lead={t("backdateHelp")} time={morningUpdate} />
                     )}

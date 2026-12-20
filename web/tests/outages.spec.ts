@@ -264,8 +264,11 @@ async function workspace(
                     revision: Number(incident?.revision) + 1,
                 };
                 const update = route.request().method() === "PUT";
+                const finished =
+                    path.endsWith("/cancel/") || path.endsWith("/resolve/");
                 incident = {
                     ...incident,
+                    ...(finished ? { expected_return_on: null } : {}),
                     ...(update && !incident?.ends_at
                         ? { declared_configuration_id: configuration.id }
                         : {}),
@@ -1211,6 +1214,7 @@ function listedOutage(
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        expected_return_on: null,
         effect: "unknown",
         stations_out: [],
         available_dc_mw: null,
@@ -2547,7 +2551,177 @@ test("a viewer's stations record is sent as a proposal with plant days", async (
             available_dc_mw: null,
             starts_at: PARTIAL_START,
             ends_at: null,
+            expected_return_on: null,
         },
     });
     expect(state.incident()).toBeNull();
+});
+
+for (const language of ["en", "tr"] as const) {
+    test(`expected return day appears only for open partial outages, renders on the card and clears on return in ${language}`, async ({
+        page,
+    }) => {
+        const en = language === "en";
+        const state = await workspace(page, false, { language });
+        await page
+            .getByRole("button", {
+                name: en ? "Outages" : "Kesintiler",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByRole("button", {
+                name: en ? "Report outage" : "Kesinti bildir",
+                exact: true,
+            })
+            .click();
+        const editor = page.getByRole("region", {
+            name: en ? "Report outage" : "Kesinti bildir",
+        });
+        const expectedField = editor.getByLabel(
+            en
+                ? "Expected back on (if known)"
+                : "Beklenen dönüş günü (biliyorsanız)",
+            { exact: true },
+        );
+        const effect = editor.getByLabel(en ? "Effect" : "Etki", {
+            exact: true,
+        });
+        // Hidden for full outage (default) and unknown effect.
+        await expect(expectedField).toHaveCount(0);
+        await effect.selectOption("unknown");
+        await expect(expectedField).toHaveCount(0);
+
+        // Shown for open partial outage with min = day after first day and no max.
+        await effect.selectOption("reduced_capacity");
+        await editor
+            .getByLabel(en ? "Title" : "Başlık", { exact: true })
+            .fill("Panel repair");
+        await editor
+            .getByLabel(en ? "First day out" : "Devre dışı ilk gün", {
+                exact: true,
+            })
+            .fill("2026-11-03");
+        await expect(expectedField).toBeVisible();
+        await expect(expectedField).toHaveAttribute("min", "2026-11-04");
+        await expect(expectedField).not.toHaveAttribute("max");
+        await expectedField.fill("2026-11-20");
+
+        // Hiding via end date or effect switch preserves draft when returning to open partial.
+        const endField = editor.getByLabel(
+            en
+                ? "Back in service on (optional)"
+                : "Yeniden devrede olduğu gün (isteğe bağlı)",
+            { exact: true },
+        );
+        await endField.fill("2026-11-08");
+        await expect(expectedField).toHaveCount(0);
+        await endField.fill("");
+        await expect(expectedField).toHaveValue("2026-11-20");
+        await effect.selectOption("plant_stopped");
+        await expect(expectedField).toHaveCount(0);
+        await effect.selectOption("reduced_capacity");
+        await expect(expectedField).toHaveValue("2026-11-20");
+
+        await editor
+            .getByLabel(
+                en
+                    ? "Panel capacity still in service (MWp)"
+                    : "Devrede kalan panel gücü (MWp)",
+            )
+            .fill("4");
+        await editor
+            .getByRole("button", {
+                name: en ? "Save" : "Kaydet",
+                exact: true,
+            })
+            .click();
+
+        const cardLine = en
+            ? "Expected back on: 20 Nov 2026"
+            : "Beklenen dönüş günü: 20 Kasım 2026";
+        await expect(page.getByText(cardLine, { exact: true })).toBeVisible();
+        expect(state.incident()).toMatchObject({
+            effect: "reduced_capacity",
+            expected_return_on: "2026-11-20",
+        });
+
+        // Stale edit diff displays the changed expected return day in formatted prose.
+        await page
+            .getByRole("button", {
+                name: en ? "Edit outage" : "Kesintiyi düzenle",
+                exact: true,
+            })
+            .click();
+        state.elsewhere({ expected_return_on: "2026-11-25" });
+        await page
+            .getByRole("region", {
+                name: en ? "Edit outage" : "Kesintiyi düzenle",
+            })
+            .getByRole("button", {
+                name: en ? "Save" : "Kaydet",
+                exact: true,
+            })
+            .click();
+        const staleRow = en
+            ? "Expected back on: 20 Nov 2026 → 25 Nov 2026"
+            : "Beklenen dönüş günü: 20 Kasım 2026 → 25 Kasım 2026";
+        await expect(page.getByText(staleRow, { exact: true })).toBeVisible();
+        await page
+            .getByRole("button", {
+                name: en ? "Discard my change" : "Değişikliğimi bırak",
+                exact: true,
+            })
+            .click();
+
+        // Resolving clears expected_return_on and hides the card line.
+        await page
+            .getByRole("button", {
+                name: en ? "Back in service" : "Yeniden devrede",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByRole("button", {
+                name: en ? "Save return" : "Dönüşü kaydet",
+                exact: true,
+            })
+            .click();
+        await expect(
+            page.getByText(
+                en
+                    ? "Expected back on: 25 Nov 2026"
+                    : "Beklenen dönüş günü: 25 Kasım 2026",
+                { exact: true },
+            ),
+        ).toHaveCount(0);
+    });
+}
+
+test("a viewer proposal carries expected_return_on for an open partial outage", async ({
+    page,
+}) => {
+    const state = await workspace(page, false, { role: "viewer" });
+    await openStationsForm(page);
+    await page.getByLabel("First day out", { exact: true }).fill("2026-11-03");
+    await page
+        .getByLabel("Expected back on (if known)", { exact: true })
+        .fill("2026-11-20");
+    await page
+        .getByRole("checkbox", { name: "Station 3", exact: true })
+        .check();
+    await page
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect.poll(() => state.proposals().length).toBe(1);
+    expect(state.proposals()[0]).toMatchObject({
+        action: "create",
+        values: {
+            effect: "stations_out",
+            stations_out: [3],
+            starts_at: PARTIAL_START,
+            ends_at: null,
+            expected_return_on: "2026-11-20",
+        },
+    });
 });

@@ -325,6 +325,7 @@ const VALUE_FIELDS = [
     "title",
     "starts_at",
     "ends_at",
+    "expected_return_on",
     "effect",
     "stations_out",
     "available_dc_mw",

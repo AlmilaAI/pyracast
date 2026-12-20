@@ -69,6 +69,14 @@ msgid "%(state)s since %(day)s"
 msgstr "%(day)s tarihinden beri %(state)s"
 
 #, python-format
+msgid ""
+"%(state)s. %(expected_day)s was given as the expected return. Is it back in "
+"service?"
+msgstr ""
+"%(state)s. %(expected_day)s dönüş günü olarak girilmişti. Yeniden devrede "
+"mi?"
+
+#, python-format
 msgid "%(state)s. Still out?"
 msgstr "%(state)s. Hâlâ devre dışı mı?"
 

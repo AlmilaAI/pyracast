@@ -133,6 +133,7 @@ export function OutageCard({
 }) {
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
+    const format = useFormat();
     const label = useLabel();
     const cancellation = useRef<HTMLDetailsElement>(null);
     const summary = useRef<HTMLElement>(null);
@@ -150,6 +151,15 @@ export function OutageCard({
             <p>{label("OutageEffect", outage.effect)}</p>
             <OutagePeriod outage={outage} timezone={timezone} />
             <OutageEffect outage={outage} />
+            {outage.status === "active" &&
+                isPartial(outage.effect) &&
+                outage.expected_return_on && (
+                    <p>
+                        {t("expectedBackOnLine", {
+                            day: format.day(outage.expected_return_on),
+                        })}
+                    </p>
+                )}
             {outage.notes && <p>{outage.notes}</p>}
             {restingNote && <p className="fine">{restingNote}</p>}
             {configurationChanged && (

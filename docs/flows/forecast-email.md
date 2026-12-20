@@ -46,22 +46,21 @@ Daily recipients and timing (`src/pyracast/notifications/`).
 - Each day states the assumed state before full outages and the issue's recorded capacity, limit,
   meter point and history; spreadsheets combine identical notes and split differing history dates.
   Each active open partial loss whose question is not resting gets one record-true prompt (even
-  without a forecast), without titles, notes or station numbers, and one sign-in Outages link.
+  without a forecast), without titles, notes or station numbers, and one Outages link; when an
+  optional expected return day arrives, the prompt adds only that day (never changing any forecast).
   Damaged evidence logs a fault and omits affected text; other non-database open-loss failures on
   first preparation log `notification_open_loss_prompt_failed` and omit prompts and link.
   Composition follows `forecast_interval_minutes` (default `60`), freezes it in
   `prepared_message["report_context"]`, adds `15-minute values` for quarter days with a matching
   attachment line, and notes incomplete days.
-- Prepared content freezes for retries. Retry refresh only drops questions answered or closed since
-  the freeze, keeping frozen subject, footer, due line and attachment; any non-database failure logs
-  `notification_open_loss_refresh_failed` and sends the frozen mail unchanged. An overdue retry, or
-  one in a later morning, discards the freeze and composes again.
-- An attempt is counted and committed before the email is composed, so an email that kills its worker
-  while composing still ends failed instead of coming back forever; only a wait for the morning forecast
-  spends none.
-- Deletion cancels waiting mail. The sender's delivery lock defers purge, preserving late
-  results. Restore resumes future slots only.
-- An address placed in Bcc never appears in To or Cc: the composed message is checked against the placement
-  before sending, and a mismatch skips the email.
-- `pyracast preview_forecast_email` sends the exact scheduled composition to the platform administrator's own
+- Prepared content freezes for retries. Retry refresh only drops questions answered, closed or
+  rescheduled since the freeze, keeping frozen subject, footer, due line and attachment; any
+  non-database failure logs `notification_open_loss_refresh_failed` and sends the frozen mail
+  unchanged. Overdue retries or later mornings discard the freeze and compose again.
+- An attempt is counted and committed before composing, so a worker crash ends failed instead of
+  looping; waiting for the morning forecast spends none.
+- Deletion cancels waiting mail; the sender's delivery lock defers purge. Restore resumes future
+  slots only.
+- Bcc addresses never appear in To or Cc; a mismatch skips the email before sending.
+- `pyracast preview_forecast_email` sends the scheduled composition to the platform administrator's
   verified primary address and writes nothing.

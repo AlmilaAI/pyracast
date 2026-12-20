@@ -6,7 +6,7 @@ from django.db.models import F, Q
 
 from pyracast.db import choices_check
 from pyracast.energy import ENERGY_MAX_MWH
-from pyracast.incidents.models import IncidentKind, OutageEffect, effect_shape
+from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentKind, OutageEffect, effect_shape
 from pyracast.plants.models import ObservationQuality
 
 
@@ -163,6 +163,7 @@ class IncidentChange(models.Model):
     notes = models.CharField(max_length=2000, blank=True)
     starts_at = models.DateTimeField(null=True)
     ends_at = models.DateTimeField(null=True)
+    expected_return_on = models.DateField(null=True)
     effect = models.CharField(max_length=20, choices=OutageEffect, blank=True)
     stations_out = ArrayField(models.PositiveSmallIntegerField(), default=list)
     available_dc_mw = models.FloatField(null=True)
@@ -222,5 +223,10 @@ class IncidentChange(models.Model):
                 )
                 | Q(action__in=INCIDENT_EDITS) & effect_shape(),
                 name="%(class)s_effect_shape_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(expected_return_on__isnull=True)
+                | Q(action__in=INCIDENT_EDITS, ends_at__isnull=True, effect__in=PARTIAL_EFFECTS),
+                name="%(class)s_expected_return_chk",
             ),
         )

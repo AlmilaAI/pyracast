@@ -21,6 +21,7 @@ from pyracast.change_requests.models import (
 )
 from pyracast.errors import UNEXPECTED
 from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.open_losses import latest_open_loss_answer_id
 from pyracast.incidents.operations import prepare_incident, prepare_incident_finish
 from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.capacity import details as capacity_details
@@ -51,6 +52,7 @@ INCIDENT_FIELDS = (
     "notes",
     "starts_at",
     "ends_at",
+    "expected_return_on",
     "effect",
     "stations_out",
     "available_dc_mw",
@@ -368,6 +370,8 @@ def review_context(
             .order_by("pk")
             .values_list("pk", "revision")
         )
+        if change.incident_id is not None:
+            context["open_loss_answer_id"] = latest_open_loss_answer_id(plant, change.incident_id)
     return context
 
 

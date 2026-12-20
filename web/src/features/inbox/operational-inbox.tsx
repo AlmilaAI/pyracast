@@ -1428,12 +1428,20 @@ function IncidentProposal({
         "kind",
         "starts_at",
         "ends_at",
+        "expected_return_on",
         "effect",
         "stations_out",
         "available_dc_mw",
         "notes",
     ] as const;
     const usedBy = (field: (typeof fields)[number]) => {
+        if (field === "expected_return_on")
+            return (
+                isPartial(before?.effect) ||
+                isPartial(proposed?.effect) ||
+                before?.expected_return_on != null ||
+                proposed?.expected_return_on != null
+            );
         const effect = EFFECT_FIELDS[field as keyof typeof EFFECT_FIELDS];
         return (
             !effect || before?.effect === effect || proposed?.effect === effect
@@ -1453,6 +1461,7 @@ function IncidentProposal({
         if (name === "effect") return label("OutageEffect", value as Effect);
         if (name === "starts_at" || name === "ends_at")
             return format.zonedTime(value, timezone);
+        if (name === "expected_return_on") return format.day(value);
         if (name === "kind")
             return label("IncidentKind", value as IncidentKind);
         return value || MISSING;
@@ -1474,9 +1483,12 @@ function IncidentProposal({
                 <dl className="incident-proposal-values">
                     {fields.filter(usedBy).map((field) => {
                         const proposedValue =
-                            field === "ends_at" && incident.action === "resolve"
+                            incident.action === "resolve" && field === "ends_at"
                                 ? incident.ends_at
-                                : proposed?.[field];
+                                : incident.action === "resolve" &&
+                                    field === "expected_return_on"
+                                  ? null
+                                  : proposed?.[field];
                         const fieldLabel =
                             field === "starts_at"
                                 ? t("starts")
