@@ -47,14 +47,15 @@ Daily recipients and timing (`src/pyracast/notifications/`).
   meter point and history; spreadsheets combine identical notes and split differing history dates.
   Each active open partial loss whose question is not resting gets one record-true prompt (even
   without a forecast), without titles, notes or station numbers, and one sign-in Outages link.
-  Damaged evidence logs a fault and omits affected text. Composition follows
-  `forecast_interval_minutes` (default `60` per day), freezes it in
+  Damaged evidence logs a fault and omits affected text; other non-database open-loss failures on
+  first preparation log `notification_open_loss_prompt_failed` and omit prompts and link.
+  Composition follows `forecast_interval_minutes` (default `60`), freezes it in
   `prepared_message["report_context"]`, adds `15-minute values` for quarter days with a matching
-  attachment line, and notes incomplete days as missing for part of the day.
-- Prepared content is frozen for retries. Retry refresh may only drop questions answered or closed
-  after the freeze, keeping frozen subject, footer, due line and attachment; any non-database
-  failure logs `notification_open_loss_refresh_failed` and sends the frozen mail unchanged. An
-  overdue retry, or one in a later morning, discards the freeze and composes again.
+  attachment line, and notes incomplete days.
+- Prepared content freezes for retries. Retry refresh only drops questions answered or closed since
+  the freeze, keeping frozen subject, footer, due line and attachment; any non-database failure logs
+  `notification_open_loss_refresh_failed` and sends the frozen mail unchanged. An overdue retry, or
+  one in a later morning, discards the freeze and composes again.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker
   while composing still ends failed instead of coming back forever; only a wait for the morning forecast
   spends none.

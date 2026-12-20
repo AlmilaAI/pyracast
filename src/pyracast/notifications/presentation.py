@@ -312,6 +312,10 @@ def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
     )
 
 
+def open_loss_prompts(rows: Sequence[Mapping[str, Any]]) -> tuple[OpenLossPrompt, ...]:
+    return tuple(_open_loss_prompt(row) for row in rows)
+
+
 def present_report(
     context: dict[str, object],
     *,
@@ -340,9 +344,8 @@ def present_report(
         tenant_id=cast(int, context["tenant_id"]),
         workspace_name=cast(str, context["workspace_name"]),
         region_id=cast(int, context["region_id"]),
-        open_losses=tuple(
-            _open_loss_prompt(row)
-            for row in cast(list[Mapping[str, Any]], context.get("open_losses", []))
+        open_losses=open_loss_prompts(
+            cast(list[Mapping[str, Any]], context.get("open_losses", []))
         ),
         plant_name=cast(str, context["plant_name"]),
         show_plant_id=cast(bool, context["show_plant_id"]),

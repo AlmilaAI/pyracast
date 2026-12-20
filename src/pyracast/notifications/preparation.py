@@ -17,7 +17,7 @@ from pyracast.notifications.models import (
     PreparedMessageFormat,
     PreparedMessageKind,
 )
-from pyracast.notifications.presentation import report_summary
+from pyracast.notifications.presentation import open_loss_prompts, report_summary
 from pyracast.notifications.reminder_notice import due_line, reminder_footer_for
 from pyracast.notifications.reminder_slot import (
     method_waiting,
@@ -25,13 +25,20 @@ from pyracast.notifications.reminder_slot import (
     slot_days,
     update_slot,
 )
-from pyracast.notifications.rendering import ForecastMail, render_forecast_bodies
+from pyracast.notifications.rendering import (
+    EMPTY_LOSS_PROMPT,
+    ForecastMail,
+    format_open_loss_prompt,
+    render_forecast_bodies,
+)
 from pyracast.notifications.report_data import (
+    isolate_open_loss_prompt,
     report_context,
     report_plant,
     serialize_open_loss_prompt,
 )
 from pyracast.notifications.send_window import next_check, overdue
+from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.intervals import plant_forecast_interval
 from pyracast.plants.models import MethodIssue, Plant
 from pyracast.update_clock import morning_of
@@ -189,21 +196,40 @@ def _refresh_open_losses(
                 ),
                 subject=cast(str, payload["subject"]),
             )
+        updated_payload: dict[str, object] = {
+            **payload,
+            "body": rendered["body"],
+            "html": rendered["html"],
+            "report_context": updated_context,
+        }
+        NotificationDelivery.objects.filter(
+            pk=delivery.pk, transmit_started_at__isnull=True
+        ).update(prepared_message=updated_payload)
     except DatabaseError:
         raise
     except Exception as error:
         log_failure(logger, "notification_open_loss_refresh_failed", error, delivery_id=delivery.pk)
         return
-    updated_payload: dict[str, object] = {
-        **payload,
-        "body": rendered["body"],
-        "html": rendered["html"],
-        "report_context": updated_context,
-    }
-    NotificationDelivery.objects.filter(pk=delivery.pk, transmit_started_at__isnull=True).update(
-        prepared_message=updated_payload
-    )
     delivery.prepared_message = updated_payload
+
+
+def _prepare_loss_prompt(
+    delivery: NotificationDelivery, context: Mapping[str, object]
+) -> Mapping[str, object] | None:
+    raw_losses = cast(list[Mapping[str, Any]], context.get("open_losses", []))
+    units = DisplayUnits.from_payload(cast(Mapping[str, Any] | None, context.get("display_units")))
+    mail = ForecastMail(
+        footer="",
+        plant_url="",
+        outages_url=outages_url(delivery.schedule.region),
+    )
+
+    def format_prompt() -> Mapping[str, object]:
+        prompts = open_loss_prompts(raw_losses)
+        with translation.override(delivery.language):
+            return format_open_loss_prompt(prompts, units, mail)
+
+    return isolate_open_loss_prompt(delivery.pk, format_prompt, None)
 
 
 def prepare_delivery(delivery: NotificationDelivery, now: datetime) -> None:
@@ -220,6 +246,10 @@ def _freeze(
 ) -> None:
     delivery.snapshot, delivery.method_issue = None, prepared.issue
     context = prepared.context
+    loss_prompt = _prepare_loss_prompt(delivery, context)
+    if loss_prompt is None:
+        context = {**context, "open_losses": []}
+        loss_prompt = EMPTY_LOSS_PROMPT
     tomorrow = cast(list[dict[str, object]], context["days"])[1]
     normal = cast(dict[str, object] | None, tomorrow["normal"])
     message = render_message(
@@ -227,6 +257,7 @@ def _freeze(
         context,
         prepared_at=prepared_at,
         stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
+        loss_prompt=loss_prompt,
     )
     with translation.override(delivery.language):
         frozen_due_line = due_line(delivery)

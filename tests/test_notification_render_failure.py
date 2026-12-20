@@ -450,3 +450,354 @@ def test_open_loss_refresh_database_failure_aborts_preparation_and_retries_after
     delivery.refresh_from_db()
     assert (delivery.status, delivery.attempts) == ("sent", 2)
     assert len(sent) == 1
+
+
+def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from base64 import b64decode
+
+    from django.db.models.query import QuerySet
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.incidents.open_losses import OpenLossQuestionKind
+    from pyracast.incidents.operations import record_open_loss_answer, save_incident
+    from pyracast.irradiance import local_day_bounds
+    from tests.support.method_issues import count_stations
+
+    system, _ = configured()
+    facts = enroll_reminder(system, monkeypatch)
+    plant = facts.plant
+    zone = system.region.timezone
+    earliest_issue_at = SLOT - timedelta(days=1)
+    count_stations(plant, system.admin, earliest_issue_at - timedelta(hours=2))
+    monkeypatch.setattr("django.utils.timezone.now", lambda: earliest_issue_at - timedelta(hours=1))
+    loss = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="inverter",
+        title="Station outage",
+        notes="",
+        starts_at=local_day_bounds(TODAY - timedelta(days=2), zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    issue(facts, TODAY, earliest_issue_at, 40)
+    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    (delivery_id,) = enqueue_due(SLOT)
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
+    prepare_without_wait(delivery, SLOT)
+    delivery.refresh_from_db()
+    frozen = delivery.prepared_message
+    assert frozen is not None
+    assert frozen["format"] == "xlsx"
+    assert "attachment_base64" in frozen
+
+    monkeypatch.setattr("django.utils.timezone.now", lambda: SLOT + timedelta(minutes=1))
+    record_open_loss_answer(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=loss.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+
+    original_update = QuerySet.update
+    write_attempts = 0
+
+    def fail_refresh_write(self: QuerySet[NotificationDelivery], **kwargs: object) -> int:
+        nonlocal write_attempts
+        if self.model is NotificationDelivery and "prepared_message" in kwargs:
+            write_attempts += 1
+            raise RuntimeError("Refresh payload write failed before SQL.")
+        return original_update(self, **kwargs)
+
+    monkeypatch.setattr(QuerySet, "update", fail_refresh_write)
+    caplog.clear()
+    with replying(lambda _: None) as sent:
+        assert jobs.process_notification(delivery.pk, SLOT + timedelta(minutes=2))
+    assert write_attempts == 1
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.forecast_kind != "unavailable"
+    assert delivery.prepared_message == frozen
+    assert len(sent) == 1
+    delivered = sent[0]
+    assert isinstance(delivered, EmailMultiAlternatives)
+    assert str(delivered.subject) == frozen["subject"]
+    assert str(delivered.body) == frozen["body"]
+    assert str(delivered.alternatives[0][0]) == frozen["html"]
+    ((attachment_name, attachment_bytes, _mime),) = delivered.attachments
+    assert attachment_name == frozen["attachment_name"]
+    assert attachment_bytes == b64decode(frozen["attachment_base64"])
+    assert "This email contains no figures." not in str(delivered.body)
+    assert f"notification_open_loss_refresh_failed delivery_id={delivery.pk}" in caplog.text
+    assert "notification_preparation_failed" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "failure_target",
+    [
+        "pyracast.notifications.report_data.open_loss_prompts_known_at",
+        "pyracast.notifications.report_data.serialize_open_loss_prompt",
+        "pyracast.notifications.rendering._loss_state",
+        "pyracast.notifications.rendering._loss_line",
+        "pyracast.notifications.rendering._loss_prompt",
+    ],
+)
+def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failure_target: str,
+) -> None:
+    from openpyxl.writer import excel
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.incidents.models import OpenLossAnswer
+    from pyracast.incidents.open_losses import OpenLossQuestionKind
+    from pyracast.incidents.operations import record_open_loss_answer, save_incident
+    from pyracast.irradiance import local_day_bounds
+    from tests.support.method_email import WorkbookZip
+    from tests.support.method_issues import count_stations
+
+    write_data = excel.ExcelWriter.write_data
+
+    def stable_write(writer: excel.ExcelWriter) -> None:
+        writer.workbook.properties.created = SLOT.replace(tzinfo=None)
+        writer.workbook.properties.modified = SLOT.replace(tzinfo=None)
+        write_data(writer)
+
+    monkeypatch.setattr(excel, "ZipFile", WorkbookZip)
+    monkeypatch.setattr(excel.ExcelWriter, "write_data", stable_write)
+
+    system, _ = configured()
+    facts = enroll_reminder(system, monkeypatch)
+    plant = facts.plant
+    zone = system.region.timezone
+    earliest_issue_at = SLOT - timedelta(days=1)
+    count_stations(plant, system.admin, earliest_issue_at - timedelta(hours=2))
+    monkeypatch.setattr("django.utils.timezone.now", lambda: earliest_issue_at - timedelta(hours=1))
+    loss = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="inverter",
+        title="Station outage",
+        notes="",
+        starts_at=local_day_bounds(TODAY - timedelta(days=2), zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    issue(facts, TODAY, earliest_issue_at, 40)
+    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+
+    # Capture the exact no-question control of this delivery by delivering with the loss resting.
+    monkeypatch.setattr("django.utils.timezone.now", lambda: SLOT - timedelta(minutes=5))
+    record_open_loss_answer(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=loss.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    (control_id,) = enqueue_due(SLOT)
+    with replying(lambda _: None) as control_sent:
+        assert jobs.process_notification(control_id, SLOT)
+    assert len(control_sent) == 1
+    control = control_sent[0]
+    assert isinstance(control, EmailMultiAlternatives)
+    control_html = str(control.alternatives[0][0])
+    ((control_name, control_xlsx, _control_mime),) = control.attachments
+    assert "/outages/" not in str(control.body)
+    assert "/outages/" not in control_html
+
+    NotificationDelivery.objects.filter(pk=control_id).delete()
+    OpenLossAnswer.objects.filter(revision__incident=loss).delete()
+
+    (delivery_id,) = enqueue_due(SLOT)
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
+
+    def broken(*args: object, **kwargs: object) -> object:
+        raise RuntimeError(f"Injected failure in {failure_target}.")
+
+    monkeypatch.setattr(failure_target, broken)
+    caplog.clear()
+    with replying(lambda _: None) as sent:
+        assert jobs.process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert delivery.forecast_kind != "unavailable"
+    assert delivery.prepared_message is not None
+    assert delivery.prepared_message["format"] == "xlsx"
+    assert delivery.prepared_message["report_context"]["open_losses"] == []
+    assert len(sent) == 1
+    delivered = sent[0]
+    assert isinstance(delivered, EmailMultiAlternatives)
+    delivered_html = str(delivered.alternatives[0][0])
+    ((delivered_name, delivered_xlsx, _delivered_mime),) = delivered.attachments
+    assert str(delivered.subject) == str(control.subject)
+    assert str(delivered.body) == str(control.body)
+    assert delivered_html == control_html
+    assert delivered_name == control_name
+    assert delivered_xlsx == control_xlsx
+    assert "/outages/" not in str(delivered.body)
+    assert "/outages/" not in delivered_html
+    assert "This email contains no figures." not in str(delivered.body)
+    assert caplog.text.count(f"notification_open_loss_prompt_failed delivery_id={delivery.pk}") == 1
+    assert "notification_preparation_failed" not in caplog.text
+
+
+def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind
+    from pyracast.incidents.operations import record_open_loss_answer, save_incident
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.notifications import report_data
+    from tests.support.method_issues import count_stations
+
+    system, _ = configured()
+    facts = enroll_reminder(system, monkeypatch)
+    plant = facts.plant
+    zone = system.region.timezone
+    earliest_issue_at = SLOT - timedelta(days=1)
+    count_stations(plant, system.admin, earliest_issue_at - timedelta(hours=2))
+    monkeypatch.setattr("django.utils.timezone.now", lambda: earliest_issue_at - timedelta(hours=1))
+    first_loss = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="inverter",
+        title="First station outage",
+        notes="",
+        starts_at=local_day_bounds(TODAY - timedelta(days=2), zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="inverter",
+        title="Second station outage",
+        notes="",
+        starts_at=local_day_bounds(TODAY - timedelta(days=1), zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[5],
+        available_dc_mw=None,
+    )
+    issue(facts, TODAY, earliest_issue_at, 40)
+    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+
+    # 1. DatabaseError during first-preparation open-loss lookup propagates and retries after lease.
+    (db_delivery_id,) = enqueue_due(SLOT)
+    db_delivery = NotificationDelivery.objects.get(pk=db_delivery_id)
+    original_prompts = report_data.open_loss_prompts_known_at
+    db_failures = [OperationalError("Database unavailable during open-loss lookup.")]
+
+    def fail_db_once(plant_id: int, known_at: datetime, tz_name: str) -> tuple[OpenLossPrompt, ...]:
+        if db_failures:
+            raise db_failures.pop()
+        return original_prompts(plant_id, known_at, tz_name)
+
+    monkeypatch.setattr(report_data, "open_loss_prompts_known_at", fail_db_once)
+    monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
+    caplog.clear()
+    with replying(lambda _: None) as sent:
+        with pytest.raises(OperationalError):
+            jobs.process_notification(db_delivery.pk, SLOT)
+        db_delivery.refresh_from_db()
+        assert (db_delivery.status, db_delivery.attempts, db_delivery.prepared_message) == (
+            "sending",
+            1,
+            None,
+        )
+        assert "notification_open_loss_prompt_failed" not in caplog.text
+        lease_end = db_delivery.lease_expires_at
+        assert lease_end is not None
+        assert not jobs.process_notification(db_delivery.pk, lease_end)
+        db_delivery.refresh_from_db()
+        assert db_delivery.status == "retry"
+        assert jobs.process_notification(db_delivery.pk, db_delivery.available_at)
+    assert len(sent) == 1
+    assert "/outages/" in str(sent[0].body)
+    NotificationDelivery.objects.filter(pk=db_delivery_id).delete()
+
+    # 2. A non-question failure (workbook failure) with active open losses still reaches
+    # notification_preparation_failed and freezes the plain unavailable notice.
+    (wb_delivery_id,) = enqueue_due(SLOT)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(
+            "pyracast.notifications.rendering.build_workbook",
+            lambda _report: (_ for _ in ()).throw(RuntimeError("Workbook failed.")),
+        )
+        caplog.clear()
+        with replying(lambda _: None) as wb_sent:
+            assert jobs.process_notification(wb_delivery_id, SLOT)
+    wb_delivery = NotificationDelivery.objects.get(pk=wb_delivery_id)
+    assert wb_delivery.forecast_kind == "unavailable"
+    assert wb_delivery.prepared_message is not None
+    assert wb_delivery.prepared_message["format"] == "plain"
+    assert "This email contains no figures." in str(wb_sent[0].body)
+    assert f"notification_preparation_failed delivery_id={wb_delivery_id}" in caplog.text
+    assert "notification_open_loss_prompt_failed" not in caplog.text
+    NotificationDelivery.objects.filter(pk=wb_delivery_id).delete()
+
+    # 3. On a retry refresh, a formatting failure keeps BOTH frozen questions intact (D2) instead
+    # of stripping unanswered questions.
+    (retry_delivery_id,) = enqueue_due(SLOT)
+    retry_delivery = NotificationDelivery.objects.get(pk=retry_delivery_id)
+    prepare_without_wait(retry_delivery, SLOT)
+    retry_delivery.refresh_from_db()
+    frozen = retry_delivery.prepared_message
+    assert frozen is not None
+    assert len(frozen["report_context"]["open_losses"]) == 2
+
+    monkeypatch.setattr("django.utils.timezone.now", lambda: SLOT + timedelta(minutes=1))
+    record_open_loss_answer(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=first_loss.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    with monkeypatch.context() as scoped:
+        scoped.setattr(
+            "pyracast.notifications.rendering._loss_line",
+            lambda _prompt, _units: (_ for _ in ()).throw(RuntimeError("Formatting broke.")),
+        )
+        caplog.clear()
+        with replying(lambda _: None) as retry_sent:
+            assert jobs.process_notification(retry_delivery.pk, SLOT + timedelta(minutes=2))
+    retry_delivery.refresh_from_db()
+    assert retry_delivery.status == "sent"
+    assert retry_delivery.prepared_message == frozen
+    assert len(retry_delivery.prepared_message["report_context"]["open_losses"]) == 2
+    assert str(retry_sent[0].body) == frozen["body"]
+    assert f"notification_open_loss_refresh_failed delivery_id={retry_delivery.pk}" in caplog.text
+    assert "notification_open_loss_prompt_failed" not in caplog.text
+    assert "notification_preparation_failed" not in caplog.text
