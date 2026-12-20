@@ -1,8 +1,10 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
+
+from django.db.models.fields.json import KeyTextTransform
 
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.incidents.models import OutageEffect, PlantIncident
@@ -145,13 +147,13 @@ def incident_forecast_impact(
     issues = list(
         eligible_live_issues(plant, today=today)
         .select_related("facts")
+        .annotate(meter_known_by_raw=KeyTextTransform("meter_known_by", "inputs"))
         .only(
             "id",
             "plant_id",
             "target_date",
             "reference_at",
             "slot_at",
-            "inputs",
             "facts__history_from",
         )
         .order_by("target_date", "reference_at", "slot_at", "pk")
@@ -187,7 +189,9 @@ def incident_forecast_impact(
         rep = call_issues[0]
         call_days = tuple(sorted({r.target_date for r in call_issues}))
         key = call_key_for_issue(rep, zone)
-        inputs_map: Mapping[str, object] = rep.inputs if isinstance(rep.inputs, dict) else {}
+        inputs_map: dict[str, object] = (
+            {"meter_known_by": rep.meter_known_by_raw} if rep.meter_known_by_raw is not None else {}
+        )
         effective_meter_end = recorded_meter_window_end(
             rep.reference_at, inputs_map, call_days, zone
         )

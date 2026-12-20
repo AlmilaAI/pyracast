@@ -40,7 +40,7 @@ from .forecast_update_scope import (
     FORECAST_UPDATE_MAX_ATTEMPTS,
     CallKey,
     DueCall,
-    assess_plant_due_calls,
+    assess_single_call,
     eligible_call_issues,
     plant_is_update_eligible,
 )
@@ -173,10 +173,7 @@ def _stops_at_slot(row: MethodIssue) -> tuple[IncidentEvidence, ...]:
 
 
 def _current_due_for_key(plant: Plant, key: CallKey, now: datetime) -> DueCall | None:
-    for item in assess_plant_due_calls(plant, now):
-        if item.call_key == key:
-            return item
-    return None
+    return assess_single_call(plant, key, now)
 
 
 def _release_superseded(row: ForecastUpdateState, now: datetime) -> None:

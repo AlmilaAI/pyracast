@@ -46,6 +46,8 @@ logger = logging.getLogger(__name__)
 PAST_TRAINING_TAIL_DAYS = 31
 FORECAST_UPDATE_MAX_ATTEMPTS = 5
 _MALFORMED_EVIDENCE_ERRORS = (KeyError, TypeError, ValueError, LookupError, DamagedStoredDataError)
+_ISSUE_DEFERRED_BLOBS = ("payloads", "outage_scenarios", "steps", "stages", "diagnostics")
+_VERSION_DEFERRED_BLOBS = ("payloads", "steps", "stages", "diagnostics")
 _FORECAST_SNAPSHOT_FIELDS = (
     "starts_at",
     "ends_at",
@@ -160,6 +162,7 @@ def eligible_call_issues(
     candidates = list(
         eligible_live_issues(plant, today=today)
         .filter(reference_at=call_key.reference_at, slot_at=call_key.slot_at)
+        .defer(*_ISSUE_DEFERRED_BLOBS)
         .select_related("configuration", "facts", "capacity")
         .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
         .order_by("target_date", "pk")
@@ -763,6 +766,428 @@ def _safe_refused_call(
     )
 
 
+def _latest_versions_by_issue(
+    plant: Plant, issue_ids: Sequence[int]
+) -> dict[int, MethodIssueVersion]:
+    return {
+        version.issue_id: version
+        for version in (
+            MethodIssueVersion.objects.filter(plant=plant, issue_id__in=issue_ids)
+            .defer(*_VERSION_DEFERRED_BLOBS)
+            .select_related("capacity")
+            .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
+            .order_by("issue_id", "-version_number")
+            .distinct("issue_id")
+        )
+    }
+
+
+def _evaluate_call(
+    plant: Plant,
+    key: CallKey,
+    call_issues: Sequence[MethodIssue],
+    *,
+    now: datetime,
+    today: date,
+    zone: str,
+    measurement_basis: str,
+    current_cap: PlantCapacity,
+    current_cap_rows: tuple[Row, ...],
+    current_incidents: tuple[IncidentEvidence, ...],
+    current_layouts: LayoutSeries,
+    current_facts: EffectiveSeries,
+    latest_version_by_issue: Mapping[int, MethodIssueVersion],
+    refusals_by_issue: Mapping[int, set[tuple[str, str]]],
+    cap_rows_cache: dict[int, tuple[Row, ...]],
+    layouts_cache: dict[int, LayoutSeries],
+    cap_history_cache: dict[int, list[PlantCapacity]],
+    inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]],
+    revision_cache: dict[int, IncidentEvidence],
+) -> tuple[DueCall | None, RefusedCall | None, str | None]:
+    rep = call_issues[0]
+    try:
+        validated_calls = _validate_call_evidence(call_issues)
+        target_days = _recorded_target_days(call_issues, zone)
+        rep_call = validated_calls[0]
+        max_meter_end, _ = local_day_bounds(min(target_days), zone)
+        effective_meter_end = min(max_meter_end, rep_call.window.end)
+    except _MALFORMED_EVIDENCE_ERRORS as exc:
+        logger.warning(
+            "forecast_update_malformed_evidence plant_id=%s call_scope=%s slot_at=%s error_type=%s",
+            plant.pk,
+            key.call_scope,
+            key.slot_at.isoformat(),
+            type(exc).__name__,
+        )
+        malformed_ref = _safe_refused_call(
+            key,
+            call_issues,
+            current_cap_rows=current_cap_rows,
+            current_incidents=current_incidents,
+            current_layouts=current_layouts,
+            current_facts=current_facts,
+            measurement_basis=measurement_basis,
+            zone=zone,
+            today=today,
+            reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
+            detail=f"malformed_recorded_inputs:{type(exc).__name__}",
+        )
+        if all(
+            (
+                malformed_ref.target_call_fingerprint,
+                malformed_ref.day_fingerprints[r.target_date],
+            )
+            in refusals_by_issue.get(r.pk, ())
+            for r in call_issues
+        ):
+            return None, None, malformed_ref.target_call_fingerprint
+        return None, malformed_ref, None
+
+    if rep.capacity_id not in cap_rows_cache:
+        cap_rows_cache[rep.capacity_id] = capacity_rows(rep.capacity)
+        layouts_cache[rep.capacity_id] = effective_layouts_series(cap_rows_cache[rep.capacity_id])
+    issue_cap_rows = cap_rows_cache[rep.capacity_id]
+    issue_layouts = layouts_cache[rep.capacity_id]
+
+    latest_versions = [latest_version_by_issue.get(row.pk) for row in call_issues]
+    rep_version = latest_versions[0]
+
+    target_fp = call_fingerprint(
+        key,
+        target_days,
+        capacity_rows_list=current_cap_rows,
+        history_from=rep.facts.history_from,
+        incidents=current_incidents,
+        effective_meter_end=effective_meter_end,
+        zone=zone,
+        measurement_basis=measurement_basis,
+        layouts_series=current_layouts,
+        facts_series=current_facts,
+    )
+    day_fps = {
+        row.target_date: day_fingerprint(
+            row.target_date,
+            capacity_rows_list=current_cap_rows,
+            history_from=rep.facts.history_from,
+            incidents=current_incidents,
+            zone=zone,
+            measurement_basis=measurement_basis,
+            layouts_series=current_layouts,
+            facts_series=current_facts,
+        )
+        for row in call_issues
+    }
+
+    # Already committed at target_fp for every target issue in the call.
+    if all(ver is not None and ver.call_fingerprint == target_fp for ver in latest_versions):
+        return None, None, None
+
+    # Already permanently refused at (target_fp, day_fp) for every target issue in the call.
+    if all(
+        (target_fp, day_fps[row.target_date]) in refusals_by_issue.get(row.pk, ())
+        for row in call_issues
+    ):
+        return None, None, target_fp
+
+    # Detect incompatible history bounds before any covering lookup outside either history.
+    current_start = _history_start(rep.facts.history_from, current_cap_rows)
+    issue_start = _history_start(rep.facts.history_from, issue_cap_rows)
+    if (
+        current_start != issue_start
+        or current_cap_rows[0].first_day > min(target_days)
+        or issue_cap_rows[0].first_day > min(target_days)
+    ):
+        return (
+            None,
+            _safe_refused_call(
+                key,
+                call_issues,
+                current_cap_rows=current_cap_rows,
+                current_incidents=current_incidents,
+                current_layouts=current_layouts,
+                current_facts=current_facts,
+                measurement_basis=measurement_basis,
+                zone=zone,
+                today=today,
+                reason=ForecastUpdateRefusalReason.HISTORY_START_CHANGED,
+                detail="history_start_changed",
+            ),
+            None,
+        )
+
+    call_first = current_start
+    call_history_start, _ = local_day_bounds(call_first, zone)
+    _, call_target_end = local_day_bounds(max(target_days), zone)
+
+    try:
+        as_issued_incidents = _baseline_incidents_for_call(
+            plant.pk,
+            rep,
+            None,
+            history_start_at=call_history_start,
+            target_end_at=call_target_end,
+            effective_meter_end=effective_meter_end,
+            revision_cache=revision_cache,
+        )
+        if rep_version is not None:
+            if rep_version.capacity_id not in cap_rows_cache:
+                cap_rows_cache[rep_version.capacity_id] = capacity_rows(rep_version.capacity)
+                layouts_cache[rep_version.capacity_id] = effective_layouts_series(
+                    cap_rows_cache[rep_version.capacity_id]
+                )
+            baseline_cap_rows = cap_rows_cache[rep_version.capacity_id]
+            baseline_layouts = layouts_cache[rep_version.capacity_id]
+            baseline_incidents = _baseline_incidents_for_call(
+                plant.pk,
+                rep,
+                rep_version,
+                history_start_at=call_history_start,
+                target_end_at=call_target_end,
+                effective_meter_end=effective_meter_end,
+                revision_cache=revision_cache,
+            )
+        else:
+            baseline_cap_rows = issue_cap_rows
+            baseline_layouts = issue_layouts
+            baseline_incidents = as_issued_incidents
+    except _MALFORMED_EVIDENCE_ERRORS as exc:
+        logger.warning(
+            "forecast_update_malformed_evidence plant_id=%s call_scope=%s slot_at=%s error_type=%s",
+            plant.pk,
+            key.call_scope,
+            key.slot_at.isoformat(),
+            type(exc).__name__,
+        )
+        return (
+            None,
+            _safe_refused_call(
+                key,
+                call_issues,
+                current_cap_rows=current_cap_rows,
+                current_incidents=current_incidents,
+                current_layouts=current_layouts,
+                current_facts=current_facts,
+                measurement_basis=measurement_basis,
+                zone=zone,
+                today=today,
+                reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
+                detail=f"malformed_recorded_inputs:{type(exc).__name__}",
+            ),
+            None,
+        )
+
+    as_issued_facts = effective_facts_series(
+        issue_cap_rows, as_issued_incidents, zone, measurement_basis
+    )
+    as_issued_fp = call_fingerprint(
+        key,
+        target_days,
+        capacity_rows_list=issue_cap_rows,
+        history_from=rep.facts.history_from,
+        incidents=as_issued_incidents,
+        effective_meter_end=effective_meter_end,
+        zone=zone,
+        measurement_basis=measurement_basis,
+        layouts_series=issue_layouts,
+        facts_series=as_issued_facts,
+    )
+    if all(ver is None for ver in latest_versions) and target_fp == as_issued_fp:
+        return None, None, None
+
+    baseline_facts = (
+        as_issued_facts
+        if rep_version is None
+        else effective_facts_series(baseline_cap_rows, baseline_incidents, zone, measurement_basis)
+    )
+
+    direct_changed_days = [
+        day
+        for day in target_days
+        if _direct_day_changed(
+            day,
+            before_layouts=baseline_layouts,
+            after_layouts=current_layouts,
+            before_facts=baseline_facts,
+            after_facts=current_facts,
+        )
+    ]
+
+    before_exclusions = clipped_meter_exclusions(
+        baseline_incidents, call_history_start, effective_meter_end
+    )
+    after_exclusions = clipped_meter_exclusions(
+        current_incidents, call_history_start, effective_meter_end
+    )
+    layout_spans, fact_spans, excl_spans = effective_changed_spans(
+        before_layouts=baseline_layouts,
+        after_layouts=current_layouts,
+        before_facts=baseline_facts,
+        after_facts=current_facts,
+        before_exclusions=before_exclusions,
+        after_exclusions=after_exclusions,
+        first_day=call_first,
+        last_day=max(target_days),
+        zone=zone,
+    )
+    changed_spans = [*layout_spans, *fact_spans, *excl_spans]
+
+    is_forward = max(target_days) >= today
+    auto_candidate = any(_is_automatic_candidate(row, zone) for row in call_issues)
+    if is_forward:
+        lane = ForecastUpdateLane.FORWARD
+        if any(day in (today, today + timedelta(days=1)) for day in direct_changed_days):
+            priority_band = 0
+        else:
+            priority_band = 1
+    else:
+        lane = ForecastUpdateLane.BACKGROUND
+        is_direct = bool(direct_changed_days)
+        is_tail = (not is_direct) and any(
+            span_start < day <= span_end + timedelta(days=PAST_TRAINING_TAIL_DAYS)
+            for day in target_days
+            for span_start, span_end in changed_spans
+        )
+        if not is_direct and not is_tail:
+            return None, None, None
+        priority_band = (2 if auto_candidate else 4) if is_direct else (3 if auto_candidate else 5)
+
+    cap_only_facts = bool(
+        _series_changed_spans(
+            effective_facts_series(baseline_cap_rows, (), zone, measurement_basis),
+            effective_facts_series(current_cap_rows, (), zone, measurement_basis),
+            first_day=call_first,
+            last_day=max(target_days),
+        )
+    )
+    cap_changed = bool(layout_spans) or cap_only_facts
+    outage_changed = bool(excl_spans) or bool(
+        _series_changed_spans(
+            effective_facts_series(current_cap_rows, baseline_incidents, zone, measurement_basis),
+            current_facts,
+            first_day=call_first,
+            last_day=max(target_days),
+        )
+    )
+    if outage_changed:
+        reason = IssueVersionReason.OUTAGE_RECORD
+    elif cap_changed:
+        reason = IssueVersionReason.CAPACITY_RECORD
+    else:
+        reason = IssueVersionReason.OUTAGE_RECORD
+
+    call_incidents = [
+        row
+        for row in current_incidents
+        if _overlaps(row, call_history_start, max(effective_meter_end, call_target_end))
+    ]
+    baseline_cap_rev = (
+        rep_version.capacity.revision if rep_version is not None else rep.capacity.revision
+    )
+    derived_due_since = _target_due_since(
+        plant.pk,
+        cutoff=now,
+        baseline_cap_rev=baseline_cap_rev,
+        current_cap_rev=current_cap.revision,
+        baseline_incidents=baseline_incidents,
+        current_incidents=current_incidents,
+        call_first=call_first,
+        last_target_day=max(target_days),
+        call_history_start=call_history_start,
+        effective_meter_end=effective_meter_end,
+        call_target_end=call_target_end,
+        zone=zone,
+        measurement_basis=measurement_basis,
+        cap_history_cache=cap_history_cache,
+        cap_rows_cache=cap_rows_cache,
+        layouts_cache=layouts_cache,
+        inc_revs_cache=inc_revs_cache,
+    )
+    return (
+        DueCall(
+            call_key=key,
+            lane=lane,
+            priority_band=priority_band,
+            focus_date=max(target_days),
+            automatic_candidate=auto_candidate,
+            target_call_fingerprint=target_fp,
+            reason=reason,
+            target_days=target_days,
+            issue_ids=tuple(row.pk for row in call_issues),
+            day_fingerprints=day_fps,
+            incident_revision_ids=tuple(sorted(row.revision_id for row in call_incidents)),
+            capacity=current_cap,
+            due_since=derived_due_since,
+        ),
+        None,
+        None,
+    )
+
+
+def assess_single_call(
+    plant: Plant,
+    key: CallKey,
+    now: datetime,
+    *,
+    today_date: date | None = None,
+) -> DueCall | None:
+    if not plant_is_update_eligible(plant) or (config := plant.current_configuration) is None:
+        return None
+    measurement_basis = config.measurement_basis
+    current_cap = latest_capacity(plant.pk, as_of=now)
+    if current_cap is None:
+        return None
+    current_cap_rows = capacity_rows(current_cap)
+    zone = plant.region.timezone
+    today = now.astimezone(ZoneInfo(zone)).date() if today_date is None else today_date
+
+    call_issues = eligible_call_issues(plant, key, today=today)
+    if not call_issues:
+        return None
+
+    issue_ids = [row.pk for row in call_issues]
+    latest_version_by_issue = _latest_versions_by_issue(plant, issue_ids)
+    refusals_by_issue: dict[int, set[tuple[str, str]]] = defaultdict(set)
+    for issue_id, call_fp, day_fp in MethodIssueRefusal.objects.filter(
+        plant=plant, issue_id__in=issue_ids
+    ).values_list("issue_id", "call_fingerprint", "day_fingerprint"):
+        refusals_by_issue[issue_id].add((call_fp, day_fp))
+
+    earliest_history = min(
+        min(row.facts.history_from, current_cap_rows[0].first_day) for row in call_issues
+    )
+    latest_target = max(row.target_date for row in call_issues)
+    call_start, _ = local_day_bounds(earliest_history, zone)
+    _, call_end = local_day_bounds(max(latest_target, earliest_history), zone)
+    current_incidents = select_incidents(plant.pk, call_start, call_end, now)
+    current_layouts = effective_layouts_series(current_cap_rows)
+    current_facts = effective_facts_series(
+        current_cap_rows, current_incidents, zone, measurement_basis
+    )
+
+    due_item, _refused_item, _retained = _evaluate_call(
+        plant,
+        key,
+        call_issues,
+        now=now,
+        today=today,
+        zone=zone,
+        measurement_basis=measurement_basis,
+        current_cap=current_cap,
+        current_cap_rows=current_cap_rows,
+        current_incidents=current_incidents,
+        current_layouts=current_layouts,
+        current_facts=current_facts,
+        latest_version_by_issue=latest_version_by_issue,
+        refusals_by_issue=refusals_by_issue,
+        cap_rows_cache={current_cap.pk: current_cap_rows},
+        layouts_cache={current_cap.pk: current_layouts},
+        cap_history_cache={},
+        inc_revs_cache={},
+        revision_cache={row.revision_id: row for row in current_incidents},
+    )
+    return due_item
+
+
 def assess_plant_calls(
     plant: Plant,
     now: datetime,
@@ -795,7 +1220,8 @@ def assess_plant_calls(
             pair_filter |= Q(reference_at=ref_at, slot_at=slot_at)
         base_qs = base_qs.filter(pair_filter)
     issues = list(
-        base_qs.select_related("configuration", "facts", "capacity")
+        base_qs.defer(*_ISSUE_DEFERRED_BLOBS)
+        .select_related("configuration", "facts", "capacity")
         .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
         .order_by("reference_at", "slot_at", "target_date", "pk")
     )
@@ -803,14 +1229,7 @@ def assess_plant_calls(
         return PlantAssessment((), (), {})
 
     issue_ids = [row.pk for row in issues]
-    versions_by_issue: dict[int, list[MethodIssueVersion]] = defaultdict(list)
-    for version in (
-        MethodIssueVersion.objects.filter(plant=plant, issue_id__in=issue_ids)
-        .select_related("capacity")
-        .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
-        .order_by("issue_id", "-version_number")
-    ):
-        versions_by_issue[version.issue_id].append(version)
+    latest_version_by_issue = _latest_versions_by_issue(plant, issue_ids)
 
     refusals_by_issue: dict[int, set[tuple[str, str]]] = defaultdict(set)
     for issue_id, call_fp, day_fp in MethodIssueRefusal.objects.filter(
@@ -846,325 +1265,33 @@ def assess_plant_calls(
     refused: list[RefusedCall] = []
     retained_refused: dict[CallKey, str] = {}
     for key, call_issues in grouped.items():
-        rep = call_issues[0]
-        try:
-            validated_calls = _validate_call_evidence(call_issues)
-            target_days = _recorded_target_days(call_issues, zone)
-            rep_call = validated_calls[0]
-            max_meter_end, _ = local_day_bounds(min(target_days), zone)
-            effective_meter_end = min(max_meter_end, rep_call.window.end)
-        except _MALFORMED_EVIDENCE_ERRORS as exc:
-            logger.warning(
-                "forecast_update_malformed_evidence plant_id=%s call_scope=%s slot_at=%s "
-                "error_type=%s",
-                plant.pk,
-                key.call_scope,
-                key.slot_at.isoformat(),
-                type(exc).__name__,
-            )
-            malformed_ref = _safe_refused_call(
-                key,
-                call_issues,
-                current_cap_rows=current_cap_rows,
-                current_incidents=current_incidents,
-                current_layouts=current_layouts,
-                current_facts=current_facts,
-                measurement_basis=measurement_basis,
-                zone=zone,
-                today=today,
-                reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
-                detail=f"malformed_recorded_inputs:{type(exc).__name__}",
-            )
-            if all(
-                (
-                    malformed_ref.target_call_fingerprint,
-                    malformed_ref.day_fingerprints[r.target_date],
-                )
-                in refusals_by_issue[r.pk]
-                for r in call_issues
-            ):
-                retained_refused[key] = malformed_ref.target_call_fingerprint
-            else:
-                refused.append(malformed_ref)
-            continue
-
-        if rep.capacity_id not in cap_rows_cache:
-            cap_rows_cache[rep.capacity_id] = capacity_rows(rep.capacity)
-            layouts_cache[rep.capacity_id] = effective_layouts_series(
-                cap_rows_cache[rep.capacity_id]
-            )
-        issue_cap_rows = cap_rows_cache[rep.capacity_id]
-        issue_layouts = layouts_cache[rep.capacity_id]
-
-        latest_versions = [
-            versions_by_issue[row.pk][0] if versions_by_issue[row.pk] else None
-            for row in call_issues
-        ]
-        rep_version = latest_versions[0]
-
-        target_fp = call_fingerprint(
+        due_item, refused_item, retained_fp = _evaluate_call(
+            plant,
             key,
-            target_days,
-            capacity_rows_list=current_cap_rows,
-            history_from=rep.facts.history_from,
-            incidents=current_incidents,
-            effective_meter_end=effective_meter_end,
+            call_issues,
+            now=now,
+            today=today,
             zone=zone,
             measurement_basis=measurement_basis,
-            layouts_series=current_layouts,
-            facts_series=current_facts,
-        )
-        day_fps = {
-            row.target_date: day_fingerprint(
-                row.target_date,
-                capacity_rows_list=current_cap_rows,
-                history_from=rep.facts.history_from,
-                incidents=current_incidents,
-                zone=zone,
-                measurement_basis=measurement_basis,
-                layouts_series=current_layouts,
-                facts_series=current_facts,
-            )
-            for row in call_issues
-        }
-
-        # Already committed at target_fp for every target issue in the call.
-        if all(ver is not None and ver.call_fingerprint == target_fp for ver in latest_versions):
-            continue
-
-        # Already permanently refused at (target_fp, day_fp) for every target issue in the call.
-        if all(
-            (target_fp, day_fps[row.target_date]) in refusals_by_issue[row.pk]
-            for row in call_issues
-        ):
-            retained_refused[key] = target_fp
-            continue
-
-        # Detect incompatible history bounds before any covering lookup outside either history.
-        current_start = _history_start(rep.facts.history_from, current_cap_rows)
-        issue_start = _history_start(rep.facts.history_from, issue_cap_rows)
-        if (
-            current_start != issue_start
-            or current_cap_rows[0].first_day > min(target_days)
-            or issue_cap_rows[0].first_day > min(target_days)
-        ):
-            refused.append(
-                _safe_refused_call(
-                    key,
-                    call_issues,
-                    current_cap_rows=current_cap_rows,
-                    current_incidents=current_incidents,
-                    current_layouts=current_layouts,
-                    current_facts=current_facts,
-                    measurement_basis=measurement_basis,
-                    zone=zone,
-                    today=today,
-                    reason=ForecastUpdateRefusalReason.HISTORY_START_CHANGED,
-                    detail="history_start_changed",
-                )
-            )
-            continue
-
-        call_first = current_start
-        call_history_start, _ = local_day_bounds(call_first, zone)
-        _, call_target_end = local_day_bounds(max(target_days), zone)
-
-        try:
-            as_issued_incidents = _baseline_incidents_for_call(
-                plant.pk,
-                rep,
-                None,
-                history_start_at=call_history_start,
-                target_end_at=call_target_end,
-                effective_meter_end=effective_meter_end,
-                revision_cache=revision_cache,
-            )
-            if rep_version is not None:
-                if rep_version.capacity_id not in cap_rows_cache:
-                    cap_rows_cache[rep_version.capacity_id] = capacity_rows(rep_version.capacity)
-                    layouts_cache[rep_version.capacity_id] = effective_layouts_series(
-                        cap_rows_cache[rep_version.capacity_id]
-                    )
-                baseline_cap_rows = cap_rows_cache[rep_version.capacity_id]
-                baseline_layouts = layouts_cache[rep_version.capacity_id]
-                baseline_incidents = _baseline_incidents_for_call(
-                    plant.pk,
-                    rep,
-                    rep_version,
-                    history_start_at=call_history_start,
-                    target_end_at=call_target_end,
-                    effective_meter_end=effective_meter_end,
-                    revision_cache=revision_cache,
-                )
-            else:
-                baseline_cap_rows = issue_cap_rows
-                baseline_layouts = issue_layouts
-                baseline_incidents = as_issued_incidents
-        except _MALFORMED_EVIDENCE_ERRORS as exc:
-            logger.warning(
-                "forecast_update_malformed_evidence plant_id=%s call_scope=%s slot_at=%s "
-                "error_type=%s",
-                plant.pk,
-                key.call_scope,
-                key.slot_at.isoformat(),
-                type(exc).__name__,
-            )
-            refused.append(
-                _safe_refused_call(
-                    key,
-                    call_issues,
-                    current_cap_rows=current_cap_rows,
-                    current_incidents=current_incidents,
-                    current_layouts=current_layouts,
-                    current_facts=current_facts,
-                    measurement_basis=measurement_basis,
-                    zone=zone,
-                    today=today,
-                    reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
-                    detail=f"malformed_recorded_inputs:{type(exc).__name__}",
-                )
-            )
-            continue
-
-        as_issued_facts = effective_facts_series(
-            issue_cap_rows, as_issued_incidents, zone, measurement_basis
-        )
-        as_issued_fp = call_fingerprint(
-            key,
-            target_days,
-            capacity_rows_list=issue_cap_rows,
-            history_from=rep.facts.history_from,
-            incidents=as_issued_incidents,
-            effective_meter_end=effective_meter_end,
-            zone=zone,
-            measurement_basis=measurement_basis,
-            layouts_series=issue_layouts,
-            facts_series=as_issued_facts,
-        )
-        if all(ver is None for ver in latest_versions) and target_fp == as_issued_fp:
-            continue
-
-        baseline_facts = (
-            as_issued_facts
-            if rep_version is None
-            else effective_facts_series(
-                baseline_cap_rows, baseline_incidents, zone, measurement_basis
-            )
-        )
-
-        direct_changed_days = [
-            day
-            for day in target_days
-            if _direct_day_changed(
-                day,
-                before_layouts=baseline_layouts,
-                after_layouts=current_layouts,
-                before_facts=baseline_facts,
-                after_facts=current_facts,
-            )
-        ]
-
-        before_exclusions = clipped_meter_exclusions(
-            baseline_incidents, call_history_start, effective_meter_end
-        )
-        after_exclusions = clipped_meter_exclusions(
-            current_incidents, call_history_start, effective_meter_end
-        )
-        layout_spans, fact_spans, excl_spans = effective_changed_spans(
-            before_layouts=baseline_layouts,
-            after_layouts=current_layouts,
-            before_facts=baseline_facts,
-            after_facts=current_facts,
-            before_exclusions=before_exclusions,
-            after_exclusions=after_exclusions,
-            first_day=call_first,
-            last_day=max(target_days),
-            zone=zone,
-        )
-        changed_spans = [*layout_spans, *fact_spans, *excl_spans]
-
-        is_forward = max(target_days) >= today
-        auto_candidate = any(_is_automatic_candidate(row, zone) for row in call_issues)
-        if is_forward:
-            lane = ForecastUpdateLane.FORWARD
-            if any(day in (today, today + timedelta(days=1)) for day in direct_changed_days):
-                priority_band = 0
-            else:
-                priority_band = 1
-        else:
-            lane = ForecastUpdateLane.BACKGROUND
-            is_direct = bool(direct_changed_days)
-            is_tail = (not is_direct) and any(
-                span_start < day <= span_end + timedelta(days=PAST_TRAINING_TAIL_DAYS)
-                for day in target_days
-                for span_start, span_end in changed_spans
-            )
-            if not is_direct and not is_tail:
-                continue
-            if is_direct:
-                priority_band = 2 if auto_candidate else 4
-            else:
-                priority_band = 3 if auto_candidate else 5
-
-        cap_only_facts = effective_facts_series(
-            baseline_cap_rows, (), zone, measurement_basis
-        ) != effective_facts_series(current_cap_rows, (), zone, measurement_basis)
-        cap_changed = bool(layout_spans) or cap_only_facts
-        outage_changed = bool(excl_spans) or (
-            effective_facts_series(current_cap_rows, baseline_incidents, zone, measurement_basis)
-            != current_facts
-        )
-        if outage_changed:
-            reason = IssueVersionReason.OUTAGE_RECORD
-        elif cap_changed:
-            reason = IssueVersionReason.CAPACITY_RECORD
-        else:
-            reason = IssueVersionReason.OUTAGE_RECORD
-
-        call_incidents = [
-            row
-            for row in current_incidents
-            if _overlaps(row, call_history_start, max(effective_meter_end, call_target_end))
-        ]
-        baseline_cap_rev = (
-            rep_version.capacity.revision if rep_version is not None else rep.capacity.revision
-        )
-        derived_due_since = _target_due_since(
-            plant.pk,
-            cutoff=now,
-            baseline_cap_rev=baseline_cap_rev,
-            current_cap_rev=current_cap.revision,
-            baseline_incidents=baseline_incidents,
+            current_cap=current_cap,
+            current_cap_rows=current_cap_rows,
             current_incidents=current_incidents,
-            call_first=call_first,
-            last_target_day=max(target_days),
-            call_history_start=call_history_start,
-            effective_meter_end=effective_meter_end,
-            call_target_end=call_target_end,
-            zone=zone,
-            measurement_basis=measurement_basis,
-            cap_history_cache=cap_history_cache,
+            current_layouts=current_layouts,
+            current_facts=current_facts,
+            latest_version_by_issue=latest_version_by_issue,
+            refusals_by_issue=refusals_by_issue,
             cap_rows_cache=cap_rows_cache,
             layouts_cache=layouts_cache,
+            cap_history_cache=cap_history_cache,
             inc_revs_cache=inc_revs_cache,
+            revision_cache=revision_cache,
         )
-        due.append(
-            DueCall(
-                call_key=key,
-                lane=lane,
-                priority_band=priority_band,
-                focus_date=max(target_days),
-                automatic_candidate=auto_candidate,
-                target_call_fingerprint=target_fp,
-                reason=reason,
-                target_days=target_days,
-                issue_ids=tuple(row.pk for row in call_issues),
-                day_fingerprints=day_fps,
-                incident_revision_ids=tuple(sorted(row.revision_id for row in call_incidents)),
-                capacity=current_cap,
-                due_since=derived_due_since,
-            )
-        )
+        if due_item is not None:
+            due.append(due_item)
+        elif refused_item is not None:
+            refused.append(refused_item)
+        elif retained_fp is not None:
+            retained_refused[key] = retained_fp
     return PlantAssessment(tuple(due), tuple(refused), retained_refused)
 
 
