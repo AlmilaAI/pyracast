@@ -18,8 +18,6 @@ UNRESOLVED_REASONS = (
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("incidents", "0010_detection_restart_debt"),
-        ("metering", "0027_independent_connections"),
-        ("plants", "0036_shadow_method_issues"),
     ]
 
     operations: ClassVar[list[Operation]] = [

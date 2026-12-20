@@ -798,6 +798,22 @@ def test_non_retired_backward_migrations_stay_reversible(migrated_template_db: s
         assert _ledger_keys(db) == before_ledger
         assert read_catalog(db) == before_catalog
 
+        call_command("migrate", "incidents", "0010", database=alias, interactive=False, verbosity=0)
+        assert ("incidents", "0011_outage_reference_state") not in _ledger_keys(db)
+        call_command("migrate", "incidents", "0011", database=alias, interactive=False, verbosity=0)
+        assert _ledger_keys(db) == before_ledger
+        assert read_catalog(db) == before_catalog
+
+        call_command(
+            "migrate", "hosted_weather", "0016", database=alias, interactive=False, verbosity=0
+        )
+        assert ("hosted_weather", "0017_satellite_backfill_usage") not in _ledger_keys(db)
+        call_command(
+            "migrate", "hosted_weather", "0017", database=alias, interactive=False, verbosity=0
+        )
+        assert _ledger_keys(db) == before_ledger
+        assert read_catalog(db) == before_catalog
+
 
 def test_empty_disposable_database_plans_targeted_forward_migration() -> None:
     with _disposable_alias("empty") as (alias, _):
