@@ -833,3 +833,54 @@ def test_quarter_attachment_line_and_universal_gap_notes_in_both_languages() -> 
             assert sheet_note in workbook_text(message)
             assert "some hours" not in message["body"]
             assert "baz\u0131 saatler" not in message["body"].lower()
+
+
+def test_render_forecast_bodies_and_footer_helpers_preserve_rendering(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.notifications.reminder_notice import reminder_footer_for
+    from pyracast.notifications.rendering import render_forecast_bodies
+    from pyracast.notifications.report_notes import NBSP, panels_text, since_day_text
+    from pyracast.plants.display_units import display_units_for
+
+    def fail_workbook(*args: object, **kwargs: object) -> bytes:
+        raise AssertionError("render_forecast_bodies must not build a workbook")
+
+    monkeypatch.setattr("pyracast.notifications.rendering.build_workbook", fail_workbook)
+
+    with translation.override("en"):
+        assert panels_text(122.0, display_units_for(130.48, None)) == f"122{NBSP}MWp"
+        assert panels_text(0.4505, display_units_for(0.5, "unlicensed")) == f"450.5{NBSP}kWp"
+        assert since_day_text(date(2026, 12, 7)) == f"7{NBSP}Dec{NBSP}2026"
+        footer = reminder_footer_for("Frozen Workspace", "Frozen Plant")
+        assert footer == (
+            "Forecast email of Frozen Plant in Frozen Workspace. The workspace's administrators "
+            "manage who receives it."
+        )
+        mail = ForecastMail(footer=footer, plant_url=PLANT_URL, edition="10:00")
+        for source in (context(payload()), context(None, today=None)):
+            explicit = "Frozen subject line"
+            bodies = render_forecast_bodies(
+                prepared_at=START,
+                report_context=source,
+                stale=False,
+                mail=mail,
+                subject=explicit,
+            )
+            assert bodies["subject"] == explicit
+            assert f"<title>{explicit}</title>" in bodies["html"]
+            assert "attachment_base64" not in bodies
+            default_bodies = render_forecast_bodies(
+                prepared_at=START,
+                report_context=source,
+                stale=False,
+                mail=mail,
+            )
+            assert default_bodies["subject"].endswith("(10:00 edition)")
+    with translation.override("tr"):
+        assert since_day_text(date(2026, 12, 7)) == f"7{NBSP}Aral\u0131k{NBSP}2026"
+        assert (
+            reminder_footer_for("Eski Alan", "Santral")
+            == "Eski Alan çal\u0131şma alan\u0131ndaki Santral santralinin tahmin e-postas\u0131. "
+            "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler."
+        )

@@ -1,13 +1,16 @@
-from collections.abc import Mapping
+import logging
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from datetime import date, datetime, timedelta
 from typing import Any, TypedDict, cast
 from zoneinfo import ZoneInfo
 
+from django.db import DatabaseError
 from django.utils import translation
 
+from pyracast.background.failures import log_failure
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
-from pyracast.incidents.evidence import open_partial_effects_known_at
+from pyracast.incidents.open_losses import OpenLossPrompt, open_loss_prompts_known_at
 from pyracast.method_forecasts.assumed_state import assumed_state_payload
 from pyracast.method_forecasts.issue_basis import forecast_basis_payload
 from pyracast.notifications.models import NotificationDelivery
@@ -35,6 +38,44 @@ from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.report_identity import mail_plant_name
 from pyracast.solar import Daylight
 
+logger = logging.getLogger(__name__)
+OPEN_LOSS_PROMPT_FAILED = "notification_open_loss_prompt_failed"
+
+
+def isolate_open_loss_prompt[T](
+    delivery_id: int | None,
+    step: Callable[[], T],
+    fallback: T,
+) -> T:
+    """Run an optional first-preparation open-loss step without degrading the forecast mail."""
+    try:
+        return step()
+    except DatabaseError:
+        raise
+    except Exception as error:
+        log_failure(logger, OPEN_LOSS_PROMPT_FAILED, error, delivery_id=delivery_id)
+        return fallback
+
+
+def _load_open_losses(
+    delivery_id: int | None,
+    plant_id: int,
+    known_at: datetime,
+    timezone: str,
+    tomorrow: date,
+) -> list[OpenLossPromptData]:
+    def load() -> list[OpenLossPromptData]:
+        try:
+            return [
+                serialize_open_loss_prompt(prompt)
+                for prompt in open_loss_prompts_known_at(plant_id, known_at, timezone)
+            ]
+        except DamagedStoredDataError as damage:
+            log_fault("plant", plant_id, tomorrow, "open_losses", damage)
+            return []
+
+    return isolate_open_loss_prompt(delivery_id, load, [])
+
 
 class ReportDay(TypedDict):
     assumed_state: dict[str, object] | None
@@ -48,6 +89,24 @@ class ReportDay(TypedDict):
     issue_id: int | None
 
 
+class OpenLossPromptData(TypedDict):
+    effect: str
+    since: str
+    question: str
+    panels_mwp: float | None
+    stations_out_count: int | None
+
+
+def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
+    return OpenLossPromptData(
+        effect=prompt.effect.value,
+        since=prompt.since.isoformat(),
+        question=prompt.question.value,
+        panels_mwp=prompt.panels_mwp,
+        stations_out_count=prompt.stations_out_count,
+    )
+
+
 class ReportContext(TypedDict):
     tenant_id: int
     workspace_name: str
@@ -59,7 +118,7 @@ class ReportContext(TypedDict):
     resolution_minutes: int
     display_units: DisplayUnitsPayload
     days: list[ReportDay]
-    open_losses: list[str]
+    open_losses: list[OpenLossPromptData]
 
 
 def report_plant(delivery: NotificationDelivery) -> Plant | None:
@@ -175,12 +234,11 @@ def report_context(
         if plant is not None
         else display_units_for(None, None)
     )
-    losses: list[str] = []
-    if plant is not None:
-        try:
-            losses = list(open_partial_effects_known_at(plant.pk, known_at))
-        except DamagedStoredDataError as damage:
-            log_fault("plant", plant.pk, tomorrow, "open_losses", damage)
+    losses = (
+        _load_open_losses(delivery.pk, plant.pk, known_at, timezone, tomorrow)
+        if plant is not None
+        else []
+    )
     region = plant.region if plant else delivery.schedule.region
     name = plant.name if plant is not None else region.name
     context = ReportContext(
