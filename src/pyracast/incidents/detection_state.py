@@ -37,6 +37,50 @@ class DetectionDataStatus(models.TextChoices):
     UNSUPPORTED_CONFIGURATION = "unsupported_configuration", "Technical details unavailable"
 
 
+class OutageReferenceUnresolvedReason(models.TextChoices):
+    FIT_NOT_ESTABLISHED = "fit_not_established", "Baseline could not freeze"
+    PAIRED_INCONSISTENT_WEEKS = (
+        "paired_inconsistent_weeks",
+        "Candidate references disagreed across weeks",
+    )
+    SINGLE_SOURCE_ACCURACY_REFUSED = (
+        "single_source_accuracy_refused",
+        "Holdout error or bias exceeded limit",
+    )
+    SINGLE_SOURCE_SEASONAL_REFUSED = (
+        "single_source_seasonal_refused",
+        "Opposite-season holdout coverage required",
+    )
+    SATELLITE_AREA_UNSUPPORTED = "satellite_area_unsupported", "Outside satellite coverage area"
+    PAIRED_REFERENCE_UNAVAILABLE = (
+        "paired_reference_unavailable",
+        "Bound reference connection unavailable",
+    )
+    SATELLITE_ACCESS_UNAVAILABLE = (
+        "satellite_access_unavailable",
+        "Satellite weather access unavailable",
+    )
+
+
+ACTIONABLE_UNRESOLVED_REASONS = frozenset(
+    {
+        OutageReferenceUnresolvedReason.PAIRED_REFERENCE_UNAVAILABLE,
+        OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE,
+    }
+)
+RULE_UNRESOLVED_REASONS = frozenset(
+    {
+        OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
+        OutageReferenceUnresolvedReason.PAIRED_INCONSISTENT_WEEKS,
+        OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED,
+        OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED,
+    }
+)
+ADVISORY_ONLY_UNRESOLVED_REASONS = RULE_UNRESOLVED_REASONS | frozenset(
+    {OutageReferenceUnresolvedReason.SATELLITE_AREA_UNSUPPORTED}
+)
+
+
 class OutageDetectionScan(models.Model):
     plant = models.OneToOneField("plants.Plant", on_delete=models.CASCADE)
     configuration = models.ForeignKey("plants.PlantConfiguration", on_delete=models.CASCADE)
@@ -59,10 +103,27 @@ class OutageDetectionScan(models.Model):
     restart_owed_meter = models.ForeignKey(
         EpiasConnectionRevision, null=True, on_delete=models.CASCADE, related_name="+"
     )
+    reference_unresolved_reason = models.CharField(
+        max_length=40, choices=OutageReferenceUnresolvedReason, blank=True, default=""
+    )
+    reference_unresolved_configuration = models.ForeignKey(
+        "plants.PlantConfiguration", null=True, on_delete=models.CASCADE, related_name="+"
+    )
+    reference_unresolved_meter = models.ForeignKey(
+        EpiasConnectionRevision, null=True, on_delete=models.CASCADE, related_name="+"
+    )
+    reference_unresolved_models = models.JSONField(default=dict)
+    reference_unresolved_at = models.DateTimeField(null=True)
+    reference_work = models.JSONField(default=dict)
+    satellite_attempt_day = models.DateField(null=True)
+    satellite_attempts = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         constraints = (
             choices_check("data_status", DetectionDataStatus),
+            choices_check(
+                "reference_unresolved_reason", OutageReferenceUnresolvedReason, blank=True
+            ),
             models.CheckConstraint(
                 condition=models.Q(
                     restart_owed_from__isnull=True,
@@ -73,6 +134,29 @@ class OutageDetectionScan(models.Model):
                     restart_owed_from__isnull=False, restart_owed_configuration__isnull=False
                 ),
                 name="%(class)s_restart_owed_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    reference_unresolved_reason="",
+                    reference_unresolved_configuration__isnull=True,
+                    reference_unresolved_meter__isnull=True,
+                    reference_unresolved_at__isnull=True,
+                    reference_unresolved_models={},
+                )
+                | (
+                    ~models.Q(reference_unresolved_reason="")
+                    & models.Q(
+                        reference_unresolved_configuration__isnull=False,
+                        reference_unresolved_at__isnull=False,
+                    )
+                    & ~models.Q(reference_unresolved_models={})
+                ),
+                name="%(class)s_reference_unresolved_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(satellite_attempt_day__isnull=True, satellite_attempts=0)
+                | models.Q(satellite_attempt_day__isnull=False, satellite_attempts__gte=1),
+                name="%(class)s_satellite_attempts_chk",
             ),
         )
 

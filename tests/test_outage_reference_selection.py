@@ -1,16 +1,14 @@
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.conf import LazySettings
 from django.core.exceptions import ValidationError
-from django.core.management import CommandError, call_command
+from django.core.management import call_command
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
@@ -30,7 +28,6 @@ from pyracast.incidents.detection_state import (
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnectionRevision
-from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.outage_reference_benchmark import (
     ReferenceBenchmark,
     scope_digest,
@@ -135,59 +132,71 @@ def test_insufficient_or_inconsistent_weekly_evidence_cannot_choose_a_source() -
 
 @pytest.mark.django_db(transaction=True)
 def test_privileged_benchmark_command_is_idempotent_and_checks_the_scope(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     foreign_tenant = Tenant.objects.create(name="Foreign workspace")
     Membership.objects.create(tenant=foreign_tenant, user=system.member, role="admin")
     sibling = sibling_plant(replace(system, tenant=foreign_tenant))
-    configuration_id = plant.current_configuration_id
-    assert configuration_id is not None
+    configuration = plant.current_configuration
+    assert configuration is not None
+    configuration_id = configuration.pk
+    current_models = reference_models_of(configuration)
     fit = replace(
         benchmark(OutageReferenceSource.SOLCAST),
         scope_sha256=scope_digest(plant.pk, configuration_id, None),
+        reference_models=current_models,
     )
     _, proof = fit.selection(NOW)
-    del proof["evidence_sha256"]
-    configuration = plant.current_configuration
-    assert configuration is not None
-    proof["reference_models"] = reference_models_of(configuration)
-    canonical = json.dumps(proof, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    proof["evidence_sha256"] = sha256(canonical.encode("utf-8")).hexdigest()
-    path = tmp_path / "benchmark.json"
-    path.write_text(json.dumps(proof), encoding="utf-8")
-    options = {"plant_id": plant.pk, "configuration_id": configuration_id}
 
-    with pytest.raises(CommandError, match="no longer matches"):
-        call_command(
-            "select_outage_reference",
-            benchmark=path,
-            **{**options, "configuration_id": sibling.current_configuration_id},
+    with pytest.raises(ValidationError, match="no longer matches"):
+        record_outage_reference(
+            plant.pk,
+            configuration_id=sibling.current_configuration_id or 0,
+            meter_identity_id=None,
+            benchmark=fit,
+            now=NOW,
         )
-    with pytest.raises(CommandError, match="different measurement scope"):
-        call_command(
-            "select_outage_reference",
-            benchmark=path,
-            configuration_id=sibling.current_configuration_id,
-            plant_id=sibling.pk,
+    with pytest.raises(ValidationError, match="different measurement scope"):
+        record_outage_reference(
+            sibling.pk,
+            configuration_id=sibling.current_configuration_id or 0,
+            meter_identity_id=None,
+            benchmark=fit,
+            now=NOW,
         )
-    with pytest.raises(CommandError, match="no longer matches"):
-        call_command("select_outage_reference", benchmark=path, meter_identity_id=1234, **options)
-    with pytest.raises(CommandError, match="No active approved plant"):
-        call_command("select_outage_reference", benchmark=path, **{**options, "plant_id": 0})
-    with pytest.raises(CommandError, match="could not be read"):
-        call_command("select_outage_reference", benchmark=tmp_path / "absent.json", **options)
-    altered = tmp_path / "altered.json"
-    weekly = proof["weekly"]
-    assert isinstance(weekly, list)
-    changed = [{**weekly[0], "actual_mwh": 82}, *weekly[1:]]
-    altered.write_text(json.dumps({**proof, "weekly": changed}), encoding="utf-8")
-    with pytest.raises(CommandError, match="digest does not match"):
-        call_command("select_outage_reference", benchmark=altered, **options)
+    with pytest.raises(ValidationError, match="no longer matches"):
+        record_outage_reference(
+            plant.pk,
+            configuration_id=configuration_id,
+            meter_identity_id=1234,
+            benchmark=fit,
+            now=NOW,
+        )
+    with pytest.raises(Plant.DoesNotExist):
+        record_outage_reference(
+            0,
+            configuration_id=configuration_id,
+            meter_identity_id=None,
+            benchmark=fit,
+            now=NOW,
+        )
     assert not OutageReferenceDecision.objects.exists()
 
-    call_command("select_outage_reference", benchmark=path, **options)
-    call_command("select_outage_reference", benchmark=path, **options)
+    record_outage_reference(
+        plant.pk,
+        configuration_id=configuration_id,
+        meter_identity_id=None,
+        benchmark=fit,
+        now=NOW,
+    )
+    record_outage_reference(
+        plant.pk,
+        configuration_id=configuration_id,
+        meter_identity_id=None,
+        benchmark=fit,
+        now=NOW,
+    )
     decision = OutageReferenceDecision.objects.get()
     assert decision.configuration_id == plant.current_configuration_id
     assert decision.meter_identity_id is None
@@ -503,21 +512,6 @@ def test_switch_rescans_and_isolates_older_source_evidence(
     assert reviewed.evidence["reference_source"] == old_source
 
 
-def report_file(
-    path: Path, selected: ReferenceBenchmark, reference_models: dict[str, str] | None
-) -> Path:
-    """A benchmark report as build_outage_reference_benchmark writes it, naming the given
-    reference models or, for None, none at all."""
-    _, report = selected.selection(NOW)
-    del report["evidence_sha256"]
-    report.pop("reference_models", None)
-    if reference_models is not None:
-        report["reference_models"] = reference_models
-    report["evidence_sha256"] = sha256(canonical_json(report).encode("utf-8")).hexdigest()
-    path.write_text(json.dumps(report), encoding="utf-8")
-    return path
-
-
 def short_stop(
     configuration: PlantConfiguration,
     start: datetime,
@@ -681,7 +675,7 @@ def test_a_detector_state_of_other_series_is_never_applied_to_the_current_one(
 
 @pytest.mark.django_db(transaction=True)
 def test_a_report_of_other_reference_series_is_refused_and_one_of_the_current_series_steers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
@@ -690,14 +684,13 @@ def test_a_report_of_other_reference_series_is_refused_and_one_of_the_current_se
         benchmark(OutageReferenceSource.SATELLITE),
         scope_sha256=scope_digest(plant.pk, configuration.pk, None),
     )
-    options = {"plant_id": plant.pk, "configuration_id": configuration.pk}
     provider_plane: dict[str, str] = {
         OutageReferenceSource.SATELLITE: EARLIER_SATELLITE_MODEL,
         OutageReferenceSource.SOLCAST: "reference-power-transfer-v1",
     }
 
     with pytest.raises(
-        CommandError,
+        ValidationError,
         match=re.escape(
             "The outage benchmark compared other reference series than the plant's current "
             "ones: expected satellite=dwd_sis_europe_africa_v4/horizontal-irradiance-v1, "
@@ -705,18 +698,22 @@ def test_a_report_of_other_reference_series_is_refused_and_one_of_the_current_se
             "satellite=dwd_sis_europe_africa_v4, solcast=reference-power-transfer-v1."
         ),
     ):
-        call_command(
-            "select_outage_reference",
-            benchmark=report_file(tmp_path / "older.json", selected, provider_plane),
-            **options,
+        record_outage_reference(
+            plant.pk,
+            configuration_id=configuration.pk,
+            meter_identity_id=None,
+            benchmark=replace(selected, reference_models=provider_plane),
+            now=NOW,
         )
     assert not OutageReferenceDecision.objects.exists()
 
     current = reference_models_of(configuration)
-    call_command(
-        "select_outage_reference",
-        benchmark=report_file(tmp_path / "current.json", selected, current),
-        **options,
+    record_outage_reference(
+        plant.pk,
+        configuration_id=configuration.pk,
+        meter_identity_id=None,
+        benchmark=replace(selected, reference_models=current),
+        now=NOW,
     )
     decision = OutageReferenceDecision.objects.get()
     assert decision.evidence["reference_models"] == current
@@ -727,41 +724,38 @@ def test_a_report_of_other_reference_series_is_refused_and_one_of_the_current_se
 
 @pytest.mark.django_db(transaction=True)
 def test_a_report_without_reference_models_is_refused_with_the_models_it_needs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch, mounting_type="tracking")
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=130_000)
-    report = report_file(
-        tmp_path / "report.json",
-        replace(
-            benchmark(OutageReferenceSource.SATELLITE),
-            scope_sha256=scope_digest(plant.pk, configuration_id, None),
-        ),
-        None,
-    )
 
     with pytest.raises(
-        CommandError,
+        ValidationError,
         match=re.escape(
             "The outage benchmark compared other reference series than the plant's current "
             "ones: expected satellite=dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1, "
             "solcast=tracking-geometry-transfer-v1; the report names none."
         ),
     ):
-        call_command(
-            "select_outage_reference",
-            benchmark=report,
-            plant_id=plant.pk,
+        record_outage_reference(
+            plant.pk,
             configuration_id=configuration_id,
+            meter_identity_id=None,
+            benchmark=replace(
+                benchmark(OutageReferenceSource.SATELLITE),
+                scope_sha256=scope_digest(plant.pk, configuration_id, None),
+                reference_models={},
+            ),
+            now=NOW,
         )
     assert not OutageReferenceDecision.objects.exists()
 
 
 @pytest.mark.django_db(transaction=True)
 def test_recording_a_reference_over_a_state_of_other_series_restarts_the_scan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
@@ -807,17 +801,16 @@ def test_recording_a_reference_over_a_state_of_other_series_restarts_the_scan(
     )
     monkeypatch.setattr(timezone, "now", lambda: NOW)
 
-    call_command(
-        "select_outage_reference",
-        benchmark=report_file(
-            tmp_path / "current.json",
-            replace(
-                benchmark(satellite), scope_sha256=scope_digest(plant.pk, configuration.pk, None)
-            ),
-            reference_models_of(configuration),
-        ),
-        plant_id=plant.pk,
+    record_outage_reference(
+        plant.pk,
         configuration_id=configuration.pk,
+        meter_identity_id=None,
+        benchmark=replace(
+            benchmark(satellite),
+            scope_sha256=scope_digest(plant.pk, configuration.pk, None),
+            reference_models=reference_models_of(configuration),
+        ),
+        now=NOW,
     )
 
     pending.refresh_from_db()
@@ -1025,3 +1018,52 @@ def test_recording_the_series_a_waiting_plant_holds_on_a_replacement_meter_resta
     assert scan.processed_through == first_full_meter_day - DAY
     assert scan.checkpoint["generation"] != "waiting"
     assert (scan.next_scan_at, scan.data_status) == (NOW, "pending")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_document_reference_commands_are_removed_and_rescan_outages_remains(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.core.management import get_commands
+
+    from pyracast.incidents.detection_state import (
+        DetectionDataStatus,
+        OutageReferenceUnresolvedReason,
+    )
+    from pyracast.plants.models import PlantEvent, PlantEventAction
+
+    commands = get_commands()
+    assert "build_outage_reference_benchmark" not in commands
+    assert "select_outage_reference" not in commands
+    assert "rescan_outages" in commands
+
+    system, plant = make_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    models = reference_models_of(configuration)
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
+        reference_unresolved_reason=OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
+        reference_unresolved_configuration=configuration,
+        reference_unresolved_models=models,
+        reference_unresolved_at=NOW,
+        satellite_attempt_day=NOW.date(),
+        satellite_attempts=17,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    call_command(
+        "rescan_outages",
+        username=system.admin.username,
+        plant_id=plant.pk,
+        reason="Recheck after meter correction",
+    )
+    assert PlantEvent.objects.filter(
+        plant=plant, action=PlantEventAction.OUTAGE_HISTORY_RECHECKED
+    ).exists()
+    scan.refresh_from_db()
+    assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
+    assert scan.reference_unresolved_reason == OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED
+    assert (scan.satellite_attempt_day, scan.satellite_attempts) == (NOW.date(), 17)

@@ -15,6 +15,7 @@ from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
+    OutageReferenceUnresolvedReason,
 )
 from pyracast.metering import official_schedules
 from pyracast.metering.code_state import (
@@ -46,6 +47,7 @@ from pyracast.orchestration.delivery_health import (
     listed,
 )
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
+from pyracast.plants import measurements
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import (
@@ -193,7 +195,15 @@ def plan_basis_unconfirmed(system: System, plant: Plant) -> Callable[[], None]:
 
 def outage_reference_missing(system: System, plant: Plant) -> Callable[[], None]:
     observe(system, plant, WEEKS)
-    unverified_scan(plant)
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    if configuration.binding_id is not None:
+        SiteBinding.objects.filter(pk=configuration.binding_id).update(
+            settings_verification_reference=""
+        )
+    scan = unverified_scan(plant)
+    outage_runtime.deliver_outage_detection(scan.pk)
 
     def record() -> None:
         plant.refresh_from_db()
@@ -247,7 +257,7 @@ SCENARIOS: dict[str, tuple[Scenario, str, Callable[[int], str]]] = {
     ),
     "outage_reference_missing": (
         outage_reference_missing,
-        "Record the outage reference",
+        "Check the outage reference connection",
         plant_page,
     ),
     "plant_code_unresolved": (
@@ -300,16 +310,16 @@ def test_a_plant_with_two_steps_counts_once_and_shows_both_links_in_step_order(
     decided: list[int] = []
     decide = read_models.__dict__.get("waiting_steps")
 
-    def spy(now: datetime) -> Any:
+    def spy(now: datetime, **kwargs: Any) -> Any:
         decided.append(1)
         assert decide is not None
-        return decide(now)
+        return decide(now, **kwargs)
 
     monkeypatch.setattr(read_models, "waiting_steps", spy, raising=False)
 
     assert waiting_count() == 1
     assert actions(waiting.region_id) == [
-        ("Record the outage reference", plant_page(waiting.region_id)),
+        ("Check the outage reference connection", plant_page(waiting.region_id)),
         ("Check the plant code", plant_page(waiting.region_id, "production-data-title")),
     ]
     assert decided == [1]
@@ -450,7 +460,15 @@ def test_a_stopped_weather_history_keeps_its_own_alarm_and_raises_no_step(
 
 def gate(system: System, plant: Plant, **observed: Any) -> int:
     observe(system, plant, **observed)
-    unverified_scan(plant)
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    if configuration.binding_id is not None:
+        SiteBinding.objects.filter(pk=configuration.binding_id).update(
+            settings_verification_reference=""
+        )
+    scan = unverified_scan(plant)
+    outage_runtime.deliver_outage_detection(scan.pk)
     return waiting_count()
 
 
@@ -491,7 +509,8 @@ def test_hours_with_a_gap_do_not_count_toward_the_outage_evidence(
         )
         for index in range(16)
     )
-    unverified_scan(waiting)
+    scan = unverified_scan(waiting)
+    outage_runtime.deliver_outage_detection(scan.pk)
 
     assert waiting_count() == 0
 
@@ -499,6 +518,8 @@ def test_hours_with_a_gap_do_not_count_toward_the_outage_evidence(
 def test_a_new_configuration_alarms_at_once_on_production_stored_under_it_before_it_began(
     plant: tuple[System, Plant],
 ) -> None:
+    from pyracast.metering.models import EpiasCollectionJob, MeterSubscription
+
     system, waiting = plant
     schedule_connection(waiting, system)
     revised = revise_plant(
@@ -511,6 +532,8 @@ def test_a_new_configuration_alarms_at_once_on_production_stored_under_it_before
             name="Plant",
         ),
     )
+    MeterSubscription.objects.filter(plant=revised).update(active=False)
+    EpiasCollectionJob.objects.filter(plant=revised).delete()
     configuration = revised.current_configuration
     assert configuration is not None
     assert configuration.revision == 2
@@ -545,7 +568,7 @@ def test_a_plant_whose_first_evidence_day_is_today_reads_no_production(
         read.append(arguments)
         return select_measurements(*arguments, **options)
 
-    monkeypatch.setattr(outage_runtime, "select_measurements", spy)
+    monkeypatch.setattr(measurements, "select_measurements", spy)
 
     assert gate(system, waiting, mondays=WEEKS) == 0
     assert read == []
@@ -563,6 +586,7 @@ def test_a_scan_of_an_earlier_configuration_raises_no_step(
     system, waiting = plant
     observe(system, waiting, WEEKS)
     scan = unverified_scan(waiting)
+    outage_runtime.deliver_outage_detection(scan.pk)
     earlier = PlantConfiguration.objects.create(
         **{
             field.attname: getattr(waiting.current_configuration, field.attname)
@@ -571,7 +595,9 @@ def test_a_scan_of_an_earlier_configuration_raises_no_step(
         },
         revision=9,
     )
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(configuration=earlier)
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(
+        configuration=earlier, reference_unresolved_configuration=earlier
+    )
 
     assert waiting_count() == 0
 
@@ -634,6 +660,168 @@ def test_a_plant_whose_reference_compared_other_series_shows_the_reference_step(
     outage_runtime.deliver_outage_detection(scan.pk)
 
     assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(NOW).get(waiting.region_id, ())
+
+
+def test_outage_reference_advisory_vs_actionable_split_and_prompt_clearing(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    from decimal import Decimal
+
+    from django.utils import timezone
+
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.hosted_weather.models import WeatherService
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants.models import MountingType
+    from tests.support.outage_reference import (
+        cycle_outage_until,
+        day_range,
+        drain_outage_queue,
+        make_bound_plant,
+        make_unbound_plant,
+        midday,
+        seed_satellite_matched_production,
+    )
+
+    approved_at = midday(date(2026, 6, 1))
+    now = midday(date(2026, 7, 11))
+    days = day_range(date(2026, 6, 1), date(2026, 7, 10))
+
+    # 1. Out-of-area plant (Tokyo): 0 calls, advisory only, customer sees reference_unverified.
+    out_of_area = make_unbound_plant(
+        monkeypatch,
+        approved_at=approved_at,
+        first_day=date(2026, 6, 1),
+        mounting_type=MountingType.FIXED,
+        label="area-out",
+    )
+    PlantConfiguration.objects.filter(pk=out_of_area.configuration.pk).update(
+        latitude=35.6762, longitude=139.6503
+    )
+    seed_satellite_matched_production(out_of_area, days, ghi_wm2=600.0, recorded_at=approved_at)
+    area_reqs: list[Any] = []
+    serve_satellite(monkeypatch, settings, steady(600.0, 600.0), area_reqs)
+    drain_outage_queue(monkeypatch, now)
+    assert area_reqs == []
+    area_scan = OutageDetectionScan.objects.get(plant=out_of_area.plant)
+    assert (
+        area_scan.reference_unresolved_reason
+        == OutageReferenceUnresolvedReason.SATELLITE_AREA_UNSUPPORTED
+    )
+    OutboundMail.objects.all().delete()
+    report = delivery_health(now)
+    assert report.counts["outage_reference_unresolved"] == 1
+    assert report.counts["steps_waiting_for_platform_admin"] == 0
+    assert report.alarms == {}
+    assert out_of_area.client.get(out_of_area.candidates_url).json()["data_status"] == (
+        DetectionDataStatus.REFERENCE_UNVERIFIED
+    )
+
+    # 2. Bound plant: fixing a broken binding while Solcast wait holds clears
+    #    paired_reference_unavailable on the next claim.
+    bound = make_bound_plant(
+        monkeypatch,
+        approved_at=approved_at,
+        first_day=date(2026, 6, 1),
+        label="bound-clear",
+    )
+    seed_satellite_matched_production(bound, days, ghi_wm2=600.0, recorded_at=approved_at)
+    assert bound.binding is not None
+    SiteBinding.objects.filter(pk=bound.binding.pk).update(settings_verification_reference="")
+    drain_outage_queue(monkeypatch, now)
+    assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(now).get(bound.region.pk, ())
+    assert actions(bound.region.pk) == [
+        ("Check the outage reference connection", plant_page(bound.region.pk))
+    ]
+    # Fix binding with 0 Solcast snapshots -> Solcast wait clears paired_reference_unavailable.
+    SiteBinding.objects.filter(pk=bound.binding.pk).update(
+        settings_verification_reference="fixed-ref"
+    )
+    OutageDetectionScan.objects.filter(plant=bound.plant).update(
+        next_scan_at=now + timedelta(minutes=1)
+    )
+    drain_outage_queue(monkeypatch, now + timedelta(minutes=1))
+    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(
+        now + timedelta(minutes=1)
+    ).get(bound.region.pk, ())
+    assert OutageDetectionScan.objects.get(plant=bound.plant).reference_unresolved_reason == ""
+
+    # 3. Satellite blocker overwriting standing rule refusal: fixing satellite access
+    #    clears the blocker even under the daily cap, then scoring recomputes the refusal.
+    refused = make_unbound_plant(
+        monkeypatch,
+        approved_at=approved_at,
+        first_day=date(2026, 6, 1),
+        mounting_type=MountingType.FIXED,
+        label="sat-override",
+    )
+    seed_satellite_matched_production(refused, days, ghi_wm2=600.0, recorded_at=approved_at)
+    serve_satellite(monkeypatch, settings, steady(600.0, 600.0))
+    _, after_refusal = cycle_outage_until(
+        monkeypatch,
+        now,
+        lambda: bool(
+            getattr(
+                OutageDetectionScan.objects.filter(plant=refused.plant).first(),
+                "reference_unresolved_reason",
+                "",
+            )
+        ),
+        max_cycles=15,
+    )
+    ref_scan = OutageDetectionScan.objects.get(plant=refused.plant)
+    assert (
+        ref_scan.reference_unresolved_reason
+        == OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED
+    )
+    # Add a new day so gathering is needed, and clear unverified_opening_weight so the
+    # actionable blocker overwrites the rule refusal.
+    next_day = date(2026, 7, 11)
+    seed_satellite_matched_production(refused, [next_day], ghi_wm2=600.0, recorded_at=after_refusal)
+    paid = WeatherService.objects.get(mode=Mode.PAID)
+    WeatherService.objects.filter(pk=paid.pk).update(unverified_opening_weight=None)
+    t_block = midday(date(2026, 7, 12))
+    drain_outage_queue(monkeypatch, t_block)
+    ref_scan.refresh_from_db()
+    assert (
+        ref_scan.reference_unresolved_reason
+        == OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
+    )
+    assert actions(refused.region.pk) == [
+        (
+            "Check satellite weather access",
+            reverse("admin:workspace_settings", fragment="weather-history"),
+        )
+    ]
+
+    # Fix satellite access at daily cap (40) -> clears satellite_access_unavailable on next claim.
+    WeatherService.objects.filter(pk=paid.pk).update(unverified_opening_weight=Decimal("100000"))
+    OutageDetectionScan.objects.filter(pk=ref_scan.pk).update(
+        satellite_attempt_day=t_block.astimezone(UTC).date(),
+        satellite_attempts=40,
+        next_scan_at=t_block + timedelta(minutes=1),
+    )
+    monkeypatch.setattr(timezone, "now", lambda: t_block + timedelta(minutes=1))
+    drain_outage_queue(monkeypatch, t_block + timedelta(minutes=1))
+    ref_scan.refresh_from_db()
+    assert ref_scan.reference_unresolved_reason == ""
+    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(
+        t_block + timedelta(minutes=1)
+    ).get(refused.region.pk, ())
+
+    # Next UTC day gathers the missing day and recomputes the standing seasonal rule refusal!
+    t_next = midday(date(2026, 7, 13))
+    cycle_outage_until(
+        monkeypatch,
+        t_next,
+        lambda: bool(OutageDetectionScan.objects.get(pk=ref_scan.pk).reference_unresolved_reason),
+        max_cycles=10,
+    )
+    ref_scan.refresh_from_db()
+    assert (
+        ref_scan.reference_unresolved_reason
+        == OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED
+    )
 
 
 def _p15_make_revision(connection: EpiasConnection) -> EpiasConnectionRevision:

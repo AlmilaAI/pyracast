@@ -446,3 +446,39 @@ def test_no_list_answer_shows_a_hidden_card_beside_the_status_its_write_set(
     )
     assert stop.pk not in [row["id"] for row in after["results"]]
     assert after["data_status"] == DetectionDataStatus.PENDING
+
+
+def test_partial_outage_wakes_unverified_or_unresolved_scan_with_or_without_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.utils import timezone
+
+    site = make_capacity_site(monkeypatch, [period(SCANNED - 6 * DAY, 100, 130, 28)])
+    configuration = configuration_of(site)
+    future = MORNING + timedelta(hours=2)
+    monkeypatch.setattr(timezone, "now", lambda: MORNING)
+
+    # (1) processed_through is None (unverified scan waiting for recheck).
+    scan = OutageDetectionScan.objects.create(
+        plant=site.plant,
+        configuration=configuration,
+        next_scan_at=future,
+        processed_through=None,
+        data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
+    )
+    stations_record(site, SCANNED, [3, 7])
+    scan.refresh_from_db()
+    assert scan.next_scan_at == MORNING
+    assert scan.restart_owed_from is None
+
+    # (2) processed_through is before the partial outage day (not has_scanned).
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(
+        processed_through=SCANNED - 7 * DAY,
+        scanned_from=SCANNED - 6 * DAY,
+        next_scan_at=future,
+        data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
+    )
+    stations_record(site, SCANNED + DAY, [4])
+    scan.refresh_from_db()
+    assert scan.next_scan_at == MORNING
+    assert scan.restart_owed_from is None

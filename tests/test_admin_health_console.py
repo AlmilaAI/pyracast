@@ -708,3 +708,135 @@ def test_the_health_panel_names_the_steps_waiting_and_the_plant_list_links_each_
         "admin:workspace_plant", args=(system.region.pk,), fragment="production-data-title"
     )
     assert f'<a class="text-link" href="{target}">{step}</a>' in page.content.decode()
+
+
+UNRESOLVED_COPY = {
+    "en": {
+        "label": "Outage reference unresolved",
+        "paired_action": "Check the outage reference connection",
+        "satellite_action": "Check satellite weather access",
+        "reasons": {
+            "fit_not_established": "Baseline could not freeze on available history.",
+            "paired_inconsistent_weeks": "Candidate references disagreed across holdout weeks.",
+            "single_source_accuracy_refused": (
+                "Holdout error or bias exceeded the acceptance limit."
+            ),
+            "single_source_seasonal_refused": (
+                "Needs passing holdout coverage from two calendar quarters two apart."
+            ),
+            "satellite_area_unsupported": (
+                "Plant location is outside satellite irradiance coverage."
+            ),
+            "paired_reference_unavailable": (
+                "Bound reference connection is unavailable or unverified."
+            ),
+            "satellite_access_unavailable": (
+                "Satellite irradiance access is unavailable or blocked."
+            ),
+        },
+    },
+    "tr": {
+        "label": "Kesinti referans\u0131 belirlenemedi",
+        "paired_action": "Kesinti referans\u0131 ba\u011flant\u0131s\u0131n\u0131 kontrol edin",
+        "satellite_action": "Uydu hava eri\u015fimini kontrol edin",
+        "reasons": {
+            "fit_not_established": "Mevcut ge\u00e7mi\u015fte taban \u00e7izgisi sabitlenemedi.",
+            "paired_inconsistent_weeks": (
+                "Aday referanslar do\u011frulama haftalar\u0131nda tutarl\u0131 sonu\u00e7 vermedi."
+            ),
+            "single_source_accuracy_refused": (
+                "Do\u011frulama hatas\u0131 veya sapmas\u0131 "
+                "kabul s\u0131n\u0131r\u0131n\u0131 a\u015ft\u0131."
+            ),
+            "single_source_seasonal_refused": (
+                "\u0130ki \u00e7eyrek aral\u0131kl\u0131 iki takvim \u00e7eyre\u011finde "
+                "ge\u00e7erli do\u011frulama verisi gerekiyor."
+            ),
+            "satellite_area_unsupported": (
+                "Santral konumu uydu \u0131\u015f\u0131n\u0131m "
+                "kapsama alan\u0131n\u0131n d\u0131\u015f\u0131nda."
+            ),
+            "paired_reference_unavailable": (
+                "Ba\u011fl\u0131 referans ba\u011flant\u0131s\u0131 "
+                "kullan\u0131lam\u0131yor veya do\u011frulanmad\u0131."
+            ),
+            "satellite_access_unavailable": (
+                "Uydu \u0131\u015f\u0131n\u0131m eri\u015fimi "
+                "kullan\u0131lam\u0131yor veya engelli."
+            ),
+        },
+    },
+}
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "fit_not_established",
+        "paired_inconsistent_weeks",
+        "single_source_accuracy_refused",
+        "single_source_seasonal_refused",
+        "satellite_area_unsupported",
+        "paired_reference_unavailable",
+        "satellite_access_unavailable",
+    ],
+)
+def test_outage_reference_unresolved_renders_advisory_reasons_and_actionable_links_in_en_and_tr(
+    monkeypatch: pytest.MonkeyPatch, language: str, reason: str
+) -> None:
+    from pyracast.incidents.detection_state import (
+        ACTIONABLE_UNRESOLVED_REASONS,
+        DetectionDataStatus,
+        OutageDetectionScan,
+        OutageReferenceUnresolvedReason,
+    )
+    from tests.support.outage_scan import reference_models_of
+
+    system, plant = make_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
+        reference_unresolved_reason=reason,
+        reference_unresolved_configuration=configuration,
+        reference_unresolved_models=reference_models_of(configuration),
+        reference_unresolved_at=NOW,
+    )
+    copy: Any = UNRESOLVED_COPY[language]
+    client = console(language)
+    overview = client.get("/admin/")
+    by_key = {check.key: check for check in overview.context["health_summary"].checks}
+    assert "outage_reference_unresolved" in by_key
+    advisory = by_key["outage_reference_unresolved"]
+    assert (advisory.label, advisory.count, advisory.category, advisory.recent) == (
+        copy["label"],
+        1,
+        "review",
+        False,
+    )
+
+    unresolved_page = client.get("/admin/plants/?issue=outage_reference_unresolved")
+    unresolved_html = unresolved_page.content.decode()
+    assert copy["reasons"][reason] in unresolved_html
+    assert "Record the outage reference" not in unresolved_html
+
+    is_actionable = OutageReferenceUnresolvedReason(reason) in ACTIONABLE_UNRESOLVED_REASONS
+    if is_actionable:
+        assert "steps_waiting_for_platform_admin" in by_key
+        waiting_html = client.get(
+            "/admin/plants/?issue=steps_waiting_for_platform_admin"
+        ).content.decode()
+        if reason == OutageReferenceUnresolvedReason.PAIRED_REFERENCE_UNAVAILABLE:
+            target = reverse("admin:workspace_plant", args=(system.region.pk,))
+            expected_label = copy["paired_action"]
+        else:
+            target = reverse("admin:workspace_settings", fragment="weather-history")
+            expected_label = copy["satellite_action"]
+        assert f'<a class="text-link" href="{target}">{expected_label}</a>' in waiting_html
+        assert "Record the outage reference" not in waiting_html
+    else:
+        assert "steps_waiting_for_platform_admin" not in by_key

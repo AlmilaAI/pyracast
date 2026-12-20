@@ -759,11 +759,13 @@ class Usage(models.TextChoices):
     FORWARD = "history_forward"
     MORNING = "morning"
     SATELLITE = "satellite"
+    SATELLITE_BACKFILL = "satellite_backfill"
     DIAGNOSTIC = "diagnostic"
 
 
 OPERATIONS = (Usage.MORNING, Usage.SATELLITE)
 HISTORY = (Usage.ENTRY, Usage.REPAIR, Usage.FORWARD)
+SATELLITE_USAGES = (Usage.SATELLITE, Usage.SATELLITE_BACKFILL)
 
 
 class IncidentKind(models.TextChoices):
@@ -1193,14 +1195,12 @@ class WeatherReceipt(models.Model):
             nonnegative("estimated_weight", "reported_weight", "billed_weight"),
             models.CheckConstraint(
                 condition=models.Q(site_scoped=False)
-                & ~models.Q(usage_class=Usage.SATELLITE)
+                & ~models.Q(usage_class__in=SATELLITE_USAGES)
                 & ~models.Q(endpoint="satellite")
                 | (
                     models.Q(
                         site_scoped=True,
-                        usage_class=Usage.SATELLITE,
                         endpoint="satellite",
-                        purpose="outage_scan",
                         exchange_kind="satellite",
                         attempt__isnull=True,
                         point_latitude__isnull=True,
@@ -1208,6 +1208,10 @@ class WeatherReceipt(models.Model):
                         point_mode="",
                         charge_bucket="",
                         debit_month__isnull=True,
+                    )
+                    & (
+                        models.Q(usage_class=Usage.SATELLITE, purpose="outage_scan")
+                        | models.Q(usage_class=Usage.SATELLITE_BACKFILL, purpose="outage_backfill")
                     )
                     & (
                         models.Q(status__in=ACTIVE_CLAIMS)

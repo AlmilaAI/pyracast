@@ -54,15 +54,17 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   held connection using the same code never raises this step. Confirmed matches waiting for
   automatic connection require no operator action. The count, list and review links use the same
   local reasons.
+- `outage_reference_unresolved` (`alarm=False`, internal counted apart) lists every approved plant whose
+  automatic outage reference is currently refused, out of area or blocked, with its reason. Only actionable
+  blockers (`paired_reference_unavailable`, `satellite_access_unavailable`) add `outage_reference_missing`
+  to `steps_waiting_for_platform_admin`.
 - A new step waiting for the platform administrator needs its `WaitingStep` member, query and decision in
   `src/pyracast/orchestration/waiting_steps.py` and its console link in `STEP_ACTIONS`
-  (`src/pyracast/platform_admin/read_models.py`); the check and the alert stay unchanged.
-- The watchdog sends a failure only once it has lasted 20 minutes: waiting steps as their own, less frequent
-  warning and any other as delivery unhealthy ([DEPLOYMENT.md](../DEPLOYMENT.md#alert-events)). A
-  `notifications` heal held back by mail in flight raises no alert of its own: it proceeds within a lease and
-  a mail exchange of the last claim, or is reported `not_restarted` once the mail outlasts every sender, and
-  the work it leaves shows as lasting overdue or interrupted mail. Inspect a plant listed without a forecast,
-  with late weather or a delayed or failed morning update with `pyracast forecast_method_status`
+  (`src/pyracast/platform_admin/read_models.py`); the check and alert stay unchanged.
+- Watchdog alerts after 20 minutes: waiting steps as a slower warning, others as delivery unhealthy
+  ([DEPLOYMENT.md](../DEPLOYMENT.md#alert-events)). A `notifications` heal held back by mail in flight
+  proceeds within a lease and exchange, or reports `not_restarted` once mail outlasts senders, leaving
+  overdue or interrupted mail. Inspect missing, late or failed forecasts with `pyracast forecast_method_status`
   ([forecast-issuance.md](forecast-issuance.md)).
 
 ## Shared meter collection

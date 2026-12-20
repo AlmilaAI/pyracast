@@ -119,3 +119,40 @@ def test_deferrals_hold_only_items_that_failed_within_the_delay() -> None:
     assert deferrals.active(NOW + timedelta(minutes=14)) == [7, 8]
     assert deferrals.active(NOW + timedelta(minutes=15)) == [8]
     assert deferrals.active(NOW + timedelta(minutes=25)) == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reset_deferrals_clears_module_back_off_in_place_across_schedulers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast import purge_warning, trash
+    from pyracast.metering import scheduler as metering_scheduler
+    from pyracast.method_forecasts import scheduler as method_forecasts_scheduler
+    from pyracast.notifications import scheduler as notifications_scheduler
+    from pyracast.notifications.models import NotificationDelivery
+    from tests.support.deferrals import reset_deferrals
+    from tests.support.notifications import SLOT, configured
+
+    _, schedule = configured()
+    alias = notifications_scheduler._deferrals
+    alias.defer(schedule.pk, SLOT)
+    assert notifications_scheduler.enqueue_due(SLOT) == []
+
+    reset = reset_deferrals(monkeypatch)
+
+    expected = (
+        notifications_scheduler._deferrals,
+        metering_scheduler._deferrals,
+        trash._deferrals,
+        purge_warning._deferrals,
+        method_forecasts_scheduler.DEFERRED,
+        method_forecasts_scheduler.SHADOW_DEFERRED,
+    )
+    for instance in expected:
+        assert any(found is instance for found in reset)
+    assert alias is notifications_scheduler._deferrals
+    assert alias.active(SLOT) == []
+
+    deliveries = notifications_scheduler.enqueue_due(SLOT)
+    assert len(deliveries) == 1
+    assert NotificationDelivery.objects.get(pk=deliveries[0]).schedule_id == schedule.pk

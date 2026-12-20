@@ -488,6 +488,12 @@ def test_site_free_forecast_mail_and_outage_paths_do_not_read_provider_tables(
     _without_provider_queries(lambda: list(regions_missing_tomorrow(REMINDER_TICK)))
     tomorrow = FORECAST_DAY + DAY
     created_issue = issue(facts, tomorrow, MORNING, 25)
+    MethodSlotJob.objects.filter(pk=job.pk).update(
+        status=SlotStatus.SUCCEEDED,
+        lease_token=None,
+        lease_expires_at=None,
+        finished_at=MORNING_TICK,
+    )
     _without_provider_queries(lambda: enqueue_due(REMINDER_TICK))
     delivery = NotificationDelivery.objects.get(schedule__region=site_free.region)
 
