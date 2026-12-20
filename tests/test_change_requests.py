@@ -1292,11 +1292,39 @@ def test_production_proposals_parse_raw_json_decimals_and_canonicalize_idempoten
     assert huge.status_code == 400, huge.content
     assert "This value is too large." in str(huge.json())
 
-    for bad_json in ("NaN", "Infinity"):
-        invalid = client.post(
-            url, raw_body(h11, "MWh", bad_json, str(uuid4())), content_type="application/json"
-        )
-        assert invalid.status_code == 400, (bad_json, invalid.content)
+    baseline = client.post("/api/session/language/", "{", content_type="application/json")
+    assert baseline.status_code == 400
+    assert baseline.json() == {
+        "code": "bad_request",
+        "message": "Something went wrong. Try again.",
+    }
+
+    for payload in (
+        '{"configuration_id": ',
+        raw_body(h11, "MWh", "1e99999999999999999999", str(uuid4())),
+        raw_body(h11, "MWh", "NaN", str(uuid4())),
+        raw_body(h11, "MWh", "Infinity", str(uuid4())),
+    ):
+        invalid = client.post(url, payload, content_type="application/json")
+        assert invalid.status_code == baseline.status_code == 400, (payload, invalid.content)
+        assert invalid.json() == baseline.json()
+        text = invalid.content.decode("utf-8")
+        for leaked in (
+            "line ",
+            "column ",
+            "char ",
+            "configuration_id",
+            "NaN",
+            "Infinity",
+            "1e99999999999999999999",
+            "JSONDecodeError",
+            "InvalidOperation",
+            "DecimalException",
+            "ValueError",
+            "ParseError",
+            "Malformed JSON",
+        ):
+            assert leaked not in text, (payload, leaked, text)
 
     key = str(uuid4())
     first = client.post(url, raw_body(h10, "kWh", "123", key), content_type="application/json")

@@ -3063,6 +3063,13 @@ def test_production_endpoints_parse_raw_json_decimals_strictly_and_refuse_extrem
         Decimal("0.123000")
     )
 
+    baseline = client.post("/api/session/language/", "{", content_type="application/json")
+    assert baseline.status_code == 400
+    assert baseline.json() == {
+        "code": "bad_request",
+        "message": "Something went wrong. Try again.",
+    }
+
     for endpoint in (commit_url, preview_url):
         huge = client.post(
             endpoint, raw_body(h11, "MWh", "1e1000000"), content_type="application/json"
@@ -3070,11 +3077,36 @@ def test_production_endpoints_parse_raw_json_decimals_strictly_and_refuse_extrem
         assert huge.status_code == 400, (endpoint, huge.content)
         assert "This value is too large." in str(huge.json())
 
-        for bad_json in ("NaN", "Infinity", "1e99999999999999999999"):
-            invalid = client.post(
-                endpoint, raw_body(h11, "MWh", bad_json), content_type="application/json"
+        for payload in (
+            '{"configuration_id": ',
+            raw_body(h11, "MWh", "1e99999999999999999999"),
+            raw_body(h11, "MWh", "NaN"),
+            raw_body(h11, "MWh", "Infinity"),
+        ):
+            invalid = client.post(endpoint, payload, content_type="application/json")
+            assert invalid.status_code == baseline.status_code == 400, (
+                endpoint,
+                payload,
+                invalid.content,
             )
-            assert invalid.status_code == 400, (endpoint, bad_json, invalid.content)
+            assert invalid.json() == baseline.json()
+            text = invalid.content.decode("utf-8")
+            for leaked in (
+                "line ",
+                "column ",
+                "char ",
+                "configuration_id",
+                "NaN",
+                "Infinity",
+                "1e99999999999999999999",
+                "JSONDecodeError",
+                "InvalidOperation",
+                "DecimalException",
+                "ValueError",
+                "ParseError",
+                "Malformed JSON",
+            ):
+                assert leaked not in text, (endpoint, payload, leaked, text)
 
     # Preview uses exact decimal parsing: 999999999.99999949 rounds to 999999999.999999 (< 1e9),
     # whereas float decoding rounds it up to 999999999.9999995 -> 1e9 overflow.

@@ -28,4 +28,4 @@ class DecimalJSONParser(JSONParser):
                 ),
             )
         except (ValueError, DecimalException) as exc:
-            raise ParseError(f"JSON parse error - {exc}") from exc
+            raise ParseError("Malformed JSON.") from exc
