@@ -370,7 +370,7 @@ test("actual production defaults to generation hours and full day restores every
     expect(records[0]).toEqual({
         Start: "2026-11-09T00:00:00+03:00",
         End: "2026-11-09T01:00:00+03:00",
-        "Actual (MWh)": "0.000000",
+        "Actual (MWh)": "0",
         Status: "Normal",
         Source: "UEVM",
     });
@@ -1338,7 +1338,7 @@ test("a saved correction cannot be exported before the day it changed is reloade
         records.find(
             (record) => record.Start === "2026-11-09T08:00:00+03:00",
         )?.["Actual (MWh)"],
-    ).toBe("2.500000");
+    ).toBe("2.5");
 });
 
 test("failed production requests stop loading without exposing stale values", async ({
@@ -4170,7 +4170,7 @@ for (const language of ["en", "tr"] as const)
                 expect(head).toHaveLength(5);
                 expect(head?.[2]).toContain(`(${units.energy})`);
                 expect(first?.[2]?.replace(",", ".")).toBe(
-                    (0.25 * units.scale).toFixed(units.scale === 1000 ? 3 : 6),
+                    String(0.25 * units.scale),
                 );
                 expect(csv + file.suggestedFilename()).not.toMatch(
                     /snapshot|collected|available_at|sha256|retrieved/i,

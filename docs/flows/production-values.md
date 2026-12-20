@@ -69,8 +69,8 @@ The plants application owns entered values and file imports.
 ## CSV download
 
 - The browser exports screen columns without a request or audit using plant `display_units` (`Actual (kWh)` /
-  `Actual (MWh)`). Intervals write unquoted `.`-decimal numbers at storage scale (3 kWh or 6 MWh decimals,
-  rounded half away from zero from exact shifted decimal text) so re-uploads keep 1 Wh readings. Omit
+  `Actual (MWh)`). Intervals are rounded half away from zero at storage scale (3 kWh or 6 MWh decimals) and
+  written without trailing zeros as unquoted `.`-decimal numbers so re-uploads keep 1 Wh readings. Omit
   provenance, internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with one apostrophe unless it
   is a plain signed number; import strips that apostrophe.
 - Refused-rows downloads include stable reason codes and translated headings and reasons.

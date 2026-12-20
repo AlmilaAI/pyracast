@@ -39,12 +39,12 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 
 ## Comparison
 - Each day is scored with the Forecast view's pick, before outage adjustments, from energies rounded once half
-  away from zero at the plant's `summary_quantum_mwh` (`src/pyracast/plants/compared_hours.py`,
-  `src/pyracast/plants/display_units.py`), so daily totals, daily differences, hourly MAEs, hourly error sums,
-  head-to-head day verdicts and the `Daily comparison` sheet stay on `summary_decimals`. Hourly comparison
-  cells, hourly differences and both hourly Excel sheets (`Hourly comparison` and `Plan`) show fixed
-  `hourly_decimals` (`hourly_quantum_mwh`), matching Production and Forecast. `PerformanceOutput` carries
-  `display_units` so the browser suppresses stale rounded figures if a plant's unit policy changes live.
+  away from zero at `summary_quantum_mwh` (`src/pyracast/plants/compared_hours.py`,
+  `src/pyracast/plants/display_units.py`); daily totals, differences, hourly MAEs, error sums, day verdicts
+  and `Daily comparison` stay on `summary_decimals`. Hourly cells, differences and both hourly Excel sheets
+  (`Hourly comparison`, `Plan`) show fixed `hourly_decimals` (`hourly_quantum_mwh`). Forecast and
+  retrospective CSV energy cells are rounded at `hourly_decimals` and written without trailing zeros.
+  `PerformanceOutput` carries `display_units` so the browser hides stale figures if units change live.
 - Viewers see no money values; workspace administrators and support visits see modelled costs.
 - The EPİAŞ First KGÜP plan is compared only for plants in the market time zone with a confirmed meter
   basis and matching plant code, against a forecast issued by the cutoff in
