@@ -787,10 +787,12 @@ def test_comparison_refuses_mismatched_resolution_in_normal_payload_or_frozen_sc
 ) -> None:
     from copy import deepcopy
 
+    from pyracast.forecasts.faults import DamagedStoredDataError
     from pyracast.irradiance import local_day_bounds
     from pyracast.method_forecasts.plan_replay import verified_plan_replays
     from pyracast.plants.comparison_figure import comparison_figure
     from pyracast.plants.day_reason import DayReason
+    from pyracast.plants.method_outlook import past_method_issue
     from pyracast.plants.performance import production_comparison
 
     read = series_reads
@@ -852,35 +854,75 @@ def test_comparison_refuses_mismatched_resolution_in_normal_payload_or_frozen_sc
 
     caplog.clear()
     fig = comparison_figure(issue, context="performance", resolution_minutes=asked)
-    assert fig.energy_mwh is None
-    assert fig.reason == DayReason.INVALID_FORECAST_DATA
-    assert fig.resolution_minutes is None
-    assert fig.intervals == ()
-    assert [
-        record.getMessage().split("record=")[-1]
-        for record in caplog.records
-        if "forecast_read_fault" in record.getMessage()
-    ] == [f"method_issue:{issue.pk} error=ValueError"]
+    if case.startswith("scenario_"):
+        # Current comparison reads do not decode unused frozen outage scenarios;
+        # as-issued readers still decode and reject mismatched frozen scenarios.
+        assert fig.energy_mwh == pytest.approx(55.0)
+        assert fig.reason is None
+        assert [r for r in caplog.records if "forecast_read_fault" in r.getMessage()] == []
 
-    caplog.clear()
-    compared = production_comparison(
-        read.plant,
-        verify_plan_replays=verified_plan_replays,
-        start_date=day,
-        end_date=day,
-        resolution_minutes=asked,
-    )
-    [day_row] = compared["days"]
-    assert day_row["status"] == "missing"
-    assert day_row["reason"] == DayReason.INVALID_FORECAST_DATA
-    assert day_row["predicted_energy_mwh"] is None
-    assert day_row["resolution_minutes"] is None
-    assert day_row["hours"] == ()
-    assert [
-        record.getMessage().split("record=")[-1]
-        for record in caplog.records
-        if "forecast_read_fault" in record.getMessage()
-    ] == [f"method_issue:{issue.pk} error=ValueError"]
+        compared = production_comparison(
+            read.plant,
+            verify_plan_replays=verified_plan_replays,
+            start_date=day,
+            end_date=day,
+            resolution_minutes=asked,
+        )
+        [day_row] = compared["days"]
+        assert day_row["status"] == "matched"
+        assert day_row["reason"] is None
+        assert day_row["predicted_energy_mwh"] == pytest.approx(55.0)
+        assert day_row["hours"]
+
+        with pytest.raises(DamagedStoredDataError) as damaged:
+            past_method_issue(issue, resolution_minutes=asked)
+        assert damaged.value.fault == "ValueError"
+        caplog.clear()
+        as_issued = read.client.get(
+            read.path("forecast"),
+            {
+                "date": day.isoformat(),
+                "resolution_minutes": str(asked),
+                "as_issued": "true",
+            },
+        )
+        assert as_issued.status_code == 400
+        assert as_issued.json()["code"] == "calculation_out_of_range"
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{issue.pk} error=ValueError"]
+    else:
+        assert fig.energy_mwh is None
+        assert fig.reason == DayReason.INVALID_FORECAST_DATA
+        assert fig.resolution_minutes is None
+        assert fig.intervals == ()
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{issue.pk} error=ValueError"]
+
+        caplog.clear()
+        compared = production_comparison(
+            read.plant,
+            verify_plan_replays=verified_plan_replays,
+            start_date=day,
+            end_date=day,
+            resolution_minutes=asked,
+        )
+        [day_row] = compared["days"]
+        assert day_row["status"] == "missing"
+        assert day_row["reason"] == DayReason.INVALID_FORECAST_DATA
+        assert day_row["predicted_energy_mwh"] is None
+        assert day_row["resolution_minutes"] is None
+        assert day_row["hours"] == ()
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{issue.pk} error=ValueError"]
 
 
 def test_comparison_day_result_reports_served_resolution_without_changing_http_output(

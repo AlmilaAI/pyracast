@@ -97,8 +97,6 @@ def _overlay_spans_on_day(
 ) -> tuple[tuple[datetime, datetime], ...]:
     clipped: list[tuple[datetime, datetime]] = []
     for row in incidents:
-        if row.cancelled_at is not None:
-            continue
         if unknown:
             if not row.effect_unknown:
                 continue
@@ -119,8 +117,6 @@ def _apply_hypothetical(
     before: Sequence[IncidentEvidence], proposed: PlantIncident, now: datetime
 ) -> tuple[IncidentEvidence, ...]:
     if proposed._state.adding:
-        if proposed.cancelled_at is not None:
-            return tuple(before)
         return (*before, _evidence_from_row(proposed, now))
     kept = [row for row in before if row.incident_id != proposed.pk]
     if proposed.cancelled_at is None:

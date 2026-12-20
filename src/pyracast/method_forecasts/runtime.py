@@ -163,7 +163,7 @@ class Scope:
                     Q(pk__gt=lease.claimed_incident_revision_id)
                     | Q(created_at__gt=lease.job.slot_at)
                 )
-                .order_by("created_at", "pk")
+                .order_by("-pk")
             )
             verified = jobs.annotate(
                 current_facts_id=Subquery(current_facts.values("pk")[:1]),
@@ -592,32 +592,13 @@ def _wake_forecast_updates_if_behind(
         wake_at = getattr(job, "latest_cap_recorded_at", None) or now
 
     newer_inc_id = getattr(job, "newer_inc_id", None)
-    if newer_inc_id is not None:
-        pinned_sets = {
-            frozenset(row.inputs.get("incident_revision_ids", ()))
-            for row in live_rows
-            if isinstance(row.inputs, dict)
-        }
-        if any(newer_inc_id not in pinned for pinned in pinned_sets):
-            inc_at = getattr(job, "newer_inc_at", None) or now
-            wake_at = inc_at if wake_at is None else min(wake_at, inc_at)
-        else:
-            earliest_ref = min(row.reference_at for row in live_rows)
-            for pinned in pinned_sets:
-                newer_inc = (
-                    IncidentRevision.objects.filter(incident__plant_id=plant_id)
-                    .filter(
-                        Q(pk__gt=lease.claimed_incident_revision_id)
-                        | Q(created_at__gt=earliest_ref)
-                    )
-                    .exclude(pk__in=pinned)
-                    .order_by("created_at", "pk")
-                    .values("created_at")
-                    .first()
-                )
-                if newer_inc is not None:
-                    inc_at = newer_inc["created_at"]
-                    wake_at = inc_at if wake_at is None else min(wake_at, inc_at)
+    if newer_inc_id is not None and any(
+        isinstance(row.inputs, dict)
+        and newer_inc_id not in row.inputs.get("incident_revision_ids", ())
+        for row in live_rows
+    ):
+        inc_at = getattr(job, "newer_inc_at", None) or now
+        wake_at = inc_at if wake_at is None else min(wake_at, inc_at)
 
     if wake_at is not None:
         Plant.objects.filter(pk=plant_id, forecast_updates_dirty_since__isnull=True).update(

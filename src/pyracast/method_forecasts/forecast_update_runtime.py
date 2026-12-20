@@ -250,19 +250,83 @@ def _reschedule_stale(
     )
 
 
+def _locked_claimed_state(
+    plant: Plant,
+    state_id: int,
+    token: UUID,
+    claimed_fp: str,
+    now: datetime,
+    *,
+    check_lease_expiry: bool,
+) -> tuple[Plant, ForecastUpdateState] | None:
+    locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk)
+    if locked is None:
+        return None
+    row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
+    if row is None:
+        return None
+    owned = (
+        owns(row, token, ForecastUpdateStatus.RUNNING, now)
+        if check_lease_expiry
+        else (row.lease_token == token and row.status == ForecastUpdateStatus.RUNNING)
+    )
+    if not owned:
+        return None
+    if row.target_call_fingerprint != claimed_fp:
+        _release_superseded(row, now)
+        return None
+    return locked, row
+
+
+def _write_refusal_locked(
+    locked: Plant,
+    row: ForecastUpdateState,
+    call_issues: list[MethodIssue],
+    due: DueCall,
+    *,
+    reason: ForecastUpdateRefusalReason,
+    detail: str,
+    now: datetime,
+) -> None:
+    for target_issue in call_issues:
+        MethodIssueRefusal.objects.get_or_create(
+            issue=target_issue,
+            call_fingerprint=due.target_call_fingerprint,
+            day_fingerprint=due.day_fingerprints[target_issue.target_date],
+            defaults={
+                "plant": locked,
+                "reason": reason,
+                "detail": detail,
+                "recorded_at": now,
+            },
+        )
+    release(row)
+    row.status = ForecastUpdateStatus.REFUSED
+    row.last_error = reason.value
+    row.settled_at = now
+    row.dispatched_at = None
+    row.save(
+        update_fields=(
+            "status",
+            "lease_token",
+            "lease_expires_at",
+            "last_error",
+            "settled_at",
+            "dispatched_at",
+        )
+    )
+
+
 def _clear_state(plant: Plant, state_id: int, token: UUID, claimed_fp: str) -> None:
     now = timezone.now()
     with transaction.atomic():
-        locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk)
-        if locked is None:
+        acquired = _locked_claimed_state(
+            plant, state_id, token, claimed_fp, now, check_lease_expiry=False
+        )
+        if acquired is None:
             return
-        row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
-        if row is None or row.lease_token != token or row.status != ForecastUpdateStatus.RUNNING:
-            return
-        if (
-            row.target_call_fingerprint != claimed_fp
-            or locked.forecast_updates_dirty_since is not None
-        ):
+        locked, row = acquired
+        if locked.forecast_updates_dirty_since is not None:
             _release_superseded(row, now)
             return
         row.delete()
@@ -279,15 +343,12 @@ def _record_refusal(
 ) -> None:
     now = timezone.now()
     with transaction.atomic():
-        locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk)
-        if locked is None:
+        acquired = _locked_claimed_state(
+            plant, state_id, token, claimed_fp, now, check_lease_expiry=True
+        )
+        if acquired is None:
             return
-        row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
-        if row is None or not owns(row, token, ForecastUpdateStatus.RUNNING, now):
-            return
-        if row.target_call_fingerprint != claimed_fp:
-            _release_superseded(row, now)
-            return
+        locked, row = acquired
         if not plant_is_update_eligible(locked):
             row.delete()
             return
@@ -298,33 +359,14 @@ def _record_refusal(
         if not _due_matches(due, live_due):
             _reschedule_stale(row, live_due, claimed_fp=claimed_fp, now=now)
             return
-
-        for target_issue in call_issues:
-            MethodIssueRefusal.objects.get_or_create(
-                issue=target_issue,
-                call_fingerprint=due.target_call_fingerprint,
-                day_fingerprint=due.day_fingerprints[target_issue.target_date],
-                defaults={
-                    "plant": locked,
-                    "reason": refusal.reason,
-                    "detail": refusal.detail,
-                    "recorded_at": now,
-                },
-            )
-        release(row)
-        row.status = ForecastUpdateStatus.REFUSED
-        row.last_error = refusal.reason.value
-        row.settled_at = now
-        row.dispatched_at = None
-        row.save(
-            update_fields=(
-                "status",
-                "lease_token",
-                "lease_expires_at",
-                "last_error",
-                "settled_at",
-                "dispatched_at",
-            )
+        _write_refusal_locked(
+            locked,
+            row,
+            call_issues,
+            due,
+            reason=refusal.reason,
+            detail=refusal.detail,
+            now=now,
         )
     logger.warning(
         "forecast_update_refused plant_id=%s call_scope=%s slot_at=%s reason=%s detail=%s",
@@ -341,15 +383,12 @@ def _record_transient_failure(
 ) -> None:
     now = timezone.now()
     with transaction.atomic():
-        locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk)
-        if locked is None:
+        acquired = _locked_claimed_state(
+            plant, state_id, token, claimed_fp, now, check_lease_expiry=False
+        )
+        if acquired is None:
             return
-        row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
-        if row is None or row.lease_token != token or row.status != ForecastUpdateStatus.RUNNING:
-            return
-        if row.target_call_fingerprint != claimed_fp:
-            _release_superseded(row, now)
-            return
+        _locked, row = acquired
         release(row)
         row.last_error = type(error).__name__[:200]
         row.dispatched_at = None
@@ -534,18 +573,13 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
 
         # Conditional publish under lock_plant_for_forecast.
         with transaction.atomic():
-            locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk)
-            if locked is None:
-                return
-            state_row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
             now_commit = timezone.now()
-            if state_row is None or not owns(
-                state_row, token, ForecastUpdateStatus.RUNNING, now_commit
-            ):
+            acquired = _locked_claimed_state(
+                plant, state_id, token, claimed_fp, now_commit, check_lease_expiry=True
+            )
+            if acquired is None:
                 return
-            if state_row.target_call_fingerprint != claimed_fp:
-                _release_superseded(state_row, now_commit)
-                return
+            locked, state_row = acquired
             if not plant_is_update_eligible(locked):
                 state_row.delete()
                 return
@@ -564,32 +598,14 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                 return
 
             if weather_ids and HostedRunWithdrawal.objects.filter(run_id__in=weather_ids).exists():
-                for target_issue in call_issues:
-                    MethodIssueRefusal.objects.get_or_create(
-                        issue=target_issue,
-                        call_fingerprint=due.target_call_fingerprint,
-                        day_fingerprint=due.day_fingerprints[target_issue.target_date],
-                        defaults={
-                            "plant": locked,
-                            "reason": ForecastUpdateRefusalReason.WEATHER_WITHDRAWN,
-                            "detail": "weather_withdrawn",
-                            "recorded_at": now_commit,
-                        },
-                    )
-                release(state_row)
-                state_row.status = ForecastUpdateStatus.REFUSED
-                state_row.last_error = ForecastUpdateRefusalReason.WEATHER_WITHDRAWN.value
-                state_row.settled_at = now_commit
-                state_row.dispatched_at = None
-                state_row.save(
-                    update_fields=(
-                        "status",
-                        "lease_token",
-                        "lease_expires_at",
-                        "last_error",
-                        "settled_at",
-                        "dispatched_at",
-                    )
+                _write_refusal_locked(
+                    locked,
+                    state_row,
+                    call_issues,
+                    due,
+                    reason=ForecastUpdateRefusalReason.WEATHER_WITHDRAWN,
+                    detail="weather_withdrawn",
+                    now=now_commit,
                 )
                 return
 

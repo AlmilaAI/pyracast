@@ -165,7 +165,7 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
             rp.plant.refresh_from_db()
             assert rp.plant.forecast_updates_dirty_since is None
             rp.at(LIVE_SLOT)
-        except BaseException as exc:  # pragma: no cover - surfaced on main thread
+        except BaseException as exc:
             errors.append(exc)
         finally:
             connections.close_all()
@@ -234,7 +234,7 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
             IncidentRevision.objects.filter(incident=inc_b).update(created_at=save_at)
             Plant.objects.filter(pk=rp_b.plant.pk).update(forecast_updates_dirty_since=save_at)
             rp_b.at(LIVE_SLOT)
-        except BaseException as exc:  # pragma: no cover - surfaced on main thread
+        except BaseException as exc:
             errors_b.append(exc)
         finally:
             connections.close_all()
@@ -690,7 +690,7 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
             assert in_fit.wait(timeout=10), "Timed out waiting for first worker to hold lease"
             # Delayed delivery arrives on an independent DB connection while worker 1 is fitting.
             deliver_forecast_update(st2.pk, bypass_admission=False)
-        except BaseException as exc:  # pragma: no cover - surfaced on main thread
+        except BaseException as exc:
             worker2_errors.append(exc)
         finally:
             connections.close_all()

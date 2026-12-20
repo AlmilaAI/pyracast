@@ -275,7 +275,7 @@ def test_incomplete_pin_uses_union_fallback_and_keeps_current_capacity_in_replay
     stop = rp.outage(start, end, recorded_at=LIVE_SLOT - timedelta(hours=1))
     rp.morning(LIVE_SLOT)
 
-    # Emulate legacy pre-RV1 incomplete pin: either missing stopped-day snapshot or old policy.
+    # Emulate an incomplete legacy pin: either missing stopped-day snapshot or old policy.
     stopped_snap_id = snaps[stop_day].pk
     for row in list(MethodIssue.objects.filter(plant=rp.plant)):
         updated = dict(row.inputs)

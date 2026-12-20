@@ -40,7 +40,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import RegionStatus
 
-from .assemble import canonical_json, horizons, slot_day
+from .assemble import canonical_json, slot_day
 from .inputs import RecordedCall, meter_window, pinned_ids, pins_reads, recorded_call
 
 logger = logging.getLogger(__name__)
@@ -136,7 +136,7 @@ def call_key_for_issue(issue: MethodIssue, zone: str) -> CallKey:
     )
 
 
-def eligible_live_issues(plant: Plant, *, today: date | None = None) -> QuerySet[MethodIssue]:
+def eligible_live_issues(plant: Plant, *, today: date) -> QuerySet[MethodIssue]:
     if not plant_is_update_eligible(plant) or (config := plant.current_configuration) is None:
         return MethodIssue.objects.none()
     rows = MethodIssue.objects.customer_visible().filter(
@@ -148,36 +148,32 @@ def eligible_live_issues(plant: Plant, *, today: date | None = None) -> QuerySet
         configuration__isnull=False,
         configuration__measurement_basis=config.measurement_basis,
     )
-    if today is not None:
-        newest_forward = Subquery(
-            rows.filter(target_date=OuterRef("target_date"))
-            .filter(issue_at_current_location())
-            .order_by("-slot_at", "-issued_at", "-pk")
-            .values("pk")[:1]
-        )
-        return cast(
-            QuerySet[MethodIssue],
-            rows.filter(
-                (
-                    Q(target_date__gte=today)
-                    & issue_at_current_location()
-                    & (Q(pk=newest_forward) | Q(issued_at__lt=F("cutoff_at")))
-                )
-                | Q(target_date__lt=today, issued_at__lt=F("cutoff_at"))
-            ).annotate(
-                is_newest_forward=Case(
-                    When(Q(target_date__gte=today) & Q(pk=newest_forward), then=Value(True)),
-                    default=Value(False),
-                    output_field=BooleanField(),
-                )
-            ),
-        )
-    return rows
+    newest_forward = Subquery(
+        rows.filter(target_date=OuterRef("target_date"))
+        .filter(issue_at_current_location())
+        .order_by("-slot_at", "-issued_at", "-pk")
+        .values("pk")[:1]
+    )
+    return cast(
+        QuerySet[MethodIssue],
+        rows.filter(
+            (
+                Q(target_date__gte=today)
+                & issue_at_current_location()
+                & (Q(pk=newest_forward) | Q(issued_at__lt=F("cutoff_at")))
+            )
+            | Q(target_date__lt=today, issued_at__lt=F("cutoff_at"))
+        ).annotate(
+            is_newest_forward=Case(
+                When(Q(target_date__gte=today) & Q(pk=newest_forward), then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        ),
+    )
 
 
-def eligible_call_issues(
-    plant: Plant, call_key: CallKey, *, today: date | None = None
-) -> list[MethodIssue]:
+def eligible_call_issues(plant: Plant, call_key: CallKey, *, today: date) -> list[MethodIssue]:
     if not plant_is_update_eligible(plant):
         return []
     zone = plant.region.timezone
@@ -326,13 +322,10 @@ def exclusion_changed_spans(
     tz = ZoneInfo(zone)
     spans: list[tuple[date, date]] = []
     for left, right in itertools.pairwise(edges):
-        if left >= right:
-            continue
         if _point_in_spans(left, before) != _point_in_spans(left, after):
             s_day = left.astimezone(tz).date()
             e_day = (right - timedelta(microseconds=1)).astimezone(tz).date()
-            if e_day >= s_day:
-                spans.append((s_day, e_day))
+            spans.append((s_day, e_day))
     return spans
 
 
@@ -454,17 +447,14 @@ def call_fingerprint(
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
-def _recorded_target_days(issues: Sequence[MethodIssue], zone: str) -> tuple[date, ...]:
+def _recorded_target_days(issues: Sequence[MethodIssue]) -> tuple[date, ...]:
     first = issues[0]
     raw = first.inputs.get("target_days")
     if isinstance(raw, list) and raw:
         parsed = tuple(date.fromisoformat(str(day)) for day in raw)
         if all(row.target_date in parsed for row in issues):
             return parsed
-    inferred = tuple(sorted({row.target_date for row in issues}))
-    if inferred:
-        return inferred
-    return horizons(first.reference_at, zone)
+    return tuple(sorted({row.target_date for row in issues}))
 
 
 def _is_automatic_candidate(issue: MethodIssue, zone: str) -> bool:
@@ -618,17 +608,13 @@ def _capacity_introducing_time(
         )
 
     latest_sig = _cap_signature(history[-1])
-    chosen_at: datetime | None = None
-    prev_sig = _cap_signature(history[0])
-    if latest_sig == prev_sig:
+    if latest_sig == _cap_signature(history[0]):
         return None
-    for cap in history[1:]:
-        sig = _cap_signature(cap)
-        if sig != prev_sig:
-            chosen_at = cap.recorded_at
-            prev_sig = sig
-        if sig == latest_sig:
+    chosen_at = history[-1].recorded_at
+    for cap in reversed(history[1:-1]):
+        if _cap_signature(cap) != latest_sig:
             break
+        chosen_at = cap.recorded_at
     return chosen_at
 
 
@@ -849,7 +835,7 @@ def _evaluate_call(
     rep = call_issues[0]
     try:
         validated_calls = _validate_call_evidence(call_issues)
-        target_days = _recorded_target_days(call_issues, zone)
+        target_days = _recorded_target_days(call_issues)
         rep_call = validated_calls[0]
         max_meter_end, _ = local_day_bounds(min(target_days), zone)
         effective_meter_end = min(max_meter_end, rep_call.window.end)
@@ -1127,12 +1113,11 @@ def _evaluate_call(
             last_day=max(target_days),
         )
     )
-    if outage_changed:
-        reason = IssueVersionReason.OUTAGE_RECORD
-    elif cap_changed:
-        reason = IssueVersionReason.CAPACITY_RECORD
-    else:
-        reason = IssueVersionReason.OUTAGE_RECORD
+    reason = (
+        IssueVersionReason.CAPACITY_RECORD
+        if cap_changed and not outage_changed
+        else IssueVersionReason.OUTAGE_RECORD
+    )
 
     call_incidents = [
         row

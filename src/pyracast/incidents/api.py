@@ -5,7 +5,6 @@ from typing import Any, cast
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
-from rest_framework.fields import SkipField
 from rest_framework.request import Request
 from rest_framework.response import Response
 
@@ -105,12 +104,10 @@ class StillOpenInput(RevisionInput):
 @extend_schema_field(ForecastUpdateImpactOutput(allow_null=True))
 class _OptionalForecastUpdateField(serializers.Field[Any, Any, Any, Any]):
     def get_attribute(self, instance: Any) -> Any:
-        if "forecast_update" not in self.context:
-            raise SkipField
-        return self.context["forecast_update"]
+        return self.context.get("forecast_update")
 
     def to_representation(self, value: Any) -> dict[str, Any] | None:
-        return ForecastUpdateImpactOutput(value).data if value else None
+        return ForecastUpdateImpactOutput(value).data
 
 
 class IncidentOutput(serializers.ModelSerializer[PlantIncident]):

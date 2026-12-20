@@ -129,7 +129,7 @@ class _OptionalDictForecastUpdateField(serializers.Field[Any, Any, Any, Any]):
         return instance["forecast_update"]
 
     def to_representation(self, value: Any) -> dict[str, Any] | None:
-        return ForecastUpdateImpactOutput(value).data if value else None
+        return ForecastUpdateImpactOutput(value).data
 
 
 class ChangeRequestSummaryOutput(serializers.Serializer[dict[str, Any]]):

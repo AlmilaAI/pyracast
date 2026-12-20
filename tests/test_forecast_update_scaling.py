@@ -309,7 +309,7 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
     def run_sweep() -> None:
         try:
             reconcile_forecast_updates(sweep_at)
-        except BaseException as exc:  # pragma: no cover - surfaced on main thread
+        except BaseException as exc:
             sweep_errors.append(exc)
         finally:
             connections.close_all()
@@ -363,7 +363,7 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
     def run_update() -> None:
         try:
             deliver_forecast_update(state.pk, bypass_admission=True)
-        except BaseException as exc:  # pragma: no cover - surfaced on main thread
+        except BaseException as exc:
             update_errors.append(exc)
         finally:
             connections.close_all()

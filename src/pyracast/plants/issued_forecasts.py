@@ -306,10 +306,7 @@ def _resolve_past_day_versions(
         resolved: list[tuple[Any, Any | None]] = []
         reached_count = 0
         blocked = False
-        for row in day_issues:
-            if row.origin == MethodIssueOrigin.RETROSPECTIVE:
-                resolved.append((row, None))
-                continue
+        for row in live_issues:
             vers = versions_by_issue.get(row.pk, ())
             matched_ver = next((v for v in vers if v.day_fingerprint == fp), None)
             if matched_ver is not None:
@@ -371,15 +368,14 @@ def issue_options(
     }
     if has_incidents_expr is not None:
         annotations["has_incidents"] = has_incidents_expr
-        if out_intervals is not None:
-            annotations["hourly_intervals"] = Case(
-                When(
-                    Q(target_date__lt=today, origin=MethodIssueOrigin.LIVE) & has_incidents_expr,
-                    then=KeyTransform("intervals", hourly),
-                ),
-                default=Value(None),
-                output_field=JSONField(),
-            )
+        annotations["hourly_intervals"] = Case(
+            When(
+                Q(target_date__lt=today, origin=MethodIssueOrigin.LIVE) & has_incidents_expr,
+                then=KeyTransform("intervals", hourly),
+            ),
+            default=Value(None),
+            output_field=JSONField(),
+        )
     issues = list(
         candidates.select_related("configuration")
         .filter(target_date__in=target_dates)
