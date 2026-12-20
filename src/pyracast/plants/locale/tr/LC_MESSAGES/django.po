@@ -325,6 +325,9 @@ msgstr "0'dan büyük bir değer girin."
 msgid "Enter a whole number from 1 to 100."
 msgstr "1 ile 100 arasında bir tam sayı girin."
 
+msgid "Enter a whole number."
+msgstr "Tam sayı girin."
+
 msgid "Enter both directional costs and the currency together."
 msgstr "Eksik ve fazla üretim maliyetlerini para birimiyle birlikte girin."
 
@@ -342,6 +345,11 @@ msgstr "İncelediğiniz belge veya kayıt referansını girin."
 
 msgid "Enter the start of a whole hour within the delivery day."
 msgstr "Teslimat günü içinde bir saat başı girin."
+
+msgid "Enter up to %(decimals)d decimal place."
+msgid_plural "Enter up to %(decimals)d decimal places."
+msgstr[0] "En fazla %(decimals)d ondalık basamak girin."
+msgstr[1] "En fazla %(decimals)d ondalık basamak girin."
 
 msgid "Estimated cost reduction"
 msgstr "Tahmini maliyet azalması"
@@ -865,6 +873,9 @@ msgid ""
 msgstr ""
 "Bu soru yalnızca enerjiyi önce kendi tesisi kullanan santraller için "
 "geçerlidir."
+
+msgid "This value is too large."
+msgstr "Bu değer çok büyük."
 
 msgid "Three-time"
 msgstr "Üç zamanlı"

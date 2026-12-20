@@ -37,17 +37,20 @@ The plants application owns entered values and file imports.
   applied batches replay their original answer; mixing applied and new changes fails. New member
   proposals require current, removable revisions; exact retries return the original by idempotency key.
 - Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
-- The edit field shows fixed `hourly_decimals`, enforces `hourly_step` in the browser for typed values
-  (sending typed values unrounded), and preserves untouched energy bit for bit in MWh on quality-only edits
-  and proposals.
+- Manual edits and proposals parse exact decimals, enforce `hourly_step` in MWh regardless of unit
+  (exempting untouched energy on quality-only edits, replays and approvals), refuse `>= 1e9` MWh,
+  and store `numeric(15,6)` MWh (1 Wh, half away from zero; `-0` → `0`). The editor shows
+  `hourly_decimals`, sends typed values unrounded, and keeps untouched MWh verbatim on quality-only
+  edits.
 
 ## File imports
 
-- Workspace admins upload one CSV or `.xlsx` per plant at a time; the worker reads it whole before writing.
+- Workspace admins upload one CSV or `.xlsx` per plant at a time; the worker reads it whole first.
   Times use plant-local time; explicit offsets distinguish repeated hours. Semicolon CSV and Excel text accept
   decimal commas and unambiguous points like `0.250`, refusing `12.345`. Numeric Excel cells keep their value.
-  Energy or mean power converts to MWh at entered precision. Only a unique capacity match preselects; low-output
-  columns keep their unit; single time columns require a start/end choice. Review shows the inclusive local date
+  Energy or mean power converts from the exact decimal to `numeric(15,6)` MWh (1 Wh, half away from
+  zero; `-0` → `0`). Only a unique capacity match preselects; low-output
+  columns keep their unit; single time columns require a start/end choice. Review shows the inclusive local
   range with gaps; midnight-ending intervals belong to the prior day. Conflicting meter points stop import.
   EN/TR exports preserve status and source; mixed statuses fail.
 - Support can review imports and download refused rows during a visit; editing enabled is required to upload
@@ -68,9 +71,9 @@ The plants application owns entered values and file imports.
 
 ## CSV download
 
-- The browser exports screen columns without a request or audit using plant `display_units` (`Actual (kWh)` /
+- The browser exports screen columns without a request or audit using `display_units` (`Actual (kWh)` /
   `Actual (MWh)`). Intervals write unquoted `.`-decimal numbers at storage scale (3 kWh or 6 MWh decimals,
-  rounded half away from zero from exact shifted decimal text) so re-uploads keep 1 Wh readings. Omit
-  provenance, internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with one apostrophe unless it
-  is a plain signed number; import strips that apostrophe.
+  half away from zero) so re-uploads keep 1 Wh readings. Omit
+  provenance, internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with one apostrophe unless
+  it is a plain signed number; import strips it.
 - Refused-rows downloads include stable reason codes and translated headings and reasons.

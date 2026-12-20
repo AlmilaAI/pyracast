@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from itertools import pairwise
 from typing import Any, cast
 
@@ -130,8 +131,8 @@ def test_csv_warns_only_when_proposed_native_rows_leave_provider_gaps(
         )
         return production_change_warnings(config, prepared)
 
-    first = ObservationInput(slot, slot + timedelta(minutes=30), 1)
-    second = ObservationInput(slot + timedelta(minutes=30), slot + timedelta(hours=1), 2)
+    first = ObservationInput(slot, slot + timedelta(minutes=30), Decimal(1))
+    second = ObservationInput(slot + timedelta(minutes=30), slot + timedelta(hours=1), Decimal(2))
     assert preview([first]) == [
         {
             "code": "provider_hour_incomplete",
@@ -140,7 +141,9 @@ def test_csv_warns_only_when_proposed_native_rows_leave_provider_gaps(
         }
     ]
     assert preview([first, second]) == []
-    following_hour = ObservationInput(slot + timedelta(hours=1), slot + timedelta(hours=2), 3)
+    following_hour = ObservationInput(
+        slot + timedelta(hours=1), slot + timedelta(hours=2), Decimal(3)
+    )
     assert preview([first, second, following_hour]) == []
     saved = write(system, plant, [edit(slot - timedelta(minutes=30), 3)])["ids"][0]
     # The existing shifted hour covers the start of this provider hour, even
@@ -302,15 +305,32 @@ def test_native_api_preview_roundtrip_and_scope_errors(monkeypatch: pytest.Monke
 def test_huge_finite_energy_does_not_publish_infinite_totals(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from decimal import Decimal
+
+    from pyracast.plants.intervals import sum_tiled_energy
+    from pyracast.plants.measurements import Measurement
+    from pyracast.plants.production import slot_value
+    from tests.support.domain import NOW
+
     system, plant = make_plant(monkeypatch)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
-    rows = [edit(start, 1e308, minutes=30), edit(start + timedelta(minutes=30), 1e308, minutes=30)]
-    rows.extend(edit(start + timedelta(hours=hour), 1e308) for hour in range(1, 24))
-    write(system, plant, rows, confirm_implausible=True)
-    result = production_history(plant, start_date=DAY, end_date=DAY)
-    assert result["days"][0]["complete"]
-    assert result["days"][0]["total_mwh"] is None
-    assert result["intervals"][0]["effective"] is None
+    with pytest.raises(ValidationError, match=r"This value is too large\."):
+        write(system, plant, [edit(start, Decimal("1e308"))], confirm_implausible=True)
+    assert sum_tiled_energy([1e308, 1e308]) is None
+    assert sum_tiled_energy([float("inf")]) is None
+    overflow_rows = [
+        Measurement(start, start + timedelta(minutes=30), 1e308, "valid", "meter", 1, NOW),
+        Measurement(
+            start + timedelta(minutes=30),
+            start + timedelta(hours=1),
+            1e308,
+            "valid",
+            "meter",
+            2,
+            NOW,
+        ),
+    ]
+    assert slot_value(overflow_rows, start, start + timedelta(hours=1)) is None
 
 
 def test_reentry_reads_only_the_live_head_and_can_replace_a_withdrawal(
@@ -331,7 +351,9 @@ def test_reentry_reads_only_the_live_head_and_can_replace_a_withdrawal(
             configuration_id=plant.current_configuration_id or 0,
             unit="MWh",
             observations=[
-                ObservationInput(start, start + timedelta(hours=1), energy, source="meter")
+                ObservationInput(
+                    start, start + timedelta(hours=1), Decimal(str(energy)), source="meter"
+                )
             ],
         )
 
@@ -351,3 +373,49 @@ def test_reentry_reads_only_the_live_head_and_can_replace_a_withdrawal(
         ],
     )
     assert enter(3)["created"] == 1
+
+
+def test_sum_tiled_energy_snaps_to_watt_hour_grid_without_negative_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import math
+
+    from pyracast.plants.compared_hours import compared_hours
+    from pyracast.plants.intervals import sum_tiled_energy
+    from pyracast.plants.production import native_production_days
+    from tests.support.domain import NOW
+
+    assert sum_tiled_energy([0.1, 0.2]) == 0.3
+    assert sum_tiled_energy([0.911761875] * 4) == 3.647048
+    zero = sum_tiled_energy([-0.0])
+    assert zero == 0.0
+    assert math.copysign(1.0, zero) == 1.0
+
+    system, plant = make_plant(monkeypatch)
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    write(
+        system,
+        plant,
+        [
+            edit(h10, 0.1, minutes=30),
+            edit(h10 + timedelta(minutes=30), 0.2, minutes=30),
+        ],
+    )
+    history = production_history(plant, start_date=DAY, end_date=DAY)
+    slot = next(row for row in history["intervals"] if row["starts_at"] == h10)
+    assert slot["effective"]["energy_mwh"] == 0.3
+    day_rows = native_production_days(plant, DAY, DAY, NOW).days[0]
+    hours = compared_hours(
+        [
+            {
+                "start": h10.isoformat(),
+                "end": (h10 + timedelta(hours=1)).isoformat(),
+                "energy_mwh": 0.4,
+            }
+        ],
+        day_rows,
+        daylight_only=False,
+    )
+    assert len(hours) == 1
+    assert hours[0].measured_energy_mwh == 0.3

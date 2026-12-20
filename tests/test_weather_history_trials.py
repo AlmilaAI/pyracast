@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from threading import Event
 from typing import Any
 from uuid import uuid4
@@ -114,7 +115,7 @@ def _record_production(plant: Plant, day: date) -> None:
         plant.pk,
         configuration_id=plant.current_configuration_id,
         unit="MWh",
-        observations=[ObservationInput(start, start + HOUR, 1, "valid")],
+        observations=[ObservationInput(start, start + HOUR, Decimal(1), "valid")],
     )
     assert result["count"] == 1
 

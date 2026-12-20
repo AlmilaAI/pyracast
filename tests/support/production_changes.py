@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from pyracast.accounts.authorization import Member
@@ -38,7 +39,7 @@ def write(
 
 def edit(
     start: datetime,
-    energy: float = 1,
+    energy: float | Decimal = 1,
     *,
     revision_id: int | None = None,
     action: ProductionAction = "set",
@@ -46,12 +47,13 @@ def edit(
     quality: str = "valid",
     expected_revert_token: str | None = None,
 ) -> ProductionChange:
+    decimal_energy = energy if isinstance(energy, Decimal) else Decimal(str(energy))
     return ProductionChange(
         start,
         start + timedelta(minutes=minutes),
         revision_id,
         action,
-        energy,
+        decimal_energy,
         quality,
         "meter",
         expected_revert_token=expected_revert_token,

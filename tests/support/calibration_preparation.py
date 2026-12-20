@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from decimal import Decimal
 
 from pyracast.accounts.authorization import Member
 from pyracast.irradiance import local_day_bounds
@@ -41,7 +42,7 @@ def add_days(
                 ObservationInput(
                     cursor,
                     cursor + duration,
-                    26 * duration.total_seconds() / 3600,
+                    Decimal(str(26 * duration.total_seconds() / 3600)),
                     "invalid" if invalid and cursor == start + timedelta(hours=12) else "valid",
                 )
             )

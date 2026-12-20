@@ -997,7 +997,7 @@ def test_plant_days_and_change_request_detail_carry_display_units(
                 ends_at=start_y + 13 * HOUR,
                 expected_revision_id=obs.pk,
                 action="set",
-                energy=500.0,
+                energy=Decimal("500.0"),
                 quality=ObservationQuality.VALID,
             )
         ],
@@ -1191,3 +1191,21 @@ def test_round_energy_helpers_match_half_away_from_zero_and_normalize_negative_z
     neg_hourly = mwh.round_hourly(-0.0001)
     assert neg_hourly == 0.0
     assert copysign(1.0, neg_hourly) == 1.0
+
+    kwh_30kw = display_units_for(0.03, LicenceKind.UNLICENSED)
+    assert not mwh.fits_hourly_step(Decimal("NaN"))
+    assert not mwh.fits_hourly_step(Decimal("Infinity"))
+    assert mwh.fits_hourly_step(Decimal("0"))
+    assert mwh.fits_hourly_step(Decimal("-0.0"))
+    assert mwh.fits_hourly_step(Decimal("1.234"))
+    assert mwh.fits_hourly_step(Decimal("1.234000"))
+    assert not mwh.fits_hourly_step(Decimal("1.2345"))
+    assert not mwh.fits_hourly_step(Decimal("1.2340004"))
+    assert kwh_800kw.fits_hourly_step(Decimal("0.123"))
+    assert kwh_800kw.fits_hourly_step(Decimal("0.1230"))
+    assert not kwh_800kw.fits_hourly_step(Decimal("0.1234"))
+    assert kwh_30kw.fits_hourly_step(Decimal("0.0244"))
+    assert not kwh_30kw.fits_hourly_step(Decimal("0.02445"))
+    assert not kwh_30kw.fits_hourly_step(Decimal("1.2340004"))
+    assert kwh_5kw.fits_hourly_step(Decimal("0.00001"))
+    assert not kwh_5kw.fits_hourly_step(Decimal("0.000001"))

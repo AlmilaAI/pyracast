@@ -989,7 +989,10 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     import_file(
         system,
         plant,
-        [ObservationInput(start - hour, start, 0.0), ObservationInput(start, start + hour, 0.0)],
+        [
+            ObservationInput(start - hour, start, Decimal("0.0")),
+            ObservationInput(start, start + hour, Decimal("0.0")),
+        ],
         name="removed-meter-729.csv",
     )
     assert set(

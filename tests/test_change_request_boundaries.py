@@ -93,8 +93,10 @@ def test_approval_preserves_normalized_energy_and_separates_proposer_from_record
     proposal = production_request(case)
     applied = approve(case, proposal)
     observation = ProductionObservation.objects.get()
+    from decimal import Decimal
+
     assert applied.status == "approved"
-    assert observation.energy_mwh == 1234.567 / 1000
+    assert observation.energy_mwh == Decimal("1.234")
     assert observation.recorded_by_id == case.system.member.pk
     assert applied.proposed_by_id == case.proposer.pk
     assert applied.reviewed_by_id == case.system.member.pk
@@ -122,7 +124,7 @@ def test_member_submission_and_withdrawal_are_narrow_api_write_exceptions(
                     "ends_at": NOW,
                     "expected_revision_id": None,
                     "action": "set",
-                    "energy": 1234.567,
+                    "energy": 1234,
                 }
             ],
         )

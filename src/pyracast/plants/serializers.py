@@ -13,6 +13,7 @@ from rest_framework import serializers
 from pyracast.api.public import Allowlist, projected
 from pyracast.api.serializers import (
     DaylightOutput,
+    FiniteDecimal,
     FiniteFloat,
     ForecastEnvelope,
     InputSerializer,
@@ -737,7 +738,7 @@ class ProductionChangePreviewRow(InputSerializer):
     ends_at = AwareDateTime()
     expected_revision_id = serializers.IntegerField(min_value=1, allow_null=True)
     action = serializers.ChoiceField(choices=ProductionChangeAction.choices)
-    energy = FiniteFloat(min_value=0, required=False)
+    energy = FiniteDecimal(min_value=0, required=False)
     quality = serializers.ChoiceField(
         choices=ObservationQuality.choices, default=ObservationQuality.VALID
     )
@@ -785,6 +786,7 @@ class ProductionCommitInput(ProductionChangesInput):
 class ObservationOutput(serializers.ModelSerializer[ProductionObservation]):
     configuration_id = serializers.IntegerField()
     supersedes_id = serializers.IntegerField(allow_null=True)
+    energy_mwh = serializers.FloatField(read_only=True)
 
     class Meta:
         model = ProductionObservation

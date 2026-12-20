@@ -710,7 +710,13 @@ class RevertPreviewIndex:
     ) -> list[Measurement]:
         rows = [
             Measurement(
-                r.starts_at, r.ends_at, r.energy_mwh, r.quality, r.source, r.pk, r.created_at
+                r.starts_at,
+                r.ends_at,
+                float(r.energy_mwh),
+                r.quality,
+                r.source,
+                r.pk,
+                r.created_at,
             )
             for r in self._run0_overlapping(start, end)
             if self._run0_effective_without(r, reverted_id)
@@ -758,7 +764,9 @@ def _combine(
 ) -> MeasurementSelection:
     provider_rows, selected_ids = providers
     rows = [
-        Measurement(r.starts_at, r.ends_at, r.energy_mwh, r.quality, r.source, r.pk, r.created_at)
+        Measurement(
+            r.starts_at, r.ends_at, float(r.energy_mwh), r.quality, r.source, r.pk, r.created_at
+        )
         for r in overlapping_manual
         if r.starts_at >= start and r.ends_at <= end
     ]
@@ -1294,7 +1302,7 @@ def _provider_measurements(
             Measurement(
                 begin,
                 finish,
-                reading.energy_mwh,
+                float(reading.energy_mwh),
                 "valid",
                 snapshot.source_kind,
                 None,

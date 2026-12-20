@@ -1,5 +1,6 @@
 import re
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
@@ -194,7 +195,9 @@ def _import_requests(weather: WeatherScenario, ages: tuple[int, ...]) -> list[We
     plant = _register(system)
     if ages:
         starts = [midnight(TODAY - age * DAY) + 9 * HOUR for age in ages]
-        import_file(system, plant, [ObservationInput(at, at + HOUR, 20, "valid") for at in starts])
+        import_file(
+            system, plant, [ObservationInput(at, at + HOUR, Decimal(20), "valid") for at in starts]
+        )
         assert set(
             ProductionObservation.objects.filter(plant=plant).values_list("starts_at", flat=True)
         ) == set(starts)

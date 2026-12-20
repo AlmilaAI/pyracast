@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
 
@@ -299,7 +300,9 @@ def test_approved_plant_without_site_issues_and_shares_its_morning_forecast(
         site_free.plant.pk,
         configuration_id=configuration_id,
         unit="MWh",
-        changes=[ProductionChange(APPROVED_AT + HOUR, APPROVED_AT + 2 * HOUR, None, "set", 12)],
+        changes=[
+            ProductionChange(APPROVED_AT + HOUR, APPROVED_AT + 2 * HOUR, None, "set", Decimal(12))
+        ],
         reason="Verified meter reading",
         idempotency_key=uuid4(),
     )

@@ -935,7 +935,7 @@ erDiagram
         bigint id PK
         timestamp_with_time_zone starts_at
         timestamp_with_time_zone ends_at
-        double_precision energy_mwh
+        numeric_15_6 energy_mwh
         varchar_20 quality
         varchar_200 source
         boolean is_current
@@ -1359,7 +1359,7 @@ erDiagram
 
 - `productionobservation_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `productionobservation_ends_at_chk`: `CHECK (("ends_at" = ("starts_at" + '0:15:00'::interval) OR "ends_at" = ("starts_at" + '0:30:00'::interval) OR "ends_at" = ("starts_at" + '1:00:00'::interval)))`
-- `productionobservation_energy_mwh_chk`: `CHECK (("energy_mwh" >= 0.0 AND "energy_mwh" < 'Infinity'::float8))`
+- `productionobservation_energy_mwh_chk`: `CHECK (("energy_mwh" >= 0 AND "energy_mwh" < 1000000000))`
 - `productionobservation_import_plant_basis_fk`: `FOREIGN KEY (production_import_id, plant_id, measurement_basis) REFERENCES plants_productionimport (id, plant_id, measurement_basis) DEFERRABLE INITIALLY DEFERRED`
 - `productionobservation_is_reverted_chk`: `CHECK ((NOT "is_reverted" OR "supersedes_id" IS NOT NULL))`
 - `productionobservation_measurement_basis_chk`: `CHECK ("measurement_basis" IN ('net_export', 'ac_generation'))`
@@ -3948,10 +3948,10 @@ erDiagram
         timestamp_with_time_zone starts_at
         timestamp_with_time_zone ends_at
         varchar_10 action
-        double_precision energy_mwh
+        numeric_15_6 energy_mwh
         varchar_20 quality
         varchar_200 source
-        double_precision baseline_energy_mwh "nullable"
+        numeric_15_6 baseline_energy_mwh "nullable"
         varchar_40 baseline_source_kind
         bigint applied_observation_id FK "nullable; references plants_productionobservation.id"
         bigint expected_head_id FK "nullable; references plants_productionobservation.id"
@@ -3997,10 +3997,10 @@ erDiagram
 #### `change_requests_productionchangeitem`
 
 - `productionchangeitem_action_chk`: `CHECK ("action" IN ('set', 'revert'))`
-- `productionchangeitem_baseline_energy_mwh_chk`: `CHECK (("baseline_energy_mwh" IS NULL OR ("baseline_energy_mwh" >= 0.0 AND "baseline_energy_mwh" < 'Infinity'::float8)))`
+- `productionchangeitem_baseline_energy_mwh_chk`: `CHECK (("baseline_energy_mwh" IS NULL OR ("baseline_energy_mwh" >= 0 AND "baseline_energy_mwh" < 1000000000)))`
 - `productionchangeitem_baseline_source_kind_chk`: `CHECK ("baseline_source_kind" IN ('', 'manual', 'realtime_generation', 'settlement_injection'))`
 - `productionchangeitem_ends_at_chk`: `CHECK ("ends_at" > ("starts_at"))`
-- `productionchangeitem_energy_mwh_chk`: `CHECK (("energy_mwh" >= 0.0 AND "energy_mwh" < 'Infinity'::float8))`
+- `productionchangeitem_energy_mwh_chk`: `CHECK (("energy_mwh" >= 0 AND "energy_mwh" < 1000000000))`
 - `productionchangeitem_quality_chk`: `CHECK ("quality" IN ('valid', 'outage', 'curtailed', 'invalid'))`
 - `productionchangeitem_request_starts_at_ends_at_uniq`: `UNIQUE ("request_id", "starts_at", "ends_at")`
 

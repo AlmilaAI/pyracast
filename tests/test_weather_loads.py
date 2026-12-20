@@ -156,7 +156,7 @@ def _record_day(plant: Plant, day: date, *, quality: str = "valid") -> list[int]
         configuration_id=plant.current_configuration_id,
         unit="MWh",
         observations=[
-            ObservationInput(first + hour * HOUR, first + (hour + 1) * HOUR, 1, quality)
+            ObservationInput(first + hour * HOUR, first + (hour + 1) * HOUR, Decimal(1), quality)
             for hour in range(24)
         ],
     )

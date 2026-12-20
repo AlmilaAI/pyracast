@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -628,7 +629,7 @@ def test_enriched_meter_retains_both_products_under_edits_reversals_and_outages(
         restored,
         restored + hour,
         DAY,
-        19,
+        Decimal(19),
         "valid",
         "meter",
     )
@@ -696,3 +697,51 @@ def test_change_review_compares_against_the_retained_settlement_hour(
     assert item["automatic"]["energy_mwh"] == 26
     assert item["automatic"]["source_kind"] == "settlement_injection"
     assert item["current"] == item["automatic"]
+
+
+def test_provider_decode_quantizes_sub_wh_readings_and_returns_float_measurements(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> None:
+    from decimal import Decimal
+    from zoneinfo import ZoneInfo
+
+    from pyracast.provider_readings import decode_provider_hour
+
+    configuration, _ = source
+    zone = ZoneInfo(configuration.timezone)
+    start, end = local_day_bounds(DAY, configuration.timezone)
+    raw_values: list[object] = [
+        "12.345",
+        "0.0317925",
+        "0.0000004",
+        "-0.0",
+        "1000000000",
+        "-1",
+        True,
+    ]
+    readings = [
+        {
+            "period_start": (start + timedelta(hours=hour)).isoformat(),
+            "period_end": (start + timedelta(hours=hour + 1)).isoformat(),
+            "total_mwh": value,
+        }
+        for hour, value in enumerate(raw_values)
+    ]
+    decoded = [decode_provider_hour(row, DAY, zone) for row in readings]
+    assert [row.energy_mwh if row is not None else None for row in decoded] == [
+        Decimal("12.345000"),
+        Decimal("0.031793"),
+        Decimal("0.000000"),
+        Decimal("0.000000"),
+        None,
+        None,
+        None,
+    ]
+    assert all(isinstance(row.energy_mwh, Decimal) for row in decoded[:4] if row is not None)
+    assert decoded[3] is not None
+    assert not decoded[3].energy_mwh.is_signed()
+
+    acquisition(source, readings=readings)
+    rows, _ = select_provider_measurements(configuration, start, end, NOW)
+    assert [row.energy_mwh for row in rows] == [12.345, 0.031793, 0.0, 0.0]
+    assert all(type(row.energy_mwh) is float for row in rows)

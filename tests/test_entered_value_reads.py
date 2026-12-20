@@ -1,6 +1,7 @@
 import hashlib
 import math
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -128,7 +129,7 @@ def test_same_scope_reapproval_keeps_entered_values_across_screen_calibration_me
         plant.pk,
         configuration_id=c1.pk,
         unit="MWh",
-        observations=[ObservationInput(slot11, slot11 + HOUR, 3.0, "valid", "meter")],
+        observations=[ObservationInput(slot11, slot11 + HOUR, Decimal("3.0"), "valid", "meter")],
     )["ids"][0]
 
     revise_plant(
@@ -232,7 +233,7 @@ def test_same_scope_reapproval_keeps_entered_values_across_screen_calibration_me
         plant.pk,
         configuration_id=c2.pk,
         unit="MWh",
-        observations=[ObservationInput(slot11, slot11 + HOUR, 3.0, "valid", "meter")],
+        observations=[ObservationInput(slot11, slot11 + HOUR, Decimal("3.0"), "valid", "meter")],
     )
     assert reimported == {"created": 0, "existing": 1, "count": 1, "ids": [obs11_id]}
 

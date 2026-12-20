@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 from pyracast.accounts.authorization import Member
 from pyracast.forecasts.models import ForecastSnapshot
@@ -39,7 +40,9 @@ def history(system: System, plant: Plant) -> list[int]:
         sources.append(source.pk)
         start = datetime.fromisoformat(source.normalized_intervals[0]["start"])
         rows.extend(
-            ObservationInput(start + timedelta(hours=hour), start + timedelta(hours=hour + 1), 26)
+            ObservationInput(
+                start + timedelta(hours=hour), start + timedelta(hours=hour + 1), Decimal(26)
+            )
             for hour in range(24)
         )
     enter_observations(

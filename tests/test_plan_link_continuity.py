@@ -1,5 +1,6 @@
 import json
 from datetime import date, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from typing import Any
 
@@ -1169,7 +1170,7 @@ def test_p16_removed_code_keeps_plan_comparison_and_unconnected_manual_link_comp
             market_time(FIRST_DAY, hour) + timedelta(hours=1),
             None,
             "set",
-            5.0 if hour == 12 else 0.0,
+            Decimal(str(5.0 if hour == 12 else 0.0)),
         )
         for hour in range(24)
     ]

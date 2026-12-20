@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from decimal import Decimal
 from html import unescape
 from re import findall
 from typing import Any, cast
@@ -705,15 +706,17 @@ def test_console_counts_file_days_from_import_records_and_earlier_events(
         system,
         plant,
         [
-            ObservationInput(first, first + hour, 0, source="Imported meter"),
-            ObservationInput(first + hour, first + 2 * hour, 1, source="Imported meter"),
+            ObservationInput(first, first + hour, Decimal(0), source="Imported meter"),
+            ObservationInput(first + hour, first + 2 * hour, Decimal(1), source="Imported meter"),
         ],
     )
     correction = change_production(
         *scope,
         configuration_id=plant.current_configuration_id,
         unit="MWh",
-        changes=[ProductionChange(second, second + hour, None, "set", 1, source="CSV import")],
+        changes=[
+            ProductionChange(second, second + hour, None, "set", Decimal(1), source="CSV import")
+        ],
     )
     page = client.get(url)
     assert page.status_code == 200, page.content

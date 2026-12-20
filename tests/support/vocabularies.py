@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any, cast
 from uuid import uuid4
 
@@ -1224,7 +1225,9 @@ def _submit_change(monkeypatch: pytest.MonkeyPatch) -> Callable[..., object]:
         *case.scope(case.proposer),
         configuration_id=configuration,
         unit="kWh",
-        changes=[ProductionChange(NOW - timedelta(hours=1), NOW, None, energy=1, **values)],
+        changes=[
+            ProductionChange(NOW - timedelta(hours=1), NOW, None, energy=Decimal(1), **values)
+        ],
         reason="Verified meter reading",
         idempotency_key=uuid4(),
     )
@@ -1293,7 +1296,9 @@ def _import_observation(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], obje
         plant.pk,
         configuration_id=configuration,
         unit="MWh",
-        observations=[ObservationInput(end - timedelta(hours=1), end, 1, quality, "meter")],
+        observations=[
+            ObservationInput(end - timedelta(hours=1), end, Decimal(1), quality, "meter")
+        ],
     )
 
 

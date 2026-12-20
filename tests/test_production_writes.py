@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from threading import Barrier
 from typing import Any
 from uuid import uuid4
@@ -544,7 +545,9 @@ def test_quarters_are_stored_but_cannot_be_edited(
             configuration_id=c1.pk,
             unit="MWh",
             changes=[
-                ProductionChange(next_slot, next_slot + timedelta(minutes=15), None, "set", 0.25)
+                ProductionChange(
+                    next_slot, next_slot + timedelta(minutes=15), None, "set", Decimal("0.25")
+                )
             ],
         )
     with pytest.raises(ValidationError):
@@ -553,7 +556,9 @@ def test_quarters_are_stored_but_cannot_be_edited(
             configuration_id=c1.pk,
             unit="MWh",
             changes=[
-                ProductionChange(next_slot, next_slot + timedelta(minutes=15), None, "set", 0.25)
+                ProductionChange(
+                    next_slot, next_slot + timedelta(minutes=15), None, "set", Decimal("0.25")
+                )
             ],
         )
 
@@ -608,8 +613,8 @@ def test_file_imports_are_immutable_and_scoped_to_the_meter_basis(
 
     start += timedelta(hours=12)
     rows = [
-        ObservationInput(start, start + timedelta(hours=1), 2),
-        ObservationInput(start + timedelta(hours=1), start + timedelta(hours=2), 3),
+        ObservationInput(start, start + timedelta(hours=1), Decimal(2)),
+        ObservationInput(start + timedelta(hours=1), start + timedelta(hours=2), Decimal(3)),
     ]
     first = import_file(system, plant, rows)
     batch_one = ProductionImport.objects.get(plant=plant)
@@ -633,7 +638,9 @@ def test_file_imports_are_immutable_and_scoped_to_the_meter_basis(
     )
     with raises_code("production_revision_changed"):
         _resolve_production_import(plant, system.member, c1.measurement_basis, metadata, 30)
-    second = import_file(system, plant, [ObservationInput(start, start + timedelta(hours=1), 4)])
+    second = import_file(
+        system, plant, [ObservationInput(start, start + timedelta(hours=1), Decimal(4))]
+    )
     assert second.production_import_id != batch_one.pk
     assert ProductionImport.objects.filter(plant=plant).count() == 2
     # ProductionImport rows are immutable on UPDATE.
@@ -721,9 +728,9 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
 
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     # In-batch identical duplicate is deduplicated; conflicting in-batch overlap is refused.
-    dup = ObservationInput(start1, start1 + timedelta(hours=1), 1.5, source="csv")
+    dup = ObservationInput(start1, start1 + timedelta(hours=1), Decimal("1.5"), source="csv")
     conflict = ObservationInput(
-        start1 + timedelta(minutes=30), start1 + timedelta(hours=1), 2.0, source="csv"
+        start1 + timedelta(minutes=30), start1 + timedelta(hours=1), Decimal("2.0"), source="csv"
     )
     with pytest.raises(ValidationError, match="overlap"):
         enter_observations(
@@ -743,7 +750,7 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
     import_file(
         system,
         plant,
-        [ObservationInput(start2, start2 + timedelta(hours=1), 2.5, source="csv")],
+        [ObservationInput(start2, start2 + timedelta(hours=1), Decimal("2.5"), source="csv")],
         "day2.csv",
     )
     assert _imported_days(plant) == 2
@@ -758,8 +765,8 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
     # Unbounded select_manual_observations returns active run and non-overridden run-0 fallback.
     unbounded = select_manual_observations(plant.pk, c_run1.measurement_basis, 1, NOW)
     assert [(row.starts_at, row.energy_mwh) for row in unbounded] == [
-        (start1, 9.0),
-        (start2, 2.5),
+        (start1, Decimal(9)),
+        (start2, Decimal("2.5")),
     ]
 
 
@@ -794,7 +801,7 @@ def test_enter_observations_replays_live_half_hour_over_earlier_reverted_hour_af
         *scope,
         configuration_id=c1.pk,
         unit="MWh",
-        changes=[ProductionChange(hour_start, hour_start + hour, None, "set", 2.0)],
+        changes=[ProductionChange(hour_start, hour_start + hour, None, "set", Decimal("2.0"))],
     )
     reverted = change_production(
         *scope,
@@ -814,7 +821,11 @@ def test_enter_observations_replays_live_half_hour_over_earlier_reverted_hour_af
         *scope,
         configuration_id=c1.pk,
         unit="MWh",
-        changes=[ProductionChange(hour_start, hour_start + half, None, "set", 1.2, source="csv")],
+        changes=[
+            ProductionChange(
+                hour_start, hour_start + half, None, "set", Decimal("1.2"), source="csv"
+            )
+        ],
     )
     assert reverted["ids"][0] < live_half["ids"][0]
 
@@ -838,7 +849,9 @@ def test_enter_observations_replays_live_half_hour_over_earlier_reverted_hour_af
         *scope,
         configuration_id=revised.current_configuration_id,
         unit="MWh",
-        observations=[ObservationInput(hour_start, hour_start + half, 1.2, source="csv")],
+        observations=[
+            ObservationInput(hour_start, hour_start + half, Decimal("1.2"), source="csv")
+        ],
     )
     assert replayed == {"created": 0, "existing": 1, "count": 1, "ids": live_half["ids"]}
 
@@ -851,3 +864,37 @@ def test_enter_observations_replays_live_half_hour_over_earlier_reverted_hour_af
     assert corrected["created"] == 1
     second = write(system, revised, [edit(hour_start + half, 0.9, minutes=30)])
     assert second["created"] == 1
+
+
+def test_import_equality_rejects_overflowing_tiled_sum() -> None:
+    from datetime import UTC
+
+    from pyracast.plants.measurements import Measurement
+    from pyracast.plants.production_import_analysis import Reading
+    from pyracast.plants.production_import_reader import Record
+    from pyracast.plants.production_import_writes import _equal
+
+    start = datetime(2026, 6, 1, 7, tzinfo=UTC)
+    mid = start + timedelta(minutes=30)
+    end = start + timedelta(hours=1)
+    reading = Reading(
+        Record("", 2, ()),
+        "2026-06-01 10:00",
+        "1000",
+        start,
+        end,
+        date(2026, 6, 1),
+        Decimal("1.000000"),
+        "valid",
+        "meter",
+    )
+    too_large = [
+        Measurement(start, mid, 600_000_000.0, "valid", "manual", 1, end),
+        Measurement(mid, end, 600_000_000.0, "valid", "manual", 2, end),
+    ]
+    overflowing = [
+        Measurement(start, mid, 1e308, "valid", "manual", 1, end),
+        Measurement(mid, end, 1e308, "valid", "manual", 2, end),
+    ]
+    assert _equal(reading, too_large) is False
+    assert _equal(reading, overflowing) is False

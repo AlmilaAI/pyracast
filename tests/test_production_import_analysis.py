@@ -22,11 +22,12 @@ def analyse(text: str, capacity: Row | None = None, **answers: str) -> Any:
 
 
 def test_power_is_converted_exactly_and_ambiguous_units_are_reviewed() -> None:
-    from pyracast.plants.production_import_analysis import interval_energy
+    from pyracast.energy import interval_energy_to_mwh, quantize_interval_energy_mwh
 
-    assert interval_energy(Decimal(4000), "kW", 15) == Decimal(1)
-    assert interval_energy(Decimal("1.23456"), "MW", 30) == Decimal("0.61728")
-    assert interval_energy(Decimal("1234.56"), "kWh", 60) == Decimal("1.23456")
+    assert interval_energy_to_mwh(Decimal(4000), "kW", 15) == Decimal(1)
+    assert interval_energy_to_mwh(Decimal("1.23456"), "MW", 30) == Decimal("0.61728")
+    assert interval_energy_to_mwh(Decimal("1234.56"), "kWh", 60) == Decimal("1.23456")
+    assert quantize_interval_energy_mwh(Decimal("127.17"), "kW", 15) == Decimal("0.031793")
     text = "time,power\n2026-05-01 11:00,12000\n2026-05-01 12:00,11000\n"
     result = analyse(text)
     option = result.review["column_options"][0]
@@ -153,3 +154,46 @@ def test_only_solar_nights_are_zero_and_only_daylight_can_freeze() -> None:
         assert result.review["night_zeroed"] == 0
         assert result.review["refused_by_reason"] == {"below_zero": 2}
         assert result.rows[0].energy_mwh > 0
+
+
+def test_import_quantizes_exact_decimals_half_away_from_zero_and_normalizes_negative_zero() -> None:
+    text = "\n".join(
+        [
+            "time,kW",
+            "2026-05-01 10:00,127.17",
+            "2026-05-01 10:15,0.006",
+            "2026-05-01 10:30,0.0016",
+            "2026-05-01 10:45,-0.0",
+            "2026-05-01 11:00,3647.07",
+            "2026-05-01 11:15,3647.03",
+            "2026-05-01 11:30,3647.05",
+            "2026-05-01 11:45,3647.09",
+        ]
+    )
+    result = analyse(text, timestamp_edge="start", unit="kW")
+    energies = [row.energy_mwh for row in result.rows]
+    assert all(isinstance(value, Decimal) for value in energies)
+    assert energies == [
+        Decimal("0.031793"),
+        Decimal("0.000002"),
+        Decimal("0.000000"),
+        Decimal("0.000000"),
+        Decimal("0.911768"),
+        Decimal("0.911758"),
+        Decimal("0.911763"),
+        Decimal("0.911773"),
+    ]
+    assert not energies[3].is_signed()
+
+    overflow_rows = ["Start,End,Actual (MWh)"]
+    for day_offset in range(25):
+        day_str = (date(2026, 5, 1) + timedelta(days=day_offset)).isoformat()
+        overflow_rows.append(f"{day_str} 10:00,{day_str} 11:00,4")
+        overflow_rows.append(f"{day_str} 11:00,{day_str} 12:00,5")
+    overflow_rows.append("2026-05-26 10:00,2026-05-26 11:00,1000000000")
+    overflow_rows.append("2026-05-26 11:00,2026-05-26 12:00,-1000000000")
+    overflow_result = analyse("\n".join(overflow_rows), unit="MWh")
+    assert overflow_result.review["refused_by_reason"] == {
+        "exceeds_capacity": 1,
+        "below_zero": 1,
+    }

@@ -37,6 +37,7 @@ TOOLING = frozenset(
         "test_container_log_lines",
         "test_database_dead_peer",
         "test_deadline_ladder",
+        "test_decimal_energy_rehearsal",
         "test_deployment_backup",
         "test_deployment_backup_lock",
         "test_deployment_bootstrap",

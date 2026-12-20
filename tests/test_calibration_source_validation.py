@@ -1,5 +1,6 @@
 from dataclasses import asdict
 from datetime import date, timedelta
+from decimal import Decimal
 from itertools import batched
 from typing import Any
 
@@ -166,7 +167,7 @@ def test_real_fit_distinguishes_imported_product_from_current_hobby_validation(
             stored_again(snapshot)
         start, end = local_day_bounds(day, system.region.timezone)
         while start < end:
-            observations.append(ObservationInput(start, start + timedelta(hours=1), 26))
+            observations.append(ObservationInput(start, start + timedelta(hours=1), Decimal(26)))
             start += timedelta(hours=1)
     # Preparation after commit must see both batches.
     with transaction.atomic():

@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -50,7 +51,7 @@ def test_daylight_journal_keeps_night_records_without_inventing_missing_values(
     system, plant = make_plant(monkeypatch)
     saved_actuals(system, DAY)
     night = RISE.replace(hour=0, minute=0)
-    upload(system, plant, [ObservationInput(night, night + timedelta(hours=1), 0.25)])
+    upload(system, plant, [ObservationInput(night, night + timedelta(hours=1), Decimal("0.25"))])
     monkeypatch.setattr(
         production,
         "daylight_window",

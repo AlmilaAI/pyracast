@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -33,7 +34,9 @@ def refusal(call: Callable[[], object], language: str) -> dict[str, list[str]]:
 
 def unzoned_production() -> None:
     start = datetime(2026, 5, 1, 10)
-    observation = ObservationInput(start, start + timedelta(hours=1), 1.0, "valid", "operator")
+    observation = ObservationInput(
+        start, start + timedelta(hours=1), Decimal("1.0"), "valid", "operator"
+    )
     normalize_observation(observation, "MWh", ZoneInfo("Europe/Istanbul"), NOW)
 
 

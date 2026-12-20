@@ -2113,7 +2113,7 @@ def enroll_at_covered_point(operator: User, clock: Clock) -> tuple[Plant, User]:
         system,
         plant,
         [
-            ObservationInput(at, at + hour, round(20 * _sun(at), 3))
+            ObservationInput(at, at + hour, Decimal(str(round(20 * _sun(at), 3))))
             for at in (boundary + i * hour for i in range(-24, 68 * 24))
         ],
     )

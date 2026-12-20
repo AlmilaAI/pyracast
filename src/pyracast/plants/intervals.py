@@ -75,4 +75,7 @@ def sum_tiled_energy(values: Iterable[float]) -> float | None:
         total = fsum(values)
     except OverflowError:
         return None
-    return total if isfinite(total) else None
+    if not isfinite(total):
+        return None
+    rounded = round(total, 6)
+    return 0.0 if rounded == 0 else rounded

@@ -3,11 +3,13 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from itertools import groupby
 
 from django.db.models import Q
 
+from pyracast.energy import ENERGY_MAX_MWH, quantize_energy_mwh
 from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, sum_tiled_energy, tile_exact
 from pyracast.plants.measurements import Measurement, select_production_measurements
 from pyracast.plants.models import ProductionImportJob, ProductionObservation
@@ -63,11 +65,14 @@ class Changes:
 
 
 def _equal(row: Reading, group: list[Measurement]) -> bool:
-    return (
-        tile_exact(group, row.starts_at, row.ends_at) is not None
-        and all(m.quality == row.quality for m in group)
-        and sum_tiled_energy(m.energy_mwh for m in group) == row.energy_mwh
-    )
+    if tile_exact(group, row.starts_at, row.ends_at) is None or not all(
+        m.quality == row.quality for m in group
+    ):
+        return False
+    total = sum_tiled_energy(m.energy_mwh for m in group)
+    if total is None or total >= float(ENERGY_MAX_MWH):
+        return False
+    return quantize_energy_mwh(Decimal(repr(total))) == row.energy_mwh
 
 
 def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:

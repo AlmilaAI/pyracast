@@ -1479,7 +1479,7 @@ def test_training_starts_at_private_midnight_and_preserves_missing_weather(
             system,
             plant,
             [
-                ObservationInput(hour, hour + HOUR, 10.0)
+                ObservationInput(hour, hour + HOUR, Decimal("10.0"))
                 for hour in (start + i * HOUR for i in range((end - start) // HOUR))
             ],
         )

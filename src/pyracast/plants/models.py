@@ -22,6 +22,7 @@ from pyracast.db import (
     lease_check,
     provenance_check,
 )
+from pyracast.energy import ENERGY_MAX_MWH
 from pyracast.epias import MAX_MARKET_ID
 from pyracast.plants.measurement_policy import V3_MEASUREMENT_POLICY
 from pyracast.regions.models import NAME_MAX_LENGTH, active_region
@@ -823,7 +824,7 @@ class ProductionObservation(models.Model):
     )
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
-    energy_mwh = models.FloatField()
+    energy_mwh = models.DecimalField(max_digits=15, decimal_places=6)
     quality = models.CharField(
         max_length=20, choices=ObservationQuality, default=ObservationQuality.VALID
     )
@@ -850,7 +851,7 @@ class ProductionObservation(models.Model):
                 name="%(class)s_ends_at_chk",
             ),
             models.CheckConstraint(
-                condition=Q(energy_mwh__gte=0, energy_mwh__lt=float("inf")),
+                condition=Q(energy_mwh__gte=0, energy_mwh__lt=ENERGY_MAX_MWH),
                 name="%(class)s_energy_mwh_chk",
             ),
             choices_check("quality", ObservationQuality),

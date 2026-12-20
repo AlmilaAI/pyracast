@@ -2,6 +2,7 @@ import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from threading import Event
 from types import SimpleNamespace
 from typing import Any, cast
@@ -340,7 +341,7 @@ def test_meter_native_intervals_are_frozen_before_hourly_fitting(
         plant.pk,
         configuration_id=plant.current_configuration_id,
         unit="MWh",
-        observations=[ObservationInput(start, start + timedelta(hours=1), 90)],
+        observations=[ObservationInput(start, start + timedelta(hours=1), Decimal(90))],
     )
     run = request_run(system, plant)
     assert run_calibration(run.pk, NOW)

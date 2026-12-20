@@ -57,3 +57,62 @@ def test_the_database_refuses_an_incident_proposal_that_ends_before_it_starts(
         == "incidentchange_ends_at_chk"
     )
     rows.update(ends_at=F("starts_at") + timedelta(minutes=1))
+
+
+def test_database_check_constraints_reject_negative_and_overflow_change_item_energy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from django.db import DataError, connection
+
+    from pyracast.change_requests.models import ProductionChangeItem
+
+    case = make_request_case(monkeypatch)
+    request = production_request(case)
+    item = ProductionChangeItem.objects.get(request=request)
+
+    assert (
+        refusal(
+            lambda: ProductionChangeItem.objects.filter(pk=item.pk).update(energy_mwh=-0.000001)
+        )
+        == "productionchangeitem_energy_mwh_chk"
+    )
+    with (
+        pytest.raises((IntegrityError, DataError)),
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "UPDATE change_requests_productionchangeitem SET energy_mwh = %s WHERE id = %s",
+            [Decimal("1000000000"), item.pk],
+        )
+    assert (
+        refusal(
+            lambda: ProductionChangeItem.objects.filter(pk=item.pk).update(
+                baseline_energy_mwh=-0.000001
+            )
+        )
+        == "productionchangeitem_baseline_energy_mwh_chk"
+    )
+    with (
+        pytest.raises((IntegrityError, DataError)),
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "UPDATE change_requests_productionchangeitem "
+            "SET baseline_energy_mwh = %s WHERE id = %s",
+            [Decimal("1000000000"), item.pk],
+        )
+
+    ProductionChangeItem.objects.filter(pk=item.pk).update(
+        energy_mwh=Decimal("999999999.999999"),
+        baseline_energy_mwh=Decimal("0.000000"),
+    )
+    item.refresh_from_db()
+    assert item.energy_mwh == Decimal("999999999.999999")
+    assert item.baseline_energy_mwh == Decimal("0.000000")
+    ProductionChangeItem.objects.filter(pk=item.pk).update(baseline_energy_mwh=None)
+    item.refresh_from_db()
+    assert item.baseline_energy_mwh is None

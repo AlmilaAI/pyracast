@@ -81,6 +81,19 @@ class DisplayUnits:
     def hourly_quantum_mwh(self) -> Decimal:
         return Decimal(1).scaleb(-(self.hourly_decimals + (3 if self.scale == 1000 else 0)))
 
+    def fits_hourly_step(self, energy_mwh: Decimal) -> bool:
+        tup = energy_mwh.as_tuple()
+        if not isinstance(tup.exponent, int):
+            return False
+        if energy_mwh == 0:
+            return True
+        idx = len(tup.digits) - 1
+        while tup.digits[idx] == 0:
+            idx -= 1
+        trailing = len(tup.digits) - 1 - idx
+        min_exponent = -(self.hourly_decimals + (3 if self.scale == 1000 else 0))
+        return tup.exponent + trailing >= min_exponent
+
     @property
     def excel_summary_format(self) -> str:
         return _excel_format(self.summary_decimals)

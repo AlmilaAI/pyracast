@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from decimal import Decimal
 from threading import Event
 
 import pytest
@@ -123,7 +124,7 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             plant_id,
             configuration_id=1,
             unit="MWh",
-            observations=[ObservationInput(NOW - timedelta(hours=1), NOW, 1)],
+            observations=[ObservationInput(NOW - timedelta(hours=1), NOW, Decimal(1))],
         ),
         lambda: save_incident(Member(actor), tenant_id, region_id, plant_id),
         lambda: finish_incident(

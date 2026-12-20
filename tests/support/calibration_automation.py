@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from decimal import Decimal
 
 from django.db import transaction
 
@@ -82,7 +83,7 @@ def import_fit_history(system: System, plant: Plant) -> None:
         actual_snapshot_for(system, day)
         start, end = local_day_bounds(day, system.region.timezone)
         while start < end:
-            rows.append(ObservationInput(start, start + timedelta(hours=1), 26))
+            rows.append(ObservationInput(start, start + timedelta(hours=1), Decimal(26)))
             start += timedelta(hours=1)
     assert plant.current_configuration_id is not None
     enter_observations(

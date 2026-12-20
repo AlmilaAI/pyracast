@@ -1,5 +1,6 @@
 from dataclasses import asdict
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID
 
@@ -45,6 +46,7 @@ from pyracast.change_requests.preparation import (
     production_context,
     validate_request,
 )
+from pyracast.energy import quantize_energy_mwh
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.models import IncidentRevision
 from pyracast.incidents.operations import (
@@ -52,6 +54,7 @@ from pyracast.incidents.operations import (
     lock_incident_plant,
     save_incident,
 )
+from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import (
     AuditContext,
@@ -161,7 +164,13 @@ def submit_production(
     if previous is not None:
         return previous
     configuration = lock_production_configuration(tenant_id, region_id, plant_id, configuration_id)
-    prepared = prepare_production_changes(configuration, unit, changes, allow_replay=False)
+    prepared = prepare_production_changes(
+        configuration,
+        unit,
+        changes,
+        allow_replay=False,
+        hourly_units=plant_display_units(configuration.plant),
+    )
     verify_revert_outcomes(configuration, prepared, changes)
     request = _create(
         authority,
@@ -186,7 +195,9 @@ def submit_production(
     for context in production_context(request):
         current = context["current"]
         ProductionChangeItem.objects.filter(pk=context["id"]).update(
-            baseline_energy_mwh=current["energy_mwh"] if current else None,
+            baseline_energy_mwh=quantize_energy_mwh(Decimal(repr(current["energy_mwh"])))
+            if current
+            else None,
             baseline_source_kind=current["source_kind"] if current else "",
         )
     return request

@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any, cast
 
 import pytest
@@ -64,7 +65,9 @@ def import_day(
         configuration_id=plant.current_configuration_id,
         unit="MWh",
         observations=[
-            ObservationInput(start + timedelta(hours=hour), start + timedelta(hours=hour + 1), 26)
+            ObservationInput(
+                start + timedelta(hours=hour), start + timedelta(hours=hour + 1), Decimal(26)
+            )
             for hour in range(first_hour, end_hour)
         ],
     )
