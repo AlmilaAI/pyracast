@@ -18,7 +18,7 @@ from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
-from pyracast.solar import Daylight, TimeWindows
+from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows
 
 SCENARIO_POLICY = "reported-operating-limits-v3"
 EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
@@ -35,6 +35,7 @@ class MethodDayPower:
     steps: tuple[PowerInterval, ...]
     daylight: Daylight
     capacity: Row
+    hourly_steps: tuple[PowerInterval, ...] | None = None
 
 
 def with_calibration_evidence(result: dict[str, object], changed: bool) -> dict[str, object]:
@@ -64,8 +65,10 @@ def _limited_forecast(
     daylight: Daylight,
     *,
     energy_windows: TimeWindows | None = None,
+    factor: float | None = None,
     method: bool = False,
 ) -> dict[str, Any]:
+    effective_factor = (1.0 if method else normal["factor"]) if factor is None else factor
     result: dict[str, Any] = forecast(
         affected_power(
             intervals,
@@ -73,7 +76,7 @@ def _limited_forecast(
             normal_limit_mw=method_cap_mw(capacity, configuration.measurement_basis)
             if method
             else power_limit(configuration, capacity),
-            factor=1.0 if method else normal["factor"],
+            factor=effective_factor,
         ),
         start=bounds[0],
         end=bounds[1],
@@ -90,6 +93,39 @@ def _limited_forecast(
     if method:
         result["quality_flags"].remove("unvalidated_plant_proxy")
     return result
+
+
+def _scenario_envelope(
+    normal: dict[str, Any],
+    result: dict[str, Any],
+    incidents: tuple[IncidentEvidence, ...],
+    known_at: datetime,
+    *,
+    evidence_changed: bool,
+) -> dict[str, object]:
+    unknown = any(impact_unknown(row) for row in incidents)
+    provenance = normal.get("provenance")
+    result["provenance"] = {
+        **(provenance if isinstance(provenance, dict) else {}),
+        "scenario_policy": SCENARIO_POLICY,
+        "evaluated_at": known_at.isoformat(),
+        "incident_revision_ids": [row.revision_id for row in incidents],
+    }
+    result["quality_flags"] = list(
+        dict.fromkeys(
+            cast(list[str], with_calibration_evidence(normal, evidence_changed)["quality_flags"])
+            + result["quality_flags"]
+            + ["conditional_on_reported_availability"]
+            + (["unknown_outage_impact"] if unknown else [])
+        )
+    )
+    return {
+        "evaluated_at": known_at.isoformat(),
+        "status": "unknown_impact" if unknown else "estimated",
+        "incident_revision_ids": [row.revision_id for row in incidents],
+        "incidents": [{**asdict(row), "id": row.incident_id} for row in incidents],
+        "result": result,
+    }
 
 
 def scenario_records(
@@ -118,13 +154,26 @@ def incident_scenario(
     *,
     evidence_changed: bool | None = None,
     method_day: MethodDayPower | None = None,
+    configuration: PlantConfiguration | None = None,
+    incidents: tuple[IncidentEvidence, ...] | None = None,
 ) -> ScenarioResult:
     normal: dict[str, Any] = outlook["result"]
-    configurations = PlantConfiguration.objects.filter(
-        pk=outlook["configuration_id"], plant_id=outlook["plant_id"]
-    )
+    if configuration is not None:
+        if (
+            configuration.pk != outlook["configuration_id"]
+            or configuration.plant_id != outlook["plant_id"]
+        ):
+            raise ValueError("Preloaded configuration does not match outlook.")
+    else:
+        configurations = PlantConfiguration.objects.filter(
+            pk=outlook["configuration_id"], plant_id=outlook["plant_id"]
+        )
+        configuration = (
+            configurations.select_related("binding").get()
+            if method_day is None
+            else configurations.get()
+        )
     if method_day is None:
-        configuration = configurations.select_related("binding").get()
         start, end = local_day_bounds(target_date, configuration.timezone)
         if evidence_changed is None and outlook["calibration_id"] is not None:
             calibration = CalibrationRun.objects.select_related("binding").get(
@@ -132,10 +181,10 @@ def incident_scenario(
             )
             evidence_changed = exclusions_changed(calibration, known_at)
     else:
-        configuration = configurations.get()
         start, end = method_day.steps[0].start, method_day.steps[-1].end
     evidence_changed = bool(evidence_changed)
-    incidents = scenario_records(configuration.plant_id, start, end, known_at)
+    if incidents is None:
+        incidents = scenario_records(configuration.plant_id, start, end, known_at)
     if not incidents:
         return ScenarioResult(None, evidence_changed)
     if method_day is None:
@@ -167,38 +216,36 @@ def incident_scenario(
             energy_windows=energy_windows,
         )
     else:
+        limits = operating_limits(incidents)
+        energy_windows_15 = (
+            daylight_energy_windows(
+                method_day.daylight,
+                (
+                    (piece.start, piece.end)
+                    for piece in affected_power(
+                        method_day.hourly_steps,
+                        limits,
+                        normal_limit_mw=None,
+                        factor=1.0,
+                    )
+                ),
+            )
+            if resolution_minutes == 15 and method_day.hourly_steps is not None
+            else None
+        )
         result = _limited_forecast(
             normal,
             configuration,
             method_day.capacity,
             method_day.steps,
-            operating_limits(incidents),
+            limits,
             (start, end),
             resolution_minutes,
             method_day.daylight,
+            energy_windows=energy_windows_15,
             method=True,
         )
-    unknown = any(impact_unknown(row) for row in incidents)
-    provenance = normal.get("provenance")
-    result["provenance"] = {
-        **(provenance if isinstance(provenance, dict) else {}),
-        "scenario_policy": SCENARIO_POLICY,
-        "evaluated_at": known_at.isoformat(),
-        "incident_revision_ids": [row.revision_id for row in incidents],
-    }
-    result["quality_flags"] = list(
-        dict.fromkeys(
-            cast(list[str], with_calibration_evidence(normal, evidence_changed)["quality_flags"])
-            + result["quality_flags"]
-            + ["conditional_on_reported_availability"]
-            + (["unknown_outage_impact"] if unknown else [])
-        )
+    return ScenarioResult(
+        _scenario_envelope(normal, result, incidents, known_at, evidence_changed=evidence_changed),
+        evidence_changed,
     )
-    scenario: dict[str, object] = {
-        "evaluated_at": known_at.isoformat(),
-        "status": "unknown_impact" if unknown else "estimated",
-        "incident_revision_ids": [row.revision_id for row in incidents],
-        "incidents": [{**asdict(row), "id": row.incident_id} for row in incidents],
-        "result": result,
-    }
-    return ScenarioResult(scenario, evidence_changed)
