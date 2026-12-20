@@ -29,13 +29,13 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Weather candidates skip locked points; account admission runs before dispatch and under lock before
   purchase. Expiry and publication continue during account holds.
 - Background loads (imports, weather history, initial production, past-day updates, past estimates) run
-  singly behind mornings and open live work (`src/pyracast/method_forecasts/background_admission.py`).
+  singly behind mornings and live work (`src/pyracast/method_forecasts/background_admission.py`).
   Forecast updates use three bands and fair rotation (`src/pyracast/accounts/fairness.py`):
-  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind pre-morning quiet and
-  `live_work_open`) runs band 0 (newest visible today/tomorrow, tomorrow first) then band 1 (other
-  forward days); superseded forward issues skip updates. `update_forecast_background` runs band 2 (past
-  days, direct before training-only `[e+1..e+31]`, newest first). Zero-spend replays commit under
-  `lock_plant_for_forecast`, discarding stale results without spending attempts.
+  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind quiet and `live_work_open`) runs
+  band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days); superseded
+  post-cutoff issues skip updates. `update_forecast_background` runs band 2 (past days and superseded
+  day-ahead comparison issues, direct before training-only `[e+1..e+31]`, newest first). Replays commit
+  under `lock_plant_for_forecast`, discarding stale work without spending attempts.
 - Earlier weather runs at tier 3 after ordinary work and before internal tasks, rotating by last turn. Workers
   recheck priority at claim, reservation and send; new priority cancels unsent calls and refunds debits
   ([earlier weather](weather-extensions.md)).

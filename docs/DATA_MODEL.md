@@ -640,6 +640,7 @@ erDiagram
         varchar_16 lane
         smallint priority_band
         date focus_date
+        boolean directly_covered
         boolean automatic_candidate
         varchar_64 target_call_fingerprint
         timestamp_with_time_zone due_since
@@ -1163,10 +1164,10 @@ erDiagram
 - `forecastupdatestate_call_fp_chk`: `CHECK ("target_call_fingerprint"::text ~ '^[0-9a-f]{64}$')`
 - `forecastupdatestate_call_scope_chk`: `CHECK ("call_scope" IN ('today', 'ahead'))`
 - `forecastupdatestate_call_uniq`: `UNIQUE ("plant_id", "reference_at", "slot_at", "call_scope")`
-- `forecastupdatestate_due_idx`: `INDEX ("lane", "status", "priority_band", "focus_date" DESC, "due_since", "id")`
+- `forecastupdatestate_due_idx`: `INDEX ("lane", "status", "priority_band", "directly_covered" DESC, "focus_date" DESC, "due_since", "id")`
 - `forecastupdatestate_lane_chk`: `CHECK ("lane" IN ('forward', 'background'))`
 - `forecastupdatestate_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
-- `forecastupdatestate_priority_chk`: `CHECK ("priority_band" <= 5)`
+- `forecastupdatestate_priority_chk`: `CHECK ("priority_band" <= 2)`
 - `forecastupdatestate_ps_idx`: `INDEX ("plant_id", "status")`
 - `forecastupdatestate_reference_chk`: `CHECK ("reference_at" <= ("slot_at"))`
 - `forecastupdatestate_settled_chk`: `CHECK ((("settled_at" IS NOT NULL AND "status" IN ('refused', 'failed')) OR ("settled_at" IS NULL AND "status" IN ('pending', 'running', 'retry'))))`
@@ -1209,7 +1210,7 @@ erDiagram
 - `methodissuerefusal_call_fp_chk`: `CHECK ("call_fingerprint"::text ~ '^[0-9a-f]{64}$')`
 - `methodissuerefusal_day_fp_chk`: `CHECK ("day_fingerprint"::text ~ '^[0-9a-f]{64}$')`
 - `methodissuerefusal_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_methodissuerefusal()`
-- `methodissuerefusal_issue_call_fp_uniq`: `UNIQUE ("issue_id", "call_fingerprint")`
+- `methodissuerefusal_issue_call_day_fp_uniq`: `UNIQUE ("issue_id", "call_fingerprint", "day_fingerprint")`
 - `methodissuerefusal_issue_plant_fk`: `FOREIGN KEY (issue_id, plant_id) REFERENCES plants_methodissue (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissuerefusal_latest_idx`: `INDEX ("plant_id", "issue_id", "recorded_at" DESC)`
 - `methodissuerefusal_reason_chk`: `CHECK ("reason" IN ('history_start_changed', 'layout_incompatible', 'weather_withdrawn', 'weather_missing', 'inputs_mismatched', 'insufficient_history', 'method_error'))`
@@ -1222,7 +1223,6 @@ erDiagram
 - `methodissueversion_day_fp_chk`: `CHECK ("day_fingerprint"::text ~ '^[0-9a-f]{64}$')`
 - `methodissueversion_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_methodissueversion()`
 - `methodissueversion_incidents_chk`: `CHECK (jsonb_typeof("incident_revision_ids") = 'array')`
-- `methodissueversion_issue_call_fp_uniq`: `UNIQUE ("issue_id", "call_fingerprint")`
 - `methodissueversion_issue_plant_fk`: `FOREIGN KEY (issue_id, plant_id) REFERENCES plants_methodissue (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissueversion_issue_version_uniq`: `UNIQUE ("issue_id", "version_number")`
 - `methodissueversion_latest_idx`: `INDEX ("plant_id", "issue_id", "version_number" DESC)`
