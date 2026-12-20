@@ -215,8 +215,10 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         (
             "tr",
             "Varsay\u0131m: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü devrede",
-            "7 Aral\u0131k 2026 tarihinden beri devredeki panel gücü 122 MWp olarak "
-            "kay\u0131tl\u0131. Hâlâ böyle mi?",
+            (
+                "7 Aral\u0131k 2026 tarihinden beri devredeki panel gücü 122 MWp olarak "
+                "kay\u0131tl\u0131. Hâlâ böyle mi?"
+            ),
         ),
     ):
         delivery.language = language
