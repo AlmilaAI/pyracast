@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from django.db import OperationalError, transaction
-from django.db.models import Exists, Max, OuterRef, Q
+from django.db.models import CharField, Exists, Max, OuterRef, Q, Value
 
 from pyracast.background.failures import isolate
 from pyracast.background.lease import claimable
@@ -23,6 +23,8 @@ from pyracast.plants.models import (
     active_plant,
 )
 
+from .background_admission import CycleAdmission
+from .forecast_update_runtime import ready_forward_forecast_updates
 from .forecast_update_scope import (
     FORECAST_UPDATE_MAX_ATTEMPTS,
     CallKey,
@@ -362,17 +364,42 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
         return False
 
 
-def reconcile_forecast_updates(now: datetime) -> bool:
+def reconcile_forecast_updates(now: datetime, *, admission: CycleAdmission | None = None) -> bool:
     """Level-triggered sweep waking only dirty plants or plants with expired running leases."""
     expired_running = ForecastUpdateState.objects.filter(plant_id=OuterRef("pk")).filter(
         claimable(ForecastUpdateStatus.RUNNING, now)
     )
-    plants = list(
-        Plant.objects.active()
-        .filter(Q(forecast_updates_dirty_since__isnull=False) | Exists(expired_running))
-        .select_related("region", "current_configuration")
-        .order_by("pk")
+    dirty_or_expired = Plant.objects.active().filter(
+        Q(forecast_updates_dirty_since__isnull=False) | Exists(expired_running)
     )
+    if admission is None:
+        plants = list(
+            dirty_or_expired.select_related("region", "current_configuration").order_by("pk")
+        )
+    else:
+        plant_rows = (
+            dirty_or_expired.order_by()
+            .annotate(kind=Value("plant", output_field=CharField()))
+            .values("kind", "pk")
+        )
+        forward_rows = (
+            ready_forward_forecast_updates(now)
+            .order_by()
+            .annotate(kind=Value("forward", output_field=CharField()))
+            .values("kind", "pk")[:1]
+        )
+        rows = list(plant_rows.union(forward_rows, all=True))
+        plant_ids = sorted(row["pk"] for row in rows if row["kind"] == "plant")
+        if not plant_ids:
+            admission.note_ready_forward_updates(any(row["kind"] == "forward" for row in rows))
+            return False
+        admission.note_ready_forward_updates(None)
+        plants = list(
+            Plant.objects.active()
+            .filter(pk__in=plant_ids)
+            .select_related("region", "current_configuration")
+            .order_by("pk")
+        )
     results = isolate(
         plants,
         lambda plant: _reconcile_one_plant(plant, now),

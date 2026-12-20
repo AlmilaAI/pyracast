@@ -352,7 +352,7 @@ def reserve_background_candidate(
     return True
 
 
-def pending_dispatch_kinds(now: datetime | None = None) -> set[str]:
+def has_background_candidates(now: datetime | None = None) -> bool:
     moment = timezone.now() if now is None else now
     weather = (
         ready_weather(moment)
@@ -406,41 +406,19 @@ def pending_dispatch_kinds(now: datetime | None = None) -> set[str]:
         .annotate(kind=Value("background", output_field=CharField()))
         .values("kind")[:1]
     )
-    fwd_updates = (
-        ForecastUpdateState.objects.filter(
-            lane=ForecastUpdateLane.FORWARD,
-            status__in=(
-                ForecastUpdateStatus.PENDING,
-                ForecastUpdateStatus.RUNNING,
-                ForecastUpdateStatus.RETRY,
-            ),
-        )
-        .order_by()
-        .annotate(kind=Value("forward", output_field=CharField()))
-        .values("kind")[:1]
-    )
-    return set(
+    kinds = set(
         imports.union(
             weather,
             extensions,
             production,
             bg_updates,
-            fwd_updates,
             units,
             all=True,
         ).values_list("kind", flat=True)
     )
-
-
-def has_affordable_weather(now: datetime | None = None) -> bool:
-    moment = timezone.now() if now is None else now
-    return (
+    if "background" in kinds:
+        return True
+    return "weather" in kinds and (
         next(_weather_candidates(moment), None) is not None
         or next(_extension_candidates(moment), None) is not None
     )
-
-
-def has_background_candidates(now: datetime | None = None) -> bool:
-    moment = timezone.now() if now is None else now
-    kinds = pending_dispatch_kinds(moment)
-    return "background" in kinds or ("weather" in kinds and has_affordable_weather(moment))

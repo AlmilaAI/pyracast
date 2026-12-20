@@ -47,11 +47,12 @@ class BackgroundKind(StrEnum):
 class CycleAdmission:
     """Lazy per-cycle admission and withdrawal context shared across one dispatcher cycle."""
 
-    __slots__ = ("_live_work_open", "_withdrawal_context", "now")
+    __slots__ = ("_live_work_open", "_ready_forward_updates", "_withdrawal_context", "now")
 
     def __init__(self, now: datetime) -> None:
         self.now = now
         self._live_work_open: bool | None = None
+        self._ready_forward_updates: bool | None = None
         self._withdrawal_context: WithdrawalProjectionContext | None = None
 
     def withdrawal_context(self) -> WithdrawalProjectionContext:
@@ -81,8 +82,16 @@ class CycleAdmission:
             and extra_live_due(at, at + LEASE)
         )
 
+    @property
+    def ready_forward_updates(self) -> bool | None:
+        return self._ready_forward_updates
+
+    def note_ready_forward_updates(self, ready: bool | None) -> None:
+        self._ready_forward_updates = ready
+
     def invalidate_all(self) -> None:
         self._live_work_open = None
+        self._ready_forward_updates = None
         self._withdrawal_context = None
 
 

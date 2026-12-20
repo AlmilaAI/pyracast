@@ -45,7 +45,7 @@ def reconcile(now: datetime, *, admission: CycleAdmission | None = None) -> Phas
         (partial(reconcile_method_facts, now, admission=admission), True),
         (partial(reconcile_weather_feeds, now, admission=admission), False),
         (partial(reconcile_retrospective, now, admission=admission), False),
-        (partial(reconcile_forecast_updates, now), False),
+        (partial(reconcile_forecast_updates, now, admission=admission), False),
     )
     for step, invalidates in steps:
         failures += _run_step(step, admission, invalidates=invalidates)
