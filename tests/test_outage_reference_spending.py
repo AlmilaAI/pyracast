@@ -10,6 +10,7 @@ from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Platform
+from pyracast.background.deadlines import LEASE
 from pyracast.hosted_weather.capacity import capacity
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import (
@@ -969,3 +970,92 @@ def test_missing_paid_weather_service_records_satellite_access_unavailable_witho
     assert scan.satellite_attempts == 0
     assert requests == []
     assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(now).get(harness.region.pk, ())
+
+
+def test_lost_claim_before_satellite_debit_exits_without_sending_or_overwriting_competitor(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.plants import measurements
+
+    attempt_day = date(2026, 7, 11)
+    now = midday(attempt_day)
+    later = now + LEASE + timedelta(seconds=1)
+    harness = make_unbound_plant(
+        monkeypatch,
+        approved_at=midday(date(2026, 6, 1)),
+        first_day=date(2026, 6, 1),
+        mounting_type=MountingType.TRACKING,
+        label="lost-claim-debit",
+    )
+    seed_satellite_matched_production(
+        harness,
+        day_range(date(2026, 6, 1), date(2026, 7, 10)),
+        ghi_wm2=400.0,
+        recorded_at=midday(date(2026, 6, 1)),
+    )
+    cfg = harness.configuration
+    OutageReferenceDecision.objects.create(
+        configuration=cfg,
+        source=OutageReferenceSource.SATELLITE,
+        evidence=decision_evidence(cfg),
+    )
+    scan = OutageDetectionScan.objects.create(
+        plant=harness.plant,
+        configuration=cfg,
+        processed_through=date(2026, 7, 9),
+        scanned_from=date(2026, 6, 1),
+        next_scan_at=now,
+        data_status=DetectionDataStatus.AVAILABLE,
+        satellite_attempt_day=attempt_day,
+        satellite_attempts=3,
+        checkpoint={
+            "detector": initial_checkpoint()
+            | reference_series(cfg, OutageReferenceSource.SATELLITE),
+            "meter_identity": None,
+            "generation": "initial-gen",
+        },
+    )
+    requests: list[httpx.Request] = []
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0), requests)
+
+    clock = {"now": now}
+    monkeypatch.setattr(timezone, "now", lambda: clock["now"])
+    real_select = measurements.select_measurements
+    competitor_state: dict[str, Any] = {}
+    select_calls = 0
+
+    def lose_claim_before_debit(*args: Any, **kwargs: Any) -> Any:
+        nonlocal select_calls
+        select_calls += 1
+        result = real_select(*args, **kwargs)
+        clock["now"] = later
+        request_outage_rescan(
+            Platform(harness.admin),
+            harness.plant.pk,
+            reason="Competing worker rescan",
+            now=later,
+        )
+        competitor = _claim(scan.pk, later)
+        assert competitor is not None
+        taken = OutageDetectionScan.objects.get(pk=scan.pk)
+        competitor_state["claimed_until"] = taken.claimed_until
+        competitor_state["generation"] = taken.checkpoint["generation"]
+        competitor_state["data_status"] = taken.data_status
+        competitor_state["processed_through"] = taken.processed_through
+        return result
+
+    monkeypatch.setattr(outage_runtime, "select_measurements", lose_claim_before_debit)
+    deliver_outage_detection(scan.pk)
+
+    assert select_calls == 1
+    assert requests == []
+    scan.refresh_from_db()
+    assert scan.satellite_attempt_day == attempt_day
+    assert scan.satellite_attempts == 3
+    assert competitor_state["claimed_until"] == later + LEASE
+    assert competitor_state["generation"] != "initial-gen"
+    assert competitor_state["data_status"] == DetectionDataStatus.PENDING
+    assert scan.claimed_until == competitor_state["claimed_until"]
+    assert scan.checkpoint["generation"] == competitor_state["generation"]
+    assert scan.data_status == competitor_state["data_status"]
+    assert scan.processed_through == competitor_state["processed_through"]
