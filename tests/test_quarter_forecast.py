@@ -392,6 +392,14 @@ def test_quarter_energies_handles_empty_input_and_rejects_invalid_inputs() -> No
             facts,
             SYNTHETIC_ROOF,
             valid_starts,
+            np.array([-0.1, 1.0], dtype=np.float64),
+        )
+    with pytest.raises(ValueError, match="export limit"):
+        quarter_energies(
+            SYNTHETIC_SITE,
+            facts,
+            SYNTHETIC_ROOF,
+            valid_starts,
             np.array([1.0, 10.5], dtype=np.float64),
         )
     with pytest.raises(ValueError, match="finite and positive"):

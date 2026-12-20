@@ -107,9 +107,9 @@ def _clear_sky_shape(
 
 def _normalize_weights(power: FloatArray, ghi: FloatArray, lit: BoolArray) -> FloatArray:
     weights: FloatArray = power.reshape(-1, 4, 3).sum(axis=2) * lit
-    no_power = weights.sum(axis=1) == 0.0
+    no_power = weights.sum(axis=1) <= 0.0
     weights[no_power] = ghi[no_power].reshape(-1, 4, 3).sum(axis=2) * lit[no_power]
-    no_light = weights.sum(axis=1) == 0.0
+    no_light = weights.sum(axis=1) <= 0.0
     weights[no_light] = lit[no_light]
     weights[~lit.any(axis=1)] = 1.0
     normalized: FloatArray = weights / weights.sum(axis=1, keepdims=True)
@@ -130,7 +130,7 @@ def _quarter_violation(
     if fsum(values) != hour_energy:
         return "Quarter energies do not sum exactly to hourly energy"
     if _strict_dark(hour_energy, lit, cap_q) and any(
-        float(values[index]) != 0.0 for index in range(4) if not lit[index]
+        float(values[index]) > 0.0 for index in range(4) if not lit[index]
     ):
         return "Dark quarter carries energy when lit quarters can hold the hour"
     return None
@@ -213,7 +213,7 @@ def _allocate_hour(
     hour_energy: float, weights: FloatArray, lit: BoolArray, cap: float
 ) -> FloatArray:
     cap_q = cap / 4.0
-    if hour_energy == 0.0:
+    if hour_energy <= 0.0:
         return np.zeros(4, dtype=np.float64)
     if hour_energy == cap:
         return np.full(4, cap_q, dtype=np.float64)
