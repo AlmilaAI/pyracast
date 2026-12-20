@@ -163,10 +163,15 @@ class IncidentConflict(serializers.Serializer[dict[str, Any]]):
 
 
 def outage_rows(
-    authority: Authority, plant: Plant, rows: list[PlantIncident]
+    authority: Authority,
+    plant: Plant,
+    rows: list[PlantIncident],
+    *,
+    open_loss_states: dict[int, OpenLossQuestionState] | None = None,
 ) -> list[dict[str, Any]]:
     pending = own_pending_outages(authority, plant.pk, [row.pk for row in rows])
-    open_loss_states = open_loss_states_for_incidents(plant, rows, timezone.now())
+    if open_loss_states is None:
+        open_loss_states = open_loss_states_for_incidents(plant, rows, timezone.now())
     output = serializers.ListSerializer(
         rows,
         child=IncidentListOutput(),
@@ -299,7 +304,7 @@ class StillOpenView(ScopedView[PlantIncident]):
         data = StillOpenInput(data=request.data)
         data.is_valid(raise_exception=True)
         with current_on_conflict(access, kwargs["tenant_id"]):
-            row = operations.record_open_loss_answer(
+            recorded = operations.record_open_loss_answer(
                 access,
                 kwargs["tenant_id"],
                 kwargs["region_id"],
@@ -308,4 +313,11 @@ class StillOpenView(ScopedView[PlantIncident]):
                 **data.validated_data,
             )
         authority = authorize(access, kwargs["tenant_id"])
-        return Response(outage_rows(authority, plant, [row])[0])
+        return Response(
+            outage_rows(
+                authority,
+                plant,
+                [recorded.incident],
+                open_loss_states={recorded.incident.pk: recorded.state},
+            )[0]
+        )

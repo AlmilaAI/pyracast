@@ -76,6 +76,7 @@ API_ROUTES = sorted(
         (PLANT + "outages/<int:incident_id>/", ("PUT",)),
         (PLANT + "outages/<int:incident_id>/cancel/", ("POST",)),
         (PLANT + "outages/<int:incident_id>/resolve/", ("POST",)),
+        (PLANT + "outages/<int:incident_id>/still-open/", ("POST",)),
         (PLANT + "performance/", ("GET",)),
         (PLANT + "performance/export/", ("GET",)),
         (PLANT + "production-plan/", ("POST",)),

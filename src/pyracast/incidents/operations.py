@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
 from typing import Any
@@ -31,7 +32,9 @@ from pyracast.incidents.models import (
 )
 from pyracast.incidents.open_losses import (
     OpenLossQuestionKind,
+    OpenLossQuestionState,
     current_open_loss_state,
+    evaluate_open_loss_question,
     is_open_partial,
 )
 from pyracast.plants.capacity import capacity_rows, current_capacity, with_latest_capacity
@@ -405,6 +408,13 @@ def finish_incident(
         return _write(plant, row, actor)
 
 
+@dataclass(frozen=True, slots=True)
+class RecordedOpenLossAnswer:
+    incident: PlantIncident
+    answer: OpenLossAnswer
+    state: OpenLossQuestionState
+
+
 def record_open_loss_answer(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -415,7 +425,7 @@ def record_open_loss_answer(
     expected_revision: int,
     question: str,
     previous_answer_id: int | None = None,
-) -> PlantIncident:
+) -> RecordedOpenLossAnswer:
     if not isinstance(question, str) or question not in OpenLossQuestionKind.values:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="question")
     question_kind = OpenLossQuestionKind(question)
@@ -431,10 +441,16 @@ def record_open_loss_answer(
         current_revision, state = current_open_loss_state(plant, row, now)
         if state.kind != question_kind or state.latest_answer_id != previous_answer_id:
             raise StaleIncidentError(row)
-        OpenLossAnswer.objects.create(
+        today = plant_today(plant, now)
+        answer = OpenLossAnswer.objects.create(
             revision=current_revision,
             actor=actor,
             answered_at=now,
-            answered_on=plant_today(plant, now),
+            answered_on=today,
         )
-        return row
+        answered_state = evaluate_open_loss_question(
+            latest_answer_on=answer.answered_on,
+            latest_answer_id=answer.pk,
+            today=today,
+        )
+        return RecordedOpenLossAnswer(incident=row, answer=answer, state=answered_state)

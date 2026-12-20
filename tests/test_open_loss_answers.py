@@ -369,6 +369,10 @@ def test_concurrent_admins_edits_delayed_retries_and_role_boundaries(
         assert ans_res[2]["current"]["revision"] == 2
     else:
         assert ans_res[1] == 200
+        assert ans_res[2]["revision"] == 1
+        assert ans_res[2]["open_loss_question"] is None
+        assert ans_res[2]["open_loss_next_ask_on"] == "2026-12-28"
+        assert ans_res[2]["open_loss_answer_id"] is not None
         latest_row = admin_client.get(outages_url(system, plant)).json()["results"]
         row2 = next(item for item in latest_row if item["id"] == incident2.pk)
         assert row2["revision"] == 2
@@ -979,3 +983,93 @@ def test_open_loss_decision_helpers_and_constant_query_budget(
     with django_assert_num_queries(2):
         states_many = open_loss_states_for_incidents(plant, many, now)
     assert set(states_many) == {row.pk for row in many}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_still_open_response_and_list_rows_stay_on_their_own_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from threading import Event
+
+    from pyracast.incidents import operations as incident_operations
+
+    system = make_system(approved=True)
+    plant = make_plant(system, tz=ISTANBUL)
+    now = local_dt(date(2026, 12, 14), 10, 0, ISTANBUL)
+    set_clock(monkeypatch, now)
+    incident = create_partial(system, plant, date(2026, 12, 8), available_dc_mw=120.0)
+    rev1_snapshot = PlantIncident.objects.get(pk=incident.pk)
+
+    answered = Event()
+    edited = Event()
+    original_record = incident_operations.record_open_loss_answer
+
+    def record_then_pause(*args: Any, **kwargs: Any) -> Any:
+        result = original_record(*args, **kwargs)
+        answered.set()
+        assert edited.wait(timeout=10)
+        return result
+
+    monkeypatch.setattr(incident_operations, "record_open_loss_answer", record_then_pause)
+
+    def run_capacity_edit() -> tuple[int, dict[str, Any]]:
+        connections.close_all()
+        try:
+            assert answered.wait(timeout=10)
+            c = Client()
+            c.force_login(system.member)
+            res = c.put(
+                f"{outages_url(system, plant)}{incident.pk}/",
+                {
+                    "expected_revision": 1,
+                    "kind": "panels",
+                    "title": "Panel repair",
+                    "notes": "",
+                    "starts_at": midnight(date(2026, 12, 8), ISTANBUL).isoformat(),
+                    "ends_at": None,
+                    "effect": "reduced_capacity",
+                    "stations_out": [],
+                    "available_dc_mw": 115.0,
+                },
+                content_type="application/json",
+            )
+            return res.status_code, res.json()
+        finally:
+            edited.set()
+            connections.close_all()
+
+    admin_client = Client()
+    admin_client.force_login(system.member)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future_edit = pool.submit(run_capacity_edit)
+        answer_response = admin_client.post(
+            still_open_url(system, plant, incident.pk),
+            {"expected_revision": 1, "question": "still_so", "previous_answer_id": None},
+            content_type="application/json",
+        )
+        edit_status, edit_body = future_edit.result(timeout=15)
+
+    assert edit_status == 200
+    assert edit_body["revision"] == 2
+    assert answer_response.status_code == 200
+    body = answer_response.json()
+    stored_answer = OpenLossAnswer.objects.get(revision__incident=incident)
+    assert body["revision"] == 1
+    assert body["available_dc_mw"] == 120.0
+    assert body["open_loss_question"] is None
+    assert body["open_loss_next_ask_on"] == "2026-12-21"
+    assert body["open_loss_answer_id"] == stored_answer.pk
+
+    live_rows = admin_client.get(outages_url(system, plant)).json()["results"]
+    live = next(item for item in live_rows if item["id"] == incident.pk)
+    assert live["revision"] == 2
+    assert live["available_dc_mw"] == 115.0
+    assert live["open_loss_question"] == "still_so"
+    assert live["open_loss_next_ask_on"] is None
+    assert live["open_loss_answer_id"] is None
+
+    # List and conflict serialization also bound evaluation to the supplied row's revision.
+    rev1_states = open_loss_states_for_incidents(plant, [rev1_snapshot], now)
+    assert rev1_states[incident.pk].kind is None
+    assert rev1_states[incident.pk].next_ask_on == date(2026, 12, 21)
+    assert rev1_states[incident.pk].latest_answer_id == stored_answer.pk

@@ -800,7 +800,8 @@ def test_non_retired_backward_migrations_stay_reversible(migrated_template_db: s
 
         call_command("migrate", "incidents", "0010", database=alias, interactive=False, verbosity=0)
         assert ("incidents", "0011_outage_reference_state") not in _ledger_keys(db)
-        call_command("migrate", "incidents", "0011", database=alias, interactive=False, verbosity=0)
+        assert ("incidents", "0012_open_loss_answer") not in _ledger_keys(db)
+        call_command("migrate", "incidents", "0012", database=alias, interactive=False, verbosity=0)
         assert _ledger_keys(db) == before_ledger
         assert read_catalog(db) == before_catalog
 

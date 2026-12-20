@@ -107,7 +107,11 @@ def evaluate_open_loss_question(
 def current_open_loss_state(
     plant: Plant, row: PlantIncident, now: datetime
 ) -> tuple[IncidentRevision, OpenLossQuestionState]:
-    revisions_desc = list(IncidentRevision.objects.filter(incident=row).order_by("-revision"))
+    revisions_desc = list(
+        IncidentRevision.objects.filter(incident=row, revision__lte=row.revision).order_by(
+            "-revision"
+        )
+    )
     suffix = unchanged_loss_state_revisions(revisions_desc)
     answers = list(
         OpenLossAnswer.objects.filter(revision_id__in=[rev.pk for rev in suffix]).order_by(
@@ -126,14 +130,15 @@ def current_open_loss_state(
 def open_loss_states_for_incidents(
     plant: Plant, rows: Sequence[PlantIncident], now: datetime
 ) -> dict[int, OpenLossQuestionState]:
-    active_ids = [row.pk for row in rows if is_open_partial(row)]
-    if not active_ids:
+    revision_by_incident = {row.pk: row.revision for row in rows if is_open_partial(row)}
+    if not revision_by_incident:
         return {}
-    by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in active_ids}
-    for revision in IncidentRevision.objects.filter(incident_id__in=active_ids).order_by(
+    by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in revision_by_incident}
+    for revision in IncidentRevision.objects.filter(incident_id__in=revision_by_incident).order_by(
         "incident_id", "-revision"
     ):
-        by_incident[revision.incident_id].append(revision)
+        if revision.revision <= revision_by_incident[revision.incident_id]:
+            by_incident[revision.incident_id].append(revision)
     suffix_by_incident: dict[int, tuple[IncidentRevision, ...]] = {}
     suffix_revision_ids: list[int] = []
     for incident_id, revisions_desc in by_incident.items():
