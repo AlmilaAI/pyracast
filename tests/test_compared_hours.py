@@ -311,3 +311,31 @@ def test_quarter_comparison_matches_92_and_100_dst_intervals_by_utc_instant(
     assert [row.start for row in compared] == instants[:-1]
     assert len({row.start for row in compared}) == quarters
     assert all(row.error_mwh == 0.0 for row in compared)
+
+
+def test_quarter_forecast_coarsening_blanks_incomplete_or_missing_buckets() -> None:
+    from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
+
+    hour_slots = (_slot(10, 11, 4.0), _slot(11, 12, 4.0))
+    hour_day = NativeProductionDay(DAY, ((_at(10), _at(12)),), 8.0, True, hour_slots)
+    incomplete_and_null = [
+        *(_quarter_interval(_at(10 + idx * 0.25), 1.25) for idx in range(3)),
+        _quarter_interval(_at(11.0), 1.0),
+        _quarter_interval(_at(11.25), None),
+        _quarter_interval(_at(11.5), 1.0),
+        _quarter_interval(_at(11.75), 1.0),
+    ]
+    coarsened = compared_hours(incomplete_and_null, hour_day, resolution_minutes=15)
+    assert [row.predicted_energy_mwh for row in coarsened] == [None, None]
+    assert [row.power_error_mw for row in coarsened] == [None, None]
+    assert hourly_accuracy(coarsened) == {"matched_hours": 0, "hourly_mae_mwh": None}
+
+    empty_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), None, False, ())
+    unmatched = compared_hours(
+        [_quarter_interval(_at(10 + idx * 0.25), 1.25) for idx in range(4)],
+        empty_day,
+        resolution_minutes=15,
+    )
+    assert len(unmatched) == 4
+    assert all(row.end - row.start == timedelta(minutes=15) for row in unmatched)
+    assert all(row.power_error_mw is None for row in unmatched)

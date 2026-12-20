@@ -18,6 +18,11 @@ from pyracast.plants.display_units import (
     plant_display_units,
 )
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
+from pyracast.plants.intervals import (
+    DEFAULT_FORECAST_INTERVAL_MINUTES,
+    require_forecast_interval,
+    select_interval_payload,
+)
 from pyracast.plants.issued_forecasts import Issued
 from pyracast.plants.models import Plant
 from pyracast.plants.numerics import PowerInterval
@@ -46,6 +51,7 @@ class ReportContext(TypedDict):
     plant_name: str
     show_plant_id: bool
     timezone: str
+    resolution_minutes: int
     display_units: DisplayUnitsPayload
     days: list[ReportDay]
     open_losses: list[str]
@@ -62,7 +68,14 @@ def report_plant(delivery: NotificationDelivery) -> Plant | None:
     )
 
 
-def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportDay:
+def _issued_day(
+    day: date,
+    issued: Issued | None,
+    known_at: datetime,
+    *,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+) -> ReportDay:
+    require_forecast_interval(resolution_minutes)
     issue = issued.issue if issued is not None else None
     row = ReportDay(
         assumed_state=assumed_state_payload(issued) if issued else None,
@@ -78,7 +91,8 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
     if issued is None:
         return row
     issue = issued.issue
-    normal = deepcopy(cast(dict[str, dict[str, Any]], issue.payloads)["60"])
+    served_minutes, raw_normal = select_interval_payload(issue.payloads, resolution_minutes)
+    normal = deepcopy(cast(dict[str, Any], raw_normal))
     daylight = normal["daylight"]
     row["normal"] = normal
     method_day = MethodDayPower(
@@ -111,7 +125,7 @@ def _issued_day(day: date, issued: Issued | None, known_at: datetime) -> ReportD
             "result": normal,
         },
         day,
-        60,
+        served_minutes,
         known_at,
         evidence_changed=False,
         method_day=method_day,
@@ -142,7 +156,9 @@ def report_context(
     *,
     plant: Plant | None,
     known_at: datetime,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
 ) -> dict[str, object]:
+    require_forecast_interval(resolution_minutes)
     timezone = delivery.schedule.region.timezone
     today = delivery.scheduled_for.astimezone(ZoneInfo(timezone)).date()
     tomorrow = today + timedelta(days=1)
@@ -168,7 +184,11 @@ def report_context(
         plant_name=name,
         show_plant_id=needs_plant_id(delivery, name),
         timezone=timezone,
+        resolution_minutes=resolution_minutes,
         display_units=units.as_dict(),
-        days=[_issued_day(day, days.get(day), known_at) for day in (today, tomorrow)],
+        days=[
+            _issued_day(day, days.get(day), known_at, resolution_minutes=resolution_minutes)
+            for day in (today, tomorrow)
+        ],
     )
     return cast(dict[str, object], context)

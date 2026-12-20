@@ -205,7 +205,7 @@ def test_irradiance_polar_night_has_no_input_coverage_fraction(nigde_binding: Si
     assert summary["complete"] is False
 
 
-@pytest.mark.parametrize("resolution", [30, 60])
+@pytest.mark.parametrize("resolution", [15, 60])
 def test_nigde_intraday_source_has_complete_generation_despite_missing_night(
     resolution: int,
 ) -> None:
@@ -239,7 +239,7 @@ def test_nigde_intraday_source_has_complete_generation_despite_missing_night(
     assert "input_coverage_seconds" not in summary
 
 
-@pytest.mark.parametrize("resolution", [30, 60])
+@pytest.mark.parametrize("resolution", [15, 60])
 def test_night_gaps_keep_native_clipping_and_boundary_energy(resolution: int) -> None:
     start = datetime(2026, 11, 14, tzinfo=UTC)
     end = start + timedelta(days=1)
@@ -342,7 +342,7 @@ def test_outage_fragments_keep_whole_native_boundary_scope() -> None:
         pieces,
         start=start,
         end=end,
-        resolution_minutes=30,
+        resolution_minutes=15,
         limit_mw=None,
         daylight=daylight,
         energy_windows=windows,

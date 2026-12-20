@@ -20,6 +20,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.formats import day_text, utc_offset
 from pyracast.notifications.presentation import Figure, figure, interval_value
 from pyracast.notifications.report_notes import day_notes
+from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.report_identity import workbook_heading
 
 if TYPE_CHECKING:
@@ -271,6 +272,7 @@ def _days(
 
 
 def build_workbook(report: ForecastReport) -> bytes:
+    require_forecast_interval(report.resolution_minutes)
     figures = [figure(day) for day in report.days]
     outage = any(shown.outage == "included" for shown in figures)
     widths = (9, 9, 12, 12) if outage else (9, 9, 24)

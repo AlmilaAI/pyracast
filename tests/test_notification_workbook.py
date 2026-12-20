@@ -654,3 +654,9 @@ def test_dst_quarter_intervals_render_92_and_100_rows_with_utc_offsets(
     formats = {sheet.cell(row, 1).number_format for row in interval_rows}
     for offset in expected_offsets:
         assert f'hh:mm"\n{offset}"' in formats
+
+
+@pytest.mark.parametrize("invalid", [30, True])
+def test_build_workbook_rejects_unsupported_resolution_minutes(invalid: int) -> None:
+    with pytest.raises(ValueError, match="15 or 60"):
+        build_workbook(replace(_report(), resolution_minutes=invalid))

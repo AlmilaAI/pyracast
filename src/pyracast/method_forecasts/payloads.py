@@ -12,6 +12,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
+from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
@@ -91,7 +92,7 @@ def figures(
     }
     payloads = {}
     scenarios = {}
-    for resolution in (30, 60):
+    for resolution in (DEFAULT_FORECAST_INTERVAL_MINUTES,):
         payload = power_payload(
             steps, day.day, plant, capacity, resolution, configuration.measurement_basis
         )

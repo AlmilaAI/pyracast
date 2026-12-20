@@ -258,18 +258,18 @@ def test_missing_energy_is_partial_and_not_zero() -> None:
 
 
 def test_empty_partial_overlap_and_final_short_interval() -> None:
-    end = START + timedelta(minutes=45)
-    result = forecast((), start=START, end=end, resolution_minutes=30, limit_mw=100)
+    end = START + timedelta(minutes=90)
+    result = forecast((), start=START, end=end, resolution_minutes=60, limit_mw=100)
     assert result["partial_energy_mwh"] == 0
     assert result["coverage_fraction"] == 0
     result = forecast(
         (PowerInterval(START - timedelta(hours=1), end + timedelta(hours=1), 40),),
         start=START,
         end=end,
-        resolution_minutes=30,
+        resolution_minutes=60,
         limit_mw=None,
     )
-    assert result["energy_mwh"] == 30
+    assert result["energy_mwh"] == 60
     assert len(cast(list[object], result["intervals"])) == 2
     assert result["quality_flags"] == ["unvalidated_plant_proxy", "uniform_mean_proration"]
 
@@ -294,7 +294,7 @@ def test_nonfinite_daily_energy_accumulation_is_rejected() -> None:
             (PowerInterval(START, end, 1e308),),
             start=START,
             end=end,
-            resolution_minutes=30,
+            resolution_minutes=15,
             limit_mw=None,
         )
 
@@ -348,7 +348,7 @@ def test_invalid_native_power_rejected(power: float) -> None:
             (PowerInterval(START, end, power),),
             start=START,
             end=end,
-            resolution_minutes=30,
+            resolution_minutes=15,
             limit_mw=100,
         )
 
@@ -370,7 +370,7 @@ def test_invalid_scale_and_cap_rejected(factor: float, cap: float, message: str)
             (),
             start=START,
             end=START + timedelta(hours=1),
-            resolution_minutes=30,
+            resolution_minutes=15,
             limit_mw=cap,
             factor=factor,
         )
@@ -382,7 +382,7 @@ def test_zero_export_cap_yields_zero_energy_without_raising() -> None:
         (PowerInterval(START, end, 10.0),),
         start=START,
         end=end,
-        resolution_minutes=30,
+        resolution_minutes=15,
         limit_mw=0,
     )
     assert result["energy_mwh"] == 0.0
@@ -393,19 +393,19 @@ def test_zero_export_cap_yields_zero_energy_without_raising() -> None:
 def test_invalid_bounds_resolution_and_overlap_rejected() -> None:
     end = START + timedelta(hours=1)
     with pytest.raises(ValueError, match="timezone-aware"):
-        forecast((), start=START.replace(tzinfo=None), end=end, resolution_minutes=30, limit_mw=100)
+        forecast((), start=START.replace(tzinfo=None), end=end, resolution_minutes=15, limit_mw=100)
     with pytest.raises(ValueError, match="timezone-aware"):
-        forecast((), start=START, end=end.replace(tzinfo=None), resolution_minutes=30, limit_mw=100)
+        forecast((), start=START, end=end.replace(tzinfo=None), resolution_minutes=15, limit_mw=100)
     with pytest.raises(ValueError, match="end must follow"):
-        forecast((), start=START, end=START, resolution_minutes=30, limit_mw=100)
+        forecast((), start=START, end=START, resolution_minutes=15, limit_mw=100)
     with pytest.raises(ValueError, match="Resolution"):
-        forecast((), start=START, end=end, resolution_minutes=15, limit_mw=100)
+        forecast((), start=START, end=end, resolution_minutes=30, limit_mw=100)
     with pytest.raises(ValueError, match="overlap"):
         forecast(
             (PowerInterval(START, end, 1), PowerInterval(START, end, 2)),
             start=START,
             end=end,
-            resolution_minutes=30,
+            resolution_minutes=15,
             limit_mw=100,
         )
 

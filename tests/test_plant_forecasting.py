@@ -53,9 +53,7 @@ def test_native_clipping_zero_missingness_and_immutable_issuance(
     stored_again(source)
     issuance.refresh_from_db()
     assert issuance.payloads["60"] == numerical
-    missing = issuance.payloads["30"]
-    assert missing["energy_mwh"] == pytest.approx(90)
-    assert missing["intervals"][1]["energy_mwh"] == pytest.approx(40)
+    assert set(issuance.payloads) == {"60"}
 
 
 def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -67,7 +65,7 @@ def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.Monkey
         system.region.pk,
         plant.pk,
         target_date=DAY,
-        resolution_minutes=30,
+        resolution_minutes=15,
     )
     assert result["freshness"] == "missing"
     assert result["unavailable_reason"] == "forecast_unavailable"
@@ -90,7 +88,7 @@ def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.Monkey
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"resolution_minutes": 15},
+        {"resolution_minutes": 30},
         {"resolution_minutes": True},
         {"target_date": date(2025, 1, 1)},
         {"target_date": date(2027, 1, 1)},
@@ -170,7 +168,8 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
     assert stored.configuration_id == configuration_id
     assert stored.configuration_id != revised.current_configuration_id
     assert stored.payloads == original
-    assert stored.payloads["30"]["energy_mwh"] == stored.payloads["60"]["energy_mwh"]
+    assert set(stored.payloads) == {"60"}
+    assert stored.payloads["60"]["energy_mwh"] == original["60"]["energy_mwh"]
 
 
 def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -36,6 +36,8 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   measurement basis ([retrospective-values.md](retrospective-values.md)); switching basis does not move
   recorded replays or frozen plan comparisons.
 - Damaged stored data is logged and left out of a read; it never breaks the whole read.
+- Forecast reads accept 15 or 60 minutes (default 60), fall back to 60 without faults when `"15"` is
+  absent, and report the served interval.
 
 ## Comparison
 - Each day is scored with the Forecast view's pick, before outage adjustments, from energies rounded once half
@@ -59,3 +61,4 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   forecast times distinct. Market retrieval times and internal plan versions stay private.
 - A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else
   conflicts.
+- Comparison aligns at the finest common interval in power units without splitting measurements.

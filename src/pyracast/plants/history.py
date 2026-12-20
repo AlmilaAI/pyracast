@@ -11,6 +11,7 @@ from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import RequestedMode
 from pyracast.plants.forecasting import require_resolution, with_latest_known_configuration
+from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.issued_forecasts import retrospective_days
 from pyracast.plants.method_outlook import method_outlook, retrospective_value
@@ -28,7 +29,7 @@ def plant_outlook(
     plant_id: int,
     *,
     target_date: date,
-    resolution_minutes: int,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     forecast_id: int | None = None,
     mode: RequestedMode = "auto",
     prepare: Callable[[QuerySet[Plant], datetime], QuerySet[Plant]] | None = None,

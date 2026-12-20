@@ -25,6 +25,16 @@ class ComparedHour:
         actual, forecast = self.measured_energy_mwh, self.predicted_energy_mwh
         return energy_difference(forecast, actual)
 
+    @property
+    def power_error_mw(self) -> float | None:
+        error = self.error_mwh
+        if error is None:
+            return None
+        duration = self.end - self.start
+        if duration == timedelta(hours=1):
+            return error
+        return float(Decimal(repr(error)) * Decimal(3600) / Decimal(int(duration.total_seconds())))
+
 
 _HUNDREDTH = Decimal("0.01")
 
@@ -128,11 +138,67 @@ def hourly_forecast_values(
     return forecast_interval_values(intervals, resolution_minutes=60)
 
 
+@dataclass(frozen=True, slots=True)
+class _ForecastStep:
+    starts_at: datetime
+    ends_at: datetime
+    energy_mwh: float | None
+
+
+def _sum_forecast_bucket(
+    group: Sequence[_ForecastStep], start: datetime, end: datetime
+) -> float | None:
+    tiled = tile_exact(group, start, end)
+    if tiled is None:
+        return None
+    energies: list[float] = []
+    for item in tiled:
+        if item.energy_mwh is None:
+            return None
+        energies.append(item.energy_mwh)
+    return sum_tiled_energy(energies)
+
+
+def _aggregate_forecast(
+    values: Mapping[tuple[datetime, datetime], float | None],
+    source_minutes: int,
+    target_minutes: int,
+) -> dict[tuple[datetime, datetime], float | None]:
+    if source_minutes == target_minutes:
+        return dict(values)
+    step = timedelta(minutes=target_minutes)
+    buckets: dict[tuple[datetime, datetime], list[_ForecastStep]] = {}
+    for (start, end), energy in values.items():
+        bucket_start = start.replace(
+            minute=(start.minute // target_minutes) * target_minutes,
+            second=0,
+            microsecond=0,
+        )
+        bucket_end = bucket_start + step
+        buckets.setdefault((bucket_start, bucket_end), []).append(_ForecastStep(start, end, energy))
+    return {
+        bounds: _sum_forecast_bucket(group, bounds[0], bounds[1])
+        for bounds, group in buckets.items()
+    }
+
+
+def common_interval_minutes(forecast_minutes: int, slots: Sequence[NativeSlot]) -> int:
+    if forecast_minutes == 60:
+        return 60
+    durations = {slot.ends_at - slot.starts_at for slot in slots if slot.effective is not None}
+    if timedelta(minutes=60) in durations:
+        return 60
+    if timedelta(minutes=30) in durations:
+        return 30
+    return forecast_minutes
+
+
 def compared_hours(
     intervals: Sequence[Mapping[str, Any]],
     production: NativeProductionDay,
     *,
     daylight_only: bool = True,
+    resolution_minutes: int = 60,
 ) -> tuple[ComparedHour, ...]:
     windows = tuple(
         (begin.astimezone(UTC), finish.astimezone(UTC))
@@ -144,8 +210,11 @@ def compared_hours(
         )
         for slot in production.slots
     )
+    values = forecast_interval_values(intervals, resolution_minutes=resolution_minutes)
+    target = common_interval_minutes(resolution_minutes, slots)
+    aggregated = _aggregate_forecast(values, resolution_minutes, target)
     hours = []
-    for (start, end), forecast in hourly_forecast_values(intervals).items():
+    for (start, end), forecast in aggregated.items():
         if not daylight_only or any(begin < end and finish > start for begin, finish in windows):
             actual, provisional = _actual(slots, start, end)
             hours.append(ComparedHour(start, end, actual, forecast, provisional))
@@ -165,5 +234,5 @@ def finite_mean(values: Sequence[float]) -> float | None:
 def hourly_accuracy(
     hours: Iterable[ComparedHour], *, quantum: Decimal = _HUNDREDTH
 ) -> dict[str, int | float | None]:
-    errors = [abs(error) for hour in hours if (error := hour.error_mwh) is not None]
+    errors = [abs(error) for hour in hours if (error := hour.power_error_mw) is not None]
     return {"matched_hours": len(errors), "hourly_mae_mwh": rounded_mean(errors, quantum=quantum)}

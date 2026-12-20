@@ -94,12 +94,13 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
     _default(monkeypatch, default)
     snapshot = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
     issuance = ForecastIssuance.objects.get()
-    payload = issuance.payloads["30"]
+    assert set(issuance.payloads) == {"60"}
+    payload = issuance.payloads["60"]
     assert issuance.model_version == payload["model_version"] == default
     limit = power_limit(configuration, Row(1, DAY, 100.0, 130.0))
     assert limit is not None
     rows = rows_at(configuration.plant_id, snapshot.collected_at)
-    assert _powers(payload) == [
+    half_hour_powers = [
         min(
             limit,
             reference_power_mw(
@@ -114,6 +115,12 @@ def test_new_forecasts_and_calibrations_record_and_use_the_default_version(
         )
         for row in snapshot.normalized_intervals
     ]
+    assert _powers(payload) == pytest.approx(
+        [
+            (half_hour_powers[index] + half_hour_powers[index + 1]) / 2
+            for index in range(0, len(half_hour_powers), 2)
+        ]
+    )
     history(system, plant)
     run = request_run(system, plant)
     assert run_calibration(run.pk, NOW)
@@ -147,7 +154,7 @@ def test_the_two_versions_give_tracking_plants_different_numbers(
     payloads = {}
     for default in VERSIONS:
         _default(monkeypatch, default)
-        payloads[default] = _new_payload(configuration, snapshot, None, DAY, 30)
+        payloads[default] = _new_payload(configuration, snapshot, None, DAY, 60)
     assert _powers(payloads[MODEL_V1]) != _powers(payloads[MODEL_V2])
     assert payloads[MODEL_V1]["model_version"] == MODEL_V1
     assert payloads[MODEL_V2]["model_version"] == MODEL_V2
@@ -215,7 +222,7 @@ def test_a_v1_calibration_keeps_its_plant_on_v1_until_a_refit_under_v2_is_activa
     first = _calibration(system, plant, MODEL_V1)
     _activate(system, plant, first)
     snapshot = publish_snapshot(snapshot_for(system, DAY, collected_at=NOW))
-    under_v1 = _new_payload(configuration, snapshot, first, DAY, 30)
+    under_v1 = _new_payload(configuration, snapshot, first, DAY, 60)
     issuance = ForecastIssuance.objects.get()
     assert (issuance.calibration_id, issuance.model_version, issuance.factor) == (
         first.pk,
@@ -223,14 +230,14 @@ def test_a_v1_calibration_keeps_its_plant_on_v1_until_a_refit_under_v2_is_activa
         0.5,
     )
     _default(monkeypatch, MODEL_V2)
-    assert _new_payload(configuration, snapshot, first, DAY, 30) == under_v1
+    assert _new_payload(configuration, snapshot, first, DAY, 60) == under_v1
     assert under_v1["model_version"] == MODEL_V1
-    assert _new_payload(configuration, snapshot, None, DAY, 30)["model_version"] == MODEL_V2
+    assert _new_payload(configuration, snapshot, None, DAY, 60)["model_version"] == MODEL_V2
     second = _calibration(system, plant, MODEL_V2)
     _activate(system, plant, second)
-    refit = _new_payload(configuration, snapshot, second, DAY, 30)
+    refit = _new_payload(configuration, snapshot, second, DAY, 60)
     _default(monkeypatch, MODEL_V1)
-    assert _new_payload(configuration, snapshot, second, DAY, 30) == refit
+    assert _new_payload(configuration, snapshot, second, DAY, 60) == refit
     assert refit["model_version"] == MODEL_V2
     assert _powers(refit) != _powers(under_v1)
 
@@ -264,7 +271,7 @@ def test_fixed_plants_are_identical_under_both_default_versions(
         run = request_run(system, plant)
         assert run_calibration(run.pk, NOW)
         run.refresh_from_db()
-        payload = _new_payload(configuration, snapshot, None, DAY, 30)
+        payload = _new_payload(configuration, snapshot, None, DAY, 60)
         assert payload["model_version"] == run.result["transfer_model"] == MODEL_VERSION
         results.append(
             (

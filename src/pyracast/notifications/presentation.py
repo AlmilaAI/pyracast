@@ -6,6 +6,7 @@ from typing import Any, Literal, cast
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.method_forecasts.issue_basis import ForecastBasis
 from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, FORECAST_INTERVAL_MINUTES
 from pyracast.plants.report_identity import MailIdentity
 
 
@@ -34,6 +35,7 @@ class ReportDay:
     outage_status: str | None = None
     assumed_state: AssumedState | None = None
     forecast_basis: ForecastBasis | None = None
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class ForecastReport(MailIdentity):
     display_units: DisplayUnits
     stale: bool
     open_losses: tuple[str, ...] = ()
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
 
     @property
     def unit(self) -> str:
@@ -139,6 +142,14 @@ def _intervals(
     return tuple(rows)
 
 
+def _day_interval(normal: dict[str, object] | None, fallback: int) -> int:
+    if normal is not None:
+        raw = normal.get("resolution_minutes")
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw in FORECAST_INTERVAL_MINUTES:
+            return raw
+    return fallback
+
+
 def _day(
     day: date,
     normal: dict[str, object] | None,
@@ -148,6 +159,7 @@ def _day(
     outage_status: str | None,
     state: dict[str, Any] | None,
     basis: dict[str, Any] | None,
+    report_interval: int,
 ) -> ReportDay:
     summary, alternative = report_summary(normal), report_summary(outage)
     return ReportDay(
@@ -178,6 +190,7 @@ def _day(
         has_outage=outage is not None,
         intervals=_intervals(normal, outage),
         outage_status=outage_status,
+        resolution_minutes=_day_interval(normal, report_interval),
     )
 
 
@@ -187,6 +200,9 @@ def present_report(
     prepared_at: datetime,
     stale: bool,
 ) -> ForecastReport:
+    report_interval = cast(
+        int, context.get("resolution_minutes", DEFAULT_FORECAST_INTERVAL_MINUTES)
+    )
     days = [
         _day(
             date.fromisoformat(cast(str, row["date"])),
@@ -196,6 +212,7 @@ def present_report(
             outage_status=cast(str | None, row.get("outage_status")),
             state=cast(dict[str, Any] | None, row["assumed_state"]),
             basis=cast(dict[str, Any] | None, row["forecast_basis"]),
+            report_interval=report_interval,
         )
         for row in cast(list[dict[str, object]], context["days"])
     ]
@@ -213,4 +230,5 @@ def present_report(
             cast(Mapping[str, Any] | None, context.get("display_units"))
         ),
         stale=stale,
+        resolution_minutes=report_interval,
     )

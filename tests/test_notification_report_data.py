@@ -390,3 +390,9 @@ def test_mail_report_serves_quarter_intervals_and_decodes_legacy_context(
         if isinstance(row[0], datetime) and isinstance(row[1], datetime) and row[1] - row[0] == step
     ]
     assert len(quarter_data_rows) == 8
+
+    for invalid in (30, True):
+        with pytest.raises(ValueError, match="15 or 60"):
+            compose(delivery, SLOT, plant=plant, resolution_minutes=invalid)
+        with pytest.raises(ValueError, match="15 or 60"):
+            report_context(delivery, days, plant=plant, known_at=SLOT, resolution_minutes=invalid)

@@ -258,10 +258,10 @@ def test_retrospective_issues_fill_the_history_before_the_first_live_issue(
         for clock in (EARLY, LATE):
             series_reads.retrospective(offset, clock)
     after = answers(series_reads)
-    for resolution in (30, 60):
+    for resolution in (15, 60):
         key = f"-3/{resolution}/auto"
         value = after["forecast"][key]["retrospective"]
-        assert value["resolution_minutes"] == resolution
+        assert value["resolution_minutes"] == 60
         after["forecast"][key]["retrospective"] = None
     assert after["forecast"] == before["forecast"]
     assert after["days"] == before["days"]

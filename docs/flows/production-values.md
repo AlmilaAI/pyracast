@@ -59,19 +59,19 @@ The plants application owns entered values and file imports.
   raw readings. For panels alone, valid night readings become zero before plausibility checks.
   Daytime negatives within 0.5% of the interval ceiling become zero. Frozen readings become invalid
   only in daylight, allowing for clipping.
-- Confirmation names the review version. Before each local-day group the worker rechecks
-  configuration, code run, capacity and reviewed readings. Entered-value writes and cursor advance
-  commit together. The table warns about edits during review and import. Progress retains
-  processed days across requeues. Work continues after the page closes. Stopping a running
-  import requires confirmation and keeps saved days.
-- One immutable `ProductionImport` links all revisions. Matching energy and quality preserve the
-  existing source. Repeating a successful file returns the result by plant and digest. Changing
-  interval length requires complete coverage of displaced entries, pre-meter values and provider
-  readings. Absent intervals remain gaps. Refused rows can leave hours incomplete.
-- Files accept 15, 30 or 60 minutes. Correct quarters by re-importing. Manual edits and proposals
-  accept halves and hours. The table groups quarters. Incomplete clock hours contribute no partial
-  energy to day totals. New forecasts count only complete, contiguous valid UTC hours
-  (`complete_utc_hours_v3`).
+- Confirmation names the review version. Before each day group the worker rechecks configuration,
+  code run, capacity and reviewed readings; writes and cursor advance commit together. The table
+  warns about concurrent edits. Progress survives requeues, runs after page close, and stopping
+  requires confirmation while keeping saved days.
+- One immutable `ProductionImport` links revisions. Matching energy and quality keep the source;
+  repeats return the original by plant and digest. Changing interval length needs full coverage of
+  displaced entries, pre-meter values and provider readings; absent intervals stay gaps and refused
+  rows can leave hours incomplete.
+- Files and reads accept 15, 30 or 60 minutes. Reads default to 60, sum only complete finer
+  intervals without splitting, and refuse grid views finer than effective rows. Re-import to
+  correct quarters; manual edits and proposals accept halves and hours. The table groups quarters;
+  incomplete hours add no partial totals. New forecasts count only complete, contiguous valid UTC
+  hours (`complete_utc_hours_v3`).
 
 ## CSV download
 

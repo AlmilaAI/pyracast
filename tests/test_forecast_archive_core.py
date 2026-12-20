@@ -100,8 +100,9 @@ def test_calibration_and_clipping_are_frozen_at_acquisition(
     assert issuance.calibration_id == run.pk
     assert issuance.factor == 0.5
     assert issuance.payloads["60"]["intervals"][0]["energy_mwh"] == 50
-    assert issuance.payloads["30"]["provenance"]["selection_policy"] == ARCHIVE_SELECTION_POLICY
-    assert issuance.payloads["30"]["provenance"]["published_at"] == NOW.isoformat()
+    assert set(issuance.payloads) == {"60"}
+    assert issuance.payloads["60"]["provenance"]["selection_policy"] == ARCHIVE_SELECTION_POLICY
+    assert issuance.payloads["60"]["provenance"]["published_at"] == NOW.isoformat()
     original = deepcopy(issuance.payloads)
     source.normalized_intervals[0]["power_kw"] = 0
     stored_again(source)
@@ -149,7 +150,7 @@ def test_new_acquisition_uses_identity_known_then_and_preserves_older_issuance(
     updated = freeze(later, plant)
     assert updated.factor == 1.0
     assert updated.calibration_id is None
-    assert "uncalibrated" in updated.payloads["30"]["quality_flags"]
+    assert "uncalibrated" in updated.payloads["60"]["quality_flags"]
     frozen.refresh_from_db()
     assert frozen.payloads == original
     assert prepare_forecast_issuances(source)[0].calibration_id == run.pk
@@ -179,7 +180,7 @@ def test_covered_days_keep_native_boundaries_without_using_job_target(
     with transaction.atomic():
         save_forecast_issuances(prepared, source, source.collected_at, plant=plant)
     issuance = ForecastIssuance.objects.get(plant=plant, target_date=DAY, snapshot=source)
-    assert issuance.payloads["30"]["partial_energy_mwh"] == 13
+    assert issuance.payloads["60"]["partial_energy_mwh"] == 13
 
 
 def test_saved_outage_keeps_timestamp_precision_and_archive_provenance(
@@ -205,7 +206,8 @@ def test_saved_outage_keeps_timestamp_precision_and_archive_provenance(
     )
     source = snapshot_for(system, DAY, collected_at=NOW.replace(microsecond=654321))
     issuance = freeze(source, plant)
-    for resolution in ("30", "60"):
+    assert set(issuance.outage_scenarios) == {"60"}
+    for resolution in ("60",):
         scenario = issuance.outage_scenarios[resolution]
         assert scenario is not None
         assert scenario["incidents"][0]["recorded_at"] == recorded_at.isoformat()

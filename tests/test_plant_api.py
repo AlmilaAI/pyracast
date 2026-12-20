@@ -185,7 +185,7 @@ def test_new_plant_forecast_reports_unavailable_history_without_rejecting_capaci
     assert plant["capacity"]["rows"][0]["inverter_capacity_mw"] == 100
     assert plant["capacity"]["rows"][0]["export_limit_mw"] == 100
     detail = f"{base}{plant['id']}/forecast/"
-    today = client.get(detail, {"date": "2026-11-10", "resolution_minutes": "30"})
+    today = client.get(detail, {"date": "2026-11-10", "resolution_minutes": "15"})
     assert today.status_code == 200, today.content
     assert today.json()["freshness"] == "missing"
     assert today.json()["unavailable_reason"] == "configuration_unavailable"
@@ -300,7 +300,7 @@ def test_tenant_scope_and_production_input_validation() -> None:
 def test_forecast_query_validation_and_plant_edit_csrf() -> None:
     client, base, plant = setup_plant()
     detail = f"{base}{plant['id']}/"
-    assert client.get(detail + "forecast/?date=2020-01-01&resolution_minutes=15").status_code == 400
+    assert client.get(detail + "forecast/?date=2020-01-01&resolution_minutes=30").status_code == 400
     assert (
         client.get(detail + "forecast/?date=2020-01-01&as_of=2020-01-01T09:00:00").status_code
         == 400
@@ -386,14 +386,15 @@ def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None
     )
     publish_snapshot(snapshot)
     stored = ForecastIssuance.objects.get(snapshot=snapshot)
-    assert stored.payloads["30"]["intervals"][0]["energy_mwh"] == 0.25
+    assert set(stored.payloads) == {"60"}
     assert stored.payloads["60"]["intervals"][0]["energy_mwh"] == pytest.approx(0.35)
     query = f"{detail}forecast/?date={target.isoformat()}"
-    half = client.get(query + "&resolution_minutes=30")
+    quarter = client.get(query + "&resolution_minutes=15")
     hour = client.get(query + "&resolution_minutes=60")
-    assert half.status_code == 200
+    assert client.get(query + "&resolution_minutes=30").status_code == 400
+    assert quarter.status_code == 200
     assert hour.status_code == 200
-    assert half.json()["result"] is half.json()["issue"] is None
+    assert quarter.json()["result"] is quarter.json()["issue"] is None
     assert hour.json()["result"] is hour.json()["issue"] is None
 
 

@@ -280,11 +280,13 @@ def test_history_api_validates_bounds_and_tenant_scope(monkeypatch: pytest.Monke
         {"end_date": "2026-11-01"},
         {"start_date": "2026-11-08", "end_date": "2026-11-07"},
         {"start_date": "2026-10-01", "end_date": "2026-11-08"},
-        {"resolution_minutes": "15"},
+        {"resolution_minutes": "20"},
     ):
         assert client.get(url, query).status_code == 400
     with pytest.raises(ValidationError):
-        production_history(plant, resolution_minutes=15)
+        production_history(plant, resolution_minutes=20)
+    with pytest.raises(ValidationError):
+        production_history(plant, resolution_minutes=True)
     other = Tenant.objects.create(name="Other")
     user = User.objects.create_user(username="other")
     Membership.objects.create(tenant=other, user=user)

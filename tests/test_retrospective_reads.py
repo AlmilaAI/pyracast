@@ -129,7 +129,7 @@ def assert_missing_issued_forecast(body: dict[str, Any]) -> None:
         assert body[key] is None, key
 
 
-@pytest.mark.parametrize("resolution", [30, 60])
+@pytest.mark.parametrize("resolution", [15, 60])
 def test_past_estimates_and_issued_forecasts_have_separate_states(
     series_reads: SeriesReads,
     stored_days: dict[int, MethodIssue],
@@ -166,7 +166,7 @@ def test_past_estimates_and_issued_forecasts_have_separate_states(
         if plant is sibling or -6 <= offset <= -3:
             assert_missing_issued_forecast(body)
             assert set(value) == FIGURE
-            assert value["resolution_minutes"] == resolution
+            assert value["resolution_minutes"] == 60
             assert value["assumed_state"] is None
             assert value["forecast_basis"]["simulated"] is True
         elif offset in (-2, 0, 1):

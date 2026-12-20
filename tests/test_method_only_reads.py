@@ -108,7 +108,7 @@ def _comparison(read: SeriesReads, first: int, last: int) -> dict[str, Any]:
 
 def _forecast_answers(read: SeriesReads) -> dict[tuple[int, int], bytes]:
     answers = {}
-    for offset, resolution in product(range(-3, 3), (30, 60)):
+    for offset, resolution in product(range(-3, 3), (15, 60)):
         response = read.client.get(
             read.path("forecast"),
             {"date": local_day(offset).isoformat(), "resolution_minutes": str(resolution)},
@@ -281,7 +281,7 @@ def test_legacy_forecasts_alone_leave_customer_figures_empty(
     for with_series in (False, True):
         if with_series:
             _record_series(system, plant, ForecastSeries.SOLCAST, NOW - timedelta(seconds=1))
-        for offset, resolution in product(range(-3, 3), (30, 60)):
+        for offset, resolution in product(range(-3, 3), (15, 60)):
             day = read(
                 "forecast", date=local_day(offset).isoformat(), resolution_minutes=resolution
             )
@@ -326,7 +326,7 @@ def test_a_saved_forecast_supplies_no_customer_figures(
 
     outlooks = [
         series_reads.forecast(-1, resolution, **choice)
-        for resolution in (30, 60)
+        for resolution in (15, 60)
         for choice in ({}, {"selection_mode": "best"})
     ]
     selected = series_reads.client.get(
@@ -393,7 +393,7 @@ def _assert_result_keys(result: dict[str, Any]) -> None:
     assert set(result["configuration"]) == CONFIGURATION_KEYS
 
 
-@pytest.mark.parametrize(("offset", "resolution"), list(product((-1, 0, 1), (30, 60))))
+@pytest.mark.parametrize(("offset", "resolution"), list(product((-1, 0, 1), (15, 60))))
 def test_forecast_projects_the_public_figure_and_outage(
     series_reads: SeriesReads, offset: int, resolution: int
 ) -> None:
