@@ -12,6 +12,14 @@ from pyracast.errors import UNEXPECTED
 
 SUPPORTED_INTERVAL_MINUTES = (15, 30, 60)
 EDITABLE_INTERVAL_MINUTES = (30, 60)
+FORECAST_INTERVAL_MINUTES = (30, 60)
+DEFAULT_FORECAST_INTERVAL_MINUTES = 60
+
+
+def select_interval_payload(payloads: object, requested_minutes: int) -> tuple[int, object]:
+    if not isinstance(payloads, dict):
+        raise TypeError("Stored payloads are not an object.")
+    return requested_minutes, payloads[str(requested_minutes)]
 
 
 class Interval(Protocol):

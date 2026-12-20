@@ -103,20 +103,29 @@ def _forecast(value: object) -> float | None:
     return None
 
 
-def hourly_forecast_values(
+def forecast_interval_values(
     intervals: Sequence[Mapping[str, Any]],
+    *,
+    resolution_minutes: int = 60,
 ) -> dict[tuple[datetime, datetime], float | None]:
-    hours = []
+    expected = timedelta(minutes=resolution_minutes)
+    entries = []
     for interval in intervals:
         start = datetime.fromisoformat(interval["start"]).astimezone(UTC)
         end = datetime.fromisoformat(interval["end"]).astimezone(UTC)
-        if end - start == timedelta(hours=1):
-            hours.append((start, end, _forecast(interval.get("energy_mwh"))))
-    hours.sort(key=lambda hour: hour[0])
-    for (_, previous_end, _), (start, _, _) in pairwise(hours):
+        if end - start == expected:
+            entries.append((start, end, _forecast(interval.get("energy_mwh"))))
+    entries.sort(key=lambda entry: entry[0])
+    for (_, previous_end, _), (start, _, _) in pairwise(entries):
         if start < previous_end:
-            raise ValueError("Compared hourly intervals overlap.")
-    return {(start, end): value for start, end, value in hours}
+            raise ValueError("Compared forecast intervals overlap.")
+    return {(start, end): value for start, end, value in entries}
+
+
+def hourly_forecast_values(
+    intervals: Sequence[Mapping[str, Any]],
+) -> dict[tuple[datetime, datetime], float | None]:
+    return forecast_interval_values(intervals, resolution_minutes=60)
 
 
 def compared_hours(

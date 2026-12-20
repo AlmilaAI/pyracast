@@ -12,6 +12,7 @@ from pyracast.plants.forecasting import (
     stored_scenario,
 )
 from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
+from pyracast.plants.intervals import select_interval_payload
 from pyracast.plants.issued_forecasts import capacity_for_issue, issue_is_stale
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval
@@ -27,39 +28,40 @@ class Issue:
 def past_method_issue(
     issue: MethodIssue, resolution_minutes: int
 ) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
-    resolution = str(resolution_minutes)
     with decoding("method_issue", issue.pk):
-        result, public_issue = _issue_result(issue, resolution)
-        return result, public_issue, _frozen_scenario(issue.outage_scenarios, resolution)
+        served_minutes, result, public_issue = _issue_result(issue, resolution_minutes)
+        return result, public_issue, _frozen_scenario(issue.outage_scenarios, str(served_minutes))
 
 
-def _issue_result(issue: MethodIssue, resolution: str) -> tuple[dict[str, Any], Issue]:
-    return _decode_issue_result(issue, resolution), Issue(issue.slot_at, issue.issued_at)
+def _issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[int, dict[str, Any], Issue]:
+    served_minutes, result = _decode_issue_result(issue, resolution_minutes)
+    return served_minutes, result, Issue(issue.slot_at, issue.issued_at)
 
 
 def retrospective_value(issue: MethodIssue, resolution_minutes: int) -> dict[str, Any]:
     with decoding("method_issue", issue.pk):
-        return _decode_issue_result(issue, str(resolution_minutes))
+        _, result = _decode_issue_result(issue, resolution_minutes)
+        return result
 
 
-def _decode_issue_result(issue: MethodIssue, resolution: str) -> dict[str, Any]:
-    payloads = cast(dict[str, object], issue.payloads)
-    result = stored_result(payloads[resolution])
+def _decode_issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[int, dict[str, Any]]:
+    served_minutes, raw = select_interval_payload(issue.payloads, resolution_minutes)
+    result = stored_result(raw)
     finite_numbers(result)
     limit = stored_figure(result["limit_mw"])
     if limit is not None and limit <= 0:
         raise ValueError("Stored issue limit must be positive.")
     if "configuration" not in result:
         raise KeyError("configuration")
-    return result
+    return served_minutes, result
 
 
 def _current_issue(
     issue: MethodIssue, resolution_minutes: int
-) -> tuple[dict[str, Any], Issue, tuple[PowerInterval, ...]]:
+) -> tuple[int, dict[str, Any], Issue, tuple[PowerInterval, ...]]:
     with decoding("method_issue", issue.pk):
-        result, public_issue = _issue_result(issue, str(resolution_minutes))
-        return result, public_issue, _issue_steps(issue.steps)
+        served_minutes, result, public_issue = _issue_result(issue, resolution_minutes)
+        return served_minutes, result, public_issue, _issue_steps(issue.steps)
 
 
 def method_outlook(
@@ -76,9 +78,10 @@ def method_outlook(
         return missing_forecast(plant, target_date, now)
     if past:
         stored, public_issue, scenario = past_method_issue(issue, resolution_minutes)
+        served_minutes = resolution_minutes
         steps = None
     else:
-        stored, public_issue, steps = _current_issue(issue, resolution_minutes)
+        served_minutes, stored, public_issue, steps = _current_issue(issue, resolution_minutes)
         scenario = None
     result = deepcopy(stored)
     configuration = cast(PlantConfiguration, issue.configuration)
@@ -107,7 +110,7 @@ def method_outlook(
         )
         power = MethodDayPower(steps, daylight, capacity_for_issue(issue))
         outlook["outage_scenario"] = incident_scenario(
-            outlook, target_date, resolution_minutes, now, method_day=power
+            outlook, target_date, served_minutes, now, method_day=power
         ).scenario
     return outlook
 
