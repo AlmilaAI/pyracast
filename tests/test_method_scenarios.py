@@ -508,3 +508,253 @@ def test_issue_power_intervals_and_preloaded_configuration_validate_inputs(
             start,
             configuration=configuration,
         )
+
+
+def _assert_equal_scenario_day_figures(
+    normal_60: dict[str, object],
+    normal_15: dict[str, object],
+    scenario_60: dict[str, object],
+    scenario_15: dict[str, object],
+) -> None:
+    from typing import Any, cast
+
+    n60, n15 = cast(dict[str, Any], normal_60), cast(dict[str, Any], normal_15)
+    s60, s15 = cast(dict[str, Any], scenario_60), cast(dict[str, Any], scenario_15)
+    for key in ("complete", "energy_mwh", "partial_energy_mwh", "coverage_fraction"):
+        assert s15[key] == s60[key], (key, s15[key], s60[key])
+    d60, d15 = s60["daylight"], s15["daylight"]
+    for key in (
+        "complete",
+        "energy_mwh",
+        "partial_energy_mwh",
+        "coverage_fraction",
+        "coverage_seconds",
+        "valid_coverage_seconds",
+        "duration_seconds",
+    ):
+        assert d15[key] == d60[key], (key, d15[key], d60[key])
+    assert (
+        n15["partial_energy_mwh"] - s15["partial_energy_mwh"]
+        == n60["partial_energy_mwh"] - s60["partial_energy_mwh"]
+    )
+    assert (
+        n15["daylight"]["partial_energy_mwh"] - d15["partial_energy_mwh"]
+        == n60["daylight"]["partial_energy_mwh"] - d60["partial_energy_mwh"]
+    )
+    if s60["complete"] is True:
+        assert n15["energy_mwh"] - s15["energy_mwh"] == n60["energy_mwh"] - s60["energy_mwh"]
+    if d60["complete"] is True:
+        assert (
+            n15["daylight"]["energy_mwh"] - d15["energy_mwh"]
+            == n60["daylight"]["energy_mwh"] - d60["energy_mwh"]
+        )
+
+
+@pytest.mark.parametrize(
+    ("case", "stop_hour", "effect", "partial_twilight"),
+    [
+        ("full_stop_one_hour", 12, "plant_stopped", False),
+        ("twilight_unknown_outage", 7, "unknown", False),
+        ("twilight_partial_outage_with_stop", 7, "plant_stopped", True),
+    ],
+    ids=[
+        "full_stop_one_hour",
+        "twilight_unknown_outage",
+        "twilight_partial_outage_with_stop",
+    ],
+)
+def test_scenario_day_level_figures_match_across_resolutions_after_jsonb_round_trip(
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    stop_hour: int,
+    effect: str,
+    partial_twilight: bool,
+) -> None:
+    import math
+    from datetime import date
+
+    from pyracast.forecast_method.contract import (
+        DatedFacts,
+        DatedLayout,
+        DayDiagnostics,
+        DayForecast,
+        HourForecast,
+        PlantFacts,
+        Site,
+    )
+    from pyracast.forecast_method.contract import (
+        Member as WeatherMember,
+    )
+    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+    from pyracast.incidents.evidence import select_incidents
+    from pyracast.method_forecasts.payloads import figures
+    from pyracast.plants.method_outlook import method_outlook
+    from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
+    from tests.support.method_issues import capacity_of, enroll
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch)
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+
+    # 2026-11-27 at (39N, 35E, Europe/Istanbul): Astral sunrise falls inside hour 7 (07:35:50).
+    day = date(2026, 11, 27)
+    start, end = local_day_bounds(day, configuration.timezone)
+    daylight = daylight_window(
+        day, configuration.timezone, configuration.latitude, configuration.longitude
+    )
+    assert daylight.sunrise is not None
+    assert start + timedelta(hours=7) < daylight.sunrise < start + timedelta(hours=8)
+
+    known_at = end
+    monkeypatch.setattr(timezone, "now", lambda: known_at - timedelta(minutes=1))
+    if partial_twilight:
+        save_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            kind="panels",
+            title="Twilight partial outage",
+            notes="",
+            starts_at=start,
+            ends_at=None,
+            effect="reduced_capacity",
+            stations_out=[],
+            available_dc_mw=60.0,
+        )
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title=f"Scenario {case}",
+        notes="",
+        starts_at=start + timedelta(hours=stop_hour),
+        ends_at=start + timedelta(hours=stop_hour + 1),
+        effect=effect,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+
+    hourly_profile = (
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        2.44,
+        14.9,
+        31.54,
+        48.36,
+        61.8,
+        68.48,
+        63.26,
+        51.9,
+        34.68,
+        17.0,
+        2.88,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    )
+    day_forecast = DayForecast(
+        day=day,
+        status="issued",
+        members_used=(WeatherMember.ICON_GLOBAL, WeatherMember.GFS),
+        hours=tuple(
+            HourForecast(start + timedelta(hours=h), power, "blend")
+            for h, power in enumerate(hourly_profile)
+        ),
+        diagnostics=DayDiagnostics({}, {}, sum(hourly_profile), 400, 30),
+        stages=None,
+    )
+    cap_row = Row(1, date(2025, 11, 1), 70.0, 92.0)
+    dated_facts = (
+        dated_facts_in_service(
+            (cap_row,),
+            partial_outages(select_incidents(plant.pk, start, end, known_at)),
+            configuration.timezone,
+            configuration.measurement_basis,
+        )
+        if partial_twilight
+        else (DatedFacts(date(2025, 11, 1), 92.0, 70.0),)
+    )
+    plant_facts = PlantFacts(
+        Site(configuration.latitude, configuration.longitude, 1000.0),
+        configuration.timezone,
+        dated_facts,
+        (DatedLayout(date(2025, 11, 1), (OPEN_BLEND_V2_TRACKER,)),),
+    )
+    built = figures(
+        day_forecast,
+        plant_facts,
+        cap_row,
+        configuration,
+        VERSION,
+        known_at,
+        known_at,
+        label=known_at,
+    )
+    saved = MethodIssue.objects.create(
+        plant=plant,
+        configuration=configuration,
+        facts=facts,
+        capacity=capacity_of(plant),
+        version=VERSION,
+        slot_at=known_at,
+        reference_at=known_at,
+        target_date=day,
+        cutoff_at=start + timedelta(hours=5),
+        issued_at=known_at,
+        mode="paid",
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        payloads=built["payloads"],
+        outage_scenarios=built["outage_scenarios"],
+        steps=built["steps"],
+        inputs={"target_runs": {}},
+        diagnostics={},
+    )
+    reloaded = MethodIssue.objects.get(pk=saved.pk)
+    assert reloaded.payloads is not None
+    assert reloaded.outage_scenarios is not None
+    frozen_60 = reloaded.outage_scenarios["60"]
+    frozen_15 = reloaded.outage_scenarios["15"]
+    assert frozen_60 is not None
+    assert frozen_15 is not None
+    _assert_equal_scenario_day_figures(
+        reloaded.payloads["60"],
+        reloaded.payloads["15"],
+        frozen_60["result"],
+        frozen_15["result"],
+    )
+    for hour_idx, h_row in enumerate(frozen_60["result"]["intervals"]):
+        q_rows = frozen_15["result"]["intervals"][4 * hour_idx : 4 * (hour_idx + 1)]
+        if h_row["complete"] is True:
+            assert math.fsum(float(q["energy_mwh"]) for q in q_rows) == float(h_row["energy_mwh"])
+        else:
+            assert all(q["complete"] is False and q["energy_mwh"] is None for q in q_rows)
+
+    live_60 = method_outlook(
+        plant, reloaded, day, known_at, resolution_minutes=60, past=False, selection=None
+    )
+    live_15 = method_outlook(
+        plant, reloaded, day, known_at, resolution_minutes=15, past=False, selection=None
+    )
+    assert live_60["outage_scenario"] is not None
+    assert live_15["outage_scenario"] is not None
+    _assert_equal_scenario_day_figures(
+        live_60["result"],
+        live_15["result"],
+        live_60["outage_scenario"]["result"],
+        live_15["outage_scenario"]["result"],
+    )
