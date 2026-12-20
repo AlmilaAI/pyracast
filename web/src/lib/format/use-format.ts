@@ -2,6 +2,7 @@
 import { useLocale } from "next-intl";
 import { useMemo } from "react";
 import {
+    formatArrayPower,
     formatComputed,
     formatEditableDecimal,
     formatHourly,
@@ -55,6 +56,10 @@ export function useFormat() {
                 value: number,
                 units: SummaryPolicy & { dc_power: string },
             ) => formatPanelPower(locale, value, units),
+            arrayPower: (
+                value: unknown,
+                units: HourlyPolicy & { dc_power: string },
+            ) => formatArrayPower(locale, value, units),
             summary: (value: unknown, units: SummaryPolicy) =>
                 formatSummary(locale, value, units),
             hourly: (value: unknown, units: HourlyPolicy) =>

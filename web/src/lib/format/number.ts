@@ -106,6 +106,18 @@ export function formatPanelPower(
     return `${number}${UNIT_SPACE}${units.dc_power}`;
 }
 
+export function formatArrayPower(
+    locale: string,
+    value: unknown,
+    units: HourlyPolicy & { dc_power: string },
+): string {
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    const number = numberText(locale, scaleDecimal(value, units.scale), {
+        maximumFractionDigits: units.hourly_decimals,
+    });
+    return `${number}${UNIT_SPACE}${units.dc_power}`;
+}
+
 export function formatSummary(
     locale: string,
     value: unknown,

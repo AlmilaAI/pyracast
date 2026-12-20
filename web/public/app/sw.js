@@ -1033,9 +1033,6 @@ function buildPage(copy, address, { now, zone, outcome }) {
 }
 
 function formats(language, zone, now) {
-    const number = new Intl.NumberFormat(language, {
-        maximumFractionDigits: 3,
-    });
     const device = new Intl.DateTimeFormat(language, {
         ...DATE_TIME,
         timeZone: zone,
@@ -1047,7 +1044,6 @@ function formats(language, zone, now) {
     });
     return {
         now,
-        number: (value) => (value === null ? "—" : number.format(value)),
         device: (value) => device.format(new Date(value)),
         day: (date) => calendar.format(new Date(`${date}T00:00:00Z`)),
     };
