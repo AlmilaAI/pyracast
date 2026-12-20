@@ -41,15 +41,14 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   `src/pyracast/plants/plan_comparison.py`, `src/pyracast/plants/display_units.py`). Daily totals,
   differences, interval MAEs, error sums, verdicts and `Daily comparison` use `summary_decimals`; interval
   cells and workbook interval sheets use `hourly_decimals`. A verdict names a closer side only when its
-  rounded margin is non-zero; a zero rounded margin is a tie everywhere. Forecast CSV energies round at
-  `hourly_decimals` without trailing zeros. `PerformanceOutput` carries `display_units` so stale figures
-  stay hidden.
+  rounded margin is non-zero (zero is a tie everywhere); daily head-to-head verdicts populate only in
+  automatic mode. Forecast CSV energies round at `hourly_decimals` without trailing zeros. `PerformanceOutput`
+  carries `display_units` so stale figures stay hidden.
 - Comparison follows `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`): a 15-minute
-  plant compares a day at quarters only when the served issue carries `"15"` and measured production holds
-  quarters, else at hours (complete quarter forecasts summed unrounded via `math.fsum`, quarter measurements
-  summed on the 1 Wh grid, never splitting); an hourly plant always compares at hours. Any range where not
-  every selected day qualifies for quarters is scored at hours so one interval labels the whole range, daily
-  list and workbook.
+  plant compares a day at quarters only when both the served issue and measured production hold quarters, else
+  at hours (quarter forecasts summed unrounded via `math.fsum`, measurements on the 1 Wh grid, never
+  splitting); hourly plants always compare at hours. Any range where not every selected day qualifies scores
+  at hours across cards, daily list and workbook.
 - Viewers see no money values; workspace administrators and support visits see modelled costs.
 - EPİAŞ First KGÜP is compared only for plants in the market time zone with a confirmed meter basis and
   matching plant code against a forecast issued by the cutoff in `src/pyracast/plants/plan_source.py`.
@@ -60,7 +59,7 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   without common evidence blocks earlier totals; code mismatches display without comparison. Live and
   historical modes use a submitted plan only when the whole range lacks official hours; automatic and
   official modes leave gaps empty.
-- Plan comparison stays hourly on screen (a plain-headed section beneath the quarter table on 15-minute
+- Plan comparison stays hourly on screen (a plain-headed section above the quarter table on 15-minute
   days, never interleaved) and in Excel (separate `First KGÜP` / `Submitted plan` sheet beside `15-minute
   comparison`, preserving per-day live and retrospective provenance in automatic mode). Market cutoff,
   submission and forecast times stay distinct; retrieval times and internal versions stay private.

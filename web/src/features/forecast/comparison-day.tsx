@@ -29,6 +29,7 @@ export function ComparisonDay({
     timezone,
     provisional,
     productionNotice,
+    hourlyFallbackNotice,
     heading,
     navigation,
     showReason,
@@ -38,6 +39,7 @@ export function ComparisonDay({
     timezone: string;
     provisional?: boolean;
     productionNotice?: string;
+    hourlyFallbackNotice?: string;
     heading?: Ref<HTMLHeadingElement>;
     navigation?: DayNavigation;
     showReason: boolean;
@@ -121,7 +123,12 @@ export function ComparisonDay({
             {(showScores ||
                 (day.reason !== "production_not_in_yet" &&
                     plan?.planned_energy_mwh != null)) && (
-                <DayScores day={day} hasPlan={hasPlan} />
+                <>
+                    {hourlyFallbackNotice && (
+                        <p className="fine">{hourlyFallbackNotice}</p>
+                    )}
+                    <DayScores day={day} hasPlan={hasPlan} />
+                </>
             )}
             {showHours &&
                 (showScores || day.reason !== "production_not_in_yet") && (

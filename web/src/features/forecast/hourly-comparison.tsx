@@ -132,6 +132,7 @@ export function HourlyComparison({
         );
         return (
             <>
+                <p className="fine">{t("difference_caption")}</p>
                 <ScrollRegion label={label}>
                     <table className="comparison-values comparison-hours">
                         <caption className="sr-only">
@@ -197,6 +198,12 @@ export function HourlyComparison({
         const quarterLabel = t("quarter_comparison", { unit: units.energy });
         return (
             <>
+                {plans.length > 0 && (
+                    <section className="comparison-plan-hours">
+                        <h4>{hourlyLabel}</h4>
+                        {renderTable(plans, hourlyLabel, t("hour"), true)}
+                    </section>
+                )}
                 {quarters.length > 0 && (
                     <details open>
                         <summary>{quarterLabel}</summary>
@@ -207,12 +214,6 @@ export function HourlyComparison({
                             false,
                         )}
                     </details>
-                )}
-                {plans.length > 0 && (
-                    <section className="comparison-plan-hours">
-                        <h4>{hourlyLabel}</h4>
-                        {renderTable(plans, hourlyLabel, t("hour"), true)}
-                    </section>
                 )}
             </>
         );

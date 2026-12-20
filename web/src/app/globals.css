@@ -2033,12 +2033,19 @@ details details {
 .comparison-range-totals td {
     white-space: nowrap;
 }
+.comparison-totals:not(.comparison-range-totals) thead th:last-child {
+    padding-left: var(--space-3);
+}
 @media (width < 600px) {
     .comparison-values :is(th, td) {
         padding-inline: var(--space-1);
     }
     .comparison-results .comparison-values :is(th, td) {
         padding-inline: var(--space-0-75);
+    }
+    .comparison-totals:not(.comparison-range-totals) thead th:last-child {
+        width: 1%;
+        padding-left: var(--space-3);
     }
 }
 .production-table th,

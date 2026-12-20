@@ -24,6 +24,7 @@ export function ProductionSection({
     scope,
     timezone,
     configurationId,
+    forecastInterval,
     basis,
     view,
     address,
@@ -38,6 +39,7 @@ export function ProductionSection({
     scope: PlantScope;
     timezone: string;
     configurationId: number | undefined;
+    forecastInterval: number;
     basis: Vocabulary["MeasurementBasis"] | undefined;
     view: PlantView<"production">;
     address: PlantAddress;
@@ -87,6 +89,7 @@ export function ProductionSection({
                         key={configurationId}
                         scope={scope}
                         timezone={timezone}
+                        forecastInterval={forecastInterval}
                         address={address}
                         show={show}
                         replaceCurrent={replaceCurrent}
