@@ -220,6 +220,29 @@ function useReturnReceipt(
     return { matched: matched ? outcome.targetId : null, recorded, result };
 }
 
+function formatLossQuestion(
+    row: OutageRow,
+    day: string,
+    t: ReturnType<typeof useTranslations<"OpenLosses">>,
+    format: ReturnType<typeof useFormat>,
+    units: ReturnType<typeof usePlantUnits>,
+) {
+    return row.effect === "stations_out"
+        ? t("stationsQuestion", {
+              numbers: row.stations_out.join(", "),
+              count: row.stations_out.length,
+              day,
+          })
+        : t("panelsQuestion", {
+              panels: format.recordedQuantityScaled(
+                  row.available_dc_mw,
+                  units.dc_power,
+                  units.scale,
+              ),
+              day,
+          });
+}
+
 export function OpenLossCheck({
     surface,
     scope,
@@ -390,21 +413,7 @@ export function OpenLossCheck({
         const active = editing?.row.id === row.id;
         const first = toPlantInput(row.starts_at, timezone).slice(0, 10);
         const day = format.day(first).replaceAll(" ", "\u00a0");
-        const question =
-            row.effect === "stations_out"
-                ? t("stationsQuestion", {
-                      numbers: row.stations_out.join(", "),
-                      count: row.stations_out.length,
-                      day,
-                  })
-                : t("panelsQuestion", {
-                      panels: format.recordedQuantityScaled(
-                          row.available_dc_mw,
-                          units.dc_power,
-                          units.scale,
-                      ),
-                      day,
-                  });
+        const question = formatLossQuestion(row, day, t, format, units);
         return (
             <div
                 key={row.id}
