@@ -106,6 +106,31 @@ def evaluate_open_loss_question(
     )
 
 
+def _load_suffix_answers(
+    revisions_by_incident: Mapping[int, Sequence[IncidentRevision]],
+    *,
+    known_at: datetime | None = None,
+) -> tuple[dict[int, tuple[IncidentRevision, ...]], dict[int, list[OpenLossAnswer]]]:
+    suffix_by_incident: dict[int, tuple[IncidentRevision, ...]] = {}
+    suffix_revision_ids: list[int] = []
+    for incident_id, revisions_desc in revisions_by_incident.items():
+        suffix = unchanged_loss_state_revisions(revisions_desc)
+        suffix_by_incident[incident_id] = suffix
+        suffix_revision_ids.extend(revision.pk for revision in suffix)
+    answers_qs = OpenLossAnswer.objects.filter(revision_id__in=suffix_revision_ids)
+    if known_at is not None:
+        answers_qs = answers_qs.filter(answered_at__lte=known_at)
+    answers_by_revision: dict[int, list[OpenLossAnswer]] = {}
+    for answer in answers_qs.order_by("-answered_on", "-pk"):
+        answers_by_revision.setdefault(answer.revision_id, []).append(answer)
+    return suffix_by_incident, {
+        incident_id: [
+            answer for revision in suffix for answer in answers_by_revision.get(revision.pk, ())
+        ]
+        for incident_id, suffix in suffix_by_incident.items()
+    }
+
+
 def current_open_loss_state(
     plant: Plant, row: PlantIncident, now: datetime
 ) -> tuple[IncidentRevision, OpenLossQuestionState]:
@@ -114,13 +139,9 @@ def current_open_loss_state(
             "-revision"
         )
     )
-    suffix = unchanged_loss_state_revisions(revisions_desc)
-    answers = list(
-        OpenLossAnswer.objects.filter(revision_id__in=[rev.pk for rev in suffix]).order_by(
-            "-answered_on", "-pk"
-        )
-    )
-    latest = effective_latest_answer(answers)
+    suffix_by_incident, answers_by_incident = _load_suffix_answers({row.pk: revisions_desc})
+    suffix = suffix_by_incident[row.pk]
+    latest = effective_latest_answer(answers_by_incident[row.pk])
     state = evaluate_open_loss_question(
         latest_answer_on=None if latest is None else latest.answered_on,
         latest_answer_id=None if latest is None else latest.pk,
@@ -141,23 +162,10 @@ def open_loss_states_for_incidents(
     ):
         if revision.revision <= revision_by_incident[revision.incident_id]:
             by_incident[revision.incident_id].append(revision)
-    suffix_by_incident: dict[int, tuple[IncidentRevision, ...]] = {}
-    suffix_revision_ids: list[int] = []
-    for incident_id, revisions_desc in by_incident.items():
-        suffix = unchanged_loss_state_revisions(revisions_desc)
-        suffix_by_incident[incident_id] = suffix
-        suffix_revision_ids.extend(revision.pk for revision in suffix)
-    answers_by_revision: dict[int, list[OpenLossAnswer]] = {}
-    for answer in OpenLossAnswer.objects.filter(revision_id__in=suffix_revision_ids).order_by(
-        "-answered_on", "-pk"
-    ):
-        answers_by_revision.setdefault(answer.revision_id, []).append(answer)
+    _suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident)
     today = plant_today(plant, now)
     states: dict[int, OpenLossQuestionState] = {}
-    for incident_id, suffix in suffix_by_incident.items():
-        suffix_answers = [
-            answer for revision in suffix for answer in answers_by_revision.get(revision.pk, ())
-        ]
+    for incident_id, suffix_answers in answers_by_incident.items():
         latest = effective_latest_answer(suffix_answers)
         states[incident_id] = evaluate_open_loss_question(
             latest_answer_on=None if latest is None else latest.answered_on,
@@ -217,25 +225,11 @@ def open_loss_prompts_known_at(
         incident_id__in=incident_ids, created_at__lte=known_at
     ).order_by("incident_id", "-revision"):
         by_incident[revision.incident_id].append(revision)
-    suffix_by_incident: dict[int, tuple[IncidentRevision, ...]] = {}
-    suffix_revision_ids: list[int] = []
-    for incident_id, revisions_desc in by_incident.items():
-        suffix = unchanged_loss_state_revisions(revisions_desc)
-        suffix_by_incident[incident_id] = suffix
-        suffix_revision_ids.extend(revision.pk for revision in suffix)
-    answers_by_revision: dict[int, list[OpenLossAnswer]] = {}
-    for answer in OpenLossAnswer.objects.filter(
-        revision_id__in=suffix_revision_ids, answered_at__lte=known_at
-    ).order_by("-answered_on", "-pk"):
-        answers_by_revision.setdefault(answer.revision_id, []).append(answer)
+    _suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident, known_at=known_at)
     today = known_at.astimezone(zone).date()
     prompts: list[OpenLossPrompt] = []
     for starts_at, incident_id, effect, stations_count, panels_mwp in active:
-        suffix = suffix_by_incident[incident_id]
-        suffix_answers = [
-            answer for revision in suffix for answer in answers_by_revision.get(revision.pk, ())
-        ]
-        latest = effective_latest_answer(suffix_answers)
+        latest = effective_latest_answer(answers_by_incident[incident_id])
         state = evaluate_open_loss_question(
             latest_answer_on=None if latest is None else latest.answered_on,
             latest_answer_id=None if latest is None else latest.pk,
