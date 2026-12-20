@@ -1,3 +1,4 @@
+import { partialReturnOpen } from "@/lib/outage-days";
 import { isPartial } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import type { OutageChange, OutageRow, OutageScreen } from "./model";
@@ -20,12 +21,26 @@ type Placement = {
               returnHeld: boolean;
           }
         | null;
-    card: { showResolveAction: boolean; link: ApprovalLink | null };
+    card: {
+        showResolveAction: boolean;
+        link: ApprovalLink | null;
+        restingUntil: string | null;
+    };
 };
 
 export function openLossPlacement(
     row: OutageRow,
-    { propose, hasCard }: { propose: boolean; hasCard: boolean },
+    {
+        propose,
+        hasCard,
+        timezone,
+        today,
+    }: {
+        propose: boolean;
+        hasCard: boolean;
+        timezone: string;
+        today?: string;
+    },
 ): Placement {
     const general = propose ? row.pending_request_id : null;
     const link: ApprovalLink | null =
@@ -33,9 +48,15 @@ export function openLossPlacement(
     if (row.status !== "active" || !isPartial(row.effect))
         return {
             upper: null,
-            card: { showResolveAction: row.status === "active", link },
+            card: {
+                showResolveAction: row.status === "active",
+                link,
+                restingUntil: null,
+            },
         };
 
+    const restingUntil =
+        row.open_loss_question == null ? row.open_loss_next_ask_on : null;
     const pending = propose ? row.pending_return_request_id : null;
     if (pending != null) {
         const dual = hasCard && general != null && general !== pending;
@@ -50,6 +71,7 @@ export function openLossPlacement(
             card: {
                 showResolveAction: false,
                 link: dual ? { requestId: general, purpose: "other" } : null,
+                restingUntil,
             },
         };
     }
@@ -57,7 +79,15 @@ export function openLossPlacement(
     if (row.open_loss_question == null)
         return {
             upper: null,
-            card: { showResolveAction: true, link },
+            card: {
+                showResolveAction: partialReturnOpen(
+                    row.starts_at,
+                    timezone,
+                    today,
+                ),
+                link,
+                restingUntil,
+            },
         };
 
     return {
@@ -67,7 +97,7 @@ export function openLossPlacement(
             link,
             returnHeld: !!link,
         },
-        card: { showResolveAction: false, link: null },
+        card: { showResolveAction: false, link: null, restingUntil: null },
     };
 }
 

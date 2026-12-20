@@ -129,6 +129,7 @@ async function site(
         today: false,
         closed: false,
         resting: false,
+        answerId: null as number | null,
         nextAskOn: "2026-12-21",
         pending: false,
         limit: false,
@@ -187,7 +188,9 @@ async function site(
                 data.closed || data.resting ? null : ("still_so" as const),
             open_loss_next_ask_on:
                 !data.closed && data.resting ? data.nextAskOn : null,
-            open_loss_answer_id: !data.closed && data.resting ? 91 : null,
+            open_loss_answer_id: data.closed
+                ? null
+                : (data.answerId ?? (data.resting ? 91 : null)),
             ...(data.today
                 ? {
                       starts_at: "2026-12-13T21:00:00Z",
@@ -312,13 +315,14 @@ async function site(
                     },
                 });
             data.resting = true;
+            data.answerId = (data.answerId ?? 90) + 1;
             return route.fulfill({
                 status: 200,
                 json: {
                     ...panel,
                     open_loss_question: null,
                     open_loss_next_ask_on: data.nextAskOn,
-                    open_loss_answer_id: 91,
+                    open_loss_answer_id: data.answerId,
                 },
             });
         },
@@ -348,18 +352,40 @@ for (const [language, width, role] of [
         const still = region.getByRole("button", {
             name: en ? "Still so" : "Hâlâ böyle",
         });
+        const backLabel = admin
+            ? en
+                ? "Back in service"
+                : "Yeniden devrede"
+            : en
+              ? "Propose return"
+              : "Dönüş öner";
         const back = region.getByRole("button", {
-            name: admin
-                ? en
-                    ? "Back in service"
-                    : "Yeniden devrede"
-                : en
-                  ? "Propose return"
-                  : "Dönüş öner",
+            name: backLabel,
             exact: true,
         });
-        for (const screen of ["forecast", "outages"]) {
-            if (screen === "outages") await page.goto(plantPath + "/outages/");
+        const checkTargetsAndLayout = async (
+            scope: ReturnType<typeof group>,
+        ) => {
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth -
+                        document.documentElement.clientWidth,
+                ),
+            ).toBe(0);
+            expect(
+                await scope
+                    .locator("button,input,textarea")
+                    .evaluateAll((nodes) =>
+                        nodes.every(
+                            (n) => n.getBoundingClientRect().height >= 44,
+                        ),
+                    ),
+            ).toBe(true);
+            expect(await accessibilityViolations(page)).toEqual([]);
+        };
+        if (admin) {
+            // Asked state on Forecast: overflow, target sizes and accessibility.
             await expect(still).toBeVisible();
             const prompt = region.getByText(
                 en
@@ -374,63 +400,24 @@ for (const [language, width, role] of [
             await expect(
                 region.getByText(cutoff[language], { exact: true }),
             ).toBeVisible();
-            const reads = data.reads;
-            const writesBefore = data.writes.length;
+            await checkTargetsAndLayout(region);
+
+            // Answer week 1 on Forecast (previous_answer_id: null).
             await still.click();
-            if (admin) {
-                const savedText = en
-                    ? "Saved. We will ask again on 21\u00a0Dec."
-                    : "Kaydedildi. 21\u00a0Aralık tarihinde yeniden soracağız.";
-                await expect(
-                    page.getByRole("status").filter({ hasText: savedText }),
-                ).toBeFocused();
-                await expect(region).toHaveCount(0);
-                expect(data.writes).toHaveLength(writesBefore + 1);
-                expect(data.writes[writesBefore]!.path).toContain(
-                    "/outages/51/still-open/",
-                );
-                expect(data.writes[writesBefore]!.body).toEqual({
-                    expected_revision: 1,
-                    question: "still_so",
-                    previous_answer_id: null,
-                });
-                if (screen === "outages")
-                    await expect(
-                        card(page, panel.title).getByRole("button", {
-                            name: en ? "End outage" : "Kesintiyi sonlandır",
-                        }),
-                    ).toBeVisible();
-                expect(
-                    await page.evaluate(
-                        () =>
-                            document.documentElement.scrollWidth -
-                            document.documentElement.clientWidth,
-                    ),
-                ).toBe(0);
-                expect(await accessibilityViolations(page)).toEqual([]);
-                data.resting = false;
-                await page.reload();
-                await expect(still).toBeVisible();
-            } else {
-                await expect(
-                    region.getByRole("status").filter({
-                        hasText: en
-                            ? "Still recorded as open. We keep asking until it is back in service."
-                            : "Kayıt açık kalmaya devam ediyor. Yeniden devreye girene kadar sormaya devam edeceğiz.",
-                    }),
-                ).toBeFocused();
-                expect(data.reads).toBeGreaterThan(reads);
-                expect(data.writes).toEqual([]);
-                await expect(still).toHaveCount(0);
-            }
-            await back.click();
-            const day = region.getByLabel(
-                en ? "Back in service on" : "Yeniden devrede olduğu gün",
-            );
-            await expect(day).toBeFocused();
-            await expect(day).toHaveValue("2026-12-14");
-            await expect(day).toHaveAttribute("min", "2026-12-08");
-            await expect(day).toHaveAttribute("max", "2026-12-14");
+            const savedText = en
+                ? "Panel repair: Saved. We will ask again on 21\u00a0Dec."
+                : "Panel repair: Kaydedildi. 21\u00a0Aralık tarihinde yeniden soracağız.";
+            await expect(
+                page.getByRole("status").filter({ hasText: savedText }),
+            ).toBeFocused();
+            await expect(region).toHaveCount(0);
+            expect(data.writes).toHaveLength(1);
+            expect(data.writes[0]!.path).toContain("/outages/51/still-open/");
+            expect(data.writes[0]!.body).toEqual({
+                expected_revision: 1,
+                question: "still_so",
+                previous_answer_id: null,
+            });
             expect(
                 await page.evaluate(
                     () =>
@@ -438,16 +425,85 @@ for (const [language, width, role] of [
                         document.documentElement.clientWidth,
                 ),
             ).toBe(0);
-            expect(
-                await region
-                    .locator("button,input,textarea")
-                    .evaluateAll((nodes) =>
-                        nodes.every(
-                            (n) => n.getBoundingClientRect().height >= 44,
-                        ),
-                    ),
-            ).toBe(true);
             expect(await accessibilityViolations(page)).toEqual([]);
+
+            // Stay resting through a Forecast reload and navigation to Outages without resetting the mock.
+            await page.reload();
+            await expect(page.getByText(line, { exact: true })).toBeVisible();
+            await expect(region).toHaveCount(0);
+            await expect(
+                page.getByRole("status").filter({ hasText: savedText }),
+            ).toHaveCount(0);
+
+            await page.goto(plantPath + "/outages/");
+            const record = card(page, panel.title);
+            await expect(region).toHaveCount(0);
+            const restingLine = record.getByText(
+                en
+                    ? "Confirmed as still so. We will ask again on 21\u00a0Dec."
+                    : "Sürdüğü onaylandı. 21\u00a0Aralık tarihinde yeniden soracağız.",
+                { exact: true },
+            );
+            await expect(restingLine).toBeVisible();
+            const cardReturn = record.getByRole("button", {
+                name: backLabel,
+                exact: true,
+            });
+            await expect(cardReturn).toBeVisible();
+            expect(
+                (await cardReturn.boundingBox())!.height,
+            ).toBeGreaterThanOrEqual(44);
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth -
+                        document.documentElement.clientWidth,
+                ),
+            ).toBe(0);
+            expect(await accessibilityViolations(page)).toEqual([]);
+
+            await page.reload();
+            await expect(region).toHaveCount(0);
+            await expect(restingLine).toBeVisible();
+
+            // Day 8 returns with the non-null previous_answer_id (91) and answering submits it.
+            await page.clock.setFixedTime(new Date("2026-12-21T12:00:00Z"));
+            data.resting = false;
+            data.nextAskOn = "2026-12-28";
+            await page.reload();
+            await expect(still).toBeVisible();
+            await expect(restingLine).toHaveCount(0);
+            await checkTargetsAndLayout(region);
+            await still.click();
+            const week2Saved = en
+                ? "Panel repair: Saved. We will ask again on 28\u00a0Dec."
+                : "Panel repair: Kaydedildi. 28\u00a0Aralık tarihinde yeniden soracağız.";
+            await expect(
+                page.getByRole("status").filter({ hasText: week2Saved }),
+            ).toBeFocused();
+            await expect(region).toHaveCount(0);
+            expect(data.writes).toHaveLength(2);
+            expect(data.writes[1]!.body).toEqual({
+                expected_revision: 1,
+                question: "still_so",
+                previous_answer_id: 91,
+            });
+            await expect(cardReturn).toBeVisible();
+
+            // Day 15 wakes the question again to test the return form on Outages.
+            await page.clock.setFixedTime(new Date("2026-12-28T12:00:00Z"));
+            data.resting = false;
+            await page.reload();
+            await expect(still).toBeVisible();
+            await back.click();
+            const day = region.getByLabel(
+                en ? "Back in service on" : "Yeniden devrede olduğu gün",
+            );
+            await expect(day).toBeFocused();
+            await expect(day).toHaveValue("2026-12-28");
+            await expect(day).toHaveAttribute("min", "2026-12-08");
+            await expect(day).toHaveAttribute("max", "2026-12-28");
+            await checkTargetsAndLayout(region);
             await region
                 .getByRole("button", {
                     name: en ? "Close" : "Kapat",
@@ -455,6 +511,95 @@ for (const [language, width, role] of [
                 })
                 .click();
             await expect(back).toBeFocused();
+            await page.clock.setFixedTime(new Date("2026-12-14T12:00:00Z"));
+            await page.reload();
+        } else {
+            for (const screen of ["forecast", "outages"]) {
+                if (screen === "outages")
+                    await page.goto(plantPath + "/outages/");
+                await expect(still).toBeVisible();
+                const prompt = region.getByText(
+                    en
+                        ? "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?"
+                        : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı. Hâlâ böyle mi?",
+                    { exact: true },
+                );
+                await expect(prompt).toBeVisible();
+                expect(await prompt.textContent()).toContain(
+                    en ? "7\u00a0Dec\u00a02026" : "7\u00a0Aralık\u00a02026",
+                );
+                await expect(
+                    region.getByText(cutoff[language], { exact: true }),
+                ).toBeVisible();
+                await checkTargetsAndLayout(region);
+
+                const reads = data.reads;
+                await still.click();
+                const viewerStatus = region.getByRole("status").filter({
+                    hasText: en
+                        ? "Noted for now. Only a workspace administrator's answer is saved, so we will ask again."
+                        : "Şimdilik not edildi. Yalnızca çalışma alanı yöneticisinin yanıtı kaydedilir; bu yüzden yeniden soracağız.",
+                });
+                await expect(viewerStatus).toBeFocused();
+                expect(data.reads).toBeGreaterThan(reads);
+                expect(data.writes).toEqual([]);
+                await expect(still).toHaveCount(0);
+                // The confirmation sentence takes full width and the return button sits on its own line below.
+                const statusBox = (await viewerStatus.boundingBox())!;
+                const backBox = (await back.boundingBox())!;
+                expect(backBox.y).toBeGreaterThanOrEqual(
+                    statusBox.y + statusBox.height - 1,
+                );
+                await checkTargetsAndLayout(region);
+
+                await back.click();
+                const day = region.getByLabel(
+                    en ? "Back in service on" : "Yeniden devrede olduğu gün",
+                );
+                await expect(day).toBeFocused();
+                await expect(day).toHaveValue("2026-12-14");
+                await expect(day).toHaveAttribute("min", "2026-12-08");
+                await expect(day).toHaveAttribute("max", "2026-12-14");
+                await checkTargetsAndLayout(region);
+                await region
+                    .getByRole("button", {
+                        name: en ? "Close" : "Kapat",
+                        exact: true,
+                    })
+                    .click();
+                await expect(back).toBeFocused();
+            }
+            // Resting card for a viewer shows the resting line and "Propose return" / "Dönüş öner".
+            data.resting = true;
+            await page.reload();
+            const record = card(page, panel.title);
+            await expect(region).toHaveCount(0);
+            await expect(
+                record.getByText(
+                    en
+                        ? "Confirmed as still so. We will ask again on 21\u00a0Dec."
+                        : "Sürdüğü onaylandı. 21\u00a0Aralık tarihinde yeniden soracağız.",
+                    { exact: true },
+                ),
+            ).toBeVisible();
+            const cardPropose = record.getByRole("button", {
+                name: backLabel,
+                exact: true,
+            });
+            await expect(cardPropose).toBeVisible();
+            expect(
+                (await cardPropose.boundingBox())!.height,
+            ).toBeGreaterThanOrEqual(44);
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth -
+                        document.documentElement.clientWidth,
+                ),
+            ).toBe(0);
+            expect(await accessibilityViolations(page)).toEqual([]);
+            data.resting = false;
+            await page.reload();
         }
         await back.click();
         await region
@@ -485,9 +630,7 @@ for (const [language, width, role] of [
             await expect(back).toHaveCount(0);
             await expect(
                 region.getByRole("status").filter({
-                    hasText: en
-                        ? "Still recorded as open."
-                        : "Kayıt açık kalmaya devam ediyor.",
+                    hasText: en ? "Noted for now." : "Şimdilik not edildi.",
                 }),
             ).toHaveCount(0);
         }
@@ -754,7 +897,9 @@ for (const screen of ["forecast", "outages"]) {
             await expect(page.getByText(englishLine)).toBeVisible();
         await expect(still).toBeEnabled();
         await still.click();
-        await expect(region).toContainText("Still recorded as open.");
+        await expect(region).toContainText(
+            "Noted for now. Only a workspace administrator's answer is saved, so we will ask again.",
+        );
         await expect(error).toHaveCount(0);
         expect(data.writes).toEqual([]);
     });
@@ -913,10 +1058,14 @@ test("a return checks the current revision and respects support editing", async 
             .click();
         if (role === "observing") {
             await expect(
-                group(page).getByRole("alert").filter({
+                page.locator(".support-strip-message").filter({
                     hasText: "Editing is off. Turn it on, then try again.",
                 }),
             ).toBeVisible();
+            await expect(group(page).getByRole("alert")).toHaveCount(0);
+            await expect(
+                page.getByRole("switch", { name: "Editing", exact: true }),
+            ).toBeFocused();
             await expect(
                 group(page).getByRole("button", {
                     name: "Still so",
@@ -926,7 +1075,8 @@ test("a return checks the current revision and respects support editing", async 
         } else {
             await expect(
                 page.getByRole("status").filter({
-                    hasText: "Saved. We will ask again on 21\u00a0Dec.",
+                    hasText:
+                        "Panel repair: Saved. We will ask again on 21\u00a0Dec.",
                 }),
             ).toBeFocused();
             await expect(group(page)).toHaveCount(0);
@@ -1110,18 +1260,33 @@ test("each partial loss has one named question and one return action across page
             record.getByText("Mark as entered in error"),
         ).toBeVisible();
         await expect(record.getByText("End outage")).toHaveCount(0);
+        await expect(record.getByText("Back in service")).toHaveCount(0);
     }
     await panelLoss(page).getByText("Still so", { exact: true }).click();
     await expect(
-        page
-            .getByRole("status")
-            .filter({ hasText: "Saved. We will ask again on 21\u00a0Dec." }),
+        page.getByRole("status").filter({
+            hasText: "Panel repair: Saved. We will ask again on 21\u00a0Dec.",
+        }),
     ).toBeFocused();
     await expect(panelLoss(page)).toHaveCount(0);
     await expect(
         loss(page, station.title).getByText("Still so", { exact: true }),
     ).toBeEnabled();
-    await expect(card(page, panel.title).getByText("End outage")).toBeVisible();
+    await expect(
+        card(page, panel.title).getByRole("button", {
+            name: "Back in service",
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        card(page, panel.title).getByText(
+            "Confirmed as still so. We will ask again on 21\u00a0Dec.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        card(page, station.title).getByText("Back in service"),
+    ).toHaveCount(0);
     await expect(card(page, station.title).getByText("End outage")).toHaveCount(
         0,
     );
@@ -1233,7 +1398,9 @@ for (const screen of ["forecast", "outages"]) {
                 gate.resolve();
             }
             if (result === "success")
-                await expect(region).toContainText("Still recorded as open.");
+                await expect(region).toContainText(
+                    "Noted for now. Only a workspace administrator's answer is saved, so we will ask again.",
+                );
             else if (result === "failure") {
                 await expect(error).toBeFocused();
                 await expect(still).toBeEnabled();
@@ -1246,7 +1413,14 @@ for (const screen of ["forecast", "outages"]) {
                         page.getByText(/Outage read failed/),
                     ).toBeVisible();
                 else await expect(page.getByText(englishLine)).toBeVisible();
-            } else
+            } else if (result === "changed")
+                await expect(
+                    panelLoss(page).getByRole("status").filter({
+                        hasText:
+                            "This record was changed meanwhile. Check it and answer again.",
+                    }),
+                ).toBeFocused();
+            else
                 await expect(
                     page.getByText(
                         "Panel repair: This record was already updated.",
@@ -1518,7 +1692,7 @@ for (const edit of ["title", "notes", "cancel"]) {
                     .getByRole("button", { name: "Still so" })
                     .click();
                 await expect(panelLoss(page)).toContainText(
-                    "Still recorded as open.",
+                    "Noted for now. Only a workspace administrator's answer is saved, so we will ask again.",
                 );
                 await expect(
                     page
@@ -1630,6 +1804,7 @@ test("the partial outage card leaves the return to its question", async ({
     const record = card(page, panel.title);
     await expect(record.getByText("Edit outage")).toBeVisible();
     await expect(record.getByText("End outage")).toHaveCount(0);
+    await expect(record.getByText("Back in service")).toHaveCount(0);
 });
 
 test("a return in progress prevents opening a card cancellation", async ({
@@ -1788,7 +1963,7 @@ test("an administrator's Still so formats cross-year receipts and keeps focus if
     await expect(
         page.getByRole("status").filter({
             hasText:
-                "Kaydedildi. 4\u00a0Ocak\u00a02027 tarihinde yeniden soracağız.",
+                "Panel repair: Kaydedildi. 4\u00a0Ocak\u00a02027 tarihinde yeniden soracağız.",
         }),
     ).toBeFocused();
     expect(trData.writes).toHaveLength(1);
@@ -1803,10 +1978,14 @@ test("an administrator's Still so handles 409 conflict, 400 closed and unconfirm
     data.response = "conflict";
     await panelLoss(page).getByRole("button", { name: "Still so" }).click();
     await expect(
-        page.getByRole("status").filter({
-            hasText: "Panel repair: This record was already updated.",
+        panelLoss(page).getByRole("status").filter({
+            hasText:
+                "This record was changed meanwhile. Check it and answer again.",
         }),
     ).toBeFocused();
+    await expect(
+        page.getByText("Panel repair: This record was already updated."),
+    ).toHaveCount(0);
 
     data.response = "lost";
     await panelLoss(page).getByRole("button", { name: "Still so" }).click();
@@ -1836,7 +2015,9 @@ test("a viewer's Still so returns after reload and a pending return stays visibl
     const viewerData = await site(page, "viewer", "en");
     await page.goto(forecast);
     await panelLoss(page).getByRole("button", { name: "Still so" }).click();
-    await expect(panelLoss(page)).toContainText("Still recorded as open.");
+    await expect(panelLoss(page)).toContainText(
+        "Noted for now. Only a workspace administrator's answer is saved, so we will ask again.",
+    );
     expect(viewerData.writes).toEqual([]);
     await page.reload();
     await expect(
@@ -1850,3 +2031,330 @@ test("a viewer's Still so returns after reload and a pending return stays visibl
         "/app/w/1/inbox/?request=9",
     );
 });
+
+test("a resting partial loss offers its card return action only from the day after its start in plant time", async ({
+    page,
+}) => {
+    const data = await site(page, "admin", "en");
+    data.today = true;
+    data.resting = true;
+    await page.clock.setFixedTime(new Date("2026-12-14T20:59:00Z"));
+    await page.goto(outages);
+    const record = card(page, panel.title);
+    await expect(record).toBeVisible();
+    await expect(
+        record.getByText(
+            "Confirmed as still so. We will ask again on 21\u00a0Dec.",
+            {
+                exact: true,
+            },
+        ),
+    ).toBeVisible();
+    await expect(
+        record.getByRole("button", { name: "Back in service", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        record.getByRole("button", { name: "End outage", exact: true }),
+    ).toHaveCount(0);
+
+    await page.clock.setFixedTime(new Date("2026-12-14T21:00:00Z"));
+    await page.reload();
+    await expect(
+        record.getByRole("button", { name: "Back in service", exact: true }),
+    ).toBeVisible();
+    await expect(
+        record.getByRole("button", { name: "End outage", exact: true }),
+    ).toHaveCount(0);
+});
+
+for (const screen of ["forecast", "outages"] as const) {
+    test(`a return form on ${screen} keeps date, reason and retry key when the loss goes to rest`, async ({
+        page,
+    }) => {
+        const data = await site(page, "viewer", "en");
+        await page.goto(plantPath + "/" + screen + "/");
+        const row = panelLoss(page);
+        await row
+            .getByRole("button", { name: "Propose return", exact: true })
+            .click();
+        const dayInput = row.getByLabel("Back in service on", { exact: true });
+        const reasonInput = row.getByLabel(/Reason/i);
+        await dayInput.fill("2026-12-10");
+        await reasonInput.fill("Inverter restarted after inspection");
+        data.response = "lost";
+        await row
+            .getByRole("button", { name: "Send proposal", exact: true })
+            .click();
+        await expect(row.getByText(/Outcome unknown/)).toBeVisible();
+
+        data.resting = true;
+        await page.clock.setFixedTime(new Date("2026-12-14T12:10:00Z"));
+        await page.evaluate(() =>
+            document.dispatchEvent(
+                new Event("visibilitychange", { bubbles: true }),
+            ),
+        );
+        await expect(
+            row.getByRole("button", { name: "Still so", exact: true }),
+        ).toHaveCount(0);
+        await expect(dayInput).toHaveValue("2026-12-10");
+        await expect(reasonInput).toHaveValue(
+            "Inverter restarted after inspection",
+        );
+
+        await row
+            .getByRole("button", { name: "Send proposal", exact: true })
+            .click();
+        await expect(row.getByRole("link")).toHaveAttribute(
+            "href",
+            "/app/w/1/inbox/?request=9",
+        );
+        expect(data.writes).toHaveLength(2);
+        expect(data.writes[1]!.body.idempotency_key).toBe(
+            data.writes[0]!.body.idempotency_key,
+        );
+    });
+
+    test(`an uncertain Still so save followed by a failed GET keeps warning and retry on ${screen}`, async ({
+        page,
+    }) => {
+        const data = await site(page, "admin", "en");
+        await page.goto(plantPath + "/" + screen + "/");
+        const row = panelLoss(page);
+        const still = row.getByRole("button", {
+            name: "Still so",
+            exact: true,
+        });
+        await expect(still).toBeVisible();
+
+        data.response = "lost";
+        data.failed = 500;
+        const failedGet = page.waitForResponse(
+            (r) =>
+                r.url().includes("/plants/21/outages/") &&
+                r.request().method() === "GET" &&
+                r.status() === 500,
+        );
+        await still.click();
+        await failedGet;
+        const warning = row.getByRole("alert").filter({
+            hasText:
+                "It is not known whether it was saved. Check before you send it again.",
+        });
+        await expect(warning).toBeVisible();
+        await expect(warning).toBeFocused();
+        await expect(still).toBeEnabled();
+        if (screen === "outages") {
+            const refreshBanner = page
+                .getByRole("alert")
+                .filter({ hasText: "Could not refresh" });
+            await expect(refreshBanner).toBeVisible();
+        }
+
+        data.failed = 0;
+        await still.click();
+        await expect(
+            page.getByRole("status").filter({
+                hasText:
+                    "Panel repair: Saved. We will ask again on 21\u00a0Dec.",
+            }),
+        ).toBeFocused();
+    });
+}
+
+test("an administrator receipt survives metadata edits and failed refreshes and clears on capacity correction or closure", async ({
+    page,
+}) => {
+    const data = await site(page, "admin", "en");
+    let revision = 1;
+    let title = panel.title;
+    let available = 122;
+    let answerId: number | null = null;
+    await page.route("**/plants/21/outages/**", async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        if (data.failed)
+            return route.fulfill({
+                status: data.failed,
+                json: { message: "Outage read failed", code: "server_error" },
+            });
+        const scoped =
+            new URL(route.request().url()).searchParams.get("scope") ===
+            "open_partial";
+        const row = {
+            ...panel,
+            revision,
+            title,
+            available_dc_mw: available,
+            open_loss_question:
+                data.closed || data.resting ? null : ("still_so" as const),
+            open_loss_next_ask_on:
+                !data.closed && data.resting ? data.nextAskOn : null,
+            open_loss_answer_id: !data.closed ? answerId : null,
+            ...(data.closed
+                ? {
+                      status: "resolved",
+                      ends_at: "2026-12-13T21:00:00Z",
+                  }
+                : {}),
+        };
+        return route.fulfill({
+            json: {
+                ...paged(data.closed && scoped ? [] : [row]),
+                can_propose: false,
+                proposal_unavailable_reason: null,
+                morning_update: data.morningUpdate,
+            },
+        });
+    });
+
+    await page.goto(forecast);
+    answerId = 91;
+    await panelLoss(page)
+        .getByRole("button", { name: "Still so", exact: true })
+        .click();
+    const receipt = page.getByRole("status").filter({
+        hasText: "Panel repair: Saved. We will ask again on 21\u00a0Dec.",
+    });
+    await expect(receipt).toBeFocused();
+
+    // Title-only edit keeping the hold keeps the receipt.
+    revision = 2;
+    title = "Panel repair updated";
+    await page.clock.setFixedTime(new Date("2026-12-14T12:05:00Z"));
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await expect(receipt).toBeVisible();
+
+    // Failed refresh keeps the receipt.
+    data.failed = 500;
+    await page.clock.setFixedTime(new Date("2026-12-14T12:10:00Z"));
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await expect(receipt).toBeVisible();
+
+    // Capacity correction breaks the hold -> receipt disappears and question returns.
+    data.failed = 0;
+    revision = 3;
+    available = 118;
+    data.resting = false;
+    answerId = null;
+    await page.clock.setFixedTime(new Date("2026-12-14T12:15:00Z"));
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await expect(receipt).toHaveCount(0);
+    await expect(
+        group(page).getByText(
+            "Panel capacity in service is recorded as 118 MWp since 7 Dec 2026. Still so?",
+            { exact: true },
+        ),
+    ).toBeVisible();
+
+    // Confirm again, then close the outage -> receipt disappears.
+    answerId = 92;
+    await page.route(
+        /\/plants\/21\/outages\/51\/still-open\/$/,
+        (route) => {
+            data.resting = true;
+            return route.fulfill({
+                status: 200,
+                json: {
+                    ...panel,
+                    revision,
+                    title,
+                    available_dc_mw: available,
+                    open_loss_question: null,
+                    open_loss_next_ask_on: data.nextAskOn,
+                    open_loss_answer_id: 92,
+                },
+            });
+        },
+        { times: 1 },
+    );
+    await group(page)
+        .getByRole("button", { name: "Still so", exact: true })
+        .click();
+    const secondReceipt = page.getByRole("status").filter({
+        hasText:
+            "Panel repair updated: Saved. We will ask again on 21\u00a0Dec.",
+    });
+    await expect(secondReceipt).toBeFocused();
+
+    data.closed = true;
+    revision = 4;
+    await page.clock.setFixedTime(new Date("2026-12-14T12:20:00Z"));
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await expect(secondReceipt).toHaveCount(0);
+});
+
+for (const language of ["en", "tr"] as const) {
+    test(`a read-only support visit shows one refusal on the editing switch in ${language}`, async ({
+        page,
+    }) => {
+        const en = language === "en";
+        const data = await site(page, "observing", language);
+        await page.goto(forecast);
+        const region = group(page, en ? question : "Açık kayıp kayıtları");
+        const still = region.getByRole("button", {
+            name: en ? "Still so" : "Hâlâ böyle",
+            exact: true,
+        });
+        await still.click();
+        const refusalText = en
+            ? "Editing is off. Turn it on, then try again."
+            : "Düzenleme kapalı. Açıp yeniden deneyin.";
+        const stripAlert = page
+            .locator(".support-strip-message")
+            .filter({ hasText: refusalText });
+        await expect(stripAlert).toBeVisible();
+        await expect(page.getByText(refusalText, { exact: true })).toHaveCount(
+            1,
+        );
+        await expect(region.getByRole("alert")).toHaveCount(0);
+        await expect(
+            page.getByRole("switch", {
+                name: en ? "Editing" : "Düzenleme",
+                exact: true,
+            }),
+        ).toBeFocused();
+        await expect(still).toBeVisible();
+        await expect(still).toBeEnabled();
+        expect(data.writes).toHaveLength(1);
+        expect(data.resting).toBe(false);
+    });
+
+    test(`a Still so conflict sits inside its loss card without repeating the title in ${language}`, async ({
+        page,
+    }) => {
+        const en = language === "en";
+        const data = await site(page, "admin", language);
+        await page.goto(forecast);
+        data.response = "conflict";
+        const row = panelLoss(page);
+        await row
+            .getByRole("button", {
+                name: en ? "Still so" : "Hâlâ böyle",
+                exact: true,
+            })
+            .click();
+        const noticeText = en
+            ? "This record was changed meanwhile. Check it and answer again."
+            : "Bu kayıt bu arada değişti. Kontrol edip yeniden yanıtlayın.";
+        const notice = row.getByRole("status").filter({ hasText: noticeText });
+        await expect(notice).toBeVisible();
+        await expect(notice).toBeFocused();
+        expect(await notice.textContent()).toBe(noticeText);
+    });
+}

@@ -36,7 +36,11 @@ export function LossQuestions({
     const items =
         resource.data?.results.filter(
             (row) =>
-                openLossPlacement(row, { propose, hasCard }).upper !== null,
+                openLossPlacement(row, {
+                    propose,
+                    hasCard,
+                    timezone: props.timezone,
+                }).upper !== null,
         ) ?? [];
     // Keep the announcement mounted when the last answer removes its record.
     const [opened, setOpened] = useState(false);
