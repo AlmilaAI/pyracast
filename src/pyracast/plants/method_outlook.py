@@ -5,6 +5,7 @@ from typing import Any, cast
 
 from pyracast.forecasts.faults import decoding, finite_numbers
 from pyracast.forecasts.selection import ForecastSelection
+from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import (
     missing_forecast,
     require_resolution,
@@ -30,26 +31,53 @@ class Issue:
     issued_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class IssueFigureSource:
+    issue_id: int
+    slot_at: datetime
+    issued_at: datetime
+    payloads: Any
+    steps: Any
+    outage_scenarios: Any
+    capacity_row: Row | None = None
+    version_id: int | None = None
+
+
+def issue_figure_source(issue: MethodIssue) -> IssueFigureSource:
+    return IssueFigureSource(
+        issue_id=issue.pk,
+        slot_at=issue.slot_at,
+        issued_at=issue.issued_at,
+        payloads=issue.payloads,
+        steps=issue.steps,
+        outage_scenarios=issue.outage_scenarios,
+    )
+
+
 def past_method_issue(
     issue: MethodIssue, resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
 ) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
     require_resolution(resolution_minutes)
-    with decoding("method_issue", issue.pk):
-        served_minutes, result, public_issue = _issue_result(issue, resolution_minutes)
-        return result, public_issue, _frozen_scenario(issue.outage_scenarios, served_minutes)
+    source = issue_figure_source(issue)
+    with decoding("method_issue", source.issue_id):
+        served_minutes, result, public_issue = _issue_result(source, resolution_minutes)
+        return result, public_issue, _frozen_scenario(source.outage_scenarios, served_minutes)
 
 
-def _issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[int, dict[str, Any], Issue]:
-    served_minutes, result = _decode_issue_result(issue, resolution_minutes)
-    return served_minutes, result, Issue(issue.slot_at, issue.issued_at)
+def _issue_result(
+    source: IssueFigureSource, resolution_minutes: int
+) -> tuple[int, dict[str, Any], Issue]:
+    served_minutes, result = _decode_issue_result(source, resolution_minutes)
+    return served_minutes, result, Issue(source.slot_at, source.issued_at)
 
 
 def retrospective_value(
     issue: MethodIssue, resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
 ) -> dict[str, Any]:
     require_resolution(resolution_minutes)
-    with decoding("method_issue", issue.pk):
-        _, result = _decode_issue_result(issue, resolution_minutes)
+    source = issue_figure_source(issue)
+    with decoding("method_issue", source.issue_id):
+        _, result = _decode_issue_result(source, resolution_minutes)
         return result
 
 
@@ -66,19 +94,21 @@ def _validated_result(raw: object, expected_minutes: int) -> dict[str, Any]:
     return result
 
 
-def _decode_issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[int, dict[str, Any]]:
-    served_minutes, raw = select_interval_payload(issue.payloads, resolution_minutes)
+def _decode_issue_result(
+    source: IssueFigureSource, resolution_minutes: int
+) -> tuple[int, dict[str, Any]]:
+    served_minutes, raw = select_interval_payload(source.payloads, resolution_minutes)
     result = _validated_result(raw, served_minutes)
     if served_minutes != DEFAULT_FORECAST_INTERVAL_MINUTES:
         _validated_result(
-            cast(dict[str, object], issue.payloads)["60"],
+            cast(dict[str, object], source.payloads)["60"],
             DEFAULT_FORECAST_INTERVAL_MINUTES,
         )
     return served_minutes, result
 
 
 def _current_issue(
-    issue: MethodIssue, resolution_minutes: int
+    source: IssueFigureSource, resolution_minutes: int
 ) -> tuple[
     int,
     dict[str, Any],
@@ -87,9 +117,9 @@ def _current_issue(
     tuple[PowerInterval, ...],
 ]:
     require_resolution(resolution_minutes)
-    with decoding("method_issue", issue.pk):
-        served_minutes, result, public_issue = _issue_result(issue, resolution_minutes)
-        hourly_steps = _issue_steps(issue.steps)
+    with decoding("method_issue", source.issue_id):
+        served_minutes, result, public_issue = _issue_result(source, resolution_minutes)
+        hourly_steps = _issue_steps(source.steps)
         scenario_steps = issue_power_intervals(result, served_minutes, hourly_steps=hourly_steps)
         return served_minutes, result, public_issue, hourly_steps, scenario_steps
 
@@ -112,7 +142,7 @@ def method_outlook(
         live_issue: tuple[int, tuple[PowerInterval, ...], tuple[PowerInterval, ...]] | None = None
     else:
         served_minutes, stored, public_issue, hourly_steps, scenario_steps = _current_issue(
-            issue, resolution_minutes
+            issue_figure_source(issue), resolution_minutes
         )
         scenario = None
         live_issue = (served_minutes, hourly_steps, scenario_steps)

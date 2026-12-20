@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
 
 from django.db import OperationalError
@@ -9,7 +9,7 @@ from pyracast.background.failures import log_failure
 from pyracast.forecast_method import method
 from pyracast.forecast_method.analog import MIN_HISTORY_HOURS
 from pyracast.forecast_method.blend import MIN_MEMBERS
-from pyracast.forecast_method.contract import MethodInput, MethodOutput, PlantFacts
+from pyracast.forecast_method.contract import DayForecast, MethodInput, MethodOutput, PlantFacts
 from pyracast.forecast_method.levels import (
     METER_LAG_DAYS,
     MIN_DAY_HOURS,
@@ -17,7 +17,7 @@ from pyracast.forecast_method.levels import (
     MIN_METER_HOURS,
 )
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import capacity_rows, covering
+from pyracast.plants.capacity import Row, capacity_rows, covering
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.layout import plant_version
 from pyracast.plants.models import (
@@ -195,6 +195,38 @@ def checked_output(
     return output
 
 
+def recorded_day_payloads(
+    site: WeatherSite,
+    configuration: PlantConfiguration,
+    prepared: Prepared,
+    capacity: Sequence[Row],
+    day: DayForecast,
+    version: str,
+    issued_at: datetime,
+    label: datetime,
+) -> dict[str, object]:
+    if day.stages_error is not None:
+        log_failure(
+            logger,
+            "method_stages_unrecorded",
+            day.stages_error,
+            plant_id=site.facts.plant_id,
+            day=day.day,
+        )
+    if day.status != "issued":
+        return {}
+    return figures(
+        day,
+        prepared.inputs.plant,
+        covering(capacity, day.day),
+        configuration,
+        version,
+        site.slot,
+        issued_at,
+        label=label,
+    )
+
+
 def _version_rows(
     site: WeatherSite,
     configuration: PlantConfiguration,
@@ -212,27 +244,8 @@ def _version_rows(
     rows = []
     capacity = capacity_rows(site.capacity)
     for day in output.days:
-        if day.stages_error is not None:
-            log_failure(
-                logger,
-                "method_stages_unrecorded",
-                day.stages_error,
-                plant_id=site.facts.plant_id,
-                day=day.day,
-            )
-        values = (
-            figures(
-                day,
-                prepared.inputs.plant,
-                covering(capacity, day.day),
-                configuration,
-                version,
-                site.slot,
-                issued_at,
-                label=label,
-            )
-            if day.status == "issued"
-            else {}
+        values = recorded_day_payloads(
+            site, configuration, prepared, capacity, day, version, issued_at, label
         )
         rows.append(
             _row(

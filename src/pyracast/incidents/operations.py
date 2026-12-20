@@ -192,9 +192,12 @@ def _validate_end(start: datetime, end: datetime, now: datetime) -> None:
         raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
 
 
+FORECAST_AFFECTING_INCIDENT_FIELDS = ("starts_at", "ends_at", "cancelled_at", "effect")
+
+
 def _write(plant: Plant, row: PlantIncident, actor: User) -> PlantIncident:
     previous = (
-        PlantIncident.objects.values_list("starts_at", "ends_at", "cancelled_at", "effect").get(
+        PlantIncident.objects.values_list(*FORECAST_AFFECTING_INCIDENT_FIELDS).get(
             pk=row.pk, plant_id=row.plant_id
         )
         if row.pk is not None

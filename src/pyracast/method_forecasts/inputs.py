@@ -537,18 +537,25 @@ def outage_records_known_at(
     return _outages_read(site, window, days)
 
 
+def recorded_weather_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
+    return (
+        replay.manifest["weather_ids"] == sorted(pinned_ids(row.inputs["weather_ids"]))
+        and all(
+            run["id"] in row.inputs["weather_ids"] for run in row.inputs["target_runs"].values()
+        )
+        and replay.manifest["history_sha256"] == row.inputs["history_sha256"]
+        and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
+    )
+
+
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
-    digests: list[str] = list(_ISSUE_DIGESTS)
+    digests: list[str] = ["meter_sha256"]
     if pins_reads(row.inputs):
         digests.append("facts_sha256")
     if "layout_sha256" in row.inputs:
         digests.append("layout_sha256")
     return (
-        replay.manifest.get("meter_withdrawal_ids") == row.inputs.get("meter_withdrawal_ids")
-        and replay.manifest["weather_ids"] == sorted(pinned_ids(row.inputs["weather_ids"]))
-        and all(
-            run["id"] in row.inputs["weather_ids"] for run in row.inputs["target_runs"].values()
-        )
+        recorded_weather_inputs_match(row, replay)
+        and replay.manifest.get("meter_withdrawal_ids") == row.inputs.get("meter_withdrawal_ids")
         and all(replay.manifest[key] == row.inputs[key] for key in digests)
-        and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
     )

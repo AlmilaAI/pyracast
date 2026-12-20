@@ -238,17 +238,24 @@ def _scenario_envelope(
     }
 
 
+def overlay_records(
+    plant_id: int, start: datetime, end: datetime, known_at: datetime
+) -> tuple[IncidentEvidence, ...]:
+    """Full stops and unknown-effect records overlapping [start, end) known at `known_at`."""
+    return tuple(
+        row
+        for row in select_incidents(plant_id, start, end, known_at)
+        if row.stops_plant or row.effect_unknown
+    )
+
+
 def scenario_records(
     plant_id: int, start: datetime, end: datetime, known_at: datetime
 ) -> tuple[IncidentEvidence, ...]:
     """The stops and records of unknown effect known at `known_at` that make a scenario for
     [start, end): none unless the day is over or one of them is ongoing then. A partial outage
     makes none: the issued forecast already carries it."""
-    incidents = tuple(
-        row
-        for row in select_incidents(plant_id, start, end, known_at)
-        if row.stops_plant or row.effect_unknown
-    )
+    incidents = overlay_records(plant_id, start, end, known_at)
     needed = known_at >= end or any(
         row.starts_at <= known_at and (row.ends_at is None or row.ends_at > known_at)
         for row in incidents
