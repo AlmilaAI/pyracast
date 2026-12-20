@@ -27,6 +27,7 @@ from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window, update_windows
 
 from . import retrospective_throttle
+from .forecast_update_scope import FORECAST_UPDATE_MAX_ATTEMPTS
 from .models import RetrospectiveUnit, UnitStatus
 from .morning_schedule import morning_opportunity_open
 from .retrospective import due_units
@@ -179,7 +180,10 @@ def ready_background_forecast_updates(now: datetime) -> QuerySet[ForecastUpdateS
             Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
             & Q(available_at__lte=now)
         )
-        | claimable(ForecastUpdateStatus.RUNNING, now),
+        | (
+            claimable(ForecastUpdateStatus.RUNNING, now)
+            & Q(attempts__lt=FORECAST_UPDATE_MAX_ATTEMPTS)
+        ),
         Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
     )
 

@@ -12,6 +12,7 @@ from django.db.models import F, Q, QuerySet
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
+from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import (
     Row,
@@ -43,7 +44,16 @@ from .inputs import RecordedCall, meter_window, pinned_ids, pins_reads, recorded
 
 logger = logging.getLogger(__name__)
 PAST_TRAINING_TAIL_DAYS = 31
+FORECAST_UPDATE_MAX_ATTEMPTS = 5
 _MALFORMED_EVIDENCE_ERRORS = (KeyError, TypeError, ValueError, LookupError, DamagedStoredDataError)
+_FORECAST_SNAPSHOT_FIELDS = (
+    "starts_at",
+    "ends_at",
+    "cancelled_at",
+    "effect",
+    "stations_out",
+    "available_dc_mw",
+)
 
 type EffectiveValue = tuple[object, ...]
 type EffectiveSeries = tuple[tuple[date, EffectiveValue], ...]
@@ -72,6 +82,7 @@ class DueCall:
     day_fingerprints: Mapping[date, str]
     incident_revision_ids: tuple[int, ...]
     capacity: PlantCapacity
+    due_since: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +97,7 @@ class RefusedCall:
     issue_dates: tuple[tuple[int, date], ...]
     reason: ForecastUpdateRefusalReason
     detail: str
+    due_since: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -483,6 +495,197 @@ def _direct_day_changed(
     ) != value_on_day(after_facts, day)
 
 
+def _snapshot_forecast_fields(snapshot: object) -> tuple[object, ...] | None:
+    if not isinstance(snapshot, dict):
+        return None
+    return tuple(snapshot.get(field) for field in _FORECAST_SNAPSHOT_FIELDS)
+
+
+def _evidence_forecast_fields(row: IncidentEvidence) -> tuple[object, ...]:
+    return (
+        row.starts_at.astimezone(UTC),
+        None if row.ends_at is None else row.ends_at.astimezone(UTC),
+        None if row.cancelled_at is None else row.cancelled_at.astimezone(UTC),
+        row.effect,
+        row.stations_out,
+        row.available_dc_mw,
+    )
+
+
+def _incident_relevant_to_call(
+    row: IncidentEvidence,
+    *,
+    call_history_start: datetime,
+    effective_meter_end: datetime,
+    call_target_end: datetime,
+) -> bool:
+    if row.effect in PARTIAL_EFFECTS and _overlaps(row, call_history_start, call_target_end):
+        return True
+    return excludes_meter_hours(row) and _overlaps(row, call_history_start, effective_meter_end)
+
+
+def _incident_introducing_time(
+    incident_id: int,
+    cutoff: datetime,
+    inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]],
+) -> datetime | None:
+    if incident_id not in inc_revs_cache:
+        inc_revs_cache[incident_id] = [
+            (rev.revision, rev.created_at, _snapshot_forecast_fields(rev.snapshot))
+            for rev in IncidentRevision.objects.filter(
+                incident_id=incident_id, created_at__lte=cutoff
+            )
+            .only("revision", "created_at", "snapshot")
+            .order_by("revision")
+        ]
+    revs = inc_revs_cache[incident_id]
+    if not revs:
+        return None
+    latest_fields = revs[-1][2]
+    chosen_at = revs[-1][1]
+    for _rev_num, created_at, fields in reversed(revs[:-1]):
+        if fields == latest_fields:
+            chosen_at = created_at
+        else:
+            break
+    return chosen_at
+
+
+def _capacity_introducing_time(
+    plant_id: int,
+    *,
+    baseline_cap_rev: int,
+    current_cap_rev: int,
+    call_first: date,
+    last_target_day: date,
+    zone: str,
+    measurement_basis: str,
+    cutoff: datetime,
+    cap_history_cache: dict[int, list[PlantCapacity]],
+    cap_rows_cache: dict[int, tuple[Row, ...]],
+    layouts_cache: dict[int, LayoutSeries],
+) -> datetime | None:
+    if current_cap_rev <= baseline_cap_rev:
+        return None
+    if plant_id not in cap_history_cache:
+        cap_history_cache[plant_id] = list(
+            PlantCapacity.objects.filter(plant_id=plant_id, recorded_at__lte=cutoff)
+            .prefetch_related("rows__arrays", "rows__stations")
+            .order_by("revision")
+        )
+    history = [
+        c for c in cap_history_cache[plant_id] if baseline_cap_rev <= c.revision <= current_cap_rev
+    ]
+    if len(history) < 2:
+        return None
+
+    def _cap_signature(cap: PlantCapacity) -> tuple[date, object, object]:
+        if cap.pk not in cap_rows_cache:
+            cap_rows_cache[cap.pk] = capacity_rows(cap)
+            layouts_cache[cap.pk] = effective_layouts_series(cap_rows_cache[cap.pk])
+        rows = cap_rows_cache[cap.pk]
+        layouts = layouts_cache[cap.pk]
+        facts = effective_facts_series(rows, (), zone, measurement_basis)
+        return (
+            rows[0].first_day,
+            clipped_series(layouts, call_first, last_target_day),
+            clipped_series(facts, call_first, last_target_day),
+        )
+
+    latest_sig = _cap_signature(history[-1])
+    chosen_at: datetime | None = None
+    prev_sig = _cap_signature(history[0])
+    if latest_sig == prev_sig:
+        return None
+    for cap in history[1:]:
+        sig = _cap_signature(cap)
+        if sig != prev_sig:
+            chosen_at = cap.recorded_at
+            prev_sig = sig
+        if sig == latest_sig:
+            break
+    return chosen_at
+
+
+def _target_due_since(
+    plant_id: int,
+    *,
+    cutoff: datetime,
+    baseline_cap_rev: int,
+    current_cap_rev: int,
+    baseline_incidents: Sequence[IncidentEvidence],
+    current_incidents: Sequence[IncidentEvidence],
+    call_first: date,
+    last_target_day: date,
+    call_history_start: datetime,
+    effective_meter_end: datetime,
+    call_target_end: datetime,
+    zone: str,
+    measurement_basis: str,
+    cap_history_cache: dict[int, list[PlantCapacity]],
+    cap_rows_cache: dict[int, tuple[Row, ...]],
+    layouts_cache: dict[int, LayoutSeries],
+    inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]],
+) -> datetime | None:
+    candidates: list[datetime] = []
+    cap_at = _capacity_introducing_time(
+        plant_id,
+        baseline_cap_rev=baseline_cap_rev,
+        current_cap_rev=current_cap_rev,
+        call_first=call_first,
+        last_target_day=last_target_day,
+        zone=zone,
+        measurement_basis=measurement_basis,
+        cutoff=cutoff,
+        cap_history_cache=cap_history_cache,
+        cap_rows_cache=cap_rows_cache,
+        layouts_cache=layouts_cache,
+    )
+    if cap_at is not None:
+        candidates.append(cap_at)
+
+    base_rel = {
+        row.incident_id: row
+        for row in baseline_incidents
+        if _incident_relevant_to_call(
+            row,
+            call_history_start=call_history_start,
+            effective_meter_end=effective_meter_end,
+            call_target_end=call_target_end,
+        )
+    }
+    curr_rel = {
+        row.incident_id: row
+        for row in current_incidents
+        if _incident_relevant_to_call(
+            row,
+            call_history_start=call_history_start,
+            effective_meter_end=effective_meter_end,
+            call_target_end=call_target_end,
+        )
+    }
+    changed_ids: set[int] = set()
+    for inc_id in base_rel.keys() | curr_rel.keys():
+        b_row = base_rel.get(inc_id)
+        c_row = curr_rel.get(inc_id)
+        if (
+            b_row is None
+            or c_row is None
+            or (
+                b_row.revision_id != c_row.revision_id
+                and _evidence_forecast_fields(b_row) != _evidence_forecast_fields(c_row)
+            )
+        ):
+            changed_ids.add(inc_id)
+
+    for inc_id in changed_ids:
+        inc_at = _incident_introducing_time(inc_id, cutoff, inc_revs_cache)
+        if inc_at is not None:
+            candidates.append(inc_at)
+
+    return max(candidates) if candidates else None
+
+
 def _validate_call_evidence(call_issues: Sequence[MethodIssue]) -> tuple[RecordedCall, ...]:
     validated: list[RecordedCall] = []
     for row in call_issues:
@@ -629,6 +832,8 @@ def assess_plant_calls(
 
     cap_rows_cache: dict[int, tuple[Row, ...]] = {current_cap.pk: current_cap_rows}
     layouts_cache: dict[int, LayoutSeries] = {current_cap.pk: current_layouts}
+    cap_history_cache: dict[int, list[PlantCapacity]] = {}
+    inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]] = {}
     revision_cache: dict[int, IncidentEvidence] = {
         row.revision_id: row for row in current_incidents
     }
@@ -921,6 +1126,28 @@ def assess_plant_calls(
             for row in current_incidents
             if _overlaps(row, call_history_start, max(effective_meter_end, call_target_end))
         ]
+        baseline_cap_rev = (
+            rep_version.capacity.revision if rep_version is not None else rep.capacity.revision
+        )
+        derived_due_since = _target_due_since(
+            plant.pk,
+            cutoff=now,
+            baseline_cap_rev=baseline_cap_rev,
+            current_cap_rev=current_cap.revision,
+            baseline_incidents=baseline_incidents,
+            current_incidents=current_incidents,
+            call_first=call_first,
+            last_target_day=max(target_days),
+            call_history_start=call_history_start,
+            effective_meter_end=effective_meter_end,
+            call_target_end=call_target_end,
+            zone=zone,
+            measurement_basis=measurement_basis,
+            cap_history_cache=cap_history_cache,
+            cap_rows_cache=cap_rows_cache,
+            layouts_cache=layouts_cache,
+            inc_revs_cache=inc_revs_cache,
+        )
         due.append(
             DueCall(
                 call_key=key,
@@ -935,6 +1162,7 @@ def assess_plant_calls(
                 day_fingerprints=day_fps,
                 incident_revision_ids=tuple(sorted(row.revision_id for row in call_incidents)),
                 capacity=current_cap,
+                due_since=derived_due_since,
             )
         )
     return PlantAssessment(tuple(due), tuple(refused), retained_refused)

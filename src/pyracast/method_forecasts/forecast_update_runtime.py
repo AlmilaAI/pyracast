@@ -12,7 +12,7 @@ from django.utils import timezone
 from pyracast.background.admission import try_forward_update_lock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure
-from pyracast.background.lease import claimable, owns, release, take
+from pyracast.background.lease import claimable, holding, owns, release, take
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
@@ -37,6 +37,7 @@ from pyracast.update_clock import in_pre_morning_quiet
 from . import issue
 from .background_admission import BackgroundKind, mark_background_served, may_claim_background
 from .forecast_update_scope import (
+    FORECAST_UPDATE_MAX_ATTEMPTS,
     CallKey,
     DueCall,
     assess_plant_due_calls,
@@ -56,7 +57,7 @@ from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
 
-MAX_ATTEMPTS = 5
+MAX_ATTEMPTS = FORECAST_UPDATE_MAX_ATTEMPTS
 
 
 class _PermanentRefusalError(Exception):
@@ -76,7 +77,7 @@ def ready_forward_forecast_updates(now: datetime) -> QuerySet[ForecastUpdateStat
             Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
             & Q(available_at__lte=now)
         )
-        | claimable(ForecastUpdateStatus.RUNNING, now),
+        | (claimable(ForecastUpdateStatus.RUNNING, now) & Q(attempts__lt=MAX_ATTEMPTS)),
         Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
     )
 
@@ -98,6 +99,28 @@ def _claim_state(
         )
         if row is None:
             return None
+        if (
+            row.status == ForecastUpdateStatus.RUNNING
+            and row.lease_expires_at is not None
+            and row.lease_expires_at <= now
+            and row.attempts >= MAX_ATTEMPTS
+        ):
+            release(row)
+            row.status = ForecastUpdateStatus.FAILED
+            row.dispatched_at = None
+            row.last_error = row.last_error or "lease_expired"
+            row.settled_at = now
+            row.save(
+                update_fields=(
+                    "status",
+                    "lease_token",
+                    "lease_expires_at",
+                    "dispatched_at",
+                    "last_error",
+                    "settled_at",
+                )
+            )
+            return None
         is_claimable = (
             row.status in (ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY)
             and row.available_at <= now
@@ -114,6 +137,13 @@ def _claim_state(
                     in_pre_morning_quiet(now)
                     or live_work_open(now)
                     or not try_forward_update_lock()
+                ):
+                    return None
+                if (
+                    ForecastUpdateState.objects.filter(lane=ForecastUpdateLane.FORWARD)
+                    .exclude(pk=row.pk)
+                    .filter(holding(ForecastUpdateStatus.RUNNING, now))
+                    .exists()
                 ):
                     return None
             elif not may_claim_background(now, BackgroundKind.FORECAST_UPDATE, row.pk):
@@ -149,13 +179,92 @@ def _current_due_for_key(plant: Plant, key: CallKey, now: datetime) -> DueCall |
     return None
 
 
-def _clear_state(plant: Plant, state_id: int, token: UUID) -> None:
+def _release_superseded(row: ForecastUpdateState, now: datetime) -> None:
+    release(row)
+    row.status = ForecastUpdateStatus.PENDING
+    row.attempts = 0
+    row.available_at = now
+    row.dispatched_at = None
+    row.last_error = ""
+    row.settled_at = None
+    row.save(
+        update_fields=(
+            "status",
+            "attempts",
+            "lease_token",
+            "lease_expires_at",
+            "available_at",
+            "dispatched_at",
+            "last_error",
+            "settled_at",
+        )
+    )
+
+
+def _due_matches(expected: DueCall, actual: DueCall) -> bool:
+    return (
+        actual.target_call_fingerprint == expected.target_call_fingerprint
+        and actual.issue_ids == expected.issue_ids
+        and dict(actual.day_fingerprints) == dict(expected.day_fingerprints)
+    )
+
+
+def _reschedule_stale(
+    row: ForecastUpdateState,
+    live_due: DueCall,
+    *,
+    claimed_fp: str,
+    now: datetime,
+) -> None:
+    release(row)
+    target_changed = live_due.target_call_fingerprint != claimed_fp
+    row.status = ForecastUpdateStatus.PENDING
+    row.attempts = 0 if target_changed else max(0, row.attempts - 1)
+    row.target_call_fingerprint = live_due.target_call_fingerprint
+    row.lane = live_due.lane
+    row.priority_band = live_due.priority_band
+    row.focus_date = live_due.focus_date
+    row.automatic_candidate = live_due.automatic_candidate
+    if target_changed and live_due.due_since is not None:
+        row.due_since = live_due.due_since
+    row.available_at = now
+    row.dispatched_at = None
+    row.last_error = ""
+    row.settled_at = None
+    row.save(
+        update_fields=(
+            "status",
+            "attempts",
+            "lease_token",
+            "lease_expires_at",
+            "target_call_fingerprint",
+            "lane",
+            "priority_band",
+            "focus_date",
+            "automatic_candidate",
+            "due_since",
+            "available_at",
+            "dispatched_at",
+            "last_error",
+            "settled_at",
+        )
+    )
+
+
+def _clear_state(plant: Plant, state_id: int, token: UUID, claimed_fp: str) -> None:
+    now = timezone.now()
     with transaction.atomic():
         locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk)
         if locked is None:
             return
         row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
-        if row is None or row.lease_token != token:
+        if row is None or row.lease_token != token or row.status != ForecastUpdateStatus.RUNNING:
+            return
+        if (
+            row.target_call_fingerprint != claimed_fp
+            or locked.forecast_updates_dirty_since is not None
+        ):
+            _release_superseded(row, now)
             return
         row.delete()
 
@@ -164,6 +273,7 @@ def _record_refusal(
     plant: Plant,
     state_id: int,
     token: UUID,
+    claimed_fp: str,
     call_issues: list[MethodIssue],
     due: DueCall,
     refusal: _PermanentRefusalError,
@@ -176,29 +286,18 @@ def _record_refusal(
         row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
         if row is None or not owns(row, token, ForecastUpdateStatus.RUNNING, now):
             return
+        if row.target_call_fingerprint != claimed_fp:
+            _release_superseded(row, now)
+            return
         if not plant_is_update_eligible(locked):
             row.delete()
             return
         live_due = _current_due_for_key(locked, due.call_key, now)
-        if live_due is None or live_due.target_call_fingerprint != due.target_call_fingerprint:
-            release(row)
-            if live_due is None:
-                row.delete()
-            else:
-                row.status = ForecastUpdateStatus.PENDING
-                row.attempts = max(0, row.attempts - 1)
-                row.target_call_fingerprint = live_due.target_call_fingerprint
-                row.available_at = now
-                row.save(
-                    update_fields=(
-                        "status",
-                        "attempts",
-                        "lease_token",
-                        "lease_expires_at",
-                        "target_call_fingerprint",
-                        "available_at",
-                    )
-                )
+        if live_due is None:
+            row.delete()
+            return
+        if not _due_matches(due, live_due):
+            _reschedule_stale(row, live_due, claimed_fp=claimed_fp, now=now)
             return
 
         for target_issue in call_issues:
@@ -238,14 +337,19 @@ def _record_refusal(
     )
 
 
-def _record_transient_failure(plant: Plant, state_id: int, token: UUID, error: Exception) -> None:
+def _record_transient_failure(
+    plant: Plant, state_id: int, token: UUID, claimed_fp: str, error: Exception
+) -> None:
     now = timezone.now()
     with transaction.atomic():
         locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk)
         if locked is None:
             return
         row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
-        if row is None or row.lease_token != token:
+        if row is None or row.lease_token != token or row.status != ForecastUpdateStatus.RUNNING:
+            return
+        if row.target_call_fingerprint != claimed_fp:
+            _release_superseded(row, now)
             return
         release(row)
         row.last_error = type(error).__name__[:200]
@@ -286,6 +390,7 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
     if claimed is None:
         return
     state, token, plant = claimed
+    claimed_fp = state.target_call_fingerprint
     key = CallKey(state.reference_at, state.slot_at, state.call_scope)
     now = timezone.now()
 
@@ -293,12 +398,12 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
         today = now.astimezone(ZoneInfo(plant.region.timezone)).date()
         call_issues = eligible_call_issues(plant, key, today=today)
         if not call_issues:
-            _clear_state(plant, state_id, token)
+            _clear_state(plant, state_id, token, claimed_fp)
             return
 
         due = _current_due_for_key(plant, key, now)
         if due is None:
-            _clear_state(plant, state_id, token)
+            _clear_state(plant, state_id, token, claimed_fp)
             return
 
         rep = call_issues[0]
@@ -431,7 +536,7 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                 }
                 assembled[target_issue.pk] = (day_inputs, day_diag, values)
         except _PermanentRefusalError as refusal:
-            _record_refusal(plant, state_id, token, call_issues, due, refusal)
+            _record_refusal(plant, state_id, token, claimed_fp, call_issues, due, refusal)
             return
 
         # Conditional publish under lock_plant_for_forecast.
@@ -445,6 +550,9 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                 state_row, token, ForecastUpdateStatus.RUNNING, now_commit
             ):
                 return
+            if state_row.target_call_fingerprint != claimed_fp:
+                _release_superseded(state_row, now_commit)
+                return
             if not plant_is_update_eligible(locked):
                 state_row.delete()
                 return
@@ -452,32 +560,8 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
             if live_due is None:
                 state_row.delete()
                 return
-            if live_due.target_call_fingerprint != due.target_call_fingerprint:
-                release(state_row)
-                state_row.status = ForecastUpdateStatus.PENDING
-                state_row.attempts = max(0, state_row.attempts - 1)
-                state_row.target_call_fingerprint = live_due.target_call_fingerprint
-                state_row.lane = live_due.lane
-                state_row.priority_band = live_due.priority_band
-                state_row.focus_date = live_due.focus_date
-                state_row.automatic_candidate = live_due.automatic_candidate
-                state_row.available_at = now_commit
-                state_row.dispatched_at = None
-                state_row.save(
-                    update_fields=(
-                        "status",
-                        "attempts",
-                        "lease_token",
-                        "lease_expires_at",
-                        "target_call_fingerprint",
-                        "lane",
-                        "priority_band",
-                        "focus_date",
-                        "automatic_candidate",
-                        "available_at",
-                        "dispatched_at",
-                    )
-                )
+            if not _due_matches(due, live_due):
+                _reschedule_stale(state_row, live_due, claimed_fp=claimed_fp, now=now_commit)
                 logger.info(
                     "forecast_update_stale_discarded plant_id=%s call_scope=%s slot_at=%s",
                     locked.pk,
@@ -521,13 +605,14 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
             for target_issue in call_issues:
                 latest_ver = (
                     MethodIssueVersion.objects.filter(issue=target_issue)
-                    .only("version_number", "call_fingerprint")
+                    .only("version_number", "call_fingerprint", "day_fingerprint")
                     .order_by("-version_number")
                     .first()
                 )
                 if (
                     latest_ver is not None
                     and latest_ver.call_fingerprint == due.target_call_fingerprint
+                    and latest_ver.day_fingerprint == due.day_fingerprints[target_issue.target_date]
                 ):
                     continue
                 next_version = (latest_ver.version_number if latest_ver is not None else 0) + 1
@@ -567,4 +652,4 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
             int((time.monotonic() - started) * 1000),
         )
     except Exception as error:
-        _record_transient_failure(plant, state_id, token, error)
+        _record_transient_failure(plant, state_id, token, claimed_fp, error)

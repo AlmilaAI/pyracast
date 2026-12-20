@@ -1,5 +1,6 @@
 import logging
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -22,7 +23,11 @@ from pyracast.plants.models import (
     active_plant,
 )
 
-from .forecast_update_scope import CallKey, assess_plant_calls
+from .forecast_update_scope import (
+    FORECAST_UPDATE_MAX_ATTEMPTS,
+    CallKey,
+    assess_plant_calls,
+)
 from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
@@ -42,26 +47,54 @@ _SETTLED_STATUSES = (
 )
 
 
-def _plant_watermark(plant_id: int) -> tuple[int | None, int | None, int | None]:
-    cap_rev = PlantCapacity.objects.filter(plant_id=plant_id).aggregate(last=Max("revision"))[
-        "last"
-    ]
-    inc_rev = IncidentRevision.objects.filter(incident__plant_id=plant_id).aggregate(
-        last=Max("pk")
-    )["last"]
-    issue_id = MethodIssue.objects.filter(
+@dataclass(frozen=True, slots=True)
+class _PlantObservation:
+    cap_rev: int | None
+    cap_at: datetime | None
+    inc_rev: int | None
+    inc_at: datetime | None
+    issue_id: int | None
+    issue_at: datetime | None
+
+
+def _observe_plant(plant_id: int) -> _PlantObservation:
+    cap = PlantCapacity.objects.filter(plant_id=plant_id).aggregate(
+        last=Max("revision"), max_at=Max("recorded_at")
+    )
+    inc = IncidentRevision.objects.filter(incident__plant_id=plant_id).aggregate(
+        last=Max("pk"), max_at=Max("created_at")
+    )
+    issue = MethodIssue.objects.filter(
         plant_id=plant_id,
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
         mode="paid",
-    ).aggregate(last=Max("pk"))["last"]
-    return cap_rev, inc_rev, issue_id
+    ).aggregate(last=Max("pk"), max_at=Max("issued_at"))
+    return _PlantObservation(
+        cap_rev=cap["last"],
+        cap_at=cap["max_at"],
+        inc_rev=inc["last"],
+        inc_at=inc["max_at"],
+        issue_id=issue["last"],
+        issue_at=issue["max_at"],
+    )
 
 
 def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
     seen_dirty = plant.forecast_updates_dirty_since
-    seen_watermark = _plant_watermark(plant.pk)
-    assessment = assess_plant_calls(plant, now)
+    seen_obs = _observe_plant(plant.pk)
+    assessment_cutoff = max(
+        moment
+        for moment in (
+            now,
+            seen_dirty,
+            seen_obs.cap_at,
+            seen_obs.inc_at,
+            seen_obs.issue_at,
+        )
+        if moment is not None
+    )
+    assessment = assess_plant_calls(plant, assessment_cutoff)
     due_by_key = {item.call_key: item for item in assessment.due}
     refused_by_key = {item.call_key: item for item in assessment.refused}
 
@@ -74,7 +107,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                 return False
             if (
                 locked.forecast_updates_dirty_since != seen_dirty
-                or _plant_watermark(locked.pk) != seen_watermark
+                or _observe_plant(locked.pk) != seen_obs
             ):
                 return False
 
@@ -87,30 +120,46 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
             wrote = False
             base_due_since = seen_dirty or now
 
-            # Reclaim expired leases first.
+            # Reclaim expired leases first, applying the attempt limit on crash recovery.
             for row in existing_rows:
                 if (
                     row.status == ForecastUpdateStatus.RUNNING
                     and row.lease_expires_at is not None
                     and row.lease_expires_at <= now
                 ):
-                    row.status = ForecastUpdateStatus.PENDING
                     row.lease_token = None
                     row.lease_expires_at = None
                     row.dispatched_at = None
-                    row.available_at = now
-                    row.save(
-                        update_fields=(
-                            "status",
-                            "lease_token",
-                            "lease_expires_at",
-                            "dispatched_at",
-                            "available_at",
+                    if row.attempts >= FORECAST_UPDATE_MAX_ATTEMPTS:
+                        row.status = ForecastUpdateStatus.FAILED
+                        row.last_error = row.last_error or "lease_expired"
+                        row.settled_at = now
+                        row.save(
+                            update_fields=(
+                                "status",
+                                "lease_token",
+                                "lease_expires_at",
+                                "dispatched_at",
+                                "last_error",
+                                "settled_at",
+                            )
                         )
-                    )
+                    else:
+                        row.status = ForecastUpdateStatus.PENDING
+                        row.available_at = now
+                        row.save(
+                            update_fields=(
+                                "status",
+                                "lease_token",
+                                "lease_expires_at",
+                                "dispatched_at",
+                                "available_at",
+                            )
+                        )
                     wrote = True
 
             for key, due in due_by_key.items():
+                target_due_since = due.due_since or base_due_since
                 existing = existing_by_key.get(key)
                 if existing is None:
                     ForecastUpdateState.objects.create(
@@ -123,7 +172,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                         focus_date=due.focus_date,
                         automatic_candidate=due.automatic_candidate,
                         target_call_fingerprint=due.target_call_fingerprint,
-                        due_since=base_due_since,
+                        due_since=target_due_since,
                         status=ForecastUpdateStatus.PENDING,
                         available_at=now,
                     )
@@ -156,7 +205,8 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                         existing.focus_date = due.focus_date
                         existing.automatic_candidate = due.automatic_candidate
                         existing.target_call_fingerprint = due.target_call_fingerprint
-                        existing.due_since = min(existing.due_since, base_due_since)
+                        existing.due_since = target_due_since
+                        existing.attempts = 0
                         existing.save(
                             update_fields=(
                                 "lane",
@@ -165,20 +215,16 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                                 "automatic_candidate",
                                 "target_call_fingerprint",
                                 "due_since",
+                                "attempts",
                             )
                         )
                     else:
-                        new_due_since = (
-                            base_due_since
-                            if existing.status in _SETTLED_STATUSES
-                            else min(existing.due_since, base_due_since)
-                        )
                         existing.lane = due.lane
                         existing.priority_band = due.priority_band
                         existing.focus_date = due.focus_date
                         existing.automatic_candidate = due.automatic_candidate
                         existing.target_call_fingerprint = due.target_call_fingerprint
-                        existing.due_since = new_due_since
+                        existing.due_since = target_due_since
                         existing.status = ForecastUpdateStatus.PENDING
                         existing.available_at = now
                         existing.dispatched_at = None
@@ -308,14 +354,13 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
 
 
 def reconcile_forecast_updates(now: datetime) -> bool:
-    """Level-triggered sweep selecting only dirty plants or plants with unsettled update rows."""
-    unsettled = ForecastUpdateState.objects.filter(plant_id=OuterRef("pk")).filter(
-        Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
-        | claimable(ForecastUpdateStatus.RUNNING, now)
+    """Level-triggered sweep waking only dirty plants or plants with expired running leases."""
+    expired_running = ForecastUpdateState.objects.filter(plant_id=OuterRef("pk")).filter(
+        claimable(ForecastUpdateStatus.RUNNING, now)
     )
     plants = list(
         Plant.objects.active()
-        .filter(Q(forecast_updates_dirty_since__isnull=False) | Exists(unsettled))
+        .filter(Q(forecast_updates_dirty_since__isnull=False) | Exists(expired_running))
         .select_related("region", "current_configuration")
         .order_by("pk")
     )
