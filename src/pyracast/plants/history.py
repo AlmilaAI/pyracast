@@ -12,6 +12,7 @@ from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import RequestedMode
 from pyracast.plants.forecasting import require_resolution, with_latest_known_configuration
+from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.issued_forecasts import (
@@ -126,11 +127,24 @@ def plant_outlook(
         if mode == "best" and target_date >= today:
             raise ValidationError({"selection_mode": [UNEXPECTED]})
         with stored_data("plant", plant.pk, target_date, "outlook"):
-            extra_pending = (
+            extra_pending: set[tuple[datetime, datetime, str]] = (
                 set(pending_calls(plant, now, target_dates=(target_date,)))
-                if pending_calls is not None and plant.forecast_updates_dirty_since is not None
+                if target_date >= today
+                and pending_calls is not None
+                and plant.forecast_updates_dirty_since is not None
                 else set()
             )
+            lazy_pending: (
+                Collection[tuple[datetime, datetime, str]]
+                | Callable[[], Collection[tuple[datetime, datetime, str]]]
+            ) = (
+                extra_pending
+                if target_date >= today
+                or pending_calls is None
+                or plant.forecast_updates_dirty_since is None
+                else (lambda: pending_calls(plant, now, target_dates=(target_date,)))
+            )
+            has_incidents: list[bool] = []
             selections = chosen_days(
                 plant,
                 target_date,
@@ -139,7 +153,8 @@ def plant_outlook(
                 production=lambda day: production_total(plant, day, now),
                 mode=mode,
                 forecast_id=forecast_id,
-                extra_pending_calls=extra_pending,
+                extra_pending_calls=lazy_pending,
+                has_incidents_out=has_incidents,
             )
             chosen = selections[target_date]
             if chosen.issue is None and target_date >= today and prepare is not None:
@@ -152,6 +167,7 @@ def plant_outlook(
                 resolution_minutes=requested,
                 chosen=chosen,
                 as_issued=as_issued,
+                overlays=() if has_incidents and not has_incidents[0] else None,
             )
             outlook.update(
                 tenant_id=region.tenant_id,
@@ -212,6 +228,7 @@ def day_outlook(
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     chosen: Chosen,
     as_issued: bool = False,
+    overlays: tuple[IncidentEvidence, ...] | None = None,
 ) -> dict[str, object]:
     return method_outlook(
         plant,
@@ -223,4 +240,5 @@ def day_outlook(
         selection=chosen.selection,
         version=chosen.version,
         as_issued=as_issued,
+        overlays=overlays,
     )

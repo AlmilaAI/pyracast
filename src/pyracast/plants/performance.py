@@ -171,24 +171,28 @@ def production_comparison(
     zone = ZoneInfo(zone_name)
 
     with stored_data("plant", plant.pk, first, "comparison"):
-        extra_pending = (
-            pending_calls(plant, now, target_dates=tuple(production_totals))
+        lazy_pending = (
+            (lambda: pending_calls(plant, now, target_dates=tuple(production_totals)))
             if pending_calls is not None and plant.forecast_updates_dirty_since is not None
             else ()
         )
         has_incidents: list[bool] = []
+        has_live: list[bool] = []
+        intervals_by_key: dict[tuple[int, int | None], list[dict[str, Any]]] = {}
         available = issue_options(
             plant.pk,
             tuple(production_totals),
             known_by=now,
             today=today,
             include_retrospective=True,
-            extra_pending_calls=extra_pending,
+            extra_pending_calls=lazy_pending,
             has_incidents_expr=has_incident_revisions(plant.pk, now),
             has_incidents_out=has_incidents,
+            has_live_out=has_live,
+            out_intervals=intervals_by_key,
         )
         overlays_by_day: dict[date, tuple[IncidentEvidence, ...]] = {}
-        if production.days and (not has_incidents or has_incidents[0]):
+        if production.days and has_live and has_live[0] and has_incidents and has_incidents[0]:
             range_start, _ = local_day_bounds(production.days[0].date, zone_name)
             _, range_end = local_day_bounds(production.days[-1].date, zone_name)
             all_overlays = overlay_records(plant.pk, range_start, range_end, now)
@@ -208,7 +212,11 @@ def production_comparison(
         if forecast_time is None and day_overlays and len(options) > 1:
             spans = tuple((row.starts_at, row.ends_at) for row in day_overlays)
             scored_opts, scored_prod = scored_outage_day_inputs(
-                plant, production_by_day[day], options, spans
+                plant,
+                production_by_day[day],
+                options,
+                spans,
+                preloaded_intervals=intervals_by_key,
             )
             picked_id = choose(
                 scored_opts,

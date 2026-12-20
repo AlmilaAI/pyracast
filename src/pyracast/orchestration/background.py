@@ -12,7 +12,9 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import holding
 from pyracast.method_forecasts.background_admission import BackgroundKind, quiet
 from pyracast.method_forecasts.background_candidates import (
+    has_affordable_weather,
     has_background_candidates,
+    pending_dispatch_kinds,
     ranked_background_candidates,
     reserve_background_candidate,
 )
@@ -26,9 +28,11 @@ def dispatch_forward_forecast_updates(
     actor: Actor[[int], None], *, now: datetime | None = None
 ) -> int:
     moment = timezone.now() if now is None else now
-    if in_pre_morning_quiet(moment) or live_work_open(moment):
+    if in_pre_morning_quiet(moment):
         return 0
     if not ready_forward_forecast_updates(moment).exists():
+        return 0
+    if live_work_open(moment):
         return 0
     with transaction.atomic():
         if not try_forward_update_lock():
@@ -70,11 +74,9 @@ def dispatch_forward_forecast_updates(
         return 1
 
 
-def dispatch_background(
+def _dispatch_background_locked(
     actors: Mapping[BackgroundKind, Actor[[int], None]], *, now: datetime | None = None
 ) -> int:
-    if not has_background_candidates():
-        return 0
     with transaction.atomic():
         if not try_admission_lock():
             return 0
@@ -88,3 +90,27 @@ def dispatch_background(
                     return 1
                 transaction.set_rollback(True)
     return 0
+
+
+def dispatch_background(
+    actors: Mapping[BackgroundKind, Actor[[int], None]], *, now: datetime | None = None
+) -> int:
+    if not has_background_candidates(now):
+        return 0
+    return _dispatch_background_locked(actors, now=now)
+
+
+def dispatch_background_phase(
+    forward_actor: Actor[[int], None],
+    actors: Mapping[BackgroundKind, Actor[[int], None]],
+    *,
+    now: datetime | None = None,
+) -> int:
+    moment = timezone.now() if now is None else now
+    kinds = pending_dispatch_kinds(moment)
+    published = 0
+    if "forward" in kinds:
+        published += dispatch_forward_forecast_updates(forward_actor, now=moment)
+    if "background" in kinds or ("weather" in kinds and has_affordable_weather(moment)):
+        published += _dispatch_background_locked(actors, now=moment)
+    return published

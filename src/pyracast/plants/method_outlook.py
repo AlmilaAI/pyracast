@@ -55,6 +55,7 @@ def issue_figure_source(
     version: MethodIssueVersion | None = None,
     *,
     include_steps: bool = True,
+    include_outage_scenarios: bool = True,
 ) -> IssueFigureSource:
     if version is None:
         return IssueFigureSource(
@@ -63,7 +64,7 @@ def issue_figure_source(
             issued_at=issue.issued_at,
             payloads=issue.payloads,
             steps=issue.steps if include_steps else None,
-            outage_scenarios=issue.outage_scenarios,
+            outage_scenarios=issue.outage_scenarios if include_outage_scenarios else None,
         )
     return IssueFigureSource(
         issue_id=issue.pk,
@@ -142,7 +143,7 @@ def retrospective_value(
     issue: MethodIssue, resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
 ) -> dict[str, Any]:
     require_resolution(resolution_minutes)
-    source = issue_figure_source(issue, include_steps=False)
+    source = issue_figure_source(issue, include_steps=False, include_outage_scenarios=False)
     with decoding("method_issue", source.issue_id):
         _, result = _decode_issue_result(source, resolution_minutes)
         return result
@@ -184,7 +185,11 @@ def _current_issue(
     tuple[PowerInterval, ...],
 ]:
     require_resolution(resolution_minutes)
-    figure = issue_figure_source(source) if isinstance(source, MethodIssue) else source
+    figure = (
+        issue_figure_source(source, include_outage_scenarios=False)
+        if isinstance(source, MethodIssue)
+        else source
+    )
     with decoding("method_issue", figure.issue_id):
         served_minutes, result, public_issue = _issue_result(figure, resolution_minutes)
         hourly_steps = _issue_steps(figure.steps)
@@ -201,7 +206,7 @@ def overlay_method_figure(
     *,
     version: MethodIssueVersion | None = None,
 ) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
-    source = issue_figure_source(issue, version)
+    source = issue_figure_source(issue, version, include_outage_scenarios=False)
     served_minutes, stored, public_issue, hourly_steps, scenario_steps = _current_issue(
         source, resolution_minutes
     )
@@ -243,6 +248,7 @@ def method_outlook(
     selection: ForecastSelection | None,
     version: MethodIssueVersion | None = None,
     as_issued: bool = False,
+    overlays: tuple[IncidentEvidence, ...] | None = None,
 ) -> dict[str, Any]:
     require_resolution(resolution_minutes)
     if issue is None:
@@ -255,7 +261,8 @@ def method_outlook(
         )
     else:
         served_minutes, stored, public_issue, hourly_steps, scenario_steps = _current_issue(
-            issue_figure_source(issue, active_version), resolution_minutes
+            issue_figure_source(issue, active_version, include_outage_scenarios=False),
+            resolution_minutes,
         )
         scenario = None
         overlay_source = (served_minutes, hourly_steps, scenario_steps)
@@ -291,7 +298,11 @@ def method_outlook(
             capacity_for_source(issue, active_version),
             hourly_steps=hourly_steps if served_minutes == 15 else None,
         )
-        incidents = overlay_records(plant.pk, scenario_steps[0].start, scenario_steps[-1].end, now)
+        incidents = (
+            overlay_records(plant.pk, scenario_steps[0].start, scenario_steps[-1].end, now)
+            if overlays is None
+            else overlays
+        )
         outlook["outage_scenario"] = incident_scenario(
             outlook,
             target_date,

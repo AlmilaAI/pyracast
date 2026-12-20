@@ -4,7 +4,7 @@ from datetime import datetime
 from itertools import islice
 from typing import Any, cast
 
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import CharField, Exists, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.utils import timezone
 
 from pyracast.accounts.fairness import band, rotation
@@ -339,47 +339,95 @@ def reserve_background_candidate(
     return True
 
 
-def has_background_candidates() -> bool:
-    now = timezone.now()
+def pending_dispatch_kinds(now: datetime | None = None) -> set[str]:
+    moment = timezone.now() if now is None else now
     weather = (
-        ready_weather(now)
+        ready_weather(moment)
         .order_by()
-        .values("pk")
-        .union(_ready_weather_extensions(now).order_by().values("pk"), all=True)
+        .annotate(kind=Value("weather", output_field=CharField()))
+        .values("kind")[:1]
     )
-    if weather.exists() and (
-        next(_weather_candidates(now), None) is not None
-        or next(_extension_candidates(now), None) is not None
-    ):
-        return True
-    production = MeterRequirement.objects.filter(
-        background=True, period__collection__status=CollectionState.ACTIVE, status__in=OPEN
+    extensions = (
+        _ready_weather_extensions(moment)
+        .order_by()
+        .annotate(kind=Value("weather", output_field=CharField()))
+        .values("kind")[:1]
     )
-    imports = ProductionImportJob.objects.filter(
-        status__in=(
-            ImportStatus.UPLOADED,
-            ImportStatus.QUEUED,
-            ImportStatus.ANALYSING,
-            ImportStatus.WRITING,
+    production = (
+        MeterRequirement.objects.filter(
+            background=True, period__collection__status=CollectionState.ACTIVE, status__in=OPEN
         )
+        .order_by()
+        .annotate(kind=Value("background", output_field=CharField()))
+        .values("kind")[:1]
     )
-    units = RetrospectiveUnit.objects.exclude(status=UnitStatus.DONE)
-    forecast_updates = ForecastUpdateState.objects.filter(
-        lane=ForecastUpdateLane.BACKGROUND,
-        status__in=(
-            ForecastUpdateStatus.PENDING,
-            ForecastUpdateStatus.RUNNING,
-            ForecastUpdateStatus.RETRY,
-        ),
+    imports = (
+        ProductionImportJob.objects.filter(
+            status__in=(
+                ImportStatus.UPLOADED,
+                ImportStatus.QUEUED,
+                ImportStatus.ANALYSING,
+                ImportStatus.WRITING,
+            )
+        )
+        .order_by()
+        .annotate(kind=Value("background", output_field=CharField()))
+        .values("kind")[:1]
     )
-    return (
-        imports.order_by()
-        .values("pk")
-        .union(
-            production.order_by().values("pk"),
-            forecast_updates.order_by().values("pk"),
-            units.order_by().values("pk"),
+    units = (
+        RetrospectiveUnit.objects.exclude(status=UnitStatus.DONE)
+        .order_by()
+        .annotate(kind=Value("background", output_field=CharField()))
+        .values("kind")[:1]
+    )
+    bg_updates = (
+        ForecastUpdateState.objects.filter(
+            lane=ForecastUpdateLane.BACKGROUND,
+            status__in=(
+                ForecastUpdateStatus.PENDING,
+                ForecastUpdateStatus.RUNNING,
+                ForecastUpdateStatus.RETRY,
+            ),
+        )
+        .order_by()
+        .annotate(kind=Value("background", output_field=CharField()))
+        .values("kind")[:1]
+    )
+    fwd_updates = (
+        ForecastUpdateState.objects.filter(
+            lane=ForecastUpdateLane.FORWARD,
+            status__in=(
+                ForecastUpdateStatus.PENDING,
+                ForecastUpdateStatus.RUNNING,
+                ForecastUpdateStatus.RETRY,
+            ),
+        )
+        .order_by()
+        .annotate(kind=Value("forward", output_field=CharField()))
+        .values("kind")[:1]
+    )
+    return set(
+        imports.union(
+            weather,
+            extensions,
+            production,
+            bg_updates,
+            fwd_updates,
+            units,
             all=True,
-        )
-        .exists()
+        ).values_list("kind", flat=True)
     )
+
+
+def has_affordable_weather(now: datetime | None = None) -> bool:
+    moment = timezone.now() if now is None else now
+    return (
+        next(_weather_candidates(moment), None) is not None
+        or next(_extension_candidates(moment), None) is not None
+    )
+
+
+def has_background_candidates(now: datetime | None = None) -> bool:
+    moment = timezone.now() if now is None else now
+    kinds = pending_dispatch_kinds(moment)
+    return "background" in kinds or ("weather" in kinds and has_affordable_weather(moment))

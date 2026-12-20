@@ -1,6 +1,7 @@
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
@@ -20,7 +21,7 @@ from pyracast.forecasts.selection import (
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import hourly_forecast_values
-from pyracast.plants.incident_forecasts import overlay_records
+from pyracast.plants.incident_forecasts import has_incident_revisions, overlay_records
 from pyracast.plants.intervals import sum_tiled_energy, tile_exact
 from pyracast.plants.issued_forecasts import issue_options, issues_by_id, versions_by_id
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
@@ -73,6 +74,8 @@ def scored_outage_day_inputs(
     prod_day: NativeProductionDay,
     options: tuple[ForecastOption, ...],
     spans: Sequence[tuple[datetime, datetime | None]],
+    *,
+    preloaded_intervals: Mapping[tuple[int, int | None], Sequence[Mapping[str, Any]]] | None = None,
 ) -> tuple[tuple[ForecastOption, ...], float | None]:
     """Compute scored-daylight-hour sums for candidate forecasts and actuals on an outage day."""
     windows = tuple(
@@ -131,20 +134,29 @@ def scored_outage_day_inputs(
     if not scored_actuals:
         return options, None
 
-    issue_map = issues_by_id(plant.pk, {opt.forecast_id for opt in options})
-    ver_ids = {opt.version_id for opt in options if opt.version_id is not None}
-    ver_map = versions_by_id(plant.pk, ver_ids) if ver_ids else {}
+    if preloaded_intervals is not None:
+        issue_map: dict[int, MethodIssue] = {}
+        ver_map: dict[int, MethodIssueVersion] = {}
+    else:
+        issue_map = issues_by_id(plant.pk, {opt.forecast_id for opt in options})
+        ver_ids = {opt.version_id for opt in options if opt.version_id is not None}
+        ver_map = versions_by_id(plant.pk, ver_ids) if ver_ids else {}
 
     scored_options: list[ForecastOption] = []
     for opt in options:
-        issue = issue_map.get(opt.forecast_id)
-        if issue is None:
-            scored_options.append(opt)
-            continue
-        version = ver_map.get(opt.version_id) if opt.version_id is not None else None
-        payloads = version.payloads if version is not None else issue.payloads
-        hourly_payload = payloads.get("60") if isinstance(payloads, dict) else None
-        intervals = hourly_payload.get("intervals") if isinstance(hourly_payload, dict) else None
+        if preloaded_intervals is not None:
+            intervals = preloaded_intervals.get((opt.forecast_id, opt.version_id))
+        else:
+            issue = issue_map.get(opt.forecast_id)
+            if issue is None:
+                scored_options.append(opt)
+                continue
+            version = ver_map.get(opt.version_id) if opt.version_id is not None else None
+            payloads = version.payloads if version is not None else issue.payloads
+            hourly_payload = payloads.get("60") if isinstance(payloads, dict) else None
+            intervals = (
+                hourly_payload.get("intervals") if isinstance(hourly_payload, dict) else None
+            )
         if not isinstance(intervals, list):
             scored_options.append(replace(opt, total_mwh=None))
             continue
@@ -170,6 +182,8 @@ def _outage_day_distance_inputs(
     options: tuple[ForecastOption, ...],
     spans: Sequence[tuple[datetime, datetime | None]],
     now: datetime,
+    *,
+    preloaded_intervals: Mapping[tuple[int, int | None], Sequence[Mapping[str, Any]]] | None = None,
 ) -> tuple[tuple[ForecastOption, ...], float | None]:
     try:
         prod = native_production_days(plant, target, target, now)
@@ -177,7 +191,9 @@ def _outage_day_distance_inputs(
         return options, None
     if not prod.days:
         return options, None
-    return scored_outage_day_inputs(plant, prod.days[0], options, spans)
+    return scored_outage_day_inputs(
+        plant, prod.days[0], options, spans, preloaded_intervals=preloaded_intervals
+    )
 
 
 def chosen_days(
@@ -190,7 +206,9 @@ def chosen_days(
     mode: RequestedMode = "auto",
     forecast_id: int | None = None,
     at: time | None = None,
-    extra_pending_calls: Collection[tuple[datetime, datetime, str]] = (),
+    extra_pending_calls: Collection[tuple[datetime, datetime, str]]
+    | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
+    has_incidents_out: list[bool] | None = None,
 ) -> dict[date, Chosen]:
     days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
     if not days:
@@ -198,22 +216,35 @@ def chosen_days(
     today = plant_today(plant, now)
     zone_name = plant.region.timezone
     zone = ZoneInfo(zone_name)
+    has_incidents: list[bool] = []
+    intervals_by_key: dict[tuple[int, int | None], list[dict[str, Any]]] = {}
     available = issue_options(
         plant.pk,
         days,
         known_by=now,
         today=today,
         extra_pending_calls=extra_pending_calls,
+        has_incidents_expr=has_incident_revisions(plant.pk, now),
+        has_incidents_out=has_incidents,
+        out_intervals=intervals_by_key,
     )
+    if has_incidents_out is not None and has_incidents:
+        has_incidents_out.append(has_incidents[0])
 
-    past_days = [d for d in days if d < today]
+    multi_past_days = [d for d in days if d < today and len(available.get(d, ())) > 1]
     outage_spans_by_day: dict[date, list[tuple[datetime, datetime | None]]] = {}
-    if past_days and forecast_id is None and at is None:
-        range_start, _ = local_day_bounds(min(past_days), zone_name)
-        _, range_end = local_day_bounds(max(past_days), zone_name)
+    if (
+        multi_past_days
+        and forecast_id is None
+        and at is None
+        and has_incidents
+        and has_incidents[0]
+    ):
+        range_start, _ = local_day_bounds(min(multi_past_days), zone_name)
+        _, range_end = local_day_bounds(max(multi_past_days), zone_name)
         overlays = overlay_records(plant.pk, range_start, range_end, now)
         if overlays:
-            for target in past_days:
+            for target in multi_past_days:
                 d_start, d_end = local_day_bounds(target, zone_name)
                 day_spans = [
                     (row.starts_at, row.ends_at)
@@ -237,7 +268,12 @@ def chosen_days(
                 and len(options) > 1
             ):
                 scored_opts, scored_prod = _outage_day_distance_inputs(
-                    plant, target, options, outage_spans_by_day[target], now
+                    plant,
+                    target,
+                    options,
+                    outage_spans_by_day[target],
+                    now,
+                    preloaded_intervals=intervals_by_key,
                 )
                 picked = choose(
                     scored_opts,

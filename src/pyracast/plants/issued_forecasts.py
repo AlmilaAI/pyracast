@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import reduce
@@ -8,7 +8,18 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 from zoneinfo import ZoneInfo
 
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import (
+    Case,
+    Exists,
+    F,
+    JSONField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.functions import Coalesce
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
@@ -198,11 +209,22 @@ def issued_days(
 
 
 def _version_summary_rows(
-    plant_id: int, issue_ids: Collection[int], known_by: datetime
+    plant_id: int,
+    issue_ids: Collection[int],
+    known_by: datetime,
+    *,
+    include_intervals: bool = False,
 ) -> dict[int, list[Any]]:
     if not issue_ids:
         return {}
     hourly = KeyTransform("60", "payloads")
+    annotations: dict[str, Any] = {
+        "daylight": KeyTransform("daylight", hourly),
+        "complete": KeyTransform("complete", hourly),
+        "energy_mwh": KeyTransform("energy_mwh", hourly),
+    }
+    if include_intervals:
+        annotations["hourly_intervals"] = KeyTransform("intervals", hourly)
     rows = (
         MethodIssueVersion.objects.filter(
             plant_id=plant_id,
@@ -210,11 +232,7 @@ def _version_summary_rows(
             committed_at__lte=known_by,
         )
         .only("id", "issue_id", "version_number", "day_fingerprint", "committed_at")
-        .annotate(
-            daylight=KeyTransform("daylight", hourly),
-            complete=KeyTransform("complete", hourly),
-            energy_mwh=KeyTransform("energy_mwh", hourly),
-        )
+        .annotate(**annotations)
         .order_by("issue_id", "-version_number")
     )
     by_issue: dict[int, list[Any]] = defaultdict(list)
@@ -322,9 +340,12 @@ def issue_options(
     known_by: datetime,
     today: date,
     include_retrospective: bool = False,
-    extra_pending_calls: Collection[tuple[datetime, datetime, str]] = (),
+    extra_pending_calls: Collection[tuple[datetime, datetime, str]]
+    | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
     has_incidents_expr: Any | None = None,
     has_incidents_out: list[bool] | None = None,
+    has_live_out: list[bool] | None = None,
+    out_intervals: dict[tuple[int, int | None], list[dict[str, Any]]] | None = None,
 ) -> dict[date, tuple[ForecastOption, ...]]:
     hourly = KeyTransform("60", "payloads")
     candidates = _eligible_issues(plant_id, known_by).filter(
@@ -350,6 +371,15 @@ def issue_options(
     }
     if has_incidents_expr is not None:
         annotations["has_incidents"] = has_incidents_expr
+        if out_intervals is not None:
+            annotations["hourly_intervals"] = Case(
+                When(
+                    Q(target_date__lt=today, origin=MethodIssueOrigin.LIVE) & has_incidents_expr,
+                    then=KeyTransform("intervals", hourly),
+                ),
+                default=Value(None),
+                output_field=JSONField(),
+            )
     issues = list(
         candidates.select_related("configuration")
         .filter(target_date__in=target_dates)
@@ -367,24 +397,40 @@ def issue_options(
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
     )
     if not issues:
+        if has_live_out is not None:
+            has_live_out.append(False)
         return {}
+    has_inc = bool(getattr(issues[0], "has_incidents", True))
     if has_incidents_expr is not None and has_incidents_out is not None:
-        has_incidents_out.append(bool(getattr(issues[0], "has_incidents", True)))
+        has_incidents_out.append(has_inc)
 
     live_ids = [row.pk for row in issues if row.origin == MethodIssueOrigin.LIVE]
+    if has_live_out is not None:
+        has_live_out.append(bool(live_ids))
     versioned_live_ids = [
         row.pk
         for row in issues
         if row.origin == MethodIssueOrigin.LIVE and getattr(row, "has_versions", False)
     ]
     versions_by_issue = (
-        _version_summary_rows(plant_id, versioned_live_ids, known_by) if versioned_live_ids else {}
+        _version_summary_rows(
+            plant_id,
+            versioned_live_ids,
+            known_by,
+            include_intervals=out_intervals is not None and has_inc,
+        )
+        if versioned_live_ids
+        else {}
     )
 
     refusals_by_issue: dict[int, list[tuple[str, datetime]]] = defaultdict(list)
-    pending_calls: set[tuple[datetime, datetime, str]] = set(extra_pending_calls)
+    pending_calls: set[tuple[datetime, datetime, str]] = set()
     has_past = any(row.target_date < today for row in issues)
     if versions_by_issue and has_past:
+        resolved_extra = (
+            extra_pending_calls() if callable(extra_pending_calls) else extra_pending_calls
+        )
+        pending_calls.update(resolved_extra)
         for issue_id, day_fp, recorded_at in MethodIssueRefusal.objects.filter(
             plant_id=plant_id,
             issue_id__in=live_ids,
@@ -419,11 +465,16 @@ def issue_options(
                 )
                 for row in day_issues
             ]
-        options = [
-            opt
-            for row, version in pairs
-            if (opt := _option_for_candidate(plant_id, row, version, cutoffs)) is not None
-        ]
+        options: list[ForecastOption] = []
+        for row, version in pairs:
+            opt = _option_for_candidate(plant_id, row, version, cutoffs)
+            if opt is not None:
+                options.append(opt)
+                if out_intervals is not None and day < today:
+                    source = version if version is not None else row
+                    raw_intervals = getattr(source, "hourly_intervals", None)
+                    if isinstance(raw_intervals, list):
+                        out_intervals[(opt.forecast_id, opt.version_id)] = raw_intervals
         if options:
             by_day[day] = tuple(options)
     return by_day

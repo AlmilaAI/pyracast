@@ -53,8 +53,10 @@ def comparison_figure(
     try:
         public_issue: Issue | None = None
         scenario: dict[str, Any] | None = None
-        if overlays and plant is not None and now is not None:
-            result, live_issue, scenario = overlay_method_figure(
+        if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
+            result = retrospective_value(issue, resolution_minutes)
+        elif overlays and plant is not None and now is not None:
+            result, public_issue, scenario = overlay_method_figure(
                 plant,
                 issue,
                 resolution_minutes,
@@ -62,10 +64,6 @@ def comparison_figure(
                 overlays,
                 version=active_version,
             )
-            if issue.origin != MethodIssueOrigin.RETROSPECTIVE:
-                public_issue = live_issue
-        elif issue.origin == MethodIssueOrigin.RETROSPECTIVE:
-            result = retrospective_value(issue, resolution_minutes)
         else:
             result, public_issue, _ = past_method_issue(
                 issue, resolution_minutes, version=active_version
