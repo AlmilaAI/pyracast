@@ -1084,7 +1084,6 @@ class ProductionProviderOutput(serializers.Serializer[dict[str, Any]]):
 
 
 class ProductionIntervalOutput(serializers.Serializer[dict[str, Any]]):
-    has_quarters = serializers.BooleanField(required=False)
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField()
     observation = ObservationOutput(allow_null=True)

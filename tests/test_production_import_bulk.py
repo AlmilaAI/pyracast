@@ -478,3 +478,253 @@ def test_import_after_a_code_switch_does_not_displace_pre_meter_values(
     review = screen.deliver().review
     assert review["displaced_earlier_entered"] == 0
     assert screen.finish().progress["written"] == 120 // minutes
+
+
+def test_import_review_blocks_partial_edits_over_hidden_protected_hours_and_heals_when_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from tests.support.meter_periods import record_settlement_identity
+    from tests.support.metering import connect
+    from tests.support.settlement_calibration import settlement
+
+    screen = Screen(monkeypatch, label="hidden-protected")
+    h08 = datetime(2026, 11, 1, 8, tzinfo=LOCAL)
+    h08_30 = h08 + timedelta(minutes=30)
+    h09 = datetime(2026, 11, 1, 9, tzinfo=LOCAL)
+    h09_30 = h09 + timedelta(minutes=30)
+
+    # Run-0 60m hour at 09:00-10:00.
+    write(screen.system, screen.plant, [edit(h09, 2.0)])
+    conn = connect(screen.plant, screen.system.admin)
+    record_settlement_identity(conn, 77)
+    screen.plant.refresh_from_db()
+    cfg = screen.plant.current_configuration
+    assert cfg is not None
+    settlement(
+        conn,
+        cfg,
+        h08.date(),
+        source_kind="settlement_injection",
+        value=3,
+        identity={"id": conn.settlement_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+    # Legacy partially masked halves in active run (code_run=1) hiding provider on h08
+    # and run-0 on h09.
+    for slot in (h08, h09):
+        ProductionObservation.objects.create(
+            plant=screen.plant,
+            configuration=cfg,
+            code_run=cfg.code_run,
+            measurement_basis=cfg.measurement_basis,
+            starts_at=slot,
+            ends_at=slot + timedelta(minutes=30),
+            energy_mwh=Decimal("1.000000"),
+            quality="valid",
+            source="operator",
+            recorded_by=screen.system.member,
+        )
+
+    # Partial 30m CSV modifying only the first half of each hour must be refused at review.
+    screen.upload(history([(h08, 20), (h09, 20)], minutes=30), "partial.csv")
+    refused_job = screen.deliver()
+    assert refused_job.review["questions"] == []
+    assert refused_job.status == "refused", refused_job.review
+    assert refused_job.review["refused_by_reason"] == {"partial_interval_overlap": 2}
+
+    # Providing both halves heals both hours and commits cleanly.
+    screen.upload(
+        history([(h08, 20), (h08_30, 20), (h09, 20), (h09_30, 20)], minutes=30), "complete.csv"
+    )
+    reviewed = screen.deliver()
+    assert reviewed.status == "review"
+    assert reviewed.review["refused"] == 0
+    assert screen.finish().progress["written"] == 4
+
+
+@pytest.mark.parametrize("error_kind", ["coverage", "overlapping"])
+def test_import_worker_stops_cleanly_on_commit_validation_errors(
+    monkeypatch: pytest.MonkeyPatch, error_kind: str
+) -> None:
+    from decimal import Decimal
+
+    from django.core.exceptions import ValidationError
+
+    from pyracast.errors import DomainError, ErrorCode
+    from pyracast.plants import production_import_runtime, production_import_writes
+    from pyracast.plants.production_changes import OVERLAPPING, verify_coverage
+    from tests.support.metering import connect
+
+    screen = Screen(monkeypatch, label=f"stop-{error_kind}")
+    h08 = datetime(2026, 11, 1, 8, tzinfo=LOCAL)
+    h08_30 = h08 + timedelta(minutes=30)
+    h09 = h08 + timedelta(hours=1)
+
+    if error_kind == "overlapping":
+        # Prove the OVERLAPPING branch of verify_coverage directly: 60m on-grid write
+        # partially overlapping a legacy shifted code_run=0 08:30-09:30 row raises OVERLAPPING.
+        cfg0 = screen.plant.current_configuration
+        assert cfg0 is not None
+        ProductionObservation.objects.create(
+            plant=screen.plant,
+            configuration=cfg0,
+            code_run=0,
+            measurement_basis=cfg0.measurement_basis,
+            starts_at=h08_30,
+            ends_at=h08_30 + timedelta(hours=1),
+            energy_mwh=Decimal("1.500000"),
+            quality="valid",
+            source="operator",
+            recorded_by=screen.system.member,
+        )
+        connect(screen.plant, screen.system.admin)
+        screen.plant.refresh_from_db()
+        cfg1 = screen.plant.current_configuration
+        assert cfg1 is not None
+        prepared = production_changes.prepare_production_changes(
+            cfg1,
+            "MWh",
+            [production_changes.ProductionChange(h08, h09, None, "set", Decimal("2.0"))],
+            check_coverage=False,
+        )
+        with pytest.raises(ValidationError) as overlap_err:
+            verify_coverage(cfg1, prepared, now=NOW)
+        assert overlap_err.value.messages == [str(OVERLAPPING)]
+
+    # Seed an existing 60m head on h10 so Step 1 of commit_chunk writes a revert before failing.
+    h10 = datetime(2026, 11, 1, 10, tzinfo=LOCAL)
+    existing_id = write(screen.system, screen.plant, [edit(h10, 2.0)])["ids"][0]
+    screen.upload(
+        history([(h10 + i * timedelta(minutes=15), 20) for i in range(4)], minutes=15),
+        f"fail-{error_kind}.csv",
+    )
+    reviewed = screen.deliver()
+    assert reviewed.status == "review", reviewed.review
+    screen.post("confirm")
+
+    real_commit = production_import_writes.commit_chunk
+
+    def failing_commit(job: Any, chunk: Any, changes: Any) -> None:
+        real_commit(job, chunk, changes)
+        if error_kind == "coverage":
+            raise DomainError(ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE, field="changes")
+        raise ValidationError(OVERLAPPING)
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(production_import_runtime, "commit_chunk", failing_commit)
+        stopped = screen.deliver()
+
+    assert stopped.status == "stopped"
+    assert stopped.stop_reason == "revisions_changed"
+    assert stopped.lease_token is None
+    assert stopped.file_bytes is None
+    # Chunk rollback restored the original head and created no ProductionImport.
+    assert ProductionObservation.objects.get(pk=existing_id).is_current is True
+    assert ProductionImport.objects.filter(plant=screen.plant).count() == 0
+
+
+def test_on_grid_import_replaces_legacy_shifted_hourly_observation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    screen = Screen(monkeypatch, label="shifted-replace")
+    cfg = screen.plant.current_configuration
+    assert cfg is not None
+    h08 = datetime(2026, 11, 1, 8, tzinfo=LOCAL)
+    h08_30 = h08 + timedelta(minutes=30)
+    h09 = h08 + timedelta(hours=1)
+
+    legacy = ProductionObservation.objects.create(
+        plant=screen.plant,
+        configuration=cfg,
+        code_run=cfg.code_run,
+        measurement_basis=cfg.measurement_basis,
+        starts_at=h08_30,
+        ends_at=h08_30 + timedelta(hours=1),
+        energy_mwh=Decimal("1.500000"),
+        quality="valid",
+        source="operator",
+        recorded_by=screen.system.member,
+    )
+
+    h10 = datetime(2026, 11, 1, 10, tzinfo=LOCAL)
+    h11 = datetime(2026, 11, 1, 11, tzinfo=LOCAL)
+    untouched = ProductionObservation.objects.create(
+        plant=screen.plant,
+        configuration=cfg,
+        code_run=cfg.code_run,
+        measurement_basis=cfg.measurement_basis,
+        starts_at=h10,
+        ends_at=h10 + timedelta(hours=1),
+        energy_mwh=Decimal("4.000000"),
+        quality="valid",
+        source="operator",
+        recorded_by=screen.system.member,
+    )
+
+    screen.upload(history([(h08, 2), (h09, 3), (h11, 5)], minutes=60), "ongrid.csv")
+    reviewed = screen.deliver()
+    assert reviewed.status == "review"
+    assert reviewed.review["refused"] == 0
+    finished = screen.finish()
+    assert finished.progress["written"] == 3
+    assert ProductionObservation.objects.get(pk=legacy.pk).is_current is False
+    assert ProductionObservation.objects.get(pk=untouched.pk).is_current is True
+    assert (
+        ProductionObservation.objects.filter(
+            plant=screen.plant, is_current=True, is_reverted=False
+        ).count()
+        == 4
+    )
+
+
+@pytest.mark.parametrize(
+    ("unit_header", "cells"),
+    [
+        ("Actual (MWh)", ("0.312500", "0.312500", "0.312500", "0.312500")),
+        ("Actual (MWh)", ("0.3125", "0.3125", "0.3125", "0.3125")),
+        ("Actual (kWh)", ("312.500", "312.500", "312.500", "312.500")),
+        ("Actual (kWh)", ("312.5", "312.5", "312.5", "312.5")),
+    ],
+)
+def test_quarter_hour_csv_export_round_trips_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+    unit_header: str,
+    cells: tuple[str, str, str, str],
+) -> None:
+    from decimal import Decimal
+
+    screen = Screen(monkeypatch, label="quarter-roundtrip")
+    cfg = screen.plant.current_configuration
+    assert cfg is not None
+    h10 = datetime(2026, 11, 1, 10, tzinfo=LOCAL)
+    for i in range(4):
+        s = h10 + i * timedelta(minutes=15)
+        ProductionObservation.objects.create(
+            plant=screen.plant,
+            configuration=cfg,
+            code_run=cfg.code_run,
+            measurement_basis=cfg.measurement_basis,
+            starts_at=s,
+            ends_at=s + timedelta(minutes=15),
+            energy_mwh=Decimal("0.312500"),
+            quality="valid",
+            source="operator",
+            recorded_by=screen.system.member,
+        )
+
+    lines = [f"Start,End,{unit_header},Status,Source"]
+    for i, cell in enumerate(cells):
+        s = h10 + i * timedelta(minutes=15)
+        e = s + timedelta(minutes=15)
+        lines.append(f"{s.isoformat()},{e.isoformat()},{cell},Normal,operator")
+    csv_bytes = ("\r\n".join(lines) + "\r\n").encode()
+
+    screen.upload(csv_bytes, "quarters.csv")
+    reviewed = screen.deliver()
+    assert reviewed.review["questions"] == []
+    assert reviewed.review["refused"] == 0
+    assert reviewed.review["unchanged"] == 4
+    assert reviewed.review["writable"] == 0

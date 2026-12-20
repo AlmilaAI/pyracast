@@ -137,6 +137,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     unsupported_import_format: true,
     import_file_too_large: true,
     production_revision_changed: true,
+    production_partial_hour_coverage: true,
     production_plan_conflict: true,
     request_already_closed: true,
     request_conflict: true,

@@ -113,7 +113,7 @@ function productionDay(date: string, overrides: Row = {}) {
         ...interval,
         mwh: [0.25, 0.5, null][index],
         quality: ["valid", "curtailed", null][index],
-        source: ["epias", "manual <entry>", null][index],
+        source: ["settlement_injection", "realtime_generation", null][index],
         provisional: [false, true, null][index],
     }));
     return {
@@ -1239,16 +1239,16 @@ if (workerState === "figures")
                 expect(body).toContain('<p class="mark">Incomplete day</p>');
                 expect(body).toContain(totalText("Day total", "0.75"));
                 expect(tableRows(body)).toEqual([
-                    ["09:00–10:00", "0.250", "Valid", "epias", "—"],
+                    ["09:00–10:00", "0.250", "Valid", "UEVM", "—"],
                     [
                         "10:00–11:00",
                         "0.500",
                         "Curtailed",
-                        "manual &lt;entry&gt;",
+                        "Real-time",
                         "Provisional",
                     ],
                     ["11:00–12:00", "—", "—", "—", "—"],
-                    ["12:00–13:00", "9.000", "Invalid", "manual", "—"],
+                    ["12:00–13:00", "9.000", "Invalid", "Entered", "—"],
                 ]);
                 expect(body).toContain('aria-current="page">Production');
                 expect(body).toContain(
@@ -1272,7 +1272,7 @@ if (workerState === "figures")
                     "10:00–11:00",
                     "0,500",
                     "Kısıtlanmış",
-                    "manual &lt;entry&gt;",
+                    "Gerçek zamanlı",
                     "Geçici",
                 ]);
             });
@@ -1897,8 +1897,8 @@ if (workerState === "figures")
                     forecastDay("2026-11-11", {
                         rows: energyRows(
                             "2026-11-11T00:00:00Z",
-                            Array.from({ length: 53 }, () => 1),
-                            HOUR / 4,
+                            Array.from({ length: 105 }, () => 1),
+                            HOUR / 6,
                         ),
                     }),
                 ];
@@ -2007,8 +2007,8 @@ if (workerState === "figures")
             test("shows a day of the most rows a local day has", async () => {
                 const rows = energyRows(
                     "2026-10-24T22:00:00Z",
-                    Array.from({ length: 52 }, () => 1),
-                    HOUR / 2,
+                    Array.from({ length: 104 }, () => 1),
+                    HOUR / 4,
                 );
                 const body = await savedPage(
                     plantAddress("forecast", "2026-10-25"),
@@ -2027,7 +2027,7 @@ if (workerState === "figures")
                         ],
                     }),
                 );
-                expect(tableRows(body)).toHaveLength(52);
+                expect(tableRows(body)).toHaveLength(104);
             });
 
             test("shows a day at the edge of each rule of the format", async () => {
@@ -3019,4 +3019,159 @@ test("saved forecast and production pages render fixed hourly decimals and exact
             language === "en" ? "1.00" : "1,00",
         );
     }
+});
+
+test("renders quarter-hour production days up to 104 rows in closed hour groups and localizes sources", async () => {
+    const q = HOUR / 4;
+    const makeQuarterRows = (
+        startIso: string,
+        count: number,
+        source = "manual",
+    ) => {
+        const startMs = Date.parse(startIso);
+        return Array.from({ length: count }, (_, idx) => ({
+            start: emitted(startMs + idx * q),
+            end: emitted(startMs + (idx + 1) * q),
+            mwh: idx === 1 ? null : idx === 5 ? 0.25 : 0.25,
+            quality: idx === 1 ? null : idx === 5 ? "invalid" : "valid",
+            source:
+                idx === 1
+                    ? null
+                    : idx === 0
+                      ? "settlement_injection"
+                      : idx === 2
+                        ? "realtime_generation"
+                        : idx === 3
+                          ? "unknown_provider_key"
+                          : source,
+            provisional: idx === 1 ? null : idx === 2,
+        }));
+    };
+
+    for (const [date, timezone, startIso, count] of [
+        ["2026-11-09", "UTC", "2026-11-09T00:00:00Z", 96],
+        ["2026-03-29", "Europe/Berlin", "2026-03-28T23:00:00Z", 92],
+        ["2026-10-25", "Europe/Berlin", "2026-10-24T22:00:00Z", 100],
+        ["2026-10-25", "Antarctica/Troll", "2026-10-24T22:00:00Z", 104],
+    ] as const) {
+        const body = await savedPage(
+            plantAddress("production", date),
+            copy({
+                holder: holder({ language: "tr" }),
+                plants: [plant({ readOn: "2026-11-12", timezone })],
+                days: [
+                    productionDay(date, {
+                        timezone,
+                        total_mwh: null,
+                        complete: false,
+                        rows: makeQuarterRows(startIso, count, "operator"),
+                    }),
+                ],
+            }),
+        );
+        expect(shownDay(body), `${timezone} ${count}`).toBe(date);
+        // Closed-by-default <details class="hour-group"> blocks outside <table> (1 per hour).
+        const detailsMatches =
+            body.match(/<details class="hour-group">/g) ?? [];
+        expect(detailsMatches, `${timezone} ${count}`).toHaveLength(count / 4);
+        expect(body).not.toContain('<details class="hour-group" open');
+        // Never nest <details> inside <table>.
+        for (const tableHtml of body.match(/<table>[\s\S]*?<\/table>/g) ?? []) {
+            expect(tableHtml).not.toContain("<details");
+        }
+        // First hour (missing 2nd quarter) and second hour (invalid 2nd quarter) show "Eksik".
+        expect(body).toContain("Eksik");
+        // Turkish page localizes every known source key and maps unknown keys to "—"; never raw keys.
+        const cells = tableRows(body);
+        expect(cells).toHaveLength(count);
+        expect(cells[0]?.[3]).toBe("UEVM");
+        expect(cells[1]?.[3]).toBe("—");
+        expect(cells[2]?.[3]).toBe("Gerçek zamanlı");
+        expect(cells[3]?.[3]).toBe("—");
+        expect(cells[4]?.[3]).toBe("Girilen");
+        expect(body).not.toMatch(
+            /<td>(?:manual|operator|realtime_generation|unknown_provider_key)<\/td>/,
+        );
+    }
+
+    // English saved quarter page renders English localized sources ("Entered", "Real-time", "UEVM", "—").
+    const enBody = await savedPage(
+        plantAddress("production", "2026-11-09"),
+        copy({
+            holder: holder({ language: "en" }),
+            days: [
+                productionDay("2026-11-09", {
+                    timezone: "UTC",
+                    total_mwh: null,
+                    complete: false,
+                    rows: makeQuarterRows("2026-11-09T00:00:00Z", 96, "manual"),
+                }),
+            ],
+        }),
+    );
+    const enCells = tableRows(enBody);
+    expect(enCells[0]?.[3]).toBe("UEVM");
+    expect(enCells[2]?.[3]).toBe("Real-time");
+    expect(enCells[3]?.[3]).toBe("—");
+    expect(enCells[4]?.[3]).toBe("Entered");
+    expect(enBody).toContain("Incomplete");
+
+    // 105 rows are rejected cleanly.
+    const tooMany = await savedPage(
+        plantAddress("production", "2026-11-09"),
+        copy({
+            days: [
+                productionDay("2026-11-09", {
+                    timezone: "UTC",
+                    rows: Array.from({ length: 105 }, (_, idx) => ({
+                        start: emitted(
+                            Date.parse("2026-11-09T00:00:00Z") +
+                                idx * (HOUR / 6),
+                        ),
+                        end: emitted(
+                            Date.parse("2026-11-09T00:00:00Z") +
+                                (idx + 1) * (HOUR / 6),
+                        ),
+                        mwh: 0.1,
+                        quality: "valid",
+                        source: "manual",
+                        provisional: false,
+                    })),
+                }),
+            ],
+        }),
+    );
+    expect(shownDay(tooMany)).toBeUndefined();
+    expect(tooMany).toContain(
+        "No figures of this kind are saved for this plant yet.",
+    );
+
+    // Hourly production day keeps its flat <table> without <details class="hour-group">.
+    const hourlyBody = await savedPage(
+        plantAddress("production", "2026-11-09"),
+        copy({
+            holder: holder({ language: "tr" }),
+            days: [
+                productionDay("2026-11-09", {
+                    rows: hours("2026-11-09", 3).map((interval, idx) => ({
+                        ...interval,
+                        mwh: 1,
+                        quality: "valid",
+                        source: [
+                            "settlement_injection",
+                            "realtime_generation",
+                            "manual",
+                        ][idx],
+                        provisional: idx === 1,
+                    })),
+                }),
+            ],
+        }),
+    );
+    expect(hourlyBody).not.toContain('class="hour-group"');
+    expect(tableRows(hourlyBody).map((r) => r[3])).toEqual([
+        "UEVM",
+        "Gerçek zamanlı",
+        "Girilen",
+    ]);
 });

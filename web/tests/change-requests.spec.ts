@@ -2528,7 +2528,7 @@ test("a member stages several intervals of one day and sends them as one request
         .getByRole("button", { name: /^Edit the correction for 08:30/ })
         .click();
     const editor = page.locator(".production-row-editor");
-    await expect(editor.getByRole("textbox").first()).toHaveValue("0.600");
+    await expect(editor.getByRole("textbox").first()).toHaveValue("0.6");
     await editor.getByRole("textbox").first().fill("0,65");
     await editor
         .getByRole("button", { name: "Update in change request", exact: true })
@@ -2964,7 +2964,7 @@ test("editing a staged interval outside daylight shows its row and discarding cl
 
     await edit.click();
     const editor = page.locator(".production-row-editor");
-    await expect(editor.getByRole("textbox").first()).toHaveValue("0.400");
+    await expect(editor.getByRole("textbox").first()).toHaveValue("0.4");
     await expect(fullDay).toBeChecked();
     await editor.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(night).toBeFocused();
@@ -4074,4 +4074,196 @@ test("inbox production proposal and staged draft show fixed hourly decimals for 
     const detail = page.locator(".inbox-detail");
     await expect(detail).toContainText("1.000\u00a0MWh");
     await expect(detail).toContainText("0.750\u00a0MWh");
+});
+
+test("viewer stages four quarter removals over a provider hour after batch preview enforces coverage", async ({
+    page,
+}) => {
+    await member(page, "en");
+    const date = "2026-11-09";
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const providerH08 = {
+        starts_at: at("08:00"),
+        ends_at: at("09:00"),
+        energy_mwh: 2.0,
+        quality: "valid",
+        source_kind: "settlement_injection",
+        provisional: false,
+    };
+    const slots = [
+        ["08:00", "08:15", 11],
+        ["08:15", "08:30", 12],
+        ["08:30", "08:45", 13],
+        ["08:45", "09:00", 14],
+    ] as const;
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: {
+                plant_id: 11,
+                configuration_id: 31,
+                timezone: "Europe/Istanbul",
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                days: [
+                    {
+                        date,
+                        available_count: 4,
+                        recorded_count: 4,
+                        missing_count: 0,
+                        complete: true,
+                        total_mwh: 1.0,
+                        daylight_windows: [
+                            { starts_at: at("07:00"), ends_at: at("17:00") },
+                        ],
+                    },
+                ],
+                intervals: slots.map(([start, end, id]) => ({
+                    starts_at: at(start),
+                    ends_at: at(end),
+                    effective: {
+                        energy_mwh: 0.25,
+                        quality: "valid",
+                        source: "operator",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id,
+                        configuration_id: 31,
+                        measurement_basis: "net_export",
+                        starts_at: at(start),
+                        ends_at: at(end),
+                        energy_mwh: 0.25,
+                        quality: "valid",
+                        source: "operator",
+                        created_at: `${date}T12:00:00Z`,
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                    provider_originals: [providerH08],
+                    other_basis_observations: [],
+                    revision_id: id,
+                    can_edit: false,
+                    can_revert: false,
+                    can_propose: true,
+                    can_propose_revert: true,
+                    edit_unavailable_reason: "workspace_readonly",
+                    proposal_unavailable_reason: null,
+                    pending_request_id: null,
+                    revert_effective: {
+                        intervals: [],
+                        token: `v1:empty-${id}`,
+                    },
+                })),
+            },
+        }),
+    );
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: {
+                starts_at: string;
+                ends_at: string;
+                expected_revision_id: number;
+            }[];
+        };
+        if (body.changes.length < 4) {
+            return route.fulfill({
+                status: 400,
+                json: {
+                    code: "production_partial_hour_coverage",
+                    message: "Change all four quarters of this hour together.",
+                    fields: {
+                        changes: [
+                            "Change all four quarters of this hour together.",
+                        ],
+                    },
+                },
+            });
+        }
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((c) => ({
+                    starts_at: c.starts_at,
+                    ends_at: c.ends_at,
+                    revert_effective: {
+                        intervals: [
+                            {
+                                starts_at: at("08:00"),
+                                ends_at: at("09:00"),
+                                energy_mwh: 2.0,
+                                quality: "valid",
+                                source_kind: "meter",
+                                provisional: false,
+                            },
+                        ],
+                        token: `v1:all4-${c.expected_revision_id}`,
+                    },
+                })),
+            },
+        });
+    });
+    const submissions: Record<string, unknown>[] = [];
+    await page.route("**/change-requests/production/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: proposal(99) });
+    });
+
+    await openPlant(page, "Production");
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
+    const stageRevert = async (start: string) => {
+        await page
+            .getByRole("button", { name: new RegExp(`^Edit ${start}`) })
+            .click();
+        await page
+            .getByRole("button", {
+                name: new RegExp(`^Remove entered value for ${start}`),
+            })
+            .click();
+    };
+    await stageRevert("08:00");
+    await stageRevert("08:15");
+    const panel = draft(page);
+    await expect(panel).toContainText(
+        "Change all four quarters of this hour together.",
+    );
+    await expect(
+        panel.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toBeDisabled();
+
+    await stageRevert("08:30");
+    await stageRevert("08:45");
+    await expect(
+        panel.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toBeEnabled();
+    await panel.getByLabel("Reason for correction").fill("Restore meter hour");
+    await panel
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect.poll(() => submissions.length).toBe(1);
+    expect(submissions[0]).toMatchObject({
+        changes: [
+            expect.objectContaining({
+                expected_revision_id: 11,
+                expected_revert_token: "v1:all4-11",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 12,
+                expected_revert_token: "v1:all4-12",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 13,
+                expected_revert_token: "v1:all4-13",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 14,
+                expected_revert_token: "v1:all4-14",
+                action: "revert",
+            }),
+        ],
+    });
 });

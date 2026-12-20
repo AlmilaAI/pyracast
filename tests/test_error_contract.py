@@ -913,6 +913,13 @@ CASES: dict[str, Case] = {
         "Santralin teknik bilgileri şu anda değiştirilemez.",
         domain("DomainError", "plant_edit_blocked"),
     ),
+    "production_partial_hour_coverage": Case(
+        400,
+        "Change all four quarters of this hour together.",
+        "Bu saatin dört çeyreğini birlikte değiştirin.",
+        domain("DomainError", "production_partial_hour_coverage", field="changes"),
+        fields=("changes",),
+    ),
 }
 
 

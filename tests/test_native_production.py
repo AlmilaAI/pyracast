@@ -17,7 +17,6 @@ from pyracast.plants.production_changes import (
     ObservationInput,
     ProductionAction,
     prepare_production_changes,
-    production_change_warnings,
 )
 from tests.support.domain import declared_start
 from tests.support.plant_operations import make_plant
@@ -37,14 +36,26 @@ def test_native_shifted_hour_keeps_bounds_originals_and_missing_remainders(
     acquisition((config, provider(system, plant)))
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     slot = start + timedelta(hours=10, minutes=30)
-    saved = write(system, plant, [edit(slot, 7)])["ids"][0]
+    saved = ProductionObservation.objects.create(
+        plant=plant,
+        configuration=config,
+        code_run=config.code_run,
+        measurement_basis=config.measurement_basis,
+        starts_at=slot,
+        ends_at=slot + timedelta(hours=1),
+        energy_mwh=Decimal("7.000000"),
+        quality="valid",
+        source="operator",
+        recorded_by=system.member,
+    ).pk
     result = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
     rows = result["intervals"]
     correction = next(row for row in rows if row["revision_id"] == saved)
     assert correction["starts_at"] == slot
     assert correction["ends_at"] == slot + timedelta(hours=1)
     assert correction["effective"]["energy_mwh"] == 7
-    assert correction["can_edit"]
+    assert not correction["can_edit"]
+    assert correction["edit_unavailable_reason"] == "unsupported_interval"
     assert correction["can_revert"]
     assert [row["starts_at"] for row in correction["provider_originals"]] == [
         start + timedelta(hours=10),
@@ -105,9 +116,11 @@ def test_half_hours_are_native_and_hour_grid_only_sums_existing_manual_values(
     assert all(not row["effective"]["aggregated"] for row in values)
 
 
-def test_csv_warns_only_when_proposed_native_rows_leave_provider_gaps(
+def test_native_writes_refuse_partial_provider_hour_coverage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.errors import DomainError, ErrorCode
+
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
@@ -115,8 +128,8 @@ def test_csv_warns_only_when_proposed_native_rows_leave_provider_gaps(
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     slot = start + timedelta(hours=10)
 
-    def preview(observations: list[ObservationInput]) -> list[dict[str, Any]]:
-        prepared = prepare_production_changes(
+    def prepare(observations: list[ObservationInput]) -> Any:
+        return prepare_production_changes(
             config,
             "MWh",
             [
@@ -129,33 +142,36 @@ def test_csv_warns_only_when_proposed_native_rows_leave_provider_gaps(
             ],
             capture_revisions=True,
         )
-        return production_change_warnings(config, prepared)
 
     first = ObservationInput(slot, slot + timedelta(minutes=30), Decimal(1))
     second = ObservationInput(slot + timedelta(minutes=30), slot + timedelta(hours=1), Decimal(2))
-    assert preview([first]) == [
-        {
-            "code": "provider_hour_incomplete",
-            "starts_at": slot,
-            "ends_at": slot + timedelta(hours=1),
-        }
-    ]
-    assert preview([first, second]) == []
+    with pytest.raises(DomainError) as err:
+        prepare([first])
+    assert err.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+    assert err.value.messages == ["Change both halves of this hour together."]
+
+    assert len(prepare([first, second])) == 2
     following_hour = ObservationInput(
         slot + timedelta(hours=1), slot + timedelta(hours=2), Decimal(3)
     )
-    assert preview([first, second, following_hour]) == []
-    saved = write(system, plant, [edit(slot - timedelta(minutes=30), 3)])["ids"][0]
-    # The existing shifted hour covers the start of this provider hour, even
-    # though its native start precedes the preview's first input.
-    complete = preview([second])
-    assert complete == []
-    correction = prepare_production_changes(
-        config, "MWh", [edit(slot - timedelta(minutes=30), 4)], capture_revisions=True
-    )[0]
-    assert correction.previous is not None
-    assert correction.previous.pk == saved
-    assert correction.writes
+    assert len(prepare([first, second, following_hour])) == 3
+
+    # A legacy shifted hour already covering the start of this provider hour lets the second half
+    # complete the provider hour.
+    shifted = ProductionObservation.objects.create(
+        plant=plant,
+        configuration=config,
+        code_run=config.code_run,
+        measurement_basis=config.measurement_basis,
+        starts_at=slot - timedelta(minutes=30),
+        ends_at=slot + timedelta(minutes=30),
+        energy_mwh=Decimal("3.000000"),
+        quality="valid",
+        source="operator",
+        recorded_by=system.member,
+    )
+    assert len(prepare([second])) == 1
+    assert shifted.pk is not None
 
 
 def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_after_revert(
@@ -419,3 +435,210 @@ def test_sum_tiled_energy_snaps_to_watt_hour_grid_without_negative_zero(
     )
     assert len(hours) == 1
     assert hours[0].measured_energy_mwh == 0.3
+
+
+def test_native_production_exposes_quarters_gaps_dst_and_stored_empty_day_cadence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import date
+
+    from pyracast.plants.models import PlantConfiguration, ProductionObservation
+    from pyracast.plants.production import native_production_days
+    from tests.support.domain import NOW
+
+    system, plant = make_plant(monkeypatch)
+    cfg = plant.current_configuration
+    assert cfg is not None
+    # Detach weather binding to prove empty-day cadence reads stored production,
+    # not weather snapshots.
+    PlantConfiguration.objects.filter(pk=cfg.pk).update(binding=None)
+    cfg.refresh_from_db()
+    assert cfg.binding_id is None
+
+    # Empty plant with no stored production defaults to 24 hourly slots.
+    empty_initial = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    assert len(empty_initial["intervals"]) == 24
+    assert all("has_quarters" not in row for row in empty_initial["intervals"])
+
+    # Seed a quarter day with:
+    # - hour 8: 3 quarters + 1 missing quarter (08:45-09:00)
+    # - hour 9: 2 quarters + 2 missing quarters (09:30-10:00 -> must emit TWO 15m gaps)
+    # - hour 10: all 4 quarters missing (must emit FOUR 15m gaps)
+    # - all other hours: full 4 quarters
+    q = timedelta(minutes=15)
+    start, _ = local_day_bounds(DAY, cfg.timezone)
+    skipped = {8 * 4 + 3, 9 * 4 + 2, 9 * 4 + 3, 10 * 4, 10 * 4 + 1, 10 * 4 + 2, 10 * 4 + 3}
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration=cfg,
+            code_run=cfg.code_run,
+            measurement_basis=cfg.measurement_basis,
+            starts_at=start + i * q,
+            ends_at=start + (i + 1) * q,
+            energy_mwh=Decimal("0.250000"),
+            source="meter",
+            recorded_by=system.member,
+        )
+        for i in range(96)
+        if i not in skipped
+    )
+
+    hist = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    assert len(hist["intervals"]) == 96
+    assert all("has_quarters" not in row for row in hist["intervals"])
+    assert all(row["ends_at"] - row["starts_at"] == q for row in hist["intervals"])
+    assert all(row["can_edit"] for row in hist["intervals"])
+    missing_indices = [i for i, row in enumerate(hist["intervals"]) if row["effective"] is None]
+    assert set(missing_indices) == skipped
+
+    native_day = native_production_days(plant, DAY, DAY, NOW).days[0]
+    assert len(native_day.slots) == 96
+    assert all(slot.ends_at - slot.starts_at == q for slot in native_day.slots)
+
+    # Empty day 5 days after the quarter day (still with binding_id=None) offers 96 quarter slots!
+    later_empty_day = DAY + timedelta(days=5)
+    later = production_history(
+        plant, start_date=later_empty_day, end_date=later_empty_day, native_intervals=True
+    )
+    assert len(later["intervals"]) == 96
+    assert all(row["ends_at"] - row["starts_at"] == q for row in later["intervals"])
+
+    # When a newer 60m provider reading arrives after the quarter day, an empty day offers
+    # 24 hourly slots.
+    conn = provider(system, plant)
+    plant.refresh_from_db()
+    cfg = plant.current_configuration
+    assert cfg is not None
+    # Fill the remaining 7 skipped quarters on DAY so latest manual is DAY 24:00
+    # (masking DAY provider).
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration=cfg,
+            code_run=cfg.code_run,
+            measurement_basis=cfg.measurement_basis,
+            starts_at=start + i * q,
+            ends_at=start + (i + 1) * q,
+            energy_mwh=Decimal("0.250000"),
+            source="meter",
+            recorded_by=system.member,
+        )
+        for i in sorted(skipped)
+    )
+    # Provider reading on DAY (same hour tie): manual quarters mask provider,
+    # so empty day stays 96 quarters.
+    acquisition((cfg, conn), values=["1.0"] * 24)
+    tie_empty = production_history(
+        plant, start_date=later_empty_day, end_date=later_empty_day, native_intervals=True
+    )
+    assert len(tie_empty["intervals"]) == 96
+
+    # Provider reading on DAY + 1 (strictly newer than manual quarters):
+    # empty day becomes 24 hourly slots.
+    acquisition((cfg, conn), day=DAY + timedelta(days=1), values=["1.0"] * 24)
+    after_provider = production_history(
+        plant, start_date=later_empty_day, end_date=later_empty_day, native_intervals=True
+    )
+    assert len(after_provider["intervals"]) == 24
+
+    # Same-day partial provider reading ending earlier than a manual 15m quarter,
+    # plus a later empty provider snapshot: manual quarter still determines 15m cadence.
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=cfg,
+        code_run=cfg.code_run,
+        measurement_basis=cfg.measurement_basis,
+        starts_at=start + timedelta(days=2, hours=14),
+        ends_at=start + timedelta(days=2, hours=14, minutes=15),
+        energy_mwh=Decimal("0.250000"),
+        source="meter",
+        recorded_by=system.member,
+    )
+    acquisition((cfg, conn), day=DAY + timedelta(days=2), values=["1.0"] * 12)
+    acquisition((cfg, conn), day=DAY + timedelta(days=3), values=[])
+    assert (
+        len(
+            production_history(
+                plant,
+                start_date=later_empty_day,
+                end_date=later_empty_day,
+                native_intervals=True,
+            )["intervals"]
+        )
+        == 96
+    )
+
+    # Exercise _slots skipping a pre-window row that ends before the requested day start.
+    from pyracast.plants.measurements import Measurement, latest_stored_interval_minutes
+    from pyracast.plants.production import _slots
+    from tests.support.metering import connect
+
+    pre_window = Measurement(
+        starts_at=start - timedelta(hours=1),
+        ends_at=start,
+        energy_mwh=1.0,
+        quality="valid",
+        source="meter",
+        pk=None,
+        recorded_at=start,
+    )
+    assert len(_slots([pre_window], start, start + timedelta(hours=2), 60, True)) == 2
+
+    # Exercise code_run > 0 (active run masking pre-meter run-0) and None configuration fallback.
+    assert latest_stored_interval_minutes(None, NOW) == 60
+    connect(plant, system.admin)
+    plant.refresh_from_db()
+    cfg = plant.current_configuration
+    assert cfg is not None
+    assert cfg.code_run > 0
+    assert latest_stored_interval_minutes(cfg, NOW) == 15
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=cfg,
+        code_run=cfg.code_run,
+        measurement_basis=cfg.measurement_basis,
+        starts_at=start + timedelta(days=3, hours=10),
+        ends_at=start + timedelta(days=3, hours=11),
+        energy_mwh=Decimal("1.000000"),
+        source="operator",
+        recorded_by=system.member,
+    )
+    assert latest_stored_interval_minutes(cfg, NOW) == 60
+
+    # DST quarter counts: Europe/Berlin (92 spring-forward, 100 fall-back)
+    # and Antarctica/Troll (104).
+    for tz_name, dst_day, expected_count in (
+        ("Europe/Berlin", date(2026, 3, 29), 92),
+        ("Europe/Berlin", date(2026, 10, 25), 100),
+        ("Antarctica/Troll", date(2026, 10, 25), 104),
+    ):
+        PlantConfiguration.objects.filter(pk=cfg.pk).update(timezone=tz_name)
+        plant.refresh_from_db()
+        cfg.refresh_from_db()
+        dst_start, dst_end = local_day_bounds(dst_day, tz_name)
+        total_quarters = int((dst_end - dst_start) // q)
+        assert total_quarters == expected_count
+        ProductionObservation.objects.filter(
+            plant=plant, starts_at__gte=dst_start, starts_at__lt=dst_end
+        ).delete()
+        ProductionObservation.objects.bulk_create(
+            ProductionObservation(
+                plant=plant,
+                configuration=cfg,
+                code_run=cfg.code_run,
+                measurement_basis=cfg.measurement_basis,
+                starts_at=dst_start + i * q,
+                ends_at=dst_start + (i + 1) * q,
+                energy_mwh=Decimal("0.250000"),
+                source="meter",
+                recorded_by=system.member,
+            )
+            for i in range(total_quarters)
+        )
+        dst_hist = production_history(
+            plant, start_date=dst_day, end_date=dst_day, native_intervals=True
+        )
+        assert len(dst_hist["intervals"]) == expected_count
+        dst_native = native_production_days(plant, dst_day, dst_day, NOW).days[0]
+        assert len(dst_native.slots) == expected_count

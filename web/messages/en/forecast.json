@@ -178,7 +178,7 @@
             "configuration_not_current": "Values saved with earlier technical details cannot be changed.",
             "observation_overlap": "A saved value overlaps this interval.",
             "interval_not_completed": "Only completed intervals can be changed.",
-            "unsupported_interval": "Only whole half-hour or hourly intervals can be changed.",
+            "unsupported_interval": "Only whole 15-minute, half-hour or hourly intervals can be changed.",
             "workspace_readonly": "Your role can view production but not change it."
         },
         "download_csv": "Download CSV",
@@ -207,7 +207,16 @@
         "revert_none": "When removed, no value remains for this interval.",
         "settlement_title": "Settlement (UEVM)",
         "file": "actual-production",
-        "quarters": "To correct 15-minute values, import the file again."
+        "incomplete_hour": "Incomplete",
+        "hour_outage": "Outage",
+        "hour_curtailed": "Curtailed",
+        "hour_provisional": "Provisional",
+        "pending_short": "Pending",
+        "staged_short": "{count} staged",
+        "remove_hour_quarters": "Remove all 4 entered values for {hour}",
+        "remove_hour_halves": "Remove both entered values for {hour}",
+        "confirm_remove_hour": "Confirm removal",
+        "previewing_remove_hour": "Checking restored values…"
     },
     "ProductionImport": {
         "choose": "Import a file",

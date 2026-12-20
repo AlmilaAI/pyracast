@@ -39,9 +39,22 @@ The plants application owns entered values and file imports.
 - Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Manual edits and proposals parse exact decimals, enforce `hourly_step` in MWh regardless of unit
   (exempting untouched energy on quality-only edits, replays and approvals), refuse `>= 1e9` MWh,
-  and store `numeric(15,6)` MWh (1 Wh, half away from zero; `-0` → `0`). The editor shows
-  `hourly_decimals`, sends typed values unrounded, and keeps untouched MWh verbatim on quality-only
-  edits.
+  and store `numeric(15,6)` MWh (1 Wh, half away from zero; `-0` → `0`). The editor prefills
+  stored precision (removing trailing zeros), sends typed values unrounded, and keeps untouched MWh
+  verbatim on quality-only edits.
+- Manual edits and proposals accept aligned 15-, 30- and 60-minute intervals (each aligned to its own
+  duration on plant local time, never crossing midnight). Removals of existing heads skip alignment so
+  legacy off-grid entries can be removed cleanly without a file import.
+- Direct edits, removals, previews, change requests and file imports share one post-change coverage
+  rule: no change may leave an underlying pre-meter (`code_run == 0`) or provider reading partially
+  masked. Partial sub-hour overrides are refused (`production_partial_hour_coverage`) instead of
+  emitting warnings. When removing entered quarters or halves over a longer provider hour, admins
+  confirm a grouped preview-and-remove for the whole hour; over hidden pre-meter hours the refusal
+  offers the same grouped removal.
+- Native production reads return stored 15-minute intervals and 15-minute gaps directly, inferring an
+  empty day's cadence from the plant's latest completed stored production (defaulting to 60 minutes).
+  The production table shows quarter-hour values under closed-by-default read-only hour rows; hourly
+  plants render flat hourly rows unchanged.
 
 ## File imports
 
@@ -60,20 +73,21 @@ The plants application owns entered values and file imports.
   plausibility checks; daytime negatives within 0.5% of the ceiling zero; frozen daylight readings become
   invalid, allowing for clipping.
 - Confirmation names the review version. Before each day group the worker rechecks configuration, code run,
-  capacity and readings; writes and cursor advance commit together. The table warns during review and import.
-  Progress survives requeues and page close; stopping requires confirmation and keeps saved days.
+  capacity, readings and hidden protected pre-meter/provider rows; review and commit share the same
+  post-change coverage rule, and any chunk validation mismatch rolls back the chunk and stops the import
+  cleanly (`revisions_changed`). Progress survives requeues and page close; stopping requires confirmation
+  and keeps saved days.
 - One immutable `ProductionImport` links revisions. Matching energy and quality keep the source; repeating a
   file returns the result by plant and digest. Interval-length changes require full coverage of displaced
   entries, pre-meter and provider readings. Absent intervals stay gaps; refused rows can leave incomplete hours.
-- Files accept 15, 30 or 60 minutes (correct quarters by re-importing); manual edits and proposals accept halves
-  and hours. The table groups quarters; incomplete hours contribute nothing to totals. New forecasts use
+- Files accept 15, 30 or 60 minutes; incomplete hours contribute nothing to totals. New forecasts use
   complete contiguous valid UTC hours (`complete_utc_hours_v3`).
 
 ## CSV download
 
 - The browser exports screen columns without a request or audit using `display_units` (`Actual (kWh)` /
-  `Actual (MWh)`). Intervals write unquoted `.`-decimal numbers at storage scale (3 kWh or 6 MWh decimals,
-  half away from zero) so re-uploads keep 1 Wh readings. Omit
-  provenance, internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with one apostrophe unless
-  it is a plain signed number; import strips it.
+  `Actual (MWh)`). Native quarter-hour days export 15-minute intervals (skipping gaps) at storage scale
+  (at most 3 kWh or 6 MWh decimals, unquoted `.`-decimal, half away from zero) so re-uploads round-trip
+  with zero changes. Omit provenance, internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@`
+  with one apostrophe unless it is a plain signed number; import strips it.
 - Refused-rows downloads include stable reason codes and translated headings and reasons.

@@ -8,6 +8,7 @@ from time import monotonic
 from typing import Any
 from uuid import UUID
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
@@ -229,29 +230,35 @@ def _write(
     for chunk in chunks(result.rows):
         if job.day_cursor and chunk.rows[-1].day <= job.day_cursor:
             continue
-        with transaction.atomic():
-            current = _active(job.pk, token, Status.WRITING)
-            if not current:
-                return
-            now = timezone.now()
-            changes = classify(current, chunk, now)
-            if revisions_changed(current, chunk) or changes.fingerprint != current.progress[
-                "fingerprints"
-            ].get(chunk.key):
-                finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
-                return
-            commit_chunk(current, chunk, changes)
-            if current.progress["days_done"] == current.progress["days_total"]:
-                finish(current, Status.SUCCEEDED, now)
-                return
-            if monotonic() - started >= 60 or not admit(job.pk, now):
-                current.status = Status.QUEUED
-                current.available_at = now
-                release(current)
+        try:
+            with transaction.atomic():
+                current = _active(job.pk, token, Status.WRITING)
+                if not current:
+                    return
+                now = timezone.now()
+                changes = classify(current, chunk, now)
+                if revisions_changed(current, chunk) or changes.fingerprint != current.progress[
+                    "fingerprints"
+                ].get(chunk.key):
+                    finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
+                    return
+                commit_chunk(current, chunk, changes)
+                if current.progress["days_done"] == current.progress["days_total"]:
+                    finish(current, Status.SUCCEEDED, now)
+                    return
+                if monotonic() - started >= 60 or not admit(job.pk, now):
+                    current.status = Status.QUEUED
+                    current.available_at = now
+                    release(current)
+                    current.save()
+                    return
+                current.lease_expires_at = now + LEASE
                 current.save()
-                return
-            current.lease_expires_at = now + LEASE
-            current.save()
+        except ValidationError:
+            with transaction.atomic():
+                if current := _active(job.pk, token, Status.WRITING):
+                    finish(current, Status.STOPPED, timezone.now(), Reason.REVISIONS_CHANGED)
+            return
     with transaction.atomic():
         if current := _active(job.pk, token, Status.WRITING):
             finish(current, Status.STOPPED, timezone.now(), Reason.REVISIONS_CHANGED)

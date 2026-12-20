@@ -1009,7 +1009,6 @@ test("CSVs write unquoted storage-scale decimals for production and display deci
         proposal_unavailable_reason: null,
         pending_request_id: null,
         revert_effective: null,
-        has_quarters: false,
     });
 
     const kwhProduction = written(
@@ -1136,4 +1135,93 @@ test("CSVs write unquoted storage-scale decimals for production and display deci
         "en",
     );
     expect(retro).toContain(",10.000,10,");
+});
+
+test("exports native quarter-hour intervals at storage scale without gaps and preserves hourly output", () => {
+    const quarterInterval = (
+        starts_at: string,
+        ends_at: string,
+        energy: number | null,
+    ): Schemas["ProductionIntervalOutput"] => ({
+        starts_at,
+        ends_at,
+        effective:
+            energy == null
+                ? null
+                : {
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+        observation:
+            energy == null
+                ? null
+                : {
+                      id: 1,
+                      configuration_id: 1,
+                      measurement_basis: "net_export",
+                      starts_at,
+                      ends_at,
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      created_at: "2026-11-09T12:00:00Z",
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+        provider_originals: [],
+        other_basis_observations: [],
+        revision_id: energy == null ? null : 1,
+        can_edit: true,
+        can_revert: energy != null,
+        can_propose: false,
+        can_propose_revert: false,
+        edit_unavailable_reason: null,
+        proposal_unavailable_reason: null,
+        pending_request_id: null,
+        revert_effective: null,
+    });
+
+    const quarters = [
+        quarterInterval(
+            "2026-11-09T08:00:00Z",
+            "2026-11-09T08:15:00Z",
+            0.031793,
+        ),
+        quarterInterval("2026-11-09T08:15:00Z", "2026-11-09T08:30:00Z", 0.3125),
+        quarterInterval("2026-11-09T08:30:00Z", "2026-11-09T08:45:00Z", null),
+        quarterInterval("2026-11-09T08:45:00Z", "2026-11-09T09:00:00Z", 0.25),
+    ];
+
+    for (const [label, units, scale, expected] of [
+        ["kWh", unlicensed800KwUnits, 1000, [31.793, 312.5, 250]],
+        ["MWh", plant.displayUnits, 1, [0.031793, 0.3125, 0.25]],
+    ] as const) {
+        const text = written(
+            productionExport(
+                { ...plant, displayUnits: units },
+                "2026-11-09",
+                quarters,
+                "actual-production",
+            ),
+            "tr",
+        );
+        const lines = text.trim().split("\r\n");
+        expect(lines, label).toHaveLength(4);
+        const parsedValues = lines.slice(1).map((line) => {
+            const cells = line.split(",");
+            expect(cells[2], label).toMatch(/^\d+(?:\.\d+)?$/);
+            return Number(cells[2]);
+        });
+        expect(parsedValues, label).toEqual(expected);
+        const expectedSum =
+            expected.reduce((acc, v) => acc + Math.round(v * 1e6), 0) / 1e6;
+        const actualSum =
+            parsedValues.reduce((acc, v) => acc + Math.round(v * 1e6), 0) / 1e6;
+        expect(actualSum, label).toBe(expectedSum);
+        expect(scale).toBe(units.scale);
+    }
 });

@@ -24,6 +24,7 @@ from pyracast.plants.intervals import aligned as interval_aligned
 from pyracast.plants.measurements import (
     Measurement,
     RevertPreviewIndex,
+    latest_stored_interval_minutes,
     revert_outcome,
     select_production_measurements,
 )
@@ -92,15 +93,6 @@ def _total(
     return sum_tiled_energy(row.energy_mwh for row in rows if row.quality != "invalid")
 
 
-def _quarter_hours(rows: list[Measurement], start: datetime) -> set[datetime]:
-    hour = timedelta(hours=1)
-    return {
-        start + ((row.starts_at - start) // hour) * hour
-        for row in rows
-        if row.ends_at - row.starts_at < timedelta(minutes=30)
-    }
-
-
 def _day_values(
     rows: list[Measurement], start: datetime, end: datetime, windows: TimeWindows
 ) -> tuple[float | None, bool]:
@@ -140,27 +132,37 @@ def _slots(
     end: datetime,
     resolution_minutes: int,
     native_intervals: bool,
+    *,
+    empty_interval_minutes: int = 60,
 ) -> list[tuple[datetime, datetime]]:
-    result = []
-    hours = _quarter_hours(rows, start)
+    result: list[tuple[datetime, datetime]] = []
+    if not native_intervals:
+        step = timedelta(minutes=resolution_minutes)
+        cursor = start
+        while cursor < end:
+            finish = min(cursor + step, end)
+            result.append((cursor, finish))
+            cursor = finish
+        return result
+    gap_step = (
+        timedelta(minutes=15)
+        if any(row.ends_at - row.starts_at < timedelta(minutes=30) for row in rows)
+        else timedelta(minutes=empty_interval_minutes)
+        if not rows
+        else timedelta(minutes=60)
+    )
     cursor = start
     index = 0
     count = len(rows)
     while cursor < end:
-        if cursor in hours:
-            finish = cursor + timedelta(hours=1)
-        elif native_intervals:
-            while index < count and rows[index].starts_at < cursor:
-                index += 1
-            following = rows[index] if index < count else None
-            if following is not None and following.starts_at == cursor:
-                finish = following.ends_at
-                index += 1
-            else:
-                next_hour = start + timedelta(hours=(cursor - start) // timedelta(hours=1) + 1)
-                finish = min(end, next_hour, following.starts_at if following else end)
+        while index < count and rows[index].ends_at <= cursor:
+            index += 1
+        if index < count and rows[index].starts_at == cursor:
+            finish = rows[index].ends_at
+            index += 1
         else:
-            finish = min(cursor + timedelta(minutes=resolution_minutes), end)
+            next_grid = start + ((cursor - start) // gap_step + 1) * gap_step
+            finish = min(end, next_grid, rows[index].starts_at if index < count else end)
         result.append((cursor, finish))
         cursor = finish
     return result
@@ -337,6 +339,7 @@ def production_history(
     current = configuration is not None and configuration_is_current(configuration)
     may_edit = authority is None or authority.administrator
     may_propose = authority is not None and not authority.administrator
+    empty_interval_minutes: int | None = None
     days, intervals = [], []
     day = start_date
     while day <= end_date:
@@ -354,7 +357,16 @@ def production_history(
         ]
         total, complete = _day_values(day_rows, cursor, day_end, daylight.windows)
         available_count = recorded_count = missing_count = 0
-        slots = _slots(day_rows, cursor, day_end, resolution_minutes, native_intervals)
+        if native_intervals and not day_rows and empty_interval_minutes is None:
+            empty_interval_minutes = latest_stored_interval_minutes(configuration, now)
+        slots = _slots(
+            day_rows,
+            cursor,
+            day_end,
+            resolution_minutes,
+            native_intervals,
+            empty_interval_minutes=empty_interval_minutes or 60,
+        )
         for cursor, end in slots:
             if daylight_only and not any(
                 cursor < finish and end > begin for begin, finish in daylight.windows
@@ -369,7 +381,7 @@ def production_history(
                 bisect_right(provider_ends, cursor) : bisect_left(provider_starts, end)
             ]
             aligned = interval_aligned(cursor, end, ZoneInfo(zone), EDITABLE_INTERVAL_MINUTES)
-            technical_reason = (
+            revert_technical_reason = (
                 "configuration_unavailable"
                 if configuration is None
                 else "configuration_not_current"
@@ -378,13 +390,20 @@ def production_history(
                 if overlaps and exact is None
                 else "interval_not_completed"
                 if end > now
+                else None
+            )
+            technical_reason = (
+                revert_technical_reason
+                if revert_technical_reason is not None
                 else "unsupported_interval"
                 if not aligned
                 else None
             )
             edit_reason = "workspace_readonly" if not may_edit else technical_reason
-            can_revert = edit_reason is None and exact is not None
-            can_propose_revert = may_propose and technical_reason is None and exact is not None
+            can_revert = may_edit and revert_technical_reason is None and exact is not None
+            can_propose_revert = (
+                may_propose and revert_technical_reason is None and exact is not None
+            )
             revert_effective = (
                 revert_outcome(revert_index.overlapping_after_revert(exact.pk, cursor, end))
                 if (can_revert or can_propose_revert)
@@ -407,9 +426,6 @@ def production_history(
                     "effective": slot_value(day_rows, cursor, end),
                     "revert_effective": revert_effective,
                     "provider_originals": [_provider(row) for row in originals],
-                    "has_quarters": any(
-                        r.ends_at - r.starts_at == timedelta(minutes=15) for r in overlaps
-                    ),
                     "can_edit": edit_reason is None,
                     "can_propose": may_propose and technical_reason is None,
                     "can_propose_revert": can_propose_revert,

@@ -1681,9 +1681,6 @@ msgstr ""
 msgid "Enter the reason the customer will read."
 msgstr "Müşterinin okuyacağı gerekçeyi yazın."
 
-msgid "Enter values only for half hours or hours that have already ended."
-msgstr "Yalnızca bitmiş yarım saatler veya saatler için değer girin."
-
 msgid "Enter when the outage ended."
 msgstr "Kesintinin bittiği zamanı girin."
 
@@ -4900,10 +4897,6 @@ msgstr ""
 
 msgid "Start"
 msgstr "Başlangıç"
-
-msgid "Start and end each value on the hour or half hour in plant time."
-msgstr ""
-"Her değeri santral saatine göre tam saatte veya buçukta başlatıp bitirin."
 
 msgid "Start calculation"
 msgstr "Hesaplamayı başlat"

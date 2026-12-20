@@ -18,10 +18,15 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   that failed, with saved figures or a connection notice; it reads no session and sends no API request.
 - Every release serves `/app/sw.js` uncached, since an installed worker stays until an update finds another
   script. Releases keep no compatibility with open windows: a window keeps its build until it navigates.
-- Customer accounts keep the figures of a bounded number of plants on the device; the server keeps nothing,
+- Customer accounts keep the figures of a bounded number of plants on the device (up to 104 rows per day,
+  covering a 26-hour local day at 15-minute resolution); the server keeps nothing,
   nor do platform accounts or support visits. Each plant's `display_units` is persisted atomically alongside its
   saved days; the worker formats offline Forecast and Production pages in that policy and falls back to the
-  offline reconnect notice rather than guessing a unit for any record missing a valid policy. A person's "off"
+  offline reconnect notice rather than guessing a unit for any record missing a valid policy. Saved production
+  pages render hourly and half-hour days as flat tables, render quarter-hour days as closed-by-default
+  `<details class="hour-group">` blocks under `default-src 'none'`, and localize production sources in the
+  reader's language (unknown keys render as `—`). Because `/app/sw.js` is served uncached, the updated worker
+  replaces the 52-row worker on navigation. A person's "off"
   mark or a session's "ended" mark refuses the copy, and a copy no signed-in start confirmed within its lifetime
   is emptied. The worker repeats both rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js`
   together.

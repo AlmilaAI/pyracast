@@ -8,6 +8,7 @@ import {
     type Interval,
 } from "../src/features/production/history/model";
 import {
+    canAct,
     controls,
     dropped,
     editorUnsaved,
@@ -944,7 +945,7 @@ test("a staged change keeps the revision its editor opened on", () => {
         ],
     });
     expect(states["idle/staged+full"].screen.editor).toMatchObject({
-        energy: "0.500",
+        energy: "0.5",
     });
     expect(states["idle/staged+full"].screen.fullDay).toBe(true);
 });
@@ -1556,7 +1557,7 @@ test("an editor counts as unsaved while its values differ from those it opened w
     const orphaned = reduceScreen(opened, {
         type: "rowsLoaded",
         day: DAY,
-        history: history([{ ...eight, can_edit: false }]),
+        history: history([{ ...eight, can_edit: false, can_revert: false }]),
     });
     expect(orphaned.editor.status).toBe("orphaned");
     expect(editorUnsaved(orphaned.editor)).toBe(false);
@@ -1777,7 +1778,7 @@ test("editor preserves untouched MWh across same-unit tier changes and marks ret
         status: "editing",
         unit: "kWh",
         decimals: 0,
-        energy: "123",
+        energy: "123.456",
         energyDirty: false,
         preservedEnergyMwh: exactEnergy,
     });
@@ -1792,7 +1793,7 @@ test("editor preserves untouched MWh across same-unit tier changes and marks ret
         status: "editing",
         unit: "kWh",
         decimals: 1,
-        energy: "123.5",
+        energy: "123.456",
         energyDirty: false,
         preservedEnergyMwh: exactEnergy,
     });
@@ -1876,8 +1877,192 @@ test("editor preserves untouched MWh across same-unit tier changes and marks ret
         status: "editing",
         unit: "kWh",
         decimals: 0,
-        energy: "123",
+        energy: "123.456",
         energyDirty: false,
         preservedEnergyMwh: exactEnergy,
     });
+});
+
+test("prefills stored precision, supports revert-only legacy rows, and drives grouped hour removal", () => {
+    const exactEnergy = 0.031793;
+    const quarter = row(DAY, 8, {
+        starts_at: `${DAY}T08:00:00Z`,
+        ends_at: `${DAY}T08:15:00Z`,
+        can_edit: true,
+        can_revert: true,
+        revision_id: 11,
+        effective: {
+            energy_mwh: exactEnergy,
+            quality: "valid",
+            source: "operator",
+            source_kind: "manual",
+            provisional: false,
+            aggregated: false,
+        },
+        revert_effective: { intervals: [], token: "v1:single" },
+    });
+    const enOpen = reduceScreen(initialScreen(DAY, "direct"), {
+        type: "open",
+        row: quarter,
+        unit: "kWh",
+        decimals: 0,
+        locale: "en",
+    });
+    expect(enOpen.editor).toMatchObject({
+        status: "editing",
+        energy: "31.793",
+        energyDirty: false,
+        preservedEnergyMwh: exactEnergy,
+    });
+    const trOpen = reduceScreen(initialScreen(DAY, "direct"), {
+        type: "open",
+        row: quarter,
+        unit: "kWh",
+        decimals: 0,
+        locale: "tr",
+    });
+    expect(trOpen.editor).toMatchObject({
+        status: "editing",
+        energy: "31,793",
+        energyDirty: false,
+        preservedEnergyMwh: exactEnergy,
+    });
+    // Quality-only edit keeps exact stored MWh; editing energy enforces hourly_decimals (0 for kWh).
+    const qualitySave = reduceScreen(
+        reduceScreen(enOpen, { type: "change", quality: "curtailed" }),
+        { type: "save", row: quarter, action: "set", locale: "en" },
+    );
+    expect(qualitySave.editor).toMatchObject({
+        status: "saving",
+        write: {
+            unit: "MWh",
+            change: { energy: exactEnergy, quality: "curtailed" },
+        },
+    });
+    const editedDecimals = reduceScreen(
+        reduceScreen(enOpen, { type: "change", energy: "31.7" }),
+        { type: "save", row: quarter, action: "set", locale: "en" },
+    );
+    expect(editedDecimals.editor).toMatchObject({
+        status: "failed",
+        issue: "too_many_decimals",
+    });
+
+    // Legacy off-grid shifted row is revert-only: canAct is true, set is ignored, revert saves.
+    const legacyOffGrid = row(DAY, 10, {
+        starts_at: `${DAY}T10:30:00Z`,
+        ends_at: `${DAY}T11:30:00Z`,
+        revision_id: 77,
+        can_edit: false,
+        can_revert: true,
+        can_propose: false,
+        can_propose_revert: true,
+        edit_unavailable_reason: "unsupported_interval",
+        proposal_unavailable_reason: "unsupported_interval",
+    });
+    expect(canAct("direct", legacyOffGrid)).toBe(true);
+    expect(canAct("propose", legacyOffGrid)).toBe(true);
+    const legacyOpened = reduceScreen(initialScreen(DAY, "direct"), {
+        type: "open",
+        row: legacyOffGrid,
+        unit: "MWh",
+        decimals: 3,
+        locale: "en",
+    });
+    expect(legacyOpened.editor.status).toBe("editing");
+    expect(
+        reduceScreen(legacyOpened, {
+            type: "save",
+            row: legacyOffGrid,
+            action: "set",
+            locale: "en",
+        }),
+    ).toBe(legacyOpened);
+    expect(
+        reduceScreen(legacyOpened, {
+            type: "save",
+            row: legacyOffGrid,
+            action: "revert",
+            locale: "en",
+        }).editor.status,
+    ).toBe("saving");
+
+    // Partial-hour coverage refusal on single revert records partialHourCoverage & action: "revert",
+    // then grouped preview -> ready -> saving -> saved drives locked states cleanly.
+    const singleRevert = reduceScreen(enOpen, {
+        type: "save",
+        row: quarter,
+        action: "revert",
+        locale: "en",
+    });
+    const coverageRefused = reduceScreen(singleRevert, {
+        type: "saveFailed",
+        error: new ApiError("Change all four quarters of this hour together.", {
+            status: 400,
+            code: "production_partial_hour_coverage",
+        }),
+        implausible: false,
+        partialHourCoverage: true,
+    });
+    expect(coverageRefused.editor).toMatchObject({
+        status: "failed",
+        issue: {
+            partialHourCoverage: true,
+            action: "revert",
+        },
+    });
+    const groupRows = [0, 15, 30, 45].map((min, idx) =>
+        row(DAY, 8, {
+            starts_at: `${DAY}T08:${String(min).padStart(2, "0")}:00Z`,
+            ends_at:
+                min === 45
+                    ? `${DAY}T09:00:00Z`
+                    : `${DAY}T08:${String(min + 15).padStart(2, "0")}:00Z`,
+            can_edit: true,
+            can_revert: true,
+            revision_id: 11 + idx,
+        }),
+    );
+    const previewing = reduceScreen(coverageRefused, {
+        type: "groupRevertPreview",
+        groupRows,
+    });
+    expect(previewing.editor.status).toBe("group_revert_previewing");
+    expect(locked(previewing.editor)).toBe(true);
+    const outcome = {
+        intervals: [
+            {
+                starts_at: `${DAY}T08:00:00Z`,
+                ends_at: `${DAY}T09:00:00Z`,
+                energy_mwh: 1.5,
+                quality: "valid" as const,
+                source_kind: "meter" as const,
+                provisional: false,
+            },
+        ],
+        token: "v1:hour8",
+    };
+    const tokens = Object.fromEntries(
+        groupRows.map((r) => [intervalKey(r), `v1:tok-${r.revision_id}`]),
+    );
+    const ready = reduceScreen(previewing, {
+        type: "groupRevertPreviewLoaded",
+        groupOutcome: outcome,
+        groupTokens: tokens,
+    });
+    expect(ready.editor).toMatchObject({
+        status: "group_revert_ready",
+        groupOutcome: outcome,
+        groupTokens: tokens,
+    });
+    expect(locked(ready.editor)).toBe(false);
+    const savingGroup = reduceScreen(ready, {
+        type: "groupRevertConfirm",
+    });
+    expect(savingGroup.editor.status).toBe("group_revert_saving");
+    expect(locked(savingGroup.editor)).toBe(true);
+    const doneGroup = reduceScreen(savingGroup, {
+        type: "groupRevertSaved",
+    });
+    expect(doneGroup.editor.status).toBe("closed");
 });

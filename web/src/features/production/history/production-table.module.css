@@ -1,0 +1,60 @@
+.hourRow {
+    background: var(--neutral-33);
+}
+.hourRow > th,
+.hourRow > td {
+    vertical-align: middle;
+}
+.hourRow > th {
+    padding-block: var(--space-1);
+}
+.hourToggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    max-width: 100%;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.hourToggle:focus-visible {
+    outline: 2px solid var(--teal-753);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+.hourChevron {
+    flex-shrink: 0;
+    color: var(--teal-753);
+}
+.hourTags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin-top: var(--space-1);
+}
+.hourTag {
+    display: inline-block;
+    padding: var(--space-0-25) var(--space-1-5);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--white);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+}
+.quarterRow > th {
+    padding-left: var(--space-4);
+    font-weight: 400;
+}
+@media (width < 480px) {
+    .quarterRow > th {
+        padding-left: var(--space-2-5);
+    }
+}

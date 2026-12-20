@@ -1,7 +1,8 @@
 import { UnconfirmedError } from "@/lib/api/errors";
 import {
     ambiguousThousandsDot,
-    formatEditableHourly,
+    formatEditableStored,
+    storageEnergyDecimals,
 } from "@/lib/format/number";
 import { outstandingAfter, serverTrim } from "@/lib/idempotency";
 import type { Quality } from "@/lib/production";
@@ -14,6 +15,7 @@ import {
     type Draft,
     type Editor,
     type EnergyUnit,
+    type GroupRevertOutcome,
     type History,
     type Interval,
     type Write,
@@ -100,7 +102,22 @@ export type ScreenEvent =
       }
     | { type: "repeat" }
     | { type: "saved" }
-    | { type: "saveFailed"; error: unknown; implausible: boolean }
+    | {
+          type: "saveFailed";
+          error: unknown;
+          implausible: boolean;
+          partialHourCoverage?: boolean;
+      }
+    | { type: "groupRevertPreview"; groupRows: Interval[] }
+    | {
+          type: "groupRevertPreviewLoaded";
+          groupOutcome: GroupRevertOutcome;
+          groupTokens: Readonly<Record<string, string>>;
+      }
+    | { type: "groupRevertPreviewFailed"; error: unknown }
+    | { type: "groupRevertConfirm" }
+    | { type: "groupRevertSaved" }
+    | { type: "groupRevertFailed"; error: unknown }
     | { type: "reload" }
     | { type: "reloadFailed"; key: string; error: unknown }
     | {
@@ -144,8 +161,9 @@ export function initialScreen(day: string, access: Access): Screen {
 
 export function canAct(access: Access, row: Interval) {
     return access === "direct"
-        ? row.can_edit
-        : access === "propose" && canStage(row);
+        ? row.can_edit || row.can_revert
+        : access === "propose" &&
+              (canStage(row, "set") || canStage(row, "revert"));
 }
 
 // A write still running keeps its editor until the write ends.
@@ -157,12 +175,18 @@ function runningWrite(editor: Editor): Write | null {
 }
 
 function writing(editor: Editor) {
-    return runningWrite(editor) !== null;
+    return (
+        runningWrite(editor) !== null || editor.status === "group_revert_saving"
+    );
 }
 
 // The day navigation and the editor's own controls wait for a write or for the editor's reload.
 export function locked(editor: Editor) {
-    return writing(editor) || editor.status === "reloading";
+    return (
+        writing(editor) ||
+        editor.status === "reloading" ||
+        editor.status === "group_revert_previewing"
+    );
 }
 
 function sending(screen: Screen) {
@@ -317,26 +341,28 @@ function opened(
     let preservedEnergyMwh: number | undefined;
     if (item?.action === "set") {
         if (item.preservedEnergyMwh !== undefined) {
-            initialEnergy = formatEditableHourly(
+            initialEnergy = formatEditableStored(
                 activeLocale,
                 item.preservedEnergyMwh,
-                { scale, hourly_decimals: decimals },
+                scale,
             );
             energyDirty = false;
             preservedEnergyMwh = item.preservedEnergyMwh;
         } else {
-            initialEnergy = formatEditableHourly(activeLocale, item.energy, {
-                scale: 1,
-                hourly_decimals: decimals,
-            });
+            initialEnergy = formatEditableStored(
+                activeLocale,
+                item.energy,
+                1,
+                storageEnergyDecimals(scale),
+            );
             energyDirty = true;
             preservedEnergyMwh = undefined;
         }
     } else if (row.effective != null) {
-        initialEnergy = formatEditableHourly(
+        initialEnergy = formatEditableStored(
             activeLocale,
             row.effective.energy_mwh,
-            { scale, hourly_decimals: decimals },
+            scale,
         );
         energyDirty = false;
         preservedEnergyMwh = row.effective.energy_mwh;
@@ -404,7 +430,8 @@ function editingOn(editor: Editor, row: Interval) {
 function release(editor: Editor, cause: "day_left" | "unavailable"): Editor {
     if (editor.status === "closed") return editor;
     const write = runningWrite(editor);
-    if (!write && !editor.attempt) return CLOSED;
+    const pendingGroup = editor.status === "group_revert_saving";
+    if (!write && !pendingGroup && !editor.attempt) return CLOSED;
     const error =
         outstandingIssue(editor)?.error ??
         (editor.status === "orphaned" ? editor.error : undefined);
@@ -412,7 +439,7 @@ function release(editor: Editor, cause: "day_left" | "unavailable"): Editor {
         ...values(editor),
         status: "orphaned",
         cause,
-        pendingWrite: !!write,
+        pendingWrite: !!write || pendingGroup,
         ...(write && { write }),
         ...(error !== undefined && { error }),
     };
@@ -472,7 +499,9 @@ export function reconcileEditor(
                 access === "propose" && row?.pending_request_id != null
                     ? "held"
                     : "unavailable",
-            pendingWrite: editor.status === "saving",
+            pendingWrite:
+                editor.status === "saving" ||
+                editor.status === "group_revert_saving",
             ...(editor.status === "saving" && { write: editor.write }),
             ...(issue && { error: issue.error }),
         };
@@ -578,13 +607,10 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                 return screen;
             const converted =
                 editor.preservedEnergyMwh !== undefined
-                    ? formatEditableHourly(
+                    ? formatEditableStored(
                           event.locale ?? "en",
                           editor.preservedEnergyMwh,
-                          {
-                              scale: event.unit === "kWh" ? 1000 : 1,
-                              hourly_decimals: event.decimals,
-                          },
+                          event.unit === "kWh" ? 1000 : 1,
                       )
                     : editor.energy;
             const nextDraft: Draft = {
@@ -753,6 +779,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
         case "save": {
             const open = editingOn(editor, event.row);
             if (screen.access !== "direct" || !open) return screen;
+            if (event.action === "set" && !event.row.can_edit) return screen;
             const untouched = event.action === "set" && energyUntouched(open);
             if (event.action === "set" && !untouched) {
                 const dotIssue = ambiguousThousandsDot(
@@ -855,6 +882,107 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                     issue: {
                         error: event.error,
                         implausible: event.implausible,
+                        partialHourCoverage: event.partialHourCoverage ?? false,
+                        action: write.action,
+                    },
+                },
+            };
+        }
+        case "groupRevertPreview": {
+            if (
+                screen.access !== "direct" ||
+                (editor.status !== "editing" && editor.status !== "failed") ||
+                event.groupRows.length < 2
+            )
+                return screen;
+            return {
+                ...screen,
+                editor: {
+                    ...values(editor),
+                    status: "group_revert_previewing",
+                    groupRows: event.groupRows,
+                },
+            };
+        }
+        case "groupRevertPreviewLoaded": {
+            if (editor.status !== "group_revert_previewing") return screen;
+            return {
+                ...screen,
+                editor: {
+                    ...values(editor),
+                    status: "group_revert_ready",
+                    groupRows: editor.groupRows,
+                    groupOutcome: event.groupOutcome,
+                    groupTokens: event.groupTokens,
+                },
+            };
+        }
+        case "groupRevertPreviewFailed": {
+            if (editor.status !== "group_revert_previewing") return screen;
+            return {
+                ...screen,
+                editor: {
+                    ...values(editor),
+                    status: "failed",
+                    issue: {
+                        error: event.error,
+                        implausible: false,
+                        partialHourCoverage: false,
+                        action: "revert",
+                    },
+                },
+            };
+        }
+        case "groupRevertConfirm": {
+            if (editor.status !== "group_revert_ready") return screen;
+            return {
+                ...screen,
+                editor: {
+                    ...values(editor),
+                    status: "group_revert_saving",
+                    groupRows: editor.groupRows,
+                    groupOutcome: editor.groupOutcome,
+                    groupTokens: editor.groupTokens,
+                },
+            };
+        }
+        case "groupRevertSaved": {
+            if (
+                editor.status !== "group_revert_saving" &&
+                !(
+                    editor.status === "orphaned" &&
+                    editor.pendingWrite &&
+                    !editor.write
+                )
+            )
+                return screen;
+            return { ...screen, editor: CLOSED };
+        }
+        case "groupRevertFailed": {
+            if (
+                editor.status === "orphaned" &&
+                editor.pendingWrite &&
+                !editor.write
+            )
+                return {
+                    ...screen,
+                    editor: {
+                        ...editor,
+                        pendingWrite: false,
+                        error: event.error,
+                    },
+                };
+            if (editor.status !== "group_revert_saving") return screen;
+            return {
+                ...screen,
+                editor: {
+                    ...values(editor),
+                    status: "failed",
+                    issue: {
+                        error: event.error,
+                        implausible: false,
+                        partialHourCoverage: false,
+                        action: "revert",
                     },
                 },
             };
@@ -981,7 +1109,10 @@ export function controls(
             ? shown.items
                   .filter((item) => {
                       const row = current.get(item.key);
-                      return row !== undefined && canStage(row);
+                      return (
+                          row !== undefined &&
+                          (canStage(row, "set") || canStage(row, "revert"))
+                      );
                   })
                   .map((item) => item.key)
             : [],

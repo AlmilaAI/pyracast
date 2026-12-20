@@ -729,9 +729,20 @@ def test_code_run_isolation_across_switch_and_return_and_stale_run0_conflict(
         write(system, plant, [edit(slot09, 7.0, revision_id=obs0_09_id)])
     assert conflict.value.code == ErrorCode.PRODUCTION_REVISION_CHANGED
 
-    # Boundary overlap: a run-1 30-min observation [08:30, 09:00) masks the run-0 [08:00, 09:00)
-    # observation even when querying only [08:00, 08:30) under both v3 and legacy v2 replay.
-    write(system, plant, [edit(slot08 + HALF, 0.8, minutes=30)])
+    # Boundary overlap: a legacy stored run-1 30-min observation [08:30, 09:00) masks the run-0
+    # [08:00, 09:00) observation even when querying only [08:00, 08:30) under v3 and v2 replay.
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=c_run1,
+        code_run=c_run1.code_run,
+        measurement_basis=c_run1.measurement_basis,
+        starts_at=slot08 + HALF,
+        ends_at=slot08 + HOUR,
+        energy_mwh=Decimal("0.800000"),
+        quality="valid",
+        source="operator",
+        recorded_by=system.member,
+    )
     assert select_measurements(c_run1, slot08, slot08 + HALF, NOW)[0] == []
     assert select_measurements(c_run1, slot08, slot08 + HALF, NOW, policy=V2_POLICY)[0] == []
 

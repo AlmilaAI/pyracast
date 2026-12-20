@@ -160,11 +160,32 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
     source = configuration, provider(case.system, case.plant)
     acquisition(source)
     start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    mid = start + timedelta(minutes=30)
+    end = start + timedelta(hours=1)
+    # A single half-hour over a 60m provider hour is refused by the coverage rule.
+    from pyracast.errors import DomainError, ErrorCode
+
+    with pytest.raises(DomainError) as err:
+        submit_production(
+            *case.scope(case.proposer),
+            configuration_id=configuration.pk,
+            unit="MWh",
+            changes=[ProductionChange(start, mid, None, "set", Decimal(3))],
+            reason="Single half-hour meter",
+            idempotency_key=uuid4(),
+        )
+    assert err.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+    assert err.value.messages == ["Change both halves of this hour together."]
+
+    # Proposing both halves together succeeds with provider_intervals and no warnings.
     request = submit_production(
         *case.scope(case.proposer),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(start, start + timedelta(minutes=30), None, "set", Decimal(3))],
+        changes=[
+            ProductionChange(start, mid, None, "set", Decimal(3)),
+            ProductionChange(mid, end, None, "set", Decimal(4)),
+        ],
         reason="Half-hour meter",
         idempotency_key=uuid4(),
     )
@@ -174,19 +195,13 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
     assert item["provider_intervals"] == [
         {
             "starts_at": start,
-            "ends_at": start + timedelta(hours=1),
+            "ends_at": end,
             "energy_mwh": 26,
             "quality": "valid",
             "source_kind": "realtime_generation",
         }
     ]
-    assert item["warnings"] == [
-        {
-            "code": "provider_hour_incomplete",
-            "starts_at": start,
-            "ends_at": start + timedelta(hours=1),
-        }
-    ]
+    assert item["warnings"] == []
     acquisition(source, minute=1, values=["27"] * 24)
     with pytest.raises(ConflictError, match="changed after you opened it"):
         approve_request(
@@ -196,7 +211,22 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
             review_fingerprint=detail["review_fingerprint"],
         )
     approve(case, request)
-    observation = ProductionObservation.objects.get(plant=case.plant)
+    obs1, obs2 = list(ProductionObservation.objects.filter(plant=case.plant).order_by("starts_at"))
+    from pyracast.plants.production_changes import preview_production_changes
+
+    preview = preview_production_changes(
+        Member(case.proposer),
+        case.system.tenant.pk,
+        case.system.region.pk,
+        case.plant.pk,
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(start, mid, obs1.pk, "revert"),
+            ProductionChange(mid, end, obs2.pk, "revert"),
+        ],
+    )
+    tokens = [row["revert_effective"]["token"] for row in preview["changes"]]
     revert = submit_production(
         *case.scope(case.proposer),
         configuration_id=configuration.pk,
@@ -204,11 +234,18 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
         changes=[
             ProductionChange(
                 start,
-                start + timedelta(minutes=30),
-                observation.pk,
+                mid,
+                obs1.pk,
                 "revert",
-                expected_revert_token=revert_token(case.plant, start, minutes=30),
-            )
+                expected_revert_token=tokens[0],
+            ),
+            ProductionChange(
+                mid,
+                end,
+                obs2.pk,
+                "revert",
+                expected_revert_token=tokens[1],
+            ),
         ],
         reason="Restore automatic",
         idempotency_key=uuid4(),
@@ -1224,3 +1261,115 @@ def test_change_request_decimal_storage_reviewed_context_and_json_number_output(
     assert rejected.status_code == 200, rejected.content
     rejected_req = ChangeRequest.objects.get(pk=req_reject_id)
     assert rejected_req.reviewed_context["production_items"][0]["energy_mwh"] == 2.345
+
+
+def test_quarter_change_request_enforces_coverage_at_submission_and_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    q = timedelta(minutes=15)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+    conn = provider(case.system, case.plant)
+    # Publish meter only for h10 initially (h11 has no provider reading yet).
+    acquisition((cfg, conn), values=["3.0" if hr == 10 else None for hr in range(24)])
+
+    proposer_client = Client()
+    proposer_client.force_login(case.proposer)
+    admin_client = Client()
+    admin_client.force_login(case.system.member)
+    submit_url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}/"
+        f"plants/{case.plant.pk}/change-requests/production/"
+    )
+
+    # (1) Submitting 1 quarter over 60m provider hour h10 is refused at creation (400).
+    bad = proposer_client.post(
+        submit_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "reason": "Single quarter over meter",
+            "idempotency_key": str(uuid4()),
+            "changes": [
+                {
+                    "starts_at": h10.isoformat(),
+                    "ends_at": (h10 + q).isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 0.5,
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert bad.status_code == 400
+    assert bad.json()["code"] == "production_partial_hour_coverage"
+    assert bad.json()["message"] == "Change all four quarters of this hour together."
+
+    # (2) Submitting 1 quarter on h11 (no provider yet) succeeds.
+    ok = proposer_client.post(
+        submit_url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "reason": "Single quarter on empty hour",
+            "idempotency_key": str(uuid4()),
+            "changes": [
+                {
+                    "starts_at": h11.isoformat(),
+                    "ends_at": (h11 + q).isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 0.5,
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert ok.status_code == 201, ok.content
+    req_id = int(ok.json()["id"])
+    detail_url = f"/api/tenants/{case.system.tenant.pk}/change-requests/{req_id}/"
+    approve_url = f"{detail_url}approve/"
+    initial_fp = admin_client.get(detail_url).json()["review_fingerprint"]
+
+    # An intervening sibling quarter edit in the same hour invalidates
+    # review_fingerprint (409 review_context_changed).
+    from tests.support.production_changes import edit, write
+
+    write(case.system, case.plant, [edit(h11 + q, 0.4, minutes=15)])
+    stale = admin_client.post(
+        approve_url,
+        {"review_fingerprint": initial_fp},
+        content_type="application/json",
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "review_context_changed"
+
+    # Now an intervening 60m provider reading arrives on h11 too.
+    refreshed_fp = admin_client.get(detail_url).json()["review_fingerprint"]
+    acquisition(
+        (cfg, conn), minute=1, values=["3.0" if hr in {10, 11} else None for hr in range(24)]
+    )
+    stale_after_meter = admin_client.post(
+        approve_url,
+        {"review_fingerprint": refreshed_fp},
+        content_type="application/json",
+    )
+    assert stale_after_meter.status_code == 409
+    assert stale_after_meter.json()["code"] == "review_context_changed"
+
+    # (3) Approving with the FRESH review_fingerprint when h11 would now be
+    # partly masked fails with 409 request_conflict.
+    fresh_fp = admin_client.get(detail_url).json()["review_fingerprint"]
+    conflict = admin_client.post(
+        approve_url,
+        {"review_fingerprint": fresh_fp},
+        content_type="application/json",
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "request_conflict"
+    assert "Change all four quarters of this hour together." in conflict.json()["message"]

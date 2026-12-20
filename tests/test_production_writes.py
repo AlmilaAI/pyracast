@@ -539,6 +539,35 @@ def test_quarters_are_stored_but_cannot_be_edited(
 
     next_slot = start + timedelta(hours=1)
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    previewed = preview_production_changes(
+        *scope,
+        configuration_id=c1.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                next_slot, next_slot + timedelta(minutes=15), None, "set", Decimal("0.25")
+            )
+        ],
+    )
+    assert previewed["changes"] == [
+        {
+            "starts_at": next_slot,
+            "ends_at": next_slot + timedelta(minutes=15),
+            "revert_effective": None,
+        }
+    ]
+    saved = change_production(
+        *scope,
+        configuration_id=c1.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                next_slot, next_slot + timedelta(minutes=15), None, "set", Decimal("0.25")
+            )
+        ],
+    )
+    assert len(saved["ids"]) == 1
+    # Unsupported durations (e.g. 20 minutes) are still refused.
     with pytest.raises(ValidationError):
         change_production(
             *scope,
@@ -546,18 +575,11 @@ def test_quarters_are_stored_but_cannot_be_edited(
             unit="MWh",
             changes=[
                 ProductionChange(
-                    next_slot, next_slot + timedelta(minutes=15), None, "set", Decimal("0.25")
-                )
-            ],
-        )
-    with pytest.raises(ValidationError):
-        preview_production_changes(
-            *scope,
-            configuration_id=c1.pk,
-            unit="MWh",
-            changes=[
-                ProductionChange(
-                    next_slot, next_slot + timedelta(minutes=15), None, "set", Decimal("0.25")
+                    next_slot + timedelta(hours=1),
+                    next_slot + timedelta(hours=1, minutes=20),
+                    None,
+                    "set",
+                    Decimal("0.25"),
                 )
             ],
         )

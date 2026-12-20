@@ -738,7 +738,7 @@ test("reloading a conflict preserves the draft when the native interval disappea
         .click();
     await expect(
         page.getByLabel("Actual production for 09:00–10:00 (MWh)"),
-    ).toHaveValue("1.000");
+    ).toHaveValue("1");
 });
 
 test("importing a different native interval preserves an open draft for recovery", async ({
@@ -795,7 +795,7 @@ test("importing a different native interval preserves an open draft for recovery
         .click();
     await expect(
         page.getByLabel("Actual production for 08:00–08:30 (MWh)"),
-    ).toHaveValue("0.250");
+    ).toHaveValue("0.25");
 });
 
 test("a failed import refresh preserves the draft and releases an invalidated pending reload", async ({
@@ -1196,19 +1196,17 @@ test("native timeline preserves half-hour and offset-hour corrections with their
     await page
         .getByRole("button", { name: "Edit 08:00\u201308:30", exact: true })
         .click();
-    const halfHourRemove = page.getByRole("button", {
-        name: "Remove entered value for 08:00\u201308:30",
-        exact: true,
-    });
-    await expect(halfHourRemove).toHaveText("Remove entered value");
-    await expect(halfHourRemove).toHaveAccessibleDescription(
-        "When removed, no value remains for this interval.",
-    );
+    await expect(
+        page.getByRole("button", {
+            name: "Remove both entered values for 08:00\u201309:00",
+            exact: true,
+        }),
+    ).toBeVisible();
     await expect(
         page.getByText("When removed, no value remains for this interval.", {
             exact: true,
         }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page
         .getByRole("button", { name: "Edit 09:30\u201310:30", exact: true })
@@ -3276,6 +3274,8 @@ test("plant with megawatt display units shows a 15-minute import in megawatt fig
     await fullDay.check();
     await expect(page.getByText("23 intervals without a value")).toBeVisible();
     await fullDay.uncheck();
+    await expect(row(page, "08:00–09:00")).toContainText("0.565\u00a0MWh");
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
     await expect(row(page, "08:00–08:15")).toContainText("0.125 Entered");
     await expect(row(page, "08:00–08:15")).toContainText("Inverter output");
     await expect(row(page, "08:00–08:15")).toContainText(
@@ -3320,6 +3320,7 @@ test("plant with megawatt display units shows a 15-minute import in megawatt fig
         page.getByRole("columnheader", { name: "Gerçekleşen (MWh)" }),
     ).toBeVisible();
     await expect(page.getByText("Günlük toplam: 0,565\u00a0MWh")).toBeVisible();
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
     const trRow = (interval: string) =>
         page
             .getByRole("table", { name: "Gerçekleşen üretim değerleri" })
@@ -3568,6 +3569,8 @@ test("plant with kilowatt display units scales a 15-minute import and other-basi
         page.getByRole("columnheader", { name: "Actual (kWh)" }),
     ).toBeVisible();
     await expect(page.getByText("Daily total: 565\u00a0kWh")).toBeVisible();
+    await expect(row(page, "08:00–09:00")).toContainText("565\u00a0kWh");
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
     await expect(row(page, "08:00–08:15")).toContainText("125 Entered");
     await expect(row(page, "08:00–08:15")).toContainText("Inverter output");
     await expect(row(page, "08:00–08:15")).toContainText(
@@ -3612,6 +3615,7 @@ test("plant with kilowatt display units scales a 15-minute import and other-basi
         page.getByRole("columnheader", { name: "Gerçekleşen (kWh)" }),
     ).toBeVisible();
     await expect(page.getByText("Günlük toplam: 565\u00a0kWh")).toBeVisible();
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
     const trRow = (interval: string) =>
         page
             .getByRole("table", { name: "Gerçekleşen üretim değerleri" })
@@ -3632,7 +3636,7 @@ test("plant with kilowatt display units scales a 15-minute import and other-basi
     await expect(trRow("08:15–08:30")).toContainText("150 Girilen");
 });
 
-test("15-minute rows explain the interval restriction once above the table without repeating it per row", async ({
+test("15-minute rows open under their read-only hour without any re-import banner", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
@@ -3655,9 +3659,9 @@ test("15-minute rows explain the interval restriction once above the table witho
             json: paged([{ ...region, plant: acPlant, reminder: null }]),
         }),
     );
-    function groupedDay(date: string, member = false, onlyQuarters = false) {
+    function groupedDay(date: string, member = false, allBlocked = false) {
         const day = quarterHourFixture(date, {
-            daylightEnd: onlyQuarters ? "09:00" : member ? "10:00" : "11:00",
+            daylightEnd: allBlocked ? "09:00" : member ? "10:00" : "11:00",
             totalMwh: null,
             extraHourly: member
                 ? [{ hour: 9, energy: 0.5 }]
@@ -3673,57 +3677,35 @@ test("15-minute rows explain the interval restriction once above the table witho
                       { hour: 10, energy: 0.5 },
                   ],
         });
-        const at = (clock: string) => date + "T" + clock + ":00+03:00";
-        const intervals = day.intervals
-            .filter(
-                (item) =>
-                    !item.starts_at.includes("T08:") ||
-                    item.starts_at === at("08:00"),
-            )
-            .map((item) => {
-                const producing = item.starts_at === at("08:00");
-                const quarter = onlyQuarters || producing;
-                const reason = quarter
-                    ? "observation_overlap"
-                    : item.edit_unavailable_reason;
-                return {
-                    ...item,
-                    ...(quarter
-                        ? {
-                              has_quarters: true,
-                              ends_at: producing ? at("09:00") : item.ends_at,
-                              observation: null,
-                              revision_id: null,
-                              other_basis_observations: [],
-                              effective: {
-                                  quality: "valid",
-                                  source: "multiple_manual",
-                                  source_kind: "manual",
-                                  provisional: false,
-                                  energy_mwh: producing ? 0.565 : 0,
-                                  aggregated: true,
-                              },
-                          }
-                        : {}),
-                    can_edit: !member && !reason,
-                    can_revert: !member && !reason && item.can_revert,
-                    edit_unavailable_reason: member
-                        ? "workspace_readonly"
-                        : reason,
-                    can_propose: member && !reason,
-                    proposal_unavailable_reason: reason,
-                };
-            });
+        const intervals = day.intervals.map((item) => {
+            const isQuarter =
+                Date.parse(item.ends_at) - Date.parse(item.starts_at) ===
+                15 * 60_000;
+            const reason = allBlocked
+                ? "configuration_not_current"
+                : isQuarter
+                  ? null
+                  : item.edit_unavailable_reason;
+            return {
+                ...item,
+                can_edit: !member && !reason,
+                can_revert: !member && !reason && item.can_revert,
+                edit_unavailable_reason: member ? "workspace_readonly" : reason,
+                can_propose: member && !reason,
+                can_propose_revert: member && !reason && item.can_revert,
+                proposal_unavailable_reason: reason,
+            };
+        });
         return {
             ...day,
             intervals,
             days: day.days.map((d) => ({
                 ...d,
-                available_count: 24,
-                recorded_count: onlyQuarters ? 24 : member ? 2 : 3,
-                missing_count: onlyQuarters ? 0 : member ? 22 : 21,
-                complete: onlyQuarters,
-                total_mwh: onlyQuarters ? 0.565 : null,
+                available_count: intervals.length,
+                recorded_count: intervals.length,
+                missing_count: 0,
+                complete: false,
+                total_mwh: null,
             })),
         };
     }
@@ -3735,14 +3717,19 @@ test("15-minute rows explain the interval restriction once above the table witho
     });
     await openProduction(page);
     await expect(
-        page.getByText("To correct 15-minute values, import the file again.", {
-            exact: true,
-        }),
-    ).toHaveCount(1);
+        page.getByText("To correct 15-minute values, import the file again."),
+    ).toHaveCount(0);
     await expect(row(page, "08:00–09:00").getByRole("cell").nth(1)).toHaveText(
         "",
     );
     await expect(row(page, "08:00–09:00")).toContainText("0.565");
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
+    await expect(
+        row(page, "08:00–08:15").getByRole("button", {
+            name: "Edit 08:00–08:15",
+            exact: true,
+        }),
+    ).toBeEnabled();
     await expect(row(page, "09:00–10:00").getByRole("cell").nth(1)).toHaveText(
         "A saved value overlaps this interval.",
     );
@@ -3767,9 +3754,8 @@ test("15-minute rows explain the interval restriction once above the table witho
     await expect(
         page.getByText(
             "15 dakikalık değerleri düzeltmek için dosyayı yeniden içe aktarın.",
-            { exact: true },
         ),
-    ).toHaveCount(1);
+    ).toHaveCount(0);
     const trRow = (interval: string) =>
         page
             .getByRole("table", { name: "Gerçekleşen üretim değerleri" })
@@ -3798,40 +3784,28 @@ test("15-minute rows explain the interval restriction once above the table witho
             ]),
         }),
     );
-    let allUnsupported = false;
+    let allBlocked = false;
     await page.route("**/api/**/production/?*", (route) => {
         const date = new URL(route.request().url()).searchParams.get(
             "start_date",
         )!;
-        return route.fulfill({ json: groupedDay(date, true, allUnsupported) });
+        return route.fulfill({ json: groupedDay(date, true, allBlocked) });
     });
     await openProduction(page);
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
     await expect(
-        page.getByText("To correct 15-minute values, import the file again.", {
-            exact: true,
-        }),
-    ).toHaveCount(1);
-    await expect(row(page, "08:00–09:00").getByRole("cell").nth(1)).toHaveText(
-        "",
-    );
-    await expect(
-        row(page, "09:00–10:00").getByRole("button", {
-            name: "Edit 09:00–10:00",
+        row(page, "08:00–08:15").getByRole("button", {
+            name: "Edit 08:00–08:15",
             exact: true,
         }),
     ).toBeEnabled();
 
-    allUnsupported = true;
+    allBlocked = true;
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(
         page.getByRole("columnheader", { name: "Actions" }),
     ).toHaveCount(0);
-    await expect(
-        page.getByText("To correct 15-minute values, import the file again.", {
-            exact: true,
-        }),
-    ).toHaveCount(1);
-    await expect(page.getByText(/Nothing on this day/)).toHaveCount(0);
+    await expect(page.getByText(/Nothing on this day/)).toHaveCount(1);
 });
 
 test("row holding another basis labels missing current values and the editor field with the current basis", async ({
@@ -4177,3 +4151,326 @@ for (const language of ["en", "tr"] as const)
                 );
                 expect(errors).toEqual([]);
             });
+
+test("expands quarter-hour rows under read-only hours, prefills stored precision, and runs admin grouped hour removal", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const account = await mockApi(page);
+    const kwhPlant = {
+        ...plant,
+        display_units: unlicensed800KwUnits,
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({ json: paged([{ ...region, plant: kwhPlant }]) }),
+    );
+    const date = "2026-11-09";
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const makeQuarter = (
+        id: number,
+        start: string,
+        end: string,
+        energy: number | null,
+        extra: Record<string, unknown> = {},
+    ) => ({
+        starts_at: at(start),
+        ends_at: at(end),
+        effective:
+            energy == null
+                ? null
+                : {
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+        observation:
+            energy == null
+                ? null
+                : {
+                      id,
+                      configuration_id: 31,
+                      measurement_basis: "net_export",
+                      starts_at: at(start),
+                      ends_at: at(end),
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      created_at: `${date}T12:00:00Z`,
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+        provider_originals: [],
+        other_basis_observations: [],
+        revision_id: energy == null ? null : id,
+        can_edit: true,
+        can_revert: energy != null,
+        can_propose: false,
+        can_propose_revert: false,
+        edit_unavailable_reason: null,
+        proposal_unavailable_reason: null,
+        pending_request_id: null,
+        revert_effective:
+            energy == null ? null : { intervals: [], token: `v1:single-${id}` },
+        ...extra,
+    });
+
+    const providerH08 = {
+        starts_at: at("08:00"),
+        ends_at: at("09:00"),
+        energy_mwh: 1.5,
+        quality: "valid",
+        source_kind: "settlement_injection",
+        provisional: false,
+    };
+    const quarters = [
+        // Hour 08:00-09:00 — 4 manual quarters over a 60m provider reading (direct grouped removal).
+        makeQuarter(101, "08:00", "08:15", 0.031793, {
+            provider_originals: [providerH08],
+        }),
+        makeQuarter(102, "08:15", "08:30", 0.25, {
+            provider_originals: [providerH08],
+        }),
+        makeQuarter(103, "08:30", "08:45", 0.25, {
+            provider_originals: [providerH08],
+        }),
+        makeQuarter(104, "08:45", "09:00", 0.25, {
+            provider_originals: [providerH08],
+        }),
+        // Hour 09:00-10:00 — 4 manual quarters over hidden run-0 hour (no longer provider -> fallback).
+        makeQuarter(201, "09:00", "09:15", 0.25),
+        makeQuarter(202, "09:15", "09:30", 0.25),
+        makeQuarter(203, "09:30", "09:45", 0.25),
+        makeQuarter(204, "09:45", "10:00", 0.25),
+        // Hour 10:00-11:00 — incomplete (1 missing quarter).
+        makeQuarter(301, "10:00", "10:15", 0.2),
+        makeQuarter(302, "10:15", "10:30", null),
+        makeQuarter(303, "10:30", "10:45", 0.2),
+        makeQuarter(304, "10:45", "11:00", 0.2),
+        // Legacy off-grid shifted 60m row (11:30-12:30): revert-only.
+        {
+            ...makeQuarter(401, "11:30", "12:30", 1.0),
+            can_edit: false,
+            can_revert: true,
+            edit_unavailable_reason: "unsupported_interval",
+        },
+    ];
+
+    const previews: Record<string, unknown>[] = [];
+    const changes: Record<string, unknown>[] = [];
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: {
+                plant_id: 11,
+                configuration_id: 31,
+                timezone: "Europe/Istanbul",
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                days: [
+                    {
+                        date,
+                        available_count: quarters.length,
+                        recorded_count: quarters.length - 1,
+                        missing_count: 1,
+                        complete: false,
+                        total_mwh: null,
+                        daylight_windows: [
+                            { starts_at: at("07:00"), ends_at: at("17:00") },
+                        ],
+                    },
+                ],
+                intervals: quarters,
+            },
+        }),
+    );
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: {
+                starts_at: string;
+                ends_at: string;
+                expected_revision_id: number;
+            }[];
+        };
+        previews.push(body);
+        const hStart = body.changes[0]!.starts_at;
+        const isH08 = hStart === at("08:00");
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((c) => ({
+                    starts_at: c.starts_at,
+                    ends_at: c.ends_at,
+                    revert_effective: {
+                        intervals: [
+                            {
+                                starts_at: isH08 ? at("08:00") : at("09:00"),
+                                ends_at: isH08 ? at("09:00") : at("10:00"),
+                                energy_mwh: isH08 ? 1.5 : 2.0,
+                                quality: "valid",
+                                source_kind: isH08
+                                    ? "meter"
+                                    : "earlier_entered",
+                                provisional: false,
+                            },
+                        ],
+                        token: `v1:preview-${c.expected_revision_id}`,
+                    },
+                })),
+            },
+        });
+    });
+    await page.route("**/production/changes/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: { action: string; starts_at: string }[];
+        };
+        changes.push(body);
+        if (
+            body.changes.length === 1 &&
+            body.changes[0]?.action === "revert" &&
+            body.changes[0]?.starts_at === at("09:00")
+        ) {
+            return route.fulfill({
+                status: 400,
+                json: errorBody(
+                    "production_partial_hour_coverage",
+                    "Change all four quarters of this hour together.",
+                    {
+                        fields: {
+                            changes:
+                                "Change all four quarters of this hour together.",
+                        },
+                    },
+                ),
+            });
+        }
+        return route.fulfill({ status: 200, json: { ids: [999] } });
+    });
+
+    await openProduction(page);
+    // Re-import notice is gone; panel Q4 verbatim unsupported_interval text appears for legacy row.
+    await expect(
+        page.getByText("To correct 15-minute values, import the file again."),
+    ).toHaveCount(0);
+    await expect(
+        page.getByText(
+            "Only whole 15-minute, half-hour or hourly intervals can be changed.",
+        ),
+    ).toBeVisible();
+
+    // Closed-by-default hour rows (zero <details> inside <table>, zero sideways scroll at 390px).
+    const h08Toggle = page.getByRole("button", { name: /^08:00.09:00$/ });
+    await expect(h08Toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("table details")).toHaveCount(0);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+    // Incomplete hour shows "—" and "Incomplete".
+    await expect(
+        page.locator(".production-hour-row", { hasText: /10:00.11:00/ }),
+    ).toContainText("Incomplete");
+
+    // Expand 08:00-09:00 and open 08:00-08:15: stored precision prefill is "31.793" (EN).
+    await h08Toggle.click();
+    await expect(h08Toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+    await page.getByRole("button", { name: /Edit 08:00.08:15/ }).click();
+    await expect(page.locator(".production-row-editor input")).toHaveValue(
+        "31.793",
+    );
+
+    // Direct grouped removal over 60m provider hour (replaces single remove button).
+    await expect(
+        page.getByRole("button", { name: /^Remove entered value for 08:00/ }),
+    ).toHaveCount(0);
+    await page
+        .getByRole("button", {
+            name: /^Remove all 4 entered values for 08:00.09:00$/,
+        })
+        .click();
+    await expect.poll(() => previews.length).toBe(1);
+    await expect(page.locator(".production-row-editor")).toContainText("1,500");
+    await page
+        .getByRole("button", { name: "Confirm removal", exact: true })
+        .click();
+    await expect.poll(() => changes.length).toBe(1);
+    expect(changes[0]).toMatchObject({
+        unit: "MWh",
+        changes: [
+            expect.objectContaining({
+                expected_revision_id: 101,
+                expected_revert_token: "v1:preview-101",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 102,
+                expected_revert_token: "v1:preview-102",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 103,
+                expected_revert_token: "v1:preview-103",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 104,
+                expected_revert_token: "v1:preview-104",
+                action: "revert",
+            }),
+        ],
+    });
+
+    // Fallback grouped removal over hidden run-0 hour: single remove refused -> offers grouped removal.
+    await page.getByRole("button", { name: /^09:00.10:00$/ }).click();
+    await page.getByRole("button", { name: /Edit 09:00.09:15/ }).click();
+    await page
+        .getByRole("button", { name: /^Remove entered value for 09:00/ })
+        .click();
+    await expect(
+        page.getByText("Change all four quarters of this hour together."),
+    ).toBeVisible();
+    await page
+        .getByRole("button", {
+            name: /^Remove all 4 entered values for 09:00.10:00$/,
+        })
+        .click();
+    await expect.poll(() => previews.length).toBe(2);
+    await page
+        .getByRole("button", { name: "Confirm removal", exact: true })
+        .click();
+    await expect.poll(() => changes.length).toBe(3);
+
+    // Legacy off-grid row shows revert-only button and opens editor without energy input.
+    const legacyRow = page.locator("tr", { hasText: "11:30" });
+    await legacyRow
+        .getByRole("button", { name: /Remove entered value/ })
+        .click();
+    await expect(page.locator(".production-row-editor input")).toHaveCount(0);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // Turkish locale check: prefill "31,793", panel Q4 TR unsupported_interval, zero overflow at 390px.
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await expect(
+        page.getByText(
+            "Yalnızca tam 15 dakikalık, yarım saatlik veya saatlik aralıklar değiştirilebilir.",
+        ),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
+    await page.getByRole("button", { name: /08:00.08:15.*düzenle/ }).click();
+    await expect(page.locator(".production-row-editor input")).toHaveValue(
+        "31,793",
+    );
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+});

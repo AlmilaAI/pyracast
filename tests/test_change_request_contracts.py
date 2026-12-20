@@ -31,11 +31,11 @@ from pyracast.metering.models import (
     EpiasSourceKind,
 )
 from pyracast.plants.measurements import select_measurements
+from pyracast.plants.models import ProductionObservation
 from pyracast.plants.production_changes import (
     ProductionChange,
     change_production,
     prepare_production_changes,
-    production_change_warnings,
 )
 from tests.support.change_request_boundaries import (
     RequestCase,
@@ -324,19 +324,26 @@ def test_reverting_the_only_manual_half_hour_restores_a_complete_provider_hour(
     assert configuration is not None
     acquisition((configuration, provider(case.system, case.plant)))
     start, _ = local_day_bounds(DAY, case.system.binding.timezone)
-    saved = change_production(
-        *case.scope(case.system.member),
-        configuration_id=configuration.pk,
-        unit="MWh",
-        changes=[ProductionChange(start, start + timedelta(minutes=30), None, "set", Decimal(1))],
+    legacy = ProductionObservation.objects.create(
+        plant=case.plant,
+        configuration=configuration,
+        code_run=configuration.code_run,
+        measurement_basis=configuration.measurement_basis,
+        starts_at=start,
+        ends_at=start + timedelta(minutes=30),
+        energy_mwh=Decimal("1.000000"),
+        quality="valid",
+        source="operator",
+        recorded_by=case.system.member,
     )
     with transaction.atomic():
         prepared = prepare_production_changes(
             configuration,
             "MWh",
-            [ProductionChange(start, start + timedelta(minutes=30), saved["ids"][0], "revert")],
+            [ProductionChange(start, start + timedelta(minutes=30), legacy.pk, "revert")],
         )
-        assert production_change_warnings(configuration, prepared) == []
+        assert len(prepared) == 1
+        assert prepared[0].reverted is True
 
 
 def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_meter_entry(
@@ -482,23 +489,32 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
     h17 = start + timedelta(hours=17)
     h17_30 = h17 + timedelta(minutes=30)
     h18 = start + timedelta(hours=18)
-    h18_30 = h18 + timedelta(minutes=30)
-    h19 = h18 + timedelta(hours=1)
     configuration = case.plant.current_configuration
     assert configuration is not None
 
-    # Pre-meter entries: 10:00-10:30 (eligible), 14:30-15:30 (suppressed by 14:00-15:00),
-    # and 17:30-18:30 (suppressed by 18:00-19:00).
+    # Pre-meter entries: 10:00-10:30 (eligible), plus legacy shifted 14:30-15:30 and 17:30-18:30.
     change_production(
         *case.scope(case.system.member),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[
-            ProductionChange(h10, h10_30, None, "set", Decimal("1.5")),
-            ProductionChange(h14_30, h15_30, None, "set", Decimal("1.6")),
-            ProductionChange(h17_30, h18_30, None, "set", Decimal("1.7")),
-        ],
+        changes=[ProductionChange(h10, h10_30, None, "set", Decimal("1.5"))],
     )
+    for slot, energy in (
+        (h14_30, Decimal("1.600000")),
+        (h17_30, Decimal("1.700000")),
+    ):
+        ProductionObservation.objects.create(
+            plant=case.plant,
+            configuration=configuration,
+            code_run=0,
+            measurement_basis=configuration.measurement_basis,
+            starts_at=slot,
+            ends_at=slot + timedelta(hours=1),
+            energy_mwh=energy,
+            quality="valid",
+            source="operator",
+            recorded_by=case.system.member,
+        )
     conn = connect(case.plant, case.system.admin)
     case.plant.refresh_from_db()
     configuration = case.plant.current_configuration
@@ -512,58 +528,47 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
         value=3,
         identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
     )
-    change_production(
-        *case.scope(case.system.member),
-        configuration_id=configuration.pk,
-        unit="MWh",
-        changes=[
-            ProductionChange(h14, h15, None, "set", Decimal("4.0")),
-            ProductionChange(h18, h19, None, "set", Decimal("4.1")),
-        ],
-    )
+    for slot, energy in ((h14, Decimal("4.000000")), (h18, Decimal("4.100000"))):
+        ProductionObservation.objects.create(
+            plant=case.plant,
+            configuration=configuration,
+            code_run=configuration.code_run,
+            measurement_basis=configuration.measurement_basis,
+            starts_at=slot,
+            ends_at=slot + timedelta(hours=1),
+            energy_mwh=energy,
+            quality="valid",
+            source="operator",
+            recorded_by=case.system.member,
+        )
 
-    request = submit_production(
+    from pyracast.errors import DomainError
+
+    # 10:30-11:00 completes pre-meter 10:00-10:30, so submitting it alone succeeds with no warnings.
+    ok_req = submit_production(
         *case.scope(case.proposer),
         configuration_id=configuration.pk,
         unit="MWh",
         idempotency_key=uuid4(),
         reason="Fill second half",
-        changes=[
-            ProductionChange(h10_30, h11, None, "set", Decimal("2.0")),
-            ProductionChange(h12_30, h13, None, "set", Decimal("2.0")),
-        ],
+        changes=[ProductionChange(h10_30, h11, None, "set", Decimal("2.0"))],
     )
-    items = production_context(request)
-    assert items[0]["warnings"] == []
-    assert items[1]["warnings"] == [
-        {"code": "provider_hour_incomplete", "starts_at": h12, "ends_at": h13}
-    ]
+    assert production_context(ok_req)[0]["warnings"] == []
 
-    # Start boundary suppression: 15:30-16:00 over suppressed 14:30-15:30 warns on 15:00-16:00.
-    start_req = submit_production(
-        *case.scope(case.proposer),
-        configuration_id=configuration.pk,
-        unit="MWh",
-        idempotency_key=uuid4(),
-        reason="Start boundary half",
-        changes=[ProductionChange(h15_30, h16, None, "set", Decimal("2.1"))],
-    )
-    assert production_context(start_req)[0]["warnings"] == [
-        {"code": "provider_hour_incomplete", "starts_at": h15, "ends_at": h16}
-    ]
-
-    # End boundary mirror: 17:00-17:30 over suppressed 17:30-18:30 warns on 17:00-18:00.
-    end_req = submit_production(
-        *case.scope(case.proposer),
-        configuration_id=configuration.pk,
-        unit="MWh",
-        idempotency_key=uuid4(),
-        reason="End boundary half",
-        changes=[ProductionChange(h17, h17_30, None, "set", Decimal("2.2"))],
-    )
-    assert production_context(end_req)[0]["warnings"] == [
-        {"code": "provider_hour_incomplete", "starts_at": h17, "ends_at": h18}
-    ]
+    # 12:30-13:00 (empty first half), 15:30-16:00 (suppressed 14:30-15:30), and 17:00-17:30
+    # (suppressed 17:30-18:30) are all refused by the coverage rule.
+    for begin, finish in ((h12_30, h13), (h15_30, h16), (h17, h17_30)):
+        with pytest.raises(DomainError) as err:
+            submit_production(
+                *case.scope(case.proposer),
+                configuration_id=configuration.pk,
+                unit="MWh",
+                idempotency_key=uuid4(),
+                reason="Partial half",
+                changes=[ProductionChange(begin, finish, None, "set", Decimal("2.1"))],
+            )
+        assert err.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+        assert err.value.messages == ["Change both halves of this hour together."]
 
 
 def test_completed_incident_proposal_preserves_its_bounded_period(
@@ -935,7 +940,7 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
     assert configuration is not None
     assert configuration.code_run == 1
 
-    meter_by_hour = {9: "3.0", 10: "4.0", 11: "3.5", 12: "2.5"}
+    meter_by_hour = {9: "3.0", 10: "4.0", 11: "3.5"}
     job = EpiasCollectionJob.objects.create(
         plant=case.plant,
         connection=conn,
@@ -962,16 +967,37 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
         collected_at=NOW,
         available_at=NOW,
     )
-    saved = change_production(
+    legacy_offset = ProductionObservation.objects.create(
+        plant=case.plant,
+        configuration=configuration,
+        code_run=configuration.code_run,
+        measurement_basis=configuration.measurement_basis,
+        starts_at=h09_30,
+        ends_at=h10_30,
+        energy_mwh=Decimal("0.750000"),
+        quality="valid",
+        source="operator",
+        recorded_by=case.system.member,
+    )
+    legacy_half = ProductionObservation.objects.create(
+        plant=case.plant,
+        configuration=configuration,
+        code_run=configuration.code_run,
+        measurement_basis=configuration.measurement_basis,
+        starts_at=h11_30,
+        ends_at=h12,
+        energy_mwh=Decimal("0.500000"),
+        quality="valid",
+        source="operator",
+        recorded_by=case.system.member,
+    )
+    full_hour = change_production(
         *case.scope(case.system.member),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[
-            ProductionChange(h09_30, h10_30, None, "set", Decimal("0.75")),
-            ProductionChange(h11_30, h12, None, "set", Decimal("0.50")),
-            ProductionChange(h12, h13, None, "set", Decimal("6.00")),
-        ],
-    )["ids"]
+        changes=[ProductionChange(h12, h13, None, "set", Decimal("6.00"))],
+    )["ids"][0]
+    saved = [legacy_offset.pk, legacy_half.pk, full_hour]
 
     request = submit_production(
         *case.scope(case.proposer),
@@ -1371,7 +1397,7 @@ def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_ad
         provider_plant=realtime_job.provider_plant,
         raw_payload={"items": []},
         readings=hourly_readings(
-            ["5.0" if h in (14, 16) else None for h in range(24)],
+            ["5.0" if h == 14 else None for h in range(24)],
             DAY,
         ),
         content_sha256="1" * 64,

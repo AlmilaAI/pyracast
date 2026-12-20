@@ -6,19 +6,36 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from itertools import groupby
+from zoneinfo import ZoneInfo
 
 from django.db.models import Q
+from django.utils import timezone
 
 from pyracast.energy import ENERGY_MAX_MWH, quantize_energy_mwh
 from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, sum_tiled_energy, tile_exact
-from pyracast.plants.measurements import Measurement, select_production_measurements
-from pyracast.plants.models import ProductionImportJob, ProductionObservation
+from pyracast.plants.measurements import (
+    Measurement,
+    ProductionMeasurements,
+    select_production_measurements,
+    unbound_observation_floor,
+)
+from pyracast.plants.models import (
+    PlantConfiguration,
+    ProductionImportJob,
+    ProductionObservation,
+)
+from pyracast.plants.observations import run_values
 from pyracast.plants.production_changes import (
+    PreparedChange,
     ProductionChange,
     ProductionImportMetadata,
     _commit,
+    _coverage_violations,
     _resolve_production_import,
+    local_hour_span,
     prepare_production_changes,
+    utc_hour_bounds,
+    verify_coverage,
 )
 from pyracast.plants.production_import_analysis import Reading, Refusal
 
@@ -75,9 +92,13 @@ def _equal(row: Reading, group: list[Measurement]) -> bool:
     return quantize_energy_mwh(Decimal(repr(total))) == row.energy_mwh
 
 
-def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
-    start, end = chunk.start - timedelta(hours=1), chunk.end + timedelta(hours=1)
-    selected = select_production_measurements(job.plant, job.configuration, start, end, now)
+def _classify_overlaps(
+    selected: ProductionMeasurements, chunk: Chunk
+) -> tuple[
+    list[tuple[Measurement, range]],
+    list[list[Measurement]],
+    dict[int, ProductionObservation],
+]:
     existing = [
         m
         for m in selected.selection.effective
@@ -85,38 +106,200 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
     ]
     heads = {r.pk: r for r in selected.eligible_manual}
     providers = {r.starts_at: r for r in selected.selection.providers}
-    changes = Changes()
     starts = [r.starts_at for r in chunk.rows]
     ends = [r.ends_at for r in chunk.rows]
-    blocked: set[int] = set()
     overlaps: list[list[Measurement]] = [[] for _ in starts]
-    affected = []
-    digest = sha256()
-    # A worker deployed after confirmation may interpret the same bytes differently.
-    for row in chunk.rows:
-        planned = (row.starts_at, row.ends_at, row.energy_mwh, row.quality, row.source)
-        digest.update(repr(planned).encode())
+    affected: list[tuple[Measurement, range]] = []
     for m in existing:
         indices = range(bisect_right(ends, m.starts_at), bisect_left(starts, m.ends_at))
         if not indices:
             continue
         m = providers[m.starts_at] if m.pk is None else replace(m, quality=heads[m.pk].quality)
-        digest.update(repr((m.pk, m.starts_at, m.ends_at, m.energy_mwh, m.quality)).encode())
         affected.append((m, indices))
         for i in indices:
             overlaps[i].append(m)
+    return affected, overlaps, heads
+
+
+def _propagate_blocked(blocked: set[int], affected: list[tuple[Measurement, range]]) -> None:
+    if not blocked:
+        return
+    for group in (affected, reversed(affected)):
+        for _, indices in group:
+            if any(i in blocked for i in indices):
+                blocked.update(indices)
+
+
+def _classify_projection(
+    configuration: PlantConfiguration,
+    selected: ProductionMeasurements,
+    chunk: Chunk,
+    *,
+    blocked: set[int],
+    now: datetime,
+    affected: list[tuple[Measurement, range]] | None = None,
+    overlaps: list[list[Measurement]] | None = None,
+    heads: dict[int, ProductionObservation] | None = None,
+) -> tuple[
+    list[tuple[datetime, datetime]],
+    list[ProductionObservation],
+    list[tuple[datetime, datetime]],
+    list[tuple[datetime, datetime]],
+]:
+    if affected is None or overlaps is None or heads is None:
+        affected, overlaps, heads = _classify_overlaps(selected, chunk)
+    starts = [r.starts_at for r in chunk.rows]
+    ends = [r.ends_at for r in chunk.rows]
+    code_run = configuration.code_run
+    floor = unbound_observation_floor(configuration.plant_id, now) if code_run else None
+    changed: set[int] = set()
+    sets: list[Reading] = []
+    for i, row in enumerate(chunk.rows):
+        if i in blocked or _equal(row, overlaps[i]):
+            continue
+        changed.add(i)
+        sets.append(row)
+    reverted_pks: set[int] = set()
+    reverted_spans: list[tuple[datetime, datetime]] = []
+    for m, indices in affected:
+        if not any(i in changed for i in indices):
+            continue
+        head = heads.get(m.pk) if m.pk is not None else None
+        if (
+            head is not None
+            and head.code_run == code_run
+            and (m.starts_at, m.ends_at) != (starts[indices.start], ends[indices.start])
+        ):
+            reverted_pks.add(head.pk)
+            reverted_spans.append((m.starts_at, m.ends_at))
+    set_bounds = {(row.starts_at, row.ends_at) for row in sets}
+    live_active = [
+        row
+        for row in selected.eligible_manual
+        if row.code_run == code_run
+        and not row.is_reverted
+        and row.pk not in reverted_pks
+        and (row.starts_at, row.ends_at) not in set_bounds
+    ]
+    pending = [
+        ProductionObservation(
+            measurement_basis=configuration.measurement_basis,
+            code_run=code_run,
+            starts_at=row.starts_at,
+            ends_at=row.ends_at,
+            energy_mwh=row.energy_mwh,
+            quality=row.quality,
+            source=row.source,
+            is_reverted=False,
+            created_at=now,
+        )
+        for row in sets
+    ]
+    post_active = sorted([*live_active, *pending], key=lambda row: (row.starts_at, row.pk or 0))
+    eligible_run0 = (
+        sorted(
+            (
+                row
+                for row in selected.eligible_manual
+                if row.code_run == 0
+                and (floor is None or row.starts_at >= floor)
+                and not row.is_reverted
+            ),
+            key=lambda row: (row.starts_at, row.pk or 0),
+        )
+        if code_run > 0
+        else []
+    )
+    post_manual = run_values([*post_active, *eligible_run0], code_run, unbound_floor=floor)
+    touched_spans = sorted([*reverted_spans, *((row.starts_at, row.ends_at) for row in sets)])
+    post_active_spans = sorted((row.starts_at, row.ends_at) for row in post_active)
+    post_manual_spans = sorted((row.starts_at, row.ends_at) for row in post_manual)
+    return touched_spans, eligible_run0, post_active_spans, post_manual_spans
+
+
+def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
+    zone = ZoneInfo(job.configuration.timezone)
+    h_start, h_end = local_hour_span(chunk.rows, zone)
+    start, end = utc_hour_bounds(h_start - timedelta(hours=1), h_end + timedelta(hours=1))
+    selected = select_production_measurements(job.plant, job.configuration, start, end, now)
+    affected, overlaps, heads = _classify_overlaps(selected, chunk)
+    changes = Changes()
+    starts = [r.starts_at for r in chunk.rows]
+    ends = [r.ends_at for r in chunk.rows]
+    blocked: set[int] = set()
+    digest = sha256()
+    # A worker deployed after confirmation may interpret the same bytes differently.
+    for row in chunk.rows:
+        planned = (row.starts_at, row.ends_at, row.energy_mwh, row.quality, row.source)
+        digest.update(repr(planned).encode())
+    for m, indices in affected:
+        digest.update(repr((m.pk, m.starts_at, m.ends_at, m.energy_mwh, m.quality)).encode())
         if (
             starts[indices.start] > m.starts_at
             or ends[indices.stop - 1] < m.ends_at
             or any(ends[i - 1] != starts[i] for i in indices[1:])
         ):
             blocked.update(indices)
+    # Hash hidden protected rows (run-0 manual and unmasked providers) so review and commit agree.
+    if job.configuration.code_run > 0:
+        for r0 in sorted(
+            (
+                r
+                for r in selected.eligible_manual
+                if r.code_run == 0 and r.starts_at < h_end and r.ends_at > h_start
+            ),
+            key=lambda r: (r.starts_at, r.ends_at, r.pk),
+        ):
+            digest.update(
+                repr(("run0", r0.pk, r0.starts_at, r0.ends_at, r0.energy_mwh, r0.quality)).encode()
+            )
+    for p in sorted(
+        (p for p in selected.selection.providers if p.starts_at < h_end and p.ends_at > h_start),
+        key=lambda p: (p.starts_at, p.ends_at),
+    ):
+        digest.update(repr(("provider", p.starts_at, p.ends_at, p.energy_mwh, p.quality)).encode())
     # A shifted saved hour can join two incoming hours into one indivisible replacement.
-    if blocked:
-        for group in (affected, reversed(affected)):
-            for _, indices in group:
-                if any(i in blocked for i in indices):
-                    blocked.update(indices)
+    _propagate_blocked(blocked, affected)
+    # Fixed-point pass enforcing the post-change coverage rule across hidden run-0 and providers.
+    while True:
+        touched_spans, eligible_run0, post_active_spans, post_manual_spans = _classify_projection(
+            job.configuration,
+            selected,
+            chunk,
+            blocked=blocked,
+            now=now,
+            affected=affected,
+            overlaps=overlaps,
+            heads=heads,
+        )
+        if not touched_spans:
+            break
+        violations = _coverage_violations(
+            touched_spans,
+            eligible_run0,
+            selected.selection.providers,
+            post_active_spans,
+            post_manual_spans,
+        )
+        if not violations:
+            break
+        added: set[int] = set()
+        for target, _ in violations:
+            added.update(
+                range(bisect_right(ends, target.starts_at), bisect_left(starts, target.ends_at))
+            )
+            for m, indices in affected:
+                if m.starts_at < target.ends_at and m.ends_at > target.starts_at:
+                    added.update(indices)
+            for r0 in eligible_run0:
+                if r0.starts_at < target.ends_at and r0.ends_at > target.starts_at:
+                    added.update(
+                        range(bisect_right(ends, r0.starts_at), bisect_left(starts, r0.ends_at))
+                    )
+        if added <= blocked:
+            break
+        blocked.update(added)
+        _propagate_blocked(blocked, affected)
     changes.fingerprint = digest.hexdigest()
     changed = set()
     for i, row in enumerate(chunk.rows):
@@ -174,22 +357,47 @@ def commit_chunk(job: ProductionImportJob, chunk: Chunk, changes: Changes) -> No
             ProductionImportMetadata(job.import_key, job.file_sha256, job.file_name, job.file_unit),
             job.interval_minutes,
         )
-    for batch in (changes.reverts, changes.sets):
-        if batch:
-            prepared = prepare_production_changes(
-                job.configuration,
-                "MWh",
-                batch,
-                allowed_intervals=SUPPORTED_INTERVAL_MINUTES,
-                capture_revisions=True,
-                allow_replay=False,
-            )
-            _commit(
-                job.actor,
-                job.configuration,
-                [r for r in prepared if r.writes],
-                production_import=job.production_import,
-            )
+    prepared_reverts: list[PreparedChange] = []
+    if changes.reverts:
+        prepared_reverts = prepare_production_changes(
+            job.configuration,
+            "MWh",
+            changes.reverts,
+            allowed_intervals=SUPPORTED_INTERVAL_MINUTES,
+            capture_revisions=True,
+            allow_replay=False,
+            check_coverage=False,
+        )
+        _commit(
+            job.actor,
+            job.configuration,
+            [r for r in prepared_reverts if r.writes],
+            production_import=job.production_import,
+        )
+    prepared_sets: list[PreparedChange] = []
+    if changes.sets:
+        prepared_sets = prepare_production_changes(
+            job.configuration,
+            "MWh",
+            changes.sets,
+            allowed_intervals=SUPPORTED_INTERVAL_MINUTES,
+            capture_revisions=True,
+            allow_replay=False,
+            check_coverage=False,
+        )
+    if prepared_reverts or prepared_sets:
+        verify_coverage(
+            job.configuration,
+            [*prepared_reverts, *prepared_sets],
+            now=timezone.now(),
+        )
+    if prepared_sets:
+        _commit(
+            job.actor,
+            job.configuration,
+            [r for r in prepared_sets if r.writes],
+            production_import=job.production_import,
+        )
     job.day_cursor = chunk.rows[-1].day
     job.progress["days_done"] += chunk.days
     job.progress["written"] += len(changes.sets)

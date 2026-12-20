@@ -12,7 +12,7 @@ const keptForMs = 90 * dayMs;
 const latestInstant = 8_640_000_000_000_000;
 const plantBound = 8;
 const dayBounds = { forecast: 10, production: 30 } as const;
-const rowBound = 52;
+const rowBound = 104;
 
 type Holder = {
     user: number;

@@ -51,7 +51,6 @@ from pyracast.plants.production_changes import (
     ObservationInput,
     change_production,
     prepare_production_changes,
-    production_change_warnings,
 )
 from tests.support.change_request_boundaries import make_request_case, review_fingerprint
 from tests.support.domain import NOW, System, declared_start
@@ -597,7 +596,18 @@ def test_half_hour_manual_quality_suppresses_whole_provider_hour(
     acquisition((config, provider(system, plant)))
     start, end = local_day_bounds(DAY, system.binding.timezone)
     slot = start + timedelta(hours=10)
-    saved = write(system, plant, [edit(slot, 0, minutes=30, quality=quality)])["ids"][0]
+    saved = ProductionObservation.objects.create(
+        plant=plant,
+        configuration=config,
+        code_run=config.code_run,
+        measurement_basis=config.measurement_basis,
+        starts_at=slot,
+        ends_at=slot + timedelta(minutes=30),
+        energy_mwh=Decimal("0.000000"),
+        quality=quality,
+        source="operator",
+        recorded_by=system.member,
+    ).pk
     rows, _ = select_measurements(config, start, end, NOW)
     chosen = [
         row for row in rows if row.starts_at >= slot and row.starts_at < slot + timedelta(hours=1)
@@ -1179,8 +1189,10 @@ def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage
     )
 
     # File supplies 10:30-11:00 (adjacent to run-0 10:00-10:30) and 12:30-13:00 (empty half).
-    preview = production_change_warnings(
-        cfg,
+    # 12:30-13:00 alone would partially mask the 12:00-13:00 provider hour and is refused.
+    from pyracast.errors import DomainError
+
+    with pytest.raises(DomainError) as err:
         prepare_production_changes(
             cfg,
             "MWh",
@@ -1192,11 +1204,11 @@ def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage
                 ]
             ],
             capture_revisions=True,
-        ),
-    )
-    assert preview == [{"code": "provider_hour_incomplete", "starts_at": h12, "ends_at": h13}]
+        )
+    assert err.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+    assert err.value.messages == ["Change both halves of this hour together."]
 
-    # After saving 10:30-11:00, both half hours of 10:00-11:00 have effective values.
+    # After saving 10:30-11:00 (completing run-0 10:00-10:30), both halves have effective values.
     write(system, plant, [edit(h10_30, 2.0, minutes=30)])
     hist = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
     slots = {(row["starts_at"], row["ends_at"]): row["effective"] for row in hist["intervals"]}
@@ -1204,9 +1216,11 @@ def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage
     assert slots[(h10_30, h11)]["energy_mwh"] == 2.0
 
 
-def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre_meter_entry(
+def test_coverage_rule_refuses_half_hour_on_suppressed_straddling_pre_meter_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.errors import DomainError
+
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="t5-boundary")
     start, _ = local_day_bounds(DAY, system.binding.timezone)
@@ -1222,18 +1236,26 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
     h17_30 = h17 + timedelta(minutes=30)
     h18 = h17 + timedelta(hours=1)
     h18_30 = h18 + timedelta(minutes=30)
-    h19 = h18 + timedelta(hours=1)
 
-    # Pre-meter entries straddling 11:00 (start), 15:00 (end mirror), and 18:00 (reverted control).
-    write(
-        system,
-        plant,
-        [
-            edit(h10_30, 1.5),
-            edit(h14_30, 1.6),
-            edit(h17_30, 1.7),
-        ],
-    )
+    # Legacy shifted pre-meter run-0 entries straddling 11:00, 15:00, and 18:00.
+    cfg0 = _current_cfg(plant)
+    for slot, energy in (
+        (h10_30, Decimal("1.500000")),
+        (h14_30, Decimal("1.600000")),
+        (h17_30, Decimal("1.700000")),
+    ):
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=cfg0,
+            code_run=0,
+            measurement_basis=cfg0.measurement_basis,
+            starts_at=slot,
+            ends_at=slot + timedelta(hours=1),
+            energy_mwh=energy,
+            quality="valid",
+            source="operator",
+            recorded_by=system.member,
+        )
     conn = connect(plant, system.admin)
     plant.refresh_from_db()
     cfg = _current_cfg(plant)
@@ -1246,81 +1268,95 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
         identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
     )
 
-    # Live corrections suppress 10:30-11:30 (via 10:00-11:00) and 14:30-15:30 (via 15:00-16:00).
+    # Legacy active-run corrections suppress 10:30-11:30 (via 10:00-11:00)
+    # and 14:30-15:30 (via 15:00-16:00).
     # A reverted correction at 17:00-18:00 does NOT suppress 17:30-18:30.
-    rev_id = write(
-        system,
-        plant,
-        [edit(h10, 4.0), edit(h15, 4.1), edit(h17, 4.2)],
-    )["ids"][2]
-    write(
-        system,
-        plant,
-        [
-            edit(
-                h17,
-                revision_id=rev_id,
-                action="revert",
-                expected_revert_token=revert_token(plant, h17),
-            )
-        ],
+    for slot, energy in ((h10, Decimal("4.000000")), (h15, Decimal("4.100000"))):
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=cfg,
+            code_run=cfg.code_run,
+            measurement_basis=cfg.measurement_basis,
+            starts_at=slot,
+            ends_at=slot + timedelta(hours=1),
+            energy_mwh=energy,
+            quality="valid",
+            source="operator",
+            recorded_by=system.member,
+        )
+    h17_live = ProductionObservation.objects.create(
+        plant=plant,
+        configuration=cfg,
+        code_run=cfg.code_run,
+        measurement_basis=cfg.measurement_basis,
+        starts_at=h17,
+        ends_at=h18,
+        energy_mwh=Decimal("4.200000"),
+        quality="valid",
+        source="operator",
+        recorded_by=system.member,
+        is_current=False,
+    )
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=cfg,
+        code_run=cfg.code_run,
+        measurement_basis=cfg.measurement_basis,
+        starts_at=h17,
+        ends_at=h18,
+        energy_mwh=Decimal("4.200000"),
+        quality="valid",
+        source="operator",
+        recorded_by=system.member,
+        supersedes=h17_live,
+        is_current=True,
+        is_reverted=True,
     )
 
-    # Start boundary: previewing 11:30-12:00 warns because 10:00-11:00 suppresses 10:30-11:30.
-    preview_start = production_change_warnings(
-        cfg,
+    # Start boundary: 11:30-12:00 is refused because 10:00-11:00 suppresses 10:30-11:30.
+    with pytest.raises(DomainError) as err_start:
         prepare_production_changes(
             cfg,
             "MWh",
-            [
-                edit(item.starts_at, item.energy, minutes=30)
-                for item in [ObservationInput(h11_30, h12, Decimal("2.0"), source="csv")]
-            ],
+            [edit(h11_30, 2.0, minutes=30)],
             capture_revisions=True,
-        ),
-    )
-    assert preview_start == [{"code": "provider_hour_incomplete", "starts_at": h11, "ends_at": h12}]
+        )
+    assert err_start.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+    assert err_start.value.messages == ["Change both halves of this hour together."]
 
-    # End mirror: previewing 14:00-14:30 warns because 15:00-16:00 suppresses 14:30-15:30.
-    preview_end = production_change_warnings(
-        cfg,
+    # End mirror: 14:00-14:30 is refused because 15:00-16:00 suppresses 14:30-15:30.
+    with pytest.raises(DomainError) as err_end:
         prepare_production_changes(
             cfg,
             "MWh",
-            [
-                edit(item.starts_at, item.energy, minutes=30)
-                for item in [ObservationInput(h14, h14_30, Decimal("2.1"), source="csv")]
-            ],
+            [edit(h14, 2.1, minutes=30)],
             capture_revisions=True,
-        ),
-    )
-    assert preview_end == [{"code": "provider_hour_incomplete", "starts_at": h14, "ends_at": h15}]
+        )
+    assert err_end.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+    assert err_end.value.messages == ["Change both halves of this hour together."]
 
     # Control: reverted 17:00-18:00 leaves 17:30-18:30 eligible, completing 18:00-19:00.
-    preview_control = production_change_warnings(
+    prepared_control = prepare_production_changes(
         cfg,
-        prepare_production_changes(
-            cfg,
-            "MWh",
-            [
-                edit(item.starts_at, item.energy, minutes=30)
-                for item in [ObservationInput(h18_30, h19, Decimal("2.2"), source="csv")]
-            ],
-            capture_revisions=True,
-        ),
+        "MWh",
+        [edit(h18_30, 2.2, minutes=30)],
+        capture_revisions=True,
     )
-    assert preview_control == []
+    assert len(prepared_control) == 1
 
-    # After saving both half hours, full-day history confirms the uncovered halves are empty.
-    write(system, plant, [edit(h11_30, 2.0, minutes=30), edit(h14, 2.1, minutes=30)])
-    hist = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
-    slots = {(row["starts_at"], row["ends_at"]): row["effective"] for row in hist["intervals"]}
-    assert slots[(h11, h11_30)] is None
-    assert slots[(h11_30, h12)]["energy_mwh"] == 2.0
-    assert slots[(h14, h14_30)]["energy_mwh"] == 2.1
-    assert slots[(h14_30, h15)] is None
-
-    # Narrow-window readers must also suppress straddling run-0 entries via boundary active heads.
+    # Narrow-window readers still suppress straddling run-0 entries via boundary active heads.
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=cfg,
+        code_run=cfg.code_run,
+        measurement_basis=cfg.measurement_basis,
+        starts_at=h11_30,
+        ends_at=h12,
+        energy_mwh=Decimal("2.000000"),
+        quality="valid",
+        source="operator",
+        recorded_by=system.member,
+    )
     narrow_selected, _ = select_measurements(cfg, h11, h12, NOW)
     assert [row.starts_at for row in narrow_selected] == [h11_30]
     narrow_prod = select_production_measurements(plant, cfg, h11, h12, NOW)
@@ -1342,14 +1378,41 @@ def test_straddling_active_and_pre_meter_entries_do_not_duplicate_boundary_heads
     h14_30 = start + timedelta(hours=14, minutes=30)
     h15 = start + timedelta(hours=15)
 
-    # Pre-meter run-0 entries straddling 11:00 (start) and 15:00 (end).
-    write(system, plant, [edit(h10_30, 1.5), edit(h14_30, 1.6)])
+    # Legacy shifted pre-meter run-0 entries straddling 11:00 (start) and 15:00 (end).
+    cfg0 = _current_cfg(plant)
+    for slot, energy in ((h10_30, Decimal("1.500000")), (h14_30, Decimal("1.600000"))):
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=cfg0,
+            code_run=0,
+            measurement_basis=cfg0.measurement_basis,
+            starts_at=slot,
+            ends_at=slot + timedelta(hours=1),
+            energy_mwh=energy,
+            quality="valid",
+            source="operator",
+            recorded_by=system.member,
+        )
     connect(plant, system.admin)
     plant.refresh_from_db()
     cfg = _current_cfg(plant)
 
-    # Active-run entries at the exact same straddling intervals must not be fetched twice.
-    saved = write(system, plant, [edit(h10_30, 4.0), edit(h14_30, 4.1)])["ids"]
+    # Legacy active-run entries at the exact same straddling intervals must not be fetched twice.
+    saved = [
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=cfg,
+            code_run=cfg.code_run,
+            measurement_basis=cfg.measurement_basis,
+            starts_at=slot,
+            ends_at=slot + timedelta(hours=1),
+            energy_mwh=energy,
+            quality="valid",
+            source="operator",
+            recorded_by=system.member,
+        ).pk
+        for slot, energy in ((h10_30, Decimal("4.000000")), (h14_30, Decimal("4.100000")))
+    ]
     after_start = effective_manual_after_changes(cfg, h11, h12, NOW, [])
     assert [row.pk for row in after_start] == [saved[0]]
     after_end = effective_manual_after_changes(cfg, h14, h15, NOW, [])
@@ -1481,7 +1544,27 @@ def test_production_interval_output_reports_revert_effective_for_all_three_outco
     assert revert14 is not None
     assert revert14["intervals"] == []
 
-    # Applying the reverts makes each interval's effective value match what revert_effective showed.
+    # Reverting only one half over meter hour 14:00-15:00 is refused by the coverage rule.
+    from pyracast.errors import DomainError
+
+    with pytest.raises(DomainError) as err_half14:
+        write(
+            system,
+            plant,
+            [
+                edit(
+                    slot14,
+                    revision_id=saved[4],
+                    action="revert",
+                    minutes=30,
+                    expected_revert_token=revert14["token"],
+                )
+            ],
+        )
+    assert err_half14.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+
+    # Applying the valid reverts (and removing both halves of 14:00-15:00 together) restores
+    # each interval's projected effective value.
     write(
         system,
         plant,
@@ -1509,13 +1592,6 @@ def test_production_interval_output_reports_revert_effective_for_all_three_outco
                 revision_id=saved[3],
                 action="revert",
                 expected_revert_token=revert13["token"],
-            ),
-            edit(
-                slot14,
-                revision_id=saved[4],
-                action="revert",
-                minutes=30,
-                expected_revert_token=revert14["token"],
             ),
         ],
     )
@@ -1580,7 +1656,7 @@ def test_production_interval_output_reports_revert_effective_for_all_three_outco
         after_by_slot[(slot12, slot13)]["effective"]["aggregated"],
     ) == ("realtime_generation", "realtime_generation", False)
     assert after_by_slot[(slot13, slot14)]["effective"] is None
-    assert after_by_slot[(slot14, slot14_30)]["effective"] is None
+    assert after_by_slot[(slot14, slot14_30)]["effective"]["energy_mwh"] == 1.4
 
 
 def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_partial_fallbacks(
@@ -1654,19 +1730,45 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
         available_at=NOW,
     )
 
-    saved = write(
+    # Seed legacy shifted and partial-hour observations directly in storage.
+    legacy_rows = [
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=cfg,
+            code_run=cfg.code_run,
+            measurement_basis=cfg.measurement_basis,
+            starts_at=begin,
+            ends_at=begin + timedelta(minutes=minutes),
+            energy_mwh=Decimal(energy),
+            quality="valid",
+            source="operator",
+            recorded_by=system.member,
+        )
+        for begin, minutes, energy in (
+            (h09_30, 60, "0.750000"),  # offset over 09:00-10:00 and 10:00-11:00
+            (h11_30, 30, "0.500000"),  # half-hour under 11:00-12:00 meter
+            (h13, 30, "0.600000"),  # half-hour under 13:00-14:00 pre-meter
+        )
+    ]
+    written = write(
         system,
         plant,
         [
-            edit(h09_30, 0.75, minutes=60),  # offset over 09:00-10:00 and 10:00-11:00
-            edit(h11_30, 0.50, minutes=30),  # half-hour under 11:00-12:00 meter
             edit(h12, 6.00, minutes=60),  # full hour over 12:00-12:30 pre-meter
-            edit(h13, 0.60, minutes=30),  # half-hour under 13:00-14:00 pre-meter
             edit(h14, 1.40, minutes=30),  # half-hour with sibling hiding 14:00-15:00
             edit(h14_30, 1.60, minutes=30),
             edit(h15, 0.80, minutes=30),  # half-hour beside pre-meter 15:30-16:00
         ],
     )["ids"]
+    saved = [
+        legacy_rows[0].pk,
+        legacy_rows[1].pk,
+        written[0],
+        legacy_rows[2].pk,
+        written[1],
+        written[2],
+        written[3],
+    ]
 
     client, base = _production_api(system, plant)
     response = client.get(
@@ -1714,7 +1816,34 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
     # Half-hour 15:00-15:30 beside pre-meter 15:30-16:00 leaves nothing (pre-meter hides 15-16).
     assert restored((h15, h15_30)) == []
 
-    # Direct removal restores the exact native intervals promised by revert_effective.
+    # Direct removal of legacy shifted/partial rows restores the exact native intervals promised by
+    # revert_effective; reverting 12:00-13:00 (which would re-expose legacy partial 12:00-12:30
+    # masking meter 12:00-13:00) and single halves on 14:00-15:00 / 15:00-16:00 are refused.
+    from pyracast.errors import DomainError
+
+    for slot, rev_id, minutes in (
+        (h12, saved[2], 60),
+        (h14, saved[4], 30),
+        (h15, saved[6], 30),
+    ):
+        with pytest.raises(DomainError) as err_half:
+            write(
+                system,
+                plant,
+                [
+                    edit(
+                        slot,
+                        revision_id=rev_id,
+                        action="revert",
+                        minutes=minutes,
+                        expected_revert_token=by_slot[(slot, slot + timedelta(minutes=minutes))][
+                            "revert_effective"
+                        ]["token"],
+                    )
+                ],
+            )
+        assert err_half.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+
     write(
         system,
         plant,
@@ -1734,32 +1863,11 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
                 expected_revert_token=by_slot[(h11_30, h12)]["revert_effective"]["token"],
             ),
             edit(
-                h12,
-                revision_id=saved[2],
-                action="revert",
-                minutes=60,
-                expected_revert_token=by_slot[(h12, h13)]["revert_effective"]["token"],
-            ),
-            edit(
                 h13,
                 revision_id=saved[3],
                 action="revert",
                 minutes=30,
                 expected_revert_token=by_slot[(h13, h13_30)]["revert_effective"]["token"],
-            ),
-            edit(
-                h14,
-                revision_id=saved[4],
-                action="revert",
-                minutes=30,
-                expected_revert_token=by_slot[(h14, h14_30)]["revert_effective"]["token"],
-            ),
-            edit(
-                h15,
-                revision_id=saved[6],
-                action="revert",
-                minutes=30,
-                expected_revert_token=by_slot[(h15, h15_30)]["revert_effective"]["token"],
             ),
         ],
     )
@@ -1794,13 +1902,9 @@ def test_revert_effective_preserves_actual_bounds_for_half_hour_offset_and_parti
         (h09_30, h10_30)
     )
     assert [post_write_tuple((h11, h12))] == restored((h11_30, h12))
-    assert [post_write_tuple((h12, h12_30))] == restored((h12, h13))
     assert [post_write_tuple((h13, h14))] == restored((h13, h13_30))
-    assert after_by_slot[(h12, h12_30)]["effective"]["source_kind"] == "manual"
-    assert after_by_slot[(h12_30, h13)]["effective"] is None
+    assert after_by_slot[(h12, h13)]["effective"]["energy_mwh"] == 6.0
     assert after_by_slot[(h13, h14)]["effective"]["source_kind"] == "manual"
-    assert after_by_slot[(h14, h14_30)]["effective"] is None
-    assert after_by_slot[(h15, h15_30)]["effective"] is None
     assert after_by_slot[(h15_30, h16)]["effective"]["energy_mwh"] == 1.75
 
 
@@ -3000,3 +3104,597 @@ def test_effective_energy_mwh_tiles_subintervals_and_guards_overflow() -> None:
         is None
     )
     assert _effective_energy_mwh([m(start, mid, 1e308), m(mid, end, 1e308)], start, end) is None
+
+
+@pytest.mark.parametrize(
+    ("language", "duration_msg", "unfinished_msg", "alignment_msg"),
+    [
+        (
+            "en",
+            "Only whole 15-minute, half-hour or hourly intervals can be changed.",
+            "Enter values only for intervals that have already ended.",
+            "Start and end each value on the hour, half hour or quarter hour that fits its length.",
+        ),
+        (
+            "tr",
+            "Yaln\u0131zca tam 15 dakikal\u0131k, yar\u0131m saatlik veya saatlik aral\u0131klar "
+            "değiştirilebilir.",
+            "Yaln\u0131zca bitmiş aral\u0131klar için değer girin.",
+            "Her değeri uzunluğuna uygun saat baş\u0131, buçuk veya çeyrek saatte "
+            "başlat\u0131p bitirin.",
+        ),
+    ],
+)
+def test_interval_alignment_validates_bounds_against_each_intervals_own_duration(
+    language: str, duration_msg: str, unfinished_msg: str, alignment_msg: str
+) -> None:
+    from datetime import UTC
+    from zoneinfo import ZoneInfo
+
+    from django.utils import translation
+
+    from pyracast.plants.intervals import (
+        EDITABLE_INTERVAL_MINUTES,
+        aligned,
+        validate_interval_bounds,
+    )
+
+    istanbul = ZoneInfo("Europe/Istanbul")
+    berlin = ZoneInfo("Europe/Berlin")
+    kolkata = ZoneInfo("Asia/Kolkata")
+    now = datetime(2026, 11, 10, 12, tzinfo=UTC)
+
+    assert EDITABLE_INTERVAL_MINUTES == (15, 30, 60)
+    assert (
+        aligned(
+            datetime(2026, 11, 9, 8, 0, tzinfo=istanbul),
+            datetime(2026, 11, 9, 8, 20, tzinfo=istanbul),
+            istanbul,
+            EDITABLE_INTERVAL_MINUTES,
+        )
+        is False
+    )
+
+    # Aligned 15m, 30m, 60m in Istanbul, DST transitions in Berlin, and UTC+5:30 in Kolkata.
+    valid_cases = [
+        (datetime(2026, 11, 9, 8, 0, tzinfo=istanbul), 15, istanbul),
+        (datetime(2026, 11, 9, 8, 15, tzinfo=istanbul), 15, istanbul),
+        (datetime(2026, 11, 9, 8, 30, tzinfo=istanbul), 15, istanbul),
+        (datetime(2026, 11, 9, 8, 45, tzinfo=istanbul), 15, istanbul),
+        (datetime(2026, 11, 9, 8, 0, tzinfo=istanbul), 30, istanbul),
+        (datetime(2026, 11, 9, 8, 30, tzinfo=istanbul), 30, istanbul),
+        (datetime(2026, 11, 9, 8, 0, tzinfo=istanbul), 60, istanbul),
+        (datetime(2026, 3, 29, 0, 45, tzinfo=UTC), 15, berlin),
+        (datetime(2026, 10, 25, 0, 45, tzinfo=UTC), 15, berlin),
+        (datetime(2026, 10, 25, 1, 0, tzinfo=UTC), 60, berlin),
+        (datetime(2026, 11, 9, 8, 0, tzinfo=kolkata), 60, kolkata),
+        (datetime(2026, 11, 9, 8, 15, tzinfo=kolkata), 15, kolkata),
+    ]
+    for begin, minutes, zone in valid_cases:
+        finish = begin + timedelta(minutes=minutes)
+        assert aligned(begin, finish, zone, EDITABLE_INTERVAL_MINUTES) is True
+        assert validate_interval_bounds(begin, finish, zone, now=now) == (
+            begin.astimezone(UTC),
+            finish.astimezone(UTC),
+        )
+
+    with translation.override(language):
+        # Off-grid starts for each duration.
+        off_grid = [
+            (datetime(2026, 11, 9, 8, 15, tzinfo=istanbul), 60),
+            (datetime(2026, 11, 9, 8, 30, tzinfo=istanbul), 60),
+            (datetime(2026, 11, 9, 8, 15, tzinfo=istanbul), 30),
+            (datetime(2026, 11, 9, 8, 5, tzinfo=istanbul), 15),
+        ]
+        for begin, minutes in off_grid:
+            finish = begin + timedelta(minutes=minutes)
+            assert aligned(begin, finish, istanbul, EDITABLE_INTERVAL_MINUTES) is False
+            with pytest.raises(ValidationError) as err:
+                validate_interval_bounds(begin, finish, istanbul, now=now)
+            assert err.value.messages == [alignment_msg]
+
+        # Unsupported durations (20m, 45m).
+        for minutes in (20, 45):
+            begin = datetime(2026, 11, 9, 8, 0, tzinfo=istanbul)
+            with pytest.raises(ValidationError) as err:
+                validate_interval_bounds(
+                    begin, begin + timedelta(minutes=minutes), istanbul, now=now
+                )
+            assert err.value.messages == [duration_msg]
+
+        # Unfinished intervals.
+        for minutes in (15, 60):
+            begin = now
+            with pytest.raises(ValidationError) as err:
+                validate_interval_bounds(
+                    begin, begin + timedelta(minutes=minutes), istanbul, now=now
+                )
+            assert err.value.messages == [unfinished_msg]
+
+
+def test_legacy_off_grid_hourly_observation_can_be_reverted_but_not_edited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="legacy-offgrid")
+    cfg = _current_cfg(plant)
+    start, _ = local_day_bounds(DAY, cfg.timezone)
+    h08_30 = start + timedelta(hours=8, minutes=30)
+    h09_30 = h08_30 + timedelta(hours=1)
+
+    legacy = ProductionObservation.objects.create(
+        plant=plant,
+        configuration=cfg,
+        code_run=cfg.code_run,
+        measurement_basis=cfg.measurement_basis,
+        starts_at=h08_30,
+        ends_at=h09_30,
+        energy_mwh=Decimal("1.500000"),
+        quality="valid",
+        source="operator",
+        recorded_by=system.member,
+    )
+
+    # Setting a new value at 08:30-09:30 is refused by alignment.
+    with pytest.raises(ValidationError, match="fits its length"):
+        write(system, plant, [edit(h08_30, 2.0, minutes=60, revision_id=legacy.pk)])
+
+    admin_hist = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    admin_row = next(
+        row
+        for row in admin_hist["intervals"]
+        if row["starts_at"] == h08_30 and row["ends_at"] == h09_30
+    )
+    assert admin_row["can_edit"] is False
+    assert admin_row["edit_unavailable_reason"] == "unsupported_interval"
+    assert admin_row["can_revert"] is True
+    assert admin_row["revert_effective"] is not None
+
+    from pyracast.accounts.authorization import Authority
+
+    viewer_authority = Authority(
+        tenant_id=system.tenant.pk,
+        user=system.member,
+        administrator=False,
+        membership=None,
+    )
+    viewer_hist = production_history(
+        plant,
+        start_date=DAY,
+        end_date=DAY,
+        native_intervals=True,
+        authority=viewer_authority,
+    )
+    viewer_row = next(
+        row
+        for row in viewer_hist["intervals"]
+        if row["starts_at"] == h08_30 and row["ends_at"] == h09_30
+    )
+    assert viewer_row["can_propose"] is False
+    assert viewer_row["proposal_unavailable_reason"] == "unsupported_interval"
+    assert viewer_row["can_propose_revert"] is True
+    assert viewer_row["revert_effective"] is not None
+
+    reverted = write(
+        system,
+        plant,
+        [
+            edit(
+                h08_30,
+                revision_id=legacy.pk,
+                action="revert",
+                minutes=60,
+                expected_revert_token=admin_row["revert_effective"]["token"],
+            )
+        ],
+    )
+    assert reverted["created"] == 1
+    assert ProductionObservation.objects.get(pk=reverted["ids"][0]).is_reverted is True
+
+
+def test_quarter_hour_coverage_rule_enforces_whole_hour_over_provider_and_earlier_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.utils import translation
+
+    from pyracast.errors import DomainError
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="quarter-coverage")
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    q = timedelta(minutes=15)
+    h08 = start + timedelta(hours=8)
+    h09 = start + timedelta(hours=9)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+    h12 = start + timedelta(hours=12)
+    h13 = start + timedelta(hours=13)
+    h15 = start + timedelta(hours=15)
+
+    # Pre-meter run-0 entries:
+    # - h08: 4 quarters
+    # - h10: 60m hour
+    # - h11: 4 quarters (to test 60m active-run masking over run0 quarters)
+    # - h12: Q2 only (to test Case 3c revert restoring run0 Q2 underneath)
+    write(
+        system,
+        plant,
+        [
+            *(edit(h08 + i * q, 0.25, minutes=15) for i in range(4)),
+            edit(h10, 2.0, minutes=60),
+            *(edit(h11 + i * q, 0.30, minutes=15) for i in range(4)),
+            edit(h12 + q, 0.40, minutes=15),
+        ],
+    )
+
+    # Connect meter -> code_run = 1. Provider has hourly readings on h08..h14 (not h15).
+    conn = connect(plant, system.admin)
+    record_settlement_identity(conn, 77)
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+    assert cfg.code_run == 1
+    readings = hourly_readings(
+        ["3.0" if 8 <= hr <= 14 else None for hr in range(24)],
+        DAY,
+    )
+    job = EpiasCollectionJob.objects.create(
+        plant=plant,
+        connection=conn,
+        configuration=cfg,
+        connection_revision=conn.revision,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant={"id": conn.settlement_plant_id, "eic": conn.eic, "name": conn.name},
+        status=EpiasJobStatus.SUCCEEDED,
+        scheduled_for=NOW + timedelta(minutes=1),
+        available_at=NOW,
+    )
+    EpiasSnapshot.objects.create(
+        job=job,
+        connection=conn,
+        configuration=cfg,
+        attempt=1,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        target_date=DAY,
+        provider_plant=job.provider_plant,
+        raw_payload={"items": []},
+        readings=readings,
+        content_sha256="c" * 64,
+        collected_at=NOW,
+        available_at=NOW,
+    )
+
+    # Case 1a: Edit 1Q over 4 run-0 quarters (with 60m provider underneath) is allowed.
+    q8_edit = write(system, plant, [edit(h08 + q, 0.50, minutes=15)])
+    assert q8_edit["created"] == 1
+
+    # Case 2a: Set 1Q over 60m provider (h09) is refused with exact EN/TR 4-quarter message.
+    for lang, expected in (
+        ("en", "Change all four quarters of this hour together."),
+        ("tr", "Bu saatin dört çeyreğini birlikte değiştirin."),
+    ):
+        with translation.override(lang), pytest.raises(DomainError) as err:
+            write(system, plant, [edit(h09, 0.5, minutes=15)])
+        assert err.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+        assert err.value.messages == [expected]
+
+    # Case 2b: Set 1Q over 60m run-0 (h10) is refused.
+    with pytest.raises(DomainError) as err_r0:
+        write(system, plant, [edit(h10, 0.5, minutes=15)])
+    assert err_r0.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+
+    # Case 2c: Set all 4Q together over 60m provider (h09) and 60m run-0 (h10) succeeds.
+    h09_ids = write(system, plant, [edit(h09 + i * q, 0.5, minutes=15) for i in range(4)])["ids"]
+    h10_ids = write(system, plant, [edit(h10 + i * q, 0.6, minutes=15) for i in range(4)])["ids"]
+    assert len(h09_ids) == 4
+    assert len(h10_ids) == 4
+
+    # Case 1a (active-run): Edit 1Q over 4 active-run quarters succeeds.
+    h09_q1_v2 = write(system, plant, [edit(h09 + q, 0.75, minutes=15, revision_id=h09_ids[1])])[
+        "ids"
+    ][0]
+    assert h09_q1_v2 != h09_ids[1]
+
+    # Case 4a [Guard]: 60m over live same-run quarters is refused with OVERLAPPING.
+    with pytest.raises(ValidationError, match="overlap in time"):
+        write(system, plant, [edit(h09, 2.5, minutes=60)])
+
+    # Case 4b: 60m over run-0 quarters (h11) is allowed.
+    assert write(system, plant, [edit(h11, 2.4, minutes=60)])["created"] == 1
+
+    # Case 3b: Revert 1 of 4 active-run quarters over 60m provider (h09)
+    # or 60m run-0 (h10) is refused.
+    with pytest.raises(DomainError) as err_rev_p:
+        write(
+            system,
+            plant,
+            [
+                edit(
+                    h09,
+                    revision_id=h09_ids[0],
+                    action="revert",
+                    minutes=15,
+                    expected_revert_token=revert_token(plant, h09, minutes=15),
+                )
+            ],
+        )
+    assert err_rev_p.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+
+    with pytest.raises(DomainError) as err_rev_r0:
+        write(
+            system,
+            plant,
+            [
+                edit(
+                    h10,
+                    revision_id=h10_ids[0],
+                    action="revert",
+                    minutes=15,
+                    expected_revert_token=revert_token(plant, h10, minutes=15),
+                )
+            ],
+        )
+    assert err_rev_r0.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+
+    # Case 3d: Revert all 4 active-run quarters together over 60m provider (h09) succeeds.
+    from pyracast.plants.production_changes import ProductionChange, preview_production_changes
+
+    h09_revs = [h09_ids[0], h09_q1_v2, h09_ids[2], h09_ids[3]]
+    preview_h09 = preview_production_changes(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(h09 + i * q, h09 + (i + 1) * q, h09_revs[i], "revert")
+            for i in range(4)
+        ],
+    )
+    tokens_h09 = [row["revert_effective"]["token"] for row in preview_h09["changes"]]
+    reverted_h09 = write(
+        system,
+        plant,
+        [
+            edit(
+                h09 + i * q,
+                revision_id=h09_revs[i],
+                action="revert",
+                minutes=15,
+                expected_revert_token=tokens_h09[i],
+            )
+            for i in range(4)
+        ],
+    )
+    assert reverted_h09["created"] == 4
+
+    # Case 3c: Revert 1 of 4 active-run quarters when run-0 Q2 exists underneath
+    # over 60m provider (h12) succeeds.
+    h12_ids = write(system, plant, [edit(h12 + i * q, 0.5, minutes=15) for i in range(4)])["ids"]
+    reverted_q2 = write(
+        system,
+        plant,
+        [
+            edit(
+                h12 + q,
+                revision_id=h12_ids[1],
+                action="revert",
+                minutes=15,
+                expected_revert_token=revert_token(plant, h12 + q, minutes=15),
+            )
+        ],
+    )
+    assert reverted_q2["created"] == 1
+
+    # Case 3a & 1b: No provider / no run-0 (h15): revert 1 of 4 quarters leaves a gap;
+    # setting 1Q fills the gap.
+    h15_ids = write(system, plant, [edit(h15 + i * q, 0.5, minutes=15) for i in range(4)])["ids"]
+    rev_h15 = write(
+        system,
+        plant,
+        [
+            edit(
+                h15 + q,
+                revision_id=h15_ids[1],
+                action="revert",
+                minutes=15,
+                expected_revert_token=revert_token(plant, h15 + q, minutes=15),
+            )
+        ],
+    )["ids"][0]
+    assert (
+        write(system, plant, [edit(h15 + q, 0.6, minutes=15, revision_id=rev_h15)])["created"] == 1
+    )
+
+    # Case 6: Partial 30m set and revert over 60m provider (h13) refused with
+    # exact 2-half EN/TR wording.
+    for lang, expected in (
+        ("en", "Change both halves of this hour together."),
+        ("tr", "Bu saatin iki yar\u0131s\u0131n\u0131 birlikte değiştirin."),
+    ):
+        with translation.override(lang), pytest.raises(DomainError) as err_half:
+            write(system, plant, [edit(h13, 1.0, minutes=30)])
+        assert err_half.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+        assert err_half.value.messages == [expected]
+
+    h13_ids = write(
+        system, plant, [edit(h13, 1.0, minutes=30), edit(h13 + 2 * q, 1.0, minutes=30)]
+    )["ids"]
+    with pytest.raises(DomainError) as err_half_rev:
+        write(
+            system,
+            plant,
+            [
+                edit(
+                    h13,
+                    revision_id=h13_ids[0],
+                    action="revert",
+                    minutes=30,
+                    expected_revert_token=revert_token(plant, h13, minutes=30),
+                )
+            ],
+        )
+    assert err_half_rev.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+    assert err_half_rev.value.messages == ["Change both halves of this hour together."]
+
+    # Case 7 [Guard]: No-op / idempotent replay passes.
+    replay = write(system, plant, [edit(h13, 1.0, minutes=30, revision_id=h13_ids[0])])
+    assert replay["created"] == 0
+    assert replay["existing"] == 1
+
+
+def test_non_integer_hour_timezone_uses_local_hour_for_coverage_and_revert_outcomes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.errors import DomainError
+    from pyracast.plants.production_changes import ProductionChange, batch_revert_outcomes
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="kolkata-tz")
+    system.binding.timezone = "Asia/Kolkata"
+    system.binding.save(update_fields=("timezone",))
+    PlantConfiguration.objects.filter(plant=plant).update(timezone="Asia/Kolkata")
+    plant.refresh_from_db()
+
+    start, _ = local_day_bounds(DAY, "Asia/Kolkata")
+    h08 = start + timedelta(hours=8)  # 02:30 UTC (half-hour UTC offset!)
+    q = timedelta(minutes=15)
+
+    # Pre-meter 60m entry at 08:00-09:00 IST (02:30-03:30 UTC).
+    write(system, plant, [edit(h08, 2.0, minutes=60)])
+    connect(plant, system.admin)
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+    assert cfg.code_run == 1
+
+    # Single quarter at 08:15-08:30 IST must be refused against 08:00-09:00 IST run-0 entry.
+    with pytest.raises(DomainError) as err:
+        write(system, plant, [edit(h08 + q, 0.5, minutes=15)])
+    assert err.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+
+    # All four quarters of 08:00-09:00 IST succeed, and batch_revert_outcomes finds
+    # the 08:00-09:00 IST run-0 row.
+    ids = write(system, plant, [edit(h08 + i * q, 0.5, minutes=15) for i in range(4)])["ids"]
+    prepared = prepare_production_changes(
+        cfg,
+        "MWh",
+        [ProductionChange(h08 + i * q, h08 + (i + 1) * q, ids[i], "revert") for i in range(4)],
+    )
+    outcomes = batch_revert_outcomes(cfg, prepared)
+    assert len(outcomes) == 4
+    for i in range(4):
+        restored = outcomes[(h08 + i * q, h08 + (i + 1) * q)]["intervals"]
+        assert [(item["starts_at"], item["ends_at"], item["energy_mwh"]) for item in restored] == [
+            (h08, h08 + timedelta(hours=1), 2.0)
+        ]
+
+
+def test_import_classify_and_manual_projection_agree_on_coverage_violations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.production_changes import (
+        ProductionChange,
+        _coverage_violations,
+        _project_manual_state,
+    )
+    from pyracast.plants.production_import_analysis import Reading
+    from pyracast.plants.production_import_reader import Record
+    from pyracast.plants.production_import_writes import Chunk, _classify_projection
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="proj-parity")
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h08 = start + timedelta(hours=8)
+    h08_30 = h08 + timedelta(minutes=30)
+    h09 = start + timedelta(hours=9)
+    h09_30 = h09 + timedelta(minutes=30)
+    h10 = start + timedelta(hours=10)
+
+    # Seed 60m run-0 at h09-h10.
+    write(system, plant, [edit(h09, 2.0, minutes=60)])
+    conn = connect(plant, system.admin)
+    record_settlement_identity(conn, 77)
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+    settlement(
+        conn,
+        cfg,
+        DAY,
+        source_kind="settlement_injection",
+        value=3,
+        identity={"id": conn.settlement_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+    # Seed legacy partial halves: 08:00-08:30 (over provider) and 09:00-09:30 (over run-0).
+    for slot in (h08, h09):
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=cfg,
+            code_run=cfg.code_run,
+            measurement_basis=cfg.measurement_basis,
+            starts_at=slot,
+            ends_at=slot + timedelta(minutes=30),
+            energy_mwh=Decimal("1.000000"),
+            quality="valid",
+            source="operator",
+            recorded_by=system.member,
+        )
+
+    def reading(begin: datetime, energy: str) -> Reading:
+        return Reading(
+            Record("", 2, ()),
+            begin.isoformat(),
+            energy,
+            begin,
+            begin + timedelta(minutes=30),
+            DAY,
+            Decimal(energy),
+            "valid",
+            "meter",
+        )
+
+    for rows in (
+        [reading(h08, "1.500000"), reading(h09, "1.500000")],
+        [
+            reading(h08, "1.500000"),
+            reading(h08_30, "1.500000"),
+            reading(h09, "1.500000"),
+            reading(h09_30, "1.500000"),
+        ],
+    ):
+        chunk = Chunk(rows, 1)
+        selected = select_production_measurements(plant, cfg, h08, h10, NOW)
+        c_touched, c_run0, c_active, c_manual = _classify_projection(
+            cfg, selected, chunk, blocked=set(), now=NOW
+        )
+        c_violations = _coverage_violations(
+            c_touched,
+            c_run0,
+            selected.selection.providers,
+            c_active,
+            c_manual,
+        )
+        prepared = prepare_production_changes(
+            cfg,
+            "MWh",
+            [
+                ProductionChange(
+                    r.starts_at, r.ends_at, None, "set", r.energy_mwh, r.quality, r.source
+                )
+                for r in rows
+            ],
+            capture_revisions=True,
+            allow_replay=False,
+            check_coverage=False,
+        )
+        p_active, p_run0, p_manual = _project_manual_state(cfg, h08, h10, NOW, prepared)
+        p_violations = _coverage_violations(
+            sorted((r.starts_at, r.ends_at) for r in prepared if r.writes),
+            p_run0,
+            selected.selection.providers,
+            sorted((r.starts_at, r.ends_at) for r in p_active),
+            sorted((r.starts_at, r.ends_at) for r in p_manual),
+        )
+        assert [(v[0].starts_at, v[0].ends_at) for v in c_violations] == [
+            (v[0].starts_at, v[0].ends_at) for v in p_violations
+        ]

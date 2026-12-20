@@ -149,15 +149,16 @@ export function formatArrayPower(
     return `${number}${UNIT_SPACE}${units.dc_power}`;
 }
 
-export function formatEditableHourly(
+export function formatEditableStored(
     locale: string,
     value: number,
-    units: HourlyPolicy,
+    scale: UnitScale,
+    decimals: number = storageEnergyDecimals(scale),
 ): string {
-    return decimalText(locale, scaleDecimalText(value, units.scale), {
+    return decimalText(locale, scaleDecimalText(value, scale), {
         useGrouping: false,
-        minimumFractionDigits: units.hourly_decimals,
-        maximumFractionDigits: units.hourly_decimals,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: decimals,
         roundingMode: ENERGY_ROUNDING_MODE,
     });
 }

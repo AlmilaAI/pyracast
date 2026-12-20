@@ -35,7 +35,7 @@ from pyracast.metering.models import (
 )
 from pyracast.plants.forecast_sources import compose_snapshots
 from pyracast.plants.incident_policy import ExcludedPeriods, excludes_meter_hours
-from pyracast.plants.intervals import sum_tiled_energy, tile_exact
+from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, sum_tiled_energy, tile_exact
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY as LEGACY_MEASUREMENT_POLICY,
 )
@@ -380,6 +380,59 @@ def latest_measurement_day(
                 seen.add(day)
             day -= timedelta(days=1)
     return manual_day
+
+
+def latest_stored_interval_minutes(configuration: PlantConfiguration | None, now: datetime) -> int:
+    if configuration is None:
+        return 60
+    run = configuration.code_run
+    floor = unbound_observation_floor(configuration.plant_id, now) if run else None
+    heads = observation_heads(cutoff=now)
+    scope = manual_observation_scope(
+        configuration.plant_id,
+        configuration.measurement_basis,
+        run,
+        unbound_floor=floor,
+    )
+    manual_heads = heads.filter(scope, ends_at__lte=now, is_reverted=False)
+    if run > 0:
+        run_heads = heads.filter(
+            plant_id=configuration.plant_id,
+            measurement_basis=configuration.measurement_basis,
+            code_run=run,
+            is_reverted=False,
+            ends_at__lte=now,
+            starts_at__lt=OuterRef("ends_at"),
+            ends_at__gt=OuterRef("starts_at"),
+        )
+        manual_heads = manual_heads.exclude(Q(code_run=0) & Exists(run_heads))
+    latest_manual = (
+        manual_heads.order_by("-ends_at", "-pk").values_list("starts_at", "ends_at").first()
+    )
+    latest_effective: tuple[datetime, datetime] | None = None
+    if configuration.measurement_basis == MeasurementBasis.NET_EXPORT:
+        days = (
+            _current_meter_snapshots([configuration], now, MEASUREMENT_POLICY)
+            .filter(target_date__lte=(now - timedelta(microseconds=1)).astimezone(TIMEZONE).date())
+            .order_by("-target_date", "-collected_at", "-available_at", "-pk")
+            .distinct("target_date")
+            .values_list("target_date", flat=True)
+        )
+        for provider_day in days:
+            p_start, p_end = local_day_bounds(provider_day, str(TIMEZONE))
+            if latest_manual is not None and p_end <= latest_manual[1]:
+                break
+            rows, _ = select_measurements(configuration, p_start, p_end, now)
+            if rows:
+                candidate = max(rows, key=lambda row: row.ends_at)
+                if latest_manual is None or candidate.ends_at > latest_manual[1]:
+                    latest_effective = (candidate.starts_at, candidate.ends_at)
+                break
+    chosen = latest_effective or latest_manual
+    if chosen is None:
+        return 60
+    minutes = int((chosen[1] - chosen[0]).total_seconds() // 60)
+    return minutes if minutes in SUPPORTED_INTERVAL_MINUTES else 60
 
 
 def select_measurements(

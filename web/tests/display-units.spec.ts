@@ -726,7 +726,7 @@ for (const { language, width, height } of MATRIX) {
                 ? /gerçekleşen üretim \(kWh\)/i
                 : /Actual production for .* \(kWh\)/,
         );
-        await expect(energyInput).toHaveValue("123");
+        await expect(energyInput).toHaveValue(tr ? "123,456" : "123.456");
         await expect(
             page.getByText(tr ? "= 0,123\u00a0MWh" : "= 0.123\u00a0MWh"),
         ).toBeVisible();
@@ -878,7 +878,7 @@ test("production editor in Turkish sends 1200 kWh after choosing the whole-numbe
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
     const energyInput = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
-    await expect(energyInput).toHaveValue("123");
+    await expect(energyInput).toHaveValue("123,456");
 
     await energyInput.fill("1.200");
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();
@@ -2474,7 +2474,7 @@ test("production editor preserves exact MWh on quality-only direct save and view
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     const input = page.getByLabel(/Actual production for .* \(kWh\)/);
-    await expect(input).toHaveValue("1.00");
+    await expect(input).toHaveValue("1.005");
     await expect(page.getByText("= 0.00100\u00a0MWh")).toBeVisible();
     await page.getByLabel("Status").selectOption("curtailed");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -2598,7 +2598,7 @@ test("production editor preserves exact MWh on quality-only direct save and view
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     await expect(
         page.getByLabel(/Actual production for .* \(kWh\)/),
-    ).toHaveValue("1.00");
+    ).toHaveValue("1.005");
     await page.getByLabel("Status").selectOption("curtailed");
     await page.getByRole("button", { name: "Add to change request" }).click();
 
@@ -2607,7 +2607,7 @@ test("production editor preserves exact MWh on quality-only direct save and view
         .click();
     await expect(
         page.getByLabel(/Actual production for .* \(kWh\)/),
-    ).toHaveValue("1.00");
+    ).toHaveValue("1.005");
     await page.getByLabel("Status").selectOption("outage");
     await page
         .getByRole("button", { name: "Update in change request" })
@@ -2686,13 +2686,13 @@ test("production editor reformats untouched energy on same-unit tier change and 
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     const input = page.getByLabel(/Actual production for .* \(kWh\)/);
-    await expect(input).toHaveValue("123");
+    await expect(input).toHaveValue("123.456");
     await expect(page.getByText("= 0.123\u00a0MWh")).toBeVisible();
 
     // Background plant poll changes tier from 800 kW (0 dec) to 30 kW (1 dec) within kWh
     livePlant = { ...ROOF_800_PLANT, display_units: unlicensed30KwUnits };
     await triggerPoll(page, apiMock.sitesReads);
-    await expect(input).toHaveValue("123.5");
+    await expect(input).toHaveValue("123.456");
     await page.getByLabel("Status").selectOption("curtailed");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => submitted.length).toBe(1);
@@ -2781,7 +2781,7 @@ test("separator prompts format both choices with fixed decimals on 30 kW TR and 
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
     const inputTr = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
-    await expect(inputTr).toHaveValue("24,0");
+    await expect(inputTr).toHaveValue("24");
     await inputTr.fill("1.200");
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();
     const trButtons = page.locator(".field-dot-warning button");
@@ -2832,7 +2832,7 @@ test("separator prompts format both choices with fixed decimals on 30 kW TR and 
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     const inputEn = page.getByLabel(/Actual production for .* \(MWh\)/);
-    await expect(inputEn).toHaveValue("1.500");
+    await expect(inputEn).toHaveValue("1.5");
     await inputEn.fill("1.2345");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
