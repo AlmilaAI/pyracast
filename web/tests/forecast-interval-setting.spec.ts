@@ -431,7 +431,11 @@ for (const direction of [
         // 4. Fail the delayed replacement read -> error is shown, STILL no old figures and no Download CSV.
         replacementMode = "fail";
         releaseDelayed!();
-        await expect(page.getByRole("alert")).toBeVisible();
+        const failure = page
+            .getByRole("main")
+            .getByRole("alert")
+            .filter({ hasText: "Something went wrong. Try again." });
+        await expect(failure).toBeVisible();
         await expect(page.locator("details.interval-details")).toHaveCount(0);
         await expect(
             page.getByRole("button", { name: "Download CSV", exact: true }),
@@ -439,7 +443,7 @@ for (const direction of [
 
         // 5. Retry succeeds -> replacement interval renders and CSV downloads the new interval's rows.
         replacementMode = "ok";
-        await page
+        await failure
             .getByRole("button", { name: "Try again", exact: true })
             .click();
         const nextHeading =
