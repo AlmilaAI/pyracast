@@ -13,6 +13,7 @@ from pyracast.plants.forecasting import (
     power_intervals,
     power_limit,
     stored_figure,
+    stored_instant,
 )
 from pyracast.plants.incident_policy import exclusions_changed, impact_unknown
 from pyracast.plants.intervals import require_forecast_interval
@@ -57,15 +58,6 @@ def operating_limits(incidents: Iterable[IncidentEvidence]) -> tuple[OperatingLi
     return tuple(OperatingLimit(row.starts_at, row.ends_at, row.stops_plant) for row in incidents)
 
 
-def _aware_utc(value: object) -> datetime:
-    if not isinstance(value, str):
-        raise TypeError("Stored interval instant is not text.")
-    moment = datetime.fromisoformat(value)
-    if moment.utcoffset() is None:
-        raise ValueError("Stored interval instant has no UTC offset.")
-    return moment.astimezone(UTC)
-
-
 def issue_power_intervals(
     normal: Mapping[str, Any],
     resolution_minutes: int,
@@ -79,8 +71,8 @@ def issue_power_intervals(
             raise ValueError("Hourly steps are required for 60-minute scenarios.")
         return hourly_steps
     if "start" in normal or "end" in normal:
-        start = _aware_utc(normal["start"])
-        end = _aware_utc(normal["end"])
+        start = stored_instant(normal["start"])
+        end = stored_instant(normal["end"])
     elif hourly_steps:
         start = hourly_steps[0].start.astimezone(UTC)
         end = hourly_steps[-1].end.astimezone(UTC)
@@ -96,8 +88,8 @@ def issue_power_intervals(
     for row in rows:
         if not isinstance(row, Mapping):
             raise TypeError("Stored quarter interval is not an object.")
-        row_start = _aware_utc(row["start"])
-        row_end = _aware_utc(row["end"])
+        row_start = stored_instant(row["start"])
+        row_end = stored_instant(row["end"])
         if row_start != expected_start or row_end - row_start != _QUARTER:
             raise ValueError("Stored quarter intervals must tile the day in 15-minute steps.")
         complete = row.get("complete")
