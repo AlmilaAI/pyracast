@@ -803,6 +803,42 @@ def test_plan_compares_both_errors_and_costs_on_identical_hours_with_earlier_liv
     assert Decimal(scenario["savings"]) == 84
 
 
+def test_daily_verdict_is_populated_only_in_automatic_mode_when_forecasts_differ(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    plan = company_plan(read, -1, dict.fromkeys(range(24), 10))
+    # Keep company plan cutoff before 12:00 so the later issue qualifies for automatic First KGÜP.
+    stored_again(plan, decision_at=plan_day_start(read, -1) - 13 * HOUR)
+    early = read.issue(-1, issued_at=plan.decision_at, power_mw=9)
+    later = read.issue(-1, issued_at=plan.decision_at + timedelta(minutes=1), power_mw=20)
+    retrospective_plan_issue(read, -1, time(8, 0), power_mw=11)
+    read.meter(-1, energy_mwh=8)
+
+    # Live plan mode: main day uses the later issue while plan comparison uses the earlier issue.
+    live_summary, live_day = _comparison(read, "live")
+    assert parse_datetime(live_day["issue"]["issued_at"]) == later.issued_at
+    assert parse_datetime(live_day["plan_comparison"]["forecast_issued_at"]) == early.issued_at
+    assert live_day["error_mwh"] is not None
+    assert live_day["plan_comparison"]["plan_error_mwh"] is not None
+    assert live_day["plan_comparison"]["daily_verdict"] is None
+    assert live_summary["daily_verdict"] is None
+
+    # Historical mode: day figure and hourly plan comparison can come from different issues.
+    historical_summary, historical_day = _comparison(read, "historical")
+    assert historical_day["error_mwh"] is not None
+    assert historical_day["plan_comparison"]["plan_error_mwh"] is not None
+    assert historical_day["plan_comparison"]["daily_verdict"] is None
+    assert historical_summary["daily_verdict"] is None
+
+    # Automatic mode: day and plan share the same forecast, so both daily verdicts are populated.
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy=dict.fromkeys(range(24), Decimal("10")))
+    auto_summary, auto_day = _comparison(read, "automatic")
+    assert auto_day["plan_comparison"]["daily_verdict"] is not None
+    assert auto_day["plan_comparison"]["daily_verdict"] == auto_summary["daily_verdict"]
+
+
 @pytest.mark.parametrize("assumed", [False, True])
 def test_historical_mode_uses_only_retrospective_reference_before_company_decision(
     series_reads: SeriesReads, assumed: bool

@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from datetime import datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO
 from math import copysign
@@ -1192,6 +1192,56 @@ def test_unrounded_scoring_avoids_display_rounding_bias_across_api_and_workbook(
         "error_reduction_percent": 71,
     }
 
+    # Verify Daily comparison and Hourly comparison workbook cells match API on 1.234/1.236/1.227
+    p1_wb_resp = read.client.get(
+        read.path("performance/export"),
+        {
+            "start_date": local_day(-1).isoformat(),
+            "end_date": local_day(-1).isoformat(),
+            "plan_mode": "automatic",
+        },
+        headers={"Accept-Language": "en"},
+    )
+    assert p1_wb_resp.status_code == 200
+    p1_book = load_workbook(BytesIO(p1_wb_resp.content))
+    try:
+        daily_row = next(p1_book["Daily comparison"].iter_rows(min_row=2, max_row=2))
+        assert [cell.value for cell in daily_row[:10]] == [
+            datetime.combine(local_day(-1), time()),
+            day1["measured_energy_mwh"],
+            day1["predicted_energy_mwh"],
+            plan1["planned_energy_mwh"],
+            day1["error_mwh"],
+            plan1["plan_error_mwh"],
+            plan1["forecast_hourly_mae_mwh"],
+            plan1["plan_hourly_mae_mwh"],
+            plan1["matched_hours"],
+            None,
+        ]
+        assert [cell.value for cell in daily_row[1:9]] == [
+            13.57,
+            13.60,
+            13.50,
+            0.02,
+            -0.08,
+            0.0,
+            0.01,
+            11,
+        ]
+        for idx in range(1, 8):
+            assert daily_row[idx].number_format == "#,##0.00"
+        assert daily_row[8].number_format == "0"
+        hourly_rows = {
+            row[0].value: row for row in p1_book["Hourly comparison"].iter_rows(min_row=2)
+        }
+        for hour_num in daylight_hours:
+            wb_row = hourly_rows[datetime.combine(local_day(-1), time(hour_num))]
+            assert [cell.value for cell in wb_row[2:7]] == [1.234, 1.236, 1.227, 0.002, -0.007]
+            for idx in range(2, 7):
+                assert wb_row[idx].number_format == "#,##0.000"
+    finally:
+        p1_book.close()
+
     two_days = read.read("performance", **_range_query(-2, -1))
     assert two_days["plan_comparison"]["hourly_verdict"] == {
         "closer": "forecast",
@@ -1343,12 +1393,38 @@ def test_quarter_plant_compares_at_quarters_and_preserves_hourly_fallbacks(
     )
 
 
+def _expected_daylight_bounds(
+    day: date,
+    timezone: str,
+    latitude: float,
+    longitude: float,
+    step_minutes: int,
+) -> list[tuple[datetime, datetime]]:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.solar import daylight_window
+
+    start, end = local_day_bounds(day, timezone)
+    windows = [
+        (begin.astimezone(UTC), finish.astimezone(UTC))
+        for begin, finish in daylight_window(day, timezone, latitude, longitude).windows
+    ]
+    step = timedelta(minutes=step_minutes)
+    bounds: list[tuple[datetime, datetime]] = []
+    cursor = start.astimezone(UTC)
+    limit = end.astimezone(UTC)
+    while cursor < limit:
+        nxt = cursor + step
+        if any(begin < nxt and finish > cursor for begin, finish in windows):
+            bounds.append((cursor, nxt))
+        cursor = nxt
+    return bounds
+
+
 def test_mixed_range_scores_at_hours_while_all_quarter_range_scores_at_quarters(
     series_reads: SeriesReads,
 ) -> None:
     from pyracast.method_forecasts.plan_replay import verified_plan_replays
     from pyracast.plants.performance import production_comparison
-    from pyracast.solar import daylight_window
 
     read = series_reads
     _set_interval(read, 15)
@@ -1359,15 +1435,24 @@ def test_mixed_range_scores_at_hours_while_all_quarter_range_scores_at_quarters(
     read.meter(-3, 4.0)
     read.issue(-3, issued_at=_morning(-3), power_mw=5.0)
 
-    # Day -2: quarter "15" issue & quarter meter => hourly error 3.0 MW, quarter error 5.0 MW
+    # Day -2: quarter "15" issue & quarter meter => hourly error 3.0 MW, quarter error 4.0 MW
     # Quarter meter: [2.0, 0.0, 2.0, 0.0] = 4.0 MWh/h; Forecast: [1.75]*4 = 7.0 MWh/h
-    # Quarter |dP|: [1.0, 7.0, 1.0, 7.0] => quarter MAE 4.0 MW; hourly |dP| = |7 - 4| = 3.0 MW
+    # Quarter |dP|: [1.0, 7.0, 1.0, 7.0]; hourly |dP| = |7 - 4| = 3.0 MW
     by_q_meter = {
         q: (Decimal("2.000000") if q % 2 == 0 else Decimal("0.000000")) for q in range(96)
     }
     _quarter_meter(read, -2, by_quarter=by_q_meter)
     q_issue_2 = read.issue(-2, issued_at=_morning(-2), power_mw=7.0)
     _attach_quarter_payload(q_issue_2, plan_day_start(read, -2), default_quarter_mwh=1.75)
+
+    expected_h1 = _expected_daylight_bounds(
+        local_day(-3), config.timezone, config.latitude, config.longitude, 60
+    )
+    expected_h2 = _expected_daylight_bounds(
+        local_day(-2), config.timezone, config.latitude, config.longitude, 60
+    )
+    assert expected_h1
+    assert expected_h2
 
     # (a) Direct mixed-range check via production_comparison(..., resolution_minutes=15)
     mixed = production_comparison(
@@ -1378,12 +1463,15 @@ def test_mixed_range_scores_at_hours_while_all_quarter_range_scores_at_quarters(
         resolution_minutes=15,
     )
     day_m3, day_m2 = mixed["days"]
-    assert all(row.end - row.start == HOUR for row in day_m2["hours"])
+    assert [(row.start.astimezone(UTC), row.end.astimezone(UTC)) for row in day_m3["hours"]] == (
+        expected_h1
+    )
+    assert [(row.start.astimezone(UTC), row.end.astimezone(UTC)) for row in day_m2["hours"]] == (
+        expected_h2
+    )
     assert mixed["comparison_interval_minutes"] == 60
-    h1 = len(day_m3["hours"])
-    h2 = len(day_m2["hours"])
-    assert h1 > 0
-    assert h2 > 0
+    h1 = len(expected_h1)
+    h2 = len(expected_h2)
     expected_mixed_mae = rounded_mwh(
         (Decimal(h1) * Decimal("1.0") + Decimal(h2) * Decimal("3.0")) / Decimal(h1 + h2),
         quantum=Decimal("0.01"),
@@ -1398,6 +1486,8 @@ def test_mixed_range_scores_at_hours_while_all_quarter_range_scores_at_quarters(
         end_date=local_day(-2).isoformat(),
     )
     assert http_mixed["comparison_interval_minutes"] == 60
+    assert http_mixed["matched_intervals"] == h1 + h2
+    assert http_mixed["interval_mae_mw"] == expected_mixed_mae
     wb_resp = read.client.get(
         read.path("performance/export"),
         {"start_date": local_day(-3).isoformat(), "end_date": local_day(-2).isoformat()},
@@ -1410,7 +1500,7 @@ def test_mixed_range_scores_at_hours_while_all_quarter_range_scores_at_quarters(
     finally:
         wb.close()
 
-    # (b) Settled range rule: quarter day (-2) + missing production day (-1 with "15" issue) => 60m
+    # (b)(i) Settled range rule: quarter day (-2) + missing production day (-1) => 60m
     q_issue_1 = read.issue(-1, issued_at=_morning(-1), power_mw=7.0)
     _attach_quarter_payload(q_issue_1, plan_day_start(read, -1), default_quarter_mwh=1.75)
     pending_range = read.read(
@@ -1420,8 +1510,34 @@ def test_mixed_range_scores_at_hours_while_all_quarter_range_scores_at_quarters(
     )
     assert pending_range["comparison_interval_minutes"] == 60
     assert pending_range["days"][1]["measured_energy_mwh"] is None
+    assert [
+        (
+            datetime.fromisoformat(row["start"]).astimezone(UTC),
+            datetime.fromisoformat(row["end"]).astimezone(UTC),
+        )
+        for row in pending_range["days"][0]["hours"]
+    ] == expected_h2
 
-    # Now add quarter production on Day -1 => 2-day all-quarter range => 15m
+    # (b)(ii) Settled range rule: quarter day (-2) beside a day without a forecast (-4) => 60m
+    _quarter_meter(read, -4, by_quarter=by_q_meter)
+    no_forecast_range = read.read(
+        "performance",
+        start_date=local_day(-4).isoformat(),
+        end_date=local_day(-2).isoformat(),
+    )
+    assert no_forecast_range["comparison_interval_minutes"] == 60
+    no_fc_by_date = {d["date"]: d for d in no_forecast_range["days"]}
+    assert no_fc_by_date[local_day(-4).isoformat()]["reason"] == "forecast_not_available"
+    assert no_fc_by_date[local_day(-4).isoformat()]["hours"] == []
+    assert [
+        (
+            datetime.fromisoformat(row["start"]).astimezone(UTC),
+            datetime.fromisoformat(row["end"]).astimezone(UTC),
+        )
+        for row in no_fc_by_date[local_day(-2).isoformat()]["hours"]
+    ] == expected_h2
+
+    # (b)(iii) Add quarter production on Day -1 => 2-day all-quarter range => 15m
     _quarter_meter(read, -1, by_quarter=by_q_meter)
     all_q = read.read(
         "performance",
@@ -1431,19 +1547,195 @@ def test_mixed_range_scores_at_hours_while_all_quarter_range_scores_at_quarters(
     assert all_q["comparison_interval_minutes"] == 15
     expected_q_errors: list[Decimal] = []
     for offset, d in zip((-2, -1), all_q["days"], strict=True):
-        dl = daylight_window(local_day(offset), config.timezone, config.latitude, config.longitude)
-        assert dl.sunrise is not None
-        assert dl.sunset is not None
-        assert len(d["hours"]) > 24
-        day_start = plan_day_start(read, offset)
-        for row in d["hours"]:
-            q_idx = int((datetime.fromisoformat(row["start"]) - day_start) // timedelta(minutes=15))
-            expected_q_errors.append(Decimal("1.0") if q_idx % 2 == 0 else Decimal("7.0"))
+        expected_q_bounds = _expected_daylight_bounds(
+            local_day(offset), config.timezone, config.latitude, config.longitude, 15
+        )
+        returned_bounds = [
+            (
+                datetime.fromisoformat(row["start"]).astimezone(UTC),
+                datetime.fromisoformat(row["end"]).astimezone(UTC),
+            )
+            for row in d["hours"]
+        ]
+        assert returned_bounds == expected_q_bounds
+        day_start = plan_day_start(read, offset).astimezone(UTC)
+        day_errors = [
+            Decimal("1.0")
+            if int((start - day_start) // timedelta(minutes=15)) % 2 == 0
+            else Decimal("7.0")
+            for start, _ in expected_q_bounds
+        ]
+        assert d["matched_intervals"] == len(day_errors)
+        assert d["interval_mae_mw"] == rounded_mwh(
+            sum(day_errors, Decimal(0)) / Decimal(len(day_errors)),
+            quantum=Decimal("0.01"),
+        )
+        expected_q_errors.extend(day_errors)
     assert all_q["matched_intervals"] == len(expected_q_errors)
     assert all_q["interval_mae_mw"] == rounded_mwh(
         sum(expected_q_errors, Decimal(0)) / Decimal(len(expected_q_errors)),
         quantum=Decimal("0.01"),
     )
+
+
+def test_five_kw_sub_wh_quarter_forecast_agrees_with_hourly_plan_over_http_and_mixed_range(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.plants.capacity import Row
+    from pyracast.plants.models import LicenceKind, RegimeOrigin, SellerKind
+    from pyracast.plants.regime import InitialRegime, declare_initial_regime
+    from tests.support.domain import NOW
+    from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+
+    read = series_reads
+    enrol_capacity(
+        read.plant,
+        read.system.admin,
+        NOW,
+        (Row(1, HISTORY_FROM, 0.005, 0.005),),
+    )
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(
+            licence_kind=LicenceKind.UNLICENSED,
+            seller=SellerKind.INCUMBENT_SUPPLIER,
+            feeds_consumer_at_connection_point=False,
+        ),
+        local_day(-10),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    _set_interval(read, 15)
+    config = read.plant.current_configuration
+    assert config is not None
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+
+    # 4 quarters of 0.000251225 MWh = 0.0010049 MWh/h (unrounded fsum) vs 0.001000 MWh/h actual.
+    # Raw difference is 0.0000049 MWh = 0.0049 kWh -> rounds once to 0.00 kWh (0.0 MWh),
+    # whereas 1 Wh snapping (0.001005 MWh) would cross midpoint and give 0.01 kWh (0.00001 MWh).
+    quarter_val = 0.000251225
+    hourly_val = 0.0010049
+
+    # Day -1: hourly meter (hourly fallback on 15-minute plant) + official First KGÜP plan
+    read.meter(-1, 0.001000)
+    issue_1 = read.issue(-1, issued_at=_morning(-1), power_mw=hourly_val)
+    _attach_quarter_payload(issue_1, plan_day_start(read, -1), default_quarter_mwh=quarter_val)
+    official_day(read, mapping, -1, energy=dict.fromkeys(range(24), Decimal("0.001000")))
+
+    # Day -2: quarter meter + quarter forecast + official First KGÜP plan
+    _quarter_meter(read, -2, Decimal("0.000250"))
+    issue_2 = read.issue(-2, issued_at=_morning(-2), power_mw=hourly_val)
+    _attach_quarter_payload(issue_2, plan_day_start(read, -2), default_quarter_mwh=quarter_val)
+    official_day(read, mapping, -2, energy=dict.fromkeys(range(24), Decimal("0.001000")))
+
+    expected_h1 = _expected_daylight_bounds(
+        local_day(-1), config.timezone, config.latitude, config.longitude, 60
+    )
+    expected_h2 = _expected_daylight_bounds(
+        local_day(-2), config.timezone, config.latitude, config.longitude, 60
+    )
+
+    # Single day (-1) over HTTP: hourly fallback agrees with "60" and hourly plan at 0.00 kWh
+    single = read.read(
+        "performance",
+        start_date=local_day(-1).isoformat(),
+        end_date=local_day(-1).isoformat(),
+        plan_mode="automatic",
+    )
+    assert single["display_units"]["energy"] == "kWh"
+    assert single["display_units"]["hourly_decimals"] == 2
+    assert single["comparison_interval_minutes"] == 60
+    [single_day] = single["days"]
+    assert [
+        (
+            datetime.fromisoformat(r["start"]).astimezone(UTC),
+            datetime.fromisoformat(r["end"]).astimezone(UTC),
+        )
+        for r in single_day["hours"]
+    ] == expected_h1
+    assert all(row["error_mwh"] == 0.0 for row in single_day["hours"])
+    assert single_day["interval_mae_mw"] == 0.0
+    assert all(row["forecast_error_mwh"] == 0.0 for row in single_day["plan_comparison"]["hours"])
+
+    # Mixed range (-2 quarter + -1 hourly-fallback): settled to 60m, both days agree with plan
+    mixed = read.read(
+        "performance",
+        start_date=local_day(-2).isoformat(),
+        end_date=local_day(-1).isoformat(),
+        plan_mode="automatic",
+    )
+    assert mixed["comparison_interval_minutes"] == 60
+    assert mixed["matched_intervals"] == len(expected_h2) + len(expected_h1)
+    assert mixed["interval_mae_mw"] == 0.0
+    for expected_bounds, day in zip((expected_h2, expected_h1), mixed["days"], strict=True):
+        assert [
+            (
+                datetime.fromisoformat(r["start"]).astimezone(UTC),
+                datetime.fromisoformat(r["end"]).astimezone(UTC),
+            )
+            for r in day["hours"]
+        ] == expected_bounds
+        assert all(row["error_mwh"] == 0.0 for row in day["hours"])
+        assert all(row["forecast_error_mwh"] == 0.0 for row in day["plan_comparison"]["hours"])
+        assert day["plan_comparison"]["forecast_hourly_mae_mwh"] == 0.0
+
+
+def test_berlin_quarter_plant_api_matches_independent_daylight_bounds(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+
+    read = series_reads
+    berlin_tz = "Europe/Berlin"
+    berlin_lat = 52.52
+    berlin_lon = 13.405
+    stored_again(read.system.region, timezone=berlin_tz, latitude=berlin_lat, longitude=berlin_lon)
+    config = read.plant.current_configuration
+    assert config is not None
+    stored_again(config, timezone=berlin_tz, latitude=berlin_lat, longitude=berlin_lon)
+    read.plant.refresh_from_db()
+    _set_interval(read, 15)
+
+    day = local_day(-1)
+    day_start, day_end = local_day_bounds(day, berlin_tz)
+    q_count = int((day_end - day_start) // timedelta(minutes=15))
+    by_q_meter = {
+        q: (Decimal("1.000000") if q % 2 == 0 else Decimal("0.500000")) for q in range(q_count)
+    }
+    _quarter_meter(read, -1, by_quarter=by_q_meter)
+    issue = read.issue(-1, issued_at=day_start - timedelta(hours=13), power_mw=5.0)
+    _attach_quarter_payload(issue, day_start, default_quarter_mwh=1.25, quarter_count=q_count)
+
+    expected_bounds = _expected_daylight_bounds(day, berlin_tz, berlin_lat, berlin_lon, 15)
+    assert expected_bounds
+    expected_errors = [
+        Decimal("1.0")
+        if int((start - day_start.astimezone(UTC)) // timedelta(minutes=15)) % 2 == 0
+        else Decimal("3.0")
+        for start, _ in expected_bounds
+    ]
+    expected_mae = rounded_mwh(
+        sum(expected_errors, Decimal(0)) / Decimal(len(expected_errors)),
+        quantum=Decimal("0.01"),
+    )
+
+    answer = read.read("performance", start_date=day.isoformat(), end_date=day.isoformat())
+    assert answer["timezone"] == berlin_tz
+    assert answer["comparison_interval_minutes"] == 15
+    [berlin_day] = answer["days"]
+    returned_bounds = [
+        (
+            datetime.fromisoformat(row["start"]).astimezone(UTC),
+            datetime.fromisoformat(row["end"]).astimezone(UTC),
+        )
+        for row in berlin_day["hours"]
+    ]
+    assert returned_bounds == expected_bounds
+    assert berlin_day["matched_intervals"] == len(expected_bounds)
+    assert answer["matched_intervals"] == len(expected_bounds)
+    assert berlin_day["interval_mae_mw"] == expected_mae
+    assert answer["interval_mae_mw"] == expected_mae
 
 
 def test_hourly_plant_with_quarter_production_stays_at_hours(series_reads: SeriesReads) -> None:
