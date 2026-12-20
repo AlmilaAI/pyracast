@@ -21,6 +21,7 @@ def test_report_filenames_distinguish_equal_or_unsafe_names() -> None:
             timezone="UTC",
             start_date=day,
             end_date=day,
+            comparison_interval_minutes=60,
             days=[],
         )
         with translation.override("en"):

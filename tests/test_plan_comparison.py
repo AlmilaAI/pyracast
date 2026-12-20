@@ -295,6 +295,8 @@ def test_plan_results_only_carry_customer_dates(
         "plan_error_mwh",
         "plan_hourly_mae_mwh",
         "forecast_hourly_mae_mwh",
+        "hourly_verdict",
+        "daily_verdict",
         "hours",
     }
     assert set(plan) == public_fields | {"forecast_id"}
@@ -801,6 +803,42 @@ def test_plan_compares_both_errors_and_costs_on_identical_hours_with_earlier_liv
     assert Decimal(scenario["savings"]) == 84
 
 
+def test_daily_verdict_is_populated_only_in_automatic_mode_when_forecasts_differ(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    plan = company_plan(read, -1, dict.fromkeys(range(24), 10))
+    # Keep company plan cutoff before 12:00 so the later issue qualifies for automatic First KGÜP.
+    stored_again(plan, decision_at=plan_day_start(read, -1) - 13 * HOUR)
+    early = read.issue(-1, issued_at=plan.decision_at, power_mw=9)
+    later = read.issue(-1, issued_at=plan.decision_at + timedelta(minutes=1), power_mw=20)
+    retrospective_plan_issue(read, -1, time(8, 0), power_mw=11)
+    read.meter(-1, energy_mwh=8)
+
+    # Live plan mode: main day uses the later issue while plan comparison uses the earlier issue.
+    live_summary, live_day = _comparison(read, "live")
+    assert parse_datetime(live_day["issue"]["issued_at"]) == later.issued_at
+    assert parse_datetime(live_day["plan_comparison"]["forecast_issued_at"]) == early.issued_at
+    assert live_day["error_mwh"] is not None
+    assert live_day["plan_comparison"]["plan_error_mwh"] is not None
+    assert live_day["plan_comparison"]["daily_verdict"] is None
+    assert live_summary["daily_verdict"] is None
+
+    # Historical mode: day figure and hourly plan comparison can come from different issues.
+    historical_summary, historical_day = _comparison(read, "historical")
+    assert historical_day["error_mwh"] is not None
+    assert historical_day["plan_comparison"]["plan_error_mwh"] is not None
+    assert historical_day["plan_comparison"]["daily_verdict"] is None
+    assert historical_summary["daily_verdict"] is None
+
+    # Automatic mode: day and plan share the same forecast, so both daily verdicts are populated.
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy=dict.fromkeys(range(24), Decimal("10")))
+    auto_summary, auto_day = _comparison(read, "automatic")
+    assert auto_day["plan_comparison"]["daily_verdict"] is not None
+    assert auto_day["plan_comparison"]["daily_verdict"] == auto_summary["daily_verdict"]
+
+
 @pytest.mark.parametrize("assumed", [False, True])
 def test_historical_mode_uses_only_retrospective_reference_before_company_decision(
     series_reads: SeriesReads, assumed: bool
@@ -1106,9 +1144,70 @@ def test_single_unit_live_shape_with_closed_earlier_period_stays_byte_equal(
     assert load_workbook(BytesIO(workbook.content))["First KGÜP"]["B14"].value == 12
     assert (
         sha256(api.content).hexdigest()
-        == "d63c8b0dcf35f3423fac94d26a05e244deff3f3e14c29abed81f8dc3eb90f30c"
+        == "131d726df4ed9e92aefdf8d5c4ee0f374aa51147dfd4a83dda087107ca2bba9f"
     )
     assert (
         sha256(workbook.content).hexdigest()
         == "b4f163a6cc7bab44a0e20cc42fd2b649b01adb873c288480c5eca9302ba00af3"
     )
+
+
+def test_paired_verdict_precision_overflow_and_display_tie_rule() -> None:
+    from pyracast.plants.plan_comparison import paired_verdict
+
+    assert paired_verdict([], [], quantum=Decimal("0.01")) is None
+    assert paired_verdict([Decimal("1")], [], quantum=Decimal("0.01")) is None
+
+    # Exact percentage rounding edge cases moved from browser
+    assert paired_verdict([Decimal("57.71")], [Decimal("58")], quantum=Decimal("0.01")) == {
+        "closer": "forecast",
+        "margin_mwh": 0.29,
+        "error_reduction_percent": 1,
+    }
+    assert paired_verdict([Decimal("57.71")], [Decimal("57.9")], quantum=Decimal("0.01")) == {
+        "closer": "forecast",
+        "margin_mwh": 0.19,
+        "error_reduction_percent": 0,
+    }
+    assert paired_verdict(
+        [Decimal("5000000000")], [Decimal("999999999999.99")], quantum=Decimal("0.01")
+    ) == {
+        "closer": "forecast",
+        "margin_mwh": 994999999999.99,
+        "error_reduction_percent": 99,
+    }
+    assert paired_verdict([Decimal("1")], [Decimal("1e308")], quantum=Decimal("0.01")) == {
+        "closer": "forecast",
+        "margin_mwh": 1e308,
+        "error_reduction_percent": 100,
+    }
+    assert (
+        paired_verdict(
+            [Decimal("1e308"), Decimal("1e308")], [Decimal("1"), Decimal("1")], mean=False
+        )
+        is None
+    )
+    assert paired_verdict(
+        [Decimal("1e308"), Decimal("1e308")], [Decimal("1"), Decimal("1")], mean=True
+    ) == {
+        "closer": "plan",
+        "margin_mwh": 1e308,
+        "error_reduction_percent": 100,
+    }
+    assert paired_verdict([Decimal("1e20")], [Decimal("1e20")], quantum=Decimal("0.01")) == {
+        "closer": "equal",
+        "margin_mwh": 0.0,
+        "error_reduction_percent": None,
+    }
+    # Sub-half-display-unit margin becomes a tie (E1)
+    assert paired_verdict([Decimal("0.002")], [Decimal("0.006")], quantum=Decimal("0.01")) == {
+        "closer": "equal",
+        "margin_mwh": 0.0,
+        "error_reduction_percent": None,
+    }
+    # Exact half-display-unit margin (0.005 -> 0.01) is visible and wins
+    assert paired_verdict([Decimal("0.002")], [Decimal("0.007")], quantum=Decimal("0.01")) == {
+        "closer": "forecast",
+        "margin_mwh": 0.01,
+        "error_reduction_percent": 71,
+    }

@@ -109,6 +109,33 @@ def test_the_performance_read_sends_exactly_its_documented_envelope(
     retired = {"relative_error", "daily_energy_difference_ratio", "daily_bias_mwh"}
     assert retired.isdisjoint(answer)
     assert retired.isdisjoint(output["properties"])
-    assert {"hourly_mae_mwh", "matched_hours"} <= day_output["properties"].keys()
+    assert {
+        "comparison_interval_minutes",
+        "interval_mae_mw",
+        "matched_intervals",
+    } <= day_output["properties"].keys()
     for day in answer["days"]:
         assert set(day_output["required"]) <= day.keys() <= day_output["properties"].keys()
+
+
+def test_comparison_schema_exposes_interval_scores_and_server_verdicts() -> None:
+    schemas = json.loads(
+        (Path(__file__).resolve().parents[1] / "web" / "openapi.json").read_text(encoding="utf-8")
+    )["components"]["schemas"]
+    output = schemas["PerformanceOutput"]["properties"]
+    day_output = schemas["PerformanceDay"]["properties"]
+    plan_hour = schemas["PlanComparisonHourOutput"]["properties"]
+    plan_day = schemas["PlanComparisonDayOutput"]["properties"]
+    plan_summary = schemas["PlanComparisonOutput"]["properties"]
+
+    assert {"comparison_interval_minutes", "interval_mae_mw", "matched_intervals"} <= output.keys()
+    assert {
+        "comparison_interval_minutes",
+        "interval_mae_mw",
+        "matched_intervals",
+    } <= day_output.keys()
+    assert {"plan_error_mwh", "forecast_error_mwh", "closer"} <= plan_hour.keys()
+    assert {"hourly_verdict", "daily_verdict"} <= plan_day.keys()
+    assert {"hourly_verdict", "hourly_total_verdict", "daily_verdict"} <= plan_summary.keys()
+    assert "ComparisonCloserEnum" in schemas
+    assert "ComparisonVerdictOutput" in schemas

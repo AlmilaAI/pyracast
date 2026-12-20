@@ -291,8 +291,8 @@ for (const language of ["en", "tr"] as const) {
                 start_date: methodDate,
                 end_date: methodDate,
                 matched_days: 0,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 daily_mae_mwh: null,
                 days: [pendingProductionDay(current)],
             };
@@ -332,8 +332,8 @@ for (const language of ["en", "tr"] as const) {
                         : {
                               ...day,
                               status: "missing",
-                              matched_hours: 0,
-                              hourly_mae_mwh: null,
+                              matched_intervals: 0,
+                              interval_mae_mw: null,
                               provisional_production: "none",
                               measured_energy_mwh: null,
                               error_mwh: null,
@@ -466,7 +466,7 @@ for (const language of ["en", "tr"] as const) {
                               measured_energy_mwh: null,
                               predicted_energy_mwh: null,
                               reason: "incomplete_or_invalid_day",
-                              matched_hours: 0,
+                              matched_intervals: 0,
                               hours: [],
                           },
                           ...days.slice(1),
@@ -504,8 +504,8 @@ function pendingProductionDay(
     return {
         ...day,
         status: "missing",
-        matched_hours: 0,
-        hourly_mae_mwh: null,
+        matched_intervals: 0,
+        interval_mae_mw: null,
         provisional_production: "none",
         reason: "production_not_in_yet",
         measured_energy_mwh: null,
@@ -589,6 +589,17 @@ function planDays(planned: readonly string[], compared: number) {
             plan_hourly_mae_mwh: 4,
             forecast_daily_mae_mwh: 5,
             plan_daily_mae_mwh: 6,
+            hourly_verdict: {
+                closer: "forecast",
+                margin_mwh: 0.5,
+                error_reduction_percent: 13,
+            },
+            hourly_total_verdict: null,
+            daily_verdict: {
+                closer: "forecast",
+                margin_mwh: 1,
+                error_reduction_percent: 17,
+            },
         },
     } as unknown as ReturnType<typeof hourlyComparison>;
 }

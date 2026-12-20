@@ -4,57 +4,73 @@ import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import {
-    fromActual,
     headToHead,
-    hourlyCloser,
+    type ComparisonCloser,
     type ComparisonDayData,
 } from "./comparison-figures";
 import { CloserValue } from "./comparison-scores";
 
-type Hour = {
+type ComparisonRow = {
     start: string;
     end: string;
     actual: number | null;
     forecast: number | null;
+    forecastError: number | null;
     plan: number | null;
-    paired: boolean;
+    planError: number | null;
+    closer: ComparisonCloser | null;
 };
 
-function intervalKey({ start, end }: Pick<Hour, "start" | "end">) {
+function intervalKey({ start, end }: Pick<ComparisonRow, "start" | "end">) {
     return `${Date.parse(start)}/${Date.parse(end)}`;
 }
 
-function comparisonHours(day: ComparisonDayData) {
-    const hours = new Map<string, Hour>(
-        day.hours.map((hour) => [
-            intervalKey(hour),
-            {
-                start: hour.start,
-                end: hour.end,
-                actual: hour.measured_energy_mwh,
-                forecast: hour.predicted_energy_mwh,
-                plan: null,
-                paired: false,
-            },
-        ]),
+function dayRows(day: ComparisonDayData): ComparisonRow[] {
+    return day.hours.map((hour) => ({
+        start: hour.start,
+        end: hour.end,
+        actual: hour.measured_energy_mwh,
+        forecast: hour.predicted_energy_mwh,
+        forecastError: hour.error_mwh,
+        plan: null,
+        planError: null,
+        closer: null,
+    }));
+}
+
+function planRows(day: ComparisonDayData): ComparisonRow[] {
+    const compare = headToHead(day);
+    return (day.plan_comparison?.hours ?? []).map((plan) => ({
+        start: plan.start,
+        end: plan.end,
+        actual: plan.actual_energy_mwh,
+        forecast: plan.forecast_energy_mwh,
+        forecastError: plan.forecast_error_mwh,
+        plan: plan.planned_energy_mwh,
+        planError: plan.plan_error_mwh,
+        closer: compare ? plan.closer : null,
+    }));
+}
+
+function sortRows(rows: ComparisonRow[]) {
+    return rows.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+}
+
+function comparisonHours(day: ComparisonDayData): ComparisonRow[] {
+    const hours = new Map<string, ComparisonRow>(
+        dayRows(day).map((row) => [intervalKey(row), row]),
     );
-    for (const plan of day.plan_comparison?.hours ?? []) {
+    for (const plan of planRows(day)) {
         const key = intervalKey(plan);
         const hour = hours.get(key);
         hours.set(key, {
-            start: plan.start,
-            end: plan.end,
-            actual: hour?.actual ?? plan.actual_energy_mwh,
-            forecast: hour?.forecast ?? plan.forecast_energy_mwh ?? null,
-            plan: plan.planned_energy_mwh,
-            paired:
-                plan.forecast_energy_mwh != null &&
-                plan.actual_energy_mwh != null,
+            ...plan,
+            actual: hour?.actual ?? plan.actual,
+            forecast: hour?.forecast ?? plan.forecast,
+            forecastError: hour?.forecastError ?? plan.forecastError,
         });
     }
-    return [...hours.values()].sort(
-        (a, b) => Date.parse(a.start) - Date.parse(b.start),
-    );
+    return sortRows([...hours.values()]);
 }
 
 export function HourlyComparison({
@@ -68,19 +84,6 @@ export function HourlyComparison({
     const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
     const units = usePlantUnits();
-    const hasPlan = day.plan_comparison != null;
-    const hours = comparisonHours(day);
-    const clock = format.intervals(
-        timezone,
-        hours.map(({ start, end }) => [start, end]),
-    );
-    const missing = hours.some(
-        (hour) =>
-            hour.actual == null ||
-            hour.forecast == null ||
-            (hasPlan && hour.plan == null),
-    );
-    const label = t("hourly_comparison", { unit: units.energy });
 
     function energy(value: number | null) {
         return value == null ? (
@@ -92,6 +95,7 @@ export function HourlyComparison({
             format.hourly(value, units)
         );
     }
+
     function valueCell(
         value: number | null,
         difference: number | null,
@@ -109,73 +113,119 @@ export function HourlyComparison({
             </td>
         );
     }
-    return (
-        <details open>
-            <summary>{label}</summary>
-            <ScrollRegion label={label}>
-                <table className="comparison-values comparison-hours">
-                    <caption className="sr-only">
-                        <time dateTime={day.date}>{format.day(day.date)}</time>
-                    </caption>
-                    <thead>
-                        <tr>
-                            <th scope="col">{t("hour")}</th>
-                            <th scope="col">{t("actual")}</th>
-                            <th scope="col">{t("daily_forecast")}</th>
-                            {hasPlan && (
-                                <th scope="col">{t("plant_plan_short")}</th>
-                            )}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {hours.map((hour) => {
-                            const forecast = fromActual(
-                                hour.forecast,
-                                hour.actual,
-                                units,
-                            );
-                            const plan = day.plan_comparison
-                                ?.measurement_basis_matches
-                                ? fromActual(hour.plan, hour.actual, units)
-                                : null;
-                            const outcome =
-                                headToHead(day) && hour.paired
-                                    ? hourlyCloser(forecast, plan, units)
-                                    : null;
-                            return (
-                                <tr key={intervalKey(hour)}>
+
+    function renderTable(
+        rows: ComparisonRow[],
+        label: string,
+        timeHeader: string,
+        hasPlan: boolean,
+    ) {
+        const clock = format.intervals(
+            timezone,
+            rows.map(({ start, end }) => [start, end]),
+        );
+        const missing = rows.some(
+            (row) =>
+                row.actual == null ||
+                row.forecast == null ||
+                (hasPlan && row.plan == null),
+        );
+        return (
+            <>
+                <p className="fine">{t("difference_caption")}</p>
+                <ScrollRegion label={label}>
+                    <table className="comparison-values comparison-hours">
+                        <caption className="sr-only">
+                            <time dateTime={day.date}>
+                                {format.day(day.date)}
+                            </time>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">{timeHeader}</th>
+                                <th scope="col">{t("actual")}</th>
+                                <th scope="col">{t("daily_forecast")}</th>
+                                {hasPlan && (
+                                    <th scope="col">{t("plant_plan_short")}</th>
+                                )}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((row) => (
+                                <tr key={intervalKey(row)}>
                                     <th
                                         scope="row"
                                         className="comparison-interval"
                                     >
-                                        <time dateTime={hour.start}>
-                                            {clock(hour.start)}
+                                        <time dateTime={row.start}>
+                                            {clock(row.start)}
                                         </time>
                                         –
-                                        <time dateTime={hour.end}>
-                                            {clock(hour.end)}
+                                        <time dateTime={row.end}>
+                                            {clock(row.end)}
                                         </time>
                                     </th>
-                                    <td>{energy(hour.actual)}</td>
+                                    <td>{energy(row.actual)}</td>
                                     {valueCell(
-                                        hour.forecast,
-                                        forecast,
-                                        outcome?.kind === "forecast",
+                                        row.forecast,
+                                        row.forecastError,
+                                        row.closer === "forecast",
                                     )}
                                     {hasPlan &&
                                         valueCell(
-                                            hour.plan,
-                                            plan,
-                                            outcome?.kind === "plan",
+                                            row.plan,
+                                            row.planError,
+                                            row.closer === "plan",
                                         )}
                                 </tr>
-                            );
-                        })}
-                    </tbody>
-                </table>
-            </ScrollRegion>
-            {missing && (
-                <p className="fine">{interval("_data_unavailable_not_zero")}</p>
+                            ))}
+                        </tbody>
+                    </table>
+                </ScrollRegion>
+                {missing && (
+                    <p className="fine">
+                        {interval("_data_unavailable_not_zero")}
+                    </p>
+                )}
+            </>
+        );
+    }
+
+    const hourlyLabel = t("hourly_comparison", { unit: units.energy });
+    if (day.comparison_interval_minutes === 15) {
+        const quarters = sortRows(dayRows(day));
+        const plans = sortRows(planRows(day));
+        const quarterLabel = t("quarter_comparison", { unit: units.energy });
+        return (
+            <>
+                {plans.length > 0 && (
+                    <section className="comparison-plan-hours">
+                        <h4>{hourlyLabel}</h4>
+                        {renderTable(plans, hourlyLabel, t("hour"), true)}
+                    </section>
+                )}
+                {quarters.length > 0 && (
+                    <details open>
+                        <summary>{quarterLabel}</summary>
+                        {renderTable(
+                            quarters,
+                            quarterLabel,
+                            interval("time_interval"),
+                            false,
+                        )}
+                    </details>
+                )}
+            </>
+        );
+    }
+    return (
+        <details open>
+            <summary>{hourlyLabel}</summary>
+            {renderTable(
+                comparisonHours(day),
+                hourlyLabel,
+                t("hour"),
+                day.plan_comparison != null,
             )}
         </details>
     );

@@ -7,7 +7,7 @@ from math import fsum, isfinite
 from typing import TYPE_CHECKING, Any, overload
 
 from pyracast.energy import ENERGY_ROUNDING
-from pyracast.plants.intervals import sum_tiled_energy, tile_exact
+from pyracast.plants.intervals import require_forecast_interval, sum_tiled_energy, tile_exact
 
 if TYPE_CHECKING:
     from pyracast.plants.production import NativeProductionDay, NativeSlot
@@ -22,22 +22,53 @@ class ComparedHour:
     provisional_production: bool
 
     @property
-    def error_mwh(self) -> float | None:
+    def exact_error_mwh(self) -> Decimal | None:
         actual, forecast = self.measured_energy_mwh, self.predicted_energy_mwh
-        return energy_difference(forecast, actual)
+        if actual is None or forecast is None:
+            return None
+        return as_decimal(forecast) - as_decimal(actual)
 
     @property
-    def power_error_mw(self) -> float | None:
-        error = self.error_mwh
+    def error_mwh(self) -> float | None:
+        exact = self.exact_error_mwh
+        return float(exact) if exact is not None else None
+
+    @property
+    def exact_power_error_mw(self) -> Decimal | None:
+        error = self.exact_error_mwh
         if error is None:
             return None
         duration = self.end - self.start
         if duration == timedelta(hours=1):
             return error
-        return float(Decimal(repr(error)) * Decimal(3600) / Decimal(int(duration.total_seconds())))
+        return error * Decimal(3600) / Decimal(int(duration.total_seconds()))
+
+    @property
+    def power_error_mw(self) -> float | None:
+        exact = self.exact_power_error_mw
+        return float(exact) if exact is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class DisplayedComparedHour:
+    start: datetime
+    end: datetime
+    measured_energy_mwh: float | None
+    predicted_energy_mwh: float | None
+    error_mwh: float | None
+    provisional_production: bool
 
 
 _HUNDREDTH = Decimal("0.01")
+_LARGE_DECIMAL = Decimal("1e15")
+
+
+def as_decimal(value: float | Decimal) -> Decimal:
+    return value if isinstance(value, Decimal) else Decimal(repr(value))
+
+
+def _is_large(value: float | Decimal) -> bool:
+    return abs(value) >= _LARGE_DECIMAL if isinstance(value, Decimal) else abs(value) >= 1e15
 
 
 @overload
@@ -49,41 +80,59 @@ def rounded_mwh(value: None, *, quantum: Decimal = _HUNDREDTH) -> None: ...
 
 
 def rounded_mwh(value: float | Decimal | None, *, quantum: Decimal = _HUNDREDTH) -> float | None:
-    # Comparison shows, scores and exports energy rounded to the same display quantum.
     if value is None:
         return None
     if not isinstance(value, Decimal):
         if abs(value) >= 1e15:
             return value
         value = Decimal(repr(value))
+    elif abs(value) >= _LARGE_DECIMAL:
+        return float(value)
     rounded = value.quantize(quantum, rounding=ENERGY_ROUNDING)
     return float(rounded) if rounded else 0.0
 
 
-def energy_difference(value: float | None, actual: float | None) -> float | None:
+def display_compared_hour(hour: ComparedHour, *, quantum: Decimal) -> DisplayedComparedHour:
+    return DisplayedComparedHour(
+        start=hour.start,
+        end=hour.end,
+        measured_energy_mwh=rounded_mwh(hour.measured_energy_mwh, quantum=quantum),
+        predicted_energy_mwh=rounded_mwh(hour.predicted_energy_mwh, quantum=quantum),
+        error_mwh=rounded_mwh(hour.exact_error_mwh, quantum=quantum),
+        provisional_production=hour.provisional_production,
+    )
+
+
+def energy_difference(
+    value: float | Decimal | None, actual: float | Decimal | None
+) -> float | None:
     if value is None or actual is None:
         return None
     return known_energy_difference(value, actual)
 
 
-def known_energy_difference(value: float, actual: float) -> float:
-    return float(Decimal(repr(value)) - Decimal(repr(actual)))
+def known_energy_difference(value: float | Decimal, actual: float | Decimal) -> float:
+    return float(as_decimal(value) - as_decimal(actual))
 
 
-def rounded_mean(values: Sequence[float], *, quantum: Decimal = _HUNDREDTH) -> float | None:
-    if not values or any(abs(value) >= 1e15 for value in values):
-        return rounded_mwh(finite_mean(values), quantum=quantum)
+def rounded_mean(
+    values: Sequence[float | Decimal], *, quantum: Decimal = _HUNDREDTH
+) -> float | None:
+    if not values or any(_is_large(value) for value in values):
+        return rounded_mwh(finite_mean([float(value) for value in values]), quantum=quantum)
     with localcontext() as context:
         context.rounding = ENERGY_ROUNDING
-        mean = sum(Decimal(repr(value)) for value in values) / Decimal(len(values))
+        mean = sum((as_decimal(value) for value in values), Decimal(0)) / Decimal(len(values))
         rounded = mean.quantize(quantum)
         return float(rounded) if rounded else 0.0
 
 
-def rounded_sum(values: Sequence[float], *, quantum: Decimal = _HUNDREDTH) -> float | None:
-    if not values or any(abs(value) >= 1e15 for value in values):
+def rounded_sum(
+    values: Sequence[float | Decimal], *, quantum: Decimal = _HUNDREDTH
+) -> float | None:
+    if not values or any(_is_large(value) for value in values):
         return None
-    total = sum((Decimal(repr(value)) for value in values), Decimal(0))
+    total = sum((as_decimal(value) for value in values), Decimal(0))
     # Comparison subtracts displayed totals in exact display quanta below 1e13.
     return rounded_mwh(total, quantum=quantum) if abs(total) < Decimal("1e13") else None
 
@@ -156,7 +205,8 @@ def _sum_forecast_bucket(
         if item.energy_mwh is None:
             return None
         energies.append(item.energy_mwh)
-    return sum_tiled_energy(energies)
+    total = fsum(energies)
+    return total if isfinite(total) else None
 
 
 def _aggregate_forecast(
@@ -183,14 +233,10 @@ def _aggregate_forecast(
 
 
 def common_interval_minutes(forecast_minutes: int, slots: Sequence[NativeSlot]) -> int:
-    if forecast_minutes == 60:
+    if forecast_minutes != 15:
         return 60
     durations = {slot.ends_at - slot.starts_at for slot in slots if slot.effective is not None}
-    if timedelta(minutes=60) in durations:
-        return 60
-    if timedelta(minutes=30) in durations:
-        return 30
-    return forecast_minutes
+    return 15 if durations == {timedelta(minutes=15)} else 60
 
 
 def compared_hours(
@@ -199,6 +245,7 @@ def compared_hours(
     *,
     daylight_only: bool = True,
     resolution_minutes: int = 60,
+    target_minutes: int | None = None,
 ) -> tuple[ComparedHour, ...]:
     windows = tuple(
         (begin.astimezone(UTC), finish.astimezone(UTC))
@@ -212,6 +259,8 @@ def compared_hours(
     )
     values = forecast_interval_values(intervals, resolution_minutes=resolution_minutes)
     target = common_interval_minutes(resolution_minutes, slots)
+    if target_minutes is not None:
+        target = max(target, require_forecast_interval(target_minutes))
     aggregated = _aggregate_forecast(values, resolution_minutes, target)
     hours = []
     for (start, end), forecast in aggregated.items():
@@ -234,5 +283,8 @@ def finite_mean(values: Sequence[float]) -> float | None:
 def hourly_accuracy(
     hours: Iterable[ComparedHour], *, quantum: Decimal = _HUNDREDTH
 ) -> dict[str, int | float | None]:
-    errors = [abs(error) for hour in hours if (error := hour.power_error_mw) is not None]
-    return {"matched_hours": len(errors), "hourly_mae_mwh": rounded_mean(errors, quantum=quantum)}
+    errors = [abs(error) for hour in hours if (error := hour.exact_power_error_mw) is not None]
+    return {
+        "matched_intervals": len(errors),
+        "interval_mae_mw": rounded_mean(errors, quantum=quantum),
+    }

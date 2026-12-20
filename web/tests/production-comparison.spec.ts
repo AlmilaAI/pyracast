@@ -69,7 +69,7 @@ function comparisonWithPlan(length: 1 | 7 | 30) {
         end_date: methodDate,
         requested_days: length,
         matched_days: 1,
-        matched_hours: 11,
+        matched_intervals: 11,
 
         daily_mae_mwh: 1.3,
 
@@ -81,8 +81,8 @@ function comparisonWithPlan(length: 1 | 7 | 30) {
                 measured_energy_mwh: 86.03,
                 predicted_energy_mwh: 87.33,
                 error_mwh: 1.3,
-                hourly_mae_mwh: 3.5,
-                matched_hours: 9,
+                interval_mae_mw: 3.5,
+                matched_intervals: 9,
                 forecast_slot_at: "2026-11-10T06:50:00Z",
                 plan_comparison: {
                     source: "first_kgup" as const,
@@ -94,6 +94,16 @@ function comparisonWithPlan(length: 1 | 7 | 30) {
                     planned_energy_mwh: 91.33,
                     planned_hours: 1,
                     matched_hours: 1,
+                    hourly_verdict: {
+                        closer: "forecast" as const,
+                        margin_mwh: 2,
+                        error_reduction_percent: 67,
+                    },
+                    daily_verdict: {
+                        closer: "forecast" as const,
+                        margin_mwh: 4,
+                        error_reduction_percent: 75,
+                    },
                     hours: [
                         {
                             start: paired.start,
@@ -101,6 +111,9 @@ function comparisonWithPlan(length: 1 | 7 | 30) {
                             planned_energy_mwh: 10,
                             actual_energy_mwh: paired.measured_energy_mwh,
                             forecast_energy_mwh: paired.predicted_energy_mwh,
+                            plan_error_mwh: 3,
+                            forecast_error_mwh: -1,
+                            closer: "forecast" as const,
                             provisional_production: false,
                         },
                     ],
@@ -122,6 +135,17 @@ function comparisonWithPlan(length: 1 | 7 | 30) {
             plan_hourly_mae_mwh: 3,
             forecast_daily_mae_mwh: 1.3,
             plan_daily_mae_mwh: 5.3,
+            hourly_verdict: {
+                closer: "forecast" as const,
+                margin_mwh: 2,
+                error_reduction_percent: 67,
+            },
+            hourly_total_verdict: null,
+            daily_verdict: {
+                closer: "forecast" as const,
+                margin_mwh: 4,
+                error_reduction_percent: 75,
+            },
         },
     };
 }
@@ -219,7 +243,7 @@ for (const language of ["en", "tr"] as const) {
             end_date: end,
             requested_days: 31,
             matched_days: 0,
-            matched_hours: 0,
+            matched_intervals: 0,
             days: Array.from({ length: 31 }, (_, index) => ({
                 ...missingPerformanceDay(
                     new Date(Date.UTC(2025, 11, index + 2))
@@ -710,9 +734,10 @@ test("available forecast days appear without empty grid rows", async ({
             json: answer("PerformanceOutput", {
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
+                comparison_interval_minutes: 60,
                 matched_days: 8,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 requested_days: 30,
 
                 daily_mae_mwh: 2,
@@ -847,9 +872,10 @@ test("a range with measured production and no forecast shows one reason and offe
             json: answer("PerformanceOutput", {
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
+                comparison_interval_minutes: 60,
                 matched_days: 0,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 requested_days: 30,
 
                 daily_mae_mwh: null,
@@ -1055,9 +1081,10 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
                   json: answer("PerformanceOutput", {
                       start_date: "2026-11-09",
                       end_date: "2026-11-10",
+                      comparison_interval_minutes: 60,
                       matched_days: 1,
-                      matched_hours: 3,
-                      hourly_mae_mwh: 3.5,
+                      matched_intervals: 3,
+                      interval_mae_mw: 3.5,
                       requested_days: 2,
                       daily_mae_mwh: 2,
 
@@ -1138,9 +1165,10 @@ test("a fully compared range hides days not compared and marks only a provisiona
             json: answer("PerformanceOutput", {
                 start_date: "2026-11-09",
                 end_date: "2026-11-10",
+                comparison_interval_minutes: 60,
                 matched_days: 2,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 requested_days: 2,
 
                 daily_mae_mwh: 1,
@@ -1201,9 +1229,10 @@ test("a range with no usable production shows its reason once", async ({
             json: answer("PerformanceOutput", {
                 start_date: "2026-10-12",
                 end_date: "2026-11-10",
+                comparison_interval_minutes: 60,
                 matched_days: 0,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 requested_days: 30,
 
                 daily_mae_mwh: null,
@@ -1236,9 +1265,10 @@ test("uncompared days with mixed reasons show only the open list", async ({
             json: answer("PerformanceOutput", {
                 start_date: day(0),
                 end_date: day(29),
+                comparison_interval_minutes: 60,
                 requested_days: 30,
                 matched_days: 0,
-                matched_hours: 0,
+                matched_intervals: 0,
                 days: Array.from(
                     { length: 30 },
                     (_, index): PerformanceDay => ({
@@ -1274,13 +1304,13 @@ test("one compared hour without daily totals leads the results and can be downlo
         end_date: date,
         requested_days: 1,
         matched_days: 0,
-        matched_hours: 1,
-        hourly_mae_mwh: 1,
+        matched_intervals: 1,
+        interval_mae_mw: 1,
         days: [
             {
                 ...missingPerformanceDay(date),
-                hourly_mae_mwh: 1,
-                matched_hours: 1,
+                interval_mae_mw: 1,
+                matched_intervals: 1,
                 hours: [data.days.at(-1)!.hours[1]!],
             },
         ],
@@ -1332,8 +1362,8 @@ for (const language of ["en", "tr"] as const) {
                 end_date: date,
                 requested_days: 1,
                 matched_days: 0,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 daily_mae_mwh: null,
 
                 days: [

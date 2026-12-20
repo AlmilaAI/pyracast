@@ -1508,6 +1508,25 @@ export interface components {
          */
         CollectionJobStatusEnum:
             "pending" | "running" | "retry" | "succeeded" | "failed" | "stale";
+        /**
+         * @description * `forecast` - forecast
+         *     * `plan` - plan
+         *     * `equal` - equal
+         * @enum {string}
+         */
+        ComparisonCloserEnum: "forecast" | "plan" | "equal";
+        /**
+         * @description * `15` - 15
+         *     * `60` - 60
+         * @enum {integer}
+         */
+        ComparisonIntervalMinutesEnum: 15 | 60;
+        ComparisonVerdictOutput: {
+            closer: components["schemas"]["ComparisonCloserEnum"];
+            /** Format: double */
+            margin_mwh: number;
+            error_reduction_percent: number | null;
+        };
         ConfigurationOutput: {
             readonly id: number;
             /** Technical details revision */
@@ -2874,6 +2893,7 @@ export interface components {
             issue?: components["schemas"]["IssueOutput"] | null;
             /** Format: date-time */
             forecast_slot_at: string | null;
+            comparison_interval_minutes: components["schemas"]["ComparisonIntervalMinutesEnum"];
             /** Format: double */
             measured_energy_mwh: number | null;
             /** Format: double */
@@ -2881,9 +2901,9 @@ export interface components {
             /** Format: double */
             error_mwh: number | null;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
-            matched_hours: number;
+            matched_intervals: number;
             /** Format: double */
-            hourly_mae_mwh: number | null;
+            interval_mae_mw: number | null;
             hours: components["schemas"]["PerformanceHour"][];
             plan_comparison:
                 components["schemas"]["PlanComparisonDayOutput"] | null;
@@ -2936,16 +2956,17 @@ export interface components {
             evaluated_at: string;
             forecast_times: string[];
             forecast_time: string | null;
+            comparison_interval_minutes: components["schemas"]["ComparisonIntervalMinutesEnum"];
             requested_days: number;
             matched_days: number;
             /** Format: double */
             daily_mae_mwh: number | null;
-            matched_hours: number;
+            matched_intervals: number;
             /**
              * Format: double
-             * @description Mean absolute error over compared daylight hours.
+             * @description Mean absolute power error over compared daylight intervals.
              */
-            hourly_mae_mwh: number | null;
+            interval_mae_mw: number | null;
             plan_comparison: components["schemas"]["PlanComparisonOutput"];
             display_units: components["schemas"]["DisplayUnitsOutput"];
             days: components["schemas"]["PerformanceDay"][];
@@ -2981,6 +3002,10 @@ export interface components {
             plan_hourly_mae_mwh: number | null;
             /** Format: double */
             forecast_hourly_mae_mwh: number | null;
+            hourly_verdict:
+                components["schemas"]["ComparisonVerdictOutput"] | null;
+            daily_verdict:
+                components["schemas"]["ComparisonVerdictOutput"] | null;
             hours: components["schemas"]["PlanComparisonHourOutput"][];
         };
         PlanComparisonHourOutput: {
@@ -2994,6 +3019,16 @@ export interface components {
             forecast_energy_mwh: number | null;
             /** Format: double */
             actual_energy_mwh: number | null;
+            /** Format: double */
+            plan_error_mwh: number | null;
+            /** Format: double */
+            forecast_error_mwh: number | null;
+            closer:
+                | (
+                      | components["schemas"]["ComparisonCloserEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             provisional_production: boolean;
             plan_cost: string | null;
             pyracast_cost: string | null;
@@ -3028,6 +3063,12 @@ export interface components {
             plan_hourly_error_sum_mwh: number | null;
             /** Format: double */
             forecast_hourly_error_sum_mwh: number | null;
+            hourly_verdict:
+                components["schemas"]["ComparisonVerdictOutput"] | null;
+            hourly_total_verdict:
+                components["schemas"]["ComparisonVerdictOutput"] | null;
+            daily_verdict:
+                components["schemas"]["ComparisonVerdictOutput"] | null;
             financial_scenario:
                 components["schemas"]["PlanFinancialScenarioOutput"] | null;
         };

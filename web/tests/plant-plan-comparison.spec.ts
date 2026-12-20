@@ -39,6 +39,78 @@ const hours = hourlyValues.map(([actual, forecast], index) => ({
     error_mwh: Number((forecast - actual).toFixed(2)),
     provisional_production: true,
 }));
+type MockVerdict = {
+    closer: "forecast" | "plan" | "equal";
+    margin_mwh: number;
+    error_reduction_percent: number | null;
+};
+
+function mockVerdict(
+    forecast: number | null,
+    planValue: number | null,
+): MockVerdict | null {
+    if (forecast == null || planValue == null) return null;
+    const fAbs = Math.abs(forecast);
+    const pAbs = Math.abs(planValue);
+    const diff = Math.abs(pAbs - fAbs);
+    const margin = Math.abs(diff) >= 1e15 ? diff : Math.round(diff * 100) / 100;
+    if (margin === 0)
+        return {
+            closer: "equal",
+            margin_mwh: 0,
+            error_reduction_percent: null,
+        };
+    const closer = fAbs < pAbs ? "forecast" : "plan";
+    const larger = Math.max(fAbs, pAbs);
+    const share =
+        larger >= 1e15
+            ? Math.round((diff / larger) * 100)
+            : Number(
+                  (BigInt(Math.round(diff * 100)) * 100n +
+                      BigInt(Math.round(larger * 100)) / 2n) /
+                      BigInt(Math.round(larger * 100)),
+              );
+    return { closer, margin_mwh: margin, error_reduction_percent: share };
+}
+
+function mockPlanHour(
+    start: string,
+    end: string,
+    actual: number | null,
+    forecast: number | null,
+    planned: number,
+    provisional: boolean,
+    basisMatches = true,
+) {
+    const planErr =
+        basisMatches && actual != null
+            ? Number((planned - actual).toFixed(3))
+            : null;
+    const forecastErr =
+        forecast != null && actual != null
+            ? Number((forecast - actual).toFixed(3))
+            : null;
+    const closer =
+        planErr == null || forecastErr == null
+            ? null
+            : Math.abs(forecastErr) < Math.abs(planErr)
+              ? ("forecast" as const)
+              : Math.abs(planErr) < Math.abs(forecastErr)
+                ? ("plan" as const)
+                : ("equal" as const);
+    return {
+        start,
+        end,
+        actual_energy_mwh: actual,
+        forecast_energy_mwh: forecast,
+        planned_energy_mwh: planned,
+        plan_error_mwh: planErr,
+        forecast_error_mwh: forecastErr,
+        closer,
+        provisional_production: provisional,
+    };
+}
+
 const plan = {
     source: "first_kgup" as const,
     measurement_basis_matches: true,
@@ -47,29 +119,33 @@ const plan = {
     plan_error_mwh: 10.94,
     plan_hourly_mae_mwh: 9.08,
     forecast_hourly_mae_mwh: 9.69,
+    hourly_verdict: mockVerdict(9.69, 9.08),
+    daily_verdict: mockVerdict(-102.27, 10.94),
     matched_hours: 11,
     planned_hours: 11,
     hours: hours.map(
-        ({ start, end, measured_energy_mwh, predicted_energy_mwh }, index) => ({
-            start,
-            end,
-            actual_energy_mwh: measured_energy_mwh,
-            forecast_energy_mwh: predicted_energy_mwh,
-            planned_energy_mwh: hourlyValues[index]![2],
-            provisional_production: true,
-        }),
+        ({ start, end, measured_energy_mwh, predicted_energy_mwh }, index) =>
+            mockPlanHour(
+                start,
+                end,
+                measured_energy_mwh,
+                predicted_energy_mwh,
+                hourlyValues[index]![2],
+                true,
+            ),
     ),
 };
 const scoredDay = {
     date,
     status: "matched" as const,
     reason: null,
+    comparison_interval_minutes: 60 as const,
     forecast_slot_at: slot,
     measured_energy_mwh: 168.75,
     predicted_energy_mwh: 66.48,
     error_mwh: -102.27,
-    hourly_mae_mwh: 9.69,
-    matched_hours: 11,
+    interval_mae_mw: 9.69,
+    matched_intervals: 11,
     provisional_production: "all" as const,
     hours,
     plan_comparison: plan,
@@ -81,18 +157,22 @@ const dayWithoutForecast = {
     forecast_slot_at: null,
     predicted_energy_mwh: null,
     error_mwh: null,
-    matched_hours: 0,
-    hourly_mae_mwh: null,
+    matched_intervals: 0,
+    interval_mae_mw: null,
     hours: [],
     plan_comparison: {
         ...plan,
         forecast_slot_at: null,
         forecast_hourly_mae_mwh: null,
         plan_hourly_mae_mwh: null,
+        hourly_verdict: null,
+        daily_verdict: null,
         matched_hours: 0,
         hours: plan.hours.map((hour) => ({
             ...hour,
             forecast_energy_mwh: null,
+            forecast_error_mwh: null,
+            closer: null,
         })),
     },
 };
@@ -110,6 +190,9 @@ const summary = {
     plan_hourly_mae_mwh: 7.51,
     forecast_daily_mae_mwh: 34.07,
     plan_daily_mae_mwh: 49.77,
+    hourly_verdict: mockVerdict(5.14, 7.51),
+    hourly_total_verdict: null as MockVerdict | null,
+    daily_verdict: mockVerdict(34.07, 49.77),
 } as const;
 
 const singleDaySummary = {
@@ -126,6 +209,9 @@ const singleDaySummary = {
     plan_daily_mae_mwh: 10.94,
     forecast_hourly_error_sum_mwh: 106.55,
     plan_hourly_error_sum_mwh: 99.88,
+    hourly_verdict: mockVerdict(9.69, 9.08),
+    hourly_total_verdict: mockVerdict(106.55, 99.88),
+    daily_verdict: mockVerdict(102.27, 10.94),
 };
 
 function partialRangeDay(day: string): typeof scoredDay {
@@ -145,7 +231,7 @@ function partialRangeDay(day: string): typeof scoredDay {
         measured_energy_mwh: 110,
         predicted_energy_mwh: 118.05,
         error_mwh: 8.05,
-        hourly_mae_mwh: 0.73,
+        interval_mae_mw: 0.73,
         hours: pairedHours,
         plan_comparison: {
             ...plan,
@@ -154,14 +240,18 @@ function partialRangeDay(day: string): typeof scoredDay {
             plan_error_mwh: 4,
             forecast_hourly_mae_mwh: 0.73,
             plan_hourly_mae_mwh: 0.36,
-            hours: pairedHours.map((hour, index) => ({
-                start: hour.start,
-                end: hour.end,
-                actual_energy_mwh: hour.measured_energy_mwh,
-                forecast_energy_mwh: hour.predicted_energy_mwh,
-                planned_energy_mwh: index === 5 ? 14 : 10,
-                provisional_production: true,
-            })),
+            hourly_verdict: mockVerdict(0.73, 0.36),
+            daily_verdict: mockVerdict(8.05, 4),
+            hours: pairedHours.map((hour, index) =>
+                mockPlanHour(
+                    hour.start,
+                    hour.end,
+                    hour.measured_energy_mwh,
+                    hour.predicted_energy_mwh,
+                    index === 5 ? 14 : 10,
+                    true,
+                ),
+            ),
         },
     };
 }
@@ -264,6 +354,9 @@ async function expectDayWithoutRangeTotals(page: Page, tr: boolean) {
 type RangeSummary = {
     forecast_hourly_error_sum_mwh: number | null;
     plan_hourly_error_sum_mwh: number | null;
+    hourly_verdict?: MockVerdict | null;
+    hourly_total_verdict?: MockVerdict | null;
+    daily_verdict?: MockVerdict | null;
 } & {
     [Key in keyof typeof summary]?: (typeof summary)[Key] extends number
         ? number
@@ -284,7 +377,31 @@ async function openRange(
             .slice(0, 10),
     );
     const first = dates[0]!;
-    const planSummary = { ...summary, ...figures };
+    const merged = { ...summary, ...figures };
+    const planSummary = {
+        ...merged,
+        hourly_verdict:
+            figures.hourly_verdict !== undefined
+                ? figures.hourly_verdict
+                : mockVerdict(
+                      merged.forecast_hourly_mae_mwh,
+                      merged.plan_hourly_mae_mwh,
+                  ),
+        hourly_total_verdict:
+            figures.hourly_total_verdict !== undefined
+                ? figures.hourly_total_verdict
+                : mockVerdict(
+                      merged.forecast_hourly_error_sum_mwh,
+                      merged.plan_hourly_error_sum_mwh,
+                  ),
+        daily_verdict:
+            figures.daily_verdict !== undefined
+                ? figures.daily_verdict
+                : mockVerdict(
+                      merged.forecast_daily_mae_mwh,
+                      merged.plan_daily_mae_mwh,
+                  ),
+    };
     await mockHourlyComparison(page, language, "viewer", () => ({
         ...hourlyComparison(),
         start_date: first,
@@ -851,6 +968,8 @@ for (const language of ["en", "tr"] as const) {
                 ? {
                       ...summary,
                       forecast_hourly_mae_mwh: 7.5,
+                      hourly_verdict: mockVerdict(7.5, 7.51),
+                      daily_verdict: null,
                       compared_plan_days: 0,
                       forecast_closer_days: 0,
                       plan_closer_days: 0,
@@ -874,6 +993,8 @@ for (const language of ["en", "tr"] as const) {
                             plan_error_mwh: 51.88,
                             forecast_hourly_mae_mwh: 4,
                             plan_hourly_mae_mwh: 7.71,
+                            hourly_verdict: mockVerdict(4, 7.71),
+                            daily_verdict: mockVerdict(-10, 51.88),
                         },
                     };
                 }),
@@ -962,14 +1083,18 @@ for (const language of ["en", "tr"] as const) {
             plan_error_mwh: -0.1,
             forecast_hourly_mae_mwh: 0.1,
             plan_hourly_mae_mwh: 0.1,
+            hourly_verdict: mockVerdict(0.1, 0.1),
+            daily_verdict: mockVerdict(0.1, -0.1),
             matched_hours: 1,
             hours: [
-                {
-                    ...plan.hours[0]!,
-                    actual_energy_mwh: 0.2,
-                    forecast_energy_mwh: 0.3,
-                    planned_energy_mwh: 0.1,
-                },
+                mockPlanHour(
+                    plan.hours[0]!.start,
+                    plan.hours[0]!.end,
+                    0.2,
+                    0.3,
+                    0.1,
+                    true,
+                ),
             ],
         };
         let tie = false;
@@ -982,12 +1107,20 @@ for (const language of ["en", "tr"] as const) {
                       measured_energy_mwh: 0.2,
                       predicted_energy_mwh: 0.3,
                       error_mwh: 0.1,
-                      matched_hours: 1,
-                      hourly_mae_mwh: 0.1,
+                      matched_intervals: 1,
+                      interval_mae_mw: 0.1,
                       hours: [tiedHour],
                       plan_comparison: tiedPlan,
                   }
-                : { ...scoredDay, predicted_energy_mwh: 167.75, error_mwh: -1 };
+                : {
+                      ...scoredDay,
+                      predicted_energy_mwh: 167.75,
+                      error_mwh: -1,
+                      plan_comparison: {
+                          ...plan,
+                          daily_verdict: mockVerdict(-1, 10.94),
+                      },
+                  };
             return {
                 ...hourlyComparison(),
                 start_date: range ? previous : date,
@@ -1061,6 +1194,9 @@ for (const language of ["en", "tr"] as const) {
                         start: `${first}T12:00:00+03:00`,
                         end: `${first}T13:00:00+03:00`,
                         actual_energy_mwh: null,
+                        plan_error_mwh: null,
+                        forecast_error_mwh: null,
+                        closer: null,
                         provisional_production: false,
                     },
                 ],
@@ -1227,14 +1363,15 @@ for (const language of ["en", "tr"] as const) {
                 {
                     ...scoredDay,
                     hours: [],
-                    matched_hours: 0,
-                    hourly_mae_mwh: null,
+                    matched_intervals: 0,
+                    interval_mae_mw: null,
                     plan_comparison: {
                         ...plan,
                         hours: [],
                         matched_hours: 0,
                         forecast_hourly_mae_mwh: null,
                         plan_hourly_mae_mwh: null,
+                        hourly_verdict: null,
                     },
                 },
             ],
@@ -1267,6 +1404,7 @@ for (const language of ["en", "tr"] as const) {
                 ...summary,
                 forecast_hourly_mae_mwh: 57.71,
                 plan_hourly_mae_mwh: 58,
+                hourly_verdict: mockVerdict(57.71, 58),
             },
             days: [
                 { ...scoredDay, date: first, hours: [], plan_comparison: null },
@@ -1323,6 +1461,8 @@ for (const language of ["en", "tr"] as const) {
                                 basis === "unconfirmed" ? null : 10.94,
                             forecast_hourly_mae_mwh: null,
                             plan_hourly_mae_mwh: null,
+                            hourly_verdict: null,
+                            daily_verdict: null,
                             matched_hours: 0,
                         },
                     },
@@ -1368,14 +1508,16 @@ test("day totals and the daily verdict follow a late night reading", async ({
             provisional_production: true,
         };
     });
-    const planHours = measuredHours.map((hour) => ({
-        start: hour.start,
-        end: hour.end,
-        actual_energy_mwh: hour.measured_energy_mwh,
-        forecast_energy_mwh: hour.predicted_energy_mwh,
-        planned_energy_mwh: hour.start === endpoint(12) ? 8 : 0,
-        provisional_production: hour.provisional_production,
-    }));
+    const planHours = measuredHours.map((hour) =>
+        mockPlanHour(
+            hour.start,
+            hour.end,
+            hour.measured_energy_mwh,
+            hour.predicted_energy_mwh,
+            hour.start === endpoint(12) ? 8 : 0,
+            hour.provisional_production,
+        ),
+    );
     await mockHourlyComparison(page, "en", "viewer", () => ({
         ...hourlyComparison(),
         start_date: first,
@@ -1390,6 +1532,8 @@ test("day totals and the daily verdict follow a late night reading", async ({
             plan_hourly_mae_mwh: 0.27,
             forecast_daily_mae_mwh: 1,
             plan_daily_mae_mwh: 3 - lateReading,
+            hourly_verdict: mockVerdict(0.09, 0.27),
+            daily_verdict: mockVerdict(1, 3 - lateReading),
         },
         days: [
             { ...scoredDay, date: first, hours: [], plan_comparison: null },
@@ -1398,7 +1542,7 @@ test("day totals and the daily verdict follow a late night reading", async ({
                 measured_energy_mwh: 5 + lateReading,
                 predicted_energy_mwh: 6,
                 error_mwh: 1 - lateReading,
-                hourly_mae_mwh: 0.09,
+                interval_mae_mw: 0.09,
                 hours: measuredHours,
                 plan_comparison: {
                     ...plan,
@@ -1406,6 +1550,11 @@ test("day totals and the daily verdict follow a late night reading", async ({
                     plan_error_mwh: 3 - lateReading,
                     forecast_hourly_mae_mwh: 0.09,
                     plan_hourly_mae_mwh: 0.27,
+                    hourly_verdict: mockVerdict(0.09, 0.27),
+                    daily_verdict: mockVerdict(
+                        1 - lateReading,
+                        3 - lateReading,
+                    ),
                     hours: planHours,
                 },
             },

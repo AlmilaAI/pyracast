@@ -7,12 +7,11 @@ import { ScrollRegion } from "@/ui/scroll-region";
 import { ComparisonDate } from "./comparison-date";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import {
-    closer,
     hasComparisonValues,
     headToHead,
     hourlyScores,
     type ComparisonDayData,
-    type Closer,
+    type ComparisonVerdict,
     type Performance,
 } from "./comparison-figures";
 
@@ -57,7 +56,7 @@ export function DailyComparison({
     const selected =
         days.find((day) => day.date === selectedDay) ??
         days.find((day) => day.status === "matched") ??
-        days.find((day) => day.matched_hours > 0) ??
+        days.find((day) => day.matched_intervals > 0) ??
         days[0];
     const selectedIndex = selected ? days.indexOf(selected) : 0;
     const selectedPage = Math.floor(selectedIndex / PAGE_SIZE);
@@ -87,14 +86,14 @@ export function DailyComparison({
         ({ date }) => date.slice(0, 4) !== selected.date.slice(0, 4),
     );
     const label = t("daily_values");
-    const result = (outcome: Closer | null) =>
+    const result = (outcome: ComparisonVerdict | null) =>
         outcome
             ? t("closer_value", {
-                  closer: outcome.kind,
+                  closer: outcome.closer,
                   margin:
-                      outcome.kind === "equal"
+                      outcome.closer === "equal"
                           ? ""
-                          : format.summary(outcome.margin, units),
+                          : format.summary(outcome.margin_mwh, units),
               })
             : MISSING;
     function choose(day: string, focusHeading = true) {
@@ -128,16 +127,12 @@ export function DailyComparison({
     function values(day: ComparisonDayData) {
         const score = hourlyScores(day);
         const hourly = hasPlan
-            ? result(closer(score.forecast, score.plan, units))
+            ? result(score.verdict)
             : format.summary(score.forecast, units);
         const daily = hasPlan
             ? result(
                   headToHead(day)
-                      ? closer(
-                            day.error_mwh,
-                            day.plan_comparison?.plan_error_mwh ?? null,
-                            units,
-                        )
+                      ? (day.plan_comparison?.daily_verdict ?? null)
                       : null,
               )
             : format.signedSummary(day.error_mwh, units);
@@ -204,7 +199,10 @@ export function DailyComparison({
                                     {t(
                                         hasPlan
                                             ? "closer_hour_column"
-                                            : "hourly_error_mw",
+                                            : data.comparison_interval_minutes ===
+                                                15
+                                              ? "quarter_error_mw"
+                                              : "hourly_error_mw",
                                         { unit: units.power },
                                     )}
                                 </th>

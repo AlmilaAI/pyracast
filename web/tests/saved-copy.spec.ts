@@ -49,6 +49,10 @@ import {
     type Holder,
 } from "./support/saved-copy";
 
+test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 const idleLimit = idleSeconds * 1000;
 const tick = 30_000;
 const signOutPath = "**/api/auth/browser/v1/auth/session";

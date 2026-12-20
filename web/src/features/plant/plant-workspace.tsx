@@ -271,6 +271,9 @@ export function PlantWorkspace({
                                 scope={scope}
                                 timezone={timezone}
                                 configurationId={configuration?.id}
+                                forecastInterval={
+                                    currentPlant.forecast_interval_minutes
+                                }
                                 basis={configuration?.measurement_basis}
                                 view={productionView}
                                 address={address}

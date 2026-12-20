@@ -179,9 +179,10 @@ export function methodComparison() {
         forecast_times: ["09:50", "08:50"],
         start_date: "2026-11-10",
         end_date: methodDate,
+        comparison_interval_minutes: 60,
         matched_days: 2,
-        matched_hours: 0,
-        hourly_mae_mwh: null,
+        matched_intervals: 0,
+        interval_mae_mw: null,
         requested_days: 2,
 
         daily_mae_mwh: 1,
@@ -190,6 +191,7 @@ export function methodComparison() {
             {
                 date: "2026-11-10",
                 status: "matched",
+                comparison_interval_minutes: 60,
                 measured_energy_mwh: 8,
                 predicted_energy_mwh: 8,
                 error_mwh: 0,
@@ -203,6 +205,7 @@ export function methodComparison() {
             {
                 date: methodDate,
                 status: "matched",
+                comparison_interval_minutes: 60,
                 measured_energy_mwh: 10,
                 predicted_energy_mwh: 12,
                 error_mwh: 2,
@@ -256,15 +259,15 @@ export function hourlyComparison(): HourlyAnswer {
         end_date: methodDate,
         requested_days: 3,
         matched_days: 3,
-        matched_hours: 12,
-        hourly_mae_mwh: 3.5,
+        matched_intervals: 12,
+        interval_mae_mw: 3.5,
         days: [
             { ...saved, date: "2026-11-09", hours: [] },
             {
                 ...issued,
                 date: earlier,
-                hourly_mae_mwh: 3.5,
-                matched_hours: 3,
+                interval_mae_mw: 3.5,
+                matched_intervals: 3,
                 issue: { ...forecastIssue, slot_at: "2026-11-09T06:00:00Z" },
                 hours: [
                     hour(earlier, 11, 20, 16.5),
@@ -276,8 +279,8 @@ export function hourlyComparison(): HourlyAnswer {
                 ...issued,
                 date: methodDate,
                 provisional_production: "some",
-                hourly_mae_mwh: 3.5,
-                matched_hours: 9,
+                interval_mae_mw: 3.5,
+                matched_intervals: 9,
                 hours: hours.map(([forecast, actual], index) =>
                     hour(methodDate, index + 7, forecast, actual, index === 9),
                 ),
