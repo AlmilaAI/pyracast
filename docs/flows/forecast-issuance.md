@@ -65,6 +65,5 @@ per plant for today and the following two days.
   select paid live issues on the current basis (screens, stored shadow decisions, retrospective runs
   and frozen comparisons keep their recorded basis).
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or
-  record sets, and fails on drift; `rehearse_forecast_updates` benchmarks live forecast-update replay inside
-  a rolled-back transaction with zero weather calls. Run `bash deploy/one-off.sh pyracast replay_forecast_method`
-  outside `api`.
+  record sets, and fails on drift. Run `bash deploy/one-off.sh pyracast replay_forecast_method` outside
+  `api`.
