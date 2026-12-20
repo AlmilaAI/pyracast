@@ -302,7 +302,7 @@ def _plan_sheet(
         title = _("Plan simulation") if historical else _("Submitted plan")
     sheet = workbook.create_sheet(title)
     energy_unit = {"unit": units.energy}
-    energy_format = units.excel_summary_format
+    energy_format = units.excel_hourly_format
     columns = [
         (_("Hour starting"), 34, ""),
         (
@@ -441,16 +441,20 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
     units = DisplayUnits.from_payload(data.get("display_units"))
     energy_unit = {"unit": units.energy}
     power_unit = {"unit": units.power}
-    energy_format = units.excel_summary_format
+    summary_format = units.excel_summary_format
+    hourly_format = units.excel_hourly_format
     workbook = Workbook()
     daily = cast(Worksheet, workbook.active)
     daily.title = _("Daily comparison")
     hourly = workbook.create_sheet(_("Hourly comparison"))
     zone = ZoneInfo(data["timezone"])
-    actual = (_("Actual (%(unit)s)") % energy_unit, 20, energy_format)
-    forecast = (_("Pyracast (%(unit)s)") % energy_unit, 20, energy_format)
+    daily_actual = (_("Actual (%(unit)s)") % energy_unit, 20, summary_format)
+    daily_forecast = (_("Pyracast (%(unit)s)") % energy_unit, 20, summary_format)
+    hourly_actual = (_("Actual (%(unit)s)") % energy_unit, 20, hourly_format)
+    hourly_forecast = (_("Pyracast (%(unit)s)") % energy_unit, 20, hourly_format)
     forecast_time = (_("Forecast time"), 34, "")
-    difference = (_("Pyracast \u2212 actual (%(unit)s)") % energy_unit, 29, energy_format)
+    daily_difference = (_("Pyracast \u2212 actual (%(unit)s)") % energy_unit, 29, summary_format)
+    hourly_difference = (_("Pyracast \u2212 actual (%(unit)s)") % energy_unit, 29, hourly_format)
     summary = data.get("plan_comparison")
     mode = summary["mode"] if summary is not None else "live"
     automatic = mode == "automatic"
@@ -460,21 +464,31 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
         and summary["availability"] == "available"
         and any(day.get("plan_comparison") is not None for day in data["days"])
     )
-    plan_column = (
-        ((_("Plant plan (KGÜP), %(unit)s") % energy_unit, 26, energy_format),)
+    daily_plan_column = (
+        ((_("Plant plan (KGÜP), %(unit)s") % energy_unit, 26, summary_format),)
         if include_plan
         else ()
     )
-    plan_difference = (
-        ((_("Plan \u2212 actual (%(unit)s)") % energy_unit, 27, energy_format),)
+    hourly_plan_column = (
+        ((_("Plant plan (KGÜP), %(unit)s") % energy_unit, 26, hourly_format),)
+        if include_plan
+        else ()
+    )
+    daily_plan_difference = (
+        ((_("Plan \u2212 actual (%(unit)s)") % energy_unit, 27, summary_format),)
+        if include_plan
+        else ()
+    )
+    hourly_plan_difference = (
+        ((_("Plan \u2212 actual (%(unit)s)") % energy_unit, 27, hourly_format),)
         if include_plan
         else ()
     )
     provisional = (_("Provisional"), 14, "")
     daily_scores = (
-        (_("Pyracast average hourly error (%(unit)s)") % power_unit, 24, energy_format),
+        (_("Pyracast average hourly error (%(unit)s)") % power_unit, 24, summary_format),
         *(
-            ((_("Plant plan average hourly error (%(unit)s)") % power_unit, 24, energy_format),)
+            ((_("Plant plan average hourly error (%(unit)s)") % power_unit, 24, summary_format),)
             if include_plan
             else ()
         ),
@@ -486,11 +500,11 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
         "DailyComparison",
         (
             (_("Date"), 15, _DATE),
-            actual,
-            forecast,
-            *plan_column,
-            difference,
-            *plan_difference,
+            daily_actual,
+            daily_forecast,
+            *daily_plan_column,
+            daily_difference,
+            *daily_plan_difference,
             *(daily_scores if automatic else ()),
             forecast_time,
         ),
@@ -502,11 +516,11 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
         (
             (_("Start"), 34, ""),
             (_("End"), 34, ""),
-            actual,
-            forecast,
-            *plan_column,
-            difference,
-            *plan_difference,
+            hourly_actual,
+            hourly_forecast,
+            *hourly_plan_column,
+            hourly_difference,
+            *hourly_plan_difference,
             *((provisional,) if automatic else ()),
             forecast_time,
         ),

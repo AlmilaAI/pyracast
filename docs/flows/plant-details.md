@@ -3,23 +3,18 @@
 Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 
 ## Technical details
-- A change appends an immutable configuration revision holding meter point and production start; a
-  save read at an older revision is refused, a name-only change appends none, and a suspended plant refuses
-  every edit.
-- Mounting and inverter AC capacity live on each dated capacity row rather than on the configuration. While a
-  plant still holds a single assumed fixed or tracking array across its rows, workspace administrators can
-  switch between fixed and tracking and update total AC from Technical details; once a platform administrator
-  declares a layout on the console, Technical details omits the mounting radio and refuses mounting overrides
-  while keeping name, meter point, production start and AC editable.
-- While the location awaits approval, edits wait in the plant's submission and apply at approval.
-- A new configuration starts uncalibrated and supersedes open calibration runs and the previous
-  configuration's meter jobs ([calibration](calibration.md)).
-- The plant's EPİAŞ EIC code is not a technical detail: workspace administrators manage it in the Settings EIC
-  code panel, separate from technical details saves ([epias-collection](epias-collection.md)). A proposed code
-  must pass the code's own rules (characters, length, shape, check character) in the web field and again on the
-  server (`src/pyracast/eic.py`), so a mistyped code never reaches the EPİAŞ lookup; a code previously connected
-  on that plant skips the check-character refusal when proposed again. A code not starting with 40W draws only a
-  warning, since no evidence shows that every Turkish plant code does.
+- A change appends an immutable configuration revision holding meter point and production start; stale saves
+  fail, name-only changes append none, and suspended plants refuse edits.
+- Mounting and inverter AC live on each dated capacity row. While a plant holds one assumed fixed or tracking
+  array across its rows, workspace admins can switch mounting and update total AC; once platform staff declare
+  a layout, Technical details omits the mounting radio and refuses mounting overrides while keeping name, meter
+  point, production start and AC editable.
+- Before approval, edits stay on the submission and apply at approval.
+- New configurations start uncalibrated and supersede open calibrations and prior meter jobs
+  ([calibration](calibration.md)).
+- EPİAŞ EIC codes live in the Settings EIC code panel ([epias-collection](epias-collection.md)). Proposed codes
+  must pass format and check-character rules in web and server (`src/pyracast/eic.py`), except codes previously
+  connected on that plant skip the check-character refusal; codes not starting with 40W only warn.
 
 ## Capacity and layout
 - Panel capacity, export limit (`> 0`, `0`, or unknown), inverter AC capacity, optional station count (1–100),
@@ -59,13 +54,17 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   two companies is a later change.
 
 ## Display units
-- `src/pyracast/plants/display_units.py` derives display units from today's in-force licence row
-  (`unlicensed` → `kWh`/`kW`/`kWp`/`kW AC`; `licensed` or `not_recorded` → `MWh`/`MW`/`MWp`/`MW AC`) and
-  steps from today's `dc_capacity_mw` across four power-of-10 tiers (`>= 10`, `>= 0.1`, `>= 0.01`, `< 0.01` MW;
-  MWh hourly steps stay at `<= 0.001`). Statutory fields (`MWe`, `MWm`, `contract_power_kw`, `/MWh` fees) keep
-  their fixed units.
+- `src/pyracast/plants/display_units.py` derives units from today's licence row (`unlicensed` →
+  `kWh`/`kW`/`kWp`/`kW AC`; else `MWh`/`MW`/`MWp`/`MW AC`) and steps from `dc_capacity_mw` across four
+  power-of-10 tiers (`>= 10`, `>= 0.1`, `>= 0.01`, `< 0.01` MW; MWh hourly steps `<= 0.001`). Statutory fields
+  (`MWe`, `MWm`, `contract_power_kw`, `/MWh` fees) keep fixed units.
 - API figures stay in MW/MWh; `PlantOutput`, `PerformanceOutput`, `PlantDaysOutput` and `ChangeRequestOutput`
-  carry `display_units`. Open editors bind their input unit and guard ambiguous thousands separators.
+  carry `display_units` (wire keys `hourly_step` and `hourly_decimals`). Open editors bind unit and decimals
+  and guard ambiguous thousands separators.
+- Interval displays and Forecast/Comparison exports show fixed `hourly_decimals`; totals show fixed
+  `summary_decimals` (summed unrounded and rounded once, so totals may differ from shown rows without
+  adjustment or note). Production CSVs write storage scale (3 kWh, 6 MWh decimals). All surfaces round half
+  away from zero from exact shifted decimal text.
 
 ## Location
 - Service continues during a proposed move. Approval changes the site and requires renewed review.

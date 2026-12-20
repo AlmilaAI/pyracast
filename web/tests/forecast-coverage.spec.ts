@@ -167,7 +167,7 @@ test("outage comparison CSV writes both scenarios per interval without provenanc
         '"Workspace","Plant","Start","End","Without full outage (MWh)","With full outage (MWh)","Average power without full outage (MW)","Average power with full outage (MW)","Panel capacity (MWp)","Power limit (MW)","Limit basis","Meter point","History from","History through","Measured history days"',
     );
     expect(row).toContain(
-        '"Sunfield Energy (#1)","East array (#11)","2026-11-11T07:00:00+03:00","2026-11-11T07:30:00+03:00",0.5,0.5,1,1',
+        '"Sunfield Energy (#1)","East array (#11)","2026-11-11T07:00:00+03:00","2026-11-11T07:30:00+03:00",0.500,0.500,1,1',
     );
 });
 
@@ -222,7 +222,7 @@ test("the forecast shows its figure without a production shortfall notice on a p
     ).toHaveCount(0);
     await expect(page.getByRole("columnheader")).toHaveCount(2);
     await expect(page.getByRole("table").locator(".interval-value")).toHaveText(
-        ["5"],
+        ["5.000"],
     );
     await expect(page.locator(".provenance")).toHaveCount(0);
     expect(

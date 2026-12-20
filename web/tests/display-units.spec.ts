@@ -726,9 +726,9 @@ for (const { language, width, height } of MATRIX) {
                 ? /gerçekleşen üretim \(kWh\)/i
                 : /Actual production for .* \(kWh\)/,
         );
-        await expect(energyInput).toHaveValue(tr ? "123,456" : "123.456");
+        await expect(energyInput).toHaveValue("123");
         await expect(
-            page.getByText(tr ? "= 0,123456\u00a0MWh" : "= 0.123456\u00a0MWh"),
+            page.getByText(tr ? "= 0,123\u00a0MWh" : "= 0.123\u00a0MWh"),
         ).toBeVisible();
         await expect(
             page.getByText(
@@ -738,32 +738,30 @@ for (const { language, width, height } of MATRIX) {
             ),
         ).toBeVisible();
 
-        // Quality-only save on pre-filled 123.456 / 123,456 must succeed without D4 prompt
+        // Quality-only save on pre-filled 123 preserves exact 0.123456 MWh without D4 prompt
         await page
             .getByLabel(tr ? "Durum" : "Status")
             .selectOption("curtailed");
         await saveBtn.click();
         await expect.poll(() => submittedBodies.length).toBe(1);
         expect(submittedBodies[0]).toMatchObject({
-            unit: "kWh",
+            unit: "MWh",
             changes: [
                 expect.objectContaining({
-                    energy: 123.456,
+                    energy: 0.123456,
                     quality: "curtailed",
                 }),
             ],
         });
 
-        // Reopen and verify D4/V1/V4/V5 separator guards and whole-number-first choice
+        // Reopen and verify whole-only separator guards and excess-decimal refusal on 800 kW
         await editBtn.click();
         await energyInput.fill("1.200");
         await saveBtn.click();
         const warningButtons = page.locator(".field-dot-warning button");
+        await expect(warningButtons).toHaveCount(1);
         await expect(warningButtons.nth(0)).toHaveText(
             tr ? "1.200 kWh kullan" : "Use 1,200 kWh",
-        );
-        await expect(warningButtons.nth(1)).toHaveText(
-            tr ? "1,2 kWh kullan" : "Use 1.2 kWh",
         );
         await expect(reloadBtn).toHaveCount(0);
         expect(submittedBodies).toHaveLength(1);
@@ -771,30 +769,41 @@ for (const { language, width, height } of MATRIX) {
         if (tr) {
             await warningButtons.nth(0).click();
             await expect(energyInput).toHaveValue("1200");
-            // Turkish decimal comma saves directly with no extra click
             await energyInput.fill("123,457");
+            await saveBtn.click();
+            await expect(
+                page.getByText("kWh cinsinden tam sayı girin.", {
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await energyInput.fill("124");
             await saveBtn.click();
         } else {
             await energyInput.fill("1,200");
             await saveBtn.click();
             await expect(
                 page.getByText(
-                    /Check the comma in 1,200: remove it for 1200 kWh/,
+                    /Check the comma in 1,200: remove it for 1,200 kWh\./,
                 ),
             ).toBeVisible();
             await expect(reloadBtn).toHaveCount(0);
             await page.getByRole("button", { name: "Use 1,200 kWh" }).click();
             await expect(energyInput).toHaveValue("1200");
 
-            await energyInput.fill("123.457");
+            await energyInput.fill("123.45");
             await saveBtn.click();
-            await page.getByRole("button", { name: "Use 123.457 kWh" }).click();
+            await expect(
+                page.getByText("Enter a whole number in kWh.", {
+                    exact: true,
+                }),
+            ).toBeVisible();
+            await energyInput.fill("124");
             await saveBtn.click();
         }
         await expect.poll(() => submittedBodies.length).toBe(2);
         expect(submittedBodies[1]).toMatchObject({
             unit: "kWh",
-            changes: [expect.objectContaining({ energy: 123.457 })],
+            changes: [expect.objectContaining({ energy: 124 })],
         });
         await expect(
             page.getByText(tr ? "Kaydedildi." : "Saved.", { exact: true }),
@@ -869,13 +878,13 @@ test("production editor in Turkish sends 1200 kWh after choosing the whole-numbe
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
     const energyInput = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
-    await expect(energyInput).toHaveValue("123,456");
+    await expect(energyInput).toHaveValue("123");
 
     await energyInput.fill("1.200");
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();
     const warningButtons = page.locator(".field-dot-warning button");
+    await expect(warningButtons).toHaveCount(1);
     await expect(warningButtons.nth(0)).toHaveText("1.200 kWh kullan");
-    await expect(warningButtons.nth(1)).toHaveText("1,2 kWh kullan");
     await expect(
         page.getByRole("button", { name: "Güncel değerleri yükle" }),
     ).toHaveCount(0);
@@ -2295,4 +2304,552 @@ test("N1 production editor hides Reload current values while reloading after an 
     releaseReload.resolve();
     await expect(reload).toBeVisible();
     await expect(reload).toBeEnabled();
+});
+
+for (const language of ["en", "tr"] as const) {
+    test(`production table, originals and revert outcome show fixed hourly decimals in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        await setupPlantApi(page, { language, currentPlant: ROOF_800_PLANT });
+        await page.route("**/api/**/production/?*", (route) =>
+            route.fulfill({
+                json: nativeProductionHistory(
+                    "2026-11-09",
+                    "Europe/Istanbul",
+                    [
+                        0.0317925, 0.6316575, 2.75734, 3.6470474999999998,
+                        2.4063225, 1.67008,
+                    ].map((energy, index) => {
+                        const startHour = 6 + index;
+                        const start = `2026-11-09T${String(startHour).padStart(2, "0")}:00:00Z`;
+                        const end = `2026-11-09T${String(startHour + 1).padStart(2, "0")}:00:00Z`;
+                        return {
+                            starts_at: start,
+                            ends_at: end,
+                            can_edit: true,
+                            can_revert: index === 0,
+                            revision_id: index + 1,
+                            effective: {
+                                energy_mwh: energy,
+                                quality: "valid",
+                                source: "manual",
+                                source_kind: "manual",
+                                provisional: false,
+                                aggregated: false,
+                            },
+                            observation: {
+                                id: index + 1,
+                                configuration_id: 31,
+                                measurement_basis: "ac_generation",
+                                starts_at: start,
+                                ends_at: end,
+                                energy_mwh: energy,
+                                quality: "valid",
+                                source: "manual",
+                                created_at: "2026-11-09T12:00:00Z",
+                                supersedes_id: null,
+                                is_reverted: false,
+                            },
+                            provider_originals:
+                                index === 0
+                                    ? [
+                                          {
+                                              starts_at: start,
+                                              ends_at: end,
+                                              energy_mwh: 0.1234,
+                                              quality: "valid",
+                                              source_kind:
+                                                  "settlement_injection",
+                                              provisional: false,
+                                          },
+                                      ]
+                                    : [],
+                            revert_effective:
+                                index === 0
+                                    ? {
+                                          intervals: [
+                                              {
+                                                  starts_at: start,
+                                                  ends_at: end,
+                                                  energy_mwh: 0.1234,
+                                                  quality: "valid",
+                                                  source_kind: "meter",
+                                                  provisional: false,
+                                              },
+                                          ],
+                                          token: "v1:meter-123",
+                                      }
+                                    : null,
+                        };
+                    }),
+                ),
+            }),
+        );
+
+        await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+        const values = page.locator(".production-value");
+        const expected = tr
+            ? ["32", "632", "2.757", "3.647", "2.406", "1.670"]
+            : ["32", "632", "2,757", "3,647", "2,406", "1,670"];
+        for (const [index, text] of expected.entries()) {
+            await expect(values.nth(index)).toContainText(text);
+        }
+        await expect(page.locator(".production-table")).not.toContainText(
+            "3.647,047",
+        );
+        await expect(page.locator(".production-table")).not.toContainText(
+            "3,647.047",
+        );
+        await expect(page.locator(".production-original")).toContainText(
+            "123\u00a0kWh",
+        );
+        await expect(page.locator(".production-original")).not.toContainText(
+            "123.4",
+        );
+        await expect(page.locator(".production-original")).not.toContainText(
+            "123,4",
+        );
+    });
+}
+
+test("production editor preserves exact MWh on quality-only direct save and viewer proposal across reopen and mixed batch", async ({
+    page,
+}) => {
+    const small5KwUnits: Schemas["DisplayUnitsOutput"] = {
+        ...unlicensed800KwUnits,
+        summary_step: 0.01,
+        hourly_step: 0.01,
+        summary_decimals: 2,
+        hourly_decimals: 2,
+    };
+    const small5KwPlant: Mock<Schemas["PlantOutput"]> = {
+        ...ROOF_800_PLANT,
+        id: 23,
+        name: "Roof 5 kW",
+        display_units: small5KwUnits,
+    };
+    const exactEnergy = 0.0010049999999999998;
+    const directBodies: unknown[] = [];
+
+    await setupPlantApi(page, { language: "en", currentPlant: small5KwPlant });
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: exactEnergy,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id: 10,
+                        configuration_id: 31,
+                        measurement_basis: "ac_generation",
+                        starts_at: "2026-11-09T08:00:00Z",
+                        ends_at: "2026-11-09T09:00:00Z",
+                        energy_mwh: exactEnergy,
+                        quality: "valid",
+                        source: "manual",
+                        created_at: "2026-11-09T10:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/**/production/changes/", (route) => {
+        directBodies.push(route.request().postDataJSON());
+        return route.fulfill({ json: { created: 1, ids: [11] } });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    const input = page.getByLabel(/Actual production for .* \(kWh\)/);
+    await expect(input).toHaveValue("1.00");
+    await expect(page.getByText("= 0.00100\u00a0MWh")).toBeVisible();
+    await page.getByLabel("Status").selectOption("curtailed");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => directBodies.length).toBe(1);
+    expect(directBodies[0]).toMatchObject({
+        unit: "MWh",
+        changes: [
+            expect.objectContaining({
+                energy: exactEnergy,
+                quality: "curtailed",
+            }),
+        ],
+    });
+
+    const proposalBodies: unknown[] = [];
+    await setupPlantApi(page, {
+        language: "en",
+        role: "viewer",
+        currentPlant: small5KwPlant,
+    });
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: false,
+                    can_propose: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: exactEnergy,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id: 10,
+                        configuration_id: 31,
+                        measurement_basis: "ac_generation",
+                        starts_at: "2026-11-09T08:00:00Z",
+                        ends_at: "2026-11-09T09:00:00Z",
+                        energy_mwh: exactEnergy,
+                        quality: "valid",
+                        source: "manual",
+                        created_at: "2026-11-09T10:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                },
+                {
+                    starts_at: "2026-11-09T09:00:00Z",
+                    ends_at: "2026-11-09T10:00:00Z",
+                    can_edit: false,
+                    can_propose: true,
+                    revision_id: 11,
+                    effective: {
+                        energy_mwh: 0.02,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id: 11,
+                        configuration_id: 31,
+                        measurement_basis: "ac_generation",
+                        starts_at: "2026-11-09T09:00:00Z",
+                        ends_at: "2026-11-09T10:00:00Z",
+                        energy_mwh: 0.02,
+                        quality: "valid",
+                        source: "manual",
+                        created_at: "2026-11-09T10:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/**/change-requests/production/", (route) => {
+        proposalBodies.push(route.request().postDataJSON());
+        return route.fulfill({
+            status: 201,
+            json: answer("ChangeRequestOutput", {
+                id: 601,
+                kind: "production",
+                status: "pending",
+                plant_id: 23,
+                region_id: 11,
+                plant_name: "Roof 5 kW",
+                configuration_id: 31,
+                timezone: "Europe/Istanbul",
+                item_count: 2,
+                period_start: "2026-11-09T08:00:00Z",
+                period_end: "2026-11-09T10:00:00Z",
+                incident_action: null,
+                incident_title: null,
+                proposed_by: { name: "Viewer" },
+                created_at: "2026-11-09T12:00:00Z",
+                reason: "Mixed batch",
+                reviewed_by: null,
+                closed_at: null,
+                decision_reason: "",
+                former_member: false,
+                can_review: false,
+                can_withdraw: true,
+                unread: false,
+                display_units: small5KwUnits,
+                conflict: null,
+                review_fingerprint: null,
+                incident: null,
+                production_items: [],
+            }),
+        });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    await expect(
+        page.getByLabel(/Actual production for .* \(kWh\)/),
+    ).toHaveValue("1.00");
+    await page.getByLabel("Status").selectOption("curtailed");
+    await page.getByRole("button", { name: "Add to change request" }).click();
+
+    await page
+        .getByRole("button", { name: /Edit the correction for 11:00/ })
+        .click();
+    await expect(
+        page.getByLabel(/Actual production for .* \(kWh\)/),
+    ).toHaveValue("1.00");
+    await page.getByLabel("Status").selectOption("outage");
+    await page
+        .getByRole("button", { name: "Update in change request" })
+        .click();
+
+    await page.getByRole("button", { name: /^Edit 12:00/ }).click();
+    await page.getByLabel(/Actual production for .* \(kWh\)/).fill("24.45");
+    await page.getByRole("button", { name: "Add to change request" }).click();
+
+    await page.getByLabel(/Reason/i).fill("Mixed batch");
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect.poll(() => proposalBodies.length).toBe(1);
+    expect(proposalBodies[0]).toMatchObject({
+        unit: "MWh",
+        changes: [
+            expect.objectContaining({
+                energy: exactEnergy,
+                quality: "outage",
+            }),
+            expect.objectContaining({
+                energy: 0.02445,
+                quality: "valid",
+            }),
+        ],
+    });
+});
+
+test("production editor reformats untouched energy on same-unit tier change and enforces browser hourly step", async ({
+    page,
+}) => {
+    await page.clock.install({ time: instant });
+    let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
+    const submitted: unknown[] = [];
+    const apiMock = await setupPlantApi(page, {
+        language: "en",
+        getPlant: () => livePlant,
+    });
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: 0.123456,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: {
+                        id: 10,
+                        configuration_id: 31,
+                        measurement_basis: "ac_generation",
+                        starts_at: "2026-11-09T08:00:00Z",
+                        ends_at: "2026-11-09T09:00:00Z",
+                        energy_mwh: 0.123456,
+                        quality: "valid",
+                        source: "manual",
+                        created_at: "2026-11-09T10:00:00Z",
+                        supersedes_id: null,
+                        is_reverted: false,
+                    },
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/**/production/changes/", (route) => {
+        submitted.push(route.request().postDataJSON());
+        return route.fulfill({ json: { created: 1, ids: [12] } });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    const input = page.getByLabel(/Actual production for .* \(kWh\)/);
+    await expect(input).toHaveValue("123");
+    await expect(page.getByText("= 0.123\u00a0MWh")).toBeVisible();
+
+    // Background plant poll changes tier from 800 kW (0 dec) to 30 kW (1 dec) within kWh
+    livePlant = { ...ROOF_800_PLANT, display_units: unlicensed30KwUnits };
+    await triggerPoll(page, apiMock.sitesReads);
+    await expect(input).toHaveValue("123.5");
+    await page.getByLabel("Status").selectOption("curtailed");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => submitted.length).toBe(1);
+    expect(submitted[0]).toMatchObject({
+        unit: "MWh",
+        changes: [
+            expect.objectContaining({
+                energy: 0.123456,
+                quality: "curtailed",
+            }),
+        ],
+    });
+
+    // Browser step check on 800 kW (whole kWh only)
+    livePlant = ROOF_800_PLANT;
+    await triggerPoll(page, apiMock.sitesReads);
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    await input.fill("123.45");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Enter a whole number in kWh.", { exact: true }),
+    ).toBeVisible();
+    expect(submitted).toHaveLength(1);
+
+    await input.fill("1.200");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByRole("button", { name: "Use 1,200 kWh", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /Use 1\.2/ })).toHaveCount(0);
+
+    // Browser step check on 30 kW (1 decimal)
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    livePlant = { ...ROOF_800_PLANT, display_units: unlicensed30KwUnits };
+    await triggerPoll(page, apiMock.sitesReads);
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    await input.fill("24.45");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Enter at most 1 decimal place in kWh.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    expect(submitted).toHaveLength(1);
+
+    await input.fill("24.4");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => submitted.length).toBe(2);
+    expect(submitted[1]).toMatchObject({
+        unit: "kWh",
+        changes: [expect.objectContaining({ energy: 24.4 })],
+    });
+});
+
+test("separator prompts format both choices with fixed decimals on 30 kW TR and licensed MWh EN", async ({
+    page,
+}) => {
+    const submittedTr: unknown[] = [];
+    await setupPlantApi(page, { language: "tr", currentPlant: ROOF_30_PLANT });
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: 0.024,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: null,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/**/production/changes/", (route) => {
+        submittedTr.push(route.request().postDataJSON());
+        return route.fulfill({ json: { created: 1, ids: [13] } });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
+    const inputTr = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
+    await expect(inputTr).toHaveValue("24,0");
+    await inputTr.fill("1.200");
+    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    const trButtons = page.locator(".field-dot-warning button");
+    await expect(trButtons.nth(0)).toHaveText("1.200,0 kWh kullan");
+    await expect(trButtons.nth(1)).toHaveText("1,2 kWh kullan");
+    await trButtons.nth(1).click();
+    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    await expect.poll(() => submittedTr.length).toBe(1);
+    expect(submittedTr[0]).toMatchObject({
+        unit: "kWh",
+        changes: [expect.objectContaining({ energy: 1.2 })],
+    });
+
+    const submittedEn: unknown[] = [];
+    const licensedPlant: Mock<Schemas["PlantOutput"]> = {
+        ...ROOF_800_PLANT,
+        name: "Licensed 12 MW",
+        display_units: licensed100MwUnits,
+    };
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await setupPlantApi(page, { language: "en", currentPlant: licensedPlant });
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-11-09", "Europe/Istanbul", [
+                {
+                    starts_at: "2026-11-09T08:00:00Z",
+                    ends_at: "2026-11-09T09:00:00Z",
+                    can_edit: true,
+                    revision_id: 10,
+                    effective: {
+                        energy_mwh: 1.5,
+                        quality: "valid",
+                        source: "manual",
+                        source_kind: "manual",
+                        provisional: false,
+                        aggregated: false,
+                    },
+                    observation: null,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/**/production/changes/", (route) => {
+        submittedEn.push(route.request().postDataJSON());
+        return route.fulfill({ json: { created: 1, ids: [14] } });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^Edit 11:00/ }).click();
+    const inputEn = page.getByLabel(/Actual production for .* \(MWh\)/);
+    await expect(inputEn).toHaveValue("1.500");
+    await inputEn.fill("1.2345");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Enter at most 3 decimal places in MWh.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await inputEn.fill("1,500");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const enButtons = page.locator(".field-dot-warning button");
+    await expect(enButtons.nth(0)).toHaveText("Use 1,500.000 MWh");
+    await expect(enButtons.nth(1)).toHaveText("Use 1.500 MWh");
+    await inputEn.fill("1.234");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => submittedEn.length).toBe(1);
+    expect(submittedEn[0]).toMatchObject({
+        unit: "MWh",
+        changes: [expect.objectContaining({ energy: 1.234 })],
+    });
 });

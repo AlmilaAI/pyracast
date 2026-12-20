@@ -1,4 +1,5 @@
 import { ApiError } from "@/lib/api/errors";
+import { unscaleDecimal } from "@/lib/format/number";
 import type { Quality } from "@/lib/production";
 import type { components } from "@/lib/schema";
 import {
@@ -28,9 +29,24 @@ export type StagedChange = {
     ends_at: string;
     expectedRevision: number | null;
 } & (
-    | { action: "set"; energy: number; quality: Quality }
+    | ({ action: "set"; quality: Quality } & (
+          | { energy: number; preservedEnergyMwh?: undefined }
+          | { preservedEnergyMwh: number; energy?: undefined }
+      ))
     | { action: "revert"; revertEffective: Interval["revert_effective"] }
 );
+
+export function proposalUnit(
+    items: readonly StagedChange[],
+    draftUnit: EnergyUnit,
+): EnergyUnit {
+    return items.some(
+        (item) =>
+            item.action === "set" && item.preservedEnergyMwh !== undefined,
+    )
+        ? "MWh"
+        : draftUnit;
+}
 
 export type Refusal = { key: string; message: string };
 
@@ -102,17 +118,20 @@ export function needsBatchPreview(items: readonly StagedChange[]) {
 
 export function batchPreviewSignature(
     items: readonly StagedChange[],
-    unit: EnergyUnit = "MWh",
+    draftUnit: EnergyUnit = "MWh",
 ) {
+    const wireUnit = proposalUnit(items, draftUnit);
     return JSON.stringify([
-        unit,
+        draftUnit,
+        wireUnit,
         items.map((item) =>
             item.action === "set"
                 ? [
                       item.key,
                       item.expectedRevision,
                       item.action,
-                      item.energy,
+                      item.preservedEnergyMwh !== undefined,
+                      item.preservedEnergyMwh ?? item.energy,
                       item.quality,
                   ]
                 : [item.key, item.expectedRevision, item.action],
@@ -164,7 +183,11 @@ export function batchPreviewOutcomes(
     return outcomes;
 }
 
-function changeRow(item: StagedChange): PreviewRow {
+function changeRow(
+    item: StagedChange,
+    wireUnit: EnergyUnit,
+    draftUnit: EnergyUnit,
+): PreviewRow {
     return {
         starts_at: item.starts_at,
         ends_at: item.ends_at,
@@ -172,28 +195,41 @@ function changeRow(item: StagedChange): PreviewRow {
         action: item.action,
         source: "operator",
         ...(item.action === "set"
-            ? { energy: item.energy, quality: item.quality }
+            ? {
+                  energy:
+                      item.preservedEnergyMwh !== undefined
+                          ? item.preservedEnergyMwh
+                          : wireUnit === "MWh" && draftUnit === "kWh"
+                            ? unscaleDecimal(item.energy, 1000)
+                            : item.energy,
+                  quality: item.quality,
+              }
             : { quality: "valid" }),
     };
 }
 
-export function previewChanges(items: readonly StagedChange[]): PreviewRow[] {
-    return items.map(changeRow);
+export function previewChanges(
+    items: readonly StagedChange[],
+    draftUnit: EnergyUnit = "MWh",
+): PreviewRow[] {
+    const wireUnit = proposalUnit(items, draftUnit);
+    return items.map((item) => changeRow(item, wireUnit, draftUnit));
 }
 
 // An edit on this screen is the operator's value; a revert ignores quality and source.
 export function proposalChanges(
     items: readonly StagedChange[],
     preview: BatchPreview = { status: "idle" },
-    unit: EnergyUnit = "MWh",
+    draftUnit: EnergyUnit = "MWh",
 ): ChangeRow[] {
+    const wireUnit = proposalUnit(items, draftUnit);
     return items.map((item) => {
         const token =
             item.action === "revert"
-                ? effectiveRevertFor(item, items, preview, unit)?.token
+                ? effectiveRevertFor(item, items, preview, draftUnit)?.token
                 : undefined;
         return {
-            ...changeRow(item),
+            ...changeRow(item, wireUnit, draftUnit),
             ...(token !== undefined && { expected_revert_token: token }),
         };
     });

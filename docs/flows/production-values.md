@@ -37,47 +37,40 @@ The plants application owns entered values and file imports.
   applied batches replay their original answer; mixing applied and new changes fails. New member
   proposals require current, removable revisions; exact retries return the original by idempotency key.
 - Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
+- The edit field shows fixed `hourly_decimals`, enforces `hourly_step` in the browser for typed values
+  (sending typed values unrounded), and preserves untouched energy bit for bit in MWh on quality-only edits
+  and proposals.
 
 ## File imports
 
-- A workspace administrator uploads one CSV or Excel (.xlsx) file per plant at a time; the worker
-  reads it completely before writing. Times must match plant-local time; explicit matching offsets
-  distinguish repeated hours. Semicolon CSV and Excel text accept decimal commas and unambiguous
-  decimal points like `0.250`, refusing `12.345` because the point could group thousands.
-  Numeric Excel cells keep their value. Interval energy or mean power converts to MWh at
-  entered-value precision.
-  Only a unique capacity match is preselected. A low-output column can keep its named unit
-  without matching. A single time column requires a start or end choice even without a numeric
-  example. Review then shows the inclusive plant-local date range, including gaps. Intervals
-  ending at midnight belong to the preceding day.
-  A conflicting meter point stops import.
-  English and Turkish exports preserve status and source. Mixed statuses in one row are refused.
-- Support can review imports and download refused rows during a visit. Choosing files and changing
-  imports require editing enabled.
-- Each local day uses dated capacity. Zero permitted export throughout stops export imports. On
-  well-covered solar days a baseline-adjusted check refuses a median shift of at least an hour in
-  raw readings. For panels alone, valid night readings become zero before plausibility checks.
-  Daytime negatives within 0.5% of the interval ceiling become zero. Frozen readings become invalid
-  only in daylight, allowing for clipping.
-- Confirmation names the review version. Before each local-day group the worker rechecks
-  configuration, code run, capacity and reviewed readings. Entered-value writes and cursor advance
-  commit together. The table warns about edits during review and import. Progress retains
-  processed days across requeues. Work continues after the page closes. Stopping a running
-  import requires confirmation and keeps saved days.
-- One immutable `ProductionImport` links all revisions. Matching energy and quality preserve the
-  existing source. Repeating a successful file returns the result by plant and digest. Changing
-  interval length requires complete coverage of displaced entries, pre-meter values and provider
-  readings. Absent intervals remain gaps. Refused rows can leave hours incomplete.
-- Files accept 15, 30 or 60 minutes. Correct quarters by re-importing. Manual edits and proposals
-  accept halves and hours. The table groups quarters. Incomplete clock hours contribute no partial
-  energy to day totals. New forecasts count only complete, contiguous valid UTC hours
-  (`complete_utc_hours_v3`).
+- Workspace admins upload one CSV or `.xlsx` per plant at a time; the worker reads it whole before writing.
+  Times use plant-local time; explicit offsets distinguish repeated hours. Semicolon CSV and Excel text accept
+  decimal commas and unambiguous points like `0.250`, refusing `12.345`. Numeric Excel cells keep their value.
+  Energy or mean power converts to MWh at entered precision. Only a unique capacity match preselects; low-output
+  columns keep their unit; single time columns require a start/end choice. Review shows the inclusive local date
+  range with gaps; midnight-ending intervals belong to the prior day. Conflicting meter points stop import.
+  EN/TR exports preserve status and source; mixed statuses fail.
+- Support can review imports and download refused rows during a visit; editing enabled is required to upload
+  or change imports.
+- Each local day uses dated capacity; zero permitted export stops export imports. Well-covered solar days
+  refuse median raw-reading shifts of an hour or more. For panels alone, valid night readings zero before
+  plausibility checks; daytime negatives within 0.5% of the ceiling zero; frozen daylight readings become
+  invalid, allowing for clipping.
+- Confirmation names the review version. Before each day group the worker rechecks configuration, code run,
+  capacity and readings; writes and cursor advance commit together. The table warns during review and import.
+  Progress survives requeues and page close; stopping requires confirmation and keeps saved days.
+- One immutable `ProductionImport` links revisions. Matching energy and quality keep the source; repeating a
+  file returns the result by plant and digest. Interval-length changes require full coverage of displaced
+  entries, pre-meter and provider readings. Absent intervals stay gaps; refused rows can leave incomplete hours.
+- Files accept 15, 30 or 60 minutes (correct quarters by re-importing); manual edits and proposals accept halves
+  and hours. The table groups quarters; incomplete hours contribute nothing to totals. New forecasts use
+  complete contiguous valid UTC hours (`complete_utc_hours_v3`).
 
 ## CSV download
 
-- The browser exports selected columns from screen data without a request or audit, using plant
-  `display_units` (`Actual (kWh)` or `Actual (MWh)`). Omit provenance, internal ids and Solcast data.
-  Guard text starting with `=`, `+`, `-` or `@` with one apostrophe unless it is a plain signed number.
-  Import removes exactly that apostrophe.
-- The refused-rows download includes stable reason codes and translates headings and reasons into
-  the reader's language.
+- The browser exports screen columns without a request or audit using plant `display_units` (`Actual (kWh)` /
+  `Actual (MWh)`). Intervals write unquoted `.`-decimal numbers at storage scale (3 kWh or 6 MWh decimals,
+  rounded half away from zero from exact shifted decimal text) so re-uploads keep 1 Wh readings. Omit
+  provenance, internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with one apostrophe unless it
+  is a plain signed number; import strips that apostrophe.
+- Refused-rows downloads include stable reason codes and translated headings and reasons.

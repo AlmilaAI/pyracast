@@ -802,6 +802,25 @@ function displayUnitsOf(value) {
     };
 }
 
+function scaleDecimalText(value, scale) {
+    if (value === 0) return "0";
+    if (scale === 1) return String(value);
+    const [mantissa = "0", exponent = "0"] = value.toExponential().split("e");
+    return `${mantissa}e${Number(exponent) + 3}`;
+}
+
+function formatFixed(formatter, text) {
+    const parts = formatter.formatToParts(text);
+    const zero = parts.every(
+        ({ type, value }) =>
+            (type !== "integer" && type !== "fraction") || /^0+$/.test(value),
+    );
+    return parts
+        .filter(({ type }) => !zero || type !== "minusSign")
+        .map(({ value }) => value)
+        .join("");
+}
+
 function scaleDecimal(value, scale) {
     if (
         value === null ||
@@ -1244,20 +1263,23 @@ function unitFormatters(language, units) {
     const summary = new Intl.NumberFormat(language, {
         minimumFractionDigits: units.summary_decimals,
         maximumFractionDigits: units.summary_decimals,
+        roundingMode: "halfExpand",
     });
     const hourly = new Intl.NumberFormat(language, {
+        minimumFractionDigits: units.hourly_decimals,
         maximumFractionDigits: units.hourly_decimals,
+        roundingMode: "halfExpand",
     });
     return {
         unit: units.energy,
         summary: (value) =>
             value === null
                 ? "—"
-                : summary.format(scaleDecimal(value, units.scale)),
+                : formatFixed(summary, scaleDecimalText(value, units.scale)),
         hourly: (value) =>
             value === null
                 ? "—"
-                : hourly.format(scaleDecimal(value, units.scale)),
+                : formatFixed(hourly, scaleDecimalText(value, units.scale)),
     };
 }
 

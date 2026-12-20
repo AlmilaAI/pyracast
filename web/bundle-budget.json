@@ -12,7 +12,7 @@
         "submitOutageChange": 1212,
         "OutageCard": 5825,
         "OutageCandidates": 10645,
-        "ProductionSection": 35257,
+        "ProductionSection": 38021,
         "ProductionImport": 11504,
         "ForecastPerformance": 27017,
         "ReminderEditor": 15373,
@@ -20,8 +20,8 @@
         "RegimeSection": 29303,
         "PlantOnboarding": 43165,
         "copyState": 7747,
-        "english": 83212,
-        "turkish": 90030
+        "english": 84375,
+        "turkish": 91250
     },
     "otherOnDemand": 36137
 }

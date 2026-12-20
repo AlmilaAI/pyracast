@@ -2,6 +2,7 @@ export const MISSING = "—";
 
 const UNIT_SPACE = " ";
 const MAX_FRACTION_DIGITS = 20;
+const ENERGY_ROUNDING_MODE = "halfExpand" as const;
 
 export type SummaryPolicy = {
     scale: UnitScale;
@@ -15,6 +16,36 @@ export type HourlyPolicy = {
 
 const showsZero = ({ type, value }: Intl.NumberFormatPart) =>
     (type !== "integer" && type !== "fraction") || /^0+$/.test(value);
+
+function decimalText(
+    locale: string,
+    value: Intl.StringNumericLiteral,
+    options: Intl.NumberFormatOptions,
+): string {
+    const parts = new Intl.NumberFormat(locale, options).formatToParts(value);
+    const zero = parts.every(showsZero);
+    return parts
+        .filter(({ type }) => !zero || type !== "minusSign")
+        .map(({ value: text }) => text)
+        .join("");
+}
+
+function shiftDecimalText(
+    value: number,
+    places: number,
+): Intl.StringNumericLiteral {
+    if (value === 0) return "0";
+    if (places === 0) return String(value) as Intl.StringNumericLiteral;
+    const [mantissa = "0", exponent = "0"] = value.toExponential().split("e");
+    return `${mantissa}e${Number(exponent) + places}` as Intl.StringNumericLiteral;
+}
+
+function scaleDecimalText(
+    value: number,
+    scale: UnitScale,
+): Intl.StringNumericLiteral {
+    return shiftDecimalText(value, scale === 1000 ? 3 : 0);
+}
 
 function numberText(
     locale: string,
@@ -118,15 +149,48 @@ export function formatArrayPower(
     return `${number}${UNIT_SPACE}${units.dc_power}`;
 }
 
+export function formatEditableHourly(
+    locale: string,
+    value: number,
+    units: HourlyPolicy,
+): string {
+    return decimalText(locale, scaleDecimalText(value, units.scale), {
+        useGrouping: false,
+        minimumFractionDigits: units.hourly_decimals,
+        maximumFractionDigits: units.hourly_decimals,
+        roundingMode: ENERGY_ROUNDING_MODE,
+    });
+}
+
+export function formatEnergyUnitEquivalent(
+    locale: string,
+    value: number,
+    fromUnit: "MWh" | "kWh",
+    displayUnit: "MWh" | "kWh",
+    decimals: number,
+): string {
+    const otherUnit = displayUnit === "kWh" ? "MWh" : "kWh";
+    const otherDecimals =
+        displayUnit === "kWh" ? decimals + 3 : Math.max(0, decimals - 3);
+    const places = fromUnit === otherUnit ? 0 : otherUnit === "kWh" ? 3 : -3;
+    const text = decimalText(locale, shiftDecimalText(value, places), {
+        minimumFractionDigits: otherDecimals,
+        maximumFractionDigits: otherDecimals,
+        roundingMode: ENERGY_ROUNDING_MODE,
+    });
+    return `${text}${UNIT_SPACE}${otherUnit}`;
+}
+
 export function formatSummary(
     locale: string,
     value: unknown,
     units: SummaryPolicy,
 ): string {
     if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
-    return numberText(locale, scaleDecimal(value, units.scale), {
+    return decimalText(locale, scaleDecimalText(value, units.scale), {
         minimumFractionDigits: units.summary_decimals,
         maximumFractionDigits: units.summary_decimals,
+        roundingMode: ENERGY_ROUNDING_MODE,
     });
 }
 
@@ -136,9 +200,22 @@ export function formatHourly(
     units: HourlyPolicy,
 ): string {
     if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
-    return numberText(locale, scaleDecimal(value, units.scale), {
+    return decimalText(locale, scaleDecimalText(value, units.scale), {
+        minimumFractionDigits: units.hourly_decimals,
         maximumFractionDigits: units.hourly_decimals,
+        roundingMode: ENERGY_ROUNDING_MODE,
     });
+}
+
+export function formatHourlyQuantity(
+    locale: string,
+    value: unknown,
+    units: HourlyPolicy & { energy: string },
+): string {
+    const number = formatHourly(locale, value, units);
+    return number === MISSING
+        ? MISSING
+        : `${number}${UNIT_SPACE}${units.energy}`;
 }
 
 export function formatSigned(
@@ -146,10 +223,12 @@ export function formatSigned(
     value: unknown,
     fractionDigits: number,
 ): string {
-    return numberText(locale, value, {
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return decimalText(locale, shiftDecimalText(value, 0), {
         minimumFractionDigits: fractionDigits,
         maximumFractionDigits: fractionDigits,
         signDisplay: "exceptZero",
+        roundingMode: ENERGY_ROUNDING_MODE,
     }).replace("-", "−");
 }
 
@@ -159,11 +238,26 @@ export function formatSignedSummary(
     units: SummaryPolicy,
 ): string {
     if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
-    return formatSigned(
-        locale,
-        scaleDecimal(value, units.scale),
-        units.summary_decimals,
-    );
+    return decimalText(locale, scaleDecimalText(value, units.scale), {
+        minimumFractionDigits: units.summary_decimals,
+        maximumFractionDigits: units.summary_decimals,
+        signDisplay: "exceptZero",
+        roundingMode: ENERGY_ROUNDING_MODE,
+    }).replace("-", "−");
+}
+
+export function formatSignedHourly(
+    locale: string,
+    value: unknown,
+    units: HourlyPolicy,
+): string {
+    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
+    return decimalText(locale, scaleDecimalText(value, units.scale), {
+        minimumFractionDigits: units.hourly_decimals,
+        maximumFractionDigits: units.hourly_decimals,
+        signDisplay: "exceptZero",
+        roundingMode: ENERGY_ROUNDING_MODE,
+    }).replace("-", "−");
 }
 
 export function formatRecordedScaled(
@@ -196,9 +290,27 @@ export function formatPercent(
     });
 }
 
-// Files keep the full stored precision in the plain form the production import reads.
+// Non-energy numeric CSV cells keep the plain full precision.
 export function fileNumber(value: number): string {
     return Number.isFinite(value) ? String(value) : "";
+}
+
+export function storageEnergyDecimals(scale: UnitScale): number {
+    return scale === 1000 ? 3 : 6;
+}
+
+export function formatFileEnergy(
+    value: number,
+    scale: UnitScale,
+    decimals: number,
+): string {
+    if (!Number.isFinite(value)) return "";
+    return decimalText("en", scaleDecimalText(value, scale), {
+        useGrouping: false,
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+        roundingMode: ENERGY_ROUNDING_MODE,
+    });
 }
 
 export type UnitScale = 1 | 1000;

@@ -7,7 +7,7 @@ import type { DisplayUnits } from "./plant-units";
 type Bounds = { starts_at: string; ends_at: string };
 
 export function useRevertOutcomeText(
-    units: Pick<DisplayUnits, "energy" | "scale">,
+    units: Pick<DisplayUnits, "energy" | "scale" | "hourly_decimals">,
 ) {
     const t = useTranslations("ProductionHistory");
     const format = useFormat();
@@ -18,27 +18,18 @@ export function useRevertOutcomeText(
         switch (outcome.kind) {
             case "earlier_entered":
                 return t("revert_earlier_entered", {
-                    value: format.recordedQuantityScaled(
-                        outcome.energy,
-                        units.energy,
-                        units.scale,
-                    ),
+                    value: format.hourlyQuantity(outcome.energy, units),
                 });
             case "meter":
                 return t("revert_meter", {
-                    value: format.recordedQuantityScaled(
-                        outcome.energy,
-                        units.energy,
-                        units.scale,
-                    ),
+                    value: format.hourlyQuantity(outcome.energy, units),
                 });
             case "bounded": {
                 const values = {
                     interval: intervalLabel(outcome.entry),
-                    value: format.recordedQuantityScaled(
+                    value: format.hourlyQuantity(
                         outcome.entry.energy_mwh,
-                        units.energy,
-                        units.scale,
+                        units,
                     ),
                 };
                 return outcome.entry.source_kind === "earlier_entered"
@@ -51,10 +42,9 @@ export function useRevertOutcomeText(
                         .map((entry) => {
                             const values = {
                                 interval: intervalLabel(entry),
-                                value: format.recordedQuantityScaled(
+                                value: format.hourlyQuantity(
                                     entry.energy_mwh,
-                                    units.energy,
-                                    units.scale,
+                                    units,
                                 ),
                             };
                             return entry.source_kind === "earlier_entered"

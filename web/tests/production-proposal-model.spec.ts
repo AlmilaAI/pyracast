@@ -11,6 +11,7 @@ import {
     needsBatchPreview,
     previewChanges,
     proposalChanges,
+    proposalUnit,
     refusals,
     stageChange,
     unstageChange,
@@ -314,4 +315,63 @@ test("a refused reason and a refusal of the whole request are told apart from th
         general: ["Send 1 to 100 values in one change request."],
     });
     expect(fieldRefusals(new Error("offline"))).toEqual({ general: [] });
+});
+
+test("proposalUnit switches to MWh when any staged item preserves untouched MWh energy and converts typed kWh rows", () => {
+    const exactEnergy = 0.0010049999999999998;
+    const preserved: StagedChange = {
+        key: staged(8).key,
+        starts_at: staged(8).starts_at,
+        ends_at: staged(8).ends_at,
+        expectedRevision: 10,
+        action: "set",
+        preservedEnergyMwh: exactEnergy,
+        quality: "curtailed",
+    };
+    const typedKwh = staged(9, {
+        expectedRevision: 11,
+        energy: 24.45,
+        quality: "valid",
+    });
+
+    expect(proposalUnit([typedKwh], "kWh")).toBe("kWh");
+    expect(proposalUnit([preserved], "kWh")).toBe("MWh");
+    expect(proposalUnit([preserved, typedKwh], "kWh")).toBe("MWh");
+
+    expect(previewChanges([preserved, typedKwh], "kWh")).toEqual([
+        {
+            starts_at: preserved.starts_at,
+            ends_at: preserved.ends_at,
+            expected_revision_id: 10,
+            action: "set",
+            energy: exactEnergy,
+            quality: "curtailed",
+            source: "operator",
+        },
+        {
+            starts_at: typedKwh.starts_at,
+            ends_at: typedKwh.ends_at,
+            expected_revision_id: 11,
+            action: "set",
+            energy: 0.02445,
+            quality: "valid",
+            source: "operator",
+        },
+    ]);
+    expect(
+        proposalChanges([preserved, typedKwh], { status: "idle" }, "kWh"),
+    ).toEqual(previewChanges([preserved, typedKwh], "kWh"));
+    expect(batchPreviewSignature([preserved, typedKwh], "kWh")).not.toBe(
+        batchPreviewSignature(
+            [
+                staged(8, {
+                    expectedRevision: 10,
+                    energy: 1,
+                    quality: "curtailed",
+                }),
+                typedKwh,
+            ],
+            "kWh",
+        ),
+    );
 });

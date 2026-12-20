@@ -540,8 +540,8 @@ def test_forecast_emails_and_workbooks_follow_plant_display_units(
             "kWh",
             "#,##0",
             "#,##0",
-            3456.7,
-            642.4,
+            3457.0,
+            642.0,
             True,
         ),
         (
@@ -554,8 +554,8 @@ def test_forecast_emails_and_workbooks_follow_plant_display_units(
             "kWh",
             "#,##0.0",
             "#,##0.0",
-            136.84,
-            24.36,
+            136.8,
+            24.4,
             False,
         ),
         (
@@ -568,8 +568,8 @@ def test_forecast_emails_and_workbooks_follow_plant_display_units(
             "MWh",
             "#,##0.000",
             "#,##0.000",
-            4.5674,
-            0.9123,
+            4.567,
+            0.912,
             False,
         ),
     ]
@@ -1151,3 +1151,43 @@ def test_unlicensed_outage_and_capacity_validation_errors_use_plant_units(
     field_error = too_small.json()["fields"]["dc_capacity_mw"]
     assert "600 kWp" in field_error
     assert "MWp" not in field_error
+
+
+def test_round_energy_helpers_match_half_away_from_zero_and_normalize_negative_zero() -> None:
+    from math import copysign, nextafter
+
+    from pyracast.plants.display_units import round_energy_decimal
+
+    mwh = display_units_for(12.0, LicenceKind.LICENSED)
+    kwh_5kw = display_units_for(0.005, LicenceKind.UNLICENSED)
+    kwh_800kw = display_units_for(0.8, LicenceKind.UNLICENSED)
+
+    assert mwh.hourly_quantum_mwh == Decimal("0.001")
+    assert kwh_5kw.hourly_quantum_mwh == Decimal("0.00001")
+    assert kwh_800kw.hourly_quantum_mwh == Decimal("0.001")
+
+    assert round_energy_decimal(24.125, decimals=2) == Decimal("24.13")
+    assert round_energy_decimal(nextafter(24.125, 0), decimals=2) == Decimal("24.12")
+    assert round_energy_decimal(0.0010049999999999998, scale=1000, decimals=2) == Decimal("1.00")
+    assert round_energy_decimal(0.001005, scale=1000, decimals=2) == Decimal("1.01")
+    assert round_energy_decimal(Decimal("3.6475"), scale=1000, decimals=0) == Decimal("3648")
+    assert round_energy_decimal(0.0, decimals=2) == Decimal("0.00")
+
+    neg_zero_dec = round_energy_decimal(-0.0001, decimals=2)
+    assert neg_zero_dec == Decimal("0.00")
+    assert not neg_zero_dec.is_signed()
+
+    assert mwh.round_summary(None) is None
+    assert mwh.round_hourly(None) is None
+    assert mwh.round_summary(24.125) == 24.13
+    assert mwh.round_summary(nextafter(24.125, 0)) == 24.12
+    assert kwh_5kw.round_hourly(0.0010049999999999998) == 1.0
+    assert kwh_800kw.round_hourly(3.6470474999999998) == 3647.0
+
+    neg_summary = mwh.round_summary(-0.0001)
+    assert neg_summary == 0.0
+    assert copysign(1.0, neg_summary) == 1.0
+
+    neg_hourly = mwh.round_hourly(-0.0001)
+    assert neg_hourly == 0.0
+    assert copysign(1.0, neg_hourly) == 1.0

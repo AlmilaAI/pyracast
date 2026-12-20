@@ -103,7 +103,8 @@ export function ProductionHistory({
         history: History;
         at: number;
     }>();
-    const [lastUnit, setLastUnit] = useState(units.energy);
+    const unitKey = `${units.energy}:${units.hourly_decimals}`;
+    const [lastUnitKey, setLastUnitKey] = useState(unitKey);
     // The server builds days in the zone it answers with; the last answer bounds the day picker.
     const yesterday = plantDay(reconciled?.history.timezone ?? timezone, -1);
     const shown = (day?: string) => (day && day <= yesterday ? day : yesterday);
@@ -180,12 +181,13 @@ export function ProductionHistory({
         setReconciled({ history, at: reading.updatedAt });
         apply({ type: "rowsLoaded", day: date, history });
     }
-    if (lastUnit !== units.energy) {
-        setLastUnit(units.energy);
+    if (lastUnitKey !== unitKey) {
+        setLastUnitKey(unitKey);
         setScreen((current) =>
             reduceScreen(current, {
                 type: "unitChanged",
                 unit: units.energy,
+                decimals: units.hourly_decimals,
                 locale,
             }),
         );
@@ -269,8 +271,14 @@ export function ProductionHistory({
         write.action === "revert"
             ? t("remove_correction")
             : t("save_value", {
-                  energy: format.recorded(write.change.energy ?? 0),
-                  unit: write.unit,
+                  energy: format.hourly(write.change.energy ?? 0, {
+                      scale:
+                          write.unit === "MWh" && write.displayUnit === "kWh"
+                              ? 1000
+                              : 1,
+                      hourly_decimals: write.decimals,
+                  }),
+                  unit: write.displayUnit,
                   quality: label(
                       "ObservationQuality",
                       qualityOf(write.change.quality),
@@ -338,6 +346,7 @@ export function ProductionHistory({
                 row,
                 reveal: !visibleRows.includes(row),
                 unit: units.energy,
+                decimals: units.hourly_decimals,
                 locale,
             });
     }
@@ -642,6 +651,7 @@ export function ProductionHistory({
                                     type: "open",
                                     row,
                                     unit: units.energy,
+                                    decimals: units.hourly_decimals,
                                     locale,
                                 })
                             }

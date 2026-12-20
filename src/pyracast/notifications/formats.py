@@ -7,6 +7,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 from openpyxl.compat import safe_string
 
+from pyracast.plants.display_units import round_energy_decimal
 from pyracast.plants.report_identity import ReportIdentity, export_stem
 
 
@@ -37,8 +38,8 @@ def utc_offset(moment: datetime) -> str:
 
 
 def energy_number(value: float, *, scale: int = 1, decimals: int = 2) -> str:
-    """Half up from the number the workbook cell stores, as Excel displays that cell."""
-    rounded = _power_number_decimal(value, scale, decimals)
+    """Half away from zero from the exact decimal value, matching workbook and screens."""
+    rounded = round_energy_decimal(value, scale=scale, decimals=decimals)
     return number_format(rounded, decimal_pos=decimals, force_grouping=True)
 
 

@@ -10,11 +10,23 @@ import { Notice } from "@/ui/ui";
 
 type ConfigTranslate = ReturnType<typeof useTranslations<"PlantConfiguration">>;
 
+function formatChoice(
+    value: number,
+    format: ReturnType<typeof useFormat>,
+    decimals?: number,
+): string {
+    return decimals === undefined
+        ? format.recorded(value)
+        : format.hourly(value, { scale: 1, hourly_decimals: decimals });
+}
+
 export function thousandsDotText(
     issue: ThousandsDotIssue,
     unit: string,
     format: ReturnType<typeof useFormat>,
     t: ConfigTranslate,
+    decimals?: number,
+    allowDecimal = true,
 ): string {
     if (issue.kind === "multi_dot")
         return t("multiDotThousands", {
@@ -26,14 +38,29 @@ export function thousandsDotText(
             typed: issue.typed,
             whole: issue.whole,
         });
+    const whole =
+        decimals === undefined
+            ? issue.whole
+            : formatChoice(Number(issue.whole), format, decimals);
+    if (!allowDecimal)
+        return t(
+            issue.kind === "single_comma"
+                ? "thousandsCommaWholeOnly"
+                : "thousandsDotWholeOnly",
+            {
+                typed: issue.typed,
+                whole,
+                unit,
+            },
+        );
     return t(
         issue.kind === "single_comma"
             ? "ambiguousThousandsComma"
             : "ambiguousThousandsDot",
         {
             typed: issue.typed,
-            whole: issue.whole,
-            decimal: format.recorded(issue.decimal),
+            whole,
+            decimal: formatChoice(issue.decimal, format, decimals),
             unit,
         },
     );
@@ -53,11 +80,15 @@ export function useEquivalentHint(
 export function ThousandsDotWarning({
     issue,
     unit,
+    decimals,
+    allowDecimal = true,
     onUseWhole,
     onConfirm,
 }: {
     issue: ThousandsDotIssue;
     unit: string;
+    decimals?: number;
+    allowDecimal?: boolean;
     onUseWhole?: (whole: string) => void;
     onConfirm: (typed: string) => void;
 }) {
@@ -67,7 +98,16 @@ export function ThousandsDotWarning({
         issue.kind === "single_dot" || issue.kind === "single_comma";
     return (
         <div className="field-dot-warning">
-            <Notice error>{thousandsDotText(issue, unit, format, t)}</Notice>
+            <Notice error>
+                {thousandsDotText(
+                    issue,
+                    unit,
+                    format,
+                    t,
+                    decimals,
+                    allowDecimal,
+                )}
+            </Notice>
             {isSingle && (
                 <div className="button-group">
                     {onUseWhole && (
@@ -77,21 +117,31 @@ export function ThousandsDotWarning({
                             onClick={() => onUseWhole(issue.whole)}
                         >
                             {t("confirmWholeValue", {
-                                whole: format.recorded(Number(issue.whole)),
+                                whole: formatChoice(
+                                    Number(issue.whole),
+                                    format,
+                                    decimals,
+                                ),
                                 unit,
                             })}
                         </button>
                     )}
-                    <button
-                        className="button secondary"
-                        type="button"
-                        onClick={() => onConfirm(issue.typed)}
-                    >
-                        {t("confirmDecimalValue", {
-                            decimal: format.recorded(issue.decimal),
-                            unit,
-                        })}
-                    </button>
+                    {allowDecimal && (
+                        <button
+                            className="button secondary"
+                            type="button"
+                            onClick={() => onConfirm(issue.typed)}
+                        >
+                            {t("confirmDecimalValue", {
+                                decimal: formatChoice(
+                                    issue.decimal,
+                                    format,
+                                    decimals,
+                                ),
+                                unit,
+                            })}
+                        </button>
+                    )}
                 </div>
             )}
         </div>

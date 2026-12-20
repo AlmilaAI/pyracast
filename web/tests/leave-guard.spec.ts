@@ -1043,9 +1043,10 @@ test("a changed production value or quality asks until it is saved or cancelled"
     expect(await asks(page)).toBe(false);
     await editorValue(page).fill("0,5");
     expect(await asks(page)).toBe(true);
-    await editorValue(page).fill("1");
-    expect(await asks(page)).toBe(false);
+    await editorValue(page).fill("1.000");
+    expect(await asks(page)).toBe(true);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(await asks(page)).toBe(false);
     await page.getByRole("button", { name: /^Edit 08:00/ }).click();
     await page
         .locator(".production-row-editor")
@@ -1156,7 +1157,7 @@ test("a refresh that changes the row under an unchanged editor, and the editor i
     const reads = await holdProductionReads(page);
     await openPlant(page, "Production");
     await page.getByRole("button", { name: /^Edit 08:00/ }).click();
-    await expect(editorValue(page)).toHaveValue("1");
+    await expect(editorValue(page)).toHaveValue("1.000");
     server.changeByOperator(0.7);
     reads.arm();
     await page.clock.runFor(5_000);
@@ -1169,7 +1170,7 @@ test("a refresh that changes the row under an unchanged editor, and the editor i
             .first()
             .locator(".production-value"),
     ).toContainText("0.7");
-    await expect(editorValue(page)).toHaveValue("1");
+    await expect(editorValue(page)).toHaveValue("1.000");
     expect(await asks(page)).toBe(false);
     editable = false;
     await page.clock.runFor(5_000);

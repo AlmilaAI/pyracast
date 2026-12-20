@@ -481,7 +481,9 @@ def plan_comparison(
     official_read: OfficialPlanRead | None,
     automatic_forecasts: AutomaticPlanForecasts | None,
     quantum: Decimal = _DEFAULT_QUANTUM,
+    hourly_quantum: Decimal | None = None,
 ) -> tuple[_PlanSummary, dict[date, PlanComparisonDay]]:
+    display_quantum = hourly_quantum if hourly_quantum is not None else quantum
     if mode == "automatic":
         source = "epias_first_kgup"
     source, availability, plans = _selected_plans(
@@ -522,23 +524,23 @@ def plan_comparison(
             daylight_only=mode == "automatic",
         )
         reported_hours = tuple(
-            hour.report(priced_basis=plan.supports_cost and include_costs, quantum=quantum)
+            hour.report(priced_basis=plan.supports_cost and include_costs, quantum=display_quantum)
             for hour in hours
         )
         matched: list[_MatchedHour] = []
         if plan.basis_matches:
-            for hour in reported_hours:
-                actual = hour["actual_energy_mwh"]
+            for hour in hours:
+                actual = rounded_mwh(hour.actual, quantum=quantum)
                 if actual is None:
                     continue
-                forecast = hour["forecast_energy_mwh"]
+                forecast = rounded_mwh(hour.forecast, quantum=quantum)
                 if forecast is not None:
                     matched.append(
                         _MatchedHour(
-                            hour["planned_energy_mwh"],
+                            rounded_mwh(hour.planned, quantum=quantum),
                             forecast,
                             actual,
-                            hour["provisional_production"],
+                            hour.provisional,
                         )
                     )
         all_matched.extend(matched)

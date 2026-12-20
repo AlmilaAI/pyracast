@@ -411,8 +411,8 @@ test("a full outage's lifecycle names the full outage in both figures and restor
         Plant: "Outage plant (#11)",
         Start: "2026-11-12T12:00:00+03:00",
         End: "2026-11-12T13:00:00+03:00",
-        "Without full outage (MWh)": "2",
-        "With full outage (MWh)": "0",
+        "Without full outage (MWh)": "2.000",
+        "With full outage (MWh)": "0.000",
         "Average power without full outage (MW)": "2",
         "Average power with full outage (MW)": "0",
         "Panel capacity (MWp)": "",
@@ -729,7 +729,7 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
         }),
     ).toBeVisible();
     const intervalValues = page.getByRole("table").locator(".interval-value");
-    await expect(intervalValues).toHaveText(["2", "—"]);
+    await expect(intervalValues).toHaveText(["2.000", "—"]);
     await expect(
         page.getByRole("table").getByRole("cell", { name: /No value\./ }),
     ).toHaveCount(1);

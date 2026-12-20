@@ -6,6 +6,7 @@ import {
     formatComputed,
     formatEditableDecimal,
     formatHourly,
+    formatHourlyQuantity,
     formatPanelPower,
     formatPercent,
     formatRecorded,
@@ -13,6 +14,7 @@ import {
     formatRecordedQuantityScaled,
     formatRecordedScaled,
     formatSigned,
+    formatSignedHourly,
     formatSignedSummary,
     formatSummary,
     type HourlyPolicy,
@@ -64,10 +66,16 @@ export function useFormat() {
                 formatSummary(locale, value, units),
             hourly: (value: unknown, units: HourlyPolicy) =>
                 formatHourly(locale, value, units),
+            hourlyQuantity: (
+                value: unknown,
+                units: HourlyPolicy & { energy: string },
+            ) => formatHourlyQuantity(locale, value, units),
             signed: (value: unknown, digits: number) =>
                 formatSigned(locale, value, digits),
             signedSummary: (value: unknown, units: SummaryPolicy) =>
                 formatSignedSummary(locale, value, units),
+            signedHourly: (value: unknown, units: HourlyPolicy) =>
+                formatSignedHourly(locale, value, units),
             percent: (fraction: unknown, digits?: number) =>
                 formatPercent(locale, fraction, digits),
             day: (day: string) => formatDay(locale, day),

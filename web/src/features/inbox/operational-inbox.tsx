@@ -759,11 +759,7 @@ function ProductionProposal({
                 {t("atSubmission")}:{" "}
                 {row.baseline_energy_mwh === null
                     ? t("noReading")
-                    : format.recordedQuantityScaled(
-                          row.baseline_energy_mwh,
-                          units.energy,
-                          units.scale,
-                      )}
+                    : format.hourlyQuantity(row.baseline_energy_mwh, units)}
             </p>
             {(row.baseline_energy_mwh !== (row.current?.energy_mwh ?? null) ||
                 row.baseline_source_kind !==
@@ -788,10 +784,9 @@ function ProductionProposal({
                             >
                                 {evidenceTime(interval.starts_at)} –{" "}
                                 {evidenceTime(interval.ends_at)}:{" "}
-                                {format.recordedQuantityScaled(
+                                {format.hourlyQuantity(
                                     interval.energy_mwh,
-                                    units.energy,
-                                    units.scale,
+                                    units,
                                 )}
                             </li>
                         ))}
@@ -820,11 +815,7 @@ function RevertReadings({
                 <div key={`${entry.starts_at}:${entry.ends_at}`}>
                     <p className="fine">{intervalLabel(entry)}</p>
                     <p className="proposal-energy">
-                        {format.recordedQuantityScaled(
-                            entry.energy_mwh,
-                            units.energy,
-                            units.scale,
-                        )}
+                        {format.hourlyQuantity(entry.energy_mwh, units)}
                     </p>
                     <p>
                         {label("ObservationQuality", qualityOf(entry.quality))}{" "}
@@ -853,11 +844,7 @@ function ReadingValue({
     return value ? (
         <>
             <p className="proposal-energy">
-                {format.recordedQuantityScaled(
-                    value.energy_mwh,
-                    units.energy,
-                    units.scale,
-                )}
+                {format.hourlyQuantity(value.energy_mwh, units)}
             </p>
             <p>
                 {value.quality === "mixed"
