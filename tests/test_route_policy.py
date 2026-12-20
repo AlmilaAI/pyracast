@@ -71,7 +71,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     "api/session/language/": {"POST": (PUBLIC, None)},
     "api/session/support/end/": {"POST": (ACCOUNT, None)},
     "api/session/support/editing/": {"POST": (ACCOUNT, None)},
-    "api/tenants/": {"GET": (ACCOUNT, None)},
+    "api/tenants/": {"GET": (ACCOUNT, None), "POST": (ACCOUNT, SUBMISSION)},
     "api/invitations/accept/": {"POST": (ACCOUNT, SUBMISSION)},
     "api/invitations/preview/": {"POST": (PUBLIC, INVITATION)},
     TENANT + "change-requests/": {"GET": (MEMBER, None)},
@@ -156,7 +156,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     "api/session/language/": {"POST": INVALID},
     "api/session/support/end/": {"POST": NO_CONTENT},
     "api/session/support/editing/": {"POST": INVALID},
-    "api/tenants/": {"GET": OK},
+    "api/tenants/": {"GET": OK, "POST": INVALID},
     "api/invitations/accept/": {"POST": INVALID},
     "api/invitations/preview/": {"POST": (400, "invitation_unavailable")},
     TENANT + "change-requests/": {"GET": OK},
@@ -366,6 +366,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     outage_create = f"{plant}outages/"
     reminders = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/"
     plain_conflicts = {
+        ("/api/tenants/", "post"),
         ("/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production-plan/", "post"),
         (outage_create, "post"),
         (reminders, "put"),

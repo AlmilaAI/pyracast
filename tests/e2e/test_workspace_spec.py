@@ -1,8 +1,9 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from pyracast.accounts.authorization import WorkspaceAccess
+from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants import operations
 from pyracast.plants.capacity import Values
@@ -15,6 +16,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
+from tests.support.approvals import approve_region
 from tests.support.browser import (
     issue_forecast_days,
     run_spec,
@@ -22,6 +24,7 @@ from tests.support.browser import (
     seed_forecast_days,
     seed_other_workspace,
 )
+from tests.support.domain import NOW, FakeAdapter
 from tests.support.gateway import Gateway
 from tests.support.method_issues import capacity_of
 from tests.support.notifications import schedule_addresses
@@ -110,3 +113,24 @@ def test_a_member_configures_plants_production_and_forecast_mail(
         "forecast-two@example.test",
     ]
     assert reminder.times == ["10:00"]
+
+
+def test_a_customer_opens_workspaces_in_en_and_tr(web_gateway: Gateway) -> None:
+    accounts = seed_accounts()
+    system = accounts.system
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
+
+    run_spec(
+        "workspace-opening.spec.ts",
+        web_gateway,
+        BROWSER_EMAIL=system.member.email,
+        BROWSER_PASSWORD=accounts.password,
+    )
+
+    names = list(
+        system.member.membership_set.order_by("tenant_id").values_list("tenant__name", flat=True)
+    )
+    assert names == [system.tenant.name, "North Solar", "East Solar", "Güney Enerji"]

@@ -110,8 +110,10 @@ class ErrorCode(models.TextChoices):
     PARTICIPANT_CHANGED = "participant_changed"
     BALANCE_GROUP_OVERLAP = "balance_group_overlap"
     PLANT_EDIT_BLOCKED = "plant_edit_blocked"
+    UNAPPROVED_WORKSPACE_LIMIT = "unapproved_workspace_limit"
 
 
+CONTACT_EMAIL = "info@pyracast.app"
 UNEXPECTED = _("Something went wrong. Try again.")
 FORECAST_UPDATE_DELAYED = _("Forecast update delayed. Pyracast will try again.")
 FUTURE_TIME = _("Choose now or an earlier time.")
@@ -125,7 +127,7 @@ NOT_SAVED_NOW = _("This could not be saved right now. Try again in a moment.")
 SIGN_IN_AGAIN = _("Sign in again.")
 ENTER_A_VALUE = _("Enter a value.")
 
-# No default for the two limit refusals: their raise sites must pass the text with the limit.
+# No default for the limit refusals: their raise sites must pass the text with the limit.
 MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.CAPACITY_ENTRY_CHANGED: _(
         "This change was edited while you were editing. Check it and save again."

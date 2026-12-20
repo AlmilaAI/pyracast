@@ -69,7 +69,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     "api/session/language/": {"POST": PUBLIC},
     "api/session/support/end/": {"POST": ACCOUNT},
     "api/session/support/editing/": {"POST": ACCOUNT},
-    "api/tenants/": {"GET": ACCOUNT},
+    "api/tenants/": {"GET": ACCOUNT, "POST": Policy(Access.ACCOUNT, Throttle.SUBMISSION)},
     "api/invitations/accept/": {"POST": Policy(Access.ACCOUNT, Throttle.SUBMISSION)},
     "api/invitations/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     TENANT + "change-requests/": {"GET": MEMBER},
