@@ -712,10 +712,10 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
                         "issued_at": row.issued_at.isoformat(),
                         "members": list(row.diagnostics["members"]),
                     }
+                    pure_flags = pure_60["quality_flags"]
+                    assert isinstance(pure_flags, list)
                     pure_60["quality_flags"] = [
-                        flag
-                        for flag in pure_60["quality_flags"]
-                        if flag != "unvalidated_plant_proxy"
+                        flag for flag in pure_flags if flag != "unvalidated_plant_proxy"
                     ]
                     assert row.payloads["60"] == pure_60
 
@@ -740,7 +740,7 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
             assert isinstance(workbook_bytes, bytes)
             link = f"/app/w/{scene.system.tenant.pk}/plants/{scene.system.region.pk}/"
             email_bundle = (
-                message.subject,
+                str(message.subject),
                 message.body.replace(link, "/app/w/1/plants/1/"),
                 html.replace(link, "/app/w/1/plants/1/"),
                 workbook_bytes,
