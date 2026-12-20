@@ -7,7 +7,12 @@ import type { Vocabulary } from "@/lib/vocabulary";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { intervalKey, type Interval, type ProductionGroup } from "./model";
-import { ProductionReading } from "./production-reading";
+import {
+    ProductionReading,
+    ProviderOriginal,
+    providerOriginalKey,
+    type ProviderOriginalReading,
+} from "./production-reading";
 import styles from "./production-table.module.css";
 
 export function ProductionTable({
@@ -65,7 +70,11 @@ export function ProductionTable({
 
     const renderIntervalRow = (
         row: Interval,
-        options?: { quarter?: boolean; rowId?: string },
+        options?: {
+            quarter?: boolean;
+            rowId?: string;
+            hideOriginals?: ReadonlySet<string>;
+        },
     ) => {
         const key = intervalKey(row);
         const pending = row.pending_request_id;
@@ -90,6 +99,7 @@ export function ProductionTable({
                             row={row}
                             basis={basis}
                             time={time}
+                            hideOriginals={options?.hideOriginals}
                         />
                     </td>
                     {actions && (
@@ -167,6 +177,29 @@ export function ProductionTable({
                             (_, rowIndex) =>
                                 `${tableId}-h${groupIndex}-q${rowIndex}`,
                         );
+                        const hourOriginals = new Map<
+                            string,
+                            ProviderOriginalReading
+                        >();
+                        for (const row of group.rows) {
+                            const entered =
+                                row.observation != null ||
+                                row.effective?.aggregated === true;
+                            if (!entered) continue;
+                            const rowDuration =
+                                Date.parse(row.ends_at) -
+                                Date.parse(row.starts_at);
+                            for (const original of row.provider_originals) {
+                                const originalDuration =
+                                    Date.parse(original.ends_at) -
+                                    Date.parse(original.starts_at);
+                                if (originalDuration <= rowDuration) continue;
+                                const key = providerOriginalKey(original);
+                                if (!hourOriginals.has(key))
+                                    hourOriginals.set(key, original);
+                            }
+                        }
+                        const hourOriginalKeys = new Set(hourOriginals.keys());
                         const stagedCount = group.rows.filter((r) =>
                             stagedKeys.has(intervalKey(r)),
                         ).length;
@@ -210,6 +243,18 @@ export function ProductionTable({
                                                   )
                                                 : t("missing")}
                                         </div>
+                                        {[...hourOriginals.values()].map(
+                                            (original) => (
+                                                <ProviderOriginal
+                                                    key={providerOriginalKey(
+                                                        original,
+                                                    )}
+                                                    original={original}
+                                                    time={time}
+                                                    showInterval
+                                                />
+                                            ),
+                                        )}
                                         {tags.length > 0 && (
                                             <div className={styles.hourTags}>
                                                 {tags.map((tag) => (
@@ -262,6 +307,7 @@ export function ProductionTable({
                                         renderIntervalRow(row, {
                                             quarter: true,
                                             rowId: rowIds[rowIndex],
+                                            hideOriginals: hourOriginalKeys,
                                         }),
                                     )}
                             </Fragment>

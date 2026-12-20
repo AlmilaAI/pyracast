@@ -215,8 +215,16 @@
         "staged_short": "{count} staged",
         "remove_hour_entered": "Remove all {count} entered values for {hour}",
         "remove_hour_halves": "Remove both entered values for {hour}",
-        "confirm_remove_hour": "Confirm removal",
-        "previewing_remove_hour": "Checking restored values…"
+        "confirm_remove_hour": "Remove {count} values for {hour}",
+        "previewing_remove_hour": "Checking restored values…",
+        "group_removed_hour": "{hour}: the {count} entered values are removed.",
+        "group_applies_meter": "The meter reading applies: {value}.",
+        "group_applies_earlier_entered": "The value entered earlier applies: {value}.",
+        "group_applies_meter_interval": "The meter reading for {interval} applies: {value}.",
+        "group_applies_earlier_entered_interval": "The value entered earlier for {interval} applies: {value}.",
+        "group_applies_multiple": "These values apply: {items}.",
+        "group_applies_none": "No value remains for this hour.",
+        "group_applies_none_interval": "No value remains for {interval}."
     },
     "ProductionImport": {
         "choose": "Import a file",

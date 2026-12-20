@@ -268,3 +268,26 @@ export function intervalClock(
         ? (value) => formatZonedClock(value, timeZone)
         : (value) => formatClock(value, timeZone);
 }
+
+// Local hour containing an instant in plant time, preserving its UTC offset across repeated DST hours.
+export function localHourBounds(
+    value: Instant,
+    timeZone: string,
+): {
+    starts_at: string;
+    ends_at: string;
+    startMs: number;
+    endMs: number;
+} | null {
+    const stamp = plantTimestamp(value, timeZone);
+    if (!stamp) return null;
+    const startMs = Date.parse(`${stamp.slice(0, 14)}00:00${stamp.slice(19)}`);
+    if (!Number.isFinite(startMs)) return null;
+    const endMs = startMs + 3_600_000;
+    return {
+        starts_at: new Date(startMs).toISOString(),
+        ends_at: new Date(endMs).toISOString(),
+        startMs,
+        endMs,
+    };
+}

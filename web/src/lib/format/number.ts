@@ -185,12 +185,17 @@ export function formatEnergyUnitEquivalent(
     decimals: number,
 ): string {
     const otherUnit = displayUnit === "kWh" ? "MWh" : "kWh";
+    const otherScale: UnitScale = otherUnit === "kWh" ? 1000 : 1;
     const otherDecimals =
         displayUnit === "kWh" ? decimals + 3 : Math.max(0, decimals - 3);
+    const maxDecimals = Math.max(
+        otherDecimals,
+        storageEnergyDecimals(otherScale),
+    );
     const places = fromUnit === otherUnit ? 0 : otherUnit === "kWh" ? 3 : -3;
     const text = decimalText(locale, shiftDecimalText(value, places), {
         minimumFractionDigits: otherDecimals,
-        maximumFractionDigits: otherDecimals,
+        maximumFractionDigits: maxDecimals,
         roundingMode: ENERGY_ROUNDING_MODE,
     });
     return `${text}${UNIT_SPACE}${otherUnit}`;

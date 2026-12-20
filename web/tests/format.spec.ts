@@ -4,6 +4,7 @@ import {
     fileNumber,
     formatComputed,
     formatEditableStored,
+    formatEnergyUnitEquivalent,
     formatHourly,
     formatPercent,
     formatRecorded,
@@ -24,6 +25,7 @@ import {
     formatZonedTime,
     fromPlantInput,
     intervalClock,
+    localHourBounds,
     plantDay,
     plantTimestamp,
     toPlantInput,
@@ -410,4 +412,64 @@ test("energy formatters show fixed decimals with half-away-from-zero exact decim
     expect(formatEditableStored("tr", 0.024, 1000, 1)).toBe("24,0");
     expect(formatEditableStored("en", 0.024, 1000, 0)).toBe("24");
     expect(formatEditableStored("en", 24, 1, 1, 3)).toBe("24.0");
+});
+
+test("unit equivalent converts stored and typed values exactly up to storage decimals", () => {
+    expect(formatEnergyUnitEquivalent("en", 2.34567, "MWh", "MWh", 3)).toBe(
+        `2,345.67${UNIT_SPACE}kWh`,
+    );
+    expect(formatEnergyUnitEquivalent("tr", 2.34567, "MWh", "MWh", 3)).toBe(
+        `2.345,67${UNIT_SPACE}kWh`,
+    );
+    expect(formatEnergyUnitEquivalent("en", 2.345678, "MWh", "MWh", 3)).toBe(
+        `2,345.678${UNIT_SPACE}kWh`,
+    );
+    expect(formatEnergyUnitEquivalent("en", 1, "MWh", "MWh", 3)).toBe(
+        `1,000${UNIT_SPACE}kWh`,
+    );
+    expect(formatEnergyUnitEquivalent("en", 0.123456, "MWh", "kWh", 0)).toBe(
+        `0.123456${UNIT_SPACE}MWh`,
+    );
+    expect(formatEnergyUnitEquivalent("tr", 0.123456, "MWh", "kWh", 0)).toBe(
+        `0,123456${UNIT_SPACE}MWh`,
+    );
+    expect(
+        formatEnergyUnitEquivalent(
+            "en",
+            0.0010049999999999998,
+            "MWh",
+            "kWh",
+            2,
+        ),
+    ).toBe(`0.001005${UNIT_SPACE}MWh`);
+    expect(formatEnergyUnitEquivalent("en", 0.045, "MWh", "kWh", 0)).toBe(
+        `0.045${UNIT_SPACE}MWh`,
+    );
+    expect(formatEnergyUnitEquivalent("en", 31.793, "kWh", "kWh", 0)).toBe(
+        `0.031793${UNIT_SPACE}MWh`,
+    );
+});
+
+test("localHourBounds floors an instant to its plant-local hour across non-integer and DST zones", () => {
+    expect(
+        localHourBounds("2026-11-09T08:15:00+03:00", "Europe/Istanbul"),
+    ).toEqual({
+        starts_at: "2026-11-09T05:00:00.000Z",
+        ends_at: "2026-11-09T06:00:00.000Z",
+        startMs: Date.parse("2026-11-09T05:00:00.000Z"),
+        endMs: Date.parse("2026-11-09T06:00:00.000Z"),
+    });
+    expect(
+        localHourBounds("2026-11-09T08:45:00+05:30", "Asia/Kolkata"),
+    ).toEqual({
+        starts_at: "2026-11-09T02:30:00.000Z",
+        ends_at: "2026-11-09T03:30:00.000Z",
+        startMs: Date.parse("2026-11-09T02:30:00.000Z"),
+        endMs: Date.parse("2026-11-09T03:30:00.000Z"),
+    });
+    const first = localHourBounds("2026-10-25T00:15:00Z", "Europe/Berlin");
+    const second = localHourBounds("2026-10-25T01:15:00Z", "Europe/Berlin");
+    expect(first?.starts_at).toBe("2026-10-25T00:00:00.000Z");
+    expect(second?.starts_at).toBe("2026-10-25T01:00:00.000Z");
+    expect(localHourBounds(null, "UTC")).toBeNull();
 });
