@@ -37,7 +37,26 @@ class ComparedHour:
         return float(Decimal(repr(error)) * Decimal(3600) / Decimal(int(duration.total_seconds())))
 
 
+@dataclass(frozen=True, slots=True)
+class DisplayedComparedHour:
+    start: datetime
+    end: datetime
+    measured_energy_mwh: float | None
+    predicted_energy_mwh: float | None
+    error_mwh: float | None
+    provisional_production: bool
+
+
 _HUNDREDTH = Decimal("0.01")
+_LARGE_DECIMAL = Decimal("1e15")
+
+
+def _as_decimal(value: float | Decimal) -> Decimal:
+    return value if isinstance(value, Decimal) else Decimal(repr(value))
+
+
+def _is_large(value: float | Decimal) -> bool:
+    return abs(value) >= _LARGE_DECIMAL if isinstance(value, Decimal) else abs(value) >= 1e15
 
 
 @overload
@@ -56,34 +75,55 @@ def rounded_mwh(value: float | Decimal | None, *, quantum: Decimal = _HUNDREDTH)
         if abs(value) >= 1e15:
             return value
         value = Decimal(repr(value))
+    elif abs(value) >= _LARGE_DECIMAL:
+        return float(value)
     rounded = value.quantize(quantum, rounding=ENERGY_ROUNDING)
     return float(rounded) if rounded else 0.0
 
 
-def energy_difference(value: float | None, actual: float | None) -> float | None:
+def display_compared_hour(hour: ComparedHour, *, quantum: Decimal) -> DisplayedComparedHour:
+    measured = rounded_mwh(hour.measured_energy_mwh, quantum=quantum)
+    predicted = rounded_mwh(hour.predicted_energy_mwh, quantum=quantum)
+    return DisplayedComparedHour(
+        start=hour.start,
+        end=hour.end,
+        measured_energy_mwh=measured,
+        predicted_energy_mwh=predicted,
+        error_mwh=energy_difference(predicted, measured),
+        provisional_production=hour.provisional_production,
+    )
+
+
+def energy_difference(
+    value: float | Decimal | None, actual: float | Decimal | None
+) -> float | None:
     if value is None or actual is None:
         return None
     return known_energy_difference(value, actual)
 
 
-def known_energy_difference(value: float, actual: float) -> float:
-    return float(Decimal(repr(value)) - Decimal(repr(actual)))
+def known_energy_difference(value: float | Decimal, actual: float | Decimal) -> float:
+    return float(_as_decimal(value) - _as_decimal(actual))
 
 
-def rounded_mean(values: Sequence[float], *, quantum: Decimal = _HUNDREDTH) -> float | None:
-    if not values or any(abs(value) >= 1e15 for value in values):
-        return rounded_mwh(finite_mean(values), quantum=quantum)
+def rounded_mean(
+    values: Sequence[float | Decimal], *, quantum: Decimal = _HUNDREDTH
+) -> float | None:
+    if not values or any(_is_large(value) for value in values):
+        return rounded_mwh(finite_mean([float(value) for value in values]), quantum=quantum)
     with localcontext() as context:
         context.rounding = ENERGY_ROUNDING
-        mean = sum(Decimal(repr(value)) for value in values) / Decimal(len(values))
+        mean = sum((_as_decimal(value) for value in values), Decimal(0)) / Decimal(len(values))
         rounded = mean.quantize(quantum)
         return float(rounded) if rounded else 0.0
 
 
-def rounded_sum(values: Sequence[float], *, quantum: Decimal = _HUNDREDTH) -> float | None:
-    if not values or any(abs(value) >= 1e15 for value in values):
+def rounded_sum(
+    values: Sequence[float | Decimal], *, quantum: Decimal = _HUNDREDTH
+) -> float | None:
+    if not values or any(_is_large(value) for value in values):
         return None
-    total = sum((Decimal(repr(value)) for value in values), Decimal(0))
+    total = sum((_as_decimal(value) for value in values), Decimal(0))
     # Comparison subtracts displayed totals in exact display quanta below 1e13.
     return rounded_mwh(total, quantum=quantum) if abs(total) < Decimal("1e13") else None
 

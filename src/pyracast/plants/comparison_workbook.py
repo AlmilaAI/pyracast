@@ -437,24 +437,79 @@ def _basis_sheet(
     )
 
 
-def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
-    units = DisplayUnits.from_payload(data.get("display_units"))
+def _daily_columns(
+    units: DisplayUnits, *, automatic: bool, include_plan: bool
+) -> tuple[Column, ...]:
     energy_unit = {"unit": units.energy}
     power_unit = {"unit": units.power}
     summary_format = units.excel_summary_format
+    daily_plan_column = (
+        ((_("Plant plan (KGÜP), %(unit)s") % energy_unit, 26, summary_format),)
+        if include_plan
+        else ()
+    )
+    daily_plan_difference = (
+        ((_("Plan \u2212 actual (%(unit)s)") % energy_unit, 27, summary_format),)
+        if include_plan
+        else ()
+    )
+    daily_scores = (
+        (_("Pyracast average hourly error (%(unit)s)") % power_unit, 24, summary_format),
+        *(
+            ((_("Plant plan average hourly error (%(unit)s)") % power_unit, 24, summary_format),)
+            if include_plan
+            else ()
+        ),
+        (_("Hours compared"), 16, "0"),
+        (_("Provisional"), 14, ""),
+    )
+    return (
+        (_("Date"), 15, _DATE),
+        (_("Actual (%(unit)s)") % energy_unit, 20, summary_format),
+        (_("Pyracast (%(unit)s)") % energy_unit, 20, summary_format),
+        *daily_plan_column,
+        (_("Pyracast \u2212 actual (%(unit)s)") % energy_unit, 29, summary_format),
+        *daily_plan_difference,
+        *(daily_scores if automatic else ()),
+        (_("Forecast time"), 34, ""),
+    )
+
+
+def _hourly_columns(
+    units: DisplayUnits, *, automatic: bool, include_plan: bool
+) -> tuple[Column, ...]:
+    energy_unit = {"unit": units.energy}
     hourly_format = units.excel_hourly_format
+    hourly_plan_column = (
+        ((_("Plant plan (KGÜP), %(unit)s") % energy_unit, 26, hourly_format),)
+        if include_plan
+        else ()
+    )
+    hourly_plan_difference = (
+        ((_("Plan \u2212 actual (%(unit)s)") % energy_unit, 27, hourly_format),)
+        if include_plan
+        else ()
+    )
+    return (
+        (_("Start"), 34, ""),
+        (_("End"), 34, ""),
+        (_("Actual (%(unit)s)") % energy_unit, 20, hourly_format),
+        (_("Pyracast (%(unit)s)") % energy_unit, 20, hourly_format),
+        *hourly_plan_column,
+        (_("Pyracast \u2212 actual (%(unit)s)") % energy_unit, 29, hourly_format),
+        *hourly_plan_difference,
+        *(((_("Provisional"), 14, ""),) if automatic else ()),
+        (_("Forecast time"), 34, ""),
+    )
+
+
+def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
+    units = DisplayUnits.from_payload(data.get("display_units"))
     workbook = Workbook()
     daily = cast(Worksheet, workbook.active)
     daily.title = _("Daily comparison")
     hourly = workbook.create_sheet(_("Hourly comparison"))
     zone = ZoneInfo(data["timezone"])
-    daily_actual = (_("Actual (%(unit)s)") % energy_unit, 20, summary_format)
-    daily_forecast = (_("Pyracast (%(unit)s)") % energy_unit, 20, summary_format)
-    hourly_actual = (_("Actual (%(unit)s)") % energy_unit, 20, hourly_format)
-    hourly_forecast = (_("Pyracast (%(unit)s)") % energy_unit, 20, hourly_format)
-    forecast_time = (_("Forecast time"), 34, "")
-    daily_difference = (_("Pyracast \u2212 actual (%(unit)s)") % energy_unit, 29, summary_format)
-    hourly_difference = (_("Pyracast \u2212 actual (%(unit)s)") % energy_unit, 29, hourly_format)
     summary = data.get("plan_comparison")
     mode = summary["mode"] if summary is not None else "live"
     automatic = mode == "automatic"
@@ -464,66 +519,16 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
         and summary["availability"] == "available"
         and any(day.get("plan_comparison") is not None for day in data["days"])
     )
-    daily_plan_column = (
-        ((_("Plant plan (KGÜP), %(unit)s") % energy_unit, 26, summary_format),)
-        if include_plan
-        else ()
-    )
-    hourly_plan_column = (
-        ((_("Plant plan (KGÜP), %(unit)s") % energy_unit, 26, hourly_format),)
-        if include_plan
-        else ()
-    )
-    daily_plan_difference = (
-        ((_("Plan \u2212 actual (%(unit)s)") % energy_unit, 27, summary_format),)
-        if include_plan
-        else ()
-    )
-    hourly_plan_difference = (
-        ((_("Plan \u2212 actual (%(unit)s)") % energy_unit, 27, hourly_format),)
-        if include_plan
-        else ()
-    )
-    provisional = (_("Provisional"), 14, "")
-    daily_scores = (
-        (_("Pyracast average hourly error (%(unit)s)") % power_unit, 24, summary_format),
-        *(
-            ((_("Plant plan average hourly error (%(unit)s)") % power_unit, 24, summary_format),)
-            if include_plan
-            else ()
-        ),
-        (_("Hours compared"), 16, "0"),
-        provisional,
-    )
     _sheet(
         daily,
         "DailyComparison",
-        (
-            (_("Date"), 15, _DATE),
-            daily_actual,
-            daily_forecast,
-            *daily_plan_column,
-            daily_difference,
-            *daily_plan_difference,
-            *(daily_scores if automatic else ()),
-            forecast_time,
-        ),
+        _daily_columns(units, automatic=automatic, include_plan=include_plan),
         _daily_rows(data, zone, units, automatic=automatic, include_plan=include_plan),
     )
     _sheet(
         hourly,
         "HourlyComparison",
-        (
-            (_("Start"), 34, ""),
-            (_("End"), 34, ""),
-            hourly_actual,
-            hourly_forecast,
-            *hourly_plan_column,
-            hourly_difference,
-            *hourly_plan_difference,
-            *((provisional,) if automatic else ()),
-            forecast_time,
-        ),
+        _hourly_columns(units, automatic=automatic, include_plan=include_plan),
         _hourly_rows(data, zone, units, automatic=automatic, include_plan=include_plan),
     )
     if not automatic:
