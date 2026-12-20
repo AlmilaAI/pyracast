@@ -1,16 +1,15 @@
 import logging
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
-from math import fsum
-from typing import NotRequired, TypedDict, cast
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import date, datetime
+from typing import cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -18,47 +17,74 @@ from pyracast.accounts.authorization import Platform, require_platform_admin
 from pyracast.accounts.fairness import preferred
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
-from pyracast.incidents.candidate_retirement import (
-    CandidateScope,
-    pay_owed_restart,
-    retire_scan_results,
-    withdraw_unbacked_candidates,
-)
+from pyracast.hosted_weather.models import Usage
+from pyracast.incidents.candidate_retirement import CandidateScope
 from pyracast.incidents.candidates import sync_signals
-from pyracast.incidents.capacity_in_service import (
-    DatedInService,
-    DetectionInputs,
-    capacity_in_service,
-    detection_inputs,
-)
+from pyracast.incidents.capacity_in_service import capacity_in_service, detection_inputs
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
-    current_outage_meter_revisions,
     has_scanned,
 )
 from pyracast.incidents.evidence import current_incident_revision_ids, pinned_incidents
 from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.models import (
-    EpiasConnection,
-    EpiasConnectionRevision,
-)
+from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
 from pyracast.metering.subscriptions import expected_meter_delivery_days
-from pyracast.method_forecasts.outage_reference_benchmark import (
-    ReferenceBenchmark,
-    coverage_suffices,
-    iso_week_start,
-    scope_digest,
+from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
+from pyracast.method_forecasts.outage_reference_runtime import (
+    CATCHUP,
+    DAY,
+    MAX_BATCH_DAYS,
+    RECENT_RETRY_DAYS,
+    ClaimLostError,
+    OutageBenchmark,
+    OutageMeter,
+    SatelliteCapReachedError,
+    StoredCheckpoint,
+    advance_outage_reference,
+    cached_satellite_series,
+    clear_unresolved_fields,
+    debit_satellite_attempt,
+    historical_limit,
+    meter_identity,
+    prune_cached_batches,
+)
+from pyracast.method_forecasts.outage_reference_runtime import (
+    MAX_DAILY_SATELLITE_ATTEMPTS as MAX_DAILY_SATELLITE_ATTEMPTS,
+)
+from pyracast.method_forecasts.outage_reference_runtime import (
+    RECHECK as RECHECK,
+)
+from pyracast.method_forecasts.outage_reference_runtime import (
+    ScanClaim as ScanClaim,
+)
+from pyracast.method_forecasts.outage_reference_runtime import day_iterator as _day_iterator
+from pyracast.method_forecasts.outage_reference_runtime import eligible_plants as _eligible_plants
+from pyracast.method_forecasts.outage_reference_runtime import (
+    first_full_meter_day as _first_full_meter_day,
+)
+from pyracast.method_forecasts.outage_reference_runtime import hidden_hour as _hidden_hour
+from pyracast.method_forecasts.outage_reference_runtime import plant_activation as _activation
+from pyracast.method_forecasts.outage_reference_runtime import (
+    reconcile_candidates as _reconcile_candidates,
+)
+from pyracast.method_forecasts.outage_reference_runtime import (
+    replacement_starts_at as _replacement_starts_at,
+)
+from pyracast.method_forecasts.outage_reference_runtime import restart_scan as _restart_scan
+from pyracast.method_forecasts.outage_reference_runtime import series_state as _series_state
+from pyracast.method_forecasts.outage_reference_runtime import state_matches as _state_matches
+from pyracast.method_forecasts.outage_reference_runtime import (
+    steering_decision as _steering_decision,
 )
 from pyracast.method_forecasts.outage_sources import (
     PowerEvidence,
     ReferenceHours,
     comparable_day,
     current_reference_models,
-    current_reference_series,
     measured_hours,
     reference_model,
     satellite_request,
@@ -66,16 +92,12 @@ from pyracast.method_forecasts.outage_sources import (
 )
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.satellite import (
-    SATELLITE_SOURCE,
-    SatelliteSeries,
-)
+from pyracast.openmeteo.satellite import SATELLITE_SOURCE, SatelliteSeries
 from pyracast.plants.capacity import (
     Row,
     capacity_rows,
     covering,
     current_capacity,
-    first_capacity_day,
     in_force,
     latest_capacity,
 )
@@ -98,64 +120,15 @@ from pyracast.plants.outage_signals import (
     short_stops,
 )
 from pyracast.regions.models import Region, approved_at_current_revision
-from pyracast.update_clock import update_windows
 
-from .weather_requests import fetch_outage_satellite as fetch_satellite
+from .weather_requests import fetch_outage_satellite, morning_forecast_active
+
+fetch_satellite = fetch_outage_satellite
+_historical_limit = historical_limit
+_meter_identity = meter_identity
 
 logger = logging.getLogger(__name__)
-DAY = timedelta(days=1)
-MAX_BATCH_DAYS = 11
-MAX_HISTORY = timedelta(days=400)
-RECENT_RETRY_DAYS = timedelta(days=3)
-RECHECK = timedelta(hours=2)
-CATCHUP = DISPATCH_RESERVATION + timedelta(seconds=30)
 DISPATCH_LIMIT = 12
-
-
-class StoredCheckpoint(TypedDict):
-    detector: DetectionCheckpoint
-    meter_identity: int | None
-    generation: NotRequired[str | None]
-    requested_by_id: NotRequired[int | None]
-
-
-@dataclass(frozen=True, slots=True)
-class ScanClaim:
-    scan_id: int
-    configuration: PlantConfiguration
-    capacity_id: int
-    capacity_rows: tuple[Row, ...]
-    capacity_in_service: tuple[DatedInService, ...]
-    lease_end: datetime
-    generation: str | None
-    requested_by_id: int | None
-    start_day: date
-    end_day: date
-    today: date
-    measured_identity: int | None
-    previous: date | None
-    last_usable_at: datetime | None
-    state: DetectionCheckpoint
-    reference_source: OutageReferenceSource | None
-    # The connection's (revision, enabled) at the claim: a publication needs the same activation.
-    measured_activation: tuple[int, bool] | None = None
-    # One instant under the plant lock: the measurement cutoff and the days still being collected.
-    measured_at: datetime | None = None
-    collecting: frozenset[date] = frozenset()
-    # The outage records the claim read under the plant lock over this window, its days.
-    incident_window: tuple[datetime, datetime] | None = None
-    incident_revision_ids: tuple[int, ...] = ()
-    detection_inputs: DetectionInputs = field(default_factory=lambda: DetectionInputs((), ()))
-
-
-@dataclass(frozen=True, slots=True)
-class OutageMeter:
-    identity: int | None
-    activation: int | None
-    replacement_starts_at: datetime | None
-
-
-NO_METER = OutageMeter(None, None, None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,21 +139,7 @@ class ScanResult:
     state: DetectionCheckpoint
     status: DetectionDataStatus
     evaluated_bounds: tuple[datetime, datetime] | None
-
-
-def _eligible_plants() -> QuerySet[Plant]:
-    return Plant.objects.active().filter(
-        approved_at_current_revision("region__"),
-        current_configuration__region_revision=F("region__approved_revision"),
-    )
-
-
-def awaiting_reference() -> QuerySet[Plant]:
-    """Plants whose scan of the current configuration waits for a recorded outage reference."""
-    return _eligible_plants().filter(
-        outagedetectionscan__configuration_id=F("current_configuration_id"),
-        outagedetectionscan__data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
-    )
+    next_scan_at: datetime | None = None
 
 
 def _due_scans(now: datetime) -> QuerySet[OutageDetectionScan]:
@@ -193,7 +152,7 @@ def _due_scans(now: datetime) -> QuerySet[OutageDetectionScan]:
 
 
 def dispatch_outage_detection(actor: Actor[[int], None], *, now: datetime) -> int:
-    if update_windows(now, LEASE) or queue_full(actor, logger):
+    if morning_forecast_active(now, LEASE) or queue_full(actor, logger):
         return 0
     new = (
         _eligible_plants()
@@ -228,34 +187,6 @@ def dispatch_outage_detection(actor: Actor[[int], None], *, now: datetime) -> in
     return len(reserved)
 
 
-def _replacement_starts_at(revision: int, connected_at: datetime) -> datetime | None:
-    # A plant's first verified meter can supply authorized historical readings.
-    return connected_at if revision > 1 else None
-
-
-def _meter_identity(configuration: PlantConfiguration) -> OutageMeter:
-    """The meter period's first revision identifies the meter; the activation is the
-    connection's current revision."""
-    meter = (
-        current_outage_meter_revisions(configuration)
-        .annotate(
-            activation_id=Subquery(
-                EpiasConnectionRevision.objects.filter(
-                    connection_id=OuterRef("connection_id"),
-                    revision=OuterRef("connection__revision"),
-                ).values("pk")[:1]
-            )
-        )
-        .only("revision", "connected_at")
-        .first()
-    )
-    if meter is None:
-        return NO_METER
-    return OutageMeter(
-        meter.pk, meter.activation_id, _replacement_starts_at(meter.revision, meter.connected_at)
-    )
-
-
 def _checkpoint_meter(
     scan: OutageDetectionScan, configuration: PlantConfiguration, meter: OutageMeter
 ) -> int | None:
@@ -265,96 +196,6 @@ def _checkpoint_meter(
     if meter.identity is None and scan.configuration_id == configuration.pk:
         return stored
     return meter.identity
-
-
-def _first_full_meter_day(meter_starts_at: datetime, zone: ZoneInfo) -> date:
-    day = meter_starts_at.astimezone(zone).date()
-    start, _ = local_day_bounds(day, zone.key)
-    return day + DAY if meter_starts_at > start else day
-
-
-def _evidence_floor(
-    configuration: PlantConfiguration,
-    today: date,
-    meter_starts_at: datetime | None = None,
-    *,
-    rows: tuple[Row, ...] | None = None,
-) -> date:
-    first_day = (
-        first_capacity_day(configuration.plant_id)
-        if rows is None
-        else (rows[0].first_day if rows else None)
-    )
-    first = max(today - MAX_HISTORY, first_day) if first_day is not None else today
-    binding = configuration.binding
-    if binding is not None and binding.installation_date is not None:
-        first = max(first, binding.installation_date)
-    if meter_starts_at is not None:
-        first = max(first, _first_full_meter_day(meter_starts_at, ZoneInfo(configuration.timezone)))
-    return first
-
-
-def _historical_limit(
-    configuration: PlantConfiguration,
-    today: date,
-    meter_starts_at: datetime | None = None,
-    *,
-    rows: tuple[Row, ...] | None = None,
-) -> date:
-    first = _evidence_floor(configuration, today, meter_starts_at, rows=rows)
-    if configuration.revision > 1:
-        zone = ZoneInfo(configuration.timezone)
-        first = max(first, configuration.created_at.astimezone(zone).date())
-    return first
-
-
-def reference_evidence_exists(configuration: PlantConfiguration, now: datetime) -> bool:
-    """Whether the measured production a benchmark needs exists, read as record_outage_reference
-    reads it: before the configuration began, but never before a replacement meter's first full
-    day."""
-    zone = configuration.timezone
-    today = now.astimezone(ZoneInfo(zone)).date()
-    first = _evidence_floor(
-        configuration, today, _meter_identity(configuration).replacement_starts_at
-    )
-    if first >= today:
-        return False
-    start, end = local_day_bounds(first, zone)[0], local_day_bounds(today, zone)[0]
-    measured = measured_hours(select_measurements(configuration, start, end, now)[0])
-    valid = {hour: row.value_mwh for hour, row in measured.items() if row.value_mwh is not None}
-    weeks = {iso_week_start(hour) for hour in valid}
-    return coverage_suffices(len(valid), len(weeks), fsum(valid.values()))
-
-
-def _steering_decision(
-    configuration: PlantConfiguration, identity: int | None, rows: Sequence[Row]
-) -> OutageReferenceDecision | None:
-    """The newest decision of the configuration and meter, while the series it compared are the
-    current ones."""
-    decision = (
-        OutageReferenceDecision.objects.filter(
-            configuration_id=configuration.pk, meter_identity_id=identity
-        )
-        .order_by("-pk")
-        .first()
-    )
-    if decision is None or decision.evidence.get("reference_models") != current_reference_models(
-        configuration, rows
-    ):
-        return None
-    return decision
-
-
-def _series_state(
-    configuration: PlantConfiguration, source: str | None, rows: Sequence[Row]
-) -> DetectionCheckpoint:
-    model = None if source is None else reference_model(configuration, source, rows)
-    return {**initial_checkpoint(), "reference_source": source, "reference_model": model}
-
-
-def _state_matches(state: DetectionCheckpoint, source: str, model: str) -> bool:
-    # A checkpoint stored before series were named has no model and never matches.
-    return state["reference_source"] == source and state.get("reference_model") == model
 
 
 def _named_models(models: Mapping[str, str]) -> str:
@@ -372,7 +213,7 @@ def record_outage_reference(
     *,
     configuration_id: int,
     meter_identity_id: int | None,
-    benchmark: ReferenceBenchmark,
+    benchmark: OutageBenchmark,
     now: datetime,
 ) -> OutageReferenceDecision:
     configuration, decision, rows = _record_decision(
@@ -392,7 +233,7 @@ def _apply_recorded_decision(
     rows: Sequence[Row],
     identity: int | None,
     meter_starts_at: datetime | None,
-    benchmark: ReferenceBenchmark,
+    benchmark: OutageBenchmark,
     now: datetime,
     *,
     scan: OutageDetectionScan | None = None,
@@ -429,10 +270,11 @@ def _apply_recorded_decision(
             if scan is not None
             else OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
         )
-        if existing_scan is not None and not _scan_holds_series(
-            existing_scan, configuration.pk, identity, source, model
-        ):
-            _restart_scan(existing_scan, configuration, identity, rows, now, actor_id=None)
+        if existing_scan is not None:
+            if not _scan_holds_series(existing_scan, configuration.pk, identity, source, model):
+                _restart_scan(existing_scan, configuration, identity, rows, now, actor_id=None)
+            elif cleared := clear_unresolved_fields(existing_scan):
+                existing_scan.save(update_fields=cleared)
         return current
     if OutageReferenceDecision.objects.filter(
         configuration_id=configuration.pk,
@@ -449,10 +291,13 @@ def _apply_recorded_decision(
         )
     series_kept = _scan_holds_series(scan, configuration.pk, identity, source, model)
     if current is not None and current.source == source and series_kept:
+        if cleared := clear_unresolved_fields(scan):
+            scan.save(update_fields=cleared)
         return decision
     if not series_kept or (current is None and meter_starts_at is not None):
         _restart_scan(scan, configuration, identity, rows, now, actor_id=None)
         return decision
+    clear_unresolved_fields(scan)
     scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
     scan.next_scan_at = now
     scan.claimed_until = None
@@ -466,7 +311,7 @@ def _record_decision(
     *,
     configuration_id: int,
     meter_identity_id: int | None,
-    benchmark: ReferenceBenchmark,
+    benchmark: OutageBenchmark,
     now: datetime,
 ) -> tuple[PlantConfiguration, OutageReferenceDecision, tuple[Row, ...]]:
     """The plant's locked current configuration and its steering decision once recorded."""
@@ -493,35 +338,6 @@ def _record_decision(
         selection=selected,
     )
     return configuration, decision, rows
-
-
-def _evaluated_scope(
-    configuration: PlantConfiguration,
-    decision: OutageReferenceDecision | None,
-    rows: Sequence[Row],
-) -> CandidateScope | None:
-    if decision is None:
-        return None
-    return CandidateScope(
-        configuration.pk,
-        decision.meter_identity_id,
-        decision.source,
-        reference_model(configuration, decision.source, rows),
-    )
-
-
-def _reconcile_candidates(
-    configuration: PlantConfiguration,
-    decision: OutageReferenceDecision | None,
-    rows: Sequence[Row],
-    now: datetime,
-) -> None:
-    withdraw_unbacked_candidates(
-        configuration.plant_id,
-        built=current_reference_series(configuration.plant_id),
-        evaluated=_evaluated_scope(configuration, decision, rows),
-        now=now,
-    )
 
 
 def _scope_matches(scan: OutageDetectionScan, configuration_id: int, identity: int | None) -> bool:
@@ -582,50 +398,19 @@ def request_outage_rescan(access: Platform, plant_id: int, *, reason: str, now: 
 def recheck_capacity_history(plant: Plant, first_day: date, now: datetime) -> None:
     scan = OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
     configuration = plant.current_configuration
-    if scan is None or configuration is None or not has_scanned(scan, configuration.pk, first_day):
+    if scan is None or configuration is None:
+        return
+    if not has_scanned(scan, configuration.pk, first_day):
+        if scan.data_status in (
+            DetectionDataStatus.REFERENCE_UNVERIFIED,
+            DetectionDataStatus.UNSUPPORTED_CONFIGURATION,
+        ) or bool(scan.reference_unresolved_reason):
+            scan.next_scan_at = now
+            scan.save(update_fields=("next_scan_at",))
         return
     meter = _checkpoint_meter(scan, configuration, _meter_identity(configuration))
     rows = capacity_rows(current_capacity(plant.pk))
     _restart_scan(scan, configuration, meter, rows, now, actor_id=None)
-
-
-def _restart_scan(
-    scan: OutageDetectionScan,
-    configuration: PlantConfiguration,
-    identity: int | None,
-    rows: Sequence[Row],
-    now: datetime,
-    *,
-    actor_id: int | None,
-) -> None:
-    """Leave the scan as a fresh one would start: nothing it found or learned before is kept."""
-    first, today = _history_start(configuration, now, identity)
-    retired_at = timezone.now()
-    # Every restart pays an owed one: the cards it hid go with it, whichever scope is seeded.
-    pay_owed_restart(scan, retired_at)
-    # Read after the plant lock: a publication committed while the caller waited precedes it.
-    retire_scan_results(
-        scan.plant_id,
-        configuration_id=configuration.pk,
-        meter_identity_id=identity,
-        retired_at=retired_at,
-    )
-    decision = _steering_decision(configuration, identity, rows)
-    scan.configuration = configuration
-    scan.processed_through = first - DAY if first <= today else None
-    scan.scanned_from = first if first <= today else None
-    scan.last_usable_at = None
-    scan.evaluated_at = None
-    scan.data_status = DetectionDataStatus.PENDING
-    scan.claimed_until = None
-    scan.next_scan_at = now
-    scan.checkpoint = StoredCheckpoint(
-        detector=_series_state(configuration, None if decision is None else decision.source, rows),
-        meter_identity=identity,
-        generation=uuid4().hex,
-        requested_by_id=actor_id,
-    )
-    scan.save()
 
 
 @transaction.atomic
@@ -645,10 +430,14 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
     if plant is None or (configuration := plant.current_configuration) is None:
         return None
     scan = OutageDetectionScan.objects.select_for_update().get(pk=scan_id, plant=plant)
+    # Production calls _claim with now=None; direct tests may pass a morning fixture clock.
+    respect_morning = now is None
     if now is None:
         # Read once after the locks: every snapshot a collection job published under the
         # plant lock before this instant is available by it.
         now = timezone.now()
+    if respect_morning and morning_forecast_active(now, LEASE):
+        return None
     if (
         scan.claimed_until is not None and scan.claimed_until > now
     ) or scan.next_scan_at > now + DISPATCH_RESERVATION:
@@ -736,6 +525,12 @@ def _claim(scan_id: int, now: datetime | None = None) -> ScanClaim | None:
         incident_window=window,
         incident_revision_ids=revision_ids,
         detection_inputs=inputs,
+        meter_starts_at=meter_starts_at,
+        reference_unresolved_reason=scan.reference_unresolved_reason,
+        reference_unresolved_configuration_id=scan.reference_unresolved_configuration_id,
+        reference_unresolved_meter_id=scan.reference_unresolved_meter_id,
+        reference_unresolved_models=dict(scan.reference_unresolved_models),
+        reference_work=dict(scan.reference_work),
     )
 
 
@@ -746,12 +541,34 @@ def _incident_revision_ids(
     return () if window is None else current_incident_revision_ids(plant_id, *window)
 
 
-def _satellite(claim: ScanClaim, start: datetime, end: datetime) -> SatelliteSeries | None:
+def _satellite(
+    claim: ScanClaim, start: datetime, end: datetime, now: datetime | None = None
+) -> SatelliteSeries | None:
     request = satellite_request(claim.configuration, start, end)
     if request is None:
         return None
+    cached = cached_satellite_series(
+        claim.reference_work, claim.configuration, start, end, claim.today
+    )
+    if cached is not None:
+        return cached
+    is_backfill = (
+        claim.previous is None
+        or claim.end_day < claim.today - DAY
+        or (claim.today - DAY - claim.start_day) > RECENT_RETRY_DAYS
+    )
+    debit = debit_satellite_attempt(
+        claim,
+        now if now is not None else (claim.measured_at or timezone.now()),
+        require_unverified=False,
+    )
+    if debit.status == "cap_reached" and debit.next_scan_at is not None:
+        raise SatelliteCapReachedError(debit.next_scan_at)
+    if debit.status == "aborted":
+        raise ClaimLostError()
+    usage = Usage.SATELLITE_BACKFILL if is_backfill else Usage.SATELLITE
     try:
-        return fetch_satellite(request, configured_access(), now=timezone.now)
+        return fetch_satellite(request, configured_access(), now=timezone.now, usage=usage)
     except OpenMeteoError as error:
         log_failure(
             logger,
@@ -784,18 +601,6 @@ def _source_status(
     return DetectionDataStatus.INSUFFICIENT_SUPPORT
 
 
-def _hidden_hour(inputs: DetectionInputs) -> Callable[[DetectionHour], bool]:
-    """Whether one span of a full or unknown-effect record covers the whole hour."""
-    return lambda hour: any(
-        start <= hour.starts_at and (end is None or hour.ends_at <= end)
-        for start, end in inputs.hidden
-    )
-
-
-def _day_iterator(start: date, end: date) -> Iterable[date]:
-    return (start + offset * DAY for offset in range((end - start).days + 1))
-
-
 def _collect(
     claim: ScanClaim, source: OutageReferenceSource, start: datetime, end: datetime, now: datetime
 ) -> ReferenceHours:
@@ -811,7 +616,7 @@ def _collect(
             ),
             None,
         )
-    return ReferenceHours({}, _satellite(claim, start, end))
+    return ReferenceHours({}, _satellite(claim, start, end, now))
 
 
 def _attach_scope(
@@ -925,7 +730,17 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
         if any(row.value_mwh is not None for row in measured.values()):
             try:
                 references = _collect(claim, source, start, end, now)
-            except OpenMeteoError:
+            except SatelliteCapReachedError as cap_error:
+                return ScanResult(
+                    [],
+                    claim.previous,
+                    claim.last_usable_at,
+                    claim.state,
+                    DetectionDataStatus.PENDING,
+                    None,
+                    next_scan_at=cap_error.next_scan_at,
+                )
+            except OpenMeteoError, ClaimLostError:
                 return ScanResult(
                     [],
                     claim.previous,
@@ -1096,6 +911,11 @@ def _publish(claim: ScanClaim, result: ScanResult, now: datetime) -> None:
     # Until the replay reaches yesterday the list keeps saying past days are being checked.
     if result.status != DetectionDataStatus.PENDING and not behind:
         scan.data_status = result.status
+    caught_up = claim.start_day > claim.end_day or (
+        result.processed_through is not None and result.processed_through >= claim.today - DAY
+    )
+    if caught_up and "batches" in scan.reference_work:
+        scan.reference_work = prune_cached_batches(scan.reference_work)
     scan.checkpoint = StoredCheckpoint(
         detector=result.state,
         meter_identity=claim.measured_identity,
@@ -1103,18 +923,26 @@ def _publish(claim: ScanClaim, result: ScanResult, now: datetime) -> None:
         requested_by_id=claim.requested_by_id,
     )
     scan.claimed_until = None
-    scan.next_scan_at = now + (CATCHUP if behind else RECHECK)
+    scan.next_scan_at = (
+        result.next_scan_at
+        if result.next_scan_at is not None
+        else now + (CATCHUP if behind else RECHECK)
+    )
     scan.save()
 
 
-def _activation(plant: Plant) -> tuple[int, bool] | None:
-    return EpiasConnection.objects.filter(plant=plant).values_list("revision", "enabled").first()
-
-
 def deliver_outage_detection(scan_id: int) -> None:
-    if update_windows(timezone.now(), LEASE):
+    if morning_forecast_active(timezone.now(), LEASE):
         return
     claim = _claim(scan_id)
-    if claim is not None:
-        result = evaluate_claim(claim, cast(datetime, claim.measured_at))
-        _publish(claim, result, timezone.now())
+    if claim is None:
+        return
+    if claim.reference_source is None:
+        advance_outage_reference(
+            claim,
+            fetch_satellite=fetch_satellite,
+            apply_decision=_apply_recorded_decision,
+        )
+        return
+    result = evaluate_claim(claim, cast(datetime, claim.measured_at))
+    _publish(claim, result, timezone.now())

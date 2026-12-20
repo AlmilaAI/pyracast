@@ -1568,26 +1568,30 @@ def manual_hour(site: CapacitySite, starts_at: datetime, energy: float = 50.0) -
 def test_a_scan_crossing_a_same_meter_reconnect_is_replayed_from_where_it_was(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, settings: Any
 ) -> None:
+    # Multi-day satellite replay yields inside the 05:40 UTC morning forecast window.
+    off_peak = MORNING.replace(hour=12)
+    monkeypatch.setattr(timezone, "now", lambda: off_peak)
     site = capacity_site
     plant, admin = site.plant, site.system.admin
-    linked = attach(monkeypatch, plant, admin, MORNING - 30 * DAY)
-    collected(EpiasCollectionJob.objects.filter(connection=linked), MORNING - 29 * DAY)
+    linked = attach(monkeypatch, plant, admin, off_peak - 30 * DAY)
+    collected(EpiasCollectionJob.objects.filter(connection=linked), off_peak - 29 * DAY)
     requests = satellite_counter(monkeypatch, settings)
     scan = satellite_scan(site)
-    first = MORNING.date() - 20 * DAY
+    first = off_peak.date() - 20 * DAY
     OutageDetectionScan.objects.filter(pk=scan.pk).update(processed_through=first - DAY)
     scan_days(monkeypatch, {first + 2 * DAY: STOP_THEN_RECOVERY})
     manual_hour(site, at(first + 4 * DAY, 9))
     scan.refresh_from_db()
     kept = (scan.processed_through, scan.checkpoint)
 
-    claim = _claim(scan.pk, MORNING)
+    claim = _claim(scan.pk, off_peak)
     assert claim is not None
     assert claim.start_day == first
-    detach(monkeypatch, plant, admin, MORNING + timedelta(minutes=1))
-    result = evaluate_claim(claim, MORNING)
-    attach(monkeypatch, plant, admin, MORNING + timedelta(minutes=2))
-    _publish(claim, result, MORNING + timedelta(minutes=3))
+    detach(monkeypatch, plant, admin, off_peak + timedelta(minutes=1))
+    monkeypatch.setattr(timezone, "now", lambda: off_peak)
+    result = evaluate_claim(claim, off_peak)
+    attach(monkeypatch, plant, admin, off_peak + timedelta(minutes=2))
+    _publish(claim, result, off_peak + timedelta(minutes=3))
 
     assert len(requests) == 1
     assert result.processed_through is not None
@@ -1596,19 +1600,23 @@ def test_a_scan_crossing_a_same_meter_reconnect_is_replayed_from_where_it_was(
     scan.refresh_from_db()
     assert (scan.processed_through, scan.checkpoint) == kept
     assert not OutageCandidate.objects.filter(plant=plant).exists()
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=MORNING)
-    replay = _claim(scan.pk, MORNING + timedelta(minutes=4))
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=off_peak)
+    replay = _claim(scan.pk, off_peak + timedelta(minutes=4))
     assert replay is not None
     assert replay.start_day == first
-    _publish(replay, evaluate_claim(replay, MORNING), MORNING + timedelta(minutes=5))
+    monkeypatch.setattr(timezone, "now", lambda: off_peak)
+    _publish(replay, evaluate_claim(replay, off_peak), off_peak + timedelta(minutes=5))
     assert OutageCandidate.objects.filter(plant=plant).count() == 1
 
 
 def test_eleven_days_of_scan_ask_one_horizontal_request_and_a_rescan_one_more(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, settings: Any
 ) -> None:
+    # Multi-day satellite replay yields inside the 05:40 UTC morning forecast window.
+    off_peak = MORNING.replace(hour=12)
+    monkeypatch.setattr(timezone, "now", lambda: off_peak)
     site = capacity_site
-    first = MORNING.date() - 20 * DAY
+    first = off_peak.date() - 20 * DAY
     SiteBinding.objects.filter(pk=site.system.binding.pk).update(installation_date=first)
     assert history_limit(site) == first
     requests = satellite_counter(monkeypatch, settings)
@@ -1616,15 +1624,15 @@ def test_eleven_days_of_scan_ask_one_horizontal_request_and_a_rescan_one_more(
     manual_hour(site, at(first + 2 * DAY, 9))
     window = (first, first + 10 * DAY)
 
-    claim = _claim(scan.pk, MORNING)
+    claim = _claim(scan.pk, off_peak)
     assert claim is not None
     assert (claim.start_day, claim.end_day) == window
-    _publish(claim, evaluate_claim(claim, MORNING), MORNING)
-    restart("rescan", site)
-    rescan = _claim(scan.pk, MORNING)
+    _publish(claim, evaluate_claim(claim, off_peak), off_peak)
+    restart("rescan", site, now=off_peak)
+    rescan = _claim(scan.pk, off_peak)
     assert rescan is not None
     assert (rescan.start_day, rescan.end_day) == window
-    _publish(rescan, evaluate_claim(rescan, MORNING), MORNING)
+    _publish(rescan, evaluate_claim(rescan, off_peak), off_peak)
 
     zone = configuration_of(site).timezone
     start, end = local_day_bounds(first, zone)[0], local_day_bounds(first + 10 * DAY, zone)[1]

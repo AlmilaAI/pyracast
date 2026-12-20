@@ -89,7 +89,7 @@ from pyracast.hosted_weather.models import (
     WeatherTerms,
     WeatherUsage,
 )
-from pyracast.incidents.detection_state import OutageDetectionScan
+from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceDecision
 from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
 from pyracast.incidents.operations import create_incident
 from pyracast.metering.code_state import reviewed_market_code, workspace_code_state
@@ -2477,8 +2477,9 @@ def point_evidence() -> dict[str, list[tuple[Any, ...]]]:
 
 
 def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[object, ...]]:
-    from pyracast.openmeteo import fetch
+    from pyracast.openmeteo import fetch, satellite
     from pyracast.openmeteo.client import HOSTS, open_client
+    from tests.support.satellite import satellite_provider
 
     calls: list[tuple[object, ...]] = []
 
@@ -2533,6 +2534,16 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
         "open_client",
         lambda transport, **hooks: open_client(
             transport if transport is not None else httpx.MockTransport(answer), **hooks
+        ),
+    )
+    satellite_transport = satellite_provider(
+        lambda _variable, stamp: _sun(stamp - timedelta(hours=1)) * 820
+    )
+    patch.setattr(
+        satellite,
+        "open_client",
+        lambda transport, **hooks: open_client(
+            transport if transport is not None else satellite_transport, **hooks
         ),
     )
     return calls
@@ -3756,6 +3767,7 @@ class Comparison:
     operator: User
     rows: Rows
     identifiers: dict[str, int] = field(default_factory=dict)
+    digests: dict[str, int] = field(default_factory=dict)
     ranks: dict[Table, dict[int, int]] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -3836,6 +3848,13 @@ class Comparison:
             r"\b[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\b", identifier, text
         )
 
+    def _digest(self, value: str, *, prefix: str = "") -> str:
+        raw = value.removeprefix(prefix) if prefix else value
+        assert re.fullmatch(r"[\da-f]{64}", raw) or (
+            prefix == "auto-" and re.fullmatch(r"[\da-f]{16,64}", raw)
+        ), value
+        return f"{prefix}digest-{self.digests.setdefault(value, len(self.digests) + 1)}"
+
     def _embedded(self, model: Table, row: Record) -> None:
         target: Table
         if model is MethodIssue:
@@ -3860,6 +3879,17 @@ class Comparison:
                 checkpoint["meter_identity"] = self.rank(
                     EpiasConnectionRevision, checkpoint["meter_identity"]
                 )
+            work = row.get("reference_work")
+            if isinstance(work, dict):
+                for key in ("scope", "input_fingerprint"):
+                    if isinstance(work.get(key), str) and work[key]:
+                        work[key] = self._digest(work[key])
+        if model is OutageReferenceDecision:
+            for key in ("scope_sha256", "evidence_sha256"):
+                if isinstance(row.get(key), str) and row[key]:
+                    row[key] = self._digest(row[key])
+            if isinstance(row.get("benchmark_id"), str) and row["benchmark_id"].startswith("auto-"):
+                row["benchmark_id"] = self._digest(row["benchmark_id"], prefix="auto-")
         if model is NotificationDelivery and row["prepared_message"]:
             message = row["prepared_message"]
             if message["format"] == "plain":

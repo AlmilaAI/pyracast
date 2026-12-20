@@ -41,6 +41,7 @@ from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
+    OutageReferenceUnresolvedReason,
 )
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.incidents.operations import save_incident
@@ -948,6 +949,23 @@ def _outage_scan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _outage_scan_unresolved(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    _, plant = make_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    return OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        reference_unresolved_reason=OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
+        reference_unresolved_configuration=configuration,
+        reference_unresolved_models={
+            OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4/horizontal-irradiance-v1"
+        },
+        reference_unresolved_at=NOW,
+    )
+
+
 def _outage_reference_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     _, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
@@ -1142,6 +1160,12 @@ STORED_VOCABULARIES = (
     StoredVocabulary(OutageCandidate, "priority", _outage_candidate),
     StoredVocabulary(OutageCandidate, "review_status", _outage_candidate),
     StoredVocabulary(OutageDetectionScan, "data_status", _outage_scan),
+    StoredVocabulary(
+        OutageDetectionScan,
+        "reference_unresolved_reason",
+        _outage_scan_unresolved,
+        published=False,
+    ),
     StoredVocabulary(
         OutageReferenceDecision, "source", _outage_reference_decision, published=False
     ),

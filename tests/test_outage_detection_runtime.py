@@ -1359,7 +1359,6 @@ def test_a_decision_of_other_reference_series_waits_and_retires_candidates_of_un
     from pyracast.method_forecasts.outage_runtime import (
         _claim,
         _publish,
-        awaiting_reference,
         evaluate_claim,
     )
 
@@ -1391,7 +1390,6 @@ def test_a_decision_of_other_reference_series_waits_and_retires_candidates_of_un
     assert requests == []
     scan.refresh_from_db()
     assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
-    assert awaiting_reference().filter(pk=plant.pk).exists()
     client = Client()
     client.force_login(system.member)
     response = client.get(

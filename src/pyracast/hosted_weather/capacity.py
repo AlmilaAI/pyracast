@@ -23,6 +23,7 @@ from .models import (
     ACTIVE_CLAIMS,
     HISTORY,
     OPERATIONS,
+    SATELLITE_USAGES,
     IncidentKind,
     Usage,
     WeatherHistorySettings,
@@ -281,7 +282,7 @@ def admission(
         return "no_safe_capacity_bound"
     ops = usage in OPERATIONS
     blocked = Q()
-    if usage in (Usage.DIAGNOSTIC, Usage.SATELLITE):
+    if usage in (Usage.DIAGNOSTIC, *SATELLITE_USAGES):
         blocked |= Q(kind=IncidentKind.ENDPOINT, endpoint=spec.endpoint)
     if usage in HISTORY and item_key:
         blocked |= Q(kind=IncidentKind.POINT, scope_key=item_key)

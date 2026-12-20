@@ -5,8 +5,9 @@ from math import isfinite
 
 from astral import Observer
 from astral.sun import elevation
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
+from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import (
     CollectionEndpoint,
     CollectionJobStatus,
@@ -69,10 +70,12 @@ def reference_model(configuration: PlantConfiguration, source: str, rows: Sequen
 def current_reference_models(
     configuration: PlantConfiguration, rows: Sequence[Row]
 ) -> dict[str, str]:
-    return {
-        source: reference_model(configuration, source, rows)
-        for source in (SATELLITE_SOURCE, SOLCAST_SOURCE)
-    }
+    sources: tuple[str, ...] = (
+        (SATELLITE_SOURCE, SOLCAST_SOURCE)
+        if configuration.binding_id is not None
+        else (SATELLITE_SOURCE,)
+    )
+    return {source: reference_model(configuration, source, rows) for source in sources}
 
 
 def current_reference_series(plant_id: int) -> frozenset[ReferenceSeries]:
@@ -88,18 +91,13 @@ def current_reference_series(plant_id: int) -> frozenset[ReferenceSeries]:
     )
 
 
-def solcast_hours(
-    configuration: PlantConfiguration,
+def solcast_snapshots(
+    binding: SiteBinding,
     start: datetime,
     end: datetime,
     cutoff: datetime,
-    capacity_in_service: tuple[DatedInService, ...],
-    rows: Sequence[Row],
-) -> dict[datetime, tuple[ReferencePiece, ...]]:
-    binding = configuration.binding
-    if binding is None or reference_problems(binding):
-        return {}
-    snapshots = (
+) -> QuerySet[ForecastSnapshot]:
+    return (
         ForecastSnapshot.objects.filter(
             binding=binding,
             job__binding=binding,
@@ -126,6 +124,21 @@ def solcast_hours(
         .defer("raw_payload")
         .order_by("job__endpoint", "-collected_at", "-pk")
     )
+
+
+def solcast_hours_with_ids(
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    capacity_in_service: tuple[DatedInService, ...],
+    rows: Sequence[Row],
+) -> tuple[dict[datetime, tuple[ReferencePiece, ...]], tuple[int, ...]]:
+    binding = configuration.binding
+    if binding is None or reference_problems(binding):
+        return {}, ()
+    snapshots = list(solcast_snapshots(binding, start, end, cutoff))
+    snapshot_ids = tuple(snapshot.pk for snapshot in snapshots)
     pieces: dict[datetime, ReferencePiece] = {}
     model = transfer_model(configuration, None, rows)
     for snapshot in snapshots:
@@ -160,11 +173,23 @@ def solcast_hours(
                 pieces[left] = ReferencePiece(
                     0.5, power, snapshot.pk, row.power_kw >= 0.98 * binding.capacity_kw
                 )
-    return {
+    hours: dict[datetime, tuple[ReferencePiece, ...]] = {
         hour: (piece, pieces[hour + HALF_HOUR])
         for hour, piece in pieces.items()
         if hour.minute == 0 and hour + HALF_HOUR in pieces
     }
+    return hours, snapshot_ids
+
+
+def solcast_hours(
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    capacity_in_service: tuple[DatedInService, ...],
+    rows: Sequence[Row],
+) -> dict[datetime, tuple[ReferencePiece, ...]]:
+    return solcast_hours_with_ids(configuration, start, end, cutoff, capacity_in_service, rows)[0]
 
 
 def _anchor_hour(moment: datetime) -> datetime:

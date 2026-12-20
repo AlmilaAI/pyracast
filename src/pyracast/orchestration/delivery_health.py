@@ -72,6 +72,7 @@ from pyracast.method_forecasts.fetching import RunOutcome
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
 from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
 from pyracast.method_forecasts.scheduler import (
     LATE_MORNINGS_DAYS,
@@ -232,6 +233,7 @@ class _CompileWindow(Window):
     invalid_recipient_ids: tuple[int, ...]
     waiting_step_ids: tuple[int, ...]
     shadow_missing_ids: tuple[int, ...]
+    outage_unresolved_ids: tuple[int, ...]
 
 
 class _InBigIntArray(Expression):
@@ -286,6 +288,15 @@ def _delayed_shadow_updates(window: Window) -> Q:
         window.shadow_missing_ids
         if isinstance(window, _CompileWindow)
         else regions_missing_shadow_issue(window.now)
+    )
+    return _regions(ids)
+
+
+def _outage_reference_unresolved(window: Window) -> Q:
+    ids = (
+        window.outage_unresolved_ids
+        if isinstance(window, _CompileWindow)
+        else current_unresolved_references().keys()
     )
     return _regions(ids)
 
@@ -660,6 +671,12 @@ CHECKS: tuple[Check, ...] = (
         _delayed_shadow_updates,
         alarm=False,
     ),
+    Check(
+        "outage_reference_unresolved",
+        "plants",
+        _outage_reference_unresolved,
+        alarm=False,
+    ),
 )
 _BY_KEY = {item.key: item for item in CHECKS}
 
@@ -708,6 +725,7 @@ class _RuntimeInputs:
     invalid_recipient_ids: list[int]
     waiting_step_ids: list[int]
     shadow_missing_ids: list[int]
+    outage_unresolved_ids: list[int]
     tomorrow_reference: datetime
     tomorrow_days: Mapping[str, date]
     late_morning_slots: tuple[datetime, ...]
@@ -724,6 +742,7 @@ def _runtime_inputs(
     invalid_recipient_ids: Collection[int],
     waiting_step_ids: Collection[int],
     shadow_missing_ids: Collection[int],
+    outage_unresolved_ids: Collection[int],
 ) -> _RuntimeInputs:
     tomorrow_ref = missing_tomorrow_reference(window.now)
     tomorrow_days = {
@@ -755,6 +774,7 @@ def _runtime_inputs(
         invalid_recipient_ids=list(invalid_recipient_ids),
         waiting_step_ids=list(waiting_step_ids),
         shadow_missing_ids=list(shadow_missing_ids),
+        outage_unresolved_ids=list(outage_unresolved_ids),
         tomorrow_reference=tomorrow_ref,
         tomorrow_days=tomorrow_days,
         late_morning_slots=late_slots,
@@ -816,9 +836,10 @@ def _sentinel_window(index: int, *, hour: int = 12, minute: int = 34) -> _Compil
     return _CompileWindow(
         now,
         lag,
-        (-1000 - 3 * index - 1,),
-        (-1000 - 3 * index - 2,),
-        (-1000 - 3 * index - 3,),
+        (-1000 - 4 * index - 1,),
+        (-1000 - 4 * index - 2,),
+        (-1000 - 4 * index - 3,),
+        (-1000 - 4 * index - 4,),
     )
 
 
@@ -856,6 +877,10 @@ def _check_sentinel_derivations(
         (
             list(window.shadow_missing_ids),
             ("shadow_missing_ids", lambda r: r.shadow_missing_ids),
+        ),
+        (
+            list(window.outage_unresolved_ids),
+            ("outage_unresolved_ids", lambda r: r.outage_unresolved_ids),
         ),
     ]
     if item.key == "tomorrow_missing":
@@ -917,6 +942,7 @@ def _expected_dynamic_slots() -> set[str]:
         "invalid_recipient_ids",
         "waiting_step_ids",
         "shadow_missing_ids",
+        "outage_unresolved_ids",
         "tomorrow_reference",
         "unreadable_reference",
         "unreadable_window_end",
@@ -1087,11 +1113,13 @@ def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
     }
     counts: dict[str, int] = weather_counts(weather_conditions)
     compiled = _compiled_counts_query()
+    unresolved = current_unresolved_references()
     inputs = _runtime_inputs(
         window,
         invalid_recipient_region_ids(),
-        waiting.waiting_steps(window.now).keys(),
+        waiting.waiting_steps(window.now, unresolved=unresolved).keys(),
         regions_missing_shadow_issue(window.now),
+        unresolved.keys(),
     )
     with connection.cursor() as cursor:
         cursor.execute(compiled.sql, compiled.bind(inputs))

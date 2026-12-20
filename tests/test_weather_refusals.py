@@ -236,3 +236,52 @@ def test_a_failed_expiry_does_not_strand_later_receipts_or_reconciliation(
     assert "weather_receipt_expiry_failed" in caplog.text
     assert "private failure" not in caplog.text
     assert str(first.token) not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("status_code", "expected_code"),
+    [(429, "provider_request_failed"), (403, "provider_access_denied")],
+)
+def test_gate_w_satellite_backfill_minimizes_receipt_and_incident_across_erasure_and_purge(
+    weather: WeatherScenario,
+    caplog: pytest.LogCaptureFixture,
+    status_code: int,
+    expected_code: str,
+) -> None:
+    plant = weather.plant(latitude=39.246813, longitude=35.135791)
+    config = plant.current_configuration
+    assert config
+    request = satellite_request(config, AS_OF - 2 * HOUR, AS_OF)
+    assert request
+    weather.clock.advance(149 * SECOND)
+    scan_time = timezone.now()
+    deadline = scan_time + 900 * SECOND
+    with pytest.raises(OpenMeteoError, match=expected_code):
+        fetch_outage_satellite(
+            request,
+            configured_access(),
+            now=timezone.now,
+            transport=httpx.MockTransport(lambda _: httpx.Response(status_code)),
+            usage=Usage.SATELLITE_BACKFILL,
+        )
+    weather.clock.advance(SECOND)
+    tenant = plant.region.tenant_id
+    owner = Membership.objects.get(tenant_id=tenant).user
+    trash_region(Member(owner), tenant, plant.region_id)
+    successor = User.objects.create(username=f"successor-{status_code}")
+    Membership.objects.create(user=successor, tenant_id=tenant)
+    reassign_workspace_admin(weather.admin, tenant, successor.pk, expected_admin_id=owner.pk)
+    erase_account(owner.pk, execute=True)
+    weather.clock.advance(RETENTION)
+    assert purge_expired(timezone.now())["plants"] == 1
+    weather.reconcile()
+    usage = WeatherUsage.objects.get(usage_class=Usage.SATELLITE_BACKFILL)
+    assert usage.calls == usage.billed_weight == 1
+    receipt = WeatherReceipt.objects.get(site_scoped=True, usage_class=Usage.SATELLITE_BACKFILL)
+    assert receipt.purpose == "outage_backfill"
+    assert receipt.http_status == status_code
+    assert all(getattr(receipt, field) is None for field in RECEIPT_TIMES)
+    retained = str(rows_as_json(frozenset(database_fingerprint())))
+    for marker in ("39.246813", "35.135791", str(scan_time.time()), str(deadline.time())):
+        assert marker not in retained
+        assert marker not in caplog.text

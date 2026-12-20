@@ -675,3 +675,45 @@ def test_a_standing_restore_hold_fails_the_health_command_until_a_person_lifts_i
     assert (lifted["restore_hold"], lifted["alarms"]) == (None, {})
     assert lifted["missed_notifications"] == 0
     assert NotificationDelivery.objects.get().last_error == "restored"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_outage_reference_unresolved_keeps_internal_workspaces_separate_and_advisory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.incidents.detection_state import (
+        DetectionDataStatus,
+        OutageDetectionScan,
+        OutageReferenceUnresolvedReason,
+    )
+    from tests.support.outage_scan import reference_models_of
+    from tests.support.plant_operations import make_plant
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    answering_broker(monkeypatch)
+    system, plant = make_plant(monkeypatch)
+    recent_forecast(system)
+    for phase in DispatcherPhase.values:
+        record_dispatch_phase(phase, NOW)
+    system.tenant.is_internal = True
+    system.tenant.save(update_fields=("is_internal",))
+    configuration = plant.current_configuration
+    assert configuration is not None
+    OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
+        reference_unresolved_reason=OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED,
+        reference_unresolved_configuration=configuration,
+        reference_unresolved_models=reference_models_of(configuration),
+        reference_unresolved_at=NOW,
+    )
+
+    report = delivery_health(NOW, LAG)
+    assert report.healthy is True
+    assert report.alarms == {}
+    assert report.counts["outage_reference_unresolved"] == 0
+    assert report.internal_counts["outage_reference_unresolved"] == 1
+    assert report.counts["steps_waiting_for_platform_admin"] == 0
+    assert report.internal_counts["steps_waiting_for_platform_admin"] == 0

@@ -47,6 +47,8 @@ class DatabaseExchangeMeter:
         now = self.clock()
         if self.usage == Usage.DIAGNOSTIC and live_priority(now):
             raise OpenMeteoError("live_priority", retryable=True)
+        if self.usage == Usage.SATELLITE_BACKFILL and morning_forecast_active(now, LEASE):
+            raise OpenMeteoError("live_priority", retryable=True)
         decision = admission(service, self.access, spec, self.usage, now)
         if isinstance(decision, str):
             raise OpenMeteoError(decision, retryable=True)
@@ -69,7 +71,10 @@ class PendingExchange:
             result = admission(
                 receipt.service, self.meter.access, self.spec, receipt.usage_class, now, own=receipt
             )
-            if receipt.usage_class == Usage.DIAGNOSTIC and live_priority(now):
+            if (receipt.usage_class == Usage.DIAGNOSTIC and live_priority(now)) or (
+                receipt.usage_class == Usage.SATELLITE_BACKFILL
+                and morning_forecast_active(now, LEASE)
+            ):
                 result = "live_priority"
             final = self.meter.clock()
             if (
@@ -96,13 +101,14 @@ def fetch_outage_satellite(
     *,
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
+    usage: Usage = Usage.SATELLITE,
 ) -> SatelliteSeries:
     return fetch_satellite(
         request,
         access,
         now=now,
         transport=transport,
-        meter=DatabaseExchangeMeter(access, Usage.SATELLITE, now),
+        meter=DatabaseExchangeMeter(access, usage, now),
     )
 
 

@@ -18,7 +18,7 @@ from pyracast.incidents.capacity_in_service import (
     check_partial_outages,
     merged_spans,
 )
-from pyracast.incidents.detection_debt import outage_records_changed
+from pyracast.incidents.detection_debt import outage_records_changed, wake_unverified_scan
 from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
     PARTIAL_EFFECTS,
@@ -209,12 +209,15 @@ def _write(plant: Plant, row: PlantIncident, actor: User) -> PlantIncident:
         incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
     )
     before = incident_period(*previous[:3]) if previous is not None else None
-    if before != incident_period(row.starts_at, row.ends_at, row.cancelled_at):
+    period_changed = before != incident_period(row.starts_at, row.ends_at, row.cancelled_at)
+    if period_changed:
         incidents_changed(row.plant_id)
     if inputs_before is not None:
         outage_records_changed(
             plant, inputs_before, live_detection_inputs(plant.pk), timezone.now()
         )
+    elif period_changed:
+        wake_unverified_scan(plant, timezone.now())
     return row
 
 
