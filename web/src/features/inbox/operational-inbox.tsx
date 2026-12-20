@@ -1402,6 +1402,43 @@ const EFFECT_FIELDS = {
     available_dc_mw: "reduced_capacity",
 } as const satisfies Record<string, Effect>;
 
+// Outage fields that forecast calculations read; updates changing only other fields do not change forecasts.
+const FORECAST_FIELDS = [
+    "effect",
+    "starts_at",
+    "ends_at",
+    "stations_out",
+    "available_dc_mw",
+] as const;
+
+function sameForecastValue(
+    field: (typeof FORECAST_FIELDS)[number],
+    left: unknown,
+    right: unknown,
+): boolean {
+    const normalize = (value: unknown) =>
+        (field === "starts_at" || field === "ends_at") &&
+        typeof value === "string"
+            ? Date.parse(value)
+            : Array.isArray(value)
+              ? [...new Set(value.map(Number))].sort((a, b) => a - b).join(",")
+              : (value ?? null);
+    return normalize(left) === normalize(right);
+}
+
+function changesForecast(
+    before: NonNullable<ChangeRequest["incident"]>["before"],
+    proposed: NonNullable<ChangeRequest["incident"]>["values"],
+): boolean {
+    if (!before || !proposed) return true;
+    return FORECAST_FIELDS.some((field) => {
+        const effect = EFFECT_FIELDS[field as keyof typeof EFFECT_FIELDS];
+        if (effect && before.effect !== effect && proposed.effect !== effect)
+            return false;
+        return !sameForecastValue(field, before[field], proposed[field]);
+    });
+}
+
 function IncidentProposal({
     heading: Heading,
     incident,
@@ -1466,12 +1503,15 @@ function IncidentProposal({
             return label("IncidentKind", value as IncidentKind);
         return value || MISSING;
     };
+    const showsImpact =
+        pending &&
+        (incident.action === "create" ||
+            (incident.action === "update" &&
+                changesForecast(before, proposed)));
     return (
         <section className="proposal-comparison">
             <Heading>{t(incident.action)}</Heading>
-            {pending &&
-                (incident.action === "create" ||
-                    incident.action === "update") &&
+            {showsImpact &&
                 (isPartial(proposed?.effect) ? (
                     <Notice>{t("partialImpact")}</Notice>
                 ) : (
