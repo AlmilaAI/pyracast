@@ -27,12 +27,15 @@ def reminder_headers(language: str) -> dict[str, str]:
     }
 
 
-def reminder_footer(delivery: NotificationDelivery, plant: str) -> str:
-    region = delivery.schedule.region
+def reminder_footer_for(workspace_name: str, plant_name: str) -> str:
     return _(
         "Forecast email of %(plant)s in %(workspace)s. The workspace's administrators manage "
         "who receives it."
-    ) % {"workspace": region.tenant.name, "plant": plant}
+    ) % {"workspace": workspace_name, "plant": plant_name}
+
+
+def reminder_footer(delivery: NotificationDelivery, plant: str) -> str:
+    return reminder_footer_for(delivery.schedule.region.tenant.name, plant)
 
 
 def due_line(delivery: NotificationDelivery) -> str:

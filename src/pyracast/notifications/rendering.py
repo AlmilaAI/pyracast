@@ -158,12 +158,20 @@ def _data_line(slot_at: datetime | None, timezone: str) -> str:
 
 
 def render_no_forecast(
-    plant: MailIdentity, tomorrow: date, mail: ForecastMail, open_losses: tuple[str, ...] = ()
+    plant: MailIdentity,
+    tomorrow: date,
+    mail: ForecastMail,
+    open_losses: tuple[str, ...] = (),
+    *,
+    subject: str | None = None,
 ) -> dict[str, str]:
     label = plant.mail_plant()
+    resolved_subject = (
+        no_forecast_subject(plant, tomorrow, mail.edition) if subject is None else subject
+    )
     context = {
         **_loss_prompt(open_losses, mail),
-        "subject": no_forecast_subject(plant, tomorrow, mail.edition),
+        "subject": resolved_subject,
         "heading": text_heading(label),
         "workspace": workspace_line(plant),
         "kind": _("Generation forecast"),
@@ -175,25 +183,27 @@ def render_no_forecast(
         "footer": mail.footer,
     }
     return {
-        "subject": str(context["subject"]),
+        "subject": resolved_subject,
         "body": render_to_string("notifications/forecast.txt", context).strip(),
         "html": render_to_string("notifications/forecast.html", context),
     }
 
 
-def render_forecast(
+def _render_report_bodies(
+    report: ForecastReport,
     *,
-    prepared_at: datetime,
-    report_context: dict[str, object],
-    stale: bool,
     mail: ForecastMail,
-) -> dict[str, str]:
-    report = present_report(report_context, prepared_at=prepared_at, stale=stale)
+    subject: str | None = None,
+) -> tuple[dict[str, str], bool]:
     today, tomorrow = report.days
     if all(figure(day).gap == "missing" for day in report.days):
-        rendered = render_no_forecast(report, tomorrow.day, mail, report.open_losses)
-        return {"format": PreparedMessageFormat.XLSX, **rendered}
-    subject = _subject(report, figure(tomorrow), mail.edition)
+        return (
+            render_no_forecast(report, tomorrow.day, mail, report.open_losses, subject=subject),
+            True,
+        )
+    resolved_subject = (
+        _subject(report, figure(tomorrow), mail.edition) if subject is None else subject
+    )
     shared_slot = report.shared_slot_at
     days = [
         {
@@ -205,7 +215,7 @@ def render_forecast(
     label = report.mail_plant()
     template_context = {
         **_loss_prompt(report.open_losses, mail),
-        "subject": subject,
+        "subject": resolved_subject,
         "heading": text_heading(label),
         "workspace": workspace_line(report),
         "kind": _("Generation forecast"),
@@ -224,11 +234,44 @@ def render_forecast(
         "url": forecast_day_url(mail.plant_url, tomorrow.day),
         "footer": mail.footer,
     }
+    return (
+        {
+            "subject": resolved_subject,
+            "body": render_to_string("notifications/forecast.txt", template_context).strip(),
+            "html": render_to_string("notifications/forecast.html", template_context),
+        },
+        False,
+    )
+
+
+def render_forecast_bodies(
+    *,
+    prepared_at: datetime,
+    report_context: dict[str, object],
+    stale: bool,
+    mail: ForecastMail,
+    subject: str | None = None,
+) -> dict[str, str]:
+    report = present_report(report_context, prepared_at=prepared_at, stale=stale)
+    rendered, _no_forecast = _render_report_bodies(report, mail=mail, subject=subject)
+    return rendered
+
+
+def render_forecast(
+    *,
+    prepared_at: datetime,
+    report_context: dict[str, object],
+    stale: bool,
+    mail: ForecastMail,
+) -> dict[str, str]:
+    report = present_report(report_context, prepared_at=prepared_at, stale=stale)
+    rendered, no_forecast = _render_report_bodies(report, mail=mail)
+    if no_forecast:
+        return {"format": PreparedMessageFormat.XLSX, **rendered}
+    tomorrow = report.days[-1]
     return {
         "format": PreparedMessageFormat.XLSX,
-        "subject": subject,
-        "body": render_to_string("notifications/forecast.txt", template_context).strip(),
-        "html": render_to_string("notifications/forecast.html", template_context),
+        **rendered,
         "attachment_name": file_name(report, tomorrow.day, mail.edition),
         "attachment_base64": b64encode(build_workbook(report)).decode("ascii"),
     }
