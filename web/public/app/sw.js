@@ -1682,6 +1682,77 @@ function chartBar(value, x, width, kind, baseline, top) {
     return `<rect class="${kind}" x="${x.toFixed(2)}" y="${(baseline - height).toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}"></rect>`;
 }
 
+function sumHourTile(
+    ordered,
+    hourStart,
+    hourEnd,
+    { valueOf, sum, expectedDurationMs = null },
+) {
+    let cursor = hourStart;
+    const values = [];
+    for (const row of ordered) {
+        const startMs = Date.parse(row.start);
+        const endMs = Date.parse(row.end);
+        const val = valueOf(row);
+        if (
+            startMs !== cursor ||
+            endMs <= cursor ||
+            endMs > hourEnd ||
+            (expectedDurationMs !== null &&
+                endMs - startMs !== expectedDurationMs) ||
+            val === null
+        ) {
+            return { total: null, complete: false };
+        }
+        values.push(val);
+        cursor = endMs;
+    }
+    const complete = cursor === hourEnd && values.length > 0;
+    return { total: complete ? sum(values) : null, complete };
+}
+
+function groupQuarterHours(
+    rows,
+    dayStart,
+    dayEnd,
+    { valueOf, sum, expectedDurationMs = null },
+) {
+    const hourMs = 3_600_000;
+    const buckets = new Map();
+    for (const row of rows) {
+        const index = Math.floor((Date.parse(row.start) - dayStart) / hourMs);
+        const bucket = buckets.get(index);
+        if (bucket) bucket.push(row);
+        else buckets.set(index, [row]);
+    }
+    const groups = [];
+    for (const index of [...buckets.keys()].sort((a, b) => a - b)) {
+        const bucket = buckets.get(index);
+        const hourStart = dayStart + index * hourMs;
+        const hourEnd =
+            dayEnd != null
+                ? Math.min(hourStart + hourMs, dayEnd)
+                : hourStart + hourMs;
+        const ordered = [...bucket].sort(
+            (a, b) => Date.parse(a.start) - Date.parse(b.start),
+        );
+        const summary = sumHourTile(ordered, hourStart, hourEnd, {
+            valueOf,
+            sum,
+            expectedDurationMs,
+        });
+        groups.push({
+            start: hourStart,
+            end: hourEnd,
+            rows: bucket,
+            ordered,
+            total: summary.total,
+            complete: summary.complete,
+        });
+    }
+    return groups;
+}
+
 function productionDay(text, plant, day, format, language) {
     const unitFormat = unitFormatters(language, plant.displayUnits);
     const lines = [
@@ -1710,56 +1781,29 @@ function productionDay(text, plant, day, format, language) {
         lines.push(table(text, head, day.rows.map(rowHtml)));
         return lines.join("");
     }
-    const hourMs = 3_600_000;
     const dayStart = Date.parse(day.rows[0].start);
-    const buckets = new Map();
-    for (const row of day.rows) {
-        const index = Math.floor((Date.parse(row.start) - dayStart) / hourMs);
-        const bucket = buckets.get(index);
-        if (bucket) bucket.push(row);
-        else buckets.set(index, [row]);
-    }
-    const groups = [];
-    for (const [index, bucket] of buckets) {
-        const hourStart = dayStart + index * hourMs;
-        const hourEnd = hourStart + hourMs;
-        const ordered = [...bucket].sort(
-            (a, b) => Date.parse(a.start) - Date.parse(b.start),
-        );
-        let cursor = hourStart;
-        let totalWh = 0;
-        let validTile = true;
-        for (const row of ordered) {
-            const startMs = Date.parse(row.start);
-            const endMs = Date.parse(row.end);
-            if (
-                startMs !== cursor ||
-                endMs <= cursor ||
-                endMs > hourEnd ||
-                row.mwh === null ||
-                row.quality === "invalid"
-            ) {
-                validTile = false;
-                break;
-            }
-            totalWh += Math.round(row.mwh * 1e6);
-            cursor = endMs;
-        }
-        const complete = validTile && cursor === hourEnd;
-        const hourLabel = interval({ start: hourStart, end: hourEnd });
-        const totalDisplay = complete
-            ? `${unitFormat.hourly(totalWh / 1e6)} ${unitFormat.unit}`
+    const grouped = groupQuarterHours(day.rows, dayStart, null, {
+        valueOf: (row) =>
+            row.mwh === null || row.quality === "invalid" ? null : row.mwh,
+        sum: (values) =>
+            values.reduce(
+                (totalWh, value) => totalWh + Math.round(value * 1e6),
+                0,
+            ) / 1e6,
+    });
+    const groups = grouped.map((group) => {
+        const hourLabel = interval({ start: group.start, end: group.end });
+        const totalDisplay = group.complete
+            ? `${unitFormat.hourly(group.total)} ${unitFormat.unit}`
             : "—";
-        const flag = complete
+        const flag = group.complete
             ? ""
             : ` <span class="hour-flag">${escape(text.incompleteHour)}</span>`;
-        groups.push(
-            `<details class="hour-group">
+        return `<details class="hour-group">
 <summary><span class="hour-label">${escape(hourLabel)}</span><span class="hour-total">${escape(totalDisplay)}</span>${flag}</summary>
-${tableBlock(text.quarterValues, head, bucket.map(rowHtml), `${text.quarterValues} · ${hourLabel}`)}
-</details>`,
-        );
-    }
+${tableBlock(text.quarterValues, head, group.rows.map(rowHtml), `${text.quarterValues} · ${hourLabel}`)}
+</details>`;
+    });
     lines.push(
         `<details class="interval-values" open>
 <summary>${escape(text.intervalValues)}</summary>

@@ -1,6 +1,7 @@
 import type { components } from "@/lib/schema";
 import { ApiError } from "@/lib/api/errors";
 import type { ThousandsDotIssue } from "@/lib/format/number";
+import { groupByElapsedHour, sumCompleteHour } from "@/lib/intervals";
 import type { Quality } from "@/lib/production";
 
 export type History = components["schemas"]["ProductionHistoryOutput"];
@@ -135,19 +136,14 @@ export type ProductionGroup =
 export function groupIntervals(intervals: Interval[]): ProductionGroup[] {
     if (intervals.length === 0) return [];
     const dayStartMs = Date.parse(intervals[0]!.starts_at);
-    const buckets = new Map<number, Interval[]>();
-    for (const row of intervals) {
-        const index = Math.floor(
-            (Date.parse(row.starts_at) - dayStartMs) / HOUR_MS,
-        );
-        const bucket = buckets.get(index);
-        if (bucket) bucket.push(row);
-        else buckets.set(index, [row]);
-    }
+    const buckets = groupByElapsedHour(intervals, {
+        dayStartMs,
+        startOf: (row) => Date.parse(row.starts_at),
+    });
     const groups: ProductionGroup[] = [];
-    for (const [index, bucket] of buckets) {
-        if (!bucket.some(isQuarterInterval)) {
-            for (const row of bucket) {
+    for (const bucket of buckets) {
+        if (!bucket.rows.some(isQuarterInterval)) {
+            for (const row of bucket.rows) {
                 groups.push({
                     kind: "interval",
                     key: intervalKey(row),
@@ -158,51 +154,48 @@ export function groupIntervals(intervals: Interval[]): ProductionGroup[] {
             }
             continue;
         }
-        const hourStartMs = dayStartMs + index * HOUR_MS;
-        const hourEndMs = hourStartMs + HOUR_MS;
-        const starts_at = new Date(hourStartMs).toISOString();
-        const ends_at = new Date(hourEndMs).toISOString();
-        const ordered = [...bucket].sort(
-            (a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at),
+        const starts_at = new Date(bucket.startMs).toISOString();
+        const ends_at = new Date(bucket.endMs).toISOString();
+        const { total, complete } = sumCompleteHour(
+            bucket.rows,
+            bucket.startMs,
+            bucket.endMs,
+            {
+                startOf: (row) => Date.parse(row.starts_at),
+                endOf: (row) => Date.parse(row.ends_at),
+                valueOf: (row) =>
+                    row.effective == null || row.effective.quality === "invalid"
+                        ? null
+                        : row.effective.energy_mwh,
+                sum: (values) =>
+                    values.reduce(
+                        (totalWh, value) => totalWh + Math.round(value * 1e6),
+                        0,
+                    ) / 1e6,
+            },
         );
-        let cursor = hourStartMs;
-        let totalWh = 0;
-        let validTile = true;
-        for (const row of ordered) {
-            const startMs = Date.parse(row.starts_at);
-            const endMs = Date.parse(row.ends_at);
-            if (
-                startMs !== cursor ||
-                endMs <= cursor ||
-                endMs > hourEndMs ||
-                row.effective == null ||
-                row.effective.quality === "invalid"
-            ) {
-                validTile = false;
-                break;
-            }
-            totalWh += Math.round(row.effective.energy_mwh * 1e6);
-            cursor = endMs;
-        }
-        const complete = validTile && cursor === hourEndMs;
         groups.push({
             kind: "hour",
             key: `${starts_at}/${ends_at}`,
             starts_at,
             ends_at,
-            rows: bucket,
-            totalMwh: complete ? totalWh / 1e6 : null,
+            rows: bucket.rows,
+            totalMwh: total,
             complete,
-            missingCount: bucket.filter((r) => r.effective == null).length,
-            hasInvalid: bucket.some((r) => r.effective?.quality === "invalid"),
-            hasOutage: bucket.some((r) => r.effective?.quality === "outage"),
-            hasCurtailed: bucket.some(
+            missingCount: bucket.rows.filter((r) => r.effective == null).length,
+            hasInvalid: bucket.rows.some(
+                (r) => r.effective?.quality === "invalid",
+            ),
+            hasOutage: bucket.rows.some(
+                (r) => r.effective?.quality === "outage",
+            ),
+            hasCurtailed: bucket.rows.some(
                 (r) => r.effective?.quality === "curtailed",
             ),
-            hasProvisional: bucket.some(
+            hasProvisional: bucket.rows.some(
                 (r) => r.effective?.provisional === true,
             ),
-            hasPending: bucket.some((r) => r.pending_request_id != null),
+            hasPending: bucket.rows.some((r) => r.pending_request_id != null),
         });
     }
     return groups;
