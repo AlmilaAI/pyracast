@@ -1,3 +1,4 @@
+import logging
 from collections import Counter
 from datetime import datetime, timedelta
 from typing import Any
@@ -5,6 +6,7 @@ from typing import Any
 from django.db import OperationalError, transaction
 from django.db.models import Exists, Max, OuterRef, Q
 
+from pyracast.background.failures import isolate
 from pyracast.background.lease import claimable
 from pyracast.incidents.models import IncidentRevision
 from pyracast.plants.models import (
@@ -20,8 +22,10 @@ from pyracast.plants.models import (
     active_plant,
 )
 
-from .forecast_update_scope import CallKey, assess_plant_due_calls
+from .forecast_update_scope import CallKey, assess_plant_calls
 from .runtime import lock_plant_for_forecast
+
+logger = logging.getLogger(__name__)
 
 FORWARD_OVERDUE_AFTER = timedelta(minutes=30)
 BACKGROUND_OVERDUE_AFTER = timedelta(hours=24)
@@ -57,8 +61,9 @@ def _plant_watermark(plant_id: int) -> tuple[int | None, int | None, int | None]
 def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
     seen_dirty = plant.forecast_updates_dirty_since
     seen_watermark = _plant_watermark(plant.pk)
-    due_calls = assess_plant_due_calls(plant, now)
-    due_by_key = {item.call_key: item for item in due_calls}
+    assessment = assess_plant_calls(plant, now)
+    due_by_key = {item.call_key: item for item in assessment.due}
+    refused_by_key = {item.call_key: item for item in assessment.refused}
 
     try:
         with transaction.atomic():
@@ -202,8 +207,83 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                         )
                     wrote = True
 
+            for key, refusal in refused_by_key.items():
+                for issue_id, target_day in refusal.issue_dates:
+                    _, created_refusal = MethodIssueRefusal.objects.get_or_create(
+                        issue_id=issue_id,
+                        call_fingerprint=refusal.target_call_fingerprint,
+                        defaults={
+                            "plant": locked,
+                            "day_fingerprint": refusal.day_fingerprints[target_day],
+                            "reason": refusal.reason,
+                            "detail": refusal.detail,
+                            "recorded_at": now,
+                        },
+                    )
+                    if created_refusal:
+                        wrote = True
+                existing = existing_by_key.get(key)
+                if existing is None:
+                    ForecastUpdateState.objects.create(
+                        plant=locked,
+                        reference_at=key.reference_at,
+                        slot_at=key.slot_at,
+                        call_scope=key.call_scope,
+                        lane=refusal.lane,
+                        priority_band=refusal.priority_band,
+                        focus_date=refusal.focus_date,
+                        automatic_candidate=refusal.automatic_candidate,
+                        target_call_fingerprint=refusal.target_call_fingerprint,
+                        due_since=base_due_since,
+                        status=ForecastUpdateStatus.REFUSED,
+                        available_at=now,
+                        last_error=refusal.reason.value,
+                        settled_at=now,
+                    )
+                    wrote = True
+                elif (
+                    existing.status == ForecastUpdateStatus.REFUSED
+                    and existing.target_call_fingerprint == refusal.target_call_fingerprint
+                    and existing.last_error == refusal.reason.value
+                ) or (
+                    existing.status == ForecastUpdateStatus.RUNNING
+                    and existing.lease_expires_at is not None
+                    and existing.lease_expires_at > now
+                ):
+                    continue
+                else:
+                    existing.lane = refusal.lane
+                    existing.priority_band = refusal.priority_band
+                    existing.focus_date = refusal.focus_date
+                    existing.automatic_candidate = refusal.automatic_candidate
+                    existing.target_call_fingerprint = refusal.target_call_fingerprint
+                    existing.status = ForecastUpdateStatus.REFUSED
+                    existing.available_at = now
+                    existing.dispatched_at = None
+                    existing.lease_token = None
+                    existing.lease_expires_at = None
+                    existing.last_error = refusal.reason.value
+                    existing.settled_at = now
+                    existing.save(
+                        update_fields=(
+                            "lane",
+                            "priority_band",
+                            "focus_date",
+                            "automatic_candidate",
+                            "target_call_fingerprint",
+                            "status",
+                            "available_at",
+                            "dispatched_at",
+                            "lease_token",
+                            "lease_expires_at",
+                            "last_error",
+                            "settled_at",
+                        )
+                    )
+                    wrote = True
+
             for key, existing in existing_by_key.items():
-                if key in due_by_key:
+                if key in due_by_key or key in refused_by_key:
                     continue
                 if existing.status == ForecastUpdateStatus.RUNNING and (
                     existing.lease_expires_at is not None and existing.lease_expires_at > now
@@ -234,11 +314,15 @@ def reconcile_forecast_updates(now: datetime) -> bool:
         .select_related("region", "current_configuration")
         .order_by("pk")
     )
-    wrote = False
-    for plant in plants:
-        if _reconcile_one_plant(plant, now):
-            wrote = True
-    return wrote
+    results = isolate(
+        plants,
+        lambda plant: _reconcile_one_plant(plant, now),
+        logger=logger,
+        event="forecast_update_reconcile_failed",
+        name=lambda plant: str(plant.pk),
+        back_off=lambda _plant: None,
+    )
+    return any(results)
 
 
 def overdue_forecast_update_region_ids(now: datetime) -> list[int]:

@@ -1,6 +1,6 @@
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime
-from typing import cast
+from typing import Protocol, cast
 
 from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
@@ -25,7 +25,16 @@ from pyracast.plants.production import plant_today, production_total
 from pyracast.regions.models import Region
 
 FORECAST_DAYS = range(-366, 3)
-type PendingCallsReader = Callable[[Plant, datetime], Collection[tuple[datetime, datetime, str]]]
+
+
+class PendingCallsReader(Protocol):
+    def __call__(
+        self,
+        plant: Plant,
+        now: datetime,
+        *,
+        target_dates: Iterable[date] | None = None,
+    ) -> Collection[tuple[datetime, datetime, str]]: ...
 
 
 def _forecast_update_payload(
@@ -118,7 +127,7 @@ def plant_outlook(
             raise ValidationError({"selection_mode": [UNEXPECTED]})
         with stored_data("plant", plant.pk, target_date, "outlook"):
             extra_pending = (
-                set(pending_calls(plant, now))
+                set(pending_calls(plant, now, target_dates=(target_date,)))
                 if pending_calls is not None and plant.forecast_updates_dirty_since is not None
                 else set()
             )

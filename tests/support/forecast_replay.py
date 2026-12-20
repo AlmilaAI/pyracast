@@ -299,8 +299,10 @@ def history_hours(inputs: MethodInput, day: date) -> set[datetime]:
     return {hour.start for hour in inputs.meter if start <= hour.start < end}
 
 
-def replay_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> ReplayPlant:
-    system, plant = neutral_plant(monkeypatch)
+def replay_plant(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, *, label: str = ""
+) -> ReplayPlant:
+    system, plant = neutral_plant(monkeypatch, label=label)
     facts = enroll(system, plant, monkeypatch, rows=FACTS)
     configuration = plant.current_configuration
     assert configuration is not None

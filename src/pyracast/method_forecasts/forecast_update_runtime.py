@@ -12,6 +12,7 @@ from pyracast.background.admission import try_forward_update_lock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, owns, release, take
+from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.irradiance import local_day_bounds
@@ -332,22 +333,21 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                         "weather_missing",
                     )
 
-            call = recorded_call(rep, capacity=current_cap)
-            call_records = pinned_incidents(plant.pk, list(due.incident_revision_ids))
-            if not has_complete_pre_exclusion_meter_pin(rep) and not _covers(
-                _stops(call_records), _stops_at_slot(rep), call.window
-            ):
-                raise _PermanentRefusalError(
-                    ForecastUpdateRefusalReason.INPUTS_MISMATCHED, "incomplete_meter_pin"
-                )
-
             max_meter_end, _ = local_day_bounds(min(due.target_days), zone)
             try:
+                call = recorded_call(rep, capacity=current_cap)
+                call_records = pinned_incidents(plant.pk, list(due.incident_revision_ids))
+                if not has_complete_pre_exclusion_meter_pin(rep) and not _covers(
+                    _stops(call_records), _stops_at_slot(rep), call.window
+                ):
+                    raise _PermanentRefusalError(
+                        ForecastUpdateRefusalReason.INPUTS_MISMATCHED, "incomplete_meter_pin"
+                    )
                 prepared = call.prepare(
                     incident_revision_ids=list(due.incident_revision_ids),
                     max_meter_end=max_meter_end,
                 )
-            except (KeyError, TypeError, ValueError) as exc:
+            except (KeyError, TypeError, ValueError, LookupError, DamagedStoredDataError) as exc:
                 raise _PermanentRefusalError(
                     ForecastUpdateRefusalReason.INPUTS_MISMATCHED, type(exc).__name__
                 ) from exc

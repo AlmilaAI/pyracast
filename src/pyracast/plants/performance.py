@@ -172,7 +172,7 @@ def production_comparison(
 
     with stored_data("plant", plant.pk, first, "comparison"):
         extra_pending = (
-            pending_calls(plant, now)
+            pending_calls(plant, now, target_dates=tuple(production_totals))
             if pending_calls is not None and plant.forecast_updates_dirty_since is not None
             else ()
         )

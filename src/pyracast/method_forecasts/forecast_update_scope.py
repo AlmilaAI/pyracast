@@ -1,5 +1,6 @@
 import hashlib
 import itertools
+import logging
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -7,8 +8,9 @@ from datetime import UTC, date, datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
+from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.irradiance import local_day_bounds
@@ -23,6 +25,7 @@ from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.models import (
     ForecastUpdateCallScope,
     ForecastUpdateLane,
+    ForecastUpdateRefusalReason,
     IssueVersionReason,
     MethodIssue,
     MethodIssueOrigin,
@@ -34,9 +37,11 @@ from pyracast.plants.models import (
 )
 
 from .assemble import canonical_json, horizons, slot_day
-from .inputs import meter_window, pinned_ids, pins_reads, recorded_call
+from .inputs import RecordedCall, meter_window, pinned_ids, pins_reads, recorded_call
 
+logger = logging.getLogger(__name__)
 PAST_TRAINING_TAIL_DAYS = 31
+_MALFORMED_EVIDENCE_ERRORS = (KeyError, TypeError, ValueError, LookupError, DamagedStoredDataError)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +65,26 @@ class DueCall:
     day_fingerprints: Mapping[date, str]
     incident_revision_ids: tuple[int, ...]
     capacity: PlantCapacity
+
+
+@dataclass(frozen=True, slots=True)
+class RefusedCall:
+    call_key: CallKey
+    lane: str
+    priority_band: int
+    focus_date: date
+    automatic_candidate: bool
+    target_call_fingerprint: str
+    day_fingerprints: Mapping[date, str]
+    issue_dates: tuple[tuple[int, date], ...]
+    reason: ForecastUpdateRefusalReason
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class PlantAssessment:
+    due: tuple[DueCall, ...]
+    refused: tuple[RefusedCall, ...]
 
 
 def call_scope_for_issue(issue: MethodIssue, zone: str) -> str:
@@ -380,36 +405,111 @@ def _direct_day_changed(
     return before_partial != after_partial
 
 
-def assess_plant_due_calls(
+def _validate_call_evidence(call_issues: Sequence[MethodIssue]) -> tuple[RecordedCall, ...]:
+    validated: list[RecordedCall] = []
+    for row in call_issues:
+        if not isinstance(row.inputs, dict):
+            raise TypeError("Recorded inputs are not an object.")
+        call = recorded_call(row)
+        if call.as_of.utcoffset() is None:
+            raise ValueError("Recorded as_of has no UTC offset.")
+        if call.meter_known_by is not None and call.meter_known_by.utcoffset() is None:
+            raise ValueError("Recorded meter_known_by has no UTC offset.")
+        meter_window(call.site, call.meter_known_by)
+        validated.append(call)
+    return tuple(validated)
+
+
+def _safe_refused_call(
+    key: CallKey,
+    call_issues: Sequence[MethodIssue],
+    *,
+    current_cap_rows: Sequence[Row],
+    current_incidents: Sequence[IncidentEvidence],
+    zone: str,
+    today: date,
+    reason: ForecastUpdateRefusalReason,
+    detail: str,
+) -> RefusedCall:
+    rep = call_issues[0]
+    target_days = tuple(sorted({row.target_date for row in call_issues}))
+    max_meter_end, _ = local_day_bounds(min(target_days), zone)
+    effective_meter_end = min(max_meter_end, rep.reference_at)
+    target_fp = call_fingerprint(
+        key,
+        target_days,
+        capacity_rows_list=current_cap_rows,
+        history_from=rep.facts.history_from,
+        incidents=current_incidents,
+        effective_meter_end=effective_meter_end,
+        zone=zone,
+    )
+    day_fps = {
+        row.target_date: day_fingerprint(
+            row.target_date,
+            capacity_rows_list=current_cap_rows,
+            history_from=rep.facts.history_from,
+            incidents=current_incidents,
+            zone=zone,
+        )
+        for row in call_issues
+    }
+    focus_date = max(target_days)
+    is_forward = focus_date >= today
+    lane = ForecastUpdateLane.FORWARD if is_forward else ForecastUpdateLane.BACKGROUND
+    priority_band = 0 if is_forward else 2
+    auto_candidate = any(_is_automatic_candidate(row, zone) for row in call_issues)
+    return RefusedCall(
+        call_key=key,
+        lane=lane,
+        priority_band=priority_band,
+        focus_date=focus_date,
+        automatic_candidate=auto_candidate,
+        target_call_fingerprint=target_fp,
+        day_fingerprints=day_fps,
+        issue_dates=tuple((row.pk, row.target_date) for row in call_issues),
+        reason=reason,
+        detail=detail[:200],
+    )
+
+
+def assess_plant_calls(
     plant: Plant,
     now: datetime,
     *,
     today_date: date | None = None,
     target_dates: Iterable[date] | None = None,
-) -> list[DueCall]:
+) -> PlantAssessment:
     if plant.current_configuration is None:
-        return []
+        return PlantAssessment((), ())
     current_cap = latest_capacity(plant.pk, as_of=now)
     if current_cap is None:
-        return []
+        return PlantAssessment((), ())
     current_cap_rows = capacity_rows(current_cap)
     zone = plant.region.timezone
     today = now.astimezone(ZoneInfo(zone)).date() if today_date is None else today_date
 
-    issues_qs = (
-        eligible_live_issues(plant)
-        .select_related("configuration", "facts", "capacity")
-        .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
-        .order_by("reference_at", "slot_at", "target_date", "pk")
-    )
+    base_qs = eligible_live_issues(plant)
     if target_dates is not None:
         wanted = set(target_dates)
         if not wanted:
-            return []
-        issues_qs = issues_qs.filter(target_date__in=wanted)
-    issues = list(issues_qs)
+            return PlantAssessment((), ())
+        pairs = list(
+            base_qs.filter(target_date__in=wanted).values_list("reference_at", "slot_at").distinct()
+        )
+        if not pairs:
+            return PlantAssessment((), ())
+        pair_filter = Q()
+        for ref_at, slot_at in pairs:
+            pair_filter |= Q(reference_at=ref_at, slot_at=slot_at)
+        base_qs = base_qs.filter(pair_filter)
+    issues = list(
+        base_qs.select_related("configuration", "facts", "capacity")
+        .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
+        .order_by("reference_at", "slot_at", "target_date", "pk")
+    )
     if not issues:
-        return []
+        return PlantAssessment((), ())
 
     issue_ids = [row.pk for row in issues]
     versions_by_issue: dict[int, list[MethodIssueVersion]] = defaultdict(list)
@@ -445,10 +545,35 @@ def assess_plant_due_calls(
         grouped[call_key_for_issue(row, zone)].append(row)
 
     due: list[DueCall] = []
+    refused: list[RefusedCall] = []
     for key, call_issues in grouped.items():
         rep = call_issues[0]
-        target_days = _recorded_target_days(call_issues, zone)
-        effective_meter_end = _call_effective_meter_end(rep, target_days, zone)
+        try:
+            _validate_call_evidence(call_issues)
+            target_days = _recorded_target_days(call_issues, zone)
+            effective_meter_end = _call_effective_meter_end(rep, target_days, zone)
+        except _MALFORMED_EVIDENCE_ERRORS as exc:
+            logger.warning(
+                "forecast_update_malformed_evidence plant_id=%s call_scope=%s slot_at=%s "
+                "error_type=%s",
+                plant.pk,
+                key.call_scope,
+                key.slot_at.isoformat(),
+                type(exc).__name__,
+            )
+            refused.append(
+                _safe_refused_call(
+                    key,
+                    call_issues,
+                    current_cap_rows=current_cap_rows,
+                    current_incidents=current_incidents,
+                    zone=zone,
+                    today=today,
+                    reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
+                    detail=f"malformed_recorded_inputs:{type(exc).__name__}",
+                )
+            )
+            continue
 
         if rep.capacity_id not in cap_rows_cache:
             cap_rows_cache[rep.capacity_id] = capacity_rows(rep.capacity)
@@ -482,15 +607,56 @@ def assess_plant_due_calls(
         call_history_start, _ = local_day_bounds(call_first, zone)
         _, call_target_end = local_day_bounds(max(target_days), zone)
 
-        as_issued_incidents = _baseline_incidents_for_call(
-            plant.pk,
-            rep,
-            None,
-            history_start_at=call_history_start,
-            target_end_at=call_target_end,
-            effective_meter_end=effective_meter_end,
-            revision_cache=revision_cache,
-        )
+        try:
+            as_issued_incidents = _baseline_incidents_for_call(
+                plant.pk,
+                rep,
+                None,
+                history_start_at=call_history_start,
+                target_end_at=call_target_end,
+                effective_meter_end=effective_meter_end,
+                revision_cache=revision_cache,
+            )
+            # Baseline for scope/priority/reason is the served state (latest version or as-issued).
+            if rep_version is not None:
+                if rep_version.capacity_id not in cap_rows_cache:
+                    cap_rows_cache[rep_version.capacity_id] = capacity_rows(rep_version.capacity)
+                baseline_cap_rows = cap_rows_cache[rep_version.capacity_id]
+                baseline_incidents = _baseline_incidents_for_call(
+                    plant.pk,
+                    rep,
+                    rep_version,
+                    history_start_at=call_history_start,
+                    target_end_at=call_target_end,
+                    effective_meter_end=effective_meter_end,
+                    revision_cache=revision_cache,
+                )
+            else:
+                baseline_cap_rows = issue_cap_rows
+                baseline_incidents = as_issued_incidents
+        except _MALFORMED_EVIDENCE_ERRORS as exc:
+            logger.warning(
+                "forecast_update_malformed_evidence plant_id=%s call_scope=%s slot_at=%s "
+                "error_type=%s",
+                plant.pk,
+                key.call_scope,
+                key.slot_at.isoformat(),
+                type(exc).__name__,
+            )
+            refused.append(
+                _safe_refused_call(
+                    key,
+                    call_issues,
+                    current_cap_rows=current_cap_rows,
+                    current_incidents=current_incidents,
+                    zone=zone,
+                    today=today,
+                    reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
+                    detail=f"malformed_recorded_inputs:{type(exc).__name__}",
+                )
+            )
+            continue
+
         as_issued_fp = call_fingerprint(
             key,
             target_days,
@@ -502,24 +668,6 @@ def assess_plant_due_calls(
         )
         if all(ver is None for ver in latest_versions) and target_fp == as_issued_fp:
             continue
-
-        # Baseline for scope/priority/reason is the served state (latest version or as-issued).
-        if rep_version is not None:
-            if rep_version.capacity_id not in cap_rows_cache:
-                cap_rows_cache[rep_version.capacity_id] = capacity_rows(rep_version.capacity)
-            baseline_cap_rows = cap_rows_cache[rep_version.capacity_id]
-            baseline_incidents = _baseline_incidents_for_call(
-                plant.pk,
-                rep,
-                rep_version,
-                history_start_at=call_history_start,
-                target_end_at=call_target_end,
-                effective_meter_end=effective_meter_end,
-                revision_cache=revision_cache,
-            )
-        else:
-            baseline_cap_rows = issue_cap_rows
-            baseline_incidents = as_issued_incidents
 
         direct_changed_days = [
             day
@@ -625,7 +773,19 @@ def assess_plant_due_calls(
                 capacity=current_cap,
             )
         )
-    return due
+    return PlantAssessment(tuple(due), tuple(refused))
+
+
+def assess_plant_due_calls(
+    plant: Plant,
+    now: datetime,
+    *,
+    today_date: date | None = None,
+    target_dates: Iterable[date] | None = None,
+) -> list[DueCall]:
+    return list(
+        assess_plant_calls(plant, now, today_date=today_date, target_dates=target_dates).due
+    )
 
 
 def due_call_keys(

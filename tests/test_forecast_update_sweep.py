@@ -248,3 +248,120 @@ def test_reconcile_reclaims_expired_lease_updates_running_and_clears_reverted_wo
     rp.at(cancel_at + timedelta(seconds=10))
     assert reconcile_forecast_updates(cancel_at + timedelta(seconds=10)) is True
     assert not ForecastUpdateState.objects.filter(pk=state.pk).exists()
+
+
+def test_malformed_recorded_evidence_is_isolated_at_call_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from django.test import Client
+
+    from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+    from pyracast.plants.models import (
+        ForecastUpdateRefusalReason,
+        ForecastUpdateState,
+        ForecastUpdateStatus,
+        MethodIssue,
+        MethodIssueRefusal,
+    )
+    from tests.support.forecast_replay import rewrite, without
+
+    rp1 = _setup(monkeypatch, settings)
+    # Issue a second morning slot on plant 1 whose recorded manifest lacks "site" and read pins.
+    second_slot = LIVE_SLOT + timedelta(days=1)
+    rp1.named_runs(
+        FIRST + timedelta(days=2),
+        (Member.ICON_GLOBAL, Member.GFS),
+        second_slot - timedelta(hours=1),
+    )
+    rp1.morning(second_slot)
+    malformed_issues = list(
+        MethodIssue.objects.filter(
+            plant=rp1.plant, slot_at=second_slot, target_date__gt=second_slot.date()
+        ).order_by("pk")
+    )
+    assert malformed_issues
+    for row in malformed_issues:
+        rewrite(
+            row,
+            inputs=without(dict(row.inputs), "site", "incident_revision_ids", "facts_sha256"),
+        )
+    valid_issues = list(
+        MethodIssue.objects.filter(plant=rp1.plant)
+        .exclude(pk__in=[row.pk for row in malformed_issues])
+        .order_by("pk")
+    )
+    assert valid_issues
+
+    # Second dirty plant with a valid live call that must still be reconciled.
+    rp2 = replay_plant(monkeypatch, settings, label="second")
+    rp2.register()
+    count_stations(rp2.plant, rp2.system.admin, LIVE_SLOT - timedelta(days=5), count=10)
+    for day in HISTORY_DAYS:
+        rp2.meters(day, kind="realtime_generation", value="20")
+    rp2.morning(LIVE_SLOT)
+
+    # Dirty both plants with a partial outage.
+    save_at = second_slot + timedelta(hours=1)
+    start, _ = local_day_bounds(FIRST, ZONE)
+    rp1.outage(start, None, recorded_at=save_at, effect="reduced_capacity", panels_mw=60.0)
+    rp2.outage(start, None, recorded_at=save_at, effect="reduced_capacity", panels_mw=60.0)
+
+    # Before reconciliation, customer reads on plant 1 must never 500 for either day.
+    read_at = save_at + timedelta(seconds=5)
+    rp1.at(read_at)
+    client = Client()
+    client.force_login(rp1.system.member)
+    base = (
+        f"/api/tenants/{rp1.system.tenant.pk}/regions/{rp1.system.region.pk}"
+        f"/plants/{rp1.plant.pk}/forecast/"
+    )
+    valid_resp = client.get(base, {"date": FIRST.isoformat()})
+    assert valid_resp.status_code == 200, valid_resp.content
+    assert valid_resp.json()["forecast_update"]["state"] == "updating"
+
+    malformed_day = (FIRST + timedelta(days=2)).isoformat()
+    malformed_resp = client.get(base, {"date": malformed_day})
+    assert malformed_resp.status_code == 200, malformed_resp.content
+
+    # Reconciliation isolates only the malformed call and continues to plant 2.
+    sweep_at = save_at + timedelta(minutes=1)
+    rp1.at(sweep_at)
+    assert reconcile_forecast_updates(sweep_at) is True
+
+    rp1.plant.refresh_from_db()
+    rp2.plant.refresh_from_db()
+    assert rp1.plant.forecast_updates_dirty_since is None
+    assert rp2.plant.forecast_updates_dirty_since is None
+
+    p1_valid_states = list(ForecastUpdateState.objects.filter(plant=rp1.plant, slot_at=LIVE_SLOT))
+    assert p1_valid_states
+    assert all(s.status == ForecastUpdateStatus.PENDING for s in p1_valid_states)
+
+    p1_malformed_states = list(
+        ForecastUpdateState.objects.filter(plant=rp1.plant, slot_at=second_slot, call_scope="ahead")
+    )
+    assert len(p1_malformed_states) == 1
+    assert p1_malformed_states[0].status == ForecastUpdateStatus.REFUSED
+    assert p1_malformed_states[0].last_error == ForecastUpdateRefusalReason.INPUTS_MISMATCHED
+    p1_second_today = ForecastUpdateState.objects.get(
+        plant=rp1.plant, slot_at=second_slot, call_scope="today"
+    )
+    assert p1_second_today.status == ForecastUpdateStatus.PENDING
+
+    refused_issue_ids = set(
+        MethodIssueRefusal.objects.filter(
+            plant=rp1.plant, reason=ForecastUpdateRefusalReason.INPUTS_MISMATCHED
+        ).values_list("issue_id", flat=True)
+    )
+    assert refused_issue_ids == {row.pk for row in malformed_issues}
+
+    p2_states = list(ForecastUpdateState.objects.filter(plant=rp2.plant))
+    assert p2_states
+    assert all(s.status == ForecastUpdateStatus.PENDING for s in p2_states)
+
+    # After reconciliation, both customer reads still answer and the malformed day shows failed.
+    assert client.get(base, {"date": FIRST.isoformat()}).status_code == 200
+    after_malformed = client.get(base, {"date": malformed_day})
+    assert after_malformed.status_code == 200, after_malformed.content
+    assert after_malformed.json()["forecast_update"]["state"] == "failed"
