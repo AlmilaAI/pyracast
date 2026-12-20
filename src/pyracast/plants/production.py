@@ -144,13 +144,18 @@ def _slots(
     result = []
     hours = _quarter_hours(rows, start)
     cursor = start
+    index = 0
+    count = len(rows)
     while cursor < end:
         if cursor in hours:
             finish = cursor + timedelta(hours=1)
         elif native_intervals:
-            following = next((row for row in rows if row.starts_at >= cursor), None)
+            while index < count and rows[index].starts_at < cursor:
+                index += 1
+            following = rows[index] if index < count else None
             if following is not None and following.starts_at == cursor:
                 finish = following.ends_at
+                index += 1
             else:
                 next_hour = start + timedelta(hours=(cursor - start) // timedelta(hours=1) + 1)
                 finish = min(end, next_hour, following.starts_at if following else end)

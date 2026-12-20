@@ -617,13 +617,13 @@ def _hour_span(rows: list[PreparedChange]) -> tuple[datetime, datetime]:
     return start, end + timedelta(hours=1) if end < last else end
 
 
-def effective_manual_after_changes(
+def _project_manual_state(
     configuration: PlantConfiguration,
     start: datetime,
     end: datetime,
     now: datetime,
     prepared: list[PreparedChange],
-) -> list[ProductionObservation]:
+) -> tuple[list[ProductionObservation], list[ProductionObservation], list[ProductionObservation]]:
     floor = unbound_observation_floor(configuration.plant_id, now)
     replaced = {row.previous.pk for row in prepared if row.previous is not None}
     heads = observation_heads(cutoff=now)
@@ -672,10 +672,38 @@ def effective_manual_after_changes(
         for row in prepared
         if not row.reverted
     ]
-    effective = run_values(
-        [*existing, *boundary_active, *pending], configuration.code_run, unbound_floor=floor
+    all_rows = [*existing, *boundary_active, *pending]
+    post_active = sorted(
+        (row for row in all_rows if row.code_run == configuration.code_run and not row.is_reverted),
+        key=lambda row: (row.starts_at, row.pk or 0),
     )
-    return [row for row in effective if row.starts_at < end and row.ends_at > start]
+    eligible_run0 = (
+        sorted(
+            (
+                row
+                for row in existing
+                if row.code_run == 0
+                and (floor is None or row.starts_at >= floor)
+                and not row.is_reverted
+            ),
+            key=lambda row: (row.starts_at, row.pk or 0),
+        )
+        if configuration.code_run > 0
+        else []
+    )
+    post_effective_manual = run_values(all_rows, configuration.code_run, unbound_floor=floor)
+    return post_active, eligible_run0, post_effective_manual
+
+
+def effective_manual_after_changes(
+    configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    now: datetime,
+    prepared: list[PreparedChange],
+) -> list[ProductionObservation]:
+    _, _, post_effective_manual = _project_manual_state(configuration, start, end, now, prepared)
+    return [row for row in post_effective_manual if row.starts_at < end and row.ends_at > start]
 
 
 def production_change_warnings(
