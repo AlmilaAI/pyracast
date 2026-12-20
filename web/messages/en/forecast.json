@@ -159,6 +159,8 @@
         "saving": "Saving…",
         "cancel": "Cancel",
         "invalid_energy": "Enter zero or a positive value in {unit}.",
+        "whole_energy_only": "Enter a whole number in {unit}.",
+        "too_many_decimals": "Enter at most {decimals, plural, one {1 decimal place} other {# decimal places}} in {unit}.",
         "saved": "Saved.",
         "reverted": "Entered value removed.",
         "reload_values": "Reload current values",

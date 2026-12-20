@@ -8,7 +8,8 @@ export type CsvUnits = Pick<
     "energy" | "power" | "dc_power" | "ac_power"
 >;
 
-export type CsvValue = string | number | null;
+export type CsvValue =
+    string | number | { kind: "number"; text: string } | null;
 
 export type CsvColumn =
     | "workspace"
@@ -101,6 +102,7 @@ export type CsvTexts = {
 export function readable(file: CsvExport, texts: CsvTexts) {
     const value = (cell: CsvCell): CsvValue => {
         if (cell === null || typeof cell !== "object") return cell;
+        if (cell.kind === "number") return cell;
         if (cell.kind === "identity")
             return namedWithId(cell.name, cell.id, texts.column(cell.column));
         return texts.text(cell);
@@ -132,6 +134,7 @@ function guarded(value: string): boolean {
 function cell(value: CsvValue): string {
     if (value === null) return "";
     if (typeof value === "number") return fileNumber(value);
+    if (typeof value === "object") return value.text;
     // Quoting alone does not stop a spreadsheet from evaluating a leading formula character.
     const safe = guarded(value) ? `'${value}` : value;
     return `"${safe.replaceAll('"', '""')}"`;

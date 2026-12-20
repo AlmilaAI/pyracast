@@ -7,6 +7,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 from openpyxl.compat import safe_string
 
+from pyracast.plants.display_units import round_energy_decimal
 from pyracast.plants.report_identity import ReportIdentity, export_stem
 
 
@@ -37,12 +38,12 @@ def utc_offset(moment: datetime) -> str:
 
 
 def energy_number(value: float, *, scale: int = 1, decimals: int = 2) -> str:
-    """Half up from the number the workbook cell stores, as Excel displays that cell."""
-    rounded = _rounded_number(value, scale, decimals)
+    """Half away from zero from the exact decimal value, matching workbook and screens."""
+    rounded = round_energy_decimal(value, scale=scale, decimals=decimals)
     return number_format(rounded, decimal_pos=decimals, force_grouping=True)
 
 
-def _rounded_number(value: float, scale: int, decimals: int) -> Decimal:
+def _power_number_decimal(value: float, scale: int, decimals: int) -> Decimal:
     stored = Decimal(safe_string(value))
     if scale == 1000:
         stored = stored.scaleb(3)
@@ -52,7 +53,7 @@ def _rounded_number(value: float, scale: int, decimals: int) -> Decimal:
 
 
 def panel_power_number(value_mw: float, *, scale: int = 1, decimals: int = 2) -> str:
-    rounded = _rounded_number(value_mw, scale, max(decimals, 2))
+    rounded = _power_number_decimal(value_mw, scale, max(decimals, 2))
     fraction = format(rounded, "f").partition(".")[2].rstrip("0")
     return number_format(rounded, decimal_pos=len(fraction), force_grouping=True)
 

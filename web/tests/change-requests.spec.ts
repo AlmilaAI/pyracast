@@ -493,9 +493,12 @@ test("a member's staged revert shows the post-undo value and source in the edito
     const outcomes = [
         [
             "08:00–09:00",
-            "When removed, the value entered earlier applies: 2\u00a0MWh.",
+            "When removed, the value entered earlier applies: 2.000\u00a0MWh.",
         ],
-        ["09:00–10:00", "When removed, the meter reading applies: 3\u00a0MWh."],
+        [
+            "09:00–10:00",
+            "When removed, the meter reading applies: 3.000\u00a0MWh.",
+        ],
         ["10:00–11:00", "When removed, no value remains for this interval."],
     ] as const;
     for (const [interval, consequence] of outcomes) {
@@ -795,7 +798,7 @@ test("mobile admin reviews current context, refreshes a conflict and approves ex
     await expect(page.getByText(/Former member/)).toBeVisible();
     await expect(page.getByText("Configuration 31")).toHaveCount(0);
     await expect(
-        page.locator(".proposal-energy").filter({ hasText: "0.75 MWh" }),
+        page.locator(".proposal-energy").filter({ hasText: "0.750 MWh" }),
     ).toBeVisible();
     const detail = page.locator(".inbox-detail");
     await expect(
@@ -803,7 +806,7 @@ test("mobile admin reviews current context, refreshes a conflict and approves ex
     ).toBeVisible();
     await detail.getByText("Meter readings", { exact: true }).click();
     await expect(detail.locator("details li")).toHaveText(
-        /^9 Nov 2026, 08:00 \(UTC\+3\) – 9 Nov 2026, 09:00 \(UTC\+3\): 1\xa0MWh$/,
+        /^9 Nov 2026, 08:00 \(UTC\+3\) – 9 Nov 2026, 09:00 \(UTC\+3\): 1\.000\xa0MWh$/,
     );
     await expect(detail.getByText("0.5 MWh", { exact: true })).toHaveCount(0);
     await expect(
@@ -881,7 +884,7 @@ for (const [
         },
         [
             "Remove entered value",
-            "When removed, the value entered earlier applies: 2\u00a0MWh.",
+            "When removed, the value entered earlier applies: 2.000\u00a0MWh.",
         ],
         [/Use meter reading/, /meter reading applies/],
     ],
@@ -905,7 +908,7 @@ for (const [
         },
         [
             "Remove entered value",
-            "When removed, the meter reading applies: 0\u00a0MWh.",
+            "When removed, the meter reading applies: 0.000\u00a0MWh.",
         ],
         [/Use meter reading/, /value entered earlier/],
     ],
@@ -941,9 +944,9 @@ for (const [
         },
         [
             "Remove entered value",
-            "When removed, the meter reading for 10:00–11:00 applies: 3\u00a0MWh.",
+            "When removed, the meter reading for 10:00–11:00 applies: 3.000\u00a0MWh.",
             "10:00–11:00",
-            "3\u00a0MWh",
+            "3.000\u00a0MWh",
         ],
         ["No value", "When removed, no value remains for this interval."],
     ],
@@ -975,11 +978,11 @@ for (const [
         },
         [
             "Remove entered value",
-            "When removed, these values apply: 09:00–10:00 (meter reading: 3\u00a0MWh); 10:00–11:00 (meter reading: 4\u00a0MWh).",
+            "When removed, these values apply: 09:00–10:00 (meter reading: 3.000\u00a0MWh); 10:00–11:00 (meter reading: 4.000\u00a0MWh).",
             "09:00–10:00",
-            "3\u00a0MWh",
+            "3.000\u00a0MWh",
             "10:00–11:00",
-            "4\u00a0MWh",
+            "4.000\u00a0MWh",
         ],
         ["No value", "When removed, no value remains for this interval."],
     ],
@@ -1003,9 +1006,9 @@ for (const [
         },
         [
             "Remove entered value",
-            "When removed, the value entered earlier for 11:00–11:30 applies: 1.5\u00a0MWh.",
+            "When removed, the value entered earlier for 11:00–11:30 applies: 1.500\u00a0MWh.",
             "11:00–11:30",
-            "1.5\u00a0MWh",
+            "1.500\u00a0MWh",
         ],
         ["No value", "When removed, no value remains for this interval."],
     ],
@@ -1201,16 +1204,19 @@ test("Turkish inbox shows all three post-undo outcomes for a member revert propo
         comparisons
             .nth(0)
             .getByText(
-                "Kaldırılınca daha önce girilen değer geçerli olur: 2\u00a0MWh.",
+                "Kaldırılınca daha önce girilen değer geçerli olur: 2,000\u00a0MWh.",
                 { exact: true },
             ),
     ).toBeVisible();
     await expect(
         comparisons
             .nth(1)
-            .getByText("Kaldırılınca sayaç değeri geçerli olur: 3\u00a0MWh.", {
-                exact: true,
-            }),
+            .getByText(
+                "Kaldırılınca sayaç değeri geçerli olur: 3,000\u00a0MWh.",
+                {
+                    exact: true,
+                },
+            ),
     ).toBeVisible();
     await expect(
         comparisons
@@ -1223,7 +1229,7 @@ test("Turkish inbox shows all three post-undo outcomes for a member revert propo
         comparisons
             .nth(3)
             .getByText(
-                "Kaldırılınca şu değerler geçerli olur: 13:00–14:00 (sayaç değeri: 1\u00a0MWh); 14:00–15:00 (sayaç değeri: 2\u00a0MWh).",
+                "Kaldırılınca şu değerler geçerli olur: 13:00–14:00 (sayaç değeri: 1,000\u00a0MWh); 14:00–15:00 (sayaç değeri: 2,000\u00a0MWh).",
                 { exact: true },
             ),
     ).toBeVisible();
@@ -2522,7 +2528,7 @@ test("a member stages several intervals of one day and sends them as one request
         .getByRole("button", { name: /^Edit the correction for 08:30/ })
         .click();
     const editor = page.locator(".production-row-editor");
-    await expect(editor.getByRole("textbox").first()).toHaveValue("0.6");
+    await expect(editor.getByRole("textbox").first()).toHaveValue("0.600");
     await editor.getByRole("textbox").first().fill("0,65");
     await editor
         .getByRole("button", { name: "Update in change request", exact: true })
@@ -2958,7 +2964,7 @@ test("editing a staged interval outside daylight shows its row and discarding cl
 
     await edit.click();
     const editor = page.locator(".production-row-editor");
-    await expect(editor.getByRole("textbox").first()).toHaveValue("0.4");
+    await expect(editor.getByRole("textbox").first()).toHaveValue("0.400");
     await expect(fullDay).toBeChecked();
     await editor.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(night).toBeFocused();
@@ -3606,7 +3612,7 @@ test("a staged revert is marked stale when settlement changes the post-undo outc
         .click();
     await expect(
         draft(page).getByText(
-            "When removed, the meter reading applies: 2\u00a0MWh.",
+            "When removed, the meter reading applies: 2.000\u00a0MWh.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -3630,9 +3636,12 @@ test("a staged revert is marked stale when settlement changes the post-undo outc
         })
         .click();
     await expect(
-        page.getByText("When removed, the meter reading applies: 3\u00a0MWh.", {
-            exact: true,
-        }),
+        page.getByText(
+            "When removed, the meter reading applies: 3.000\u00a0MWh.",
+            {
+                exact: true,
+            },
+        ),
     ).toBeVisible();
     await page
         .getByRole("button", {
@@ -3642,7 +3651,7 @@ test("a staged revert is marked stale when settlement changes the post-undo outc
         .click();
     await expect(
         draft(page).getByText(
-            "When removed, the meter reading applies: 3\u00a0MWh.",
+            "When removed, the meter reading applies: 3.000\u00a0MWh.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -3787,7 +3796,7 @@ test("staging both half-hour removals under one meter hour previews the restored
         .click();
     await expect(
         draft(page).getByText(
-            "When removed, the meter reading for 14:00–15:00 applies: 5\u00a0MWh.",
+            "When removed, the meter reading for 14:00–15:00 applies: 5.000\u00a0MWh.",
             { exact: true },
         ),
     ).toHaveCount(2);
@@ -3804,7 +3813,7 @@ test("staging both half-hour removals under one meter hour previews the restored
         .click();
     await expect(
         draft(page).getByText(
-            "When removed, the meter reading for 14:00–15:00 applies: 6\u00a0MWh.",
+            "When removed, the meter reading for 14:00–15:00 applies: 6.000\u00a0MWh.",
             { exact: true },
         ),
     ).toHaveCount(2);
@@ -3908,7 +3917,7 @@ test("inbox renders an hourly undo restoring two half hours with mixed qualities
     const detail = page.locator(".inbox-detail");
     await expect(
         detail.getByText(
-            "When removed, these values apply: 12:00–12:30 (entered earlier: 1\u00a0MWh); 12:30–13:00 (entered earlier: 1.5\u00a0MWh).",
+            "When removed, these values apply: 12:00–12:30 (entered earlier: 1.000\u00a0MWh); 12:30–13:00 (entered earlier: 1.500\u00a0MWh).",
             { exact: true },
         ),
     ).toBeVisible();
@@ -4012,7 +4021,7 @@ for (const status of ["approved", "rejected"] as const)
             cards
                 .nth(0)
                 .getByText(
-                    "When removed, the meter reading applies: 3\u00a0MWh.",
+                    "When removed, the meter reading applies: 3.000\u00a0MWh.",
                     { exact: true },
                 ),
         ).toBeVisible();
@@ -4048,4 +4057,21 @@ test("a Turkish approval link names the production interval and opens its reques
         /^Onay bekliyor · Görüntüle \(08:00.08:30\)$/,
     );
     await expect(link).toHaveAttribute("href", "/app/w/1/inbox/?request=7");
+});
+
+test("inbox production proposal and staged draft show fixed hourly decimals for MWh plants", async ({
+    page,
+}) => {
+    await mockApi(page);
+    const item = proposal();
+    await page.route("**/change-requests/?*", (route) =>
+        route.fulfill({ json: paged([item]) }),
+    );
+    await page.route("**/change-requests/1/", (route) =>
+        route.fulfill({ json: item }),
+    );
+    await page.goto("/app/w/1/inbox/?request=1");
+    const detail = page.locator(".inbox-detail");
+    await expect(detail).toContainText("1.000\u00a0MWh");
+    await expect(detail).toContainText("0.750\u00a0MWh");
 });

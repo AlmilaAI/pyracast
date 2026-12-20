@@ -15,6 +15,7 @@ import {
     outagesExport,
     plantExport,
     productionExport,
+    retrospectiveExport,
 } from "../src/lib/exports";
 import type { Language } from "../src/i18n/language";
 import { fileTexts } from "./support/production-csv";
@@ -960,4 +961,280 @@ test("forecast CSV labels keep words separate across whitespace controls", () =>
     expect(file.filename).toContain("w1-west-park-p11-north-plant");
     const [, row] = Papa.parse<string[]>(written(file, "en")).data;
     expect(row?.slice(0, 2)).toEqual(["West Park (#1)", "North plant (#11)"]);
+});
+
+test("CSVs write unquoted shortest decimal energy at storage scale for production and display scale for forecasts", () => {
+    const small5KwUnits = {
+        ...unlicensed800KwUnits,
+        summary_step: 0.01,
+        hourly_step: 0.01,
+        summary_decimals: 2,
+        hourly_decimals: 2,
+    };
+    const makeInterval = (
+        hour: number,
+        energy: number,
+    ): Schemas["ProductionIntervalOutput"] => ({
+        starts_at: `2026-11-09T${String(hour).padStart(2, "0")}:00:00Z`,
+        ends_at: `2026-11-09T${String(hour + 1).padStart(2, "0")}:00:00Z`,
+        effective: {
+            energy_mwh: energy,
+            quality: "valid",
+            source: "manual",
+            source_kind: "manual",
+            provisional: false,
+            aggregated: false,
+        },
+        observation: {
+            id: hour,
+            configuration_id: 1,
+            measurement_basis: "net_export",
+            starts_at: `2026-11-09T${String(hour).padStart(2, "0")}:00:00Z`,
+            ends_at: `2026-11-09T${String(hour + 1).padStart(2, "0")}:00:00Z`,
+            energy_mwh: energy,
+            quality: "valid",
+            source: "manual",
+            created_at: "2026-11-09T12:00:00Z",
+            supersedes_id: null,
+            is_reverted: false,
+        },
+        provider_originals: [],
+        other_basis_observations: [],
+        revision_id: hour,
+        can_edit: true,
+        can_revert: false,
+        can_propose: false,
+        can_propose_revert: false,
+        edit_unavailable_reason: null,
+        proposal_unavailable_reason: null,
+        pending_request_id: null,
+        revert_effective: null,
+        has_quarters: false,
+    });
+    const energyCells = (csv: string, column: number) =>
+        Papa.parse<string[]>(csv, { skipEmptyLines: true })
+            .data.slice(1)
+            .map((row) => row[column]!);
+
+    const kwhProduction = written(
+        productionExport(
+            { ...plant, displayUnits: unlicensed800KwUnits },
+            "2026-11-09",
+            [
+                makeInterval(8, 3.6470474999999998),
+                makeInterval(9, 0.0317925),
+                makeInterval(10, 0.123456),
+                makeInterval(11, 0.0010045),
+                makeInterval(12, 0.0010044999999999998),
+                makeInterval(13, 0.632),
+                makeInterval(14, 0.6325),
+                makeInterval(15, 0),
+                makeInterval(16, -0),
+                makeInterval(17, 0.0001 + 0.0002),
+                makeInterval(18, 1),
+            ],
+            "production",
+        ),
+        "tr",
+    );
+    const kwhCells = energyCells(kwhProduction, 2);
+    expect(kwhCells).toEqual([
+        "3647.047",
+        "31.793",
+        "123.456",
+        "1.005",
+        "1.004",
+        "632",
+        "632.5",
+        "0",
+        "0",
+        "0.3",
+        "1000",
+    ]);
+    for (const token of [
+        ",3647.047,",
+        ",632,",
+        ",632.5,",
+        ",0,",
+        ",0.3,",
+        ",1000,",
+    ]) {
+        expect(kwhProduction).toContain(token);
+    }
+    // Non-3-decimal rows never gain a Turkish-thousands pattern (^\d{1,3}\.\d{3}$) through zero padding.
+    for (const cell of kwhCells.slice(5)) {
+        expect(cell).not.toMatch(/^\d{1,3}\.\d{3}$/);
+        expect(cell).not.toMatch(/[eE]/);
+    }
+
+    const mwhProduction = written(
+        productionExport(
+            plant,
+            "2026-11-09",
+            [
+                makeInterval(8, 0.5),
+                makeInterval(9, 0.25),
+                makeInterval(10, 0.125),
+                makeInterval(11, 3.6470474999999998),
+                makeInterval(12, 0),
+                makeInterval(13, -0),
+                makeInterval(14, 0.1 + 0.2),
+                makeInterval(15, 1e-6),
+                makeInterval(16, 2),
+            ],
+            "production",
+        ),
+        "en",
+    );
+    expect(energyCells(mwhProduction, 2)).toEqual([
+        "0.5",
+        "0.25",
+        "0.125",
+        "3.647047",
+        "0",
+        "0",
+        "0.3",
+        "0.000001",
+        "2",
+    ]);
+    expect(mwhProduction).toContain(",0.5,");
+    expect(mwhProduction).toContain(",0.3,");
+    expect(mwhProduction).toContain(",0.000001,");
+    expect(mwhProduction).toContain(",2,");
+
+    const smallForecast = written(
+        forecastExport(
+            { ...plant, displayUnits: small5KwUnits },
+            { date: methodDate },
+            [
+                {
+                    start: "2026-11-11T08:00:00Z",
+                    end: "2026-11-11T09:00:00Z",
+                    energy_mwh: 0.0010049999999999998,
+                    mean_power_mw: 0.0015,
+                },
+                {
+                    start: "2026-11-11T09:00:00Z",
+                    end: "2026-11-11T10:00:00Z",
+                    energy_mwh: 0.0015,
+                    mean_power_mw: 0.0015,
+                },
+                {
+                    start: "2026-11-11T10:00:00Z",
+                    end: "2026-11-11T11:00:00Z",
+                    energy_mwh: 0.00125,
+                    mean_power_mw: 0.00125,
+                },
+            ],
+            { scenario: null, file: "forecast" },
+        ),
+        "en",
+    );
+    expect(energyCells(smallForecast, 4)).toEqual(["1", "1.5", "1.25"]);
+    expect(smallForecast).toContain(",1,");
+    expect(smallForecast).not.toContain(",1.005,");
+    expect(smallForecast).not.toContain(",1.01,");
+
+    const kwhForecast = written(
+        forecastExport(
+            { ...plant, displayUnits: unlicensed800KwUnits },
+            { date: methodDate },
+            [
+                {
+                    start: "2026-11-11T08:00:00Z",
+                    end: "2026-11-11T09:00:00Z",
+                    energy_mwh: 0.6424,
+                    mean_power_mw: 0.6424,
+                },
+            ],
+            { scenario: null, file: "forecast" },
+        ),
+        "en",
+    );
+    expect(kwhForecast).toContain(",642,642.4,");
+
+    const mwhForecast = written(
+        forecastExport(
+            plant,
+            { date: methodDate },
+            [
+                {
+                    start: "2026-11-11T08:00:00Z",
+                    end: "2026-11-11T09:00:00Z",
+                    energy_mwh: 2,
+                    mean_power_mw: 2,
+                },
+                {
+                    start: "2026-11-11T09:00:00Z",
+                    end: "2026-11-11T10:00:00Z",
+                    energy_mwh: 1.5,
+                    mean_power_mw: 1.5,
+                },
+                {
+                    start: "2026-11-11T10:00:00Z",
+                    end: "2026-11-11T11:00:00Z",
+                    energy_mwh: 0,
+                    mean_power_mw: 0,
+                },
+                {
+                    start: "2026-11-11T11:00:00Z",
+                    end: "2026-11-11T12:00:00Z",
+                    energy_mwh: -0,
+                    mean_power_mw: 0,
+                },
+                {
+                    start: "2026-11-11T12:00:00Z",
+                    end: "2026-11-11T13:00:00Z",
+                    energy_mwh: 0.1 + 0.2,
+                    mean_power_mw: 0.3,
+                },
+                {
+                    start: "2026-11-11T13:00:00Z",
+                    end: "2026-11-11T14:00:00Z",
+                    energy_mwh: 1.2344,
+                    mean_power_mw: 1.2344,
+                },
+            ],
+            { scenario: null, file: "forecast" },
+        ),
+        "en",
+    );
+    const mwhForecastCells = energyCells(mwhForecast, 4);
+    expect(mwhForecastCells).toEqual(["2", "1.5", "0", "0", "0.3", "1.234"]);
+    expect(mwhForecast).toContain(",2,2,");
+    for (const cell of mwhForecastCells.slice(0, 5)) {
+        expect(cell).not.toMatch(/^\d{1,3}\.\d{3}$/);
+    }
+
+    const retro = written(
+        retrospectiveExport(
+            plant,
+            retrospectiveDate,
+            [
+                {
+                    start: "2026-11-08T08:00:00Z",
+                    end: "2026-11-08T09:00:00Z",
+                    energy_mwh: 10,
+                    mean_power_mw: 10,
+                },
+                {
+                    start: "2026-11-08T09:00:00Z",
+                    end: "2026-11-08T10:00:00Z",
+                    energy_mwh: 1.5,
+                    mean_power_mw: 1.5,
+                },
+                {
+                    start: "2026-11-08T10:00:00Z",
+                    end: "2026-11-08T11:00:00Z",
+                    energy_mwh: 0.1 + 0.2,
+                    mean_power_mw: 0.3,
+                },
+            ],
+            "model-forecast",
+            null,
+        ),
+        "en",
+    );
+    expect(energyCells(retro, 4)).toEqual(["10", "1.5", "0.3"]);
+    expect(retro).toContain(",10,10,");
 });

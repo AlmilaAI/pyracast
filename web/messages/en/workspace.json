@@ -235,6 +235,8 @@
         "limitAbovePanels": "Export limit exceeds panel capacity. Check both values.",
         "ambiguousThousandsDot": "Check the dot in {typed}: remove it for {whole} {unit}, or confirm {decimal} {unit}.",
         "ambiguousThousandsComma": "Check the comma in {typed}: remove it for {whole} {unit}, or confirm {decimal} {unit}.",
+        "thousandsDotWholeOnly": "Check the dot in {typed}: remove it for {whole} {unit}.",
+        "thousandsCommaWholeOnly": "Check the comma in {typed}: remove it for {whole} {unit}.",
         "confirmWholeValue": "Use {whole} {unit}",
         "confirmDecimalValue": "Use {decimal} {unit}",
         "multiDotThousands": "Remove the dots from {typed} (write {whole}).",

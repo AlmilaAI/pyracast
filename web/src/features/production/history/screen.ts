@@ -1,15 +1,14 @@
 import { UnconfirmedError } from "@/lib/api/errors";
 import {
     ambiguousThousandsDot,
-    formatEditableDecimal,
-    scaleDecimal,
-    unscaleDecimal,
+    formatEditableHourly,
 } from "@/lib/format/number";
 import { outstandingAfter, serverTrim } from "@/lib/idempotency";
 import type { Quality } from "@/lib/production";
 import { qualityOf } from "@/lib/production";
 import {
     energyValue,
+    fitsDecimals,
     intervalKey,
     isThousandsDotIssue,
     type Draft,
@@ -41,6 +40,7 @@ export type Access = "direct" | "propose" | "none";
 export type Proposal = {
     day: string;
     unit: EnergyUnit;
+    decimals: number;
     items: StagedChange[];
     reason: string;
     send: ProposalSend;
@@ -61,12 +61,18 @@ export type ScreenEvent =
           type: "open";
           row: Interval;
           reveal?: boolean;
-          unit?: EnergyUnit;
+          unit: EnergyUnit;
+          decimals: number;
           locale?: string;
       }
     | { type: "change"; energy?: string; quality?: Quality }
     | { type: "confirmDecimal"; value: string }
-    | { type: "unitChanged"; unit: EnergyUnit; locale?: string }
+    | {
+          type: "unitChanged";
+          unit: EnergyUnit;
+          decimals: number;
+          locale?: string;
+      }
     | { type: "cancel" }
     | {
           type: "stage";
@@ -167,11 +173,20 @@ function away(screen: Screen) {
     return screen.draft !== null && screen.draft.day !== screen.day;
 }
 
+export function energyUntouched(
+    editor: Draft,
+): editor is Draft & { preservedEnergyMwh: number } {
+    return !editor.energyDirty && editor.preservedEnergyMwh !== undefined;
+}
+
 function withAttempt(draft: Draft, attempt: Write | null | undefined): Draft {
     const {
         key,
         unit,
+        decimals,
         energy,
+        energyDirty,
+        preservedEnergyMwh,
         quality,
         opened,
         confirmedDecimal,
@@ -181,7 +196,10 @@ function withAttempt(draft: Draft, attempt: Write | null | undefined): Draft {
     return {
         key,
         unit,
+        decimals,
         energy,
+        energyDirty,
+        ...(preservedEnergyMwh !== undefined && { preservedEnergyMwh }),
         quality,
         opened,
         ...(confirmedDecimal !== undefined && { confirmedDecimal }),
@@ -196,13 +214,20 @@ function values(editor: Exclude<Editor, { status: "closed" }>): Draft {
 }
 
 function contentOf(editor: Draft, action: "set" | "revert") {
-    const energy = energyValue(editor.energy);
-    if (action === "set" && energy === null) return null;
-    return JSON.stringify(
-        action === "set"
-            ? [action, editor.unit, energy, editor.quality]
-            : [action],
-    );
+    if (action === "set") {
+        if (energyUntouched(editor)) {
+            return JSON.stringify([
+                action,
+                "MWh",
+                editor.preservedEnergyMwh,
+                editor.quality,
+            ]);
+        }
+        const energy = energyValue(editor.energy);
+        if (energy === null) return null;
+        return JSON.stringify([action, editor.unit, energy, editor.quality]);
+    }
+    return JSON.stringify([action]);
 }
 
 function writeFor(
@@ -212,7 +237,10 @@ function writeFor(
     payload: string,
     confirmImplausible: boolean,
 ): Write {
-    const energy = energyValue(editor.energy);
+    const untouched = action === "set" && energyUntouched(editor);
+    const energy = untouched
+        ? editor.preservedEnergyMwh
+        : energyValue(editor.energy);
     const bounds = {
         starts_at: row.starts_at,
         ends_at: row.ends_at,
@@ -223,7 +251,9 @@ function writeFor(
     return {
         payload,
         action,
-        unit: editor.unit,
+        unit: untouched ? "MWh" : editor.unit,
+        displayUnit: editor.unit,
+        decimals: editor.decimals,
         confirmImplausible,
         // An edit on this screen is the operator's value; a revert ignores quality and source.
         change:
@@ -254,6 +284,7 @@ export function repeatsAttempt(editor: Draft) {
 function outstandingIssue(editor: Editor) {
     return editor.status === "failed" &&
         editor.issue !== "invalid_energy" &&
+        editor.issue !== "too_many_decimals" &&
         !isThousandsDotIssue(editor.issue) &&
         !editor.issue.read &&
         editor.attempt
@@ -272,26 +303,48 @@ export function repeatsOrphan(screen: Screen) {
     );
 }
 
-function formatInputEnergy(value: number, locale?: string) {
-    return locale ? formatEditableDecimal(locale, value) : value.toString();
-}
-
 function opened(
     row: Interval,
     item: StagedChange | undefined,
     unit: EnergyUnit,
+    decimals: number,
     locale?: string,
 ): Draft {
     const scale = unit === "kWh" ? 1000 : 1;
-    const initialEnergy =
-        item?.action === "set"
-            ? formatInputEnergy(item.energy, locale)
-            : row.effective != null
-              ? formatInputEnergy(
-                    scaleDecimal(row.effective.energy_mwh, scale),
-                    locale,
-                )
-              : "";
+    const activeLocale = locale ?? "en";
+    let initialEnergy: string;
+    let energyDirty: boolean;
+    let preservedEnergyMwh: number | undefined;
+    if (item?.action === "set") {
+        if (item.preservedEnergyMwh !== undefined) {
+            initialEnergy = formatEditableHourly(
+                activeLocale,
+                item.preservedEnergyMwh,
+                { scale, hourly_decimals: decimals },
+            );
+            energyDirty = false;
+            preservedEnergyMwh = item.preservedEnergyMwh;
+        } else {
+            initialEnergy = formatEditableHourly(activeLocale, item.energy, {
+                scale: 1,
+                hourly_decimals: decimals,
+            });
+            energyDirty = true;
+            preservedEnergyMwh = undefined;
+        }
+    } else if (row.effective != null) {
+        initialEnergy = formatEditableHourly(
+            activeLocale,
+            row.effective.energy_mwh,
+            { scale, hourly_decimals: decimals },
+        );
+        energyDirty = false;
+        preservedEnergyMwh = row.effective.energy_mwh;
+    } else {
+        initialEnergy = "";
+        energyDirty = false;
+        preservedEnergyMwh = undefined;
+    }
     const values = {
         energy: initialEnergy,
         quality:
@@ -302,7 +355,10 @@ function opened(
     return {
         key: intervalKey(row),
         unit,
+        decimals,
         ...values,
+        energyDirty,
+        ...(preservedEnergyMwh !== undefined && { preservedEnergyMwh }),
         opened: values,
         expectedRevision: row.revision_id,
         revertEffective: row.revert_effective,
@@ -312,7 +368,7 @@ function opened(
 export function editorUnsaved(editor: Editor) {
     return (
         editor.status !== "closed" &&
-        (editor.energy !== editor.opened.energy ||
+        (editor.energyDirty ||
             editor.quality !== editor.opened.quality ||
             writing(editor) ||
             !!editor.attempt)
@@ -327,8 +383,7 @@ export function unsentInput({ draft, editor }: Screen) {
     if (draft && !sent) return true;
     if (
         editor.status === "closed" ||
-        (editor.energy === editor.opened.energy &&
-            editor.quality === editor.opened.quality)
+        (!editor.energyDirty && editor.quality === editor.opened.quality)
     )
         return false;
     return ![runningWrite(editor), editor.attempt].some(
@@ -425,6 +480,7 @@ export function reconcileEditor(
     if (
         editor.status === "failed" &&
         editor.issue !== "invalid_energy" &&
+        editor.issue !== "too_many_decimals" &&
         !isThousandsDotIssue(editor.issue) &&
         editor.issue.read
     )
@@ -460,13 +516,20 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                 return screen;
             const key = intervalKey(event.row);
             const item = draft?.items.find((item) => item.key === key);
-            const boundUnit = draft?.unit ?? event.unit ?? "MWh";
+            const boundUnit = draft?.unit ?? event.unit;
+            const boundDecimals = draft?.decimals ?? event.decimals;
             return {
                 ...screen,
                 fullDay: screen.fullDay || event.reveal === true,
                 editor: {
                     status: "editing",
-                    ...opened(event.row, item, boundUnit, event.locale),
+                    ...opened(
+                        event.row,
+                        item,
+                        boundUnit,
+                        boundDecimals,
+                        event.locale,
+                    ),
                 },
             };
         }
@@ -483,7 +546,11 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                 energy: nextEnergy,
                 ...(event.quality !== undefined && { quality: event.quality }),
             };
-            if (energyChanged) delete changed.confirmedDecimal;
+            if (energyChanged) {
+                changed.energyDirty = true;
+                delete changed.confirmedDecimal;
+                delete changed.preservedEnergyMwh;
+            }
             return { ...screen, editor: { ...changed, status: "editing" } };
         }
         case "confirmDecimal": {
@@ -501,26 +568,29 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
         case "unitChanged": {
             if (
                 editor.status !== "editing" ||
-                editor.unit === event.unit ||
+                (editor.unit === event.unit &&
+                    editor.decimals === event.decimals) ||
                 draft !== null ||
-                editor.energy !== editor.opened.energy ||
+                editor.energyDirty ||
                 editor.quality !== editor.opened.quality ||
                 editor.attempt
             )
                 return screen;
-            const parsed = energyValue(editor.energy);
             const converted =
-                parsed === null
-                    ? editor.energy
-                    : formatInputEnergy(
-                          event.unit === "kWh"
-                              ? scaleDecimal(parsed, 1000)
-                              : unscaleDecimal(parsed, 1000),
-                          event.locale,
-                      );
+                editor.preservedEnergyMwh !== undefined
+                    ? formatEditableHourly(
+                          event.locale ?? "en",
+                          editor.preservedEnergyMwh,
+                          {
+                              scale: event.unit === "kWh" ? 1000 : 1,
+                              hourly_decimals: event.decimals,
+                          },
+                      )
+                    : editor.energy;
             const nextDraft: Draft = {
                 ...values(editor),
                 unit: event.unit,
+                decimals: event.decimals,
                 energy: converted,
                 opened: { ...editor.opened, energy: converted },
             };
@@ -536,56 +606,75 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
         case "stage": {
             const open = editingOn(editor, event.row);
             if (!open || !canStage(event.row, event.action)) return screen;
-            if (event.action === "set") {
-                const dotIssue = ambiguousThousandsDot(
-                    open.energy,
-                    open.unit === "kWh" ? 1000 : 1,
-                    open.opened.energy,
-                    open.confirmedDecimal,
-                    event.locale,
-                );
-                if (dotIssue)
-                    return {
-                        ...screen,
-                        editor: {
-                            ...values(open),
-                            status: "failed",
-                            issue: dotIssue,
-                        },
-                    };
-            }
-            const energy = energyValue(open.energy);
-            if (event.action === "set" && energy === null)
-                return {
-                    ...screen,
-                    editor: {
-                        ...values(open),
-                        status: "failed",
-                        issue: "invalid_energy",
-                    },
-                };
             const bounds = {
                 key: open.key,
                 starts_at: event.row.starts_at,
                 ends_at: event.row.ends_at,
                 expectedRevision: open.expectedRevision,
             };
-            const change: StagedChange =
-                event.action === "set" && energy !== null
-                    ? {
-                          ...bounds,
-                          action: "set",
-                          energy,
-                          quality: open.quality,
-                      }
-                    : {
-                          ...bounds,
-                          action: "revert",
-                          revertEffective: open.revertEffective,
-                      };
+            let change: StagedChange;
+            if (event.action === "set") {
+                if (energyUntouched(open)) {
+                    change = {
+                        ...bounds,
+                        action: "set",
+                        preservedEnergyMwh: open.preservedEnergyMwh,
+                        quality: open.quality,
+                    };
+                } else {
+                    const dotIssue = ambiguousThousandsDot(
+                        open.energy,
+                        open.unit === "kWh" ? 1000 : 1,
+                        open.opened.energy,
+                        open.confirmedDecimal,
+                        event.locale,
+                    );
+                    if (dotIssue)
+                        return {
+                            ...screen,
+                            editor: {
+                                ...values(open),
+                                status: "failed",
+                                issue: dotIssue,
+                            },
+                        };
+                    const energy = energyValue(open.energy);
+                    if (energy === null)
+                        return {
+                            ...screen,
+                            editor: {
+                                ...values(open),
+                                status: "failed",
+                                issue: "invalid_energy",
+                            },
+                        };
+                    if (!fitsDecimals(open.energy, open.decimals))
+                        return {
+                            ...screen,
+                            editor: {
+                                ...values(open),
+                                status: "failed",
+                                issue: "too_many_decimals",
+                            },
+                        };
+                    change = {
+                        ...bounds,
+                        action: "set",
+                        energy,
+                        quality: open.quality,
+                    };
+                }
+            } else {
+                change = {
+                    ...bounds,
+                    action: "revert",
+                    revertEffective: open.revertEffective,
+                };
+            }
             const base = draft ?? {
                 day: screen.day,
                 unit: open.unit,
+                decimals: open.decimals,
                 items: [],
                 reason: "",
                 send: IDLE,
@@ -664,7 +753,8 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
         case "save": {
             const open = editingOn(editor, event.row);
             if (screen.access !== "direct" || !open) return screen;
-            if (event.action === "set") {
+            const untouched = event.action === "set" && energyUntouched(open);
+            if (event.action === "set" && !untouched) {
                 const dotIssue = ambiguousThousandsDot(
                     open.energy,
                     open.unit === "kWh" ? 1000 : 1,
@@ -694,6 +784,19 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                         ...values(open),
                         status: "failed",
                         issue: "invalid_energy",
+                    },
+                };
+            if (
+                event.action === "set" &&
+                !untouched &&
+                !fitsDecimals(open.energy, open.decimals)
+            )
+                return {
+                    ...screen,
+                    editor: {
+                        ...values(open),
+                        status: "failed",
+                        issue: "too_many_decimals",
                     },
                 };
             const write =

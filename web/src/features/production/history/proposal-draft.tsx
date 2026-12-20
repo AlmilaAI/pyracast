@@ -21,6 +21,7 @@ import {
     needsBatchPreview,
     previewChanges,
     proposalChanges,
+    proposalUnit,
     refusals,
     type StagedChange,
 } from "./proposal";
@@ -90,7 +91,7 @@ export function ProposalDraft({
         batchPreview.status === "loading" ? batchPreview.attempt : 0;
     const requestPreview = useEffectEvent((signature: string) => {
         const snapshot = items;
-        const unit = draft.unit;
+        const unit = proposalUnit(snapshot, draft.unit);
         return api
             .post(
                 "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/preview/",
@@ -99,7 +100,7 @@ export function ProposalDraft({
                     body: {
                         configuration_id: configuration,
                         unit,
-                        changes: previewChanges(snapshot),
+                        changes: previewChanges(snapshot, draft.unit),
                     },
                 },
             )
@@ -158,7 +159,7 @@ export function ProposalDraft({
         batchPreview,
     }: Proposal): ProposalBody => ({
         configuration_id: configuration,
-        unit,
+        unit: proposalUnit(items, unit),
         changes: proposalChanges(items, batchPreview, unit),
         reason: serverTrim(reason),
     });
@@ -252,7 +253,30 @@ export function ProposalDraft({
                             <span>
                                 <strong>{interval}</strong>{" "}
                                 {item.action === "set"
-                                    ? `${format.recordedQuantity(item.energy, draft.unit)} · ${label("ObservationQuality", item.quality)}`
+                                    ? `${
+                                          item.preservedEnergyMwh !== undefined
+                                              ? format.hourlyQuantity(
+                                                    item.preservedEnergyMwh,
+                                                    {
+                                                        scale:
+                                                            draft.unit === "kWh"
+                                                                ? 1000
+                                                                : 1,
+                                                        hourly_decimals:
+                                                            draft.decimals,
+                                                        energy: draft.unit,
+                                                    },
+                                                )
+                                              : format.hourlyQuantity(
+                                                    item.energy,
+                                                    {
+                                                        scale: 1,
+                                                        hourly_decimals:
+                                                            draft.decimals,
+                                                        energy: draft.unit,
+                                                    },
+                                                )
+                                      } · ${label("ObservationQuality", item.quality)}`
                                     : history("remove_correction")}
                             </span>
                             {item.action === "revert" && outcome && (

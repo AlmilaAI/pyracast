@@ -12,6 +12,8 @@ export type Write = {
     payload: string;
     action: "set" | "revert";
     unit: EnergyUnit;
+    displayUnit: EnergyUnit;
+    decimals: number;
     change: components["schemas"]["ProductionChangeRow"];
     confirmImplausible: boolean;
 };
@@ -19,7 +21,10 @@ export type Write = {
 export type Draft = {
     key: string;
     unit: EnergyUnit;
+    decimals: number;
     energy: string;
+    energyDirty: boolean;
+    preservedEnergyMwh?: number;
     quality: Quality;
     // The values the editor opened with, never a refreshed row.
     opened: { energy: string; quality: Quality };
@@ -31,7 +36,8 @@ export type Draft = {
 
 // A failed read of the editor's current values is told until a later read answers.
 type WriteIssue = { error: unknown; implausible: boolean; read?: true };
-export type EditorIssue = "invalid_energy" | ThousandsDotIssue | WriteIssue;
+export type EditorIssue =
+    "invalid_energy" | "too_many_decimals" | ThousandsDotIssue | WriteIssue;
 
 export function isThousandsDotIssue(
     issue: EditorIssue,
@@ -96,6 +102,13 @@ export function energyValue(text: string) {
     if (!trimmed || !/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(trimmed)) return null;
     const value = Number(trimmed.replace(",", "."));
     return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+export function fitsDecimals(text: string, decimals: number): boolean {
+    const trimmed = text.trim();
+    const match = /^\d*[.,](\d+)$/.exec(trimmed);
+    if (!match) return true;
+    return match[1]!.replace(/0+$/, "").length <= decimals;
 }
 
 export function shiftDay(day: string, offset: number) {

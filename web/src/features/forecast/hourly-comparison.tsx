@@ -4,9 +4,9 @@ import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import {
-    closer,
     fromActual,
     headToHead,
+    hourlyCloser,
     type ComparisonDayData,
 } from "./comparison-figures";
 import { CloserValue } from "./comparison-scores";
@@ -89,7 +89,7 @@ export function HourlyComparison({
                 <span className="sr-only">{interval("data_unavailable")}</span>
             </>
         ) : (
-            format.summary(value, units)
+            format.hourly(value, units)
         );
     }
     function valueCell(
@@ -103,7 +103,7 @@ export function HourlyComparison({
                 {difference != null && (
                     <span className="comparison-hour-difference">
                         <span className="sr-only">{t("from_actual")} </span>
-                        {format.signedSummary(difference, units)}
+                        {format.signedHourly(difference, units)}
                     </span>
                 )}
             </td>
@@ -140,7 +140,7 @@ export function HourlyComparison({
                                 : null;
                             const outcome =
                                 headToHead(day) && hour.paired
-                                    ? closer(forecast, plan, units)
+                                    ? hourlyCloser(forecast, plan, units)
                                     : null;
                             return (
                                 <tr key={intervalKey(hour)}>

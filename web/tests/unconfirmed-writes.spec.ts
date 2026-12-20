@@ -1658,7 +1658,7 @@ test("an orphaned direct change names the write its repeat sends while it shows 
     await expect(orphan.getByRole("textbox")).toHaveValue("1,50");
     await expectUnconfirmed(orphan, false);
     await orphan
-        .getByRole("button", { name: "Save 0.5 MWh (Normal)", exact: true })
+        .getByRole("button", { name: "Save 0.500 MWh (Normal)", exact: true })
         .click();
     await expect(orphan).toHaveCount(0);
     expect(server.requests).toHaveLength(2);
@@ -1690,7 +1690,7 @@ test("Reload current values that finds the interval's bounds changed keeps the l
     );
     await expectUnconfirmed(orphan, true);
     await orphan
-        .getByRole("button", { name: "Save 0.5 MWh (Normal)", exact: true })
+        .getByRole("button", { name: "Save 0.500 MWh (Normal)", exact: true })
         .click();
     await expect(orphan).toHaveCount(0);
     expect(server.requests).toHaveLength(2);
@@ -1794,7 +1794,7 @@ test("an orphaned direct change whose outcome is unknown keeps its notice once t
         .click();
     const orphan = page.locator(".production-row-editor");
     const repeat = orphan.getByRole("button", {
-        name: "Save 0.5 MWh (Normal)",
+        name: "Save 0.500 MWh (Normal)",
         exact: true,
     });
     await expect(repeat).toBeVisible();
@@ -2065,7 +2065,7 @@ for (const action of ["Set", "Remove entered value"] as const)
         ).toBeVisible();
         await editor
             .getByRole("button", {
-                name: action === "Set" ? "Save 0.5 MWh (Normal)" : action,
+                name: action === "Set" ? "Save 0.500 MWh (Normal)" : action,
                 exact: true,
             })
             .click();
@@ -2097,7 +2097,7 @@ test("an orphaned direct change whose repeat is lost after it was applied is rep
         "This interval changed and can no longer be edited.",
     );
     const repeat = editor.getByRole("button", {
-        name: "Save 0.5 MWh (Normal)",
+        name: "Save 0.500 MWh (Normal)",
         exact: true,
     });
     await repeat.click();

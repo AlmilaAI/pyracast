@@ -8,7 +8,12 @@ import {
     type CsvUnits,
     type CsvWord,
 } from "./csv";
-import { scaleDecimal, type UnitScale } from "./format/number";
+import {
+    formatFileEnergy,
+    scaleDecimal,
+    storageEnergyDecimals,
+    type UnitScale,
+} from "./format/number";
 import { exportStem, type ReportIdentity } from "./identity";
 import { plantTimestamp } from "./format/time";
 import { productionSource, qualityOf } from "./production";
@@ -32,6 +37,16 @@ function scaleOpt(
     scale: UnitScale,
 ): number | null {
     return value == null ? null : scaleDecimal(value, scale);
+}
+
+function energyCell(
+    value: number | null | undefined,
+    scale: UnitScale,
+    decimals: number,
+): CsvCell {
+    if (value == null) return null;
+    const text = formatFileEnergy(value, scale, decimals);
+    return text === "" ? null : { kind: "number", text };
 }
 
 export type ForecastRow = {
@@ -109,7 +124,12 @@ export function productionExport(
             ),
             [
                 displayUnits.energy === "kWh" ? "actual_kwh" : "actual_mwh",
-                (row) => scaleDecimal(row.value.energy_mwh, displayUnits.scale),
+                (row) =>
+                    energyCell(
+                        row.value.energy_mwh,
+                        displayUnits.scale,
+                        storageEnergyDecimals(displayUnits.scale),
+                    ),
             ],
             [
                 "status",
@@ -195,19 +215,26 @@ type ScenarioStatus = Schemas["OutageScenarioStatusEnum"];
 // An estimated scenario holds only declared full outages, so its columns name the full outage.
 function forecastValues(
     scenario: ScenarioStatus | null,
-    scale: UnitScale,
+    displayUnits: DisplayUnits,
 ): Column<ForecastRow>[] {
+    const { scale, hourly_decimals: decimals } = displayUnits;
     if (!scenario)
         return [
-            ["forecast_mwh", (row) => scaleOpt(row.energy_mwh, scale)],
+            [
+                "forecast_mwh",
+                (row) => energyCell(row.energy_mwh, scale, decimals),
+            ],
             ["power_mw", (row) => scaleOpt(row.mean_power_mw, scale)],
         ];
     const outage = scenario === "estimated" ? "full_outage" : "outage";
     return [
-        [`without_${outage}_mwh`, (row) => scaleOpt(row.energy_mwh, scale)],
+        [
+            `without_${outage}_mwh`,
+            (row) => energyCell(row.energy_mwh, scale, decimals),
+        ],
         [
             `with_${outage}_mwh`,
-            (row) => scaleOpt(row.affected_energy_mwh, scale),
+            (row) => energyCell(row.affected_energy_mwh, scale, decimals),
         ],
         [
             `power_without_${outage}_mw`,
@@ -308,7 +335,7 @@ export function forecastExport(
                 (row) => row.start,
                 (row) => row.end,
             ),
-            ...forecastValues(scenario, displayUnits.scale),
+            ...forecastValues(scenario, displayUnits),
             ...basisColumns(plant, forecast.forecast_basis),
         ],
         rows,
@@ -335,7 +362,12 @@ export function retrospectiveExport(
             ),
             [
                 "model_forecast_mwh",
-                (row) => scaleOpt(row.energy_mwh, displayUnits.scale),
+                (row) =>
+                    energyCell(
+                        row.energy_mwh,
+                        displayUnits.scale,
+                        displayUnits.hourly_decimals,
+                    ),
             ],
             [
                 "power_mw",

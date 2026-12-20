@@ -1,11 +1,12 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import Decimal, localcontext
 from itertools import pairwise
 from math import fsum, isfinite
 from typing import TYPE_CHECKING, Any, overload
 
+from pyracast.plants.display_units import ENERGY_ROUNDING
 from pyracast.plants.intervals import sum_tiled_energy, tile_exact
 
 if TYPE_CHECKING:
@@ -45,7 +46,7 @@ def rounded_mwh(value: float | Decimal | None, *, quantum: Decimal = _HUNDREDTH)
         if abs(value) >= 1e15:
             return value
         value = Decimal(repr(value))
-    rounded = value.quantize(quantum, rounding=ROUND_HALF_UP)
+    rounded = value.quantize(quantum, rounding=ENERGY_ROUNDING)
     return float(rounded) if rounded else 0.0
 
 
@@ -63,7 +64,7 @@ def rounded_mean(values: Sequence[float], *, quantum: Decimal = _HUNDREDTH) -> f
     if not values or any(abs(value) >= 1e15 for value in values):
         return rounded_mwh(finite_mean(values), quantum=quantum)
     with localcontext() as context:
-        context.rounding = ROUND_HALF_UP
+        context.rounding = ENERGY_ROUNDING
         mean = sum(Decimal(repr(value)) for value in values) / Decimal(len(values))
         rounded = mean.quantize(quantum)
         return float(rounded) if rounded else 0.0

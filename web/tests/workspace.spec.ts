@@ -636,7 +636,7 @@ test("forecast crops edge zeros, retains gaps and downloads the full safe CSV", 
     expect(parsed.errors).toEqual([]);
     expect(parsed.data.map((row) => row["Forecast (MWh)"])).toEqual([
         "0",
-        "12.34567",
+        "12.346",
         "",
         "5",
         "0",
@@ -698,7 +698,7 @@ test("all-zero forecasts keep known zero values visible", async ({ page }) => {
         .click();
     await expect(
         page.getByRole("table").getByRole("cell", {
-            name: "0 Average power: 0.00 MW.",
+            name: "0.000 Average power: 0.00 MW.",
             exact: true,
         }),
     ).toHaveCount(2);
@@ -837,7 +837,7 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     await expect(page.getByText(/synthetic fixture/)).toHaveCount(0);
     await expect(
         page.getByRole("cell", {
-            name: "0.5 Average power: 1.00 MW.",
+            name: "0.500 Average power: 1.00 MW.",
             exact: true,
         }),
     ).toBeVisible();

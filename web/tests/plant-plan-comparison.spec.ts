@@ -1103,13 +1103,13 @@ for (const language of ["en", "tr"] as const) {
         ).toContainText("—");
         await expect(
             hourly.locator("tbody tr").first().locator("td").last(),
-        ).toContainText(tr ? "0,27" : "0.27");
+        ).toContainText(tr ? "0,270" : "0.270");
         await expect(
             hourly
                 .locator("tbody tr")
                 .first()
                 .locator(".comparison-hour-difference"),
-        ).toHaveText(tr ? "Gerçekleşenden fark +0,27" : "From actual +0.27");
+        ).toHaveText(tr ? "Gerçekleşenden fark +0,270" : "From actual +0.270");
         await page.goto(`${comparison}&start=${first}&end=${date}`);
         await page
             .locator(".comparison-list tbody tr")
@@ -1118,7 +1118,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
         await expect(hourly.locator("tbody tr")).toHaveCount(1);
         await expect(hourly.locator("tbody td").last()).toHaveText(
-            tr ? "0,27" : "0.27",
+            tr ? "0,270" : "0.270",
         );
     });
 
@@ -1196,13 +1196,13 @@ for (const language of ["en", "tr"] as const) {
         await expect(hourly.getByRole("columnheader")).toHaveCount(3);
         await expect(
             hourly.locator("tbody tr").first().locator("td").first(),
-        ).toHaveText(tr ? "0,00" : "0.00");
+        ).toHaveText(tr ? "0,000" : "0.000");
         await expect(
             hourly
                 .locator("tbody tr")
                 .first()
                 .locator(".comparison-hour-difference"),
-        ).toHaveText(tr ? "Gerçekleşenden fark +0,05" : "From actual +0.05");
+        ).toHaveText(tr ? "Gerçekleşenden fark +0,050" : "From actual +0.050");
     });
 
     test(`whole-day pairs have their own range score in ${language}`, async ({

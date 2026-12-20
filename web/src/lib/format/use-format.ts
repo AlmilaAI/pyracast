@@ -2,9 +2,12 @@
 import { useLocale } from "next-intl";
 import { useMemo } from "react";
 import {
+    formatArrayPower,
     formatComputed,
     formatEditableDecimal,
+    formatEditableHourly,
     formatHourly,
+    formatHourlyQuantity,
     formatPanelPower,
     formatPercent,
     formatRecorded,
@@ -12,6 +15,7 @@ import {
     formatRecordedQuantityScaled,
     formatRecordedScaled,
     formatSigned,
+    formatSignedHourly,
     formatSignedSummary,
     formatSummary,
     type HourlyPolicy,
@@ -50,19 +54,31 @@ export function useFormat() {
             ) => formatRecordedQuantityScaled(locale, value, unit, scale),
             editableDecimal: (value: number | null | undefined) =>
                 formatEditableDecimal(locale, value),
+            editableHourly: (value: number, units: HourlyPolicy) =>
+                formatEditableHourly(locale, value, units),
             computed: (value: unknown) => formatComputed(locale, value),
             panelPower: (
                 value: number,
                 units: SummaryPolicy & { dc_power: string },
             ) => formatPanelPower(locale, value, units),
+            arrayPower: (
+                value: unknown,
+                units: HourlyPolicy & { dc_power: string },
+            ) => formatArrayPower(locale, value, units),
             summary: (value: unknown, units: SummaryPolicy) =>
                 formatSummary(locale, value, units),
             hourly: (value: unknown, units: HourlyPolicy) =>
                 formatHourly(locale, value, units),
+            hourlyQuantity: (
+                value: unknown,
+                units: HourlyPolicy & { energy: string },
+            ) => formatHourlyQuantity(locale, value, units),
             signed: (value: unknown, digits: number) =>
                 formatSigned(locale, value, digits),
             signedSummary: (value: unknown, units: SummaryPolicy) =>
                 formatSignedSummary(locale, value, units),
+            signedHourly: (value: unknown, units: HourlyPolicy) =>
+                formatSignedHourly(locale, value, units),
             percent: (fraction: unknown, digits?: number) =>
                 formatPercent(locale, fraction, digits),
             day: (day: string) => formatDay(locale, day),

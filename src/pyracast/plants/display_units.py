@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, Literal, TypedDict
 
 from django.db.models import Subquery
@@ -33,6 +33,19 @@ POWER_UNITS: tuple[PowerUnit, ...] = ("MW", "kW")
 DC_POWER_UNITS: tuple[DcPowerUnit, ...] = ("MWp", "kWp")
 AC_POWER_UNITS: tuple[AcPowerUnit, ...] = ("MW AC", "kW AC")
 UNIT_SCALES: tuple[UnitScale, ...] = (1, 1000)
+
+ENERGY_ROUNDING = ROUND_HALF_UP
+
+
+def round_energy_decimal(value: float | Decimal, *, scale: int = 1, decimals: int) -> Decimal:
+    stored = value if isinstance(value, Decimal) else Decimal(repr(value))
+    if scale == 1000:
+        stored = stored.scaleb(3)
+    quantum = Decimal(1).scaleb(-decimals)
+    precision = max(28, stored.adjusted() + decimals + 2) if stored else 28
+    with localcontext(prec=precision):
+        rounded = stored.quantize(quantum, rounding=ENERGY_ROUNDING)
+    return rounded if rounded else Decimal(0).quantize(quantum)
 
 
 class DisplayUnitsPayload(TypedDict):
@@ -66,6 +79,10 @@ class DisplayUnits:
         return Decimal(1).scaleb(-(self.summary_decimals + (3 if self.scale == 1000 else 0)))
 
     @property
+    def hourly_quantum_mwh(self) -> Decimal:
+        return Decimal(1).scaleb(-(self.hourly_decimals + (3 if self.scale == 1000 else 0)))
+
+    @property
     def excel_summary_format(self) -> str:
         return _excel_format(self.summary_decimals)
 
@@ -77,6 +94,18 @@ class DisplayUnits:
         if value is None or self.scale == 1:
             return value
         return float(Decimal(repr(value)).scaleb(3))
+
+    def round_summary(self, value: float | None) -> float | None:
+        if value is None:
+            return None
+        rounded = round_energy_decimal(value, scale=self.scale, decimals=self.summary_decimals)
+        return float(rounded) if rounded else 0.0
+
+    def round_hourly(self, value: float | None) -> float | None:
+        if value is None:
+            return None
+        rounded = round_energy_decimal(value, scale=self.scale, decimals=self.hourly_decimals)
+        return float(rounded) if rounded else 0.0
 
     def as_dict(self) -> DisplayUnitsPayload:
         return {
