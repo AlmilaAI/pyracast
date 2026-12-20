@@ -3175,3 +3175,185 @@ test("renders quarter-hour production days up to 104 rows in closed hour groups 
         "Girilen",
     ]);
 });
+
+test("renders quarter-hour forecast days with overlaid bars, swatch legend, open daylight hours, and day-start anchoring", async () => {
+    const q = HOUR / 4;
+    const makeForecastQuarters = (
+        startIso: string,
+        count: number,
+        {
+            outage = false,
+            skipFirst = false,
+        }: { outage?: boolean; skipFirst?: boolean } = {},
+    ) => {
+        const startMs = Date.parse(startIso);
+        const rows = [];
+        for (let idx = 0; idx < count; idx += 1) {
+            if (skipFirst && idx === 0) continue;
+            const hour = Math.floor(idx / 4);
+            const lit = hour === 9 || hour === 10;
+            const mwh = lit ? 0.25 + (idx % 4) * 0.1 : 0;
+            rows.push({
+                start: emitted(startMs + idx * q),
+                end: emitted(startMs + (idx + 1) * q),
+                mwh,
+                affected_mwh: outage ? (lit ? mwh * 0.5 : 0) : null,
+            });
+        }
+        return rows;
+    };
+
+    for (const [language, heading, baseLabel, affectedLabel] of [
+        ["en", "15-minute values", "Without full outage", "With full outage"],
+        [
+            "tr",
+            "15 dakikalık değerler",
+            "Tam kesinti olmadan",
+            "Tam kesinti dahil",
+        ],
+    ] as const) {
+        const body = await savedPage(
+            plantAddress("forecast", "2026-11-11"),
+            copy({
+                holder: holder({ language }),
+                days: [
+                    forecastDay("2026-11-11", {
+                        timezone: "UTC",
+                        daylight_windows: [
+                            {
+                                starts_at: "2026-11-11T09:00:00Z",
+                                ends_at: "2026-11-11T11:00:00Z",
+                            },
+                        ],
+                        total_mwh: 3.2,
+                        affected: {
+                            status: "estimated",
+                            total_mwh: 1.6,
+                            partial: false,
+                        },
+                        rows: makeForecastQuarters(
+                            "2026-11-11T00:00:00Z",
+                            96,
+                            { outage: true },
+                        ),
+                    }),
+                ],
+            }),
+        );
+        expect(shownDay(body)).toBe("2026-11-11");
+        expect(body).toContain(`<summary>${heading}</summary>`);
+        // Swatch-and-name legend with existing labels; never "Left bar / Right bar".
+        expect(body).toContain('class="chart-legend"');
+        expect(body).toContain(baseLabel);
+        expect(body).toContain(affectedLabel);
+        expect(body).not.toContain("Left bar:");
+        expect(body).not.toContain("Soldaki çubuk:");
+        // Daylight hours (09:00-10:00 and 10:00-11:00) open by default; 22 night hours closed.
+        const openGroups =
+            body.match(/<details class="hour-group" open>/g) ?? [];
+        const closedGroups = body.match(/<details class="hour-group">/g) ?? [];
+        expect(openGroups).toHaveLength(2);
+        expect(closedGroups).toHaveLength(22);
+        // Never nest <details> inside <table>.
+        for (const tableHtml of body.match(/<table>[\s\S]*?<\/table>/g) ?? []) {
+            expect(tableHtml).not.toContain("<details");
+        }
+    }
+
+    // 100 and 104 forecast rows are accepted; 105 forecast rows are rejected.
+    for (const [date, timezone, startIso, count] of [
+        ["2026-10-25", "Europe/Berlin", "2026-10-24T22:00:00Z", 100],
+        ["2026-10-25", "Antarctica/Troll", "2026-10-24T22:00:00Z", 104],
+    ] as const) {
+        const body = await savedPage(
+            plantAddress("forecast", date),
+            copy({
+                plants: [plant({ readOn: "2026-11-12", timezone })],
+                days: [
+                    forecastDay(date, {
+                        timezone,
+                        rows: makeForecastQuarters(startIso, count),
+                    }),
+                ],
+            }),
+        );
+        expect(shownDay(body), `${timezone} ${count}`).toBe(date);
+        expect(tableRows(body)).toHaveLength(count);
+    }
+
+    const tooManyForecast = await savedPage(
+        plantAddress("forecast", "2026-11-11"),
+        copy({
+            days: [
+                forecastDay("2026-11-11", {
+                    timezone: "UTC",
+                    rows: Array.from({ length: 105 }, (_, idx) => ({
+                        start: emitted(
+                            Date.parse("2026-11-11T00:00:00Z") +
+                                idx * (HOUR / 6),
+                        ),
+                        end: emitted(
+                            Date.parse("2026-11-11T00:00:00Z") +
+                                (idx + 1) * (HOUR / 6),
+                        ),
+                        mwh: 0.1,
+                        affected_mwh: null,
+                    })),
+                }),
+            ],
+        }),
+    );
+    expect(shownDay(tooManyForecast)).toBeUndefined();
+
+    // Missing first quarter of a production day still anchors hour groups on local day start (00:00-01:00).
+    const missingFirstProd = await savedPage(
+        plantAddress("production", "2026-11-09"),
+        copy({
+            days: [
+                productionDay("2026-11-09", {
+                    timezone: "UTC",
+                    total_mwh: null,
+                    complete: false,
+                    rows: [
+                        {
+                            start: "2026-11-09T00:15:00Z",
+                            end: "2026-11-09T00:30:00Z",
+                            mwh: 0.25,
+                            quality: "valid",
+                            source: "manual",
+                            provisional: false,
+                        },
+                        {
+                            start: "2026-11-09T00:30:00Z",
+                            end: "2026-11-09T00:45:00Z",
+                            mwh: 0.25,
+                            quality: "valid",
+                            source: "manual",
+                            provisional: false,
+                        },
+                        {
+                            start: "2026-11-09T00:45:00Z",
+                            end: "2026-11-09T01:00:00Z",
+                            mwh: 0.25,
+                            quality: "valid",
+                            source: "manual",
+                            provisional: false,
+                        },
+                        {
+                            start: "2026-11-09T01:00:00Z",
+                            end: "2026-11-09T01:15:00Z",
+                            mwh: 0.25,
+                            quality: "valid",
+                            source: "manual",
+                            provisional: false,
+                        },
+                    ],
+                }),
+            ],
+        }),
+    );
+    expect(missingFirstProd).toContain(
+        '<span class="hour-label">00:00–01:00</span>',
+    );
+    expect(missingFirstProd).not.toContain("00:15–01:15");
+});

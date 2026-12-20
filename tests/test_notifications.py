@@ -1371,3 +1371,131 @@ def test_reminder_api_requires_an_explicit_recipient_list() -> None:
         "code": "invalid_request",
         "message": "Something went wrong. Try again.",
     }
+
+
+def test_prepared_mail_freezes_interval_across_setting_change_while_expired_delivery_recomposes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from copy import deepcopy
+
+    from pyracast.notifications.preparation import prepare_delivery
+    from pyracast.plants.operations import set_plant_forecast_interval
+
+    system, schedule = configured()
+    facts = enroll_reminder(system, monkeypatch)
+    plant = facts.plant
+    today_issue = issue(facts, TODAY, MORNING, 40)
+    tomorrow_issue = issue(facts, TOMORROW, MORNING, 60)
+
+    # Add coherent "15" payloads beside "60".
+    for item, target_day, hour_power in (
+        (today_issue, TODAY, 40.0),
+        (tomorrow_issue, TOMORROW, 60.0),
+    ):
+        assert item.payloads is not None
+        hourly = deepcopy(item.payloads["60"])
+        start, end = local_day_bounds(target_day, "Europe/Istanbul")
+        daylight_start = start + timedelta(hours=9)
+        daylight_end = daylight_start + timedelta(hours=2)
+        step = timedelta(minutes=15)
+        quarters = []
+        cursor = start
+        while cursor < end:
+            stop = cursor + step
+            energy = (hour_power * 0.25) if daylight_start <= cursor < daylight_end else 0.0
+            quarters.append(
+                {
+                    "start": cursor.isoformat(),
+                    "end": stop.isoformat(),
+                    "mean_power_mw": energy * 4.0,
+                    "energy_mwh": energy,
+                    "partial_energy_mwh": energy,
+                    "coverage_fraction": 1.0,
+                    "complete": True,
+                }
+            )
+            cursor = stop
+        quarter_payload = deepcopy(hourly)
+        quarter_payload["start"] = start.isoformat()
+        quarter_payload["end"] = end.isoformat()
+        quarter_payload["resolution_minutes"] = 15
+        quarter_payload["intervals"] = quarters
+        stored_again(item, payloads={"15": quarter_payload, "60": hourly})
+
+    # 1. Prepare at 15 minutes, then flip plant to 60 before send -> sends frozen 15-minute mail.
+    set_plant_forecast_interval(
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 15
+    )
+    ids_1 = enqueue_due(SLOT)
+    delivery_15 = NotificationDelivery.objects.get(pk=ids_1[0])
+    prepare_delivery(delivery_15, SLOT)
+    delivery_15.refresh_from_db()
+    assert delivery_15.prepared_message is not None
+    assert delivery_15.prepared_message["report_context"]["resolution_minutes"] == 15
+    frozen_attachment_15 = delivery_15.prepared_message["attachment_base64"]
+
+    set_plant_forecast_interval(
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 60
+    )
+    mail.outbox.clear()
+    assert process_notification(delivery_15.pk, SLOT + timedelta(minutes=2))
+    assert len(mail.outbox) == 1
+    msg_15 = cast(EmailMultiAlternatives, mail.outbox[0])
+    assert "Hourly and 15-minute values are in the attached Excel file." in msg_15.body
+    sheet_15 = attached_sheet(msg_15)
+    assert any(cell.value == "15-minute values" for cell in sheet_15["A"])
+    delivery_15.refresh_from_db()
+    assert delivery_15.prepared_message is not None
+    assert delivery_15.prepared_message["attachment_base64"] == frozen_attachment_15
+
+    # 2. Reverse: prepare at 60, flip plant to 15 before send -> sends frozen hourly mail.
+    schedule = configure_reminders(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
+        language="en",
+        enabled=True,
+        recipients=["admin@example.com"],
+        times=["10:00", "10:15"],
+        now=SLOT,
+    )
+    slot_2 = SLOT + timedelta(hours=1)
+    ids_2 = enqueue_due(slot_2)
+    delivery_60 = NotificationDelivery.objects.get(pk=ids_2[0], scheduled_for=slot_2)
+    prepare_delivery(delivery_60, slot_2)
+    delivery_60.refresh_from_db()
+    assert delivery_60.prepared_message is not None
+    assert delivery_60.prepared_message["report_context"]["resolution_minutes"] == 60
+
+    set_plant_forecast_interval(
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 15
+    )
+    mail.outbox.clear()
+    assert process_notification(delivery_60.pk, slot_2 + timedelta(minutes=2))
+    assert len(mail.outbox) == 1
+    msg_60 = cast(EmailMultiAlternatives, mail.outbox[0])
+    assert "Hourly values are in the attached Excel file." in msg_60.body
+    sheet_60 = attached_sheet(msg_60)
+    assert not any(cell.value == "15-minute values" for cell in sheet_60["A"])
+
+    # 3. Overdue unsent delivery discards stale freeze and recomposes with current plant interval (15).
+    set_plant_forecast_interval(
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 60
+    )
+    slot_3 = SLOT + timedelta(hours=1, minutes=15)
+    ids_3 = enqueue_due(slot_3)
+    delivery_overdue = NotificationDelivery.objects.get(
+        pk__in=ids_3, schedule=schedule, scheduled_for=slot_3
+    )
+    prepare_delivery(delivery_overdue, slot_3)
+    set_plant_forecast_interval(
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 15
+    )
+    mail.outbox.clear()
+    overdue_time = slot_3 + timedelta(hours=3)
+    assert process_notification(delivery_overdue.pk, overdue_time)
+    delivery_overdue.refresh_from_db()
+    assert delivery_overdue.prepared_message is not None
+    assert delivery_overdue.prepared_message["report_context"]["resolution_minutes"] == 15
+    assert "Hourly and 15-minute values are in the attached Excel file." in mail.outbox[0].body

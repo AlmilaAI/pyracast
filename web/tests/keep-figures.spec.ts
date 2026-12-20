@@ -1605,3 +1605,37 @@ for (const [path, sentences] of [
         for (const sentence of sentences)
             await expect(page.getByText(sentence)).toBeVisible();
     });
+
+test("changed forecast_interval_minutes in /sites/ schedules a saved-pages refresh while honouring attemptGapMs", async ({
+    page,
+}) => {
+    const readAt = instant.getTime() - 6 * minute;
+    await heldCopy(page, [
+        heldPlantOf({ openedAt: readAt, refreshedAt: readAt, attemptedAt: readAt }),
+    ]);
+    await supplyRegistration(page);
+    await signedIn(page);
+    let intervalMinutes: 15 | 60 = 60;
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    plant: { ...plant, forecast_interval_minutes: intervalMinutes },
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    const requests = await serveDays(page);
+    await page.goto("/app/w/1/plants/11/settings/");
+    await expect(plantHeading(page)).toBeVisible();
+    // 6 min < 15 min on-screen refresh window -> no /days/ read yet.
+    await page.clock.fastForward(minute);
+    expect(requests).toHaveLength(0);
+
+    // /sites/ now reports 15-minute forecast interval on next poll -> schedules /days/ refresh.
+    intervalMinutes = 15;
+    await page.clock.fastForward(2 * minute);
+    await expect.poll(() => requests.length).toBe(1);
+});

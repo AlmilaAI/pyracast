@@ -738,6 +738,91 @@ def test_mail_and_workbook_match_browser_rounding_and_keep_power_notes(
     exact_book = load_workbook(BytesIO(b64decode(exact_message["attachment_base64"])))
     assert exact_book.worksheets[0]["C11"].value == 24.13
 
+
+def test_quarter_attachment_line_and_universal_gap_notes_in_both_languages() -> None:
+    from pyracast.notifications.presentation import quarter_days
+
+    quarter_start = datetime(2026, 11, 16, 8, tzinfo=UTC)
+    step = timedelta(minutes=15)
+    quarter_payload: dict[str, object] = {
+        "start": datetime(2026, 11, 15, 21, tzinfo=UTC).isoformat(),
+        "end": datetime(2026, 11, 16, 21, tzinfo=UTC).isoformat(),
+        "resolution_minutes": 15,
+        "intervals": [
+            {
+                "start": (quarter_start + index * step).isoformat(),
+                "end": (quarter_start + (index + 1) * step).isoformat(),
+                "energy_mwh": 0.25 * (index + 1),
+                "partial_energy_mwh": 0.25 * (index + 1),
+                "coverage_fraction": 1.0,
+                "complete": True,
+            }
+            for index in range(4)
+        ],
+        "daylight": {
+            "energy_mwh": 2.5,
+            "partial_energy_mwh": 2.5,
+            "coverage_fraction": 1.0,
+            "windows": [
+                {
+                    "start": quarter_start.isoformat(),
+                    "end": (quarter_start + timedelta(hours=1)).isoformat(),
+                }
+            ],
+        },
+    }
+
+    # 15-minute plant carrying a quarter day gets the quarter attachment sentence in EN and TR.
+    with_quarters = context(quarter_payload, today=payload(total=1.25))
+    with_quarters["resolution_minutes"] = 15
+    report_with_quarters = present_report(with_quarters, prepared_at=START, stale=False)
+    assert len(quarter_days(report_with_quarters)) == 1
+    assert quarter_days(report_with_quarters)[0].day == date(2026, 11, 16)
+
+    for language, expected_line in (
+        ("en", "Hourly and 15-minute values are in the attached Excel file."),
+        ("tr", "Saatlik ve 15 dakikalık değerler ekteki Excel dosyasındadır."),
+    ):
+        message = rendered(with_quarters, language)
+        assert expected_line in message["body"]
+        assert expected_line in message["html"]
+
+    # 15-minute plant whose days hold only pre-QI "60" or missing days keeps the hourly line.
+    fallback_only = context(None, today=payload(total=1.25))
+    fallback_only["resolution_minutes"] = 15
+    report_fallback = present_report(fallback_only, prepared_at=START, stale=False)
+    assert quarter_days(report_fallback) == ()
+    for language, expected_line in (
+        ("en", "Hourly values are in the attached Excel file."),
+        ("tr", "Saatlik değerler ekteki Excel dosyasındadır."),
+    ):
+        message = rendered(fallback_only, language)
+        assert expected_line in message["body"]
+        assert expected_line in message["html"]
+
+    # Universal gap notes ("part of the day") apply to both hourly and 15-minute plants in EN and TR.
+    for interval_minutes in (60, 15):
+        incomplete = context(payload(missing=True), today=payload(total=1.25))
+        incomplete["resolution_minutes"] = interval_minutes
+        for language, mail_note, sheet_note in (
+            (
+                "en",
+                "Data is missing for part of the day, so no daily total is given.",
+                "Mon 16 Nov 2026: data is missing for part of the day; no daily total.",
+            ),
+            (
+                "tr",
+                "Günün bir bölümünde veri eksik, bu yüzden günlük toplam verilmedi.",
+                "16 Kas 2026 Pzt: günün bir bölümünde veri eksik; günlük toplam yok.",
+            ),
+        ):
+            message = rendered(incomplete, language)
+            assert mail_note in message["body"]
+            assert mail_note in message["html"]
+            assert sheet_note in workbook_text(message)
+            assert "some hours" not in message["body"]
+            assert "bazı saatler" not in message["body"].lower()
+
     small_units = display_units_for(0.005, LicenceKind.UNLICENSED)
     small_source = context(payload(total=0.0010049999999999998))
     small_source["display_units"] = small_units.as_dict()

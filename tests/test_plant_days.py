@@ -1354,3 +1354,76 @@ def test_plant_days_reports_served_resolution_on_fallback_quarter_and_missing_da
 
     http_days = read.read("days")
     assert all("resolution_minutes" not in row for row in http_days["forecast"])
+
+
+def test_plant_days_serves_plant_quarter_interval_with_fallback_and_schema_bound(
+    series_reads: SeriesReads,
+) -> None:
+    from drf_spectacular.generators import SchemaGenerator
+
+    from pyracast.plants.operations import set_plant_forecast_interval
+
+    read = series_reads
+    zone = read.system.region.timezone
+
+    # Fallback day without "15" key.
+    fallback = read.issue(0)
+    assert fallback.payloads is not None
+    stored_again(fallback, payloads={"60": deepcopy(fallback.payloads["60"])})
+
+    # Quarter day with "15" key.
+    quarter_issue = read.issue(1)
+    assert quarter_issue.payloads is not None
+    hourly = deepcopy(quarter_issue.payloads["60"])
+    start, end = local_day_bounds(local_day(1), zone)
+    step = timedelta(minutes=15)
+    quarter_payload = deepcopy(hourly)
+    quarter_payload["start"] = start.isoformat()
+    quarter_payload["end"] = end.isoformat()
+    quarter_payload["resolution_minutes"] = 15
+    quarter_payload["intervals"] = [
+        {
+            "start": (start + index * step).isoformat(),
+            "end": (start + (index + 1) * step).isoformat(),
+            "mean_power_mw": 4.0,
+            "energy_mwh": 1.0,
+            "partial_energy_mwh": 1.0,
+            "coverage_fraction": 1.0,
+            "complete": True,
+        }
+        for index in range((end - start) // step)
+    ]
+    stored_again(
+        quarter_issue,
+        payloads={"15": quarter_payload, "60": hourly},
+        outage_scenarios={"15": None, "60": None},
+    )
+
+    # Hourly plant serves 24 rows for both days over HTTP /days/.
+    hourly_http = by_date(read.read("days")["forecast"])
+    assert len(hourly_http[local_day(0)]["rows"]) == 24
+    assert len(hourly_http[local_day(1)]["rows"]) == 24
+
+    # Switch plant to 15 minutes: HTTP /days/ follows plant setting with "60" fallback.
+    set_plant_forecast_interval(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        15,
+    )
+    answer = read.read("days")
+    assert set(answer["display_units"]) == DISPLAY_UNITS
+    assert "hourly_step" in answer["display_units"]
+    assert "hourly_decimals" in answer["display_units"]
+    quarter_http = by_date(answer["forecast"])
+    assert len(quarter_http[local_day(0)]["rows"]) == 24
+    assert len(quarter_http[local_day(1)]["rows"]) == 96
+    assert all("resolution_minutes" not in row for row in answer["forecast"])
+
+    # Generated OpenAPI schema declares maxItems == 104 for both saved day row lists.
+    schema = SchemaGenerator().get_schema(request=None, public=True)
+    assert schema is not None
+    schemas = schema["components"]["schemas"]
+    assert schemas["ForecastDayOutput"]["properties"]["rows"]["maxItems"] == 104
+    assert schemas["SavedProductionDayOutput"]["properties"]["rows"]["maxItems"] == 104
