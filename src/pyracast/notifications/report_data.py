@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from django.utils import translation
 
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
-from pyracast.incidents.evidence import open_partial_effects_known_at
+from pyracast.incidents.open_losses import OpenLossPrompt, open_loss_prompts_known_at
 from pyracast.method_forecasts.assumed_state import assumed_state_payload
 from pyracast.method_forecasts.issue_basis import forecast_basis_payload
 from pyracast.notifications.models import NotificationDelivery
@@ -48,6 +48,24 @@ class ReportDay(TypedDict):
     issue_id: int | None
 
 
+class OpenLossPromptData(TypedDict):
+    effect: str
+    since: str
+    question: str
+    panels_mwp: float | None
+    stations_out_count: int | None
+
+
+def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
+    return OpenLossPromptData(
+        effect=prompt.effect.value,
+        since=prompt.since.isoformat(),
+        question=prompt.question.value,
+        panels_mwp=prompt.panels_mwp,
+        stations_out_count=prompt.stations_out_count,
+    )
+
+
 class ReportContext(TypedDict):
     tenant_id: int
     workspace_name: str
@@ -59,7 +77,7 @@ class ReportContext(TypedDict):
     resolution_minutes: int
     display_units: DisplayUnitsPayload
     days: list[ReportDay]
-    open_losses: list[str]
+    open_losses: list[OpenLossPromptData]
 
 
 def report_plant(delivery: NotificationDelivery) -> Plant | None:
@@ -175,10 +193,13 @@ def report_context(
         if plant is not None
         else display_units_for(None, None)
     )
-    losses: list[str] = []
+    losses: list[OpenLossPromptData] = []
     if plant is not None:
         try:
-            losses = list(open_partial_effects_known_at(plant.pk, known_at))
+            losses = [
+                serialize_open_loss_prompt(prompt)
+                for prompt in open_loss_prompts_known_at(plant.pk, known_at, timezone)
+            ]
         except DamagedStoredDataError as damage:
             log_fault("plant", plant.pk, tomorrow, "open_losses", damage)
     region = plant.region if plant else delivery.schedule.region

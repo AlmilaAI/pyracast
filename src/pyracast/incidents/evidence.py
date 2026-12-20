@@ -6,7 +6,7 @@ from typing import Any
 from django.db.models import F, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding
-from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision, OutageEffect
+from pyracast.incidents.models import IncidentRevision, OutageEffect
 
 
 @dataclass(frozen=True)
@@ -209,22 +209,6 @@ def select_incidents(
         for revision in _newest_revisions(plant_id, known_at).exclude(retired)
         if _active_within(revision, start, end)
     )
-
-
-def open_partial_effects_known_at(plant_id: int, known_at: datetime) -> tuple[str, ...]:
-    if known_at.utcoffset() is None:
-        raise ValueError("An aware instant is required.")
-    effects: set[OutageEffect] = set()
-    for revision in _newest_revisions(plant_id, known_at):
-        with decoding("incident_revision", revision.pk):
-            data = decode_recorded(revision)
-            if (
-                decode_moment(data["cancelled_at"]) is not None
-                or decode_moment(data["ends_at"]) is not None
-            ):
-                continue
-            effects.add(decode_effect(data["effect"]))
-    return tuple(effect.value for effect in PARTIAL_EFFECTS if effect in effects)
 
 
 def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime) -> tuple[int, ...]:

@@ -4,6 +4,8 @@ from datetime import UTC, date, datetime, timedelta
 from math import fsum
 from typing import Any, Literal, cast
 
+from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.method_forecasts.issue_basis import ForecastBasis
@@ -52,7 +54,7 @@ class ForecastReport(MailIdentity):
     days: tuple[ReportDay, ...]
     display_units: DisplayUnits
     stale: bool
-    open_losses: tuple[str, ...] = ()
+    open_losses: tuple[OpenLossPrompt, ...] = ()
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
 
     @property
@@ -299,6 +301,17 @@ def _day(
     )
 
 
+def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
+    panels = row["panels_mwp"]
+    return OpenLossPrompt(
+        effect=OutageEffect(cast(str, row["effect"])),
+        since=date.fromisoformat(cast(str, row["since"])),
+        question=OpenLossQuestionKind(cast(str, row["question"])),
+        panels_mwp=None if panels is None else float(panels),
+        stations_out_count=cast(int | None, row["stations_out_count"]),
+    )
+
+
 def present_report(
     context: dict[str, object],
     *,
@@ -327,7 +340,10 @@ def present_report(
         tenant_id=cast(int, context["tenant_id"]),
         workspace_name=cast(str, context["workspace_name"]),
         region_id=cast(int, context["region_id"]),
-        open_losses=tuple(cast(list[str], context.get("open_losses", []))),
+        open_losses=tuple(
+            _open_loss_prompt(row)
+            for row in cast(list[Mapping[str, Any]], context.get("open_losses", []))
+        ),
         plant_name=cast(str, context["plant_name"]),
         show_plant_id=cast(bool, context["show_plant_id"]),
         timezone=timezone,
