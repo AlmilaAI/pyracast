@@ -3301,6 +3301,26 @@ def test_legacy_off_grid_hourly_observation_can_be_reverted_but_not_edited(
     assert ProductionObservation.objects.get(pk=reverted["ids"][0]).is_reverted is True
 
 
+def test_revert_past_midnight_is_refused_with_midnight_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.utils import translation
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="revert-midnight")
+    cfg = _current_cfg(plant)
+    start, _ = local_day_bounds(DAY, cfg.timezone)
+    h23_30 = start + timedelta(hours=23, minutes=30)
+
+    for lang, expected in (
+        ("en", "A value cannot run past midnight in plant time."),
+        ("tr", "Bir değer santral saatine göre gece yar\u0131s\u0131n\u0131 aşamaz."),
+    ):
+        with translation.override(lang), pytest.raises(ValidationError) as err:
+            write(system, plant, [edit(h23_30, action="revert", minutes=60)])
+        assert err.value.messages == [expected]
+
+
 def test_quarter_hour_coverage_rule_enforces_whole_hour_over_provider_and_earlier_entries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3409,7 +3429,8 @@ def test_quarter_hour_coverage_rule_enforces_whole_hour_over_provider_and_earlie
         write(system, plant, [edit(h09, 2.5, minutes=60)])
 
     # Case 4b: 60m over run-0 quarters (h11) is allowed.
-    assert write(system, plant, [edit(h11, 2.4, minutes=60)])["created"] == 1
+    h11_over_r0 = write(system, plant, [edit(h11, 2.4, minutes=60)])
+    assert h11_over_r0["created"] == 1
 
     # Case 3b: Revert 1 of 4 active-run quarters over 60m provider (h09)
     # or 60m run-0 (h10) is refused.
@@ -3512,9 +3533,8 @@ def test_quarter_hour_coverage_rule_enforces_whole_hour_over_provider_and_earlie
             )
         ],
     )["ids"][0]
-    assert (
-        write(system, plant, [edit(h15 + q, 0.6, minutes=15, revision_id=rev_h15)])["created"] == 1
-    )
+    refilled_h15 = write(system, plant, [edit(h15 + q, 0.6, minutes=15, revision_id=rev_h15)])
+    assert refilled_h15["created"] == 1
 
     # Case 6: Partial 30m set and revert over 60m provider (h13) refused with
     # exact 2-half EN/TR wording.

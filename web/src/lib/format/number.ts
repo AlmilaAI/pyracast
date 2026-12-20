@@ -166,12 +166,13 @@ export function formatEditableStored(
     locale: string,
     value: number,
     scale: UnitScale,
-    decimals: number = storageEnergyDecimals(scale),
+    minDecimals: number,
+    maxDecimals: number = storageEnergyDecimals(scale),
 ): string {
     return decimalText(locale, scaleDecimalText(value, scale), {
         useGrouping: false,
-        minimumFractionDigits: 0,
-        maximumFractionDigits: decimals,
+        minimumFractionDigits: minDecimals,
+        maximumFractionDigits: Math.max(minDecimals, maxDecimals),
         roundingMode: ENERGY_ROUNDING_MODE,
     });
 }

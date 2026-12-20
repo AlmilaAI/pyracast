@@ -945,7 +945,7 @@ test("a staged change keeps the revision its editor opened on", () => {
         ],
     });
     expect(states["idle/staged+full"].screen.editor).toMatchObject({
-        energy: "0.5",
+        energy: "0.500",
     });
     expect(states["idle/staged+full"].screen.fullDay).toBe(true);
 });
@@ -1557,7 +1557,7 @@ test("an editor counts as unsaved once its energy has been typed, its quality di
     const orphaned = reduceScreen(opened, {
         type: "rowsLoaded",
         day: DAY,
-        history: history([{ ...eight, can_edit: false, can_revert: false }]),
+        history: history([{ ...eight, can_edit: false }]),
     });
     expect(orphaned.editor.status).toBe("orphaned");
     expect(editorUnsaved(orphaned.editor)).toBe(false);
@@ -1927,6 +1927,84 @@ test("prefills stored precision, supports revert-only legacy rows, and drives gr
         energyDirty: false,
         preservedEnergyMwh: exactEnergy,
     });
+    // Stored values without finer digits prefill at least the plant's display decimals
+    // across direct opens, tier switches, and reopened staged items.
+    const wholeMwh = row(DAY, 8, {
+        can_edit: true,
+        can_propose: true,
+        effective: {
+            energy_mwh: 1,
+            quality: "valid",
+            source: "operator",
+            source_kind: "manual",
+            provisional: false,
+            aggregated: false,
+        },
+    });
+    const wholeDirect = reduceScreen(initialScreen(DAY, "direct"), {
+        type: "open",
+        row: wholeMwh,
+        unit: "MWh",
+        decimals: 3,
+        locale: "en",
+    });
+    expect(wholeDirect.editor).toMatchObject({
+        status: "editing",
+        energy: "1.000",
+        energyDirty: false,
+        preservedEnergyMwh: 1,
+    });
+    const wholeKwh0 = reduceScreen(initialScreen(DAY, "direct"), {
+        type: "open",
+        row: {
+            ...wholeMwh,
+            effective: { ...wholeMwh.effective!, energy_mwh: 0.024 },
+        },
+        unit: "kWh",
+        decimals: 0,
+        locale: "en",
+    });
+    expect(wholeKwh0.editor).toMatchObject({ energy: "24" });
+    const wholeKwh1 = reduceScreen(wholeKwh0, {
+        type: "unitChanged",
+        unit: "kWh",
+        decimals: 1,
+        locale: "tr",
+    });
+    expect(wholeKwh1.editor).toMatchObject({
+        energy: "24,0",
+        energyDirty: false,
+        preservedEnergyMwh: 0.024,
+    });
+    const reopenedPreserved = [
+        {
+            type: "open",
+            row: wholeMwh,
+            unit: "MWh",
+            decimals: 3,
+            locale: "en",
+        } as const,
+        { type: "change", quality: "curtailed" } as const,
+        {
+            type: "stage",
+            row: wholeMwh,
+            action: "set",
+            locale: "en",
+        } as const,
+        {
+            type: "open",
+            row: wholeMwh,
+            unit: "MWh",
+            decimals: 3,
+            locale: "en",
+        } as const,
+    ].reduce(reduceScreen, initialScreen(DAY, "propose"));
+    expect(reopenedPreserved.editor).toMatchObject({
+        status: "editing",
+        energy: "1.000",
+        energyDirty: false,
+        preservedEnergyMwh: 1,
+    });
     // Quality-only edit keeps exact stored MWh; editing energy enforces hourly_decimals (0 for kWh).
     const qualitySave = reduceScreen(
         reduceScreen(enOpen, { type: "change", quality: "curtailed" }),
@@ -1962,6 +2040,16 @@ test("prefills stored precision, supports revert-only legacy rows, and drives gr
     });
     expect(canAct("direct", legacyOffGrid)).toBe(true);
     expect(canAct("propose", legacyOffGrid)).toBe(true);
+    expect(
+        canAct("direct", { ...legacyOffGrid, edit_unavailable_reason: null }),
+    ).toBe(false);
+    expect(
+        canAct("propose", {
+            ...legacyOffGrid,
+            proposal_unavailable_reason: null,
+        }),
+    ).toBe(false);
+    expect(canAct("none", legacyOffGrid)).toBe(false);
     const legacyOpened = reduceScreen(initialScreen(DAY, "direct"), {
         type: "open",
         row: legacyOffGrid,

@@ -161,10 +161,19 @@ export function initialScreen(day: string, access: Access): Screen {
 }
 
 export function canAct(access: Access, row: Interval) {
-    return access === "direct"
-        ? row.can_edit || row.can_revert
-        : access === "propose" &&
-              (canStage(row, "set") || canStage(row, "revert"));
+    if (access === "direct") {
+        return (
+            row.can_edit ||
+            (row.can_revert &&
+                row.edit_unavailable_reason === "unsupported_interval")
+        );
+    }
+    return (
+        access === "propose" &&
+        (canStage(row, "set") ||
+            (canStage(row, "revert") &&
+                row.proposal_unavailable_reason === "unsupported_interval"))
+    );
 }
 
 // A write still running keeps its editor until the write ends.
@@ -346,6 +355,7 @@ function opened(
                 activeLocale,
                 item.preservedEnergyMwh,
                 scale,
+                decimals,
             );
             energyDirty = false;
             preservedEnergyMwh = item.preservedEnergyMwh;
@@ -354,6 +364,7 @@ function opened(
                 activeLocale,
                 item.energy,
                 1,
+                decimals,
                 storageEnergyDecimals(scale),
             );
             energyDirty = true;
@@ -364,6 +375,7 @@ function opened(
             activeLocale,
             row.effective.energy_mwh,
             scale,
+            decimals,
         );
         energyDirty = false;
         preservedEnergyMwh = row.effective.energy_mwh;
@@ -612,6 +624,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                           event.locale ?? "en",
                           editor.preservedEnergyMwh,
                           event.unit === "kWh" ? 1000 : 1,
+                          event.decimals,
                       )
                     : editor.energy;
             const nextDraft: Draft = {

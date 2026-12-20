@@ -33,8 +33,8 @@
   ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
   on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
-  (1 Wh, half away from zero; `-0` → `0`). Editors prefill stored precision without trailing zeros,
-  send typed values unrounded and keep untouched MWh verbatim.
+  (1 Wh, half away from zero; `-0` → `0`). Editors prefill at least `hourly_decimals` up to storage
+  scale (never rounding), send typed values unrounded and keep untouched MWh verbatim.
 - Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals (never crossing
   midnight); removals skip alignment for legacy off-grid entries.
 - Edits, removals, previews, proposals and imports never leave a pre-meter (`code_run == 0`) or

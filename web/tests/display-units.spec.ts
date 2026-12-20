@@ -2797,7 +2797,7 @@ test("separator prompts format both choices with fixed decimals on 30 kW TR and 
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
     const inputTr = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
-    await expect(inputTr).toHaveValue("24");
+    await expect(inputTr).toHaveValue("24,0");
     await inputTr.fill("24,45");
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();
     await expect(
@@ -2861,7 +2861,7 @@ test("separator prompts format both choices with fixed decimals on 30 kW TR and 
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     const inputEn = page.getByLabel(/Actual production for .* \(MWh\)/);
-    await expect(inputEn).toHaveValue("1.5");
+    await expect(inputEn).toHaveValue("1.500");
     await inputEn.fill("1.2345");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(

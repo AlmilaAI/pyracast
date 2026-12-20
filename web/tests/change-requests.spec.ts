@@ -2528,7 +2528,7 @@ test("a member stages several intervals of one day and sends them as one request
         .getByRole("button", { name: /^Edit the correction for 08:30/ })
         .click();
     const editor = page.locator(".production-row-editor");
-    await expect(editor.getByRole("textbox").first()).toHaveValue("0.6");
+    await expect(editor.getByRole("textbox").first()).toHaveValue("0.600");
     await editor.getByRole("textbox").first().fill("0,65");
     await editor
         .getByRole("button", { name: "Update in change request", exact: true })
@@ -2964,7 +2964,7 @@ test("editing a staged interval outside daylight shows its row and discarding cl
 
     await edit.click();
     const editor = page.locator(".production-row-editor");
-    await expect(editor.getByRole("textbox").first()).toHaveValue("0.4");
+    await expect(editor.getByRole("textbox").first()).toHaveValue("0.400");
     await expect(fullDay).toBeChecked();
     await editor.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(night).toBeFocused();

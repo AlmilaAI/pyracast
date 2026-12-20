@@ -3,6 +3,7 @@ import {
     MISSING,
     fileNumber,
     formatComputed,
+    formatEditableStored,
     formatHourly,
     formatPercent,
     formatRecorded,
@@ -399,4 +400,14 @@ test("energy formatters show fixed decimals with half-away-from-zero exact decim
     expect(formatSummary("en", 0.0010049999999999998, kwh2)).toBe("1.00");
     expect(formatSummary("tr", 0.0010049999999999998, kwh2)).toBe("1,00");
     expect(formatSummary("en", -0.0001, mwh)).toBe("0.00");
+
+    expect(formatEditableStored("en", 1, 1, 3)).toBe("1.000");
+    expect(formatEditableStored("tr", 1, 1, 3)).toBe("1,000");
+    expect(formatEditableStored("en", 0.031793, 1, 3)).toBe("0.031793");
+    expect(formatEditableStored("en", 0.031793, 1000, 0)).toBe("31.793");
+    expect(formatEditableStored("tr", 0.031793, 1000, 0)).toBe("31,793");
+    expect(formatEditableStored("en", 0.024, 1000, 1)).toBe("24.0");
+    expect(formatEditableStored("tr", 0.024, 1000, 1)).toBe("24,0");
+    expect(formatEditableStored("en", 0.024, 1000, 0)).toBe("24");
+    expect(formatEditableStored("en", 24, 1, 1, 3)).toBe("24.0");
 });

@@ -513,7 +513,7 @@ export function ProductionHistory({
                     },
                 },
             );
-            const groupTokens: Record<string, string> = {};
+            const groupTokens = new Map<string, string>();
             const seen = new Map<
                 string,
                 GroupRevertOutcome["intervals"][number]
@@ -526,7 +526,7 @@ export function ProductionHistory({
                 const token = entry?.revert_effective?.token;
                 if (!token) throw new Error(t("update_failed"));
                 if (!firstToken) firstToken = token;
-                groupTokens[intervalKey(row)] = token;
+                groupTokens.set(intervalKey(row), token);
                 for (const restored of entry.revert_effective?.intervals ??
                     []) {
                     const restoredKey = intervalKey(restored);
@@ -542,7 +542,7 @@ export function ProductionHistory({
             apply({
                 type: "groupRevertPreviewLoaded",
                 groupOutcome,
-                groupTokens,
+                groupTokens: Object.fromEntries(groupTokens),
             });
         } catch (error) {
             apply({ type: "groupRevertPreviewFailed", error });

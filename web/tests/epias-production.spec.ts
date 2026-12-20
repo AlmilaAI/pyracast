@@ -738,7 +738,7 @@ test("reloading a conflict preserves the draft when the native interval disappea
         .click();
     await expect(
         page.getByLabel("Actual production for 09:00–10:00 (MWh)"),
-    ).toHaveValue("1");
+    ).toHaveValue("1.000");
 });
 
 test("importing a different native interval preserves an open draft for recovery", async ({
@@ -795,7 +795,7 @@ test("importing a different native interval preserves an open draft for recovery
         .click();
     await expect(
         page.getByLabel("Actual production for 08:00–08:30 (MWh)"),
-    ).toHaveValue("0.25");
+    ).toHaveValue("0.250");
 });
 
 test("a failed import refresh preserves the draft and releases an invalidated pending reload", async ({
