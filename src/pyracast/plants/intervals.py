@@ -11,7 +11,7 @@ from django.utils.translation import gettext
 from pyracast.errors import UNEXPECTED
 
 SUPPORTED_INTERVAL_MINUTES = (15, 30, 60)
-EDITABLE_INTERVAL_MINUTES = (30, 60)
+EDITABLE_INTERVAL_MINUTES = (15, 30, 60)
 FORECAST_INTERVAL_MINUTES = (15, 60)
 DEFAULT_FORECAST_INTERVAL_MINUTES = 60
 
@@ -48,9 +48,13 @@ class Interval(Protocol):
 
 
 def aligned(start: datetime, end: datetime, zone: ZoneInfo, allowed: tuple[int, ...]) -> bool:
-    return end - start in {timedelta(minutes=n) for n in allowed} and all(
-        stamp.astimezone(zone).minute % min(allowed) == 0
-        and not (stamp.second or stamp.microsecond)
+    duration = end - start
+    if duration not in {timedelta(minutes=n) for n in allowed}:
+        return False
+    minutes = int(duration.total_seconds() // 60)
+    return all(
+        (local := stamp.astimezone(zone)).minute % minutes == 0
+        and not (local.second or local.microsecond)
         for stamp in (start, end)
     )
 
@@ -62,17 +66,23 @@ def validate_interval_bounds(
     *,
     allowed_minutes: tuple[int, ...] = EDITABLE_INTERVAL_MINUTES,
     now: datetime | None = None,
+    check_alignment: bool = True,
 ) -> tuple[datetime, datetime]:
     if start.utcoffset() is None or end.utcoffset() is None:
         raise ValidationError(UNEXPECTED)
     start, end = start.astimezone(UTC), end.astimezone(UTC)
-    if end - start not in {timedelta(minutes=n) for n in allowed_minutes} or (now and end > now):
+    if end - start not in {timedelta(minutes=n) for n in allowed_minutes}:
         raise ValidationError(
-            gettext("Enter values only for half hours or hours that have already ended.")
+            gettext("Only whole 15-minute, half-hour or hourly intervals can be changed.")
         )
-    if not aligned(start, end, zone, allowed_minutes):
+    if now is not None and end > now:
+        raise ValidationError(gettext("Enter values only for intervals that have already ended."))
+    if check_alignment and not aligned(start, end, zone, allowed_minutes):
         raise ValidationError(
-            gettext("Start and end each value on the hour or half hour in plant time.")
+            gettext(
+                "Start and end each value on the hour, half hour or quarter hour "
+                "that fits its length."
+            )
         )
     day = start.astimezone(zone).date()
     midnight = datetime.combine(day + timedelta(days=1), datetime.min.time(), zone)

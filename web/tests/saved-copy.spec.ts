@@ -1401,3 +1401,63 @@ test("a covered window with saved figures offers them and asks before it leaves 
     expect(await isMarked(page)).toBe(true);
     await expect(showSaved).toBeVisible();
 });
+
+test("persists quarter-hour production days up to 104 rows and drops 105-row days", async ({
+    page,
+}) => {
+    const key = { tenant: 1, site: 7, plant: 7 };
+    const attemptedAt = instant.getTime() - dayMs;
+    await seedCopy(page);
+    await loadStore(page);
+    const makeRows = (startIso: string, count: number, stepMs: number) =>
+        Array.from({ length: count }, (_, idx) => ({
+            start: new Date(Date.parse(startIso) + idx * stepMs).toISOString(),
+            end: new Date(
+                Date.parse(startIso) + (idx + 1) * stepMs,
+            ).toISOString(),
+            mwh: 0.25,
+            quality: "valid",
+            source: "operator",
+            provisional: false,
+        }));
+    const saved = await writeStore(
+        page,
+        "writeDays",
+        { user: 1, session: "tag-a" },
+        key,
+        attemptedAt,
+        {
+            name: "East array",
+            today: "2026-11-10",
+            timezone: "Antarctica/Troll",
+            display_units: heldDays[0] ? undefined : undefined,
+            forecast: [],
+            production: [
+                {
+                    date: "2026-11-09",
+                    timezone: "UTC",
+                    total_mwh: 24,
+                    complete: true,
+                    rows: makeRows("2026-11-09T00:00:00Z", 96, 15 * 60_000),
+                },
+                {
+                    date: "2026-10-25",
+                    timezone: "Antarctica/Troll",
+                    total_mwh: 26,
+                    complete: true,
+                    rows: makeRows("2026-10-24T22:00:00Z", 104, 15 * 60_000),
+                },
+                {
+                    date: "2026-10-24",
+                    timezone: "UTC",
+                    total_mwh: 10.5,
+                    complete: true,
+                    rows: makeRows("2026-10-24T00:00:00Z", 105, 10 * 60_000),
+                },
+            ],
+        },
+    );
+    expect(saved).toBe(true);
+    const after = await readCopy(page);
+    expect(after.days).toBe(2);
+});

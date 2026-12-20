@@ -69,6 +69,7 @@ class ErrorCode(models.TextChoices):
     UNSUPPORTED_IMPORT_FORMAT = "unsupported_import_format"
     IMPORT_FILE_TOO_LARGE = "import_file_too_large"
     PRODUCTION_IMPLAUSIBLE = "production_implausible"
+    PRODUCTION_PARTIAL_HOUR_COVERAGE = "production_partial_hour_coverage"
     INVITATION_UNAVAILABLE = "invitation_unavailable"
     PLATFORM_ACCOUNT_CANNOT_JOIN = "platform_account_cannot_join"
     INVITATION_MEMBER_EXISTS = "invitation_member_exists"
@@ -230,6 +231,9 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.PRODUCTION_IMPLAUSIBLE: _(
         "Some values exceed what the plant can produce. Check the unit, then confirm to save."
+    ),
+    ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE: _(
+        "Change all four quarters of this hour together."
     ),
     ErrorCode.PRODUCTION_PLAN_CONFLICT: _(
         "A different plan or cost is already saved for this decision time."

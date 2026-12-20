@@ -1697,6 +1697,7 @@ export interface components {
          *     * `unsupported_import_format` - Unsupported Import Format
          *     * `import_file_too_large` - Import File Too Large
          *     * `production_implausible` - Production Implausible
+         *     * `production_partial_hour_coverage` - Production Partial Hour Coverage
          *     * `invitation_unavailable` - Invitation Unavailable
          *     * `platform_account_cannot_join` - Platform Account Cannot Join
          *     * `invitation_member_exists` - Invitation Member Exists
@@ -1797,6 +1798,7 @@ export interface components {
             | "unsupported_import_format"
             | "import_file_too_large"
             | "production_implausible"
+            | "production_partial_hour_coverage"
             | "invitation_unavailable"
             | "platform_account_cannot_join"
             | "invitation_member_exists"
@@ -3499,7 +3501,6 @@ export interface components {
             latest: components["schemas"]["ProductionImportOutput"] | null;
         };
         ProductionIntervalOutput: {
-            has_quarters?: boolean;
             /** Format: date-time */
             starts_at: string;
             /** Format: date-time */

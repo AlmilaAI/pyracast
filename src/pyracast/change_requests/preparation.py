@@ -1,7 +1,8 @@
 import hashlib
 import json
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -38,9 +39,10 @@ from pyracast.plants.production_changes import (
     PreparedChange,
     ProductionChange,
     effective_manual_after_changes,
+    local_hour_span,
     lock_production_configuration,
     prepare_production_changes,
-    production_change_warnings,
+    utc_hour_bounds,
 )
 
 INCIDENT_FIELDS = (
@@ -201,15 +203,12 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
     items = list(
         request.production_items.select_related("expected_head").order_by("starts_at", "pk")
     )
-    start = min(row.starts_at for row in items).replace(minute=0, second=0, microsecond=0)
-    last = max(row.ends_at for row in items)
-    end = last.replace(minute=0, second=0, microsecond=0)
-    if end < last:
-        end += timedelta(hours=1)
     now = timezone.now()
     target = _production_target(request)
+    start, end = local_hour_span(items, ZoneInfo(target.timezone))
     effective = select_measurements(target, start, end, now)[0]
-    providers = select_provider_measurements(target, start, end, now)[0]
+    prov_start, prov_end = utc_hour_bounds(start, end)
+    providers = select_provider_measurements(target, prov_start, prov_end, now)[0]
     prepared = [
         PreparedChange(
             row.starts_at,
@@ -223,12 +222,7 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
         for row in items
     ]
     manual_after = effective_manual_after_changes(target, start, end, now, prepared)
-    warnings = production_change_warnings(
-        target,
-        prepared,
-        providers=providers,
-        manual=manual_after,
-    )
+    warnings: list[dict[str, Any]] = []
     after_revert = (
         combine_with_incidents(target, start, end, now, manual_after, providers)
         if any(row.reverted for row in prepared)
@@ -340,8 +334,10 @@ def review_context(
             for row in production_items
         ]
         overlaps = Q(pk__in=[])
+        target_zone = ZoneInfo(target.timezone)
         for item in request.production_items.all():
-            overlaps |= Q(starts_at__lt=item.ends_at, ends_at__gt=item.starts_at)
+            h_start, h_end = local_hour_span((item,), target_zone)
+            overlaps |= Q(starts_at__lt=h_end, ends_at__gt=h_start)
         context["heads"] = list(
             plant.productionobservation_set.filter(
                 manual_observation_scope(

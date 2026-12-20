@@ -1,7 +1,13 @@
 import type { components } from "@/lib/schema";
 import { ApiError } from "@/lib/api/errors";
 import type { ThousandsDotIssue } from "@/lib/format/number";
-import type { Quality } from "@/lib/production";
+import {
+    hourTotalMwh,
+    intervalKey,
+    isQuarterInterval,
+    type Quality,
+} from "@/lib/production";
+export { hourTotalMwh, intervalKey, isQuarterInterval };
 
 export type History = components["schemas"]["ProductionHistoryOutput"];
 export type Interval = components["schemas"]["ProductionIntervalOutput"];
@@ -35,7 +41,13 @@ export type Draft = {
 };
 
 // A failed read of the editor's current values is told until a later read answers.
-type WriteIssue = { error: unknown; implausible: boolean; read?: true };
+type WriteIssue = {
+    error: unknown;
+    implausible: boolean;
+    partialHourCoverage?: boolean;
+    action?: "set" | "revert";
+    read?: true;
+};
 export type EditorIssue =
     "invalid_energy" | "too_many_decimals" | ThousandsDotIssue | WriteIssue;
 
@@ -55,6 +67,8 @@ export function isThousandsDotIssue(
 // Why an editor can no longer act: its interval went away, holds the member's own request, or its day is not shown.
 type OrphanCause = "unavailable" | "held" | "day_left";
 
+export type GroupRevertOutcome = NonNullable<Interval["revert_effective"]>;
+
 export type Editor =
     | { status: "closed" }
     // An editor its reload returned to editing says so until it is changed.
@@ -62,6 +76,19 @@ export type Editor =
     | ({ status: "saving"; write: Write } & Draft)
     | ({ status: "reloading" } & Draft)
     | ({ status: "failed"; issue: EditorIssue } & Draft)
+    | ({ status: "group_revert_previewing"; groupRows: Interval[] } & Draft)
+    | ({
+          status: "group_revert_ready";
+          groupRows: Interval[];
+          groupOutcome: GroupRevertOutcome;
+          groupTokens: Readonly<Record<string, string>>;
+      } & Draft)
+    | ({
+          status: "group_revert_saving";
+          groupRows: Interval[];
+          groupOutcome: GroupRevertOutcome;
+          groupTokens: Readonly<Record<string, string>>;
+      } & Draft)
     // A write still running when its interval became unavailable keeps the controls locked until it ends.
     | ({
           status: "orphaned";
@@ -73,6 +100,8 @@ export type Editor =
 
 type Bounds = Pick<Interval, "starts_at" | "ends_at">;
 
+const HOUR_MS = 3_600_000;
+
 function overlaps(a: Bounds, b: Bounds) {
     return (
         Date.parse(a.starts_at) < Date.parse(b.ends_at) &&
@@ -80,20 +109,141 @@ function overlaps(a: Bounds, b: Bounds) {
     );
 }
 
-// The default view: intervals that overlap daylight, and every interval from the first to the last one with production.
-export function daylightRows(rows: Interval[], windows: readonly Bounds[]) {
-    const producing = (row: Interval) => (row.effective?.energy_mwh ?? 0) > 0;
-    const first = rows.findIndex(producing);
-    const last = rows.findLastIndex(producing);
-    return rows.filter(
-        (row, index) =>
+export type ProductionGroup =
+    | {
+          kind: "interval";
+          key: string;
+          starts_at: string;
+          ends_at: string;
+          row: Interval;
+      }
+    | {
+          kind: "hour";
+          key: string;
+          starts_at: string;
+          ends_at: string;
+          rows: Interval[];
+          totalMwh: number | null;
+          complete: boolean;
+          missingCount: number;
+          hasInvalid: boolean;
+          hasOutage: boolean;
+          hasCurtailed: boolean;
+          hasProvisional: boolean;
+          hasPending: boolean;
+      };
+
+export function groupIntervals(intervals: Interval[]): ProductionGroup[] {
+    if (intervals.length === 0) return [];
+    const dayStartMs = Date.parse(intervals[0]!.starts_at);
+    const buckets = new Map<number, Interval[]>();
+    for (const row of intervals) {
+        const index = Math.floor(
+            (Date.parse(row.starts_at) - dayStartMs) / HOUR_MS,
+        );
+        const bucket = buckets.get(index);
+        if (bucket) bucket.push(row);
+        else buckets.set(index, [row]);
+    }
+    const groups: ProductionGroup[] = [];
+    for (const [index, bucket] of buckets) {
+        if (!bucket.some(isQuarterInterval)) {
+            for (const row of bucket) {
+                groups.push({
+                    kind: "interval",
+                    key: intervalKey(row),
+                    starts_at: row.starts_at,
+                    ends_at: row.ends_at,
+                    row,
+                });
+            }
+            continue;
+        }
+        const hourStartMs = dayStartMs + index * HOUR_MS;
+        const hourEndMs = hourStartMs + HOUR_MS;
+        const starts_at = new Date(hourStartMs).toISOString();
+        const ends_at = new Date(hourEndMs).toISOString();
+        const totalMwh = hourTotalMwh(
+            hourStartMs,
+            hourEndMs,
+            bucket.map((row) => ({
+                starts_at: row.starts_at,
+                ends_at: row.ends_at,
+                energy_mwh: row.effective?.energy_mwh ?? null,
+                quality: row.effective?.quality,
+            })),
+        );
+        const complete = totalMwh !== null;
+        groups.push({
+            kind: "hour",
+            key: `${starts_at}/${ends_at}`,
+            starts_at,
+            ends_at,
+            rows: bucket,
+            totalMwh,
+            complete,
+            missingCount: bucket.filter((r) => r.effective == null).length,
+            hasInvalid: bucket.some((r) => r.effective?.quality === "invalid"),
+            hasOutage: bucket.some((r) => r.effective?.quality === "outage"),
+            hasCurtailed: bucket.some(
+                (r) => r.effective?.quality === "curtailed",
+            ),
+            hasProvisional: bucket.some(
+                (r) => r.effective?.provisional === true,
+            ),
+            hasPending: bucket.some((r) => r.pending_request_id != null),
+        });
+    }
+    return groups;
+}
+
+// The default view: groups that overlap daylight, and every group from the first to the last one with production.
+export function daylightGroups(
+    groups: ProductionGroup[],
+    windows: readonly Bounds[],
+): ProductionGroup[] {
+    const producing = (group: ProductionGroup) =>
+        group.kind === "interval"
+            ? (group.row.effective?.energy_mwh ?? 0) > 0
+            : group.rows.some((row) => (row.effective?.energy_mwh ?? 0) > 0);
+    const first = groups.findIndex(producing);
+    const last = groups.findLastIndex(producing);
+    return groups.filter(
+        (group, index) =>
             (first !== -1 && index >= first && index <= last) ||
-            windows.some((window) => overlaps(row, window)),
+            windows.some((window) => overlaps(group, window)),
     );
 }
 
-export function intervalKey(row: Pick<Interval, "starts_at" | "ends_at">) {
-    return `${row.starts_at}/${row.ends_at}`;
+export function revertibleHourGroup(
+    rows: readonly Interval[],
+    target: Interval,
+    canRemove: (row: Interval) => boolean = (row) => row.can_revert,
+): { hour: Bounds; rows: Interval[] } | null {
+    if (rows.length === 0 || !canRemove(target)) return null;
+    const dayStartMs = Date.parse(rows[0]!.starts_at);
+    const index = Math.floor(
+        (Date.parse(target.starts_at) - dayStartMs) / HOUR_MS,
+    );
+    const hourStartMs = dayStartMs + index * HOUR_MS;
+    const hourEndMs = hourStartMs + HOUR_MS;
+    if (Date.parse(target.ends_at) > hourEndMs) return null;
+    const candidates = rows
+        .filter((r) => {
+            if (!canRemove(r)) return false;
+            const s = Date.parse(r.starts_at);
+            const e = Date.parse(r.ends_at);
+            return s >= hourStartMs && e <= hourEndMs;
+        })
+        .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+    if (candidates.length < 2) return null;
+    return {
+        hour: {
+            starts_at: new Date(hourStartMs).toISOString(),
+            ends_at: new Date(hourEndMs).toISOString(),
+        },
+        rows: candidates,
+    };
 }
 
 // Energy as typed in the editor's bound unit, with a comma or a point as the decimal separator; null unless finite and non-negative.
@@ -148,5 +298,8 @@ export function saveFailure(error: unknown) {
         implausible:
             error instanceof ApiError &&
             error.code === "production_implausible",
+        partialHourCoverage:
+            error instanceof ApiError &&
+            error.code === "production_partial_hour_coverage",
     };
 }

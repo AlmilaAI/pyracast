@@ -121,6 +121,12 @@ msgstr "Çağrı mektubu referansı"
 msgid "Capacity changed"
 msgstr "Kurulu güç değişti"
 
+msgid "Change all four quarters of this hour together."
+msgstr "Bu saatin dört çeyreğini birlikte değiştirin."
+
+msgid "Change both halves of this hour together."
+msgstr "Bu saatin iki yarısını birlikte değiştirin."
+
 msgid "Choose"
 msgstr "Seçin"
 
@@ -350,6 +356,9 @@ msgid "Enter up to %(decimals)d decimal place."
 msgid_plural "Enter up to %(decimals)d decimal places."
 msgstr[0] "En fazla %(decimals)d ondalık basamak girin."
 msgstr[1] "En fazla %(decimals)d ondalık basamak girin."
+
+msgid "Enter values only for intervals that have already ended."
+msgstr "Yalnızca bitmiş aralıklar için değer girin."
 
 msgid "Estimated cost reduction"
 msgstr "Tahmini maliyet azalması"
@@ -598,6 +607,11 @@ msgid "Only an unlicensed regime row can have its grid level corrected."
 msgstr ""
 "Yalnızca lisanssız bir kayıt satırının şebeke seviyesi düzeltilebilir."
 
+msgid "Only whole 15-minute, half-hour or hourly intervals can be changed."
+msgstr ""
+"Yalnızca tam 15 dakikalık, yarım saatlik veya saatlik aralıklar "
+"değiştirilebilir."
+
 msgid "Other"
 msgstr "Diğer"
 
@@ -771,6 +785,13 @@ msgstr "Güneybatı"
 
 msgid "Start"
 msgstr "Başlangıç"
+
+msgid ""
+"Start and end each value on the hour, half hour or quarter hour that fits "
+"its length."
+msgstr ""
+"Her değeri uzunluğuna uygun saat başı, buçuk veya çeyrek saatte başlatıp "
+"bitirin."
 
 msgid "Starts %(date)s"
 msgstr "%(date)s tarihinde başlar"

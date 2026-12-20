@@ -4,7 +4,7 @@ const READ_LIMIT_MS = 3000;
 const DAY_MS = 86_400_000;
 const MAX_TIME = 8.64e15;
 const COPY_DAYS = 90;
-const MAX_ROWS = 52;
+const MAX_ROWS = 104;
 const LANGUAGES = ["en", "tr"];
 
 const PAGE_HEADERS = {
@@ -131,6 +131,18 @@ const TEXTS = {
             invalid: "Invalid",
             mixed: "Mixed",
         },
+        sources: {
+            settlement_injection: "UEVM",
+            settlement: "UEVM",
+            realtime_generation: "Real-time",
+            provisional: "Real-time",
+            manual: "Entered",
+            operator: "Entered",
+            meter: "Entered",
+            multiple_manual: "Entered",
+        },
+        incompleteHour: "Incomplete",
+        quarterValues: "15-minute values",
         noDays: "No figures of this kind are saved for this plant yet.",
         dayNotSaved: "This day is not saved on this device.",
         savedDays: "Saved days",
@@ -241,6 +253,18 @@ const TEXTS = {
             invalid: "Geçersiz",
             mixed: "Karışık",
         },
+        sources: {
+            settlement_injection: "UEVM",
+            settlement: "UEVM",
+            realtime_generation: "Gerçek zamanlı",
+            provisional: "Gerçek zamanlı",
+            manual: "Girilen",
+            operator: "Girilen",
+            meter: "Girilen",
+            multiple_manual: "Girilen",
+        },
+        incompleteHour: "Eksik",
+        quarterValues: "15 dakikalık değerler",
         noDays: "Bu santral için bu türde kayıtlı rakam henüz yok.",
         dayNotSaved: "Bu gün bu cihazda kayıtlı değil.",
         savedDays: "Kayıtlı günler",
@@ -337,6 +361,15 @@ li + li { margin-top: 0.25rem; }
 .full-day[open] + .focused-chart { display: none; }
 summary { display: list-item; min-height: auto; padding-block: 0.625rem; color: var(--success); cursor: pointer; font-weight: 600; }
 .interval-values { border-top: 1px solid var(--line); }
+.hour-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.375rem; margin-block-start: 0.25rem; }
+.hour-group { min-width: 0; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--white); padding: 0 0.625rem; }
+.hour-group > summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.375rem 0.5rem; padding-block: 0.5rem; color: var(--ink); font-variant-numeric: tabular-nums; }
+.hour-group > summary::before { content: "▸"; color: var(--success); }
+.hour-group[open] > summary::before { content: "▾"; }
+.hour-group > summary .hour-label { color: var(--success); }
+.hour-group > summary .hour-total { margin-inline-start: auto; }
+.hour-group > summary .hour-flag { font-size: 0.75rem; font-weight: 500; color: var(--muted); }
+.hour-group .table { max-width: 100%; margin-block: 0 0.5rem; }
 .table { overflow-x: auto; margin-block-start: 0.25rem; }
 table { border-collapse: collapse; width: 100%; overflow-wrap: break-word; }
 caption { text-align: left; font-weight: 600; margin-bottom: 0.5rem; }
@@ -348,6 +381,9 @@ td.number { text-align: right; font-variant-numeric: tabular-nums; }
     .saved-state { grid-template-areas: "status retry" "saved saved"; }
     .day-navigation:not(:empty) { width: 100%; justify-content: space-between; }
     .chart-time span:nth-child(even):not(:last-child) { display: none; }
+    .hour-group { padding: 0 0.375rem; }
+    .hour-group table { font-size: 0.78125rem; }
+    .hour-group th, .hour-group td { padding: 0.3rem 0.1875rem; }
 }`;
 
 const NOTICE = noticePage({ languages: LANGUAGES });
@@ -1233,6 +1269,12 @@ function label(labels, code) {
     return Object.hasOwn(labels, code) ? labels[code] : code;
 }
 
+function sourceLabel(sources, code) {
+    return typeof code === "string" && Object.hasOwn(sources, code)
+        ? sources[code]
+        : "—";
+}
+
 function intervalFormat(language, day) {
     const offset = new Intl.DateTimeFormat(language, {
         timeZone: day.timezone,
@@ -1435,18 +1477,22 @@ ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, u
     return `${totals}${provenance}${charts(text, plant, day, format, language, scenario, unitFormat)}${table(text, head, rows)}`;
 }
 
-function table(text, head, rows) {
-    return `<details class="interval-values" open>
-<summary>${escape(text.intervalValues)}</summary>
-<div class="table" role="region" aria-label="${escape(text.intervals)}" tabindex="0">
+function tableBlock(caption, head, rows, regionLabel = caption) {
+    return `<div class="table" role="region" aria-label="${escape(regionLabel)}" tabindex="0">
 <table>
-<caption>${escape(text.intervals)}</caption>
+<caption>${escape(caption)}</caption>
 <thead><tr>${head.map((cell) => `<th scope="col">${escape(cell)}</th>`).join("")}</tr></thead>
 <tbody>
 ${rows.join("\n")}
 </tbody>
 </table>
-</div>
+</div>`;
+}
+
+function table(text, head, rows) {
+    return `<details class="interval-values" open>
+<summary>${escape(text.intervalValues)}</summary>
+${tableBlock(text.intervals, head, rows)}
 </details>
 `;
 }
@@ -1647,23 +1693,81 @@ function productionDay(text, plant, day, format, language) {
         return lines.join("");
     }
     const interval = intervalFormat(language, day);
-    const rows = day.rows.map(
-        (row) =>
-            `<tr><td>${escape(interval(row))}</td><td class="number">${escape(unitFormat.hourly(row.mwh))}</td><td>${escape(row.quality === null ? "—" : label(text.qualities, row.quality))}</td><td>${escape(row.source ?? "—")}</td><td>${escape(row.provisional ? text.provisional : "—")}</td></tr>`,
+    const head = [
+        text.interval,
+        text.energy(unitFormat.unit),
+        text.quality,
+        text.productionSource,
+        text.mark,
+    ];
+    const rowHtml = (row) =>
+        `<tr><td>${escape(interval(row))}</td><td class="number">${escape(unitFormat.hourly(row.mwh))}</td><td>${escape(row.quality === null ? "—" : label(text.qualities, row.quality))}</td><td>${escape(sourceLabel(text.sources, row.source))}</td><td>${escape(row.provisional ? text.provisional : "—")}</td></tr>`;
+    const hasQuarters = day.rows.some(
+        (row) => Date.parse(row.end) - Date.parse(row.start) < 30 * 60_000,
     );
+    lines.push(charts(text, plant, day, format, language, null, unitFormat));
+    if (!hasQuarters) {
+        lines.push(table(text, head, day.rows.map(rowHtml)));
+        return lines.join("");
+    }
+    const hourMs = 3_600_000;
+    const dayStart = Date.parse(day.rows[0].start);
+    const buckets = new Map();
+    for (const row of day.rows) {
+        const index = Math.floor((Date.parse(row.start) - dayStart) / hourMs);
+        const bucket = buckets.get(index);
+        if (bucket) bucket.push(row);
+        else buckets.set(index, [row]);
+    }
+    const groups = [];
+    for (const [index, bucket] of buckets) {
+        const hourStart = dayStart + index * hourMs;
+        const hourEnd = hourStart + hourMs;
+        const ordered = [...bucket].sort(
+            (a, b) => Date.parse(a.start) - Date.parse(b.start),
+        );
+        let cursor = hourStart;
+        let totalWh = 0;
+        let validTile = true;
+        for (const row of ordered) {
+            const startMs = Date.parse(row.start);
+            const endMs = Date.parse(row.end);
+            if (
+                startMs !== cursor ||
+                endMs <= cursor ||
+                endMs > hourEnd ||
+                row.mwh === null ||
+                row.quality === "invalid"
+            ) {
+                validTile = false;
+                break;
+            }
+            totalWh += Math.round(row.mwh * 1e6);
+            cursor = endMs;
+        }
+        const complete = validTile && cursor === hourEnd;
+        const hourLabel = interval({ start: hourStart, end: hourEnd });
+        const totalDisplay = complete
+            ? `${unitFormat.hourly(totalWh / 1e6)} ${unitFormat.unit}`
+            : "—";
+        const flag = complete
+            ? ""
+            : ` <span class="hour-flag">${escape(text.incompleteHour)}</span>`;
+        groups.push(
+            `<details class="hour-group">
+<summary><span class="hour-label">${escape(hourLabel)}</span><span class="hour-total">${escape(totalDisplay)}</span>${flag}</summary>
+${tableBlock(text.quarterValues, head, bucket.map(rowHtml), `${text.quarterValues} · ${hourLabel}`)}
+</details>`,
+        );
+    }
     lines.push(
-        charts(text, plant, day, format, language, null, unitFormat),
-        table(
-            text,
-            [
-                text.interval,
-                text.energy(unitFormat.unit),
-                text.quality,
-                text.productionSource,
-                text.mark,
-            ],
-            rows,
-        ),
+        `<details class="interval-values" open>
+<summary>${escape(text.intervalValues)}</summary>
+<div class="hour-groups">
+${groups.join("\n")}
+</div>
+</details>
+`,
     );
     return lines.join("");
 }

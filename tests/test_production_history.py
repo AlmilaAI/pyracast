@@ -503,12 +503,12 @@ def test_production_reads_support_15_30_60_sum_complete_only_and_preserve_native
     assert grid_60["intervals"][1]["effective"] is None
 
     native = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
-    assert len(native["intervals"]) == 24
-    assert native["intervals"][0]["ends_at"] - native["intervals"][0]["starts_at"] == timedelta(
-        hours=1
-    )
-    assert native["intervals"][0]["effective"]["energy_mwh"] == 1.0
-    assert native["intervals"][1]["effective"] is None
+    assert len(native["intervals"]) == 96
+    assert all(row["ends_at"] - row["starts_at"] == q for row in native["intervals"])
+    assert [
+        row["effective"]["energy_mwh"] if row["effective"] else None
+        for row in native["intervals"][:8]
+    ] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.5, 0.5, None]
 
 
 def test_production_grid_refuses_finer_view_than_effective_stored_rows(

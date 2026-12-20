@@ -138,7 +138,6 @@ def production_comparison(
             read_last,
             now,
             configuration=configuration,
-            preserve_quarters=resolution_minutes == 15,
         )
     waiting = _waiting_days(production.days, yesterday)
     production = replace(production, days=tuple(row for row in production.days if row.date <= last))

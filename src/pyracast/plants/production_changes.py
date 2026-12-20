@@ -1,6 +1,7 @@
 from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from typing import Any, Literal, TypedDict, cast
@@ -30,6 +31,7 @@ from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_ceiling_mw
 from pyracast.plants.intervals import (
     EDITABLE_INTERVAL_MINUTES,
+    Interval,
     sum_tiled_energy,
     tile_exact,
     validate_interval_bounds,
@@ -172,9 +174,15 @@ def _normalize_with_raw(
     now: datetime,
     *,
     allowed_intervals: tuple[int, ...] = EDITABLE_INTERVAL_MINUTES,
+    check_alignment: bool = True,
 ) -> tuple[datetime, datetime, Decimal, Decimal, str, str]:
     start, end = validate_interval_bounds(
-        observation.starts_at, observation.ends_at, zone, now=now, allowed_minutes=allowed_intervals
+        observation.starts_at,
+        observation.ends_at,
+        zone,
+        now=now,
+        allowed_minutes=allowed_intervals,
+        check_alignment=check_alignment,
     )
     raw_mwh, quantized_mwh = canonical_energy_mwh(observation.energy, unit)
     if observation.quality not in ObservationQuality.values:
@@ -192,9 +200,15 @@ def normalize_observation(
     now: datetime,
     *,
     allowed_intervals: tuple[int, ...] = EDITABLE_INTERVAL_MINUTES,
+    check_alignment: bool = True,
 ) -> tuple[datetime, datetime, Decimal, str, str]:
     start, end, _, quantized_mwh, quality, source = _normalize_with_raw(
-        observation, unit, zone, now, allowed_intervals=allowed_intervals
+        observation,
+        unit,
+        zone,
+        now,
+        allowed_intervals=allowed_intervals,
+        check_alignment=check_alignment,
     )
     return start, end, quantized_mwh, quality, source
 
@@ -303,6 +317,7 @@ def prepare_production_changes(
     capture_revisions: bool = False,
     allow_replay: bool = True,
     hourly_units: DisplayUnits | None = None,
+    check_coverage: bool = True,
 ) -> list[PreparedChange]:
     """Validate a batch against the current heads. When `allow_replay` holds, a change whose
     token was already superseded by the identical value it asks for is a replay of an applied
@@ -320,6 +335,7 @@ def prepare_production_changes(
             zone,
             now,
             allowed_intervals=allowed_intervals,
+            check_alignment=(change.action == "set"),
         )
         for change in changes
     ]
@@ -376,6 +392,8 @@ def prepare_production_changes(
         raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
     if hourly_units is not None:
         _enforce_hourly_step(configuration, hourly_units, step_pairs, now)
+    if check_coverage:
+        verify_coverage(configuration, result, now=now)
     return result
 
 
@@ -494,9 +512,10 @@ def batch_revert_outcomes(
     if not reverts:
         return {}
     now = timezone.now()
-    start, end = _hour_span(prepared)
+    start, end = local_hour_span(prepared, ZoneInfo(configuration.timezone))
     manual_after = effective_manual_after_changes(configuration, start, end, now, prepared)
-    providers = select_provider_measurements(configuration, start, end, now)[0]
+    prov_start, prov_end = utc_hour_bounds(start, end)
+    providers = select_provider_measurements(configuration, prov_start, prov_end, now)[0]
     effective_after = combine_with_incidents(
         configuration, start, end, now, manual_after, providers
     )
@@ -614,20 +633,174 @@ def change_production(
         }
 
 
-def _hour_span(rows: list[PreparedChange]) -> tuple[datetime, datetime]:
-    start = min(row.starts_at for row in rows).replace(minute=0, second=0, microsecond=0)
-    last = max(row.ends_at for row in rows)
-    end = last.replace(minute=0, second=0, microsecond=0)
-    return start, end + timedelta(hours=1) if end < last else end
+def local_hour_span(rows: Sequence[Interval], zone: ZoneInfo) -> tuple[datetime, datetime]:
+    starts: list[datetime] = []
+    ends: list[datetime] = []
+    for row in rows:
+        local_start = row.starts_at.astimezone(zone)
+        h_start = local_start.replace(minute=0, second=0, microsecond=0).astimezone(UTC)
+        last_local = (row.ends_at - timedelta(microseconds=1)).astimezone(zone)
+        h_end = max(
+            last_local.replace(minute=0, second=0, microsecond=0).astimezone(UTC)
+            + timedelta(hours=1),
+            row.ends_at,
+        )
+        starts.append(h_start)
+        ends.append(h_end)
+    return min(starts), max(ends)
 
 
-def effective_manual_after_changes(
+def utc_hour_bounds(start: datetime, end: datetime) -> tuple[datetime, datetime]:
+    aligned_start = start.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+    end_utc = end.astimezone(UTC)
+    floored_end = end_utc.replace(minute=0, second=0, microsecond=0)
+    aligned_end = floored_end + timedelta(hours=1) if floored_end < end_utc else floored_end
+    return aligned_start, aligned_end
+
+
+def _merge_spans(spans: Sequence[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    merged: list[tuple[datetime, datetime]] = []
+    for begin, finish in sorted(spans):
+        if merged and begin <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], finish))
+        else:
+            merged.append((begin, finish))
+    return merged
+
+
+def _coverage_violations(
+    touched_spans: Sequence[tuple[datetime, datetime]],
+    eligible_run0: Sequence[Interval],
+    providers: Sequence[Interval],
+    post_active_spans: list[tuple[datetime, datetime]],
+    post_manual_spans: list[tuple[datetime, datetime]],
+) -> list[tuple[Interval, list[tuple[datetime, datetime]]]]:
+    merged_touched = _merge_spans(touched_spans)
+    touched_r0 = [r for r in eligible_run0 if _overlaps(merged_touched, r.starts_at, r.ends_at)]
+    touched_providers = [
+        p
+        for p in providers
+        if _overlaps(merged_touched, p.starts_at, p.ends_at)
+        or any(p.starts_at < r.ends_at and p.ends_at > r.starts_at for r in touched_r0)
+    ]
+    violations: list[tuple[Interval, list[tuple[datetime, datetime]]]] = []
+    for r0 in sorted(touched_r0, key=lambda row: (row.starts_at, row.ends_at)):
+        if _overlaps(post_active_spans, r0.starts_at, r0.ends_at) and not _covers(
+            post_active_spans, r0.starts_at, r0.ends_at
+        ):
+            violations.append((r0, post_active_spans))
+    for provider in sorted(touched_providers, key=lambda row: (row.starts_at, row.ends_at)):
+        if _overlaps(post_manual_spans, provider.starts_at, provider.ends_at) and not _covers(
+            post_manual_spans, provider.starts_at, provider.ends_at
+        ):
+            violations.append((provider, post_manual_spans))
+    violations.sort(key=lambda item: (item[0].starts_at, item[0].ends_at))
+    return violations
+
+
+def verify_coverage(
+    configuration: PlantConfiguration,
+    prepared: list[PreparedChange],
+    *,
+    now: datetime,
+) -> None:
+    writing_changes = [row for row in prepared if row.writes]
+    if not writing_changes:
+        return
+    touched_spans = sorted((row.starts_at, row.ends_at) for row in writing_changes)
+    merged_touched = _merge_spans(touched_spans)
+    local_start, local_end = local_hour_span(writing_changes, ZoneInfo(configuration.timezone))
+    floor = (
+        unbound_observation_floor(configuration.plant_id, now) if configuration.code_run else None
+    )
+    eligible_run0: list[ProductionObservation] = []
+    if configuration.code_run > 0:
+        run0_qs = observation_heads(cutoff=now).filter(
+            plant_id=configuration.plant_id,
+            measurement_basis=configuration.measurement_basis,
+            code_run=0,
+            is_reverted=False,
+            starts_at__lt=local_end,
+            ends_at__gt=local_start,
+            ends_at__lte=now,
+        )
+        if floor is not None:
+            run0_qs = run0_qs.filter(starts_at__gte=floor)
+        eligible_run0 = list(run0_qs.order_by("starts_at", "pk"))
+    touched_r0 = [r for r in eligible_run0 if _overlaps(merged_touched, r.starts_at, r.ends_at)]
+    prov_start, prov_end = utc_hour_bounds(
+        min((local_start, *(r.starts_at for r in touched_r0))),
+        max((local_end, *(r.ends_at for r in touched_r0))),
+    )
+    providers = select_provider_measurements(configuration, prov_start, prov_end, now)[0]
+    touched_providers = [
+        p
+        for p in providers
+        if _overlaps(merged_touched, p.starts_at, p.ends_at)
+        or any(p.starts_at < r.ends_at and p.ends_at > r.starts_at for r in touched_r0)
+    ]
+    if not touched_r0 and not touched_providers:
+        return
+    eval_start = min(
+        (
+            prov_start,
+            *(p.starts_at for p in touched_providers),
+            *(r.starts_at for r in prepared),
+        )
+    )
+    eval_end = max(
+        (
+            prov_end,
+            *(p.ends_at for p in touched_providers),
+            *(r.ends_at for r in prepared),
+        )
+    )
+    post_active, proj_run0, post_effective_manual = _project_manual_state(
+        configuration, eval_start, eval_end, now, prepared
+    )
+    post_active_spans = sorted((row.starts_at, row.ends_at) for row in post_active)
+    post_manual_spans = sorted((row.starts_at, row.ends_at) for row in post_effective_manual)
+    violations = _coverage_violations(
+        touched_spans, proj_run0, providers, post_active_spans, post_manual_spans
+    )
+    if not violations:
+        return
+    target, spans = violations[0]
+    durations = {
+        target.ends_at - target.starts_at,
+        *(
+            finish - begin
+            for begin, finish in touched_spans
+            if begin < target.ends_at and finish > target.starts_at
+        ),
+        *(
+            finish - begin
+            for begin, finish in spans
+            if begin < target.ends_at and finish > target.starts_at
+        ),
+    }
+    if timedelta(minutes=15) in durations:
+        raise DomainError(
+            ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE,
+            gettext("Change all four quarters of this hour together."),
+            field="changes",
+        )
+    if timedelta(minutes=30) in durations:
+        raise DomainError(
+            ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE,
+            gettext("Change both halves of this hour together."),
+            field="changes",
+        )
+    raise ValidationError(OVERLAPPING)
+
+
+def _project_manual_state(
     configuration: PlantConfiguration,
     start: datetime,
     end: datetime,
     now: datetime,
     prepared: list[PreparedChange],
-) -> list[ProductionObservation]:
+) -> tuple[list[ProductionObservation], list[ProductionObservation], list[ProductionObservation]]:
     floor = unbound_observation_floor(configuration.plant_id, now)
     replaced = {row.previous.pk for row in prepared if row.previous is not None}
     heads = observation_heads(cutoff=now)
@@ -676,40 +849,38 @@ def effective_manual_after_changes(
         for row in prepared
         if not row.reverted
     ]
-    effective = run_values(
-        [*existing, *boundary_active, *pending], configuration.code_run, unbound_floor=floor
+    all_rows = [*existing, *boundary_active, *pending]
+    post_active = sorted(
+        (row for row in all_rows if row.code_run == configuration.code_run and not row.is_reverted),
+        key=lambda row: (row.starts_at, row.pk or 0),
     )
-    return [row for row in effective if row.starts_at < end and row.ends_at > start]
+    eligible_run0 = (
+        sorted(
+            (
+                row
+                for row in existing
+                if row.code_run == 0
+                and (floor is None or row.starts_at >= floor)
+                and not row.is_reverted
+            ),
+            key=lambda row: (row.starts_at, row.pk or 0),
+        )
+        if configuration.code_run > 0
+        else []
+    )
+    post_effective_manual = run_values(all_rows, configuration.code_run, unbound_floor=floor)
+    return post_active, eligible_run0, post_effective_manual
 
 
-def production_change_warnings(
+def effective_manual_after_changes(
     configuration: PlantConfiguration,
+    start: datetime,
+    end: datetime,
+    now: datetime,
     prepared: list[PreparedChange],
-    *,
-    providers: list[Measurement] | None = None,
-    manual: list[ProductionObservation] | None = None,
-) -> list[dict[str, Any]]:
-    now = timezone.now()
-    start, end = _hour_span(prepared)
-    provider_rows = (
-        providers
-        if providers is not None
-        else select_provider_measurements(configuration, start, end, now)[0]
-    )
-    effective = (
-        manual
-        if manual is not None
-        else effective_manual_after_changes(configuration, start, end, now, prepared)
-    )
-    manual_spans = sorted((row.starts_at, row.ends_at) for row in effective)
-    changed = sorted((row.starts_at, row.ends_at) for row in prepared)
-    return [
-        {"code": "provider_hour_incomplete", "starts_at": row.starts_at, "ends_at": row.ends_at}
-        for row in provider_rows
-        if _overlaps(changed, row.starts_at, row.ends_at)
-        and _overlaps(manual_spans, row.starts_at, row.ends_at)
-        and not _covers(manual_spans, row.starts_at, row.ends_at)
-    ]
+) -> list[ProductionObservation]:
+    _, _, post_effective_manual = _project_manual_state(configuration, start, end, now, prepared)
+    return [row for row in post_effective_manual if row.starts_at < end and row.ends_at > start]
 
 
 def _overlaps(spans: list[tuple[datetime, datetime]], start: datetime, end: datetime) -> bool:

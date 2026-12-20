@@ -9,7 +9,7 @@ import { cadence, useApiQuery } from "@/lib/api/query";
 import { productionExport } from "@/lib/exports";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { qualityOf } from "@/lib/production";
-import { plantDay } from "@/lib/format/time";
+import { localHourBounds, plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import type { Vocabulary } from "@/lib/vocabulary";
@@ -28,16 +28,20 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { ProductionDayNav } from "./history/day-nav";
 import { IntervalEditor } from "./history/interval-editor";
 import {
-    daylightRows,
+    daylightGroups,
+    groupIntervals,
     intervalKey,
     mostFrequentReason,
+    revertibleHourGroup,
+    sameInterval,
     saveFailure,
+    type GroupRevertOutcome,
     type History,
     type Interval,
     type Write,
 } from "./history/model";
 import { ProposalDraft } from "./history/proposal-draft";
-import { effectiveRevertFor } from "./history/proposal";
+import { canStage, effectiveRevertFor } from "./history/proposal";
 import { ProductionTable } from "./history/production-table";
 import {
     canAct,
@@ -125,6 +129,24 @@ export function ProductionHistory({
         setSaid((said) => ({ text, count: said.count + 1 }));
     // Saves whose reload of these rows is still running; no export is built from rows being reloaded.
     const [reloads, setReloads] = useState(0);
+    const scopeKey = `${scope.plant_id}:${date}`;
+    const [expandedState, setExpandedState] = useState<{
+        scopeKey: string;
+        keys: Set<string>;
+    }>(() => ({ scopeKey, keys: new Set() }));
+    const expandedHours =
+        expandedState.scopeKey === scopeKey
+            ? expandedState.keys
+            : new Set<string>();
+    const toggleHour = (key: string) =>
+        setExpandedState((current) => {
+            const next = new Set(
+                current.scopeKey === scopeKey ? current.keys : [],
+            );
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return { scopeKey, keys: next };
+        });
     const editButtons = useRef(new Map<string, HTMLButtonElement>());
     const pendingFocus = useRef<string | null>(null);
     const summaryRef = useRef<HTMLDivElement>(null);
@@ -218,24 +240,36 @@ export function ProductionHistory({
     }, [editor.status]);
     const rows = history?.intervals ?? [];
     const day = history?.days.find((day) => day.date === date);
-    const daylight = daylightRows(rows, day?.daylight_windows ?? []);
+    const groups = groupIntervals(rows);
+    const daylight = daylightGroups(groups, day?.daylight_windows ?? []);
     const editing =
         editor.status !== "closed" && editor.status !== "orphaned"
             ? editor.key
             : undefined;
-    // The open editor's row stays in view while it exists, also once a read moved it out of daylight.
-    const visibleRows =
+    // The open editor's group stays in view while it exists, also once a read moved it out of daylight.
+    const visibleGroups =
         screen.fullDay || !daylight.length
-            ? rows
-            : rows.filter(
-                  (row) =>
-                      daylight.includes(row) || intervalKey(row) === editing,
+            ? groups
+            : groups.filter(
+                  (group) =>
+                      daylight.includes(group) ||
+                      (group.kind === "interval"
+                          ? group.key === editing
+                          : group.rows.some(
+                                (row) => intervalKey(row) === editing,
+                            )),
               );
-    const missing = visibleRows.filter((row) => row.effective == null).length;
+    const visibleIntervals = visibleGroups.flatMap((group) =>
+        group.kind === "interval" ? [group.row] : group.rows,
+    );
+    const missing = visibleIntervals.filter(
+        (row) => row.effective == null,
+    ).length;
     const zone = history?.timezone ?? timezone;
     const time = format.intervals(
         zone,
         [
+            ...groups,
             ...rows.flatMap((row) => [
                 row,
                 ...row.provider_originals,
@@ -245,9 +279,15 @@ export function ProductionHistory({
             ...(editor.status !== "closed"
                 ? (editor.revertEffective?.intervals ?? [])
                 : []),
-            ...(draft?.items.flatMap<Bounds>((item) =>
-                item.action === "revert"
+            ...(editor.status === "group_revert_ready" ||
+            editor.status === "group_revert_saving"
+                ? editor.groupOutcome.intervals
+                : []),
+            ...(draft?.items.flatMap<Bounds>((item) => {
+                const hour = localHourBounds(item.starts_at, zone);
+                return item.action === "revert"
                     ? [
+                          ...(hour ? [hour] : []),
                           item,
                           ...(effectiveRevertFor(
                               item,
@@ -256,14 +296,36 @@ export function ProductionHistory({
                               draft.unit,
                           )?.intervals ?? []),
                       ]
-                    : [item],
-            ) ?? []),
+                    : [...(hour ? [hour] : []), item];
+            }) ?? []),
         ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),
     );
     const intervalLabel = (row: Bounds) =>
         `${time(row.starts_at)}–${time(row.ends_at)}`;
     const staged = new Set(
         draft && !derived.away ? draft.items.map((item) => item.key) : [],
+    );
+    const refusalKeys = new Set(
+        draft?.send.status === "failed"
+            ? draft.send.refusals.map((refusal) => refusal.key)
+            : [],
+    );
+    const openHours = new Set(
+        visibleGroups
+            .filter(
+                (group) =>
+                    group.kind === "hour" &&
+                    (expandedHours.has(group.key) ||
+                        group.rows.some((row) => {
+                            const key = intervalKey(row);
+                            return (
+                                key === editing ||
+                                staged.has(key) ||
+                                refusalKeys.has(key)
+                            );
+                        })),
+            )
+            .map((group) => group.key),
     );
     const saving = locked(editor);
     // An orphaned editor's repeat sends its retained write, which can differ from the entry it shows.
@@ -324,12 +386,45 @@ export function ProductionHistory({
             }),
         );
     }
+    function stageGroupRevert(
+        row: Interval,
+        group: { hour: Bounds; rows: Interval[] },
+    ) {
+        const next = request({ type: "stageGroupRevert", rows: group.rows });
+        if (next?.editor.status !== "closed") return;
+        pendingFocus.current = intervalKey(row);
+        setMessage(
+            proposals("staged", {
+                interval: intervalLabel(group.hour),
+            }),
+        );
+    }
+    function stageDraftGroupRevert(
+        hour: Bounds,
+        groupRows: readonly Interval[],
+    ) {
+        const next = request({ type: "stageGroupRevert", rows: groupRows });
+        if (!next) return;
+        setMessage(
+            proposals("staged", {
+                interval: intervalLabel(hour),
+            }),
+        );
+    }
     function unstage(key: string) {
         const item = draft?.items.find((item) => item.key === key);
         const next = item && request({ type: "remove", key });
         if (!item || !next) return;
         setMessage(
             proposals("stagedRemoved", { interval: intervalLabel(item) }),
+        );
+        if (!next.draft) summaryRef.current?.focus();
+    }
+    function unstageGroup(hour: Bounds, keys: readonly string[]) {
+        const next = request({ type: "removeMany", keys });
+        if (!next) return;
+        setMessage(
+            proposals("stagedRemoved", { interval: intervalLabel(hour) }),
         );
         if (!next.draft) summaryRef.current?.focus();
     }
@@ -344,7 +439,7 @@ export function ProductionHistory({
             request({
                 type: "open",
                 row,
-                reveal: !visibleRows.includes(row),
+                reveal: !visibleIntervals.includes(row),
                 unit: units.energy,
                 decimals: units.hourly_decimals,
                 locale,
@@ -405,11 +500,109 @@ export function ProductionHistory({
             setMessage(write.action === "revert" ? t("reverted") : t("saved"));
             await reloadAfterSave();
         } catch (error) {
+            const failure = saveFailure(error);
             apply({
                 type: "saveFailed",
                 error,
-                implausible: saveFailure(error).implausible,
+                implausible: failure.implausible,
+                partialHourCoverage: failure.partialHourCoverage,
             });
+            if (error instanceof UnconfirmedError)
+                void reading.reload().catch(() => undefined);
+        }
+    }
+    async function previewGroupRevert(groupRows: Interval[]) {
+        if (!configuration) return;
+        const next = request({ type: "groupRevertPreview", groupRows });
+        if (next?.editor.status !== "group_revert_previewing") return;
+        setMessage("");
+        try {
+            const response = await api.post(
+                "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/preview/",
+                {
+                    path: scope,
+                    body: {
+                        configuration_id: configuration,
+                        unit: "MWh",
+                        changes: groupRows.map((row) => ({
+                            starts_at: row.starts_at,
+                            ends_at: row.ends_at,
+                            expected_revision_id: row.revision_id,
+                            action: "revert" as const,
+                            quality: "valid" as const,
+                            source: "operator",
+                        })),
+                    },
+                },
+            );
+            const groupTokens = new Map<string, string>();
+            const seen = new Map<
+                string,
+                GroupRevertOutcome["intervals"][number]
+            >();
+            let firstToken = "";
+            for (const row of groupRows) {
+                const entry = response.changes.find((change) =>
+                    sameInterval(change, row),
+                );
+                const token = entry?.revert_effective?.token;
+                if (!token) throw new Error(t("update_failed"));
+                if (!firstToken) firstToken = token;
+                groupTokens.set(intervalKey(row), token);
+                for (const restored of entry.revert_effective?.intervals ??
+                    []) {
+                    const restoredKey = intervalKey(restored);
+                    if (!seen.has(restoredKey)) seen.set(restoredKey, restored);
+                }
+            }
+            const groupOutcome: GroupRevertOutcome = {
+                intervals: [...seen.values()].sort(
+                    (a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at),
+                ),
+                token: firstToken,
+            };
+            apply({
+                type: "groupRevertPreviewLoaded",
+                groupOutcome,
+                groupTokens: Object.fromEntries(groupTokens),
+            });
+        } catch (error) {
+            apply({ type: "groupRevertPreviewFailed", error });
+        }
+    }
+    async function confirmGroupRevert() {
+        if (!configuration) return;
+        const next = request({ type: "groupRevertConfirm" });
+        if (next?.editor.status !== "group_revert_saving") return;
+        const { key, groupRows, groupTokens } = next.editor;
+        setMessage("");
+        try {
+            await api.post(
+                "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/",
+                {
+                    path: scope,
+                    body: {
+                        configuration_id: configuration,
+                        unit: "MWh",
+                        changes: groupRows.map((row) => ({
+                            starts_at: row.starts_at,
+                            ends_at: row.ends_at,
+                            expected_revision_id: row.revision_id,
+                            action: "revert" as const,
+                            quality: "valid" as const,
+                            source: "operator",
+                            expected_revert_token:
+                                groupTokens[intervalKey(row)],
+                        })),
+                    },
+                },
+            );
+            pendingFocus.current = key;
+            apply({ type: "groupRevertSaved" });
+            setMessage(t("reverted"));
+            await reloadAfterSave();
+        } catch (error) {
+            apply({ type: "groupRevertFailed", error });
             if (error instanceof UnconfirmedError)
                 void reading.reload().catch(() => undefined);
         }
@@ -422,19 +615,23 @@ export function ProductionHistory({
         const code = unavailableCode(row);
         return code ? reason(code, t("unavailable")) : t("unavailable");
     };
+    const canSet = (row: Interval) =>
+        access === "direct"
+            ? row.can_edit
+            : access === "propose" && canStage(row, "set");
     const noneAvailable =
-        propose && rows.length > 0 && !rows.some((row) => row.can_propose);
+        propose &&
+        rows.length > 0 &&
+        !rows.some((row) => row.can_propose || row.can_propose_revert);
     const isUnsupported = (row: Interval) =>
         Boolean(configuration) &&
         unavailableCode(row) === "unsupported_interval";
     const hasUnsupported =
         !noneAvailable &&
         access !== "none" &&
-        visibleRows.some((row) => !canAct(access, row) && isUnsupported(row));
+        visibleIntervals.some((row) => !canSet(row) && isUnsupported(row));
     const rowUnavailable = (row: Interval) =>
-        isUnsupported(row) || row.has_quarters || noneAvailable
-            ? ""
-            : unavailable(row);
+        isUnsupported(row) || noneAvailable ? "" : unavailable(row);
     const orphaned = {
         unavailable: t("interval_changed"),
         held: t("interval_held"),
@@ -612,19 +809,13 @@ export function ProductionHistory({
                             </span>
                         )}
                     </div>
-                    {visibleRows.some((row) => row.has_quarters) && (
-                        <p className="fine">{t("quarters")}</p>
+                    {noneAvailable && (
+                        <Notice>
+                            {t("none_available", {
+                                reason: unavailable(mostFrequentReason(rows)),
+                            })}
+                        </Notice>
                     )}
-                    {noneAvailable &&
-                        !visibleRows.every((row) => row.has_quarters) && (
-                            <Notice>
-                                {t("none_available", {
-                                    reason: unavailable(
-                                        mostFrequentReason(rows),
-                                    ),
-                                })}
-                            </Notice>
-                        )}
                     {hasUnsupported && (
                         <p className="fine">
                             {reason("unsupported_interval", t("unavailable"))}
@@ -635,12 +826,16 @@ export function ProductionHistory({
                     ) : (
                         <ProductionTable
                             tenantId={scope.tenant_id}
-                            visibleRows={visibleRows}
+                            visibleGroups={visibleGroups}
+                            openHours={openHours}
+                            onToggleHour={toggleHour}
+                            stagedKeys={staged}
                             basis={basis}
                             time={time}
                             intervalLabel={intervalLabel}
                             canManage={canManage}
                             canAct={(row) => canAct(access, row)}
+                            canSet={canSet}
                             hasConfiguration={Boolean(configuration)}
                             actionsDisabled={!derived.rowActions}
                             editingKey={editing}
@@ -655,14 +850,52 @@ export function ProductionHistory({
                                     locale,
                                 })
                             }
-                            renderEditor={(row) =>
-                                editor.status !== "closed" && (
+                            renderEditor={(row) => {
+                                if (editor.status === "closed") return null;
+                                const groupRevert =
+                                    access === "direct"
+                                        ? revertibleHourGroup(
+                                              rows,
+                                              row,
+                                              (r) => r.can_revert,
+                                          )
+                                        : access === "propose"
+                                          ? revertibleHourGroup(
+                                                rows,
+                                                row,
+                                                (r) => canStage(r, "revert"),
+                                            )
+                                          : null;
+                                const draftCoverageRefused =
+                                    draft !== null &&
+                                    groupRevert !== null &&
+                                    ((draft.batchPreview.status === "failed" &&
+                                        saveFailure(draft.batchPreview.error)
+                                            .partialHourCoverage) ||
+                                        (draft.send.status === "failed" &&
+                                            saveFailure(draft.send.error)
+                                                .partialHourCoverage)) &&
+                                    draft.items.some(
+                                        (item) =>
+                                            item.action === "revert" &&
+                                            groupRevert.rows.some(
+                                                (r) =>
+                                                    intervalKey(r) === item.key,
+                                            ),
+                                    );
+                                return (
                                     <IntervalEditor
                                         row={row}
                                         basis={basis}
+                                        timezone={zone}
                                         editor={editor}
                                         intervalLabel={intervalLabel}
                                         canManage={canManage}
+                                        canSet={canSet(row)}
+                                        groupRevert={groupRevert}
+                                        draftCoverageRefused={
+                                            draftCoverageRefused
+                                        }
                                         staged={staged.has(intervalKey(row))}
                                         saving={saving}
                                         onChange={(change) =>
@@ -686,13 +919,26 @@ export function ProductionHistory({
                                                 );
                                             else stage(row, action);
                                         }}
+                                        onGroupRevertPreview={(groupRows) =>
+                                            void previewGroupRevert(groupRows)
+                                        }
+                                        onGroupRevertConfirm={() =>
+                                            void confirmGroupRevert()
+                                        }
+                                        onGroupStageRevert={() => {
+                                            if (groupRevert)
+                                                stageGroupRevert(
+                                                    row,
+                                                    groupRevert,
+                                                );
+                                        }}
                                         onCancel={() =>
                                             cancel(intervalKey(row))
                                         }
                                         onReload={() => void reloadEditor()}
                                     />
-                                )
-                            }
+                                );
+                            }}
                         />
                     )}
                     <CsvDownload
@@ -714,6 +960,7 @@ export function ProductionHistory({
                     key={draft.day}
                     scope={scope}
                     configuration={configuration}
+                    timezone={zone}
                     draft={draft}
                     controls={derived}
                     rows={history?.intervals}
@@ -722,6 +969,8 @@ export function ProductionHistory({
                     onEvent={apply}
                     onEdit={editStaged}
                     onRemove={unstage}
+                    onRemoveGroup={unstageGroup}
+                    onGroupStageRevert={stageDraftGroupRevert}
                     onReturn={() => onKeepDay(draft.day)}
                     onDiscard={() => {
                         if (request({ type: "discard" }))

@@ -558,7 +558,6 @@ CUSTOMER_FIELDS = {
     "file",
     "file_unit",
     "finished_at",
-    "has_quarters",
     "has_refused_csv",
     "interval_minutes",
     "job_id",
