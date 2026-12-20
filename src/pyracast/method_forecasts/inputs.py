@@ -421,11 +421,7 @@ def prepare(
         manifest["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
     if evidence.snapshot_ids:
         manifest["meter_snapshot_ids"] = sorted(evidence.snapshot_ids)
-    if (
-        (snapshot_ids is None and site.measurement_basis == MeasurementBasis.NET_EXPORT)
-        or meter_withdrawal_ids is not None
-        or evidence.withdrawal_ids
-    ):
+    if evidence.withdrawal_ids:
         manifest["meter_withdrawal_ids"] = sorted(evidence.withdrawal_ids)
     if meter_policy != MeterHourPolicy.WHOLE_HOURS:
         manifest["meter_policy"] = meter_policy.value
