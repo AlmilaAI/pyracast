@@ -25,14 +25,21 @@ from pyracast.incidents.models import (
     WHOLE_PLANT_EFFECTS,
     IncidentKind,
     IncidentRevision,
+    OpenLossAnswer,
     OutageEffect,
     PlantIncident,
+)
+from pyracast.incidents.open_losses import (
+    OpenLossQuestionKind,
+    current_open_loss_state,
+    is_open_partial,
 )
 from pyracast.plants.capacity import capacity_rows, current_capacity, with_latest_capacity
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.incident_policy import incident_period
 from pyracast.plants.models import Plant
 from pyracast.plants.preparation import incidents_changed
+from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.models import Region
 
@@ -396,3 +403,38 @@ def finish_incident(
             cancel=cancel,
         )
         return _write(plant, row, actor)
+
+
+def record_open_loss_answer(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    incident_id: int,
+    expected_revision: int,
+    question: str,
+    previous_answer_id: int | None = None,
+) -> PlantIncident:
+    if not isinstance(question, str) or question not in OpenLossQuestionKind.values:
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="question")
+    question_kind = OpenLossQuestionKind(question)
+    with transaction.atomic():
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        plant = lock_incident_plant(tenant_id, region_id, plant_id)
+        row = PlantIncident.objects.select_for_update().get(pk=incident_id, plant=plant)
+        if row.revision != expected_revision:
+            raise StaleIncidentError(row)
+        if not is_open_partial(row):
+            raise DomainError(ErrorCode.INCIDENT_CLOSED)
+        now = timezone.now()
+        current_revision, state = current_open_loss_state(plant, row, now)
+        if state.kind != question_kind or state.latest_answer_id != previous_answer_id:
+            raise StaleIncidentError(row)
+        OpenLossAnswer.objects.create(
+            revision=current_revision,
+            actor=actor,
+            answered_at=now,
+            answered_on=plant_today(plant, now),
+        )
+        return row

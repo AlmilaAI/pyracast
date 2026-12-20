@@ -13,16 +13,29 @@ is in [outage-detection.md](outage-detection.md).
   [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the second figure:
   [forecast-and-comparison.md](forecast-and-comparison.md).
 - Every write adds an immutable revision; a read as of a past time sees the revision known then.
-- Forecast (today and later) and Outages name each open partial loss in its question. Forecast filters
-  before paging. Outages gathers all pages and puts the questions first so an older loss stays visible.
-  Its card keeps editing and cancellation without repeating the return action or approval link.
-- “Still so” rereads the record and acknowledges that revision for this visit only, without writing.
-  Both pages keep a failed check beside its question and let the reader retry it there.
-  If the record changed, the notice names the record the reader checked.
+- Forecast (today and later) and Outages name each open partial loss whose question is active. Forecast
+  filters before paging. Outages gathers all pages and puts the active questions first so an older loss
+  stays visible. While a question is active, its card keeps editing and cancellation without repeating the
+  return action or approval link; while a loss rests, the question is hidden (with no empty section heading)
+  and its Outages card keeps the return action.
+- For a workspace administrator (or an editing support visit), “Still so” records an append-only
+  `OpenLossAnswer` (`POST .../still-open/`) without writing an `IncidentRevision` or changing any forecast.
+  The question rests for seven plant calendar days and returns on day eight at plant-local midnight; the
+  focused receipt names that day (`Saved. We will ask again on {day}.` /
+  `Kaydedildi. {day} tarihinde yeniden soracağız.`). The hold follows the recorded loss state (`effect`,
+  `starts_at`, `ends_at`, `cancelled_at`, `stations_out`, `available_dc_mw`): edits to title, notes or kind,
+  proposals that do not change the loss state, restores from trash within seven days and configuration
+  switches keep the hold without extending it, while any change to the loss state, a return, a cancellation
+  or a reopen ends it immediately without resurrecting earlier answers. During a read-only support visit,
+  “Still so” is refused (`403 support_read_only`) with an inline alert beside the question and writes nothing.
+- For a viewer, “Still so” rereads the record without writing and acknowledges that revision and question
+  for this visit only. Both pages keep a failed check beside its question and let the reader retry it there.
+  If the record changed or was already answered, the notice names the record the reader checked.
 - Only a viewer's own pending return (a resolution or an edit with an end day) replaces the question
-  with a receipt and approval link. A pending edit without an end or a cancellation holds new proposals
-  but keeps “Still so”. If a newer change also waits, Outages labels its link on the card separately
-  from the latest return above. A decision or withdrawal reveals the remaining pending proposals on refresh.
+  with a receipt and approval link (and stays visible above the cards even while the loss rests). A pending
+  edit without an end or a cancellation holds new proposals but keeps “Still so” while asked. If a newer
+  change also waits, Outages labels its link on the card separately from the latest return above. A decision
+  or withdrawal reveals the remaining pending proposals on refresh.
 - Recording a return from either the question or the editor shows one receipt for that record.
   The viewer's receipt takes focus once beside the matching approval link. If the first refresh
   cannot show that link, the receipt names the record instead. Once the link appears, later

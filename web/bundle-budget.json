@@ -7,8 +7,8 @@
     },
     "onDemand": {
         "PendingPlantSummary": 8189,
-        "Outages": 21986,
-        "OpenLossCheck": 9805,
+        "Outages": 21111,
+        "OpenLossCheck": 10370,
         "submitOutageChange": 1212,
         "OutageCard": 5825,
         "OutageCandidates": 10645,

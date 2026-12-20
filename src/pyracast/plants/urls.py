@@ -1,7 +1,13 @@
 from django.urls import path
 
 from pyracast.change_requests.api import IncidentRequestsView, ProductionRequestsView
-from pyracast.incidents.api import CancelView, IncidentsView, IncidentView, ResolveView
+from pyracast.incidents.api import (
+    CancelView,
+    IncidentsView,
+    IncidentView,
+    ResolveView,
+    StillOpenView,
+)
 from pyracast.incidents.candidate_api import (
     OutageCandidateConfirmView,
     OutageCandidateLinkView,
@@ -58,6 +64,7 @@ urlpatterns = [
     path("<int:plant_id>/outages/<int:incident_id>/", IncidentView.as_view()),
     path("<int:plant_id>/outages/<int:incident_id>/resolve/", ResolveView.as_view()),
     path("<int:plant_id>/outages/<int:incident_id>/cancel/", CancelView.as_view()),
+    path("<int:plant_id>/outages/<int:incident_id>/still-open/", StillOpenView.as_view()),
     path("<int:plant_id>/production/", ProductionView.as_view()),
     path("<int:plant_id>/production/changes/", ProductionChangesView.as_view()),
     path("<int:plant_id>/production/changes/preview/", ProductionChangesPreviewView.as_view()),

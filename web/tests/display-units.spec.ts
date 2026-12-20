@@ -935,6 +935,10 @@ for (const { language, width, height } of MATRIX) {
                 status: "active",
                 revision: 1,
                 pending_request_id: null,
+                pending_return_request_id: null,
+                open_loss_question: "still_so",
+                open_loss_next_ask_on: null,
+                open_loss_answer_id: null,
             },
         ];
 
@@ -957,6 +961,10 @@ for (const { language, width, height } of MATRIX) {
                     status: "active",
                     revision: 1,
                     pending_request_id: null,
+                    pending_return_request_id: null,
+                    open_loss_question: "still_so",
+                    open_loss_next_ask_on: null,
+                    open_loss_answer_id: null,
                 };
                 outages.push(created);
                 return route.fulfill({ status: 201, json: created });

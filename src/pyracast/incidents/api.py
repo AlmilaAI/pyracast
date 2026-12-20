@@ -20,8 +20,13 @@ from pyracast.incidents.models import (
     OutageEffect,
     PlantIncident,
 )
+from pyracast.incidents.open_losses import (
+    OpenLossQuestionKind,
+    OpenLossQuestionState,
+    open_loss_states_for_incidents,
+)
 from pyracast.plants.api import ScopedView
-from pyracast.plants.models import MOST_INVERTER_STATIONS
+from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
 from pyracast.plants.production import plant_today
 from pyracast.plants.serializers import AwareDateTime
 from pyracast.update_clock import morning_clock
@@ -61,6 +66,11 @@ class ResolveInput(RevisionInput):
     ends_at = AwareDateTime()
 
 
+class StillOpenInput(RevisionInput):
+    question = serializers.ChoiceField(choices=OpenLossQuestionKind.choices)
+    previous_answer_id = serializers.IntegerField(min_value=1, allow_null=True, default=None)
+
+
 class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
     declared_configuration_id = serializers.IntegerField()
     status = serializers.SerializerMethodField()
@@ -95,10 +105,17 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
 class IncidentListOutput(IncidentOutput):
     pending_request_id = serializers.SerializerMethodField()
     pending_return_request_id = serializers.SerializerMethodField()
+    open_loss_question = serializers.SerializerMethodField()
+    open_loss_next_ask_on = serializers.SerializerMethodField()
+    open_loss_answer_id = serializers.SerializerMethodField()
 
     def _pending(self, obj: PlantIncident) -> OwnPendingOutage:
         pending: dict[int, OwnPendingOutage] = self.context["pending"]
         return pending.get(obj.pk, OwnPendingOutage())
+
+    def _open_loss(self, obj: PlantIncident) -> OpenLossQuestionState | None:
+        states: dict[int, OpenLossQuestionState] = self.context["open_loss_states"]
+        return states.get(obj.pk)
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_pending_request_id(self, obj: PlantIncident) -> int | None:
@@ -110,8 +127,32 @@ class IncidentListOutput(IncidentOutput):
             return None
         return self._pending(obj).latest_return
 
+    @extend_schema_field(
+        serializers.ChoiceField(choices=OpenLossQuestionKind.choices, allow_null=True)
+    )
+    def get_open_loss_question(self, obj: PlantIncident) -> str | None:
+        state = self._open_loss(obj)
+        return None if state is None or state.kind is None else state.kind.value
+
+    @extend_schema_field(serializers.DateField(allow_null=True))
+    def get_open_loss_next_ask_on(self, obj: PlantIncident) -> str | None:
+        state = self._open_loss(obj)
+        return None if state is None or state.next_ask_on is None else state.next_ask_on.isoformat()
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_open_loss_answer_id(self, obj: PlantIncident) -> int | None:
+        state = self._open_loss(obj)
+        return None if state is None else state.latest_answer_id
+
     class Meta(IncidentOutput.Meta):
-        fields = (*IncidentOutput.Meta.fields, "pending_request_id", "pending_return_request_id")
+        fields = (
+            *IncidentOutput.Meta.fields,
+            "pending_request_id",
+            "pending_return_request_id",
+            "open_loss_question",
+            "open_loss_next_ask_on",
+            "open_loss_answer_id",
+        )
         read_only_fields = fields
 
 
@@ -122,11 +163,14 @@ class IncidentConflict(serializers.Serializer[dict[str, Any]]):
 
 
 def outage_rows(
-    authority: Authority, plant_id: int, rows: list[PlantIncident]
+    authority: Authority, plant: Plant, rows: list[PlantIncident]
 ) -> list[dict[str, Any]]:
-    pending = own_pending_outages(authority, plant_id, [row.pk for row in rows])
+    pending = own_pending_outages(authority, plant.pk, [row.pk for row in rows])
+    open_loss_states = open_loss_states_for_incidents(plant, rows, timezone.now())
     output = serializers.ListSerializer(
-        rows, child=IncidentListOutput(), context={"pending": pending}
+        rows,
+        child=IncidentListOutput(),
+        context={"pending": pending, "open_loss_states": open_loss_states},
     )
     return output.data
 
@@ -137,7 +181,9 @@ def current_on_conflict(access: WorkspaceAccess, tenant_id: int) -> AbstractCont
     return errors.current_on_conflict(
         operations.StaleIncidentError,
         lambda stale: outage_rows(
-            authorize(access, tenant_id), stale.current.plant_id, [stale.current]
+            authorize(access, tenant_id),
+            Plant.objects.select_related("region").get(pk=stale.current.plant_id),
+            [stale.current],
         )[0],
     )
 
@@ -176,7 +222,7 @@ class IncidentsView(ScopedView[PlantIncident]):
                 cancelled_at__isnull=True, ends_at__isnull=True, effect__in=PARTIAL_EFFECTS
             )
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
-        response = self.get_paginated_response(outage_rows(authority, plant.pk, page))
+        response = self.get_paginated_response(outage_rows(authority, plant, page))
         response.data.update(outage_proposal(authority, plant))
         response.data["morning_update"] = morning_clock(
             plant_today(plant, timezone.now()), plant.region.timezone
@@ -238,3 +284,28 @@ class CancelView(ScopedView[PlantIncident]):
                 *scope, incident_id=kwargs["incident_id"], cancel=True, **data.validated_data
             )
         return Response(IncidentOutput(row).data)
+
+
+class StillOpenView(ScopedView[PlantIncident]):
+    serializer_class = IncidentListOutput
+
+    @extend_schema(
+        request=StillOpenInput,
+        responses={200: IncidentListOutput, 409: IncidentConflict},
+    )
+    def post(self, request: Request, **kwargs: Any) -> Response:
+        plant = self.plant()
+        access = access_of(request._request)
+        data = StillOpenInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        with current_on_conflict(access, kwargs["tenant_id"]):
+            row = operations.record_open_loss_answer(
+                access,
+                kwargs["tenant_id"],
+                kwargs["region_id"],
+                plant.pk,
+                incident_id=kwargs["incident_id"],
+                **data.validated_data,
+            )
+        authority = authorize(access, kwargs["tenant_id"])
+        return Response(outage_rows(authority, plant, [row])[0])

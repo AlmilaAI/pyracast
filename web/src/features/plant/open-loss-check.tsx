@@ -7,9 +7,11 @@ import { OutageApproval } from "./outage/outage-approval";
 import {
     classifyReturnChange,
     openLossPlacement,
+    type OpenLossQuestion,
     type ReturnOutcome,
 } from "./outage/loss-placement";
 import type { PlantScope } from "@/lib/api";
+import { api } from "@/lib/api/client";
 import {
     ApiError,
     DisplayError,
@@ -26,7 +28,7 @@ import {
     ActionForm,
     Field,
     formText,
-    useErrorMessage,
+    useWriteErrorMessage,
     type Submitted,
 } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
@@ -145,12 +147,20 @@ function ReturnForm({
     );
 }
 
-type CheckTarget = { rowId: number; revision: number };
+type CheckTarget = {
+    rowId: number;
+    revision: number;
+    question: OpenLossQuestion;
+};
 type CheckFailure = CheckTarget & {
+    source: "read" | "write";
+    liftable?: boolean;
     text: string;
     updatedAt: number;
     attempt: number;
 };
+type AnswerReceipt = { id: number; nextAskOn: string };
+type ConfirmedVisit = { revision: number; question: OpenLossQuestion };
 type LossActivity =
     | { kind: "idle"; updatedTitle?: string }
     | ({ kind: "checking"; retryError?: CheckFailure } & CheckTarget)
@@ -260,14 +270,22 @@ export function OpenLossCheck({
     const limits = useTranslations("Outages.proposalReasons");
     const format = useFormat();
     const units = usePlantUnits();
-    const { manage: direct, propose } = useWorkspaceCapabilities();
+    const { manage: direct, write, propose } = useWorkspaceCapabilities();
+    const announce = useAnnounce();
     const receipt = useReceipt();
-    const message = useErrorMessage();
+    const message = useWriteErrorMessage();
     const heading = useId();
-    const [confirmed, setConfirmed] = useState<Record<number, number>>({});
+    const [confirmed, setConfirmed] = useState<Record<number, ConfirmedVisit>>(
+        {},
+    );
     const [activity, setActivity] = useState<LossActivity>(idle);
+    const [answerReceipt, setAnswerReceipt] = useState<AnswerReceipt | null>(
+        null,
+    );
     const toggle = useRef<HTMLButtonElement>(null);
     const errorRef = useRef<HTMLParagraphElement>(null);
+    const answerRef = useRef<HTMLParagraphElement>(null);
+    const announcedAnswer = useRef<AnswerReceipt | null>(null);
     const today = plantDay(timezone);
     const reason = resource.data?.proposal_unavailable_reason;
     const limit = propose && reason === "pending_request_limit";
@@ -280,20 +298,26 @@ export function OpenLossCheck({
             : activity.kind === "checking"
               ? activity.retryError
               : undefined;
-    const ownsReadError =
+    const failureMatches =
         !!failure &&
         !resource.denied &&
         items.some(
             (row) =>
-                row.id === failure.rowId && row.revision === failure.revision,
+                row.id === failure.rowId &&
+                row.revision === failure.revision &&
+                row.open_loss_question === failure.question,
         );
+    const ownsReadError = failureMatches && failure.source === "read";
     if (
         activity.kind === "check_failed" &&
-        (!ownsReadError ||
-            (!resource.error &&
-                resource.updatedAt !== activity.failure.updatedAt))
+        (!failureMatches ||
+            (activity.failure.source === "read" &&
+                !resource.error &&
+                resource.updatedAt !== activity.failure.updatedAt) ||
+            (activity.failure.liftable && write))
     )
         setActivity(idle);
+    if ((outcome || locked) && answerReceipt) setAnswerReceipt(null);
     if (editing && (!resource.error || resource.denied)) {
         const current = items.find((row) => row.id === editing.row.id);
         if (
@@ -308,6 +332,13 @@ export function OpenLossCheck({
             });
         }
     }
+    const answerText = answerReceipt
+        ? t("answerSaved", {
+              day: format
+                  .shortDay(answerReceipt.nextAskOn, today)
+                  .replaceAll(" ", "\u00a0"),
+          })
+        : null;
     useLayoutEffect(() => {
         onActivity?.({ busy, ownsReadError });
     }, [busy, ownsReadError, onActivity]);
@@ -318,14 +349,28 @@ export function OpenLossCheck({
     useLayoutEffect(() => {
         if (activity.kind === "check_failed") errorRef.current?.focus();
     }, [activity]);
+    useLayoutEffect(() => {
+        if (
+            !answerReceipt ||
+            !answerText ||
+            announcedAnswer.current === answerReceipt ||
+            !answerRef.current
+        )
+            return;
+        announcedAnswer.current = answerReceipt;
+        answerRef.current.focus();
+        announce(answerText);
+    }, [announce, answerReceipt, answerText]);
 
     function start(next: LossActivity) {
         onStart?.();
         setOutcome(null);
+        setAnswerReceipt(null);
         setActivity(next);
     }
 
     async function finish(result?: ReturnOutcome | null) {
+        setAnswerReceipt(null);
         setActivity({ kind: "saving" });
         try {
             await onChanged();
@@ -337,10 +382,81 @@ export function OpenLossCheck({
             });
         }
     }
-    async function verify(row: OutageRow) {
-        const target = { rowId: row.id, revision: row.revision };
+    async function verify(row: OutageRow, question: OpenLossQuestion) {
+        const target: CheckTarget = {
+            rowId: row.id,
+            revision: row.revision,
+            question,
+        };
         const retryError = failure?.rowId === row.id ? failure : undefined;
         start({ kind: "checking", ...target, retryError });
+        if (direct) {
+            let saved: OutageRow;
+            try {
+                saved = await api.post(
+                    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/still-open/",
+                    {
+                        path: { ...scope, incident_id: row.id },
+                        body: {
+                            expected_revision: row.revision,
+                            question,
+                            previous_answer_id: row.open_loss_answer_id,
+                        },
+                    },
+                );
+            } catch (error) {
+                if (
+                    staleVersion(error, row.id) ||
+                    (error instanceof ApiError &&
+                        error.status === 400 &&
+                        error.code === "incident_closed")
+                ) {
+                    try {
+                        await onChanged();
+                    } catch {
+                        // Refresh errors surface on the page resource.
+                    }
+                    setActivity({ kind: "idle", updatedTitle: row.title });
+                    return;
+                }
+                if (
+                    error instanceof ApiError &&
+                    (error.status === 403 || error.status === 404) &&
+                    !liftedInPlace(error)
+                ) {
+                    setActivity(idle);
+                    void onChanged().catch(() => {});
+                    return;
+                }
+                if (error instanceof UnconfirmedError)
+                    void onChanged().catch(() => {});
+                setActivity({
+                    kind: "check_failed",
+                    failure: {
+                        ...target,
+                        source: "write",
+                        liftable: liftedInPlace(error),
+                        text:
+                            error instanceof NetworkError
+                                ? t("unreachable")
+                                : message(error),
+                        updatedAt: resource.updatedAt,
+                        attempt: (retryError?.attempt ?? 0) + 1,
+                    },
+                });
+                return;
+            }
+            const nextAskOn = saved.open_loss_next_ask_on;
+            try {
+                await onChanged();
+            } catch {
+                // Keep the saved receipt focused if the follow-up read fails.
+            } finally {
+                if (nextAskOn) setAnswerReceipt({ id: row.id, nextAskOn });
+                setActivity(idle);
+            }
+            return;
+        }
         try {
             const fresh = await resource.reload();
             const current = fresh.results.find((item) => item.id === row.id);
@@ -352,13 +468,16 @@ export function OpenLossCheck({
                 setActivity(idle);
                 return;
             }
-            if (current.revision !== row.revision) {
+            if (
+                current.revision !== row.revision ||
+                current.open_loss_question !== question
+            ) {
                 setActivity({ kind: "idle", updatedTitle: row.title });
                 return;
             }
             setConfirmed((previous) => ({
                 ...previous,
-                [row.id]: row.revision,
+                [row.id]: { revision: row.revision, question },
             }));
             setActivity(idle);
         } catch (error) {
@@ -373,6 +492,7 @@ export function OpenLossCheck({
                 kind: "check_failed",
                 failure: {
                     ...target,
+                    source: "read",
                     text:
                         error instanceof NetworkError
                             ? t("unreachable")
@@ -452,7 +572,8 @@ export function OpenLossCheck({
                 )}
                 {upper.kind === "question" && (
                     <div className="button-group">
-                        {confirmed[row.id] === row.revision ? (
+                        {confirmed[row.id]?.revision === row.revision &&
+                        confirmed[row.id]?.question === upper.question ? (
                             <p role="status" tabIndex={-1} ref={focus}>
                                 {t("stillOpenConfirmed")}
                             </p>
@@ -460,11 +581,13 @@ export function OpenLossCheck({
                             <button
                                 className="button secondary"
                                 type="button"
-                                disabled={disabled || (!!failure && !rowError)}
+                                disabled={
+                                    disabled || (ownsReadError && !rowError)
+                                }
                                 aria-describedby={
                                     rowError ? errorId : undefined
                                 }
-                                onClick={() => void verify(row)}
+                                onClick={() => void verify(row, upper.question)}
                             >
                                 {t("stillSo")}
                             </button>
@@ -479,7 +602,7 @@ export function OpenLossCheck({
                                         className="button"
                                         type="button"
                                         aria-expanded={active}
-                                        disabled={disabled || !!failure}
+                                        disabled={disabled || ownsReadError}
                                         onClick={() =>
                                             start({
                                                 kind: "editing",
@@ -532,6 +655,11 @@ export function OpenLossCheck({
                         })}
                     </p>
                 )}
+            {answerText && !resource.denied && (
+                <p role="status" aria-live="off" tabIndex={-1} ref={answerRef}>
+                    {answerText}
+                </p>
+            )}
             {matched == null && result}
             {recorded && !resource.denied && cutoff}
             {visible && (

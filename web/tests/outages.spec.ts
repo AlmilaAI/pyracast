@@ -165,6 +165,13 @@ async function workspace(
                               ...incident,
                               pending_request_id: null,
                               pending_return_request_id: null,
+                              open_loss_question:
+                                  incident.status === "active" &&
+                                  isPartialEffect(incident.effect)
+                                      ? ("still_so" as const)
+                                      : null,
+                              open_loss_next_ask_on: null,
+                              open_loss_answer_id: null,
                           },
                       ]
                     : [];
@@ -201,6 +208,13 @@ async function workspace(
                             ...incident,
                             pending_request_id: null,
                             pending_return_request_id: null,
+                            open_loss_question:
+                                incident?.status === "active" &&
+                                isPartialEffect(incident.effect)
+                                    ? ("still_so" as const)
+                                    : null,
+                            open_loss_next_ask_on: null,
+                            open_loss_answer_id: null,
                         },
                     }),
                 });
@@ -1204,6 +1218,9 @@ function listedOutage(
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: pending,
         pending_return_request_id: null,
+        open_loss_question: null,
+        open_loss_next_ask_on: null,
+        open_loss_answer_id: null,
     };
 }
 

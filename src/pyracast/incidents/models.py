@@ -120,6 +120,23 @@ class IncidentRevision(models.Model):
         )
 
 
+class OpenLossAnswer(models.Model):
+    revision = models.ForeignKey(
+        IncidentRevision, on_delete=models.PROTECT, related_name="open_loss_answers"
+    )
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    answered_at = models.DateTimeField()
+    answered_on = models.DateField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("revision", "answered_on"),
+                name="%(class)s_revision_answered_on_uniq",
+            ),
+        )
+
+
 class OutageCandidateKind(models.TextChoices):
     SHORT_STOP = "short_stop", "Short stop"
     PERSISTENT_DERATING = "persistent_derating", "Persistent derating"

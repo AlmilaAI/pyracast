@@ -62,7 +62,12 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.models import RequestAttempt
 from pyracast.forecasts.revalidation import RevalidationOutcome, revalidate_account
 from pyracast.forecasts.validation import validate_binding
-from pyracast.incidents.models import IncidentRevision, OutageCandidate, PlantIncident
+from pyracast.incidents.models import (
+    IncidentRevision,
+    OpenLossAnswer,
+    OutageCandidate,
+    PlantIncident,
+)
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -184,6 +189,7 @@ KEPT = {
     "incidents.PlantIncident.created_by": HISTORY,
     "incidents.PlantIncident.updated_by": HISTORY,
     "incidents.IncidentRevision.actor": HISTORY,
+    "incidents.OpenLossAnswer.actor": HISTORY,
     "incidents.OutageCandidate.reviewed_by": HISTORY,
     "notifications.ReminderSchedule.configured_by": HISTORY,
     "metering.EicVerification.operator": "the worker rechecks operator authority before connecting",
@@ -403,7 +409,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         created_by=person,
         updated_by=person,
     )
-    IncidentRevision.objects.create(
+    incident_revision = IncidentRevision.objects.create(
         incident=incident,
         revision=1,
         snapshot={
@@ -419,6 +425,12 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
             "cancelled_at": None,
         },
         actor=person,
+    )
+    OpenLossAnswer.objects.create(
+        revision=incident_revision,
+        actor=person,
+        answered_at=NOW,
+        answered_on=NOW.date(),
     )
     inviter = User.objects.create(username="inviter", email="inviter@example.com")
     other = Tenant.objects.create(name="Other workspace")
@@ -643,6 +655,7 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "admin.LogEntry.user",
         "change_requests.ChangeRequest.proposed_by",
         "incidents.IncidentRevision.actor",
+        "incidents.OpenLossAnswer.actor",
         "incidents.OutageCandidate.reviewed_by",
         "incidents.PlantIncident.created_by",
         "incidents.PlantIncident.updated_by",

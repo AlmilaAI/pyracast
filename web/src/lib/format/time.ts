@@ -120,6 +120,24 @@ export function formatDay(
     return date ? calendarDate(locale, date, "UTC", month) : MISSING;
 }
 
+export function formatShortDay(
+    locale: string,
+    day: string,
+    referenceDay: string,
+): string {
+    const date = isoDay(day);
+    const reference = isoDay(referenceDay);
+    return date && reference
+        ? calendarDate(
+              locale,
+              date,
+              "UTC",
+              undefined,
+              day.slice(0, 4) !== referenceDay.slice(0, 4),
+          )
+        : MISSING;
+}
+
 export function formatDate(
     locale: string,
     value: Instant,

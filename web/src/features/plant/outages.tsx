@@ -383,6 +383,9 @@ export function Outages({
                                       ...carded.outage,
                                       pending_request_id: null,
                                       pending_return_request_id: null,
+                                      open_loss_question: null,
+                                      open_loss_next_ask_on: null,
+                                      open_loss_answer_id: null,
                                   },
                               ]
                             : [];

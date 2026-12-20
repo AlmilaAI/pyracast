@@ -167,6 +167,7 @@ FOREIGN_KEYS = {
     ("forecasts.RequestAttempt", "binding"): CLEARED,
     ("forecasts.RequestAttempt", "job"): CLEARED,
     ("incidents.IncidentRevision", "incident"): ORDERED,
+    ("incidents.OpenLossAnswer", "revision"): ORDERED,
     ("incidents.OutageCandidate", "incident"): ORDERED,
     ("incidents.OutageCandidate", "plant"): ORDERED,
     ("incidents.OutageCandidateEvidence", "candidate"): ORDERED,
@@ -390,6 +391,9 @@ def _recording(
 def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.incidents.models import IncidentRevision, OpenLossAnswer
+    from pyracast.incidents.operations import save_incident
+    from pyracast.irradiance import local_day_bounds
     from pyracast.plants.models import PublishedSeries
     from tests.support.method_email import TODAY, TOMORROW
     from tests.support.method_email import issue as held_issue
@@ -404,6 +408,26 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
         reason="Publish the new series",
     )
     facts = enroll(system, plant, monkeypatch, at=NOW)
+    partial_loss = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="panels",
+        title="Reduced panels",
+        notes="",
+        starts_at=local_day_bounds(NOW.date(), system.region.timezone)[0],
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=80,
+    )
+    answer = OpenLossAnswer.objects.create(
+        revision=IncidentRevision.objects.get(incident=partial_loss, revision=1),
+        actor=system.member,
+        answered_at=NOW,
+        answered_on=NOW.date(),
+    )
     previous = NOW - timedelta(days=1)
     retrospective = RetrospectiveRequest.objects.create(
         plant=plant,
@@ -473,6 +497,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     purged = trash.purge_expired(NOW + RETENTION)
     assert purged == {"regions": 1, "plants": 1}
     assert not MethodIssue.objects.filter(pk=issue.pk).exists()
+    assert not OpenLossAnswer.objects.filter(pk=answer.pk).exists()
     assert not MethodIssue.objects.filter(pk__in=(today.pk, tomorrow.pk)).exists()
     assert not NotificationDelivery.objects.filter(pk=delivery_id).exists()
     assert not MethodCheck.objects.filter(pk=check.pk).exists()

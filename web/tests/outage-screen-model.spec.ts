@@ -19,6 +19,11 @@ import {
 } from "../src/features/plant/outage/model";
 
 function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
+    const effect = fields.effect ?? "unknown";
+    const status = fields.status ?? "active";
+    const activePartial =
+        status === "active" &&
+        (effect === "stations_out" || effect === "reduced_capacity");
     return {
         id,
         revision: 2,
@@ -27,15 +32,18 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
-        effect: "unknown",
+        effect,
         stations_out: [],
         available_dc_mw: null,
-        status: "active",
+        status,
         declared_configuration_id: 31,
         created_at: "2026-11-09T08:10:00Z",
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: null,
         pending_return_request_id: null,
+        open_loss_question: activePartial ? "still_so" : null,
+        open_loss_next_ask_on: null,
+        open_loss_answer_id: null,
         ...fields,
     };
 }
@@ -1370,8 +1378,57 @@ test("a newer edit keeps the pending return beside its loss", () => {
         link: { requestId: 9, purpose: "single" },
     });
     expect(forRole(false)).toEqual({
-        upper: { kind: "question", returnHeld: false, link: null },
+        upper: {
+            kind: "question",
+            question: "still_so",
+            returnHeld: false,
+            link: null,
+        },
         card: { showResolveAction: false, link: null },
+    });
+    const resting = outage(4, {
+        ...row,
+        pending_request_id: 10,
+        pending_return_request_id: null,
+        open_loss_question: null,
+        open_loss_next_ask_on: "2026-11-16",
+        open_loss_answer_id: 77,
+    });
+    expect(
+        openLossPlacement(resting, { propose: false, hasCard: true }),
+    ).toEqual({
+        upper: null,
+        card: { showResolveAction: true, link: null },
+    });
+    expect(
+        openLossPlacement(resting, { propose: true, hasCard: true }),
+    ).toEqual({
+        upper: null,
+        card: {
+            showResolveAction: true,
+            link: { requestId: 10, purpose: "single" },
+        },
+    });
+    const restingPendingReturn = outage(4, {
+        ...row,
+        open_loss_question: null,
+        open_loss_next_ask_on: "2026-11-16",
+        open_loss_answer_id: 77,
+    });
+    expect(
+        openLossPlacement(restingPendingReturn, {
+            propose: true,
+            hasCard: true,
+        }),
+    ).toEqual({
+        upper: {
+            kind: "waiting_return",
+            link: { requestId: 9, purpose: "return" },
+        },
+        card: {
+            showResolveAction: false,
+            link: { requestId: 10, purpose: "other" },
+        },
     });
     const closed = outage(4, {
         ...row,

@@ -1002,6 +1002,7 @@
         "stationsQuestion": "{count, plural, one {{numbers} numaralı inverter istasyonu, {day} tarihinden beri devre dışı. Hâlâ devre dışı mı?} other {{numbers} numaralı inverter istasyonları, {day} tarihinden beri devre dışı. Hâlâ devre dışı mı?}}",
         "panelsQuestion": "{day} tarihinden beri devredeki panel gücü {panels} olarak kayıtlı. Hâlâ böyle mi?",
         "stillSo": "Hâlâ böyle",
+        "answerSaved": "Kaydedildi. {day} tarihinde yeniden soracağız.",
         "stillOpenConfirmed": "Kayıt açık kalmaya devam ediyor. Yeniden devreye girene kadar sormaya devam edeceğiz.",
         "alreadyUpdated": "Bu kayıt bu arada güncellenmiş.",
         "backInService": "Yeniden devrede",

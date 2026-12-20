@@ -37,6 +37,7 @@ from pyracast.forecasts.revalidation import queue_revalidation
 from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceDecision
 from pyracast.incidents.models import (
     IncidentRevision,
+    OpenLossAnswer,
     OutageCandidate,
     OutageCandidateEvidence,
     PlantIncident,
@@ -499,6 +500,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(OutageDetectionScan.objects.filter(plant=plant), budget)
     _delete(OutageReferenceDecision.objects.filter(configuration__plant=plant), budget)
     _delete(OutageShadowSample.objects.filter(plant=plant), budget)
+    _delete(OpenLossAnswer.objects.filter(revision__incident__plant=plant), budget)
     _delete(IncidentRevision.objects.filter(incident__plant=plant), budget)
     _delete(PlantIncident.objects.filter(plant=plant), budget)
     _delete(ForecastIssuance.objects.filter(plant=plant), budget)
