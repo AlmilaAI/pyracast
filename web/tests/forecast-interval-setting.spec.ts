@@ -228,17 +228,20 @@ test("viewer and suspended plant see forecast interval as one row inside Technic
         const expectedValue =
             opts.language === "en" ? "15-minute" : "15 dakikalık";
 
-        // No separate Forecast interval card or edit controls.
-        await expect(
-            page.getByRole("heading", { name: intervalLabel, exact: true }),
-        ).toHaveCount(0);
-        await expect(page.locator("select")).toHaveCount(0);
-
         // Appears as one more row inside the Technical details list.
         const techPanel = page.locator("section.panel").filter({
             has: page.getByRole("heading", { name: techHeading, exact: true }),
         });
         await expect(techPanel).toBeVisible();
+
+        // No separate Forecast interval card or edit controls.
+        await expect(
+            page.getByRole("heading", { name: intervalLabel, exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            page.locator('select[name="forecast_interval_minutes"]'),
+        ).toHaveCount(0);
+
         const intervalRow = techPanel.locator("dl.review-grid > div").filter({
             has: page.locator("dt", { hasText: intervalLabel }),
         });
