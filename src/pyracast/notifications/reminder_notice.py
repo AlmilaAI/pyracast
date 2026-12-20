@@ -48,9 +48,11 @@ def due_line(delivery: NotificationDelivery) -> str:
     }
 
 
-def forecast_mail(delivery: NotificationDelivery, plant: str) -> ForecastMail:
+def forecast_mail(
+    delivery: NotificationDelivery, *, workspace_name: str, plant_name: str
+) -> ForecastMail:
     return ForecastMail(
-        footer=reminder_footer(delivery, plant),
+        footer=reminder_footer_for(workspace_name, plant_name),
         plant_url=plant_url(delivery.schedule.region),
         outages_url=outages_url(delivery.schedule.region),
         edition=edition(delivery),

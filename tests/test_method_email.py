@@ -1457,3 +1457,91 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "This email was due at 10:00 (UTC+3)." in str(late_msg.body)
     assert "This email was due at 10:00 (UTC+3)." in str(late_msg.alternatives[0][0])
     assert "This email contains no figures." in str(late_msg.body)
+
+
+def test_delivery_loaded_before_rename_keeps_agreeing_footer_across_preparation_and_refresh(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from html import unescape
+
+    from pyracast.accounts.models import Tenant
+    from pyracast.incidents.open_losses import OpenLossQuestionKind
+    from pyracast.incidents.operations import record_open_loss_answer
+    from pyracast.notifications.preparation import prepare_delivery
+    from pyracast.plants.capacity import Row
+    from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+
+    system, plant, delivery, facts = method_email
+    zone = system.region.timezone
+    earliest_issue_at = MORNING - timedelta(days=1)
+    enrol_capacity(
+        plant,
+        system.admin,
+        earliest_issue_at - timedelta(hours=2),
+        (Row(1, HISTORY_FROM, 100, 130.48, 28),),
+    )
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    monkeypatch.setattr(timezone, "now", lambda: earliest_issue_at - timedelta(hours=1))
+    loss = save_incident(
+        *scope,
+        kind="inverter",
+        title="Station outage",
+        notes="",
+        starts_at=local_day_bounds(TODAY - timedelta(days=2), zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    _pin_issue_with_losses(issue(facts, TODAY, earliest_issue_at, 55), zone, loss)
+    _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone, loss)
+
+    # Load delivery before the rename so delivery.schedule.region.tenant holds the pre-rename name.
+    loaded = NotificationDelivery.objects.select_related("schedule__region__tenant").get(
+        pk=delivery.pk
+    )
+    assert loaded.schedule.region.tenant.name == "Tenant"
+
+    # Rename workspace and plant after loading delivery, before preparing it.
+    Tenant.objects.filter(pk=system.tenant.pk).update(name="Renamed Workspace")
+    Plant.objects.filter(pk=plant.pk).update(name="Renamed Plant")
+
+    prepare_delivery(loaded, SLOT)
+    loaded.refresh_from_db()
+    frozen = loaded.prepared_message
+    assert frozen is not None
+    assert frozen["report_context"]["workspace_name"] == "Renamed Workspace"
+    assert frozen["report_context"]["plant_name"] == "Renamed Plant"
+    expected_footer = (
+        "Forecast email of Renamed Plant in Renamed Workspace. The workspace's administrators "
+        "manage who receives it."
+    )
+    frozen_text_footer = frozen["body"].split("\n--\n", 1)[1]
+    assert frozen_text_footer == expected_footer
+    assert f">{expected_footer}<" in unescape(frozen["html"])
+    assert "in Tenant." not in frozen["body"]
+    assert "in Tenant." not in unescape(frozen["html"])
+    assert len(frozen["report_context"]["open_losses"]) == 1
+
+    # Answer the loss and rename again; retry refresh drops the question and keeps the exact footer.
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=1))
+    record_open_loss_answer(
+        *scope,
+        incident_id=loss.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    Tenant.objects.filter(pk=system.tenant.pk).update(name="Third Workspace")
+
+    prepare_delivery(loaded, SLOT + timedelta(minutes=2))
+    loaded.refresh_from_db()
+    refreshed = loaded.prepared_message
+    assert refreshed is not None
+    assert refreshed["report_context"]["open_losses"] == []
+    assert refreshed["body"].split("\n--\n", 1)[1] == frozen_text_footer
+    assert (
+        refreshed["html"].rsplit('<p class="mail-muted mail-rule"', 1)[1]
+        == (frozen["html"].rsplit('<p class="mail-muted mail-rule"', 1)[1])
+    )
