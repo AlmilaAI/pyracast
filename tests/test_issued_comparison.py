@@ -583,18 +583,21 @@ def test_a_day_without_production_does_not_count_in_comparison(series_reads: Ser
     assert answer["days"][0]["reason"] == "production_not_in_yet"
 
 
-def test_comparison_scores_the_forecast_without_the_outage(series_reads: SeriesReads) -> None:
+def test_comparison_scores_the_forecast_with_the_recorded_full_outage(
+    series_reads: SeriesReads,
+) -> None:
     read = series_reads
     _meter_day(read, -1, 20)
     read.outage()
     read.issue(-1, issued_at=_slot(-2, 9), frozen=True)
     [compared] = read.compare(-1, -1)
     automatic = read.forecast(-1)
-    assert (
-        automatic["outage_scenario"]["result"]["daylight"]["energy_mwh"]
-        != (automatic["result"]["daylight"]["energy_mwh"])
-    )
-    assert compared["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"]
+    assert automatic["outage_scenario"]["result"]["daylight"]["energy_mwh"] == 0.0
+    assert compared["predicted_energy_mwh"] == 0.0
+    assert compared["matched_intervals"] == 0
+    assert compared["error_mwh"] is None
+    assert compared["status"] == "missing"
+    assert all(not h["scored"] and h["error_mwh"] is None for h in compared["hours"])
 
 
 def _comparison(read: SeriesReads, first: int = -2, **query: str) -> dict[str, Any]:
