@@ -18,6 +18,11 @@ there, under their latest name, not drawn as relationships. Schema changes made 
 migration Python code are not visible to this document, and `django_migrations` has
 no model and is not shown.
 
+Four intervals stay independent across the model: each stored measurement row carries its
+own interval (`15`, `30` or `60` minutes), forecast delivery follows the plant's interval
+(`60` minutes today, `15` minutes to come), the forecast method calculates hourly, and
+market periods follow the published contract.
+
 ## accounts (`pyracast.accounts`)
 
 ```mermaid

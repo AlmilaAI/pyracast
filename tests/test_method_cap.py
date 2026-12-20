@@ -230,8 +230,8 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
         morning.plant,
         tomorrow_row,
         TOMORROW,
-        60,
         tomorrow_end,
+        resolution_minutes=60,
         past=False,
         selection=None,
     )

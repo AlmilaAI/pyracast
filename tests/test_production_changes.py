@@ -595,10 +595,12 @@ def test_half_hour_manual_quality_suppresses_whole_provider_hour(
     result = production_history(plant, start_date=DAY, end_date=DAY)
     assert result["intervals"][10]["edit_unavailable_reason"] == "observation_overlap"
     assert result["days"][0]["total_mwh"] is None
-    half = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
-    assert half["intervals"][20]["effective"]["energy_mwh"] == 0
-    assert half["intervals"][21]["effective"] is None
-    assert half["intervals"][20]["provider_originals"][0]["ends_at"] == slot + timedelta(hours=1)
+    with pytest.raises(ValidationError):
+        production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
+    native = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    assert native["intervals"][10]["effective"]["energy_mwh"] == 0
+    assert native["intervals"][11]["effective"] is None
+    assert native["intervals"][10]["provider_originals"][0]["ends_at"] == slot + timedelta(hours=1)
 
 
 def test_preview_units_stale_token_and_missing_are_explicit(

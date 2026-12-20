@@ -62,9 +62,10 @@ The plants application owns entered values and file imports.
 - One immutable `ProductionImport` links revisions. Matching energy and quality keep the source; repeating a
   file returns the result by plant and digest. Interval-length changes require full coverage of displaced
   entries, pre-meter and provider readings. Absent intervals stay gaps; refused rows can leave incomplete hours.
-- Files accept 15, 30 or 60 minutes (correct quarters by re-importing); manual edits and proposals accept halves
-  and hours. The table groups quarters; incomplete hours contribute nothing to totals. New forecasts use
-  complete contiguous valid UTC hours (`complete_utc_hours_v3`).
+- Files and reads accept 15, 30 or 60 minutes; reads default to 60, sum only complete finer intervals without
+  splitting, and refuse grid views finer than effective rows. Re-import to correct quarters; manual edits and
+  proposals accept halves and hours. The table groups quarters; incomplete hours contribute nothing to totals.
+  New forecasts use complete contiguous valid UTC hours (`complete_utc_hours_v3`).
 
 ## CSV download
 

@@ -55,7 +55,8 @@ def test_saved_forecast_keeps_its_calibration_after_the_transfer_model_changes(
     assert _stored(plant, source).payloads == saved.payloads
     assert ForecastIssuance.objects.count() == 1
     fresh = _stored(plant, source)
-    payload = fresh.payloads["30"]
+    assert set(fresh.payloads) == {"60"}
+    payload = fresh.payloads["60"]
     assert fresh.calibration_id == run.pk
     assert payload["factor"] == 0.5
     assert payload["model_version"] == MODEL_VERSION

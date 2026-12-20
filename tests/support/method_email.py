@@ -115,6 +115,7 @@ def issue(
     window = {"start": daylight_start.isoformat(), "end": daylight_end.isoformat()}
     normal = {
         "intervals": rows,
+        "resolution_minutes": 60,
         "complete": True,
         "energy_mwh": energy,
         "daylight": {

@@ -3436,11 +3436,11 @@
                         "in": "query",
                         "name": "resolution_minutes",
                         "schema": {
-                            "enum": [30, 60],
+                            "enum": [15, 60],
                             "type": "integer",
-                            "default": 30
+                            "default": 60
                         },
-                        "description": "* `30` - 30\n* `60` - 60"
+                        "description": "* `15` - 15\n* `60` - 60"
                     },
                     {
                         "in": "query",
@@ -5064,11 +5064,11 @@
                         "in": "query",
                         "name": "resolution_minutes",
                         "schema": {
-                            "enum": [30, 60],
+                            "enum": [15, 30, 60],
                             "type": "integer",
                             "default": 60
                         },
-                        "description": "* `30` - 30\n* `60` - 60"
+                        "description": "* `15` - 15\n* `30` - 30\n* `60` - 60"
                     },
                     {
                         "in": "query",
@@ -14868,9 +14868,9 @@
                 "description": "* `forecast` - Forecast\n* `estimated_actuals` - Estimated actuals\n* `validation` - Validation\n* `inspect_settings` - Site settings check\n* `inspect_forecast` - Forecast check"
             },
             "ResolutionMinutesEnum": {
-                "enum": [30, 60],
+                "enum": [15, 30, 60],
                 "type": "integer",
-                "description": "* `30` - 30\n* `60` - 60"
+                "description": "* `15` - 15\n* `30` - 30\n* `60` - 60"
             },
             "ResolveInput": {
                 "type": "object",

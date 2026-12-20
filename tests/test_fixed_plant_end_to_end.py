@@ -339,8 +339,8 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         assert row.version == "open-blend-v4"
         assert row.status == MethodIssueStatus.ISSUED
         assert row.payloads is not None
+        assert set(row.payloads) == {"60"}
         assert row.payloads["60"]["limit_mw"] == 14.0
-        assert row.payloads["30"]["limit_mw"] == 14.0
         assert row.payloads["60"]["energy_mwh"] > 0
         assert row.diagnostics["method"]["meter_days"] >= 7
         assert row.diagnostics["method"]["analog_history_hours"] >= 400

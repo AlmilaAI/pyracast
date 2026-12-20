@@ -26,6 +26,8 @@ from pyracast.plants.compared_hours import (
 from pyracast.plants.comparison_figure import Figure, comparison_figure
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import plant_display_units_and_configuration
+from pyracast.plants.forecasting import require_resolution
+from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.issue_choice import choose
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
@@ -71,6 +73,7 @@ def plant_production_comparison(
     forecast_time: time | None = None,
     plan_mode: PlanMode = "live",
     plan_source: PlanSource | None = None,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
 ) -> dict[str, Any]:
     with read_snapshot():
         include_costs = authorize(access, tenant_id).administrator
@@ -94,6 +97,7 @@ def plant_production_comparison(
             plan_mode=plan_mode,
             plan_source=plan_source,
             include_costs=include_costs,
+            resolution_minutes=resolution_minutes,
         ) | {
             "workspace_name": region.tenant.name,
             "tenant_id": region.tenant_id,
@@ -114,7 +118,9 @@ def production_comparison(
     plan_mode: PlanMode = "live",
     plan_source: PlanSource | None = None,
     include_costs: bool = False,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
 ) -> dict[str, Any]:
+    require_resolution(resolution_minutes)
     now = timezone.now()
     today = plant_today(plant, now)
     units, configuration = plant_display_units_and_configuration(
@@ -127,7 +133,12 @@ def production_comparison(
     read_last = yesterday if last >= today - timedelta(days=DEFAULT_WINDOW_DAYS) else last
     with stored_data("plant", plant.pk, first, "production"):
         production = native_production_days(
-            plant, first, read_last, now, configuration=configuration
+            plant,
+            first,
+            read_last,
+            now,
+            configuration=configuration,
+            preserve_quarters=resolution_minutes == 15,
         )
     waiting = _waiting_days(production.days, yesterday)
     production = replace(production, days=tuple(row for row in production.days if row.date <= last))
@@ -146,7 +157,13 @@ def production_comparison(
         ).forecast_id
 
     figures, forecast_options = _forecast_figures(
-        plant, tuple(production_totals), now, today, forecast_time, pick_forecast
+        plant,
+        tuple(production_totals),
+        now,
+        today,
+        forecast_time,
+        pick_forecast,
+        resolution_minutes=resolution_minutes,
     )
     if start_date is None:
         selected = next(
@@ -268,6 +285,8 @@ def _forecast_figures(
     today: date,
     forecast_time: time | None,
     pick_forecast: Callable[[date, tuple[ForecastOption, ...]], int | None],
+    *,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
 ) -> tuple[dict[date, Figure], dict[date, tuple[ForecastOption, ...]]]:
     available = issue_options(
         plant.pk, dates, known_by=now, today=today, include_retrospective=True
@@ -283,7 +302,9 @@ def _forecast_figures(
     return (
         dict.fromkeys(dates, Figure(None, missing))
         | {
-            day: comparison_figure(issues[pk], context="performance")
+            day: comparison_figure(
+                issues[pk], context="performance", resolution_minutes=resolution_minutes
+            )
             for day, pk in selected.items()
         },
         available,
@@ -294,9 +315,11 @@ def _raw_forecast_hours(
     plant_id: int,
     production: NativeProductionDay,
     intervals: tuple[dict[str, Any], ...],
+    *,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
 ) -> tuple[ComparedHour, ...]:
     try:
-        hours = compared_hours(intervals, production)
+        hours = compared_hours(intervals, production, resolution_minutes=resolution_minutes)
     except CALCULATION_FAULTS as error:
         log_fault("plant", plant_id, production.date, "performance", error)
         return ()
@@ -353,7 +376,14 @@ def _day(
             else DayReason.INCOMPLETE_OR_INVALID_DAY
         )
     raw_hours = (
-        _raw_forecast_hours(plant_id, production, figure.intervals) if figure.intervals else ()
+        _raw_forecast_hours(
+            plant_id,
+            production,
+            figure.intervals,
+            resolution_minutes=figure.resolution_minutes or DEFAULT_FORECAST_INTERVAL_MINUTES,
+        )
+        if figure.intervals
+        else ()
     )
     scoring_hours = _round_hours(raw_hours, quantum=summary_quantum)
     display_hours = _round_hours(raw_hours, quantum=hourly_quantum)
@@ -365,6 +395,7 @@ def _day(
             "issue": figure.issue,
             "forecast_slot_at": figure.forecast_slot_at,
             "forecast_id": figure.forecast_id,
+            "resolution_minutes": figure.resolution_minutes,
             "measured_energy_mwh": measured,
             "predicted_energy_mwh": predicted,
             "error_mwh": error,

@@ -677,6 +677,29 @@ def test_a_shared_basis_omits_unrecorded_limits_and_history(
             assert "History used" not in text
 
 
+def test_present_report_defaults_legacy_frozen_context_to_60_minutes() -> None:
+    legacy = context(payload())
+    assert "resolution_minutes" not in legacy
+    report = present_report(legacy, prepared_at=START, stale=False)
+    assert report.resolution_minutes == 60
+    assert report.days[0].resolution_minutes == 60
+    assert report.days[1].resolution_minutes == 60
+
+    missing_day = context(None)
+    missing_day["resolution_minutes"] = 15
+    missing_report = present_report(missing_day, prepared_at=START, stale=False)
+    assert missing_report.resolution_minutes == 15
+    assert missing_report.days[1].resolution_minutes == 15
+
+    for invalid in (None, True, 30):
+        normal = payload()
+        normal["resolution_minutes"] = invalid
+        source = context(normal)
+        source["resolution_minutes"] = 15
+        presented = present_report(source, prepared_at=START, stale=False)
+        assert presented.days[1].resolution_minutes == 15
+
+
 @pytest.mark.parametrize(
     ("language", "below_text", "exact_text", "power_note"),
     [

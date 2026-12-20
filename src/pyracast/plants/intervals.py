@@ -12,6 +12,27 @@ from pyracast.errors import UNEXPECTED
 
 SUPPORTED_INTERVAL_MINUTES = (15, 30, 60)
 EDITABLE_INTERVAL_MINUTES = (30, 60)
+FORECAST_INTERVAL_MINUTES = (15, 60)
+DEFAULT_FORECAST_INTERVAL_MINUTES = 60
+
+
+def require_forecast_interval(resolution_minutes: int) -> int:
+    if isinstance(resolution_minutes, bool) or resolution_minutes not in FORECAST_INTERVAL_MINUTES:
+        raise ValueError("Resolution must be 15 or 60 minutes")
+    return resolution_minutes
+
+
+def select_interval_payload(payloads: object, requested_minutes: int) -> tuple[int, object]:
+    if not isinstance(payloads, dict):
+        raise TypeError("Stored payloads are not an object.")
+    if "60" not in payloads:
+        raise KeyError("60")
+    key = str(requested_minutes)
+    if key in payloads:
+        return requested_minutes, payloads[key]
+    if requested_minutes == 15:
+        return 60, payloads["60"]
+    raise KeyError(key)
 
 
 class Interval(Protocol):
