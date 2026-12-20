@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -96,7 +97,7 @@ def production_kwargs(case: RequestCase) -> dict[str, Any]:
     return {
         "configuration_id": case.plant.current_configuration_id,
         "unit": "MWh",
-        "changes": [ProductionChange(NOW - timedelta(hours=1), NOW, None, "set", 1)],
+        "changes": [ProductionChange(NOW - timedelta(hours=1), NOW, None, "set", Decimal(1))],
         "reason": "Meter evidence",
         "idempotency_key": uuid4(),
     }
@@ -225,7 +226,7 @@ def test_workspace_admin_api_decisions_and_filtered_history(
             NOW,
             request.production_items.get().applied_observation_id,
             "set",
-            2,
+            Decimal(2),
         )
     ]
     rejected = submit_production(*case.scope(case.proposer), **kwargs)
@@ -290,7 +291,7 @@ def test_rejected_production_history_preserves_decision_time_context(
         *case.scope(case.proposer),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(start, start + timedelta(hours=1), None, "set", 1)],
+        changes=[ProductionChange(start, start + timedelta(hours=1), None, "set", Decimal(1))],
         reason="Meter evidence",
         idempotency_key=uuid4(),
     )
@@ -327,7 +328,7 @@ def test_reverting_the_only_manual_half_hour_restores_a_complete_provider_hour(
         *case.scope(case.system.member),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(start, start + timedelta(minutes=30), None, "set", 1)],
+        changes=[ProductionChange(start, start + timedelta(minutes=30), None, "set", Decimal(1))],
     )
     with transaction.atomic():
         prepared = prepare_production_changes(
@@ -353,7 +354,7 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
         *case.scope(case.system.member),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(slot10, slot11, None, "set", 2.0)],
+        changes=[ProductionChange(slot10, slot11, None, "set", Decimal("2.0"))],
     )
     conn = connect(case.plant, case.system.admin)
     case.plant.refresh_from_db()
@@ -400,9 +401,9 @@ def test_approved_member_revert_over_pre_meter_entry_shows_and_restores_the_pre_
         configuration_id=configuration.pk,
         unit="MWh",
         changes=[
-            ProductionChange(slot10, slot11, None, "set", 4.0),
-            ProductionChange(slot11, slot12, None, "set", 5.0),
-            ProductionChange(slot12, slot13, None, "set", 6.0),
+            ProductionChange(slot10, slot11, None, "set", Decimal("4.0")),
+            ProductionChange(slot11, slot12, None, "set", Decimal("5.0")),
+            ProductionChange(slot12, slot13, None, "set", Decimal("6.0")),
         ],
     )
     request = submit_production(
@@ -493,9 +494,9 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
         configuration_id=configuration.pk,
         unit="MWh",
         changes=[
-            ProductionChange(h10, h10_30, None, "set", 1.5),
-            ProductionChange(h14_30, h15_30, None, "set", 1.6),
-            ProductionChange(h17_30, h18_30, None, "set", 1.7),
+            ProductionChange(h10, h10_30, None, "set", Decimal("1.5")),
+            ProductionChange(h14_30, h15_30, None, "set", Decimal("1.6")),
+            ProductionChange(h17_30, h18_30, None, "set", Decimal("1.7")),
         ],
     )
     conn = connect(case.plant, case.system.admin)
@@ -516,8 +517,8 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
         configuration_id=configuration.pk,
         unit="MWh",
         changes=[
-            ProductionChange(h14, h15, None, "set", 4.0),
-            ProductionChange(h18, h19, None, "set", 4.1),
+            ProductionChange(h14, h15, None, "set", Decimal("4.0")),
+            ProductionChange(h18, h19, None, "set", Decimal("4.1")),
         ],
     )
 
@@ -528,8 +529,8 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
         idempotency_key=uuid4(),
         reason="Fill second half",
         changes=[
-            ProductionChange(h10_30, h11, None, "set", 2.0),
-            ProductionChange(h12_30, h13, None, "set", 2.0),
+            ProductionChange(h10_30, h11, None, "set", Decimal("2.0")),
+            ProductionChange(h12_30, h13, None, "set", Decimal("2.0")),
         ],
     )
     items = production_context(request)
@@ -545,7 +546,7 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
         unit="MWh",
         idempotency_key=uuid4(),
         reason="Start boundary half",
-        changes=[ProductionChange(h15_30, h16, None, "set", 2.1)],
+        changes=[ProductionChange(h15_30, h16, None, "set", Decimal("2.1"))],
     )
     assert production_context(start_req)[0]["warnings"] == [
         {"code": "provider_hour_incomplete", "starts_at": h15, "ends_at": h16}
@@ -558,7 +559,7 @@ def test_member_request_review_counts_pre_meter_half_hour_coverage(
         unit="MWh",
         idempotency_key=uuid4(),
         reason="End boundary half",
-        changes=[ProductionChange(h17, h17_30, None, "set", 2.2)],
+        changes=[ProductionChange(h17, h17_30, None, "set", Decimal("2.2"))],
     )
     assert production_context(end_req)[0]["warnings"] == [
         {"code": "provider_hour_incomplete", "starts_at": h17, "ends_at": h18}
@@ -593,7 +594,11 @@ def test_production_review_query_count_does_not_grow_with_existing_head_items(
     assert configuration_id is not None
     changes = [
         ProductionChange(
-            NOW - timedelta(hours=5 - index), NOW - timedelta(hours=4 - index), None, "set", 1
+            NOW - timedelta(hours=5 - index),
+            NOW - timedelta(hours=4 - index),
+            None,
+            "set",
+            Decimal(1),
         )
         for index in range(5)
     ]
@@ -606,7 +611,7 @@ def test_production_review_query_count_does_not_grow_with_existing_head_items(
     query_counts = []
     for count in (1, 2, 5):
         corrections = [
-            ProductionChange(row.starts_at, row.ends_at, head_id, "set", 2)
+            ProductionChange(row.starts_at, row.ends_at, head_id, "set", Decimal(2))
             for row, head_id in zip(changes[:count], saved["ids"][:count], strict=True)
         ]
         request = submit_production(
@@ -660,8 +665,12 @@ def test_inbox_summaries_name_the_period_item_count_and_outage(
         configuration_id=configuration_id,
         unit="MWh",
         changes=[
-            ProductionChange(NOW - timedelta(hours=3), NOW - timedelta(hours=2), None, "set", 1),
-            ProductionChange(NOW - timedelta(hours=2), NOW - timedelta(hours=1), None, "set", 2),
+            ProductionChange(
+                NOW - timedelta(hours=3), NOW - timedelta(hours=2), None, "set", Decimal(1)
+            ),
+            ProductionChange(
+                NOW - timedelta(hours=2), NOW - timedelta(hours=1), None, "set", Decimal(2)
+            ),
         ],
         reason="Verified meter readings",
         idempotency_key=uuid4(),
@@ -785,9 +794,9 @@ def test_inbox_query_count_does_not_grow_with_items(monkeypatch: pytest.MonkeyPa
             unit="MWh",
             changes=[
                 ProductionChange(
-                    end - timedelta(hours=2), end - timedelta(hours=1), None, "set", 1
+                    end - timedelta(hours=2), end - timedelta(hours=1), None, "set", Decimal(1)
                 ),
-                ProductionChange(end - timedelta(hours=1), end, None, "set", 1),
+                ProductionChange(end - timedelta(hours=1), end, None, "set", Decimal(1)),
             ],
             reason="Verified meter readings",
             idempotency_key=uuid4(),
@@ -830,7 +839,7 @@ def test_changing_a_revert_proposed_outcome_invalidates_review_fingerprint(
         *case.scope(case.system.member),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(slot10, slot11, None, "set", 2.0, quality="valid")],
+        changes=[ProductionChange(slot10, slot11, None, "set", Decimal("2.0"), quality="valid")],
     )
     connect(case.plant, case.system.admin)
     case.plant.refresh_from_db()
@@ -842,7 +851,7 @@ def test_changing_a_revert_proposed_outcome_invalidates_review_fingerprint(
         *case.scope(case.system.member),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(slot10, slot11, None, "set", 4.0, quality="invalid")],
+        changes=[ProductionChange(slot10, slot11, None, "set", Decimal("4.0"), quality="invalid")],
     )
     request = submit_production(
         *case.scope(case.proposer),
@@ -914,7 +923,9 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
         configuration_id=configuration.pk,
         unit="MWh",
         changes=[
-            ProductionChange(h12, h12_30, None, "set", 1.25, source="EPİAŞ Solcast site 987654")
+            ProductionChange(
+                h12, h12_30, None, "set", Decimal("1.25"), source="EPİAŞ Solcast site 987654"
+            )
         ],
     )
     conn = connect(case.plant, case.system.admin)
@@ -956,9 +967,9 @@ def test_member_revert_inbox_preserves_actual_bounds_for_half_hour_offset_and_pa
         configuration_id=configuration.pk,
         unit="MWh",
         changes=[
-            ProductionChange(h09_30, h10_30, None, "set", 0.75),
-            ProductionChange(h11_30, h12, None, "set", 0.50),
-            ProductionChange(h12, h13, None, "set", 6.00),
+            ProductionChange(h09_30, h10_30, None, "set", Decimal("0.75")),
+            ProductionChange(h11_30, h12, None, "set", Decimal("0.50")),
+            ProductionChange(h12, h13, None, "set", Decimal("6.00")),
         ],
     )["ids"]
 
@@ -1089,7 +1100,9 @@ def test_set_only_proposal_review_context_omits_proposed_and_revert_effective(
         unit="MWh",
         idempotency_key=uuid4(),
         reason="Verified meter reading",
-        changes=[ProductionChange(start, start + timedelta(hours=1), None, "set", 1.234567)],
+        changes=[
+            ProductionChange(start, start + timedelta(hours=1), None, "set", Decimal("1.234"))
+        ],
     )
     items = production_context(request)
     ctx = review_context(request, case.plant, production_items=items)
@@ -1153,9 +1166,9 @@ def test_member_revert_proposal_refuses_when_settlement_changes_displayed_outcom
         configuration_id=cfg.pk,
         unit="MWh",
         changes=[
-            ProductionChange(h10, h11, None, "set", 5.0),
-            ProductionChange(h14, h14_30, None, "set", 1.5),
-            ProductionChange(h14_30, h15, None, "set", 1.7),
+            ProductionChange(h10, h11, None, "set", Decimal("5.0")),
+            ProductionChange(h14, h14_30, None, "set", Decimal("1.5")),
+            ProductionChange(h14_30, h15, None, "set", Decimal("1.7")),
         ],
     )["ids"]
 
@@ -1370,9 +1383,9 @@ def test_batch_revert_preview_enables_sibling_removals_meter_update_check_and_ad
         configuration_id=cfg.pk,
         unit="MWh",
         changes=[
-            ProductionChange(h14, h14_30, None, "set", 1.5),
-            ProductionChange(h14_30, h15, None, "set", 1.7),
-            ProductionChange(h16, h16_30, None, "set", 1.2),
+            ProductionChange(h14, h14_30, None, "set", Decimal("1.5")),
+            ProductionChange(h14_30, h15, None, "set", Decimal("1.7")),
+            ProductionChange(h16, h16_30, None, "set", Decimal("1.2")),
         ],
     )["ids"]
 
@@ -1651,8 +1664,8 @@ def test_intervening_admin_removal_refuses_new_revert_proposal_while_retry_repla
         configuration_id=cfg.pk,
         unit="MWh",
         changes=[
-            ProductionChange(h10, h11, None, "set", 4.0),
-            ProductionChange(h12, h13, None, "set", 5.0),
+            ProductionChange(h10, h11, None, "set", Decimal("4.0")),
+            ProductionChange(h12, h13, None, "set", Decimal("5.0")),
         ],
     )["ids"]
     token_h10 = revert_token(case.plant, h10)
@@ -1765,8 +1778,8 @@ def test_hourly_revert_over_mixed_quality_pre_meter_half_hours_preserves_both_in
         configuration_id=cfg0.pk,
         unit="MWh",
         changes=[
-            ProductionChange(h12, h12_30, None, "set", 1.0, quality="valid"),
-            ProductionChange(h12_30, h13, None, "set", 1.5, quality="curtailed"),
+            ProductionChange(h12, h12_30, None, "set", Decimal("1.0"), quality="valid"),
+            ProductionChange(h12_30, h13, None, "set", Decimal("1.5"), quality="curtailed"),
         ],
     )
     connect(case.plant, case.system.admin)
@@ -1778,7 +1791,7 @@ def test_hourly_revert_over_mixed_quality_pre_meter_half_hours_preserves_both_in
         *case.scope(case.system.member),
         configuration_id=cfg1.pk,
         unit="MWh",
-        changes=[ProductionChange(h12, h13, None, "set", 4.0)],
+        changes=[ProductionChange(h12, h13, None, "set", Decimal("4.0"))],
     )["ids"][0]
     request = submit_production(
         *case.scope(case.proposer),
@@ -1846,7 +1859,7 @@ def test_decided_requests_in_pre_release_format_return_null_revert_effective_and
         *case.scope(case.system.member),
         configuration_id=cfg.pk,
         unit="MWh",
-        changes=[ProductionChange(h10, h11, None, "set", 4.0)],
+        changes=[ProductionChange(h10, h11, None, "set", Decimal("4.0"))],
     )["ids"][0]
     request = submit_production(
         *case.scope(case.proposer),

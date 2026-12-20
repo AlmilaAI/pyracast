@@ -59,6 +59,18 @@ class FiniteFloat(serializers.FloatField):
         return value
 
 
+class FiniteDecimal(serializers.DecimalField):
+    default_error_messages: ClassVar[dict[str, StrOrPromise]] = {
+        "required": ENTER_A_VALUE,
+    }
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("max_digits", None)
+        kwargs.setdefault("decimal_places", None)
+        kwargs.setdefault("coerce_to_string", False)
+        super().__init__(**kwargs)
+
+
 class PlantName(serializers.CharField):
     def __init__(self) -> None:
         super().__init__(max_length=NAME_MAX_LENGTH)

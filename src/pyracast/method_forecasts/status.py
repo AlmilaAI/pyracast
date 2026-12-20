@@ -318,11 +318,12 @@ def _meter_evidence(replay: Prepared, cutoff: datetime) -> dict[str, object]:
             }
             for source in sources
         ],
-        "observations": list(
-            ProductionObservation.objects.filter(pk__in=observations)
+        "observations": [
+            {**row, "energy_mwh": float(row["energy_mwh"])}
+            for row in ProductionObservation.objects.filter(pk__in=observations)
             .order_by("pk")
             .values("id", "starts_at", "ends_at", "energy_mwh", "created_at", "quality", "source")
-        ),
+        ],
         "withdrawals": list(
             MeterWithdrawal.objects.filter(pk__in=withdrawals).order_by("pk").values()
         ),

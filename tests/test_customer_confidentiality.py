@@ -3,6 +3,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 from email.message import Message
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -1190,7 +1191,9 @@ def test_production_history_returns_customer_source_text_unchanged(
         configuration_id=plant.current_configuration_id,
         unit="MWh",
         changes=[
-            ProductionChange(start, start + timedelta(hours=1), None, "set", 2, source=source)
+            ProductionChange(
+                start, start + timedelta(hours=1), None, "set", Decimal(2), source=source
+            )
         ],
     )
     client = Client()
@@ -1546,10 +1549,10 @@ def test_revert_effective_carries_only_the_post_undo_value_and_source(
         configuration_id=configuration.pk,
         unit="MWh",
         changes=[
-            ProductionChange(slot09, slot10, None, "set", 5.0, source="Manual"),
-            ProductionChange(slot10, slot11, None, "set", 5.25, source="Manual"),
-            ProductionChange(slot11, slot12, None, "set", 5.5, source="Manual"),
-            ProductionChange(slot12, slot13, None, "set", 5.75, source="Manual"),
+            ProductionChange(slot09, slot10, None, "set", Decimal("5.0"), source="Manual"),
+            ProductionChange(slot10, slot11, None, "set", Decimal("5.25"), source="Manual"),
+            ProductionChange(slot11, slot12, None, "set", Decimal("5.5"), source="Manual"),
+            ProductionChange(slot12, slot13, None, "set", Decimal("5.75"), source="Manual"),
         ],
     )["ids"]
 

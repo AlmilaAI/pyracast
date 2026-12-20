@@ -1,8 +1,8 @@
-import math
 import struct
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace as dc_replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from threading import Barrier
 from typing import Any, Self, cast
 from uuid import uuid4
@@ -372,7 +372,7 @@ def _upload(
         ObservationInput(
             datetime.fromisoformat(r["starts_at"]),
             datetime.fromisoformat(r["ends_at"]),
-            r["energy"],
+            Decimal(str(r["energy"])),
             r["quality"],
             r["source"],
         )
@@ -444,7 +444,7 @@ def test_status_and_source_cells_are_stored_as_written(
     relabelled = _upload(system, plant, [_file_row(slot, 3, "valid", word)])
     assert relabelled["created"] == 1
     stored = ProductionObservation.objects.get(pk=relabelled["ids"][0])
-    assert (stored.energy_mwh, stored.source, stored.supersedes_id) == (3, word, saved)
+    assert (stored.energy_mwh, stored.source, stored.supersedes_id) == (Decimal(3), word, saved)
     again = _upload(system, plant, [_file_row(slot, 3, "valid", word)])
     assert again == relabelled
     assert ProductionObservation.objects.filter(pk=stored.pk, is_current=True).exists()
@@ -519,7 +519,7 @@ def test_a_downloaded_day_of_provider_values_with_one_corrected_hour_writes_one_
     stored = ProductionObservation.objects.get(pk=result["ids"][0])
     assert (stored.starts_at, stored.energy_mwh, stored.quality, stored.source) == (
         corrected,
-        30,
+        Decimal(30),
         "valid",
         "Real-time (EPİAŞ)",
     )
@@ -535,10 +535,19 @@ def test_an_energy_in_kilowatt_hours_equals_the_same_energy_in_megawatt_hours(
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
     assert config is not None
-    acquisition((config, provider(system, plant)), values=["1.23456"] * 24)
     day_start, _ = local_day_bounds(DAY, system.binding.timezone)
     provided, entered = day_start + timedelta(hours=10), day_start + timedelta(hours=11)
-    saved = write(system, plant, [edit(entered, 1.23456)])["ids"][0]
+    import_file(
+        system,
+        plant,
+        [
+            ObservationInput(
+                entered, entered + timedelta(hours=1), Decimal("1.23456"), source="meter"
+            )
+        ],
+    )
+    acquisition((config, provider(system, plant)), values=["1.23456"] * 24)
+    saved = ProductionObservation.objects.get(plant=plant, starts_at=entered, is_current=True).pk
     client, base = _production_api(system, plant)
     same = _upload(
         system, plant, [_file_row(provided, 1234.56, "valid", "Real-time (EPİAŞ)")], "kWh"
@@ -548,11 +557,15 @@ def test_an_energy_in_kilowatt_hours_equals_the_same_energy_in_megawatt_hours(
     kept = _upload(system, plant, [_file_row(entered, 1234.56, "valid", "meter")], "kWh")
     assert kept == {"created": 0, "existing": 1, "count": 1, "ids": [saved]}
     assert _shown(client, base, provided)["effective"]["source_kind"] == "realtime_generation"
-    last_digit = _file_row(provided, 1234.5600000000004, "valid", "Real-time (EPİAŞ)")
-    changed = _upload(system, plant, [last_digit], "kWh")
+    sub_wh = _file_row(provided, 1234.5600000000004, "valid", "Real-time (EPİAŞ)")
+    still_same = _upload(system, plant, [sub_wh], "kWh")
+    assert still_same["created"] == 0
+    assert still_same["existing"] == 1
+    one_wh = _file_row(provided, 1234.561, "valid", "Real-time (EPİAŞ)")
+    changed = _upload(system, plant, [one_wh], "kWh")
     assert changed["created"] == 1
     stored = ProductionObservation.objects.get(pk=changed["ids"][0])
-    assert stored.energy_mwh == math.nextafter(1.23456, 2)
+    assert stored.energy_mwh == Decimal("1.234561")
     assert _shown(client, base, provided)["effective"]["source_kind"] == "manual"
 
 
@@ -998,7 +1011,9 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
         plant2.pk,
         configuration_id=cfg2.pk,
         unit="MWh",
-        observations=[ObservationInput(slot11, slot11 + timedelta(hours=1), 9.0, source="csv")],
+        observations=[
+            ObservationInput(slot11, slot11 + timedelta(hours=1), Decimal("9.0"), source="csv")
+        ],
     )
     assert imported["created"] == 1
     imp_obs = ProductionObservation.objects.get(pk=imported["ids"][0])
@@ -1174,8 +1189,8 @@ def test_preview_counts_eligible_pre_meter_half_hours_for_provider_hour_coverage
             [
                 edit(item.starts_at, item.energy, minutes=30)
                 for item in [
-                    ObservationInput(h10_30, h11, 2.0, source="csv"),
-                    ObservationInput(h12_30, h13, 2.0, source="csv"),
+                    ObservationInput(h10_30, h11, Decimal("2.0"), source="csv"),
+                    ObservationInput(h12_30, h13, Decimal("2.0"), source="csv"),
                 ]
             ],
             capture_revisions=True,
@@ -1261,7 +1276,7 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
             "MWh",
             [
                 edit(item.starts_at, item.energy, minutes=30)
-                for item in [ObservationInput(h11_30, h12, 2.0, source="csv")]
+                for item in [ObservationInput(h11_30, h12, Decimal("2.0"), source="csv")]
             ],
             capture_revisions=True,
         ),
@@ -1276,7 +1291,7 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
             "MWh",
             [
                 edit(item.starts_at, item.energy, minutes=30)
-                for item in [ObservationInput(h14, h14_30, 2.1, source="csv")]
+                for item in [ObservationInput(h14, h14_30, Decimal("2.1"), source="csv")]
             ],
             capture_revisions=True,
         ),
@@ -1291,7 +1306,7 @@ def test_preview_warns_when_boundary_active_correction_suppresses_straddling_pre
             "MWh",
             [
                 edit(item.starts_at, item.energy, minutes=30)
-                for item in [ObservationInput(h18_30, h19, 2.2, source="csv")]
+                for item in [ObservationInput(h18_30, h19, Decimal("2.2"), source="csv")]
             ],
             capture_revisions=True,
         ),
@@ -2296,8 +2311,11 @@ def test_direct_quality_edit_preserves_mwh_energy_bit_for_bit(
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     h10 = start + timedelta(hours=10)
     h11 = h10 + timedelta(hours=1)
-    exact_energy = 0.0010049999999999998
-    initial_rev = write(system, plant, [edit(h10, exact_energy)], unit="MWh")["ids"][0]
+    exact_energy = Decimal("0.001005")
+    import_file(system, plant, [ObservationInput(h10, h11, exact_energy, source="meter")])
+    initial_rev = ProductionObservation.objects.get(
+        plant=plant, starts_at=h10, ends_at=h11, is_current=True
+    ).pk
 
     client = Client()
     client.force_login(system.member)
@@ -2316,7 +2334,7 @@ def test_direct_quality_edit_preserves_mwh_energy_bit_for_bit(
                     "ends_at": h11.isoformat(),
                     "expected_revision_id": initial_rev,
                     "action": "set",
-                    "energy": exact_energy,
+                    "energy": float(exact_energy),
                     "quality": "curtailed",
                     "source": "operator",
                 }
@@ -2327,4 +2345,827 @@ def test_direct_quality_edit_preserves_mwh_energy_bit_for_bit(
     assert response.status_code == 200, response.content
     saved = ProductionObservation.objects.get(pk=response.json()["ids"][0])
     assert saved.quality == "curtailed"
-    assert struct.pack("!d", saved.energy_mwh) == struct.pack("!d", exact_energy)
+    assert saved.energy_mwh == exact_energy
+    assert struct.pack("!d", float(saved.energy_mwh)) == struct.pack("!d", float(exact_energy))
+
+
+def _upload_csv(system: System, plant: Plant, text: str, name: str = "readings.csv") -> Any:
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from pyracast.plants.models import ProductionImportJob
+    from pyracast.plants.production_import_jobs import review_action, upload
+    from pyracast.plants.production_import_runtime import deliver_production_import
+
+    scope = (Member(system.member), system.tenant.pk, plant.region_id, plant.pk)
+    job, created = upload(*scope, SimpleUploadedFile(name, text.encode()))
+    assert isinstance(job, ProductionImportJob)
+    if created:
+        deliver_production_import(
+            job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None
+        )
+        job.refresh_from_db()
+        if job.status == "review" and job.review.get("writable", 0) > 0:
+            review_action(*scope, job.pk, "confirm", {"review_version": job.review_version})
+            deliver_production_import(
+                job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None
+            )
+            job.refresh_from_db()
+    return job
+
+
+def _tiered_plant(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    dc_mw: float,
+    licence_kind: str,
+    label: str,
+) -> tuple[System, Plant]:
+    from pyracast.plants.capacity import Values
+    from pyracast.plants.models import LicenceKind, MeasurementBasis, SellerKind
+    from pyracast.plants.operations import create_plant
+    from pyracast.plants.regime import InitialRegime
+    from tests.support.domain import make_system
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True, label=label)
+    regime = (
+        InitialRegime(
+            licence_kind=LicenceKind.UNLICENSED,
+            seller=SellerKind.INCUMBENT_SUPPLIER,
+            feeds_consumer_at_connection_point=False,
+        )
+        if licence_kind == LicenceKind.UNLICENSED
+        else InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF)
+    )
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
+        plant = create_plant(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            PlantParameters(
+                production_start=date(2025, 10, 23),
+                name=f"Plant {label}",
+                measurement_basis=MeasurementBasis.NET_EXPORT,
+            ),
+            Values(dc_mw, dc_mw, date(2025, 10, 23), mounting_type="fixed"),
+            regime=regime,
+        )
+    assert plant.current_configuration is not None
+    return system, plant
+
+
+def test_file_import_stores_watt_hour_decimals_removes_sum_tail_and_compares_on_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from pyracast.plants.models import LicenceKind
+
+    system, plant = _tiered_plant(
+        monkeypatch, dc_mw=14.0, licence_kind=LicenceKind.LICENSED, label="imp14"
+    )
+    day_text = DAY.isoformat()
+    csv_text = "\n".join(
+        [
+            "Start,End,Actual (kW),Status,Source",
+            f"{day_text} 10:00,{day_text} 10:15,127.17,valid,meter",
+            f"{day_text} 10:15,{day_text} 10:30,0.006,valid,meter",
+            f"{day_text} 10:30,{day_text} 10:45,0.0016,valid,meter",
+            f"{day_text} 10:45,{day_text} 11:00,-0.0,valid,meter",
+            f"{day_text} 11:00,{day_text} 11:15,3647.07,valid,meter",
+            f"{day_text} 11:15,{day_text} 11:30,3647.03,valid,meter",
+            f"{day_text} 11:30,{day_text} 11:45,3647.05,valid,meter",
+            f"{day_text} 11:45,{day_text} 12:00,3647.09,valid,meter",
+        ]
+    )
+    job = _upload_csv(system, plant, csv_text, "quarters.csv")
+    assert job.status == "succeeded", job.review
+    stored = list(ProductionObservation.objects.filter(plant=plant).order_by("starts_at"))
+    assert all(isinstance(row.energy_mwh, Decimal) for row in stored)
+    assert [row.energy_mwh for row in stored] == [
+        Decimal("0.031793"),
+        Decimal("0.000002"),
+        Decimal("0.000000"),
+        Decimal("0.000000"),
+        Decimal("0.911768"),
+        Decimal("0.911758"),
+        Decimal("0.911763"),
+        Decimal("0.911773"),
+    ]
+    assert not stored[3].energy_mwh.is_signed()
+
+    history = production_history(plant, start_date=DAY, end_date=DAY)
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h11 = start + timedelta(hours=11)
+    h11_slot = next(row for row in history["intervals"] if row["starts_at"] == h11)
+    assert h11_slot["effective"]["energy_mwh"] == 3.647062
+
+    h12_csv = (
+        "Start,End,Actual (MWh),Status,Source\n"
+        f"{day_text} 12:00,{day_text} 13:00,1.23456,valid,meter\n"
+    )
+    first_h12 = _upload_csv(system, plant, h12_csv, "h12_mwh.csv")
+    assert first_h12.status == "succeeded", first_h12.review
+    count_before = ProductionObservation.objects.filter(plant=plant).count()
+
+    sub_wh_csv = (
+        "Start,End,Actual (kWh),Status,Source\n"
+        f"{day_text} 12:00,{day_text} 13:00,1234.5600004,valid,meter\n"
+    )
+    sub_wh_job = _upload_csv(system, plant, sub_wh_csv, "h12_sub_wh.csv")
+    assert sub_wh_job.review["unchanged"] == 1
+    assert sub_wh_job.review["writable"] == 0
+    assert ProductionObservation.objects.filter(plant=plant).count() == count_before
+    from pyracast.plants.production_import_jobs import review_action
+
+    review_action(
+        Member(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        sub_wh_job.pk,
+        "cancel",
+        {"review_version": sub_wh_job.review_version},
+    )
+
+    one_wh_csv = (
+        "Start,End,Actual (kWh),Status,Source\n"
+        f"{day_text} 12:00,{day_text} 13:00,1234.561,valid,meter\n"
+    )
+    one_wh_job = _upload_csv(system, plant, one_wh_csv, "h12_one_wh.csv")
+    assert one_wh_job.status == "succeeded", one_wh_job.review
+    assert one_wh_job.review["writable"] == 1
+    h12 = start + timedelta(hours=12)
+    latest = ProductionObservation.objects.get(plant=plant, starts_at=h12, is_current=True)
+    assert latest.energy_mwh == Decimal("1.234561")
+
+
+def test_hand_entry_enforces_plant_step_in_mwh_refuses_overflow_and_normalizes_negative_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from pyracast.plants.models import LicenceKind
+
+    def post_change(
+        system: System,
+        plant: Plant,
+        start: datetime,
+        *,
+        unit: str,
+        energy: object,
+        lang: str = "en",
+        confirm_implausible: bool = False,
+    ) -> Any:
+        cfg = plant.current_configuration
+        assert cfg is not None
+        client = Client()
+        client.force_login(system.member)
+        return client.post(
+            f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/changes/",
+            {
+                "configuration_id": cfg.pk,
+                "unit": unit,
+                "confirm_implausible": confirm_implausible,
+                "changes": [
+                    {
+                        "starts_at": start.isoformat(),
+                        "ends_at": (start + timedelta(hours=1)).isoformat(),
+                        "expected_revision_id": None,
+                        "action": "set",
+                        "energy": energy,
+                    }
+                ],
+            },
+            content_type="application/json",
+            headers={"Accept-Language": lang},
+        )
+
+    sys800, p800 = _tiered_plant(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="step800"
+    )
+    start800, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    h10 = start800 + timedelta(hours=10)
+    for unit, bad in (
+        ("kWh", 123.4),
+        ("kWh", 123.0004),
+        ("MWh", 0.1234),
+        ("kWh", "123." + "0" * 35 + "1"),
+    ):
+        en = post_change(sys800, p800, h10, unit=unit, energy=bad, lang="en")
+        assert en.status_code == 400, (unit, bad, en.content)
+        assert "Enter a whole number." in str(en.json())
+        tr = post_change(sys800, p800, h10, unit=unit, energy=bad, lang="tr")
+        assert tr.status_code == 400, (unit, bad, tr.content)
+        assert "Tam say\u0131 girin." in str(tr.json())
+    ok1 = post_change(sys800, p800, h10, unit="kWh", energy=123)
+    assert ok1.status_code == 200, ok1.content
+    assert ProductionObservation.objects.get(pk=ok1.json()["ids"][0]).energy_mwh == Decimal(
+        "0.123000"
+    )
+    ok2 = post_change(sys800, p800, h10 + timedelta(hours=1), unit="kWh", energy=123.0)
+    assert ok2.status_code == 200, ok2.content
+    assert ProductionObservation.objects.get(pk=ok2.json()["ids"][0]).energy_mwh == Decimal(
+        "0.123000"
+    )
+    neg_zero = post_change(sys800, p800, h10 + timedelta(hours=2), unit="kWh", energy=-0.0)
+    assert neg_zero.status_code == 200, neg_zero.content
+    zero_row = ProductionObservation.objects.get(pk=neg_zero.json()["ids"][0])
+    assert zero_row.energy_mwh == Decimal("0.000000")
+    assert not zero_row.energy_mwh.is_signed()
+
+    sys30, p30 = _tiered_plant(
+        monkeypatch, dc_mw=0.03, licence_kind=LicenceKind.UNLICENSED, label="step30"
+    )
+    start30, _ = local_day_bounds(DAY, sys30.binding.timezone)
+    h10_30 = start30 + timedelta(hours=10)
+    for bad in (24.45, 1234.0004):
+        en = post_change(sys30, p30, h10_30, unit="kWh", energy=bad, lang="en")
+        assert en.status_code == 400, (bad, en.content)
+        assert "Enter up to 1 decimal place." in str(en.json())
+        tr = post_change(sys30, p30, h10_30, unit="kWh", energy=bad, lang="tr")
+        assert tr.status_code == 400, (bad, tr.content)
+        assert "En fazla 1 ondal\u0131k basamak girin." in str(tr.json())
+    ok30 = post_change(sys30, p30, h10_30, unit="kWh", energy=24.4)
+    assert ok30.status_code == 200, ok30.content
+    assert ProductionObservation.objects.get(pk=ok30.json()["ids"][0]).energy_mwh == Decimal(
+        "0.024400"
+    )
+
+    sys15, p15 = _tiered_plant(
+        monkeypatch, dc_mw=15.0, licence_kind=LicenceKind.LICENSED, label="step15"
+    )
+    start15, _ = local_day_bounds(DAY, sys15.binding.timezone)
+    h10_15 = start15 + timedelta(hours=10)
+    for bad in (1.2345, 1.2340004, "1.234" + "0" * 35 + "1"):
+        en = post_change(sys15, p15, h10_15, unit="MWh", energy=bad, lang="en")
+        assert en.status_code == 400, (bad, en.content)
+        assert "Enter up to 3 decimal places." in str(en.json())
+        tr = post_change(sys15, p15, h10_15, unit="MWh", energy=bad, lang="tr")
+        assert tr.status_code == 400, (bad, tr.content)
+        assert "En fazla 3 ondal\u0131k basamak girin." in str(tr.json())
+    ok15 = post_change(sys15, p15, h10_15, unit="MWh", energy=1.234)
+    assert ok15.status_code == 200, ok15.content
+    assert ProductionObservation.objects.get(pk=ok15.json()["ids"][0]).energy_mwh == Decimal(
+        "1.234000"
+    )
+
+    for huge in (1000000000, 999999999.9999995, "1e26", "1e1000"):
+        en = post_change(
+            sys15,
+            p15,
+            h10_15 + timedelta(hours=1),
+            unit="MWh",
+            energy=huge,
+            lang="en",
+            confirm_implausible=True,
+        )
+        assert en.status_code == 400, (huge, en.content)
+        assert "This value is too large." in str(en.json())
+        tr = post_change(
+            sys15,
+            p15,
+            h10_15 + timedelta(hours=1),
+            unit="MWh",
+            energy=huge,
+            lang="tr",
+            confirm_implausible=True,
+        )
+        assert tr.status_code == 400, (huge, tr.content)
+        assert "Bu değer çok büyük." in str(tr.json())
+
+
+def test_hand_entry_exempts_untouched_stored_energy_and_preserves_replay_after_tier_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from pyracast.method_forecasts.capacity_save import save_capacity
+    from pyracast.plants.capacity import Correct, capacity_rows
+    from pyracast.plants.models import LicenceKind
+    from tests.support.method_issues import capacity_of
+
+    sys800, p800 = _tiered_plant(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="qual800"
+    )
+    start, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    h10, h11, h12 = (start + timedelta(hours=h) for h in (10, 11, 12))
+    day_text = DAY.isoformat()
+
+    # Seed pre-meter (code_run == 0) imported reading at h12 before connecting EPİAŞ
+    early_job = _upload_csv(
+        sys800,
+        p800,
+        "Start,End,Actual (MWh),Status,Source\n"
+        f"{day_text} 12:00,{day_text} 13:00,0.123456,valid,meter\n",
+        "early_run0.csv",
+    )
+    assert early_job.status == "succeeded", early_job.review
+
+    # Connect EPİAŞ (moves to code_run == 1) and record provider reading at h11
+    conn = connect(p800, sys800.admin)
+    p800.refresh_from_db()
+    cfg = p800.current_configuration
+    assert cfg is not None
+    assert cfg.code_run > 0
+    settlement(
+        conn,
+        cfg,
+        DAY,
+        source_kind="realtime_generation",
+        hours=range(11, 12),
+        by_hour=cast(Any, {11: "0.123456"}),
+        identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+
+    # Import a live manual head at h10 on the active code_run
+    live_job = _upload_csv(
+        sys800,
+        p800,
+        "Start,End,Actual (MWh),Status,Source\n"
+        f"{day_text} 10:00,{day_text} 11:00,0.123456,valid,meter\n",
+        "live_run1.csv",
+    )
+    assert live_job.status == "succeeded", live_job.review
+    live_head = ProductionObservation.objects.get(
+        plant=p800, starts_at=h10, code_run=cfg.code_run, is_current=True
+    )
+
+    client = Client()
+    client.force_login(sys800.member)
+    url = (
+        f"/api/tenants/{sys800.tenant.pk}/regions/{sys800.region.pk}/"
+        f"plants/{p800.pk}/production/changes/"
+    )
+
+    # Sub-Wh tail over live manual head must be refused
+    tail = client.post(
+        url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h10.isoformat(),
+                    "ends_at": (h10 + timedelta(hours=1)).isoformat(),
+                    "expected_revision_id": live_head.pk,
+                    "action": "set",
+                    "energy": 0.1234564,
+                    "quality": "curtailed",
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert tail.status_code == 400
+    assert "Enter a whole number." in str(tail.json())
+
+    # Quality-only edits on live manual head, provider reading, and code_run==0 reading
+    for slot_start, rev_id, unit, energy in (
+        (h10, live_head.pk, "MWh", 0.123456),
+        (h11, None, "kWh", 123.456),
+        (h12, None, "MWh", 0.123456),
+    ):
+        resp = client.post(
+            url,
+            {
+                "configuration_id": cfg.pk,
+                "unit": unit,
+                "changes": [
+                    {
+                        "starts_at": slot_start.isoformat(),
+                        "ends_at": (slot_start + timedelta(hours=1)).isoformat(),
+                        "expected_revision_id": rev_id,
+                        "action": "set",
+                        "energy": energy,
+                        "quality": "curtailed",
+                    }
+                ],
+            },
+            content_type="application/json",
+        )
+        assert resp.status_code == 200, (slot_start, resp.content)
+        saved = ProductionObservation.objects.get(pk=resp.json()["ids"][0])
+        assert saved.quality == "curtailed"
+        assert saved.energy_mwh == Decimal("0.123456")
+
+    # Replay & mixed-batch after capacity tier change (30 kW -> 800 kW)
+    sys30, p30 = _tiered_plant(
+        monkeypatch, dc_mw=0.03, licence_kind=LicenceKind.UNLICENSED, label="tier30"
+    )
+    start30, _ = local_day_bounds(DAY, sys30.binding.timezone)
+    h10_30 = start30 + timedelta(hours=10)
+    h11_30 = start30 + timedelta(hours=11)
+    cfg30 = p30.current_configuration
+    assert cfg30 is not None
+    c30 = Client()
+    c30.force_login(sys30.member)
+    url30 = (
+        f"/api/tenants/{sys30.tenant.pk}/regions/{sys30.region.pk}/"
+        f"plants/{p30.pk}/production/changes/"
+    )
+    first_change: dict[str, Any] = {
+        "starts_at": h10_30.isoformat(),
+        "ends_at": (h10_30 + timedelta(hours=1)).isoformat(),
+        "expected_revision_id": None,
+        "action": "set",
+        "energy": 24.4,
+    }
+    first_payload: dict[str, Any] = {
+        "configuration_id": cfg30.pk,
+        "unit": "kWh",
+        "changes": [first_change],
+    }
+    applied = c30.post(url30, first_payload, content_type="application/json")
+    assert applied.status_code == 200, applied.content
+    count_after = ProductionObservation.objects.filter(plant=p30).count()
+
+    # Grow plant from 30 kW (1 decimal) to 800 kW (0 decimals)
+    row0 = capacity_rows(capacity_of(p30))[0]
+    save_capacity(
+        Member(sys30.member),
+        sys30.tenant.pk,
+        sys30.region.pk,
+        p30.pk,
+        capacity_of(p30).revision,
+        Correct(dc_replace(row0, dc_capacity_mw=0.8, inverter_capacity_mw=0.8)),
+    )
+    replayed = c30.post(url30, first_payload, content_type="application/json")
+    assert replayed.status_code == 200, replayed.content
+    assert replayed.json() == applied.json()
+    assert ProductionObservation.objects.filter(plant=p30).count() == count_after
+
+    mixed = c30.post(
+        url30,
+        {
+            "configuration_id": cfg30.pk,
+            "unit": "kWh",
+            "changes": [
+                first_change,
+                {
+                    "starts_at": h11_30.isoformat(),
+                    "ends_at": (h11_30 + timedelta(hours=1)).isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 12,
+                },
+            ],
+        },
+        content_type="application/json",
+    )
+    assert mixed.status_code == 409, mixed.content
+
+
+def test_decimal_write_replay_equality_and_json_number_observation_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    system, plant = make_plant(monkeypatch)
+    cfg = plant.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+    day_text = DAY.isoformat()
+
+    imported = _upload_csv(
+        system,
+        plant,
+        "Start,End,Actual (MWh),Status,Source\n"
+        f"{day_text} 10:00,{day_text} 11:00,0.0317925,valid,meter\n",
+        "p4_import.csv",
+    )
+    assert imported.status == "succeeded", imported.review
+    obs_imp = ProductionObservation.objects.get(plant=plant, starts_at=h10, is_current=True)
+    assert isinstance(obs_imp.energy_mwh, Decimal)
+    assert obs_imp.energy_mwh == Decimal("0.031793")
+
+    client = Client()
+    client.force_login(system.member)
+    base = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/"
+    )
+    hand_change: dict[str, Any] = {
+        "starts_at": h11.isoformat(),
+        "ends_at": (h11 + timedelta(hours=1)).isoformat(),
+        "expected_revision_id": None,
+        "action": "set",
+        "energy": 1.234,
+    }
+    hand_payload: dict[str, Any] = {
+        "configuration_id": cfg.pk,
+        "unit": "MWh",
+        "changes": [hand_change],
+    }
+    first = client.post(base + "changes/", hand_payload, content_type="application/json")
+    assert first.status_code == 200, first.content
+    obs_hand = ProductionObservation.objects.get(pk=first.json()["ids"][0])
+    assert isinstance(obs_hand.energy_mwh, Decimal)
+    assert obs_hand.energy_mwh == Decimal("1.234000")
+
+    same = client.post(
+        base + "changes/",
+        {
+            **hand_payload,
+            "changes": [{**hand_change, "expected_revision_id": obs_hand.pk}],
+        },
+        content_type="application/json",
+    )
+    assert same.status_code == 200
+    assert same.json()["created"] == 0
+    assert same.json()["existing"] == 1
+
+    replay = client.post(base + "changes/", hand_payload, content_type="application/json")
+    assert replay.status_code == 200
+    assert replay.json() == first.json()
+    assert ProductionObservation.objects.filter(plant=plant, starts_at=h11).count() == 1
+
+    got = client.get(base, {"start_date": day_text, "end_date": day_text})
+    assert got.status_code == 200
+    for hour in (h10, h11):
+        slot = next(
+            row
+            for row in got.json()["intervals"]
+            if datetime.fromisoformat(row["starts_at"]) == hour
+        )
+        obs_energy = slot["observation"]["energy_mwh"]
+        assert isinstance(obs_energy, int | float)
+        assert not isinstance(obs_energy, bool)
+
+
+def test_database_check_constraints_reject_negative_and_overflow_observation_energy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from django.db import DataError
+
+    from pyracast.db import violated_constraint
+
+    system, plant = make_plant(monkeypatch)
+    cfg = plant.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+
+    def create_raw(value: Decimal, offset: int) -> None:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO plants_productionobservation (
+                    plant_id, configuration_id, code_run, measurement_basis,
+                    starts_at, ends_at, energy_mwh, quality, source,
+                    recorded_by_id, created_at, is_current, is_reverted
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'valid', 'meter', %s, %s, true, false)
+                """,
+                [
+                    plant.pk,
+                    cfg.pk,
+                    cfg.code_run,
+                    cfg.measurement_basis,
+                    h10 + timedelta(hours=offset),
+                    h10 + timedelta(hours=offset + 1),
+                    value,
+                    system.member.pk,
+                    NOW,
+                ],
+            )
+
+    with pytest.raises(IntegrityError) as neg_err, transaction.atomic():
+        create_raw(Decimal("-0.000001"), 0)
+    assert violated_constraint(neg_err.value) == "productionobservation_energy_mwh_chk"
+
+    with pytest.raises((IntegrityError, DataError)), transaction.atomic():
+        create_raw(Decimal("1000000000"), 1)
+
+    create_raw(Decimal("0.000000"), 2)
+    create_raw(Decimal("999999999.999999"), 3)
+    saved = list(
+        ProductionObservation.objects.filter(plant=plant)
+        .order_by("starts_at")
+        .values_list("energy_mwh", flat=True)
+    )
+    assert saved == [Decimal("0.000000"), Decimal("999999999.999999")]
+
+
+def test_effective_energy_mwh_tiles_subintervals_and_guards_overflow() -> None:
+    from datetime import UTC
+    from zoneinfo import ZoneInfo
+
+    from pyracast.plants.measurements import Measurement
+    from pyracast.plants.production_changes import _effective_energy_mwh, normalize_observation
+
+    start = datetime(2026, 6, 1, 7, tzinfo=UTC)
+    mid = start + timedelta(minutes=30)
+    end = start + timedelta(hours=1)
+    zone = ZoneInfo("Europe/Istanbul")
+
+    assert normalize_observation(
+        ObservationInput(start, end, Decimal("31.7925"), "valid", " meter "),
+        "kWh",
+        zone,
+        end + timedelta(hours=1),
+    ) == (start, end, Decimal("0.031793"), "valid", "meter")
+    with pytest.raises(ValidationError):
+        normalize_observation(
+            ObservationInput(start, end, Decimal("1"), "valid", "meter"),
+            "Wh",
+            zone,
+            end + timedelta(hours=1),
+        )
+    with pytest.raises(ValidationError):
+        normalize_observation(
+            ObservationInput(start, end, Decimal("1"), "bogus", "meter"),
+            "MWh",
+            zone,
+            end + timedelta(hours=1),
+        )
+    with pytest.raises(ValidationError):
+        normalize_observation(
+            ObservationInput(start, end, Decimal("1"), "valid", "   "),
+            "MWh",
+            zone,
+            end + timedelta(hours=1),
+        )
+
+    def m(s: datetime, e: datetime, energy: float, quality: str = "valid") -> Measurement:
+        return Measurement(s, e, energy, quality, "manual", 1, end)
+
+    assert _effective_energy_mwh([m(start, end, 0.123456)], start, end) == Decimal("0.123456")
+    assert _effective_energy_mwh([m(start, end, 0.123456, quality="invalid")], start, end) is None
+    assert _effective_energy_mwh(
+        [m(start, mid, 0.061728), m(mid, end, 0.061728)], start, end
+    ) == Decimal("0.123456")
+    assert _effective_energy_mwh([m(start, mid, 0.1)], start, end) is None
+    assert (
+        _effective_energy_mwh([m(start, mid, 0.1, quality="invalid"), m(mid, end, 0.1)], start, end)
+        is None
+    )
+    assert (
+        _effective_energy_mwh(
+            [m(start, mid, 600_000_000.0), m(mid, end, 600_000_000.0)], start, end
+        )
+        is None
+    )
+
+
+def test_production_endpoints_parse_raw_json_decimals_strictly_and_refuse_extreme_exponents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import LicenceKind
+
+    sys800, p800 = _tiered_plant(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="raw800"
+    )
+    cfg = p800.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+
+    client = Client()
+    client.force_login(sys800.member)
+    commit_url = (
+        f"/api/tenants/{sys800.tenant.pk}/regions/{sys800.region.pk}/"
+        f"plants/{p800.pk}/production/changes/"
+    )
+    preview_url = f"{commit_url}preview/"
+
+    def raw_body(slot: datetime, unit: str, energy_token: str) -> str:
+        return (
+            "{"
+            f'"configuration_id": {cfg.pk}, '
+            f'"unit": "{unit}", '
+            '"changes": [{'
+            f'"starts_at": "{slot.isoformat()}", '
+            f'"ends_at": "{(slot + timedelta(hours=1)).isoformat()}", '
+            '"expected_revision_id": null, '
+            '"action": "set", '
+            f'"energy": {energy_token}'
+            "}]"
+            "}"
+        )
+
+    for bad_token in ("123.000000000000001", "1.2300000000000001e2"):
+        refused = client.post(
+            commit_url, raw_body(h10, "kWh", bad_token), content_type="application/json"
+        )
+        assert refused.status_code == 400, (bad_token, refused.content)
+        assert "Enter a whole number." in str(refused.json())
+
+    accepted_exp = client.post(
+        commit_url, raw_body(h10, "kWh", "1.23e2"), content_type="application/json"
+    )
+    assert accepted_exp.status_code == 200, accepted_exp.content
+    assert ProductionObservation.objects.get(pk=accepted_exp.json()["ids"][0]).energy_mwh == (
+        Decimal("0.123000")
+    )
+
+    baseline = client.post("/api/session/language/", "{", content_type="application/json")
+    assert baseline.status_code == 400
+    assert baseline.json() == {
+        "code": "bad_request",
+        "message": "Something went wrong. Try again.",
+    }
+
+    for endpoint in (commit_url, preview_url):
+        huge = client.post(
+            endpoint, raw_body(h11, "MWh", "1e1000000"), content_type="application/json"
+        )
+        assert huge.status_code == 400, (endpoint, huge.content)
+        assert "This value is too large." in str(huge.json())
+
+        for payload in (
+            '{"configuration_id": ',
+            raw_body(h11, "MWh", "1e99999999999999999999"),
+            raw_body(h11, "MWh", "NaN"),
+            raw_body(h11, "MWh", "Infinity"),
+        ):
+            invalid = client.post(endpoint, payload, content_type="application/json")
+            assert invalid.status_code == baseline.status_code == 400, (
+                endpoint,
+                payload,
+                invalid.content,
+            )
+            assert invalid.json() == baseline.json()
+            text = invalid.content.decode("utf-8")
+            for leaked in (
+                "line ",
+                "column ",
+                "char ",
+                "configuration_id",
+                "NaN",
+                "Infinity",
+                "1e99999999999999999999",
+                "JSONDecodeError",
+                "InvalidOperation",
+                "DecimalException",
+                "ValueError",
+                "ParseError",
+                "Malformed JSON",
+            ):
+                assert leaked not in text, (endpoint, payload, leaked, text)
+
+    # Preview uses exact decimal parsing: 999999999.99999949 rounds to 999999999.999999 (< 1e9),
+    # whereas float decoding rounds it up to 999999999.9999995 -> 1e9 overflow.
+    preview_ok = client.post(
+        preview_url, raw_body(h11, "MWh", "999999999.99999949"), content_type="application/json"
+    )
+    assert preview_ok.status_code == 200, preview_ok.content
+
+
+def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_direct_save(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import LicenceKind
+
+    sys800, p800 = _tiered_plant(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="invrun0"
+    )
+    start, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    h12 = start + timedelta(hours=12)
+    day_text = DAY.isoformat()
+
+    early_job = _upload_csv(
+        sys800,
+        p800,
+        "Start,End,Actual (MWh),Status,Source\n"
+        f"{day_text} 12:00,{day_text} 13:00,0.123456,invalid,meter\n",
+        "invalid_run0.csv",
+    )
+    assert early_job.status == "succeeded", early_job.review
+
+    connect(p800, sys800.admin)
+    p800.refresh_from_db()
+    cfg = p800.current_configuration
+    assert cfg is not None
+    assert cfg.code_run > 0
+
+    client = Client()
+    client.force_login(sys800.member)
+    url = (
+        f"/api/tenants/{sys800.tenant.pk}/regions/{sys800.region.pk}/"
+        f"plants/{p800.pk}/production/changes/"
+    )
+    refused = client.post(
+        url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h12.isoformat(),
+                    "ends_at": (h12 + timedelta(hours=1)).isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 0.123456,
+                    "quality": "curtailed",
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert refused.status_code == 400, refused.content
+    assert "Enter a whole number." in str(refused.json())

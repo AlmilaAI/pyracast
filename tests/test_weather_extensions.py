@@ -1,6 +1,7 @@
 import json
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 
@@ -78,7 +79,7 @@ def _reading(plant: Plant, day: date) -> None:
         plant.pk,
         configuration_id=plant.current_configuration_id,
         unit="MWh",
-        observations=[ObservationInput(at, at + HOUR, 1, "valid")],
+        observations=[ObservationInput(at, at + HOUR, Decimal(1), "valid")],
     )
 
 

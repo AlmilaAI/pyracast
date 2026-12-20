@@ -442,7 +442,7 @@ def test_rehearsal_counts_only_daylight_inside_each_plants_private_history(
             plant.pk,
             configuration_id=plant.current_configuration_id,
             unit="MWh",
-            observations=[ObservationInput(start, start + HOUR, 0, "valid")],
+            observations=[ObservationInput(start, start + HOUR, Decimal(0), "valid")],
         )
         assert result["count"] == 1
     output = StringIO()

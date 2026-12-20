@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
-from math import isfinite
 from typing import Any, Literal, TypedDict, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -12,20 +11,34 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext, gettext_lazy, ngettext
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.db import read_snapshot
+from pyracast.energy import (
+    ENERGY_MAX_MWH,
+    ZERO_ENERGY_MWH,
+    EnergyInputUnit,
+    interval_energy_to_mwh,
+    quantize_energy_mwh,
+)
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.plants.capacity import capacity_rows, current_capacity, in_force, local_day
+from pyracast.plants.display_units import DisplayUnits, plant_display_units
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.forecasting import power_ceiling_mw
-from pyracast.plants.intervals import EDITABLE_INTERVAL_MINUTES, validate_interval_bounds
+from pyracast.plants.intervals import (
+    EDITABLE_INTERVAL_MINUTES,
+    sum_tiled_energy,
+    tile_exact,
+    validate_interval_bounds,
+)
 from pyracast.plants.measurements import (
     Measurement,
     combine_with_incidents,
     revert_outcome,
+    select_production_measurements,
     select_provider_measurements,
     unbound_observation_floor,
 )
@@ -69,7 +82,7 @@ type ProductionOrigin = Literal["editor", "change_request"]
 class ObservationInput:
     starts_at: datetime
     ends_at: datetime
-    energy: float
+    energy: Decimal
     quality: str = ObservationQuality.VALID
     source: str = "operator"
 
@@ -87,7 +100,7 @@ class ProductionChange:
     ends_at: datetime
     expected_revision_id: int | None
     action: ProductionAction
-    energy: float = 0
+    energy: Decimal = ZERO_ENERGY_MWH
     quality: str = ObservationQuality.VALID
     source: str = "operator"
     expected_revert_token: str | None = None
@@ -97,7 +110,7 @@ class ProductionChange:
 class PreparedChange:
     starts_at: datetime
     ends_at: datetime
-    energy_mwh: float
+    energy_mwh: Decimal
     quality: str
     source: str
     reverted: bool
@@ -139,6 +152,39 @@ def validate_batch(unit: str, count: int) -> None:
         raise ValidationError(gettext("Save 1 to 2,000 values at a time."))
 
 
+def canonical_energy_mwh(value: Decimal, unit: str) -> tuple[Decimal, Decimal]:
+    if unit not in {"MWh", "kWh"}:
+        raise ValidationError(UNEXPECTED)
+    if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+        raise ValidationError(gettext("Enter zero or a positive number."))
+    try:
+        raw_mwh = interval_energy_to_mwh(value, cast(EnergyInputUnit, unit))
+        quantized_mwh = quantize_energy_mwh(raw_mwh)
+    except ValueError as exc:
+        raise ValidationError(gettext("This value is too large.")) from exc
+    return raw_mwh, quantized_mwh
+
+
+def _normalize_with_raw(
+    observation: ObservationInput,
+    unit: str,
+    zone: ZoneInfo,
+    now: datetime,
+    *,
+    allowed_intervals: tuple[int, ...] = EDITABLE_INTERVAL_MINUTES,
+) -> tuple[datetime, datetime, Decimal, Decimal, str, str]:
+    start, end = validate_interval_bounds(
+        observation.starts_at, observation.ends_at, zone, now=now, allowed_minutes=allowed_intervals
+    )
+    raw_mwh, quantized_mwh = canonical_energy_mwh(observation.energy, unit)
+    if observation.quality not in ObservationQuality.values:
+        raise ValidationError(UNEXPECTED)
+    source = observation.source.strip()
+    if not source or len(source) > 200:
+        raise ValidationError(UNEXPECTED)
+    return start, end, raw_mwh, quantized_mwh, observation.quality, source
+
+
 def normalize_observation(
     observation: ObservationInput,
     unit: str,
@@ -146,22 +192,11 @@ def normalize_observation(
     now: datetime,
     *,
     allowed_intervals: tuple[int, ...] = EDITABLE_INTERVAL_MINUTES,
-) -> tuple[datetime, datetime, float, str, str]:
-    start, end = validate_interval_bounds(
-        observation.starts_at, observation.ends_at, zone, now=now, allowed_minutes=allowed_intervals
+) -> tuple[datetime, datetime, Decimal, str, str]:
+    start, end, _, quantized_mwh, quality, source = _normalize_with_raw(
+        observation, unit, zone, now, allowed_intervals=allowed_intervals
     )
-    value = observation.energy
-    if isinstance(value, bool) or not isfinite(value) or value < 0:
-        raise ValidationError(gettext("Enter zero or a positive number."))
-    if observation.quality not in ObservationQuality.values:
-        raise ValidationError(UNEXPECTED)
-    source = observation.source.strip()
-    if not source or len(source) > 200:
-        raise ValidationError(UNEXPECTED)
-    if unit == "kWh":
-        # Shift the decimal text, not the binary value, so 1234.56 kWh is stored as 1.23456 MWh.
-        value = float(Decimal(repr(value)).scaleb(-3))
-    return start, end, value, observation.quality, source
+    return start, end, quantized_mwh, quality, source
 
 
 def lock_production_configuration(
@@ -192,7 +227,7 @@ def _replays(
     change: ProductionChange,
     head: ProductionObservation | None,
     configuration: PlantConfiguration,
-    values: tuple[float, str, str],
+    values: tuple[Decimal, str, str],
 ) -> bool:
     if (
         head is None
@@ -206,6 +241,59 @@ def _replays(
     return not head.is_reverted and (head.energy_mwh, head.quality, head.source) == values
 
 
+def _step_error(hourly_units: DisplayUnits) -> str:
+    if hourly_units.hourly_decimals == 0:
+        return gettext("Enter a whole number.")
+    return ngettext(
+        "Enter up to %(decimals)d decimal place.",
+        "Enter up to %(decimals)d decimal places.",
+        hourly_units.hourly_decimals,
+    ) % {"decimals": hourly_units.hourly_decimals}
+
+
+def _effective_energy_mwh(
+    effective: list[Measurement], start: datetime, end: datetime
+) -> Decimal | None:
+    contained = [row for row in effective if row.starts_at >= start and row.ends_at <= end]
+    if tile_exact(contained, start, end) is None or any(
+        row.quality == "invalid" for row in contained
+    ):
+        return None
+    total = sum_tiled_energy(row.energy_mwh for row in contained)
+    if total >= float(ENERGY_MAX_MWH):
+        return None
+    return quantize_energy_mwh(Decimal(repr(total)))
+
+
+def _enforce_hourly_step(
+    configuration: PlantConfiguration,
+    hourly_units: DisplayUnits,
+    pairs: list[tuple[Decimal, PreparedChange]],
+    now: datetime,
+) -> None:
+    needs_effective: list[tuple[Decimal, PreparedChange]] = []
+    for raw_mwh, row in pairs:
+        if row.replayed or row.reverted or hourly_units.fits_hourly_step(raw_mwh):
+            continue
+        if row.previous is not None and not row.previous.is_reverted:
+            if raw_mwh == row.previous.energy_mwh:
+                continue
+            raise ValidationError(_step_error(hourly_units))
+        needs_effective.append((raw_mwh, row))
+    if not needs_effective:
+        return
+    effective = select_production_measurements(
+        configuration.plant,
+        configuration,
+        min(row.starts_at for _, row in needs_effective),
+        max(row.ends_at for _, row in needs_effective),
+        now,
+    ).selection.effective
+    for raw_mwh, row in needs_effective:
+        if raw_mwh != _effective_energy_mwh(effective, row.starts_at, row.ends_at):
+            raise ValidationError(_step_error(hourly_units))
+
+
 def prepare_production_changes(
     configuration: PlantConfiguration,
     unit: str,
@@ -214,6 +302,7 @@ def prepare_production_changes(
     allowed_intervals: tuple[int, ...] = EDITABLE_INTERVAL_MINUTES,
     capture_revisions: bool = False,
     allow_replay: bool = True,
+    hourly_units: DisplayUnits | None = None,
 ) -> list[PreparedChange]:
     """Validate a batch against the current heads. When `allow_replay` holds, a change whose
     token was already superseded by the identical value it asks for is a replay of an applied
@@ -223,7 +312,7 @@ def prepare_production_changes(
         raise ValidationError(UNEXPECTED)
     now, zone = timezone.now(), ZoneInfo(configuration.timezone)
     normalized = [
-        normalize_observation(
+        _normalize_with_raw(
             ObservationInput(
                 change.starts_at, change.ends_at, change.energy, change.quality, change.source
             ),
@@ -255,7 +344,10 @@ def prepare_production_changes(
     live = [row for row in heads if not row.is_reverted]
     live_starts, live_ends = [row.starts_at for row in live], [row.ends_at for row in live]
     result: list[PreparedChange] = []
-    for change, (start, end, value, quality, source) in zip(changes, normalized, strict=True):
+    step_pairs: list[tuple[Decimal, PreparedChange]] = []
+    for change, (start, end, raw_mwh, value, quality, source) in zip(
+        changes, normalized, strict=True
+    ):
         previous = indexed.get((start, end))
         replayed = False
         if not capture_revisions and (previous.pk if previous else None) != (
@@ -275,13 +367,15 @@ def prepare_production_changes(
             raise ValidationError(OVERLAPPING)
         if change.action == "revert" and previous is not None:
             value, quality, source = previous.energy_mwh, previous.quality, previous.source
-        result.append(
-            PreparedChange(
-                start, end, value, quality, source, change.action == "revert", previous, replayed
-            )
+        prepared = PreparedChange(
+            start, end, value, quality, source, change.action == "revert", previous, replayed
         )
+        result.append(prepared)
+        step_pairs.append((raw_mwh, prepared))
     if any(row.replayed for row in result) and any(row.writes for row in result):
         raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
+    if hourly_units is not None:
+        _enforce_hourly_step(configuration, hourly_units, step_pairs, now)
     return result
 
 
@@ -297,7 +391,7 @@ def capacity_warnings(
         if capacity is None:
             continue
         hours = (row.ends_at - row.starts_at) / timedelta(hours=1)
-        if row.energy_mwh / hours > PLAUSIBLE_CAPACITY_FACTOR * power_ceiling_mw(
+        if float(row.energy_mwh) / hours > PLAUSIBLE_CAPACITY_FACTOR * power_ceiling_mw(
             configuration, capacity
         ):
             warnings.append(
@@ -486,7 +580,12 @@ def change_production(
         configuration = lock_production_configuration(
             tenant_id, region_id, plant_id, configuration_id
         )
-        prepared = prepare_production_changes(configuration, unit, changes)
+        hourly_units = (
+            plant_display_units(configuration.plant) if effective_audit.origin == "editor" else None
+        )
+        prepared = prepare_production_changes(
+            configuration, unit, changes, hourly_units=hourly_units
+        )
         verify_revert_outcomes(configuration, prepared, changes)
         writes = [row for row in prepared if row.writes]
         if not confirm_implausible and capacity_warnings(configuration, writes):

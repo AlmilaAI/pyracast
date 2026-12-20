@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -530,7 +531,7 @@ def test_production_plausibility_uses_the_ceiling_on_each_observed_day(
     assert configuration is not None
     before, after = (datetime(2026, 3, day, 10, tzinfo=UTC) for day in (1, 9))
     rows = [
-        PreparedChange(start, start + HOUR, 120, "valid", "operator", False, None)
+        PreparedChange(start, start + HOUR, Decimal(120), "valid", "operator", False, None)
         for start in (before, after)
     ]
     assert capacity_warnings(configuration, rows) == [
@@ -603,7 +604,7 @@ def test_production_before_the_earliest_row_has_no_reference_or_warning(
     saved_actuals(site.system, day)
     assert reference_intervals(configuration, day, MORNING) == ()
     start = datetime.combine(day, datetime.min.time(), UTC) + 10 * HOUR
-    change = PreparedChange(start, start + HOUR, 500, "valid", "operator", False, None)
+    change = PreparedChange(start, start + HOUR, Decimal(500), "valid", "operator", False, None)
     assert capacity_warnings(configuration, [change]) == []
 
 

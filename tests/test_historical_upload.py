@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from threading import Barrier
 from typing import Any, cast
@@ -490,7 +491,8 @@ def test_hourly_upload_preserves_native_bounds_and_energy_through_calibration(
         configuration_id=configuration.pk,
         unit="MWh",
         observations=[
-            ObservationInput(instant, instant + timedelta(hours=1), 0.32) for instant in starts
+            ObservationInput(instant, instant + timedelta(hours=1), Decimal("0.32"))
+            for instant in starts
         ],
     )
     dataset = build_calibration_dataset(CalibrationRun.objects.get(plant=plant), configuration)

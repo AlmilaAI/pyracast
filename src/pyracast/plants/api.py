@@ -21,6 +21,7 @@ from pyracast.accounts.authorization import (
     is_workspace_administrator,
 )
 from pyracast.api.errors import current_on_conflict
+from pyracast.api.parsers import DecimalJSONParser
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
@@ -217,6 +218,8 @@ class ProductionView(ScopedView[Plant]):
 
 
 class ProductionChangesView(ScopedView[Plant]):
+    parser_classes = (DecimalJSONParser,)
+
     @extend_schema(request=ProductionCommitInput, responses=ObservationImportOutput)
     def post(self, request: Request, **_kwargs: Any) -> Response:
         scope = self.scope()
@@ -234,6 +237,8 @@ class ProductionChangesView(ScopedView[Plant]):
 
 
 class ProductionChangesPreviewView(ScopedView[Plant]):
+    parser_classes = (DecimalJSONParser,)
+
     @extend_schema(request=ProductionChangesPreviewInput, responses=ProductionChangesPreviewOutput)
     def post(self, request: Request, **_kwargs: Any) -> Response:
         scope = self.scope()

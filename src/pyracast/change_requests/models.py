@@ -5,6 +5,7 @@ from django.db import models
 from django.db.models import F, Q
 
 from pyracast.db import choices_check
+from pyracast.energy import ENERGY_MAX_MWH
 from pyracast.incidents.models import IncidentKind, OutageEffect, effect_shape
 from pyracast.plants.models import ObservationQuality
 
@@ -114,13 +115,13 @@ class ProductionChangeItem(models.Model):
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
     action = models.CharField(max_length=10, choices=ProductionChangeAction)
-    energy_mwh = models.FloatField()
+    energy_mwh = models.DecimalField(max_digits=15, decimal_places=6)
     quality = models.CharField(max_length=20, choices=ObservationQuality)
     source = models.CharField(max_length=200)
     expected_head = models.ForeignKey(
         "plants.ProductionObservation", on_delete=models.PROTECT, null=True, related_name="+"
     )
-    baseline_energy_mwh = models.FloatField(null=True)
+    baseline_energy_mwh = models.DecimalField(max_digits=15, decimal_places=6, null=True)
     baseline_source_kind = models.CharField(max_length=40, choices=BaselineSourceKind, blank=True)
     applied_observation = models.ForeignKey(
         "plants.ProductionObservation", on_delete=models.PROTECT, null=True, related_name="+"
@@ -130,12 +131,12 @@ class ProductionChangeItem(models.Model):
         constraints = (
             choices_check("action", ProductionChangeAction),
             models.CheckConstraint(
-                condition=Q(energy_mwh__gte=0, energy_mwh__lt=float("inf")),
+                condition=Q(energy_mwh__gte=0, energy_mwh__lt=ENERGY_MAX_MWH),
                 name="%(class)s_energy_mwh_chk",
             ),
             models.CheckConstraint(
                 condition=Q(baseline_energy_mwh__isnull=True)
-                | Q(baseline_energy_mwh__gte=0, baseline_energy_mwh__lt=float("inf")),
+                | Q(baseline_energy_mwh__gte=0, baseline_energy_mwh__lt=ENERGY_MAX_MWH),
                 name="%(class)s_baseline_energy_mwh_chk",
             ),
             models.CheckConstraint(

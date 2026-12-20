@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -173,7 +174,7 @@ def test_entered_production_does_not_depend_on_weather_availability(
         plant.pk,
         configuration_id=plant.current_configuration_id,
         unit="MWh",
-        observations=[ObservationInput(end - timedelta(hours=1), end, 1)],
+        observations=[ObservationInput(end - timedelta(hours=1), end, Decimal(1))],
     )
     assert result["created"] == 1
 

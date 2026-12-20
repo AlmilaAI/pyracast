@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -50,7 +51,7 @@ def _propose(
         plant.pk,
         configuration_id=plant.current_configuration_id,
         unit="MWh",
-        changes=[ProductionChange(start, end, None, "set", 1) for start, end in slots],
+        changes=[ProductionChange(start, end, None, "set", Decimal(1)) for start, end in slots],
         reason="Verified meter reading",
         idempotency_key=uuid4(),
     )

@@ -3,6 +3,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -639,7 +640,7 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
         plant.pk,
         configuration_id=config.pk,
         unit="MWh",
-        changes=[ProductionChange(noon, noon_end, None, "set", 5.0)],
+        changes=[ProductionChange(noon, noon_end, None, "set", Decimal("5.0"))],
     )
     req = submit_production(
         Member(viewer),
@@ -650,7 +651,11 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
         unit="MWh",
         changes=[
             ProductionChange(
-                noon + timedelta(hours=1), noon_end + timedelta(hours=1), None, "set", 4.0
+                noon + timedelta(hours=1),
+                noon_end + timedelta(hours=1),
+                None,
+                "set",
+                Decimal("4.0"),
             )
         ],
         reason="Meter check",
@@ -1092,7 +1097,9 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
         plant.pk,
         configuration_id=config.pk,
         unit="MWh",
-        changes=[ProductionChange(tue_13, tue_13 + timedelta(hours=1), None, "set", 6.0)],
+        changes=[
+            ProductionChange(tue_13, tue_13 + timedelta(hours=1), None, "set", Decimal("6.0"))
+        ],
     )
     req = submit_production(
         Member(viewer),
@@ -1103,7 +1110,11 @@ def test_p4_renumbered_id_reconnect_live_and_e1_invisibility(
         unit="MWh",
         changes=[
             ProductionChange(
-                tue_13 + timedelta(hours=1), tue_13 + timedelta(hours=2), None, "set", 4.0
+                tue_13 + timedelta(hours=1),
+                tue_13 + timedelta(hours=2),
+                None,
+                "set",
+                Decimal("4.0"),
             )
         ],
         reason="Meter check",
@@ -1313,7 +1324,9 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
         plant.pk,
         configuration_id=cfg_a.pk,
         unit="MWh",
-        changes=[ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", 9.0)],
+        changes=[
+            ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", Decimal("9.0"))
+        ],
     )
     cal_a = ready_run(system, plant)
     cal_a.production_snapshot_ids = [snap_a.pk]
@@ -1364,7 +1377,9 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
         plant.pk,
         configuration_id=cfg_b.pk,
         unit="MWh",
-        changes=[ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", 3.5)],
+        changes=[
+            ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", Decimal("3.5"))
+        ],
     )
     assert (
         ProductionObservation.objects.filter(
@@ -1389,7 +1404,9 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
         plant.pk,
         configuration_id=cfg_a2.pk,
         unit="MWh",
-        changes=[ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", 7.0)],
+        changes=[
+            ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", Decimal("7.0"))
+        ],
     )
     assert (
         ProductionObservation.objects.filter(

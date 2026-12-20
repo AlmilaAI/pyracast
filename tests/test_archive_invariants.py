@@ -2,6 +2,7 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -408,7 +409,7 @@ def _observation_import(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Call
             plant.pk,
             configuration_id=plant.current_configuration_id,
             unit="kWh",
-            observations=[ObservationInput(moment, moment + timedelta(hours=1), 500)],
+            observations=[ObservationInput(moment, moment + timedelta(hours=1), Decimal(500))],
         )
 
     entered(0)

@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from io import BytesIO
 from zoneinfo import ZoneInfo
 
@@ -39,9 +40,9 @@ def test_corrections_retain_export_precision_and_only_remove_the_formula_guard()
         b"2026-05-01 15:00,2026-05-01 16:00,missing,Normal,meter\r\n"
     )
     assert [(r.energy_mwh, r.quality, r.source) for r in result.rows] == [
-        (1.23456, "curtailed", "+manual"),
-        (1.2, "outage", "'Control"),
-        (1.25, "valid", "'-123"),
+        (Decimal("1.234560"), "curtailed", "+manual"),
+        (Decimal("1.200000"), "outage", "'Control"),
+        (Decimal("1.250000"), "valid", "'-123"),
     ]
     assert result.review["refused_by_reason"] == {
         "invalid_status_or_source": 2,
@@ -264,7 +265,11 @@ def test_semicolon_rows_refuse_ambiguous_grouping_only() -> None:
         b"2026-05-01 13:00;1.234,56\n2026-05-01 14:00;0.250\n",
         timestamp_edge="start",
     )
-    assert [r.energy_mwh for r in result.rows] == [0.85, 1.23456, 0.00025]
+    assert [r.energy_mwh for r in result.rows] == [
+        Decimal("0.850000"),
+        Decimal("1.234560"),
+        Decimal("0.000250"),
+    ]
     assert [(r.record.number, r.reason) for r in result.refused] == [(3, "unreadable_value")]
 
 
@@ -280,7 +285,13 @@ def test_workbook_distinguishes_grouped_text_from_numeric_cells() -> None:
     result = review(buffer.getvalue(), "xlsx", timestamp_edge="start")
 
     assert [(r.record.number, r.reason) for r in result.refused] == [(3, "unreadable_value")]
-    assert [r.energy_mwh for r in result.rows] == [0.012345, 1.23456, 0.8505, 0.00025, 0.85]
+    assert [r.energy_mwh for r in result.rows] == [
+        Decimal("0.012345"),
+        Decimal("1.234560"),
+        Decimal("0.850500"),
+        Decimal("0.000250"),
+        Decimal("0.850000"),
+    ]
     assert result.review["column_options"][0]["samples"] == ["12.345", "1.234,56", "850,5"]
 
 
@@ -290,7 +301,7 @@ def test_low_output_keeps_the_named_power_unit_available() -> None:
     assert result.review["questions"] == ["unit"]
     assert set(result.review["column_options"][0]["unit_choices"]) == {"kW", "kWh"}
     answered = review(data, timestamp_edge="start", unit="kW")
-    assert [r.energy_mwh for r in answered.rows] == [0.075, 0.05]
+    assert [r.energy_mwh for r in answered.rows] == [Decimal("0.075000"), Decimal("0.050000")]
 
 
 def test_only_absent_intervals_are_gaps_but_refusals_leave_hours_incomplete() -> None:

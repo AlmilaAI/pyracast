@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -42,14 +43,24 @@ def make_request_case(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> Re
 
 
 def production_request(
-    case: RequestCase, *, key: UUID | None = None, energy: float = 1234.567
+    case: RequestCase,
+    *,
+    key: UUID | None = None,
+    energy: Decimal | int = Decimal("1234"),
+    expected_revision_id: int | None = None,
 ) -> ChangeRequest:
     assert case.plant.current_configuration_id is not None
+    # Pass non-Decimal / non-plain-int values through so boundary tests can assert refusal.
+    decimal_energy: Any = Decimal(energy) if type(energy) is int else energy
     return submit_production(
         *case.scope(case.proposer),
         configuration_id=case.plant.current_configuration_id,
         unit="kWh",
-        changes=[ProductionChange(NOW - timedelta(hours=1), NOW, None, "set", energy)],
+        changes=[
+            ProductionChange(
+                NOW - timedelta(hours=1), NOW, expected_revision_id, "set", decimal_energy
+            )
+        ],
         reason="Verified meter reading",
         idempotency_key=key or uuid4(),
     )

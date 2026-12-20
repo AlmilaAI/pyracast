@@ -1,7 +1,7 @@
 from abc import abstractmethod
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from math import fsum, isfinite
+from math import fsum
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
@@ -91,9 +91,6 @@ def tile_exact[T: Interval](rows: Iterable[T], start: datetime, end: datetime) -
     return ordered if cursor == end else None
 
 
-def sum_tiled_energy(values: Iterable[float]) -> float | None:
-    try:
-        total = fsum(values)
-    except OverflowError:
-        return None
-    return total if isfinite(total) else None
+def sum_tiled_energy(values: Iterable[float]) -> float:
+    rounded = round(fsum(values), 6)
+    return 0.0 if rounded == 0 else rounded

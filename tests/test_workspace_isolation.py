@@ -2582,7 +2582,7 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
                 b.pk,
                 configuration_id=b.current_configuration_id,
                 unit="MWh",
-                observations=[ObservationInput(start, start + HOUR, 1, "valid")],
+                observations=[ObservationInput(start, start + HOUR, Decimal(1), "valid")],
             )
             from pyracast.plants.models import CalibrationRun, CalibrationStatus
             from pyracast.plants.training import run_calibration
@@ -3743,7 +3743,9 @@ def test_meter_history_and_training_stay_local_through_a_handover(
     settlement(linked, configuration, date(2026, 11, 8))
     start, end = local_day_bounds(days[0], configuration.timezone)
     values = [
-        ObservationInput(start + timedelta(hours=i), start + timedelta(hours=i + 1), float(i - 11))
+        ObservationInput(
+            start + timedelta(hours=i), start + timedelta(hours=i + 1), Decimal(str(float(i - 11)))
+        )
         for i in (12, 13)
     ]
     enter_observations(
@@ -3794,12 +3796,12 @@ def test_meter_history_and_training_stay_local_through_a_handover(
         ObservationInput(
             datetime.fromisoformat(row["starts_at"]),
             datetime.fromisoformat(row["ends_at"]),
-            row["effective"]["energy_mwh"],
+            Decimal(str(row["effective"]["energy_mwh"])),
         )
         for row in selected
     ]
     assert exported == [
-        ObservationInput(value.starts_at, value.ends_at, value.energy_mwh)
+        ObservationInput(value.starts_at, value.ends_at, Decimal(str(value.energy_mwh)))
         for value in mask.effective
         if value.pk is not None
     ]

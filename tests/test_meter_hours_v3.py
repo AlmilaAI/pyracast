@@ -54,7 +54,13 @@ def test_only_file_writes_allow_quarters(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(ValidationError):
         prepare_production_changes(config, "MWh", values)
     (row,) = prepare_production_changes(config, "MWh", values, allowed_intervals=(15, 30, 60))
-    assert (row.starts_at, row.ends_at, row.energy_mwh) == (start + QUARTER, start + 2 * QUARTER, 2)
+    from decimal import Decimal
+
+    assert (row.starts_at, row.ends_at, row.energy_mwh) == (
+        start + QUARTER,
+        start + 2 * QUARTER,
+        Decimal(2),
+    )
 
 
 def test_meter_sums_only_complete_quarters(monkeypatch: pytest.MonkeyPatch) -> None:

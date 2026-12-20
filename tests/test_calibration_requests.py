@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import psycopg
@@ -259,7 +260,7 @@ def automated_candidate(system: System, plant: Plant) -> CalibrationRun:
         actual_snapshot_for(system, day)
         start, end = local_day_bounds(day, system.region.timezone)
         while start < end:
-            rows.append(ObservationInput(start, start + timedelta(hours=1), 26))
+            rows.append(ObservationInput(start, start + timedelta(hours=1), Decimal(26)))
             start += timedelta(hours=1)
     assert plant.current_configuration_id is not None
     enter_observations(

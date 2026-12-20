@@ -1,29 +1,34 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from math import isfinite
+from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
+
+from pyracast.energy import quantize_energy_mwh
 
 
 @dataclass(frozen=True, slots=True)
 class ProviderReading:
     start: datetime
     end: datetime
-    energy_mwh: float
+    energy_mwh: Decimal
 
 
 def decode_provider_reading(value: object) -> ProviderReading | None:
     if not isinstance(value, dict):
         return None
     total = value.get("total_mwh")
-    if total is None or value.get("reported") is False:
+    if (
+        total is None
+        or isinstance(total, bool)
+        or not isinstance(total, str | int | float | Decimal)
+        or value.get("reported") is False
+    ):
         return None
     try:
         start = datetime.fromisoformat(value["period_start"])
         end = datetime.fromisoformat(value["period_end"])
-        energy = float(total)
-    except KeyError, OverflowError, TypeError, ValueError:
-        return None
-    if not isfinite(energy) or energy < 0:
+        energy = quantize_energy_mwh(Decimal(str(total)))
+    except InvalidOperation, KeyError, TypeError, ValueError:
         return None
     return ProviderReading(start, end, energy)
 

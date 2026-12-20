@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from decimal import Decimal
 from threading import Barrier
 from typing import Any, cast
 
@@ -504,7 +505,7 @@ def record_a_sixty_day_pool(system: System, plant: Plant) -> None:
             unit="MWh",
             observations=[
                 ObservationInput(
-                    start + timedelta(hours=hour), start + timedelta(hours=hour + 1), 26
+                    start + timedelta(hours=hour), start + timedelta(hours=hour + 1), Decimal(26)
                 )
                 for hour in range(24)
             ],
@@ -610,7 +611,9 @@ def test_queued_calibration_preserves_manual_observation_scope_across_first_conn
         configuration_id=cfg1.pk,
         unit="MWh",
         observations=[
-            ObservationInput(old_start + timedelta(hours=12), old_start + timedelta(hours=13), 26)
+            ObservationInput(
+                old_start + timedelta(hours=12), old_start + timedelta(hours=13), Decimal(26)
+            )
         ],
     )["ids"][0]
     CalibrationRun.objects.filter(plant=plant).delete()
@@ -691,7 +694,9 @@ def test_queued_calibration_preserves_manual_observation_scope_across_first_conn
         configuration_id=p2_cfg1.pk,
         unit="MWh",
         observations=[
-            ObservationInput(old_start + timedelta(hours=12), old_start + timedelta(hours=13), 26)
+            ObservationInput(
+                old_start + timedelta(hours=12), old_start + timedelta(hours=13), Decimal(26)
+            )
         ],
     )["ids"][0]
     CalibrationRun.objects.filter(plant=plant2).delete()

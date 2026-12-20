@@ -4,10 +4,17 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import groupby, pairwise
+from math import isfinite
 from statistics import median
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from pyracast.energy import (
+    ZERO_ENERGY_MWH,
+    EnergyInputUnit,
+    interval_energy_to_mwh,
+    quantize_interval_energy_mwh,
+)
 from pyracast.plants.capacity import Row, in_force
 from pyracast.plants.forecasting import power_ceiling_mw, power_limit
 from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, aligned
@@ -51,7 +58,7 @@ class Reading:
     starts_at: datetime
     ends_at: datetime
     day: date
-    energy_mwh: float
+    energy_mwh: Decimal
     quality: str
     source: str
 
@@ -79,16 +86,6 @@ class Analysis:
             )
         self.review["refused_by_reason"] = dict(Counter(r.reason for r in self.refused))
         self.review["refused"] = len(self.refused)
-
-
-def interval_energy(value: Decimal, unit: str, minutes: int) -> Decimal:
-    if unit == "kW":
-        return value * minutes / 60000
-    if unit == "MW":
-        return value * minutes / 60
-    if unit == "kWh":
-        return value / 1000
-    return value
 
 
 def _stamps(
@@ -202,9 +199,16 @@ def _option(
     if not peaks:
         peaks = [max(day) for day in daily.values()]
     peak = _percentile(peaks, 0.95) if peaks else 0
-    ratios = {
-        u: float(interval_energy(Decimal(str(peak)), u, minutes)) * 60 / minutes for u in UNITS
-    }
+    ratios = (
+        {
+            u: float(interval_energy_to_mwh(Decimal(str(peak)), cast(EnergyInputUnit, u), minutes))
+            * 60
+            / minutes
+            for u in UNITS
+        }
+        if isfinite(peak)
+        else {}
+    )
     possible = [u for u, v in ratios.items() if v <= PLAUSIBLE_CAPACITY_FACTOR]
     fits = [u for u in possible if ratios[u] >= 0.05]
     result["fits_capacity"] = bool(fits)
@@ -270,7 +274,13 @@ def _readings(
                 raise RowRefusedError("uncovered_capacity_date")
             supplied.add(start)
             quality, source = _quality(record, keys)
-            value = interval_energy(number(record.cells[index], table.decimal_comma), unit, minutes)
+            parsed = number(record.cells[index], table.decimal_comma)
+            try:
+                value = quantize_interval_energy_mwh(
+                    parsed, cast(EnergyInputUnit, unit), minutes, allow_negative=True
+                )
+            except ValueError as exc:
+                raise RowRefusedError("below_zero" if parsed < 0 else "exceeds_capacity") from exc
             groups[start].append(
                 Reading(
                     record,
@@ -279,7 +289,7 @@ def _readings(
                     start,
                     finish,
                     day,
-                    float(value),
+                    value,
                     quality,
                     source,
                 )
@@ -312,7 +322,7 @@ def _solar_only(capacity: Row) -> bool:
 
 
 def _offset(rows: list[Reading], minutes: int, ceiling: float, noon: datetime) -> float | None:
-    values = [row.energy_mwh * 60 / minutes for row in rows]
+    values = [float(row.energy_mwh) * 60 / minutes for row in rows]
     floor = max(0.0, _percentile(values.copy(), 0.1)) if len(rows) * minutes >= 1080 else 0.0
     swing = max(values) - floor
     if min(values) == max(values) or swing <= 0.005 * ceiling:
@@ -343,7 +353,7 @@ def _frozen(
         for r in rows
         if r.quality == "valid" and r.energy_mwh > 0 and r.starts_at < end and r.ends_at > begin
     ]
-    peak = max((r.energy_mwh for r in daylight), default=0.0)
+    peak = max((float(r.energy_mwh) for r in daylight), default=0.0)
     for _, items in groupby(
         enumerate(daylight),
         key=lambda pair: (pair[1].energy_mwh, pair[1].starts_at - pair[0] * minutes * MINUTE),
@@ -352,7 +362,7 @@ def _frozen(
         duration = minutes * sum(r.starts_at >= begin and r.ends_at <= end for r in group)
         if duration <= 120:
             continue
-        energy = group[0].energy_mwh
+        energy = float(group[0].energy_mwh)
         power = energy * 60 / minutes
         frozen = (
             power < 0.90 * ceiling
@@ -412,18 +422,18 @@ def _clean(
         for row in rows:
             dark = not any(row.starts_at < b and row.ends_at > a for a, b in windows[day])
             if dark and _solar_only(capacity) and row.quality == "valid" and row.energy_mwh != 0:
-                row.energy_mwh = 0
+                row.energy_mwh = ZERO_ENERGY_MWH
                 review["night_zeroed"] += 1
             elif (
-                row.energy_mwh < -0.005 * allowed
-                or row.energy_mwh > PLAUSIBLE_CAPACITY_FACTOR * allowed
+                float(row.energy_mwh) < -0.005 * allowed
+                or float(row.energy_mwh) > PLAUSIBLE_CAPACITY_FACTOR * allowed
             ):
                 result.refused.append(
                     row.refusal("below_zero" if row.energy_mwh < 0 else "exceeds_capacity")
                 )
                 continue
             elif row.energy_mwh < 0:
-                row.energy_mwh = 0
+                row.energy_mwh = ZERO_ENERGY_MWH
                 review["daylight_rest_zeroed"] += 1
             kept.append(row)
         for begin, end in windows[day]:

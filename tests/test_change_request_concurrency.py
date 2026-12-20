@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
+from decimal import Decimal
 from threading import Event
 from typing import Any, cast
 from uuid import uuid4
@@ -141,7 +142,12 @@ def test_direct_production_write_wins_against_waiting_proposal_approval(
                 unit="MWh",
                 changes=[
                     ProductionChange(
-                        item.starts_at, item.ends_at, None, "set", 9.0, source="admin-meter"
+                        item.starts_at,
+                        item.ends_at,
+                        None,
+                        "set",
+                        Decimal("9.0"),
+                        source="admin-meter",
                     )
                 ],
             )
@@ -151,7 +157,7 @@ def test_direct_production_write_wins_against_waiting_proposal_approval(
     proposal.refresh_from_db()
     assert proposal.status == "pending"
     observation = ProductionObservation.objects.get()
-    assert (observation.energy_mwh, observation.source) == (9.0, "admin-meter")
+    assert (observation.energy_mwh, observation.source) == (Decimal("9.0"), "admin-meter")
     assert PlantEvent.objects.count() == before_events + 1
 
 
@@ -276,7 +282,9 @@ def test_provider_publication_winning_plant_lock_invalidates_waiting_review_cont
         *case.scope(case.proposer),
         configuration_id=case.plant.current_configuration_id,
         unit="MWh",
-        changes=[ProductionChange(reading.period_start, reading.period_end, None, "set", 3)],
+        changes=[
+            ProductionChange(reading.period_start, reading.period_end, None, "set", Decimal(3))
+        ],
         reason="Meter reading",
         idempotency_key=uuid4(),
     )
@@ -348,7 +356,9 @@ def test_detail_read_allows_publication_and_binds_fingerprint_to_returned_values
         *case.scope(case.proposer),
         configuration_id=case.plant.current_configuration_id,
         unit="MWh",
-        changes=[ProductionChange(reading.period_start, reading.period_end, None, "set", 3)],
+        changes=[
+            ProductionChange(reading.period_start, reading.period_end, None, "set", Decimal(3))
+        ],
         reason="Meter reading",
         idempotency_key=uuid4(),
     )

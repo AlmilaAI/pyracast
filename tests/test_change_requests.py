@@ -1,9 +1,10 @@
 import ast
 import struct
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -82,7 +83,7 @@ def provider_request(
                 start + timedelta(hours=1),
                 expected,
                 action,
-                3,
+                Decimal(3),
                 expected_revert_token=token,
             )
         ],
@@ -163,7 +164,7 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
         *case.scope(case.proposer),
         configuration_id=configuration.pk,
         unit="MWh",
-        changes=[ProductionChange(start, start + timedelta(minutes=30), None, "set", 3)],
+        changes=[ProductionChange(start, start + timedelta(minutes=30), None, "set", Decimal(3))],
         reason="Half-hour meter",
         idempotency_key=uuid4(),
     )
@@ -227,26 +228,61 @@ def test_half_hour_review_preserves_native_provider_evidence_and_coverage_warnin
     assert restored[0].ends_at - restored[0].starts_at == timedelta(hours=1)
 
 
-@pytest.mark.parametrize("energy", [1234.567, 0.1, 1e-9])
 def test_normalized_energy_is_exact_through_approval(
-    monkeypatch: pytest.MonkeyPatch, energy: float
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.plants.models import LicenceKind
+
     case = make_request_case(monkeypatch)
-    request = production_request(case, energy=energy)
-    assert request.production_items.get().energy_mwh == energy / 1000
+    request = production_request(case, energy=Decimal("1234"))
+    assert request.production_items.get().energy_mwh == Decimal("1.234000")
     approved = approve(case, request)
     observation = approved.production_items.get().applied_observation
     assert observation is not None
-    assert observation.energy_mwh == energy / 1000
+    assert observation.energy_mwh == Decimal("1.234000")
+
+    for sub_step in (Decimal("1234.567"), Decimal("1e-9")):
+        with pytest.raises(ValidationError):
+            production_request(case, energy=sub_step)
+
+    micro = _tiered_request_case(
+        monkeypatch, dc_mw=0.005, licence_kind=LicenceKind.UNLICENSED, label="micro5kw"
+    )
+    revision_id: int | None = None
+    for kwh, expected_mwh in (
+        (Decimal("1.23"), Decimal("0.001230")),
+        (Decimal("0.01"), Decimal("0.000010")),
+    ):
+        req = production_request(micro, energy=kwh, expected_revision_id=revision_id)
+        assert req.production_items.get().energy_mwh == expected_mwh
+        obs = approve(micro, req).production_items.get().applied_observation
+        assert obs is not None
+        assert obs.energy_mwh == expected_mwh
+        revision_id = obs.pk
 
 
-@pytest.mark.parametrize("energy", [float("nan"), float("inf"), -1.0, True])
+@pytest.mark.parametrize(
+    "energy", [Decimal("nan"), Decimal("inf"), Decimal("-1"), cast(Any, True), cast(Any, 1.0)]
+)
 def test_invalid_production_numbers_do_not_create_requests(
-    monkeypatch: pytest.MonkeyPatch, energy: float
+    monkeypatch: pytest.MonkeyPatch, energy: Decimal
 ) -> None:
     case = make_request_case(monkeypatch)
     with pytest.raises(ValidationError):
         production_request(case, energy=energy)
+    assert not ChangeRequest.objects.exists()
+
+
+@pytest.mark.parametrize("available_dc_mw", [float("nan"), float("inf")])
+def test_non_finite_incident_values_do_not_create_requests(
+    monkeypatch: pytest.MonkeyPatch, available_dc_mw: float
+) -> None:
+    case = make_request_case(monkeypatch)
+    values = incident_values() | {"effect": "reduced_capacity", "available_dc_mw": available_dc_mw}
+    with pytest.raises(ValidationError):
+        submit_incident(
+            *case.scope(case.proposer), action="create", idempotency_key=uuid4(), values=values
+        )
     assert not ChangeRequest.objects.exists()
 
 
@@ -284,7 +320,9 @@ def test_unrelated_production_change_does_not_change_review_fingerprint(
         configuration_id=case.plant.current_configuration_id,
         unit="MWh",
         changes=[
-            ProductionChange(NOW - timedelta(hours=3), NOW - timedelta(hours=2), None, "set", 2)
+            ProductionChange(
+                NOW - timedelta(hours=3), NOW - timedelta(hours=2), None, "set", Decimal(2)
+            )
         ],
     )
     assert (
@@ -476,7 +514,7 @@ def test_member_capabilities_preserve_direct_write_restrictions(
         *case.scope(case.system.member),
         configuration_id=case.plant.current_configuration_id,
         unit="MWh",
-        changes=[ProductionChange(slot, slot + timedelta(hours=1), None, "set", 1)],
+        changes=[ProductionChange(slot, slot + timedelta(hours=1), None, "set", Decimal(1))],
     )
     result = production_history(case.plant, authority=authority, start_date=day, end_date=day)
     recorded = next(row for row in result["intervals"] if row["starts_at"] == slot)
@@ -663,10 +701,10 @@ def test_pending_production_request_follows_basis_and_code_run_scope(
                 slot1 + timedelta(hours=1),
                 obs1_id,
                 "revert",
-                0.0,
+                Decimal("0.0"),
                 expected_revert_token=revert_token(case.plant, slot1),
             ),
-            ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", 3.5),
+            ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", Decimal("3.5")),
         ],
         reason="Correct shift values",
         idempotency_key=uuid4(),
@@ -712,7 +750,7 @@ def test_pending_production_request_follows_basis_and_code_run_scope(
         *case2.scope(case2.proposer),
         configuration_id=c_unconn.pk,
         unit="MWh",
-        changes=[ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", 1.5)],
+        changes=[ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", Decimal("1.5"))],
         reason="Pre-connection entry",
         idempotency_key=uuid4(),
     )
@@ -735,7 +773,7 @@ def test_pending_production_request_follows_basis_and_code_run_scope(
         *case3.scope(case3.proposer),
         configuration_id=c_net.pk,
         unit="MWh",
-        changes=[ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", 1.5)],
+        changes=[ProductionChange(slot2, slot2 + timedelta(hours=1), None, "set", Decimal("1.5"))],
         reason="Before basis switch",
         idempotency_key=uuid4(),
     )
@@ -772,7 +810,7 @@ def test_pending_production_request_follows_basis_and_code_run_scope(
         configuration_id=c_code1.pk,
         unit="MWh",
         changes=[
-            ProductionChange(slot1, slot1 + timedelta(hours=1), None, "set", 1.5),
+            ProductionChange(slot1, slot1 + timedelta(hours=1), None, "set", Decimal("1.5")),
         ],
         reason="Before code switch",
         idempotency_key=uuid4(),
@@ -794,19 +832,20 @@ def test_pending_production_request_follows_basis_and_code_run_scope(
 def test_production_proposal_approval_preserves_mwh_energy_bit_for_bit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.plants.production_changes import ObservationInput
+    from tests.support.production_files import import_file
+
     case = make_request_case(monkeypatch)
     cfg = case.plant.current_configuration
     assert cfg is not None
     start, _ = local_day_bounds(DAY, case.system.binding.timezone)
     h10 = start + timedelta(hours=10)
     h11 = h10 + timedelta(hours=1)
-    exact_energy = 0.0010049999999999998
-    initial_rev = change_production(
-        *case.scope(case.system.member),
-        configuration_id=cfg.pk,
-        unit="MWh",
-        changes=[ProductionChange(h10, h11, None, "set", exact_energy)],
-    )["ids"][0]
+    exact_energy = Decimal("0.001005")
+    import_file(case.system, case.plant, [ObservationInput(h10, h11, exact_energy, source="meter")])
+    initial_rev = ProductionObservation.objects.get(
+        plant=case.plant, starts_at=h10, ends_at=h11, is_current=True
+    ).pk
 
     proposer_client = Client()
     proposer_client.force_login(case.proposer)
@@ -825,7 +864,7 @@ def test_production_proposal_approval_preserves_mwh_energy_bit_for_bit(
                     "ends_at": h11.isoformat(),
                     "expected_revision_id": initial_rev,
                     "action": "set",
-                    "energy": exact_energy,
+                    "energy": float(exact_energy),
                     "quality": "curtailed",
                     "source": "operator",
                 }
@@ -853,4 +892,516 @@ def test_production_proposal_approval_preserves_mwh_energy_bit_for_bit(
         plant=case.plant, starts_at=h10, ends_at=h11, is_current=True
     )
     assert saved.quality == "curtailed"
-    assert struct.pack("!d", saved.energy_mwh) == struct.pack("!d", exact_energy)
+    assert saved.energy_mwh == exact_energy
+    assert struct.pack("!d", float(saved.energy_mwh)) == struct.pack("!d", float(exact_energy))
+
+
+def _tiered_request_case(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    dc_mw: float,
+    licence_kind: str,
+    label: str,
+) -> RequestCase:
+    from datetime import date
+
+    from django.contrib.auth.models import User
+    from django.utils import timezone
+
+    from pyracast.accounts.models import Membership
+    from pyracast.plants.capacity import Values
+    from pyracast.plants.models import LicenceKind, MeasurementBasis, SellerKind
+    from pyracast.plants.operations import create_plant
+    from pyracast.plants.regime import InitialRegime
+    from tests.support.domain import make_system, username
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True, label=label)
+    regime = (
+        InitialRegime(
+            licence_kind=LicenceKind.UNLICENSED,
+            seller=SellerKind.INCUMBENT_SUPPLIER,
+            feeds_consumer_at_connection_point=False,
+        )
+        if licence_kind == LicenceKind.UNLICENSED
+        else InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF)
+    )
+    with monkeypatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
+        plant = create_plant(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            PlantParameters(
+                production_start=date(2025, 10, 23),
+                name=f"Plant {label}",
+                measurement_basis=MeasurementBasis.NET_EXPORT,
+            ),
+            Values(dc_mw, dc_mw, date(2025, 10, 23), mounting_type="fixed"),
+            regime=regime,
+        )
+    proposer = User.objects.create_user(username=username("proposer", label))
+    Membership.objects.create(user=proposer, tenant=system.tenant)
+    return RequestCase(system, plant, proposer)
+
+
+def test_member_proposals_enforce_plant_step_exempt_untouched_energy_and_survive_tier_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from pyracast.plants.models import LicenceKind, ProductionImportJob
+    from pyracast.plants.production_import_jobs import review_action, upload
+    from pyracast.plants.production_import_runtime import deliver_production_import
+    from tests.support.metering import connect
+    from tests.support.settlement_calibration import settlement
+
+    def post_proposal(
+        case: RequestCase,
+        start: datetime,
+        *,
+        unit: str,
+        energy: object,
+        rev_id: int | None = None,
+        quality: str = "valid",
+        lang: str = "en",
+        key: str | None = None,
+    ) -> Any:
+        cfg = case.plant.current_configuration
+        assert cfg is not None
+        client = Client()
+        client.force_login(case.proposer)
+        return client.post(
+            f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}/"
+            f"plants/{case.plant.pk}/change-requests/production/",
+            {
+                "configuration_id": cfg.pk,
+                "unit": unit,
+                "reason": "Checked meter",
+                "idempotency_key": key or str(uuid4()),
+                "changes": [
+                    {
+                        "starts_at": start.isoformat(),
+                        "ends_at": (start + timedelta(hours=1)).isoformat(),
+                        "expected_revision_id": rev_id,
+                        "action": "set",
+                        "energy": energy,
+                        "quality": quality,
+                    }
+                ],
+            },
+            content_type="application/json",
+            headers={"Accept-Language": lang},
+        )
+
+    def import_csv(case: RequestCase, text: str, name: str) -> None:
+        scope = (
+            Member(case.system.member),
+            case.system.tenant.pk,
+            case.plant.region_id,
+            case.plant.pk,
+        )
+        job, created = upload(*scope, SimpleUploadedFile(name, text.encode()))
+        assert created
+        assert isinstance(job, ProductionImportJob)
+        deliver_production_import(
+            job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None
+        )
+        job.refresh_from_db()
+        review_action(*scope, job.pk, "confirm", {"review_version": job.review_version})
+        deliver_production_import(
+            job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None
+        )
+        job.refresh_from_db()
+        assert job.status == "succeeded", job.review
+
+    c800 = _tiered_request_case(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="cr800"
+    )
+    start800, _ = local_day_bounds(DAY, c800.system.binding.timezone)
+    h10 = start800 + timedelta(hours=10)
+    for unit, bad in (
+        ("kWh", 123.4),
+        ("kWh", 123.0004),
+        ("MWh", 0.1234),
+        ("kWh", "123." + "0" * 35 + "1"),
+    ):
+        en = post_proposal(c800, h10, unit=unit, energy=bad, lang="en")
+        assert en.status_code == 400, (unit, bad, en.content)
+        assert "Enter a whole number." in str(en.json())
+        tr = post_proposal(c800, h10, unit=unit, energy=bad, lang="tr")
+        assert tr.status_code == 400, (unit, bad, tr.content)
+        assert "Tam say\u0131 girin." in str(tr.json())
+    ok800 = post_proposal(c800, h10, unit="kWh", energy=123)
+    assert ok800.status_code == 201, ok800.content
+    assert ProductionChangeItem.objects.get(request_id=ok800.json()["id"]).energy_mwh == Decimal(
+        "0.123000"
+    )
+
+    c30 = _tiered_request_case(
+        monkeypatch, dc_mw=0.03, licence_kind=LicenceKind.UNLICENSED, label="cr30"
+    )
+    start30, _ = local_day_bounds(DAY, c30.system.binding.timezone)
+    h10_30 = start30 + timedelta(hours=10)
+    for bad in (24.45, 1234.0004):
+        en = post_proposal(c30, h10_30, unit="kWh", energy=bad, lang="en")
+        assert en.status_code == 400, (bad, en.content)
+        assert "Enter up to 1 decimal place." in str(en.json())
+        tr = post_proposal(c30, h10_30, unit="kWh", energy=bad, lang="tr")
+        assert tr.status_code == 400, (bad, tr.content)
+        assert "En fazla 1 ondal\u0131k basamak girin." in str(tr.json())
+    key30 = str(uuid4())
+    ok30 = post_proposal(c30, h10_30, unit="kWh", energy=24.4, key=key30)
+    assert ok30.status_code == 201, ok30.content
+
+    # Grow plant 30 kW -> 800 kW: idempotent replay and approval must still succeed
+    row0 = capacity_rows(capacity_of(c30.plant))[0]
+    save_capacity(
+        *c30.scope(c30.system.member),
+        capacity_of(c30.plant).revision,
+        Correct(replace(row0, dc_capacity_mw=0.8, inverter_capacity_mw=0.8)),
+    )
+    replayed = post_proposal(c30, h10_30, unit="kWh", energy=24.4, key=key30)
+    assert replayed.status_code == 201, replayed.content
+    assert replayed.json()["id"] == ok30.json()["id"]
+    approved30 = approve(c30, ChangeRequest.objects.get(pk=ok30.json()["id"]))
+    obs30 = approved30.production_items.get().applied_observation
+    assert obs30 is not None
+    assert obs30.energy_mwh == Decimal("0.024400")
+
+    c15 = _tiered_request_case(
+        monkeypatch, dc_mw=15.0, licence_kind=LicenceKind.LICENSED, label="cr15"
+    )
+    start15, _ = local_day_bounds(DAY, c15.system.binding.timezone)
+    h10_15 = start15 + timedelta(hours=10)
+    for bad in (1.2345, 1.2340004):
+        en = post_proposal(c15, h10_15, unit="MWh", energy=bad, lang="en")
+        assert en.status_code == 400, (bad, en.content)
+        assert "Enter up to 3 decimal places." in str(en.json())
+        tr = post_proposal(c15, h10_15, unit="MWh", energy=bad, lang="tr")
+        assert tr.status_code == 400, (bad, tr.content)
+        assert "En fazla 3 ondal\u0131k basamak girin." in str(tr.json())
+    ok15 = post_proposal(c15, h10_15, unit="MWh", energy=1.234)
+    assert ok15.status_code == 201, ok15.content
+    assert ProductionChangeItem.objects.get(request_id=ok15.json()["id"]).energy_mwh == Decimal(
+        "1.234000"
+    )
+
+    for huge in (1000000000, 999999999.9999995):
+        en = post_proposal(c15, h10_15 + timedelta(hours=1), unit="MWh", energy=huge, lang="en")
+        assert en.status_code == 400, (huge, en.content)
+        assert "This value is too large." in str(en.json())
+        tr = post_proposal(c15, h10_15 + timedelta(hours=1), unit="MWh", energy=huge, lang="tr")
+        assert tr.status_code == 400, (huge, tr.content)
+        assert "Bu değer çok büyük." in str(tr.json())
+
+    # Quality-only exemption (X3) on 800 kW: live head, provider reading, and code_run==0 reading
+    day_text = DAY.isoformat()
+    cq = _tiered_request_case(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="crqual"
+    )
+    sq, _ = local_day_bounds(DAY, cq.system.binding.timezone)
+    qh10, qh11, qh12 = (sq + timedelta(hours=h) for h in (10, 11, 12))
+    import_csv(
+        cq,
+        "Start,End,Actual (MWh),Status,Source\n"
+        f"{day_text} 12:00,{day_text} 13:00,0.123456,valid,meter\n",
+        "cr_run0.csv",
+    )
+    conn = connect(cq.plant, cq.system.admin)
+    cq.plant.refresh_from_db()
+    cfgq = cq.plant.current_configuration
+    assert cfgq is not None
+    assert cfgq.code_run > 0
+    settlement(
+        conn,
+        cfgq,
+        DAY,
+        source_kind="realtime_generation",
+        hours=range(11, 12),
+        by_hour=cast(Any, {11: "0.123456"}),
+        identity={"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+    import_csv(
+        cq,
+        "Start,End,Actual (MWh),Status,Source\n"
+        f"{day_text} 10:00,{day_text} 11:00,0.123456,valid,meter\n",
+        "cr_run1.csv",
+    )
+    head = ProductionObservation.objects.get(
+        plant=cq.plant, starts_at=qh10, code_run=cfgq.code_run, is_current=True
+    )
+    bad_tail = post_proposal(
+        cq, qh10, unit="MWh", energy=0.1234564, rev_id=head.pk, quality="curtailed"
+    )
+    assert bad_tail.status_code == 400
+    assert "Enter a whole number." in str(bad_tail.json())
+
+    for slot_start, rev_id, unit, energy in (
+        (qh10, head.pk, "MWh", 0.123456),
+        (qh11, None, "kWh", 123.456),
+        (qh12, None, "MWh", 0.123456),
+    ):
+        resp = post_proposal(
+            cq, slot_start, unit=unit, energy=energy, rev_id=rev_id, quality="curtailed"
+        )
+        assert resp.status_code == 201, (slot_start, resp.content)
+        approved_q = approve(cq, ChangeRequest.objects.get(pk=resp.json()["id"]))
+        saved_q = approved_q.production_items.get().applied_observation
+        assert saved_q is not None
+        assert saved_q.quality == "curtailed"
+        assert saved_q.energy_mwh == Decimal("0.123456")
+
+
+def test_change_request_decimal_storage_reviewed_context_and_json_number_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    case = make_request_case(monkeypatch)
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+    conn = provider(case.system, case.plant)
+    acquisition((cfg, conn), values=["2.5"] * 24)
+
+    proposer_client = Client()
+    proposer_client.force_login(case.proposer)
+    admin_client = Client()
+    admin_client.force_login(case.system.member)
+    submit_url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}/"
+        f"plants/{case.plant.pk}/change-requests/production/"
+    )
+
+    def submit(slot: datetime, energy: float) -> int:
+        resp = proposer_client.post(
+            submit_url,
+            {
+                "configuration_id": cfg.pk,
+                "unit": "MWh",
+                "reason": "Updated reading",
+                "idempotency_key": str(uuid4()),
+                "changes": [
+                    {
+                        "starts_at": slot.isoformat(),
+                        "ends_at": (slot + timedelta(hours=1)).isoformat(),
+                        "expected_revision_id": None,
+                        "action": "set",
+                        "energy": energy,
+                    }
+                ],
+            },
+            content_type="application/json",
+        )
+        assert resp.status_code == 201, resp.content
+        return int(resp.json()["id"])
+
+    req_approve_id = submit(h10, 1.234)
+    req_reject_id = submit(h11, 2.345)
+
+    item = ProductionChangeItem.objects.get(request_id=req_approve_id)
+    assert isinstance(item.energy_mwh, Decimal)
+    assert isinstance(item.baseline_energy_mwh, Decimal)
+    assert item.energy_mwh == Decimal("1.234000")
+    assert item.baseline_energy_mwh == Decimal("2.500000")
+
+    detail = admin_client.get(
+        f"/api/tenants/{case.system.tenant.pk}/change-requests/{req_approve_id}/"
+    )
+    assert detail.status_code == 200
+    out_item = detail.json()["production_items"][0]
+    assert isinstance(out_item["energy_mwh"], int | float)
+    assert not isinstance(out_item["energy_mwh"], bool)
+    assert isinstance(out_item["baseline_energy_mwh"], int | float)
+    assert not isinstance(out_item["baseline_energy_mwh"], bool)
+
+    approved = admin_client.post(
+        f"/api/tenants/{case.system.tenant.pk}/change-requests/{req_approve_id}/approve/",
+        {"review_fingerprint": detail.json()["review_fingerprint"]},
+        content_type="application/json",
+    )
+    assert approved.status_code == 200, approved.content
+    approved_req = ChangeRequest.objects.get(pk=req_approve_id)
+    assert approved_req.reviewed_context["production_items"][0]["energy_mwh"] == 1.234
+
+    rejected = admin_client.post(
+        f"/api/tenants/{case.system.tenant.pk}/change-requests/{req_reject_id}/reject/",
+        {"reason": "Not confirmed"},
+        content_type="application/json",
+    )
+    assert rejected.status_code == 200, rejected.content
+    rejected_req = ChangeRequest.objects.get(pk=req_reject_id)
+    assert rejected_req.reviewed_context["production_items"][0]["energy_mwh"] == 2.345
+
+
+def test_production_proposals_parse_raw_json_decimals_and_canonicalize_idempotency_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import LicenceKind
+
+    case = _tiered_request_case(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="crraw"
+    )
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+
+    client = Client()
+    client.force_login(case.proposer)
+    url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}/"
+        f"plants/{case.plant.pk}/change-requests/production/"
+    )
+
+    def raw_body(
+        slot: datetime, unit: str, energy_token: str, key: str, reason: str = "Fix"
+    ) -> str:
+        return (
+            "{"
+            f'"configuration_id": {cfg.pk}, '
+            f'"unit": "{unit}", '
+            f'"idempotency_key": "{key}", '
+            f'"reason": "{reason}", '
+            '"changes": [{'
+            f'"starts_at": "{slot.isoformat()}", '
+            f'"ends_at": "{(slot + timedelta(hours=1)).isoformat()}", '
+            '"expected_revision_id": null, '
+            '"action": "set", '
+            f'"energy": {energy_token}'
+            "}]"
+            "}"
+        )
+
+    for bad_token in ("123.000000000000001", "1.2300000000000001e2"):
+        refused = client.post(
+            url, raw_body(h10, "kWh", bad_token, str(uuid4())), content_type="application/json"
+        )
+        assert refused.status_code == 400, (bad_token, refused.content)
+        assert "Enter a whole number." in str(refused.json())
+
+    huge = client.post(
+        url, raw_body(h11, "MWh", "1e1000000", str(uuid4())), content_type="application/json"
+    )
+    assert huge.status_code == 400, huge.content
+    assert "This value is too large." in str(huge.json())
+
+    baseline = client.post("/api/session/language/", "{", content_type="application/json")
+    assert baseline.status_code == 400
+    assert baseline.json() == {
+        "code": "bad_request",
+        "message": "Something went wrong. Try again.",
+    }
+
+    for payload in (
+        '{"configuration_id": ',
+        raw_body(h11, "MWh", "1e99999999999999999999", str(uuid4())),
+        raw_body(h11, "MWh", "NaN", str(uuid4())),
+        raw_body(h11, "MWh", "Infinity", str(uuid4())),
+    ):
+        invalid = client.post(url, payload, content_type="application/json")
+        assert invalid.status_code == baseline.status_code == 400, (payload, invalid.content)
+        assert invalid.json() == baseline.json()
+        text = invalid.content.decode("utf-8")
+        for leaked in (
+            "line ",
+            "column ",
+            "char ",
+            "configuration_id",
+            "NaN",
+            "Infinity",
+            "1e99999999999999999999",
+            "JSONDecodeError",
+            "InvalidOperation",
+            "DecimalException",
+            "ValueError",
+            "ParseError",
+            "Malformed JSON",
+        ):
+            assert leaked not in text, (payload, leaked, text)
+
+    key = str(uuid4())
+    first = client.post(url, raw_body(h10, "kWh", "123", key), content_type="application/json")
+    assert first.status_code == 201, first.content
+    first_id = first.json()["id"]
+
+    for unit, spelling in (("kWh", "123.0"), ("kWh", "1.23e2"), ("MWh", "0.123")):
+        replay = client.post(
+            url, raw_body(h10, unit, spelling, key), content_type="application/json"
+        )
+        assert replay.status_code == 201, (unit, spelling, replay.content)
+        assert replay.json()["id"] == first_id
+
+    for unit, changed_energy in (("kWh", "124"), ("MWh", "123"), ("kWh", "123.000000000000001")):
+        conflict = client.post(
+            url, raw_body(h10, unit, changed_energy, key), content_type="application/json"
+        )
+        assert conflict.status_code == 409, (unit, changed_energy, conflict.content)
+        assert conflict.json()["code"] == "idempotency_key_reused"
+
+    changed_reason = client.post(
+        url, raw_body(h10, "kWh", "123", key, reason="Different"), content_type="application/json"
+    )
+    assert changed_reason.status_code == 409, changed_reason.content
+    assert changed_reason.json()["code"] == "idempotency_key_reused"
+
+
+def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_proposal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import LicenceKind
+    from pyracast.plants.production_changes import ObservationInput
+    from tests.support.metering import connect
+    from tests.support.production_files import import_file
+
+    case = _tiered_request_case(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="crinv0"
+    )
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h12 = start + timedelta(hours=12)
+    import_file(
+        case.system,
+        case.plant,
+        [ObservationInput(h12, h12 + timedelta(hours=1), Decimal("0.123456"), "invalid", "meter")],
+    )
+
+    connect(case.plant, case.system.admin)
+    case.plant.refresh_from_db()
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+    assert cfg.code_run > 0
+
+    client = Client()
+    client.force_login(case.proposer)
+    url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}/"
+        f"plants/{case.plant.pk}/change-requests/production/"
+    )
+    refused = client.post(
+        url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "idempotency_key": str(uuid4()),
+            "reason": "Keep invalid fallback",
+            "changes": [
+                {
+                    "starts_at": h12.isoformat(),
+                    "ends_at": (h12 + timedelta(hours=1)).isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 0.123456,
+                    "quality": "curtailed",
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert refused.status_code == 400, refused.content
+    assert "Enter a whole number." in str(refused.json())

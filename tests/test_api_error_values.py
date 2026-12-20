@@ -1,5 +1,7 @@
 import json
 import re
+from decimal import Decimal, InvalidOperation
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -189,3 +191,47 @@ def test_framework_refusals_preserve_existing_transport_headers() -> None:
         "code": "method_not_allowed",
         "message": "Something went wrong. Try again.",
     }
+
+
+@pytest.mark.parametrize(
+    ("raw_body", "expected_cause"),
+    [
+        (b'{"energy": ', json.JSONDecodeError),
+        (b'{"energy": 1e99999999999999999999}', InvalidOperation),
+        (b'{"energy": NaN}', ValueError),
+        (b"\xff", UnicodeDecodeError),
+    ],
+    ids=["malformed", "exponent-overflow", "bare-nan", "invalid-utf8"],
+)
+def test_decimal_json_parser_raises_fixed_parse_error_with_chained_cause(
+    raw_body: bytes,
+    expected_cause: type[Exception],
+) -> None:
+    from rest_framework.exceptions import ParseError
+
+    from pyracast.api.parsers import DecimalJSONParser
+
+    parser = DecimalJSONParser()
+    assert parser.parse(BytesIO(b'{"energy": 1.25}')) == {"energy": Decimal("1.25")}
+
+    with pytest.raises(ParseError) as exc_info:
+        parser.parse(BytesIO(raw_body))
+
+    detail = str(exc_info.value.detail)
+    assert detail == "Malformed JSON."
+    assert isinstance(exc_info.value.__cause__, expected_cause)
+    assert str(exc_info.value.__cause__) not in detail
+    for leaked in (
+        "JSON parse error",
+        "line ",
+        "column ",
+        "char ",
+        "NaN",
+        "1e99999999999999999999",
+        "InvalidOperation",
+        "DecimalException",
+        "JSONDecodeError",
+        "UnicodeDecodeError",
+        "ValueError",
+    ):
+        assert leaked not in detail

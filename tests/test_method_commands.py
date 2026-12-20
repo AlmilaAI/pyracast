@@ -802,3 +802,58 @@ def test_issue_pins_equal_time_withdrawals_and_exports_replay_evidence(
             assert weather["available_at"]
             assert weather["units"]["ghi"] == "W/m²"
             assert weather["missing"]["ghi"] == [v is None for v in weather["values"]["ghi"]]
+
+
+def test_export_inputs_serializes_entered_decimal_observations_as_json_numbers(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from decimal import Decimal
+
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.method_forecasts.assemble import canonical_json
+    from pyracast.method_forecasts.status import export_inputs
+    from pyracast.plants.models import ProductionImportJob, ProductionObservation
+    from pyracast.plants.production_import_jobs import review_action, upload
+    from pyracast.plants.production_import_runtime import deliver_production_import
+    from tests.support.forecast_replay import replay_plant
+    from tests.support.method_issues import LIVE_SLOT
+
+    fixture = replay_plant(monkeypatch, settings)
+    fixture.register()
+    day = LIVE_SLOT.date() - timedelta(days=2)
+    when = LIVE_SLOT - timedelta(hours=15)
+    fixture.at(when)
+    csv_text = (
+        "Start,End,Actual (MWh),Status,Source\n"
+        f"{day.isoformat()} 10:00,{day.isoformat()} 11:00,0.0317925,valid,meter\n"
+    )
+    scope = (
+        Member(fixture.system.member),
+        fixture.system.tenant.pk,
+        fixture.plant.region_id,
+        fixture.plant.pk,
+    )
+    job, created = upload(*scope, SimpleUploadedFile("entered.csv", csv_text.encode()))
+    assert created
+    assert isinstance(job, ProductionImportJob)
+    deliver_production_import(job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None)
+    job.refresh_from_db()
+    review_action(*scope, job.pk, "confirm", {"review_version": job.review_version})
+    deliver_production_import(job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None)
+    job.refresh_from_db()
+    assert job.status == "succeeded", job.review
+
+    obs = ProductionObservation.objects.get(plant=fixture.plant)
+    assert isinstance(obs.energy_mwh, Decimal)
+    assert obs.energy_mwh == Decimal("0.031793")
+
+    fixture.morning()
+    raw_export = export_inputs(fixture.plant, LIVE_SLOT)
+    exported = json.loads(canonical_json(raw_export))
+    assert exported["digests_equal"]
+    observations = exported["calls"][0]["meter_evidence"]["observations"]
+    assert len(observations) == 1
+    assert isinstance(observations[0]["energy_mwh"], float)
+    assert observations[0]["energy_mwh"] == 0.031793

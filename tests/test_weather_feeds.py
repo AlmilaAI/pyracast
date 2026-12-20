@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from decimal import Decimal
 from threading import Barrier
 from uuid import uuid4
 
@@ -202,7 +203,10 @@ def test_meter_evidence_does_not_select_the_feed_inventory(
         import_file(
             system,
             plant,
-            [ObservationInput(at, at + step, 0 if case == "zero" else 1, "valid") for at in starts],
+            [
+                ObservationInput(at, at + step, Decimal(str(0 if case == "zero" else 1)), "valid")
+                for at in starts
+            ],
         )
         assert set(
             ProductionObservation.objects.filter(plant=plant).values_list("starts_at", flat=True)

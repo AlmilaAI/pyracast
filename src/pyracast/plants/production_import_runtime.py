@@ -147,7 +147,7 @@ def _review(job: ProductionImportJob, result: Analysis) -> dict[str, Any]:
                             "raw": row.value,
                             "start": row.starts_at.isoformat(),
                             "end": row.ends_at.isoformat(),
-                            "energy_mwh": row.energy_mwh,
+                            "energy_mwh": float(row.energy_mwh),
                         }
                     )
     review.update(stats)

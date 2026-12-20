@@ -1,7 +1,7 @@
 import logging
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from itertools import pairwise
-from math import fsum
 from typing import Any
 
 import pytest
@@ -59,7 +59,10 @@ def test_reference_coverage_does_not_restrict_entered_days(
         upload(
             system,
             plant,
-            [ObservationInput(stamp, stamp + timedelta(hours=1), 1) for stamp in [valid, invalid]],
+            [
+                ObservationInput(stamp, stamp + timedelta(hours=1), Decimal(1))
+                for stamp in [valid, invalid]
+            ],
         )["created"]
         == 2
     )
@@ -94,7 +97,9 @@ def test_history_saves_where_astral_misses_an_event(monkeypatch: pytest.MonkeyPa
     system, plant = pacific_plant(monkeypatch)
     start, _ = local_day_bounds(ASTRAL_MISS_DAY, "America/Lima")
     noon = start + timedelta(hours=12)
-    assert upload(system, plant, [ObservationInput(noon, noon + timedelta(hours=1), 1)]) == {
+    assert upload(
+        system, plant, [ObservationInput(noon, noon + timedelta(hours=1), Decimal(1))]
+    ) == {
         "created": 1,
         "existing": 0,
         "count": 1,
@@ -116,7 +121,9 @@ def test_reference_holes_disable_only_affected_slots(
     assert half["days"][0]["available_count"] == 47
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     assert (
-        upload(system, plant, [ObservationInput(start, start + timedelta(hours=1), 0)])["created"]
+        upload(system, plant, [ObservationInput(start, start + timedelta(hours=1), Decimal(0))])[
+            "created"
+        ]
         == 1
     )
 
@@ -150,7 +157,7 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
     system, plant = make_plant(monkeypatch)
     source = saved_actuals(system, DAY)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
-    row = ObservationInput(start, start + timedelta(minutes=30), 0)
+    row = ObservationInput(start, start + timedelta(minutes=30), Decimal(0))
     assert upload(system, plant, [row])["created"] == 1
     source.source_kind = "forecast"
     stored_again(source)
@@ -193,7 +200,7 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
             configuration_id=original_id,
             unit="MWh",
             observations=[
-                ObservationInput(start + timedelta(hours=1), start + timedelta(hours=2), 1)
+                ObservationInput(start + timedelta(hours=1), start + timedelta(hours=2), Decimal(1))
             ],
         )["created"]
         == 1
@@ -224,7 +231,7 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
             configuration_id=original_id,
             unit="MWh",
             observations=[
-                ObservationInput(start + timedelta(hours=2), start + timedelta(hours=3), 1)
+                ObservationInput(start + timedelta(hours=2), start + timedelta(hours=3), Decimal(1))
             ],
         )
 
@@ -484,8 +491,8 @@ def test_production_reads_support_15_30_60_sum_complete_only_and_preserve_native
     grid_30 = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
     assert grid_30["resolution_minutes"] == 30
     assert len(grid_30["intervals"]) == 48
-    assert grid_30["intervals"][0]["effective"]["energy_mwh"] == fsum((0.1, 0.2))
-    assert grid_30["intervals"][1]["effective"]["energy_mwh"] == fsum((0.3, 0.4))
+    assert grid_30["intervals"][0]["effective"]["energy_mwh"] == 0.3
+    assert grid_30["intervals"][1]["effective"]["energy_mwh"] == 0.7
     assert grid_30["intervals"][2]["effective"]["energy_mwh"] == 1.0
     assert grid_30["intervals"][3]["effective"] is None
 

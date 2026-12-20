@@ -370,6 +370,8 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
     )
     ReminderRecipientTie.objects.create(recipient=tied, membership_id=membership.pk)
     assert plant.current_configuration_id is not None
+    from decimal import Decimal
+
     change_request = submit_production(
         Member(person),
         system.tenant.pk,
@@ -377,7 +379,7 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         plant.pk,
         configuration_id=plant.current_configuration_id,
         unit="kWh",
-        changes=[ProductionChange(NOW - timedelta(hours=1), NOW, None, "set", 1234.5)],
+        changes=[ProductionChange(NOW - timedelta(hours=1), NOW, None, "set", Decimal("1234"))],
         reason="Verified meter reading",
         idempotency_key=uuid4(),
     )

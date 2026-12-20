@@ -241,7 +241,9 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
             "ends_at": row.ends_at,
             "action": row.action,
             "expected_revision_id": row.expected_head_id,
-            "baseline_energy_mwh": row.baseline_energy_mwh,
+            "baseline_energy_mwh": float(row.baseline_energy_mwh)
+            if row.baseline_energy_mwh is not None
+            else None,
             "baseline_source_kind": row.baseline_source_kind,
             "current": slot_value(effective, row.starts_at, row.ends_at),
             "automatic": slot_value(providers, row.starts_at, row.ends_at),
@@ -261,7 +263,9 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
                 for warning in warnings
                 if warning["starts_at"] < row.ends_at and warning["ends_at"] > row.starts_at
             ],
-            "energy_mwh": row.energy_mwh if row.action == ProductionChangeAction.SET else None,
+            "energy_mwh": float(row.energy_mwh)
+            if row.action == ProductionChangeAction.SET
+            else None,
             "quality": row.quality,
             "source": row.source,
             "applied_observation_id": row.applied_observation_id,

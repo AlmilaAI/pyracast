@@ -5,6 +5,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from decimal import Decimal
 from threading import Event
 from typing import Any
 from uuid import uuid4
@@ -357,7 +358,11 @@ def _pending_production(screens: WorkspaceScreens, hours: int) -> ChangeRequest:
         unit="kWh",
         changes=[
             ProductionChange(
-                NOW - timedelta(hours=hours + 1), NOW - timedelta(hours=hours), None, "set", 7
+                NOW - timedelta(hours=hours + 1),
+                NOW - timedelta(hours=hours),
+                None,
+                "set",
+                Decimal(7),
             )
         ],
         reason="Second meter reading",

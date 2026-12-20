@@ -1,8 +1,9 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from threading import Barrier
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -343,7 +344,7 @@ def test_observation_replay_units_zero_and_atomic_overlap(monkeypatch: pytest.Mo
     assert plant.current_configuration_id is not None
     start = NOW - timedelta(days=2)
     saved_actuals(system, start.astimezone(ZoneInfo(system.binding.timezone)).date())
-    item = ObservationInput(start, start + timedelta(hours=1), 0)
+    item = ObservationInput(start, start + timedelta(hours=1), Decimal(0))
     arguments: dict[str, Any] = dict(
         configuration_id=plant.current_configuration_id, unit="kWh", observations=[item]
     )
@@ -356,8 +357,10 @@ def test_observation_replay_units_zero_and_atomic_overlap(monkeypatch: pytest.Mo
     )
     assert first["created"] == replay["existing"] == 1
     assert ProductionObservation.objects.get().created_at == stamp
-    second = ObservationInput(start + timedelta(hours=1), start + timedelta(hours=2), 500)
-    conflict = ObservationInput(start + timedelta(minutes=30), start + timedelta(minutes=60), 1)
+    second = ObservationInput(start + timedelta(hours=1), start + timedelta(hours=2), Decimal(500))
+    conflict = ObservationInput(
+        start + timedelta(minutes=30), start + timedelta(minutes=60), Decimal(1)
+    )
     with pytest.raises(ValidationError):
         enter_observations(
             Member(system.member),
@@ -399,8 +402,8 @@ def test_new_configuration_accepts_old_meter_history_and_future_batch_rolls_back
     assert configuration is not None
     assert configuration.created_at == NOW
     saved_actuals(system, history_day)
-    past = ObservationInput(start, start + timedelta(hours=1), 26)
-    future = ObservationInput(NOW, NOW + timedelta(hours=1), 26)
+    past = ObservationInput(start, start + timedelta(hours=1), Decimal(26))
+    future = ObservationInput(NOW, NOW + timedelta(hours=1), Decimal(26))
     with pytest.raises(ValidationError, match="already ended"):
         enter_observations(
             Member(system.member),
@@ -451,7 +454,13 @@ def test_invalid_observations(monkeypatch: pytest.MonkeyPatch, case: str) -> Non
     system, plant = make_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     start = NOW - timedelta(days=1)
-    end, value, quality, source, unit = start + timedelta(hours=1), 0.0, "valid", "operator", "MWh"
+    end, value, quality, source, unit = (
+        start + timedelta(hours=1),
+        Decimal(0),
+        "valid",
+        "operator",
+        "MWh",
+    )
     if case == "naive":
         start = start.replace(tzinfo=None)
     elif case == "duration":
@@ -464,7 +473,11 @@ def test_invalid_observations(monkeypatch: pytest.MonkeyPatch, case: str) -> Non
         start = datetime(2026, 11, 7, 20, 30, tzinfo=UTC)
         end = start + timedelta(hours=1)
     elif case in {"negative", "bool", "infinite"}:
-        value = {"negative": -1.0, "bool": True, "infinite": float("inf")}[case]
+        value = {
+            "negative": Decimal("-1"),
+            "bool": cast(Any, True),
+            "infinite": Decimal("inf"),
+        }[case]
     elif case == "quality":
         quality = "untrusted"
     elif case in {"source", "long_source"}:
@@ -535,7 +548,7 @@ def test_concurrent_observation_replay_is_one_row(monkeypatch: pytest.MonkeyPatc
                 configuration_id=configuration_id,
                 unit="MWh",
                 observations=[
-                    ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), 0)
+                    ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), Decimal(0))
                 ],
             )
         finally:
@@ -559,7 +572,7 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
         reset_calibration(Platform(system.admin), system.tenant.pk, other_region.pk, unfinished.pk)
     old_id = plant.current_configuration_id
     assert old_id is not None
-    observation = ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), 0)
+    observation = ObservationInput(NOW - timedelta(days=1), NOW - timedelta(hours=23), Decimal(0))
     saved_actuals(system, (NOW - timedelta(days=1)).date())
     enter_observations(
         Member(system.member),
@@ -612,7 +625,9 @@ def test_configless_plant_cannot_activate_and_historical_imports_keep_revision(
             configuration_id=revised.current_configuration_id,
             unit="MWh",
             changes=[
-                ProductionChange(NOW - timedelta(days=1), NOW - timedelta(hours=23), None, "set", 1)
+                ProductionChange(
+                    NOW - timedelta(days=1), NOW - timedelta(hours=23), None, "set", Decimal(1)
+                )
             ],
         )
 
