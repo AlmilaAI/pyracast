@@ -462,6 +462,7 @@ def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused
     from pyracast.plants.capacity import capacity_rows, covering
     from pyracast.plants.forecasting import forecast_daylight
     from pyracast.plants.incident_forecasts import (
+        incident_scenario,
         issue_power_intervals,
         quarter_archive_scenario,
         scenario_records,
@@ -484,6 +485,21 @@ def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused
     daylight_t, windows_t = forecast_daylight(configuration_t, day, snap_t.normalized_intervals)
     incidents_t = scenario_records(plant_t.pk, start_t, end_t, end_t)
     quarter_steps_t = issue_power_intervals(issuance_t.payloads["15"], 15, allow_incomplete=True)
+    hourly_mid = incident_scenario(
+        {
+            "plant_id": plant_t.pk,
+            "configuration_id": configuration_t.pk,
+            "calibration_id": cal.pk,
+            "result": issuance_t.payloads["60"],
+        },
+        day,
+        60,
+        end_t,
+        evidence_changed=False,
+        configuration=configuration_t,
+        incidents=incidents_t,
+    ).scenario
+    assert hourly_mid is not None
     with CaptureQueriesContext(connection) as archive_queries:
         mid_quarter = quarter_archive_scenario(
             issuance_t.payloads["15"],
@@ -496,6 +512,7 @@ def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused
             windows_t,
             end_t,
             evidence_changed=False,
+            hourly_scenario=hourly_mid,
         )
     assert not any("forecastsnapshot" in q["sql"].lower() for q in archive_queries)
     assert mid_quarter is not None
@@ -510,6 +527,62 @@ def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused
     assert q3_scenario_energy == pytest.approx((10.0 / 15.0) * q3_normal_energy, rel=0, abs=1e-12)
     assert float(mid_result["intervals"][47]["energy_mwh"]) == float(
         issuance_t.payloads["15"]["intervals"][47]["energy_mwh"]
+    )
+    # Mid-quarter stop resolves finer than the hour, so day totals are not forced to hourly_mid.
+    hourly_mid_result = hourly_mid["result"]
+    assert isinstance(hourly_mid_result, dict)
+    assert mid_result["energy_mwh"] != hourly_mid_result["energy_mwh"]
+    assert mid_result["daylight"]["energy_mwh"] != hourly_mid_result["daylight"]["energy_mwh"]
+
+    # An hour-aligned archive stop takes its day-level totals from the hourly scenario.
+    from dataclasses import replace
+
+    whole_hour_incidents = (
+        replace(
+            incidents_t[0],
+            starts_at=start_t + timedelta(hours=12),
+            ends_at=start_t + timedelta(hours=13),
+        ),
+    )
+    hourly_whole = incident_scenario(
+        {
+            "plant_id": plant_t.pk,
+            "configuration_id": configuration_t.pk,
+            "calibration_id": cal.pk,
+            "result": issuance_t.payloads["60"],
+        },
+        day,
+        60,
+        end_t,
+        evidence_changed=False,
+        configuration=configuration_t,
+        incidents=whole_hour_incidents,
+    ).scenario
+    assert hourly_whole is not None
+    hourly_whole_result = hourly_whole["result"]
+    assert isinstance(hourly_whole_result, dict)
+    quarter_whole = quarter_archive_scenario(
+        issuance_t.payloads["15"],
+        configuration_t,
+        cap_row_t,
+        quarter_steps_t,
+        whole_hour_incidents,
+        (start_t, end_t),
+        daylight_t,
+        windows_t,
+        end_t,
+        evidence_changed=False,
+        hourly_scenario=hourly_whole,
+    )
+    assert quarter_whole is not None
+    whole_result = quarter_whole["result"]
+    assert isinstance(whole_result, dict)
+    assert whole_result["energy_mwh"] == hourly_whole_result["energy_mwh"]
+    assert whole_result["partial_energy_mwh"] == hourly_whole_result["partial_energy_mwh"]
+    assert whole_result["daylight"]["energy_mwh"] == hourly_whole_result["daylight"]["energy_mwh"]
+    assert (
+        whole_result["daylight"]["partial_energy_mwh"]
+        == hourly_whole_result["daylight"]["partial_energy_mwh"]
     )
 
     # 2. Declared-azimuth fixed plant with partial snapshot (incomplete hours -> missing quarters).

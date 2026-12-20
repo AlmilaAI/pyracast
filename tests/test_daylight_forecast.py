@@ -513,3 +513,85 @@ def test_daylight_input_outside_summary_bounds_has_zero_coverage(input_hour: int
     assert summary["input_coverage_seconds"] == 0
     assert summary["input_coverage_fraction"] == 0
     assert summary["partial_energy_mwh"] == 1
+
+
+def test_hourly_forecast_and_daylight_preserve_running_piece_accumulation_order() -> None:
+    from math import fsum
+
+    start = datetime(2026, 6, 21, tzinfo=UTC)
+    end = start + timedelta(days=1)
+    daylight = Daylight(
+        ((start + timedelta(hours=6), start + timedelta(hours=18)),),
+        start + timedelta(hours=6),
+        start + timedelta(hours=18),
+        "normal",
+    )
+    hourly_powers = {
+        6: 2.44,
+        7: 8.12,
+        8: 14.9,
+        9: 31.54,
+        10: 48.36,
+        11: 61.8,
+        12: 68.48,
+        13: 63.26,
+        14: 51.9,
+        16: 17.0,
+        17: 2.88,
+    }
+    split_hour = 15
+    split_quarters = (21.1, 22.3, 23.7, 24.1)
+
+    intervals: list[PowerInterval] = []
+    running_day = 0.0
+    hourly_energies: list[float] = []
+    running_daylight = 0.0
+    grouped_daylight_by_hour = 0.0
+    daylight_piece_energies: list[float] = []
+    for hour in range(24):
+        hour_start = start + timedelta(hours=hour)
+        if hour == split_hour:
+            piece_energies = [power * 0.25 for power in split_quarters]
+            for quarter, power in enumerate(split_quarters):
+                intervals.append(
+                    PowerInterval(
+                        hour_start + timedelta(minutes=15 * quarter),
+                        hour_start + timedelta(minutes=15 * (quarter + 1)),
+                        power,
+                    )
+                )
+            hour_energy = sum(piece_energies)
+            hourly_energies.append(hour_energy)
+            running_day += hour_energy
+            for piece_energy in piece_energies:
+                running_daylight += piece_energy
+                daylight_piece_energies.append(piece_energy)
+            grouped_daylight_by_hour += fsum(piece_energies)
+        else:
+            power = hourly_powers.get(hour, 0.0)
+            intervals.append(PowerInterval(hour_start, hour_start + timedelta(hours=1), power))
+            hourly_energies.append(power)
+            running_day += power
+            if 6 <= hour < 18:
+                running_daylight += power
+                grouped_daylight_by_hour += power
+                daylight_piece_energies.append(power)
+
+    # Confirm the fixture distinguishes running piece order from grouped sums in the last digit.
+    assert running_day != fsum(hourly_energies)
+    assert running_daylight != grouped_daylight_by_hour
+    assert running_daylight != fsum(daylight_piece_energies)
+
+    result = forecast(
+        tuple(intervals),
+        start=start,
+        end=end,
+        resolution_minutes=60,
+        limit_mw=None,
+        daylight=daylight,
+    )
+    summary = cast(dict[str, Any], result["daylight"])
+    assert result["energy_mwh"] == running_day
+    assert result["partial_energy_mwh"] == running_day
+    assert summary["energy_mwh"] == running_daylight
+    assert summary["partial_energy_mwh"] == running_daylight

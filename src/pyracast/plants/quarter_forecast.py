@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -12,6 +12,36 @@ from pyracast.solar import Daylight, TimeWindows
 
 _HOUR = timedelta(hours=1)
 _QUARTER = timedelta(minutes=15)
+
+
+def _interval_uncovered(row: Mapping[str, Any]) -> bool:
+    return row["complete"] is False and float(row["coverage_fraction"]) <= 0.0
+
+
+def _hour_matches_quarters(hour: Mapping[str, Any], quarters: Sequence[Mapping[str, Any]]) -> bool:
+    if hour["complete"] is True:
+        return all(quarter["complete"] is True for quarter in quarters)
+    return _interval_uncovered(hour) and all(_interval_uncovered(quarter) for quarter in quarters)
+
+
+def copy_hourly_day_totals(
+    quarter_result: dict[str, Any], hourly_result: Mapping[str, Any]
+) -> None:
+    hourly_rows = cast(list[Mapping[str, Any]], hourly_result["intervals"])
+    quarter_rows = cast(list[Mapping[str, Any]], quarter_result["intervals"])
+    if len(quarter_rows) != 4 * len(hourly_rows) or not all(
+        _hour_matches_quarters(hour, quarter_rows[4 * index : 4 * (index + 1)])
+        for index, hour in enumerate(hourly_rows)
+    ):
+        return
+    if hourly_result["complete"] is True and quarter_result["complete"] is True:
+        quarter_result["energy_mwh"] = hourly_result["energy_mwh"]
+    quarter_result["partial_energy_mwh"] = hourly_result["partial_energy_mwh"]
+    hourly_daylight = cast(Mapping[str, Any], hourly_result["daylight"])
+    quarter_daylight = cast(dict[str, Any], quarter_result["daylight"])
+    if hourly_daylight["complete"] is True and quarter_daylight["complete"] is True:
+        quarter_daylight["energy_mwh"] = hourly_daylight["energy_mwh"]
+    quarter_daylight["partial_energy_mwh"] = hourly_daylight["partial_energy_mwh"]
 
 
 def quarter_payload(
@@ -94,12 +124,5 @@ def quarter_payload(
         raise ValueError("Quarter forecast must not carry uniform_mean_proration.")
     result["quality_flags"] = flags
 
-    if hourly_payload["complete"] is True and result["complete"] is True:
-        result["energy_mwh"] = hourly_payload["energy_mwh"]
-        result["partial_energy_mwh"] = hourly_payload["partial_energy_mwh"]
-        hourly_daylight = cast(Mapping[str, Any], hourly_payload["daylight"])
-        quarter_daylight = cast(dict[str, Any], result["daylight"])
-        if hourly_daylight["complete"] is True and quarter_daylight["complete"] is True:
-            quarter_daylight["energy_mwh"] = hourly_daylight["energy_mwh"]
-            quarter_daylight["partial_energy_mwh"] = hourly_daylight["partial_energy_mwh"]
+    copy_hourly_day_totals(result, hourly_payload)
     return result

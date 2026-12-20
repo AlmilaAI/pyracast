@@ -11,13 +11,7 @@ from zoneinfo import ZoneInfo
 
 from pyracast.forecasts.faults import CalculationOutOfRangeError
 from pyracast.plants.intervals import require_forecast_interval
-from pyracast.solar import (
-    Daylight,
-    TimeWindows,
-    daylight_energy_windows,
-    sum_by_hour,
-    summarize_daylight,
-)
+from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows, summarize_daylight
 
 MODEL_VERSION = "reference-power-transfer-v1"
 POLICY_VERSION = "regularized-huber-v7"
@@ -165,8 +159,7 @@ def forecast(
     records: list[dict[str, object]] = []
     prorated = False
     cursor = start
-    energy_terms: list[tuple[datetime, float]] = []
-    coverage_terms: list[tuple[datetime, float]] = []
+    partial = covered_hours = 0.0
     while cursor < end:
         stop = min(end, cursor + timedelta(minutes=resolution_minutes))
         pieces = _pieces(intervals, cursor, stop)
@@ -192,11 +185,9 @@ def forecast(
                 "complete": complete,
             }
         )
-        energy_terms.append((cursor, energy))
-        coverage_terms.append((cursor, coverage))
+        partial += energy
+        covered_hours += coverage
         cursor = stop
-    partial = sum_by_hour(start, energy_terms)
-    covered_hours = sum_by_hour(start, coverage_terms)
     hours = (end - start).total_seconds() / 3600
     complete = abs(covered_hours - hours) < 1e-9
     _finite(partial, "Forecast total energy")

@@ -225,10 +225,15 @@ def test_live_method_outlook_15m_scenario_uses_asymmetric_quarter_powers(
         available_dc_mw=None,
     )
 
+    outlook_60 = method_outlook(
+        plant, row, day, end, resolution_minutes=60, past=False, selection=None
+    )
     outlook = method_outlook(
         plant, row, day, end, resolution_minutes=15, past=False, selection=None
     )
+    scenario_60 = outlook_60["outage_scenario"]
     scenario = outlook["outage_scenario"]
+    assert scenario_60 is not None
     assert scenario is not None
     result = scenario["result"]
     assert result["resolution_minutes"] == 15
@@ -239,6 +244,11 @@ def test_live_method_outlook_15m_scenario_uses_asymmetric_quarter_powers(
     assert q3["energy_mwh"] == pytest.approx(expected_q3, rel=0, abs=1e-12)
     assert q4["energy_mwh"] == pytest.approx(expected_q4, rel=0, abs=1e-12)
     assert "uniform_mean_proration" not in result["quality_flags"]
+    # Mid-hour stop resolves finer than the hour, so day totals reflect asymmetric quarter power
+    # rather than being copied from the flat-hour scenario.
+    assert result["energy_mwh"] != scenario_60["result"]["energy_mwh"]
+    assert result["daylight"]["energy_mwh"] != scenario_60["result"]["daylight"]["energy_mwh"]
+    assert result["energy_mwh"] == pytest.approx(expected_q3 + expected_q4, rel=0, abs=1e-12)
 
 
 @pytest.mark.parametrize(

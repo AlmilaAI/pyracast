@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
 from pyracast.forecasts.models import ForecastSnapshot
@@ -21,11 +21,14 @@ from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
+from pyracast.plants.quarter_forecast import copy_hourly_day_totals
 from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows
 
 SCENARIO_POLICY = "reported-operating-limits-v3"
 EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
+_HOUR = timedelta(hours=1)
 _QUARTER = timedelta(seconds=900)
+_ZERO = timedelta()
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,20 @@ def with_calibration_evidence(result: dict[str, object], changed: bool) -> dict[
 
 def operating_limits(incidents: Iterable[IncidentEvidence]) -> tuple[OperatingLimit, ...]:
     return tuple(OperatingLimit(row.starts_at, row.ends_at, row.stops_plant) for row in incidents)
+
+
+def _limits_hour_aligned(
+    limits: tuple[OperatingLimit, ...], start: datetime, end: datetime
+) -> bool:
+    start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
+    for limit in limits:
+        for boundary in (limit.start, limit.end):
+            if boundary is None:
+                continue
+            moment = boundary.astimezone(UTC)
+            if start_utc < moment < end_utc and (moment - start_utc) % _HOUR != _ZERO:
+                return False
+    return True
 
 
 def issue_power_intervals(
@@ -122,15 +139,17 @@ def quarter_archive_scenario(
     known_at: datetime,
     *,
     evidence_changed: bool,
+    hourly_scenario: Mapping[str, Any] | None = None,
 ) -> dict[str, object] | None:
     if not incidents:
         return None
+    limits = operating_limits(incidents)
     result = _limited_forecast(
         normal,
         configuration,
         capacity,
         quarter_steps,
-        operating_limits(incidents),
+        limits,
         bounds,
         15,
         daylight,
@@ -138,6 +157,8 @@ def quarter_archive_scenario(
         factor=1.0,
         method=False,
     )
+    if hourly_scenario is not None and _limits_hour_aligned(limits, bounds[0], bounds[1]):
+        copy_hourly_day_totals(result, cast(Mapping[str, Any], hourly_scenario["result"]))
     return _scenario_envelope(
         normal, result, incidents, known_at, evidence_changed=evidence_changed
     )
@@ -245,6 +266,7 @@ def incident_scenario(
     method_day: MethodDayPower | None = None,
     configuration: PlantConfiguration | None = None,
     incidents: tuple[IncidentEvidence, ...] | None = None,
+    hourly_scenario: Mapping[str, Any] | None = None,
 ) -> ScenarioResult:
     normal: dict[str, Any] = outlook["result"]
     if configuration is not None:
@@ -334,6 +356,27 @@ def incident_scenario(
             energy_windows=energy_windows_15,
             method=True,
         )
+        if (
+            resolution_minutes == 15
+            and method_day.hourly_steps is not None
+            and _limits_hour_aligned(limits, start, end)
+        ):
+            hourly_result = (
+                cast(Mapping[str, Any], hourly_scenario["result"])
+                if hourly_scenario is not None
+                else _limited_forecast(
+                    normal,
+                    configuration,
+                    method_day.capacity,
+                    method_day.hourly_steps,
+                    limits,
+                    (start, end),
+                    60,
+                    method_day.daylight,
+                    method=True,
+                )
+            )
+            copy_hourly_day_totals(result, hourly_result)
     return ScenarioResult(
         _scenario_envelope(normal, result, incidents, known_at, evidence_changed=evidence_changed),
         evidence_changed,

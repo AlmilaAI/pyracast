@@ -200,6 +200,7 @@ def _prepare_for_configuration(
                     energy_windows,
                     snapshot.collected_at,
                     evidence_changed=evidence_changed,
+                    hourly_scenario=hourly_scenario,
                 )
             except Exception as error:
                 log_failure(

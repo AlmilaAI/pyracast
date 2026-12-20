@@ -174,6 +174,7 @@ def figures(
             method_day=MethodDayPower(quarter_steps, daylight, capacity, hourly_steps=steps),
             configuration=configuration,
             incidents=incidents,
+            hourly_scenario=hourly_scenario,
         ).scenario
     except Exception as error:
         log_failure(

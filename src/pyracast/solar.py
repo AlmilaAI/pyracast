@@ -1,10 +1,9 @@
-from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
-from math import fsum, isfinite
+from math import isfinite
 from typing import Literal
 
 from astral import Observer, refraction_at_zenith
@@ -23,18 +22,8 @@ _CROSSING_PRECISION = timedelta(milliseconds=1)
 # a span is compared with one second more travel and never split below one second.
 _ALTITUDE_RATE = 16 / 3600
 _FINEST_SPAN = timedelta(seconds=1)
-_HOUR = timedelta(hours=1)
 
 type Event = tuple[datetime, bool]
-
-
-def sum_by_hour(start: datetime, terms: Iterable[tuple[datetime, float]]) -> float:
-    """Sum interval values inside each hour with fsum, then accumulate hours in order."""
-    start_utc = start.astimezone(UTC)
-    by_hour: dict[int, list[float]] = defaultdict(list)
-    for begin, value in terms:
-        by_hour[(begin.astimezone(UTC) - start_utc) // _HOUR].append(value)
-    return sum((fsum(by_hour[hour]) for hour in sorted(by_hour)), 0.0)
 
 
 @dataclass(frozen=True)
@@ -89,7 +78,7 @@ def summarize_daylight(
 ) -> dict[str, object]:
     """Integrate validated native means, retaining complete daylight boundary intervals."""
     coverage = valid_coverage = energy_coverage = timedelta()
-    energy_terms: list[tuple[datetime, float]] = []
+    energy = 0.0
     scale = 3600 if unit == "mwh" else 3_600_000
     start, end = start.astimezone(UTC), end.astimezone(UTC)
     for begin, stop, value in intervals:
@@ -103,11 +92,9 @@ def summarize_daylight(
         valid_coverage += overlap
         for left, right in energy_windows:
             if begin < right and stop > left:
-                overlap_start = max(begin, left)
-                covered = min(stop, right) - overlap_start
+                covered = min(stop, right) - max(begin, left)
                 energy_coverage += covered
-                energy_terms.append((overlap_start, value * (covered.total_seconds() / scale)))
-    energy = sum_by_hour(start, energy_terms)
+                energy += value * (covered.total_seconds() / scale)
     duration = sum((right - left for left, right in daylight.windows), timedelta())
     energy_duration = sum(
         (
