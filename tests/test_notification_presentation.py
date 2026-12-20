@@ -365,12 +365,12 @@ def test_a_recorded_outage_is_stated_under_the_figure(
     [
         (
             "en",
-            "Data is missing for some hours, so no daily total is given.",
+            "Data is missing for part of the day, so no daily total is given.",
             "No forecast data for this day.",
         ),
         (
             "tr",
-            "Baz\u0131 saatlerin verisi eksik olduğundan günlük toplam verilmedi.",
+            "Günün bir bölümünde veri eksik, bu yüzden günlük toplam verilmedi.",
             "Bu gün için tahmin verisi yok.",
         ),
     ],
@@ -738,6 +738,17 @@ def test_mail_and_workbook_match_browser_rounding_and_keep_power_notes(
     exact_book = load_workbook(BytesIO(b64decode(exact_message["attachment_base64"])))
     assert exact_book.worksheets[0]["C11"].value == 24.13
 
+    small_units = display_units_for(0.005, LicenceKind.UNLICENSED)
+    small_source = context(payload(total=0.0010049999999999998))
+    small_source["display_units"] = small_units.as_dict()
+    small_message = rendered(small_source, language)
+    small_text = "1.00" if language == "en" else "1,00"
+    assert f">{small_text}&nbsp;<span" in small_message["html"]
+    assert f"{small_text} kWh" in small_message["body"]
+    small_book = load_workbook(BytesIO(b64decode(small_message["attachment_base64"])))
+    assert small_book.worksheets[0]["C11"].value == 1.0
+    assert small_book.worksheets[0]["C11"].number_format == "#,##0.00"
+
 
 def test_quarter_attachment_line_and_universal_gap_notes_in_both_languages() -> None:
     from pyracast.notifications.presentation import quarter_days
@@ -781,7 +792,7 @@ def test_quarter_attachment_line_and_universal_gap_notes_in_both_languages() -> 
 
     for language, expected_line in (
         ("en", "Hourly and 15-minute values are in the attached Excel file."),
-        ("tr", "Saatlik ve 15 dakikalık değerler ekteki Excel dosyasındadır."),
+        ("tr", "Saatlik ve 15 dakikal\u0131k değerler ekteki Excel dosyas\u0131ndad\u0131r."),
     ):
         message = rendered(with_quarters, language)
         assert expected_line in message["body"]
@@ -794,13 +805,13 @@ def test_quarter_attachment_line_and_universal_gap_notes_in_both_languages() -> 
     assert quarter_days(report_fallback) == ()
     for language, expected_line in (
         ("en", "Hourly values are in the attached Excel file."),
-        ("tr", "Saatlik değerler ekteki Excel dosyasındadır."),
+        ("tr", "Saatlik değerler ekteki Excel dosyas\u0131ndad\u0131r."),
     ):
         message = rendered(fallback_only, language)
         assert expected_line in message["body"]
         assert expected_line in message["html"]
 
-    # Universal gap notes ("part of the day") apply to both hourly and 15-minute plants in EN and TR.
+    # Universal gap notes ("part of the day") apply to hourly and 15-minute plants in EN and TR.
     for interval_minutes in (60, 15):
         incomplete = context(payload(missing=True), today=payload(total=1.25))
         incomplete["resolution_minutes"] = interval_minutes
@@ -813,7 +824,7 @@ def test_quarter_attachment_line_and_universal_gap_notes_in_both_languages() -> 
             (
                 "tr",
                 "Günün bir bölümünde veri eksik, bu yüzden günlük toplam verilmedi.",
-                "16 Kas 2026 Pzt: günün bir bölümünde veri eksik; günlük toplam yok.",
+                "16 Kas\u0131m 2026 Pazartesi: günün bir bölümünde veri eksik; günlük toplam yok.",
             ),
         ):
             message = rendered(incomplete, language)
@@ -821,15 +832,4 @@ def test_quarter_attachment_line_and_universal_gap_notes_in_both_languages() -> 
             assert mail_note in message["html"]
             assert sheet_note in workbook_text(message)
             assert "some hours" not in message["body"]
-            assert "bazı saatler" not in message["body"].lower()
-
-    small_units = display_units_for(0.005, LicenceKind.UNLICENSED)
-    small_source = context(payload(total=0.0010049999999999998))
-    small_source["display_units"] = small_units.as_dict()
-    small_message = rendered(small_source, language)
-    small_text = "1.00" if language == "en" else "1,00"
-    assert f">{small_text}&nbsp;<span" in small_message["html"]
-    assert f"{small_text} kWh" in small_message["body"]
-    small_book = load_workbook(BytesIO(b64decode(small_message["attachment_base64"])))
-    assert small_book.worksheets[0]["C11"].value == 1.0
-    assert small_book.worksheets[0]["C11"].number_format == "#,##0.00"
+            assert "baz\u0131 saatler" not in message["body"].lower()

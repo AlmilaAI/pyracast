@@ -244,6 +244,7 @@ export const plant = {
         ],
     },
     parameters_revision: 1,
+    forecast_interval_minutes: 60,
     display_units: defaultDisplayUnits,
 } satisfies Mock<Schemas["PlantOutput"]>;
 export const user = {

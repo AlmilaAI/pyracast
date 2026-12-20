@@ -114,6 +114,13 @@ export function SettingsSection({
                             editable={editable}
                             timezone={timezone}
                         />
+                        <ForecastIntervalSection
+                            plant={plant}
+                            scope={scope}
+                            editable={editable}
+                            onSaved={onSaved}
+                            onChanged={onChanged}
+                        />
                         {editable && (
                             <PlantCode scope={scope} plantName={plant.name} />
                         )}
@@ -196,6 +203,90 @@ function conflictPlant(error: unknown, id: number): Plant | null {
         typeof current.parameters_revision === "number"
         ? (current as Plant)
         : null;
+}
+
+function ForecastIntervalSection({
+    plant,
+    scope,
+    editable,
+    onSaved,
+    onChanged,
+}: {
+    plant: Plant;
+    scope: PlantScope;
+    editable: boolean;
+    onSaved: (plant: Plant) => void;
+    onChanged: () => Promise<unknown>;
+}) {
+    const t = useTranslations("PlantWorkspace");
+    const serverValue = String(plant.forecast_interval_minutes);
+    const serverKey = `${plant.id}:${serverValue}`;
+    const [choice, setChoice] = useState(() => ({
+        base: serverKey,
+        value: serverValue,
+    }));
+    const selected = choice.base === serverKey ? choice.value : serverValue;
+    return (
+        <section className="panel">
+            <h2>{t("forecastInterval")}</h2>
+            {editable ? (
+                <ActionForm
+                    submit={t("save")}
+                    onSubmit={async (data) => {
+                        const interval =
+                            formText(data, "forecast_interval_minutes") === "15"
+                                ? 15
+                                : 60;
+                        const saved = await api.put(
+                            "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast-interval/",
+                            {
+                                path: scope,
+                                body: { forecast_interval_minutes: interval },
+                            },
+                        );
+                        setChoice({
+                            base: serverKey,
+                            value: String(saved.forecast_interval_minutes),
+                        });
+                        onSaved(saved);
+                        return onChanged;
+                    }}
+                >
+                    <div className="form-grid">
+                        <Select
+                            label={t("forecastInterval")}
+                            name="forecast_interval_minutes"
+                            value={selected}
+                            onChange={(event) =>
+                                setChoice({
+                                    base: serverKey,
+                                    value: event.currentTarget.value,
+                                })
+                            }
+                        >
+                            <option value="60">
+                                {t("forecastIntervalHourly")}
+                            </option>
+                            <option value="15">
+                                {t("forecastIntervalQuarter")}
+                            </option>
+                        </Select>
+                    </div>
+                </ActionForm>
+            ) : (
+                <dl className="review-grid">
+                    <div>
+                        <dt>{t("forecastInterval")}</dt>
+                        <dd>
+                            {plant.forecast_interval_minutes === 15
+                                ? t("forecastIntervalQuarter")
+                                : t("forecastIntervalHourly")}
+                        </dd>
+                    </div>
+                </dl>
+            )}
+        </section>
+    );
 }
 
 function PlantConfiguration({

@@ -31,9 +31,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def _interval_url(tenant_id: int, region_id: int, plant_id: int) -> str:
-    return (
-        f"/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast-interval/"
-    )
+    return f"/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast-interval/"
 
 
 def _client_for(user: User) -> Client:
@@ -74,12 +72,11 @@ def test_migration_defaults_existing_plants_and_enforces_check_constraint(
 
     # Invalid values and NULL are rejected by PostgreSQL check and NOT NULL constraints.
     for bad in (30, 0, None):
-        with pytest.raises(IntegrityError), transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "UPDATE plants_plant SET forecast_interval_minutes = %s WHERE id = %s",
-                    [bad, plant.pk],
-                )
+        with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE plants_plant SET forecast_interval_minutes = %s WHERE id = %s",
+                [bad, plant.pk],
+            )
 
     # PlantEvent action check admits forecast_interval_changed.
     event = PlantEvent.objects.create(

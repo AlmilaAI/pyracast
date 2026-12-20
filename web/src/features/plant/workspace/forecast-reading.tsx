@@ -24,7 +24,6 @@ export function useForecastRead(
             path: scope,
             query: {
                 date,
-                resolution_minutes: 60,
                 forecast_id: forecastId,
                 selection_mode: best ? "best" : undefined,
             },

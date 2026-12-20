@@ -276,9 +276,9 @@ test("retrospective quarter forecast renders 1px outlined bars and fallback 60-m
         language: "tr",
     });
     await expect(page.locator(".chart.outlined.quarter")).toBeVisible();
-    await expect(
-        page.locator("details.interval-details > summary"),
-    ).toHaveText("15 dakikalık değerler");
+    await expect(page.locator("details.interval-details > summary")).toHaveText(
+        "15 dakikalık değerler",
+    );
     const borderWidth = await page
         .locator(".chart.outlined.quarter .chart-column > .positive")
         .first()
@@ -288,9 +288,9 @@ test("retrospective quarter forecast renders 1px outlined bars and fallback 60-m
     // Fallback day whose issue holds only "60" stays hourly with no notice.
     await openQuarterForecast(page, { resolution: 60, language: "en" });
     await expect(page.locator(".chart.quarter")).toHaveCount(0);
-    await expect(
-        page.locator("details.interval-details > summary"),
-    ).toHaveText("Hourly values");
+    await expect(page.locator("details.interval-details > summary")).toHaveText(
+        "Hourly values",
+    );
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(0);
 });
 
@@ -322,7 +322,9 @@ test("quarter forecast handles Europe/Berlin DST 92/100 quarters and missing fir
     await page.getByLabel("Show full day").check();
     await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(100);
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(25);
-    const tableText = await page.locator("table.forecast-interval-table").innerText();
+    const tableText = await page
+        .locator("table.forecast-interval-table")
+        .innerText();
     expect(tableText).toContain("02:00 (UTC+2)–02:00 (UTC+1)");
     expect(tableText).toContain("02:00 (UTC+1)–03:00 (UTC+1)");
 });

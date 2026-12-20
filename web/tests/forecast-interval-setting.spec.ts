@@ -34,9 +34,7 @@ async function setupSettings(
     );
     await page.route("**/api/tenants/", (route) =>
         route.fulfill({
-            json: paged([
-                tenantRow({ id: 1, name: "Sunfield Energy", role }),
-            ]),
+            json: paged([tenantRow({ id: 1, name: "Sunfield Energy", role })]),
         }),
     );
 
@@ -46,9 +44,7 @@ async function setupSettings(
 
     const currentPlant = () => ({
         ...plant,
-        ...(pending
-            ? { current_configuration: null, parameters: null }
-            : {}),
+        ...(pending ? { current_configuration: null, parameters: null } : {}),
         forecast_interval_minutes: currentInterval,
     });
     const currentRegion = {
@@ -109,9 +105,9 @@ test("workspace administrator saves forecast interval on active and pending plan
     });
 
     await page.goto("/app/w/1/plants/11/settings/");
-    const panel = page
-        .locator("section.panel")
-        .filter({ has: page.getByRole("heading", { name: "Forecast interval" }) });
+    const panel = page.locator("section.panel").filter({
+        has: page.getByRole("heading", { name: "Forecast interval" }),
+    });
     await expect(panel).toBeVisible();
     // No notice or explanatory paragraph inside the panel.
     await expect(panel.locator(".notice, .field-hint")).toHaveCount(0);

@@ -25,7 +25,10 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   offline reconnect notice rather than guessing a unit for any record missing a valid policy. Saved production
   pages render hourly and half-hour days as flat tables, render quarter-hour days as closed-by-default
   `<details class="hour-group">` blocks under `default-src 'none'`, and localize production sources in the
-  reader's language (unknown keys render as `—`). Because `/app/sw.js` is served uncached, the updated worker
+  reader's language (unknown keys render as `—`). Saved forecast days follow `Plant.forecast_interval_minutes`
+  with `60`-minute fallback, render quarter days with gapless overlaid outage bars, swatch legend and
+  daylight-open `<details class="hour-group">` blocks under `15-minute values`, and refresh when `/sites/`
+  reports a changed interval. Because `/app/sw.js` is served uncached, the updated worker
   replaces the 52-row worker on navigation. A person's "off"
   mark or a session's "ended" mark refuses the copy, and a copy no signed-in start confirmed within its lifetime
   is emptied. The worker repeats both rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js`

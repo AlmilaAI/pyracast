@@ -336,6 +336,7 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
             },
             market_code: null,
             parameters_revision: 1,
+            forecast_interval_minutes: 60,
             capacity: {
                 revision: 1,
                 rows: [

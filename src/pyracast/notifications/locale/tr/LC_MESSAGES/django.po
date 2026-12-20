@@ -15,8 +15,8 @@ msgstr[0] "%(count)d ölçümlü gün"
 msgstr[1] "%(count)d ölçümlü gün"
 
 #, python-format
-msgid "%(date)s: data is missing for some hours; no daily total."
-msgstr "%(date)s: bazı saatlerin verisi eksik; günlük toplam verilmedi."
+msgid "%(date)s: data is missing for part of the day; no daily total."
+msgstr "%(date)s: günün bir bölümünde veri eksik; günlük toplam yok."
 
 #, python-format
 msgid "%(date)s: no forecast data."
@@ -80,6 +80,9 @@ msgstr[1] ""
 "%(count)d inverter istasyonundan %(working)d tanesi ve %(panels)s panel gücü"
 " devrede"
 
+msgid "15-minute values"
+msgstr "15 dakikalık değerler"
+
 msgid ""
 "A panel capacity loss is recorded as open. If full capacity is back in "
 "service, record the return day in Pyracast."
@@ -115,8 +118,8 @@ msgstr "j F Y l"
 msgid "Daily totals"
 msgstr "Günlük toplamlar"
 
-msgid "Data is missing for some hours, so no daily total is given."
-msgstr "Bazı saatlerin verisi eksik olduğundan günlük toplam verilmedi."
+msgid "Data is missing for part of the day, so no daily total is given."
+msgstr "Günün bir bölümünde veri eksik, bu yüzden günlük toplam verilmedi."
 
 msgid "Date"
 msgstr "Tarih"
@@ -178,6 +181,9 @@ msgstr "Geçmiş başlangıcı: %(first)s"
 #, python-format
 msgid "History used: %(first)s – %(last)s"
 msgstr "Kullanılan geçmiş: %(first)s – %(last)s"
+
+msgid "Hourly and 15-minute values are in the attached Excel file."
+msgstr "Saatlik ve 15 dakikalık değerler ekteki Excel dosyasındadır."
 
 msgid "Hourly values"
 msgstr "Saatlik değerler"

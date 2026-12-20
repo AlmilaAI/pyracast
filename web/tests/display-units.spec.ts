@@ -1200,7 +1200,13 @@ for (const { language, width, height } of MATRIX) {
         ).toBeVisible();
         await expectNoHorizontalOverflow(page);
 
-        const saveBtn = page.getByRole("button", {
+        const capacityPanel = page.locator("section").filter({
+            has: page.getByRole("heading", {
+                name: tr ? "Kurulu güç" : "Capacity",
+                exact: true,
+            }),
+        });
+        const saveBtn = capacityPanel.getByRole("button", {
             name: tr ? "Kaydet" : "Save",
             exact: true,
         });
@@ -1865,7 +1871,12 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
     ).toBeVisible();
     await expect(page.getByLabel("Grid export limit (MW)")).toHaveValue("0.55");
 
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const capacityPanel = page.locator("section").filter({
+        has: page.getByRole("heading", { name: "Capacity", exact: true }),
+    });
+    await capacityPanel
+        .getByRole("button", { name: "Save", exact: true })
+        .click();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     expect(capacityPayloads).toEqual([
         expect.objectContaining({

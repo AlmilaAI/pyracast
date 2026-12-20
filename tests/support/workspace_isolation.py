@@ -1639,6 +1639,10 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         ),
         unknown=INVALID,
     ),
+    (PLANT + "forecast-interval/", "PUT"): write(
+        PLANT_SLOTS,
+        body(lambda _pair, _values: {"forecast_interval_minutes": 15}),
+    ),
     (PLANT + "outage-candidates/", "GET"): read(
         PLANT_SLOTS,
         listing(lambda objects: {objects.screens.candidate.pk}),
@@ -1956,6 +1960,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         ),
     ),
     **_noted(PLANT + "forecast/", "GET", _query({"date": TIME, "resolution_minutes": TIME})),
+    **_noted(PLANT + "forecast-interval/", "PUT", _body({"/forecast_interval_minutes": TIME})),
     **_noted(
         CANDIDATE + "confirm/", "POST", INCIDENT_FORM | _body({"/expected_revision": VERSION})
     ),

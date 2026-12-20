@@ -94,15 +94,18 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     assert isinstance(message, EmailMultiAlternatives)
     assert message.bcc == ["default@example.com"]
     assert "generation forecast" in message.body
-    assert "Today (Tue 10 Nov 2026): Data is missing for some hours" in message.body
-    assert "Tomorrow (Wed 11 Nov 2026): Data is missing for some hours" in message.body
+    assert "Today (Tue 10 Nov 2026): Data is missing for part of the day" in message.body
+    assert "Tomorrow (Wed 11 Nov 2026): Data is missing for part of the day" in message.body
     assert message.subject == "Site: forecast for Wed 11 Nov is incomplete · Tenant"
     sheet = attached_sheet(message)
     for day in (10, 11):
         row = next(cell.row for cell in sheet["A"] if cell.value == datetime(2026, 11, day))
         total = sheet.cell(row, 3)
         assert total.value is None
-    assert sheet["A12"].value == "Tue 10 Nov 2026: data is missing for some hours; no daily total."
+    assert (
+        sheet["A12"].value
+        == "Tue 10 Nov 2026: data is missing for part of the day; no daily total."
+    )
     assert len(message.alternatives) == len(message.attachments) == 1
     assert RequestAttempt.objects.count() == requests
     assert CollectionJob.objects.count() == jobs
@@ -1457,7 +1460,7 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
         language="en",
         enabled=True,
         recipients=["admin@example.com"],
-        times=["10:00", "10:15"],
+        times=["11:00", "11:15"],
         now=SLOT,
     )
     slot_2 = SLOT + timedelta(hours=1)
@@ -1479,7 +1482,7 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
     sheet_60 = attached_sheet(msg_60)
     assert not any(cell.value == "15-minute values" for cell in sheet_60["A"])
 
-    # 3. Overdue unsent delivery discards stale freeze and recomposes with current plant interval (15).
+    # 3. Overdue unsent delivery discards stale freeze and recomposes with current interval (15).
     set_plant_forecast_interval(
         Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 60
     )

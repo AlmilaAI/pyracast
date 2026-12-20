@@ -114,7 +114,7 @@ export function retrospectiveForecast(
     };
 }
 
-// The Forecast page reads hourly figures only; without the parameter the API answers in half hours.
+// The Forecast page omits resolution_minutes so the API serves the plant's forecast interval.
 export async function routeHourlyForecast(
     page: Page,
     respond: (query: URLSearchParams) => unknown,
@@ -123,13 +123,14 @@ export async function routeHourlyForecast(
     await page.route("**/plants/21/forecast/**", (route) => {
         const query = new URL(route.request().url()).searchParams;
         requests.push(query);
-        return query.get("resolution_minutes") === "60"
+        return query.get("resolution_minutes") === null
             ? route.fulfill({ json: respond(query) })
             : route.fulfill({
                   status: 400,
                   json: {
                       code: "invalid_request",
-                      message: "The Forecast page reads hourly figures only.",
+                      message:
+                          "The Forecast page leaves resolution_minutes to the plant setting.",
                   },
               });
     });

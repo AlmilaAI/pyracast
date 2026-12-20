@@ -1552,6 +1552,25 @@ button.capacity-row:hover {
     border: 2px solid var(--green-545);
     border-bottom: 0;
 }
+.chart.quarter {
+    gap: 0;
+}
+.chart.quarter .chart-column {
+    position: relative;
+    gap: 0;
+}
+.chart.quarter .chart-column > div {
+    border-radius: 0;
+}
+.chart.quarter .chart-column > div:not(:only-child) {
+    position: absolute;
+    inset: auto 0 0 0;
+    width: 100%;
+}
+.chart.outlined.quarter .chart-column > .positive {
+    border-width: 1px;
+    border-bottom-width: 0;
+}
 .chart-column.missing {
     background: linear-gradient(
         to top,
@@ -1941,6 +1960,54 @@ details details {
 }
 .forecast-interval-table .interval-value {
     white-space: nowrap;
+}
+.forecast-interval-table .forecast-hour-row {
+    background: var(--neutral-33);
+}
+.forecast-interval-table .forecast-hour-row > th,
+.forecast-interval-table .forecast-hour-row > td {
+    vertical-align: middle;
+}
+.forecast-interval-table .forecast-hour-row > th {
+    padding-block: var(--space-1);
+    white-space: normal;
+}
+.forecast-interval-table .forecast-hour-row > td {
+    font-weight: 600;
+}
+.forecast-hour-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    max-width: 100%;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+.forecast-hour-toggle:focus-visible {
+    outline: 2px solid var(--teal-753);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+.forecast-hour-chevron {
+    flex-shrink: 0;
+    color: var(--teal-753);
+}
+.forecast-interval-table .forecast-quarter-row > th {
+    padding-left: var(--space-4);
+    font-weight: 400;
+    white-space: normal;
+}
+@media (width < 480px) {
+    .forecast-interval-table .forecast-quarter-row > th {
+        padding-left: var(--space-2-5);
+    }
 }
 .comparison-values {
     min-width: 0;

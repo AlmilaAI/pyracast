@@ -15,6 +15,10 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - EPİAŞ EIC codes live in the Settings EIC code panel ([epias-collection](epias-collection.md)). Proposed codes
   must pass format and check-character rules in web and server (`src/pyracast/eic.py`), except codes previously
   connected on that plant skip the check-character refusal; codes not starting with 40W only warn.
+- `Plant.forecast_interval_minutes` (`15` or `60`, default `60`) is saved via
+  `PUT /plants/{id}/forecast-interval/` by workspace administrators on active non-suspended plants,
+  independently of technical declaration, approval or `parameters_revision`, recording
+  `FORECAST_INTERVAL_CHANGED`; viewers and suspended plants see it read-only.
 
 ## Capacity and layout
 - Panel capacity, export limit (`> 0`, `0`, or unknown), inverter AC capacity, optional station count (1–100),

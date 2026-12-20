@@ -566,7 +566,11 @@ test("revertibleHourGroup groups every removable entered row in the hour regardl
 });
 
 test("groupIntervals anchors hour buckets on local day start when the first stored quarter is missing", () => {
-    const qRow = (starts_at: string, ends_at: string, energy: number): Interval => ({
+    const qRow = (
+        starts_at: string,
+        ends_at: string,
+        energy: number,
+    ): Interval => ({
         ...row(0),
         starts_at,
         ends_at,

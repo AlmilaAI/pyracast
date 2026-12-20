@@ -281,12 +281,12 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
         "en": [
             "Newer forecast data was not available.",
             "Mon 26 Oct 2026: the recorded outage is not included.",
-            "Tue 27 Oct 2026: data is missing for some hours; no daily total.",
+            "Tue 27 Oct 2026: data is missing for part of the day; no daily total.",
         ],
         "tr": [
             "Daha yeni tahmin verisi al\u0131namad\u0131.",
             "26 Ekim 2026 Pazartesi: kay\u0131tl\u0131 kesinti dahil değildir.",
-            "27 Ekim 2026 Sal\u0131: baz\u0131 saatlerin verisi eksik; günlük toplam verilmedi.",
+            "27 Ekim 2026 Sal\u0131: günün bir bölümünde veri eksik; günlük toplam yok.",
         ],
     }[language]
     note_rows = [sheet.cell(row, 1).value for row in (12, 13, 14, 15)]
@@ -727,7 +727,7 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
     ) -> dict[str, object]:
         base = datetime(target_day.year, target_day.month, target_day.day, 8, tzinfo=UTC)
         rows = []
-        # Hour 0: 4 complete quarters (0.1 + 0.2 + 0.3 + 0.4 = 1.0 MWh normal; outage zeroes Q2 & Q3 -> 0.5 MWh).
+        # Hour 0: 4 complete quarters (1.0 MWh normal; outage zeroes Q2 & Q3 -> 0.5 MWh).
         for q, normal_e in enumerate((0.1, 0.2, 0.3, 0.4)):
             value = 0.0 if (outage and q in (1, 2)) else normal_e
             rows.append(
@@ -744,7 +744,7 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
         hour_two = base + timedelta(hours=1)
         count = 3 if incomplete_second_hour else 4
         for q in range(count):
-            value = 0.25 if not outage else 0.25
+            value = 0.25
             rows.append(
                 {
                     "start": (hour_two + q * step).isoformat(),
@@ -835,7 +835,7 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
             ],
         }
 
-    # Mixed mail order A: today hourly (60), tomorrow quarters (15) with mid-quarter outage & incomplete 2nd hour.
+    # Mixed mail order A: today hourly (60), tomorrow quarters (15) with outage & incomplete hour.
     ctx_a = build_context(
         hourly_payload(day_one),
         quarter_payload(day_two, incomplete_second_hour=True, outage=False),
@@ -845,7 +845,7 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
     assert [d.day for d in quarter_days(report_a)] == [day_two]
     for language, sheet_title, hourly_heading, quarter_heading in (
         ("en", "Forecast", "Hourly values", "15-minute values"),
-        ("tr", "Tahmin", "Saatlik değerler", "15 dakikalık değerler"),
+        ("tr", "Tahmin", "Saatlik değerler", "15 dakikal\u0131k değerler"),
     ):
         book = _book(report_a, language)
         assert len(book.worksheets) == 1
@@ -859,27 +859,25 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
 
         # Section 3 lists ONLY day_two (not day_one) and has zero subtotal rows.
         section3_dates = [
-            sheet.cell(r, 1).value
+            cell
             for r in range(quarter_row + 1, sheet.max_row + 1)
-            if isinstance(sheet.cell(r, 1).value, datetime)
-            and sheet.cell(r, 1).value.hour == 0
-            and sheet.cell(r, 1).value.minute == 0
+            if isinstance(cell := sheet.cell(r, 1).value, datetime)
+            and cell.hour == 0
+            and cell.minute == 0
             and sheet.cell(r, 2).value is None
         ]
         assert [d.date() for d in section3_dates] == [day_two]
         section3_rows = [
-            r
+            (r, start_cell, end_cell)
             for r in range(quarter_row + 1, sheet.max_row + 1)
-            if isinstance(sheet.cell(r, 1).value, datetime)
-            and isinstance(sheet.cell(r, 2).value, datetime)
+            if isinstance(start_cell := sheet.cell(r, 1).value, datetime)
+            and isinstance(end_cell := sheet.cell(r, 2).value, datetime)
         ]
         assert len(section3_rows) == 7
-        assert all(
-            sheet.cell(r, 2).value - sheet.cell(r, 1).value == step for r in section3_rows
-        )
-        assert all(sheet.cell(r, 3).number_format == "#,##0.000" for r in section3_rows)
+        assert all(end_cell - start_cell == step for _, start_cell, end_cell in section3_rows)
+        assert all(sheet.cell(r, 3).number_format == "#,##0.000" for r, _, _ in section3_rows)
 
-        # Section 2 has hourly rows for day_two: hour 0 summed (0.5 outage / 1.0 normal), hour 1 blank (3/4 quarters).
+        # Section 2 has hourly rows for day_two: hour 0 summed (1.0 normal), hour 1 blank (3/4).
         section2_rows = [
             r
             for r in range(hourly_row + 1, quarter_row)
@@ -887,7 +885,8 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
             and isinstance(sheet.cell(r, 2).value, datetime)
         ]
         assert len(section2_rows) == 3  # 1 hour for day_one + 2 hours for day_two
-        assert sheet.cell(section2_rows[1], 3).value == 1.0  # normal (outage day total None -> excluded)
+        # Normal value (outage day total is None, so the outage scenario is excluded).
+        assert sheet.cell(section2_rows[1], 3).value == 1.0
         assert sheet.cell(section2_rows[1], 3).number_format == "#,##0.000"
         assert sheet.cell(section2_rows[2], 3).value is None
 
@@ -921,11 +920,11 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
     a_b = [sheet_b.cell(r, 1).value for r in range(1, sheet_b.max_row + 1)]
     q_b = a_b.index("15-minute values") + 1
     sec3_dates_b = [
-        sheet_b.cell(r, 1).value
+        cell
         for r in range(q_b + 1, sheet_b.max_row + 1)
-        if isinstance(sheet_b.cell(r, 1).value, datetime)
-        and sheet_b.cell(r, 1).value.hour == 0
-        and sheet_b.cell(r, 1).value.minute == 0
+        if isinstance(cell := sheet_b.cell(r, 1).value, datetime)
+        and cell.hour == 0
+        and cell.minute == 0
         and sheet_b.cell(r, 2).value is None
     ]
     assert [d.date() for d in sec3_dates_b] == [day_one]

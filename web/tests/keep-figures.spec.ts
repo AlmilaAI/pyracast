@@ -1611,7 +1611,11 @@ test("changed forecast_interval_minutes in /sites/ schedules a saved-pages refre
 }) => {
     const readAt = instant.getTime() - 6 * minute;
     await heldCopy(page, [
-        heldPlantOf({ openedAt: readAt, refreshedAt: readAt, attemptedAt: readAt }),
+        heldPlantOf({
+            openedAt: readAt,
+            refreshedAt: readAt,
+            attemptedAt: readAt,
+        }),
     ]);
     await supplyRegistration(page);
     await signedIn(page);
@@ -1621,7 +1625,10 @@ test("changed forecast_interval_minutes in /sites/ schedules a saved-pages refre
             json: paged([
                 {
                     ...region,
-                    plant: { ...plant, forecast_interval_minutes: intervalMinutes },
+                    plant: {
+                        ...plant,
+                        forecast_interval_minutes: intervalMinutes,
+                    },
                     reminder: null,
                 },
             ]),

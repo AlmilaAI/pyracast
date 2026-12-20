@@ -340,6 +340,11 @@ li + li { margin-top: 0.25rem; }
 .total strong span { font-size: 0.95rem; font-weight: 600; }
 .meta { display: flex; gap: 0.25rem 1rem; flex-wrap: wrap; }
 .chart-title { font-size: 0.9rem; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 0.375rem 1rem; margin-block: 0.25rem; color: var(--muted); font-size: 0.8125rem; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 0.375rem; }
+.chart-legend i { display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 2px; }
+.chart-legend .normal { background: var(--success); }
+.chart-legend .affected { background: var(--blue); }
 .chart { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.5rem; margin-block-start: 0.375rem; }
 .chart-y { display: flex; flex-direction: column; justify-content: space-between; text-align: end; }
 .chart-y, .chart-time { color: var(--muted); font-size: 0.75rem; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -1463,7 +1468,7 @@ ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, u
               ]
             : [text.energy(unitFormat.unit)]),
     ];
-    const rows = day.rows.map((row) => {
+    const rowHtml = (row) => {
         const cells = [
             `<td>${escape(interval(row))}</td>`,
             `<td class="number">${escape(unitFormat.hourly(row.mwh))}</td>`,
@@ -1473,8 +1478,82 @@ ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, u
                 `<td class="number">${escape(unitFormat.hourly(row.affected_mwh))}</td>`,
             );
         return `<tr>${cells.join("")}</tr>`;
+    };
+    const chartHtml = charts(
+        text,
+        plant,
+        day,
+        format,
+        language,
+        scenario,
+        unitFormat,
+    );
+    const hasQuarters = day.rows.some(
+        (row) => Date.parse(row.end) - Date.parse(row.start) < 30 * 60_000,
+    );
+    if (!hasQuarters)
+        return `${totals}${provenance}${chartHtml}${table(text, head, day.rows.map(rowHtml))}`;
+    const parsedRows = day.rows.map((row) => ({
+        ...row,
+        start: Date.parse(row.start),
+        end: Date.parse(row.end),
+    }));
+    const full = dayRange(day, parsedRows);
+    const daylight = (day.daylight_windows ?? []).map((window) => ({
+        start: Date.parse(window.starts_at),
+        end: daylightEnd(window.ends_at),
+    }));
+    const top = Math.max(
+        0,
+        ...parsedRows.flatMap((row) => [row.mwh ?? 0, row.affected_mwh ?? 0]),
+    );
+    const hasKnown = parsedRows.some(
+        (row) => row.mwh != null || row.affected_mwh != null,
+    );
+    const focus =
+        !hasKnown || (day.daylight_windows?.length === 0 && top === 0)
+            ? null
+            : focusRange(parsedRows, daylight, full);
+    const plainSum = (values) => values.reduce((sum, value) => sum + value, 0);
+    const grouped = groupQuarterHours(day.rows, full[0], full[1], {
+        valueOf: (row) => row.mwh,
+        sum: plainSum,
+        expectedDurationMs: 15 * 60_000,
     });
-    return `${totals}${provenance}${charts(text, plant, day, format, language, scenario, unitFormat)}${table(text, head, rows)}`;
+    const groups = grouped.map((group) => {
+        const hourLabel = interval({ start: group.start, end: group.end });
+        const baseDisplay = group.complete
+            ? `${unitFormat.hourly(group.total)} ${unitFormat.unit}`
+            : "—";
+        const affectedSummary = affected
+            ? sumHourTile(group.ordered, group.start, group.end, {
+                  valueOf: (row) => row.affected_mwh,
+                  sum: plainSum,
+                  expectedDurationMs: 15 * 60_000,
+              })
+            : null;
+        const totalDisplay = affectedSummary
+            ? `${baseDisplay} · ${affectedSummary.complete ? `${unitFormat.hourly(affectedSummary.total)} ${unitFormat.unit}` : "—"}`
+            : baseDisplay;
+        const incomplete =
+            !group.complete || (affectedSummary && !affectedSummary.complete);
+        const flag = incomplete
+            ? ` <span class="hour-flag">${escape(text.incompleteHour)}</span>`
+            : "";
+        const isOpen =
+            focus === null || (group.start < focus[1] && group.end > focus[0]);
+        return `<details class="hour-group"${isOpen ? " open" : ""}>
+<summary><span class="hour-label">${escape(hourLabel)}</span><span class="hour-total">${escape(totalDisplay)}</span>${flag}</summary>
+${tableBlock(text.quarterValues, head, group.ordered.map(rowHtml), `${text.quarterValues} · ${hourLabel}`)}
+</details>`;
+    });
+    return `${totals}${provenance}${chartHtml}<details class="interval-values" open>
+<summary>${escape(text.quarterValues)}</summary>
+<div class="hour-groups">
+${groups.join("\n")}
+</div>
+</details>
+`;
 }
 
 function tableBlock(caption, head, rows, regionLabel = caption) {
@@ -1585,6 +1664,9 @@ function charts(text, plant, day, format, language, scenario, unitFormat) {
         day.daylight_windows?.length === 0 && top === 0
             ? null
             : focusRange(rows, daylight, full);
+    const quarter =
+        day.kind === "forecast" &&
+        rows.some((row) => row.end - row.start < 30 * 60_000);
     const chart = (range) =>
         curve(text.curve(plant.name, format.day(day.date), scenario), {
             rows,
@@ -1595,6 +1677,7 @@ function charts(text, plant, day, format, language, scenario, unitFormat) {
             number: unitFormat.hourly,
             clock,
             affected: scenario !== null,
+            quarter,
         });
     const zoomed = focus && (focus[0] !== full[0] || focus[1] !== full[1]);
     const plot =
@@ -1610,16 +1693,20 @@ ${focus ? `<div class="focused-chart">${chart(focus)}</div>` : ""}`;
         : day.daylight_windows?.length === 0
           ? text.noDaylight
           : "";
+    const legend =
+        quarter && scenario
+            ? `<div class="chart-legend"><span><i class="normal" aria-hidden="true"></i>${escape(scenario.baseTotal)}</span><span><i class="affected" aria-hidden="true"></i>${escape(scenario.total)}</span></div>\n`
+            : "";
     const notes = [
         daylightNote,
         day.rows.some(invalid) ? text.invalidReadings : "",
         top === 0 ? text.allZero : "",
-        scenario?.legend ?? "",
+        quarter ? "" : (scenario?.legend ?? ""),
         text.marks,
     ].filter(Boolean);
     return `<div>
 <strong class="chart-title">${escape(text.intervals)} (${escape(unitFormat.unit)})</strong>
-${plot}
+${legend}${plot}
 <div class="chart-note">${notes.map((note) => `<p>${escape(note)}</p>`).join("")}</div>
 </div>
 `;
@@ -1627,7 +1714,7 @@ ${plot}
 
 function curve(
     label,
-    { rows, daylight, range, dayStart, top, number, clock, affected },
+    { rows, daylight, range, dayStart, top, number, clock, affected, quarter },
 ) {
     const width = 600;
     const height = 180;
@@ -1645,6 +1732,21 @@ function curve(
         if (row.start >= last || row.end <= first) return [];
         const start = point(row.start);
         const size = point(row.end) - start;
+        if (quarter) {
+            return [
+                chartBar(row.mwh, start, size, "energy", baseline, top),
+                affected
+                    ? chartBar(
+                          row.affected_mwh,
+                          start,
+                          size,
+                          "affected",
+                          baseline,
+                          top,
+                      )
+                    : "",
+            ];
+        }
         const slot = affected ? size / 2 : size;
         const bar = (value, offset, kind) =>
             chartBar(
@@ -1781,8 +1883,12 @@ function productionDay(text, plant, day, format, language) {
         lines.push(table(text, head, day.rows.map(rowHtml)));
         return lines.join("");
     }
-    const dayStart = Date.parse(day.rows[0].start);
-    const grouped = groupQuarterHours(day.rows, dayStart, null, {
+    const parsedRows = day.rows.map((row) => ({
+        start: Date.parse(row.start),
+        end: Date.parse(row.end),
+    }));
+    const [dayStart, dayEnd] = dayRange(day, parsedRows);
+    const grouped = groupQuarterHours(day.rows, dayStart, dayEnd, {
         valueOf: (row) =>
             row.mwh === null || row.quality === "invalid" ? null : row.mwh,
         sum: (values) =>

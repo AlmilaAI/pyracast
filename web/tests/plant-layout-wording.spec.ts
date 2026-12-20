@@ -172,6 +172,7 @@ function makePlant({
             rows,
         },
         parameters_revision: 1,
+        forecast_interval_minutes: 60,
     };
 }
 

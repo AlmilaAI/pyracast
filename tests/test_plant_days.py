@@ -1359,7 +1359,10 @@ def test_plant_days_reports_served_resolution_on_fallback_quarter_and_missing_da
 def test_plant_days_serves_plant_quarter_interval_with_fallback_and_schema_bound(
     series_reads: SeriesReads,
 ) -> None:
-    from drf_spectacular.generators import SchemaGenerator
+    import json
+    from io import StringIO
+
+    from django.core.management import call_command
 
     from pyracast.plants.operations import set_plant_forecast_interval
 
@@ -1422,8 +1425,9 @@ def test_plant_days_serves_plant_quarter_interval_with_fallback_and_schema_bound
     assert all("resolution_minutes" not in row for row in answer["forecast"])
 
     # Generated OpenAPI schema declares maxItems == 104 for both saved day row lists.
-    schema = SchemaGenerator().get_schema(request=None, public=True)
-    assert schema is not None
+    output = StringIO()
+    call_command("spectacular", format="openapi-json", stdout=output)
+    schema = json.loads(output.getvalue())
     schemas = schema["components"]["schemas"]
     assert schemas["ForecastDayOutput"]["properties"]["rows"]["maxItems"] == 104
     assert schemas["SavedProductionDayOutput"]["properties"]["rows"]["maxItems"] == 104

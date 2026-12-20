@@ -3231,11 +3231,9 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, open
                             total_mwh: 1.6,
                             partial: false,
                         },
-                        rows: makeForecastQuarters(
-                            "2026-11-11T00:00:00Z",
-                            96,
-                            { outage: true },
-                        ),
+                        rows: makeForecastQuarters("2026-11-11T00:00:00Z", 96, {
+                            outage: true,
+                        }),
                     }),
                 ],
             }),
@@ -3268,7 +3266,7 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, open
         const body = await savedPage(
             plantAddress("forecast", date),
             copy({
-                plants: [plant({ readOn: "2026-11-12", timezone })],
+                plants: [plant({ readOn: "2026-10-26", timezone })],
                 days: [
                     forecastDay(date, {
                         timezone,

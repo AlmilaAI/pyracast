@@ -39,8 +39,10 @@ from pyracast.plants.capacity import (
     in_force,
     limit_changes,
     local_day,
+    with_latest_capacity,
 )
 from pyracast.plants.events import record_plant_event
+from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.measurements import unbound_observation_floor
 from pyracast.plants.models import (
     COMPARED_CONFIGURATION_FIELDS,
@@ -57,7 +59,12 @@ from pyracast.plants.parameters import (
     declaration,
     declared_parameters,
 )
-from pyracast.plants.regime import InitialRegime, declare_initial_regime, regime_origin
+from pyracast.plants.regime import (
+    InitialRegime,
+    declare_initial_regime,
+    regime_origin,
+    with_latest_regime,
+)
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, RegionStatus, approved_at_current_revision
 
@@ -229,6 +236,40 @@ def lock_plant_for_parameter_edit(plant_id: int, region: Region) -> Plant:
         .select_related("submission", "current_configuration")
         .get(pk=plant_id, region=region)
     )
+
+
+def set_plant_forecast_interval(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    interval_minutes: int,
+) -> Plant:
+    require_forecast_interval(interval_minutes)
+    with transaction.atomic():
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
+        if block := plant_edit_block(region):
+            raise DomainError(ErrorCode.PLANT_EDIT_BLOCKED, EDIT_BLOCK_MESSAGES[block])
+        plant = lock_plant_for_parameter_edit(plant_id, region)
+        if plant.forecast_interval_minutes != interval_minutes:
+            previous = plant.forecast_interval_minutes
+            plant.forecast_interval_minutes = interval_minutes
+            plant.save(update_fields=("forecast_interval_minutes",))
+            record_plant_event(
+                PlantEventAction.FORECAST_INTERVAL_CHANGED,
+                plant_id=plant.pk,
+                actor=actor,
+                details={
+                    "previous_minutes": previous,
+                    "forecast_interval_minutes": interval_minutes,
+                },
+            )
+        return (
+            with_latest_regime(with_latest_capacity(Plant.objects.filter(pk=plant.pk)))
+            .select_related("current_configuration", "submission", "region", "epiasconnection")
+            .get()
+        )
 
 
 def create_plant(

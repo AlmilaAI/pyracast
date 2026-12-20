@@ -1264,7 +1264,7 @@ def test_plant_forecast_read_defaults_to_plant_interval_and_falls_back_to_hourly
     fallback_issue = series_reads.issue(0)
     retro_issue = series_reads.retrospective(-3, datetime(2026, 11, 9, 10).time())
 
-    # Give live, archived, and retrospective issues asymmetric quarter payloads; keep fallback 60-only.
+    # Give live, archived, and retrospective issues asymmetric quarters; keep fallback 60-only.
     for target_issue, target_day, with_frozen_scenario in (
         (live_issue, live_day, False),
         (past_issue, past_day, True),
@@ -1290,7 +1290,9 @@ def test_plant_forecast_read_defaults_to_plant_interval_and_falls_back_to_hourly
             scenarios["15"] = sc_15
         elif scenarios is not None:
             scenarios["15"] = None
-        stored_again(target_issue, payloads={"15": quarters, "60": hourly}, outage_scenarios=scenarios)
+        stored_again(
+            target_issue, payloads={"15": quarters, "60": hourly}, outage_scenarios=scenarios
+        )
 
     assert fallback_issue.payloads is not None
     stored_again(
@@ -1299,9 +1301,9 @@ def test_plant_forecast_read_defaults_to_plant_interval_and_falls_back_to_hourly
         outage_scenarios={"60": deepcopy((fallback_issue.outage_scenarios or {}).get("60"))},
     )
 
-    # Active full outage across live_day to verify quarter outage scenario on live read.
-    start_live, end_live = local_day_bounds(live_day, zone)
-    incident(series_reads.system, series_reads.plant, start_live, end_live)
+    # Active full outage spanning live_day to verify quarter outage scenario on live read.
+    start_live, _end_live = local_day_bounds(live_day, zone)
+    incident(series_reads.system, series_reads.plant, start_live - timedelta(days=2), None)
 
     # Hourly plant (default 60): omitted resolution_minutes serves 60 even when "15" exists.
     hourly_resp = series_reads.client.get(
@@ -1385,6 +1387,7 @@ def test_plant_forecast_read_defaults_to_plant_interval_and_falls_back_to_hourly
         assert bad.status_code == 400, (query, bad.content)
 
     # Corrupt present "15" still fails as DamagedStoredDataError (400 calculation_out_of_range).
+    assert live_issue.payloads is not None
     corrupt_15 = deepcopy(live_issue.payloads["15"])
     corrupt_15["intervals"] = "damaged"
     stored_again(live_issue, payloads={"15": corrupt_15, "60": live_issue.payloads["60"]})

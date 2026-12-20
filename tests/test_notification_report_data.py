@@ -380,12 +380,13 @@ def test_mail_report_serves_quarter_intervals_and_decodes_legacy_context(
     report = present_report(ctx_15, prepared_at=SLOT, stale=False)
     assert report.resolution_minutes == 15
     assert report.days[1].resolution_minutes == 15
-    assert len(report.days[1].intervals) == 8
+    assert len(report.days[1].intervals) == 2
+    assert len(report.days[1].quarter_intervals) == 8
 
     book = load_workbook(BytesIO(build_workbook(report)))
     (sheet,) = book.worksheets
     cells = [[cell.value for cell in row] for row in sheet.iter_rows()]
-    heading = next(row for row, values in enumerate(cells) if values[0] == "Hourly values")
+    heading = next(row for row, values in enumerate(cells) if values[0] == "15-minute values")
     quarter_data_rows = [
         row
         for row in cells[heading + 1 :]

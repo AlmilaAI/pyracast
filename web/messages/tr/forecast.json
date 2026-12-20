@@ -15,6 +15,7 @@
         "normal_capacity": "Kesinti olmadan",
         "without_full_outage": "Tam kesinti olmadan",
         "hourly_values": "Saatlik değerler",
+        "quarter_values": "15 dakikalık değerler",
         "with_outages_title": "Kesinti dahil",
         "with_full_outage": "Tam kesinti dahil",
         "scenario_tooltip": "{time} · {without}: {normal} {unit} · {with}: {affected} {unit}",

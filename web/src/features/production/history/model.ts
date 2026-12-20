@@ -1,7 +1,11 @@
 import type { components } from "@/lib/schema";
 import { ApiError } from "@/lib/api/errors";
 import type { ThousandsDotIssue } from "@/lib/format/number";
-import { groupByElapsedHour, sumCompleteHour } from "@/lib/intervals";
+import {
+    groupByElapsedHour,
+    localDayBoundsMs,
+    sumCompleteHour,
+} from "@/lib/intervals";
 import type { Quality } from "@/lib/production";
 
 export type History = components["schemas"]["ProductionHistoryOutput"];
@@ -133,11 +137,25 @@ export type ProductionGroup =
           hasPending: boolean;
       };
 
-export function groupIntervals(intervals: Interval[]): ProductionGroup[] {
+export function groupIntervals(
+    intervals: Interval[],
+    day?: { date: string; timezone: string },
+): ProductionGroup[] {
     if (intervals.length === 0) return [];
-    const dayStartMs = Date.parse(intervals[0]!.starts_at);
+    const firstMs = Date.parse(intervals[0]!.starts_at);
+    const [dayStartMs, dayEndMs] = day
+        ? localDayBoundsMs(day.date, day.timezone, firstMs)
+        : [
+              localDayBoundsMs(
+                  intervals[0]!.starts_at.slice(0, 10),
+                  "UTC",
+                  firstMs,
+              )[0],
+              undefined,
+          ];
     const buckets = groupByElapsedHour(intervals, {
         dayStartMs,
+        dayEndMs,
         startOf: (row) => Date.parse(row.starts_at),
     });
     const groups: ProductionGroup[] = [];

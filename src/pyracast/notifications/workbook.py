@@ -120,7 +120,9 @@ def _notes(report: ForecastReport, figures: list[Figure], outage: bool) -> list[
         if shown.gap == "missing":
             notes.append(_("%(date)s: no forecast data.") % values)
         elif shown.gap == "incomplete":
-            notes.append(_("%(date)s: data is missing for some hours; no daily total.") % values)
+            notes.append(
+                _("%(date)s: data is missing for part of the day; no daily total.") % values
+            )
         elif shown.outage in ("excluded", "unknown"):
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
     details = [" · ".join(day_notes(day, report.display_units)) for day in report.days]
@@ -303,6 +305,23 @@ def build_workbook(report: ForecastReport) -> bytes:
         day_format=day_format,
         individual_slots=shared_slot is None,
     )
+    quarter_entries = [
+        (day, shown, day.quarter_intervals)
+        for day, shown in zip(report.days, figures, strict=True)
+        if day.quarter_intervals
+    ]
+    if quarter_entries:
+        last = _interval_section(
+            sheet,
+            report,
+            quarter_entries,
+            widths,
+            heading=_("15-minute values"),
+            after=last,
+            outage=outage,
+            day_format=day_format,
+            individual_slots=shared_slot is None,
+        )
     sheet.sheet_view.showGridLines = False
     sheet.sheet_view.showRowColHeaders = False
     sheet.sheet_view.zoomScale = 100

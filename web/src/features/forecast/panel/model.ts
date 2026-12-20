@@ -1,5 +1,10 @@
 import type { Forecast } from "@/lib/api";
-import { dataIntervalRange } from "@/lib/intervals";
+import {
+    dataIntervalRange,
+    groupByElapsedHour,
+    localDayBoundsMs,
+    sumCompleteHour,
+} from "@/lib/intervals";
 import type { components } from "@/lib/schema";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 
@@ -84,19 +89,171 @@ export function fullDayIntervals(
     return result;
 }
 
+const QUARTER_MS = 15 * 60_000;
+
+function intervalInstantKey(row: Pick<Interval, "start" | "end">): string {
+    return `${Date.parse(row.start)}|${Date.parse(row.end)}`;
+}
+
 // `affected` is null without an outage scenario; a scenario without intervals leaves every affected value missing.
 export function scenarioIntervals(
     rows: Interval[],
     affected: Interval[] | null,
 ): Interval[] {
     if (!affected) return rows;
-    const byStart = new Map(affected.map((row) => [row.start, row]));
-    return rows.map((row) => ({
-        ...row,
-        affected_mean_power_mw: byStart.get(row.start)?.mean_power_mw ?? null,
-        affected_energy_mwh: byStart.get(row.start)?.energy_mwh ?? null,
-        affected_quality_flags: byStart.get(row.start)?.quality_flags,
-    }));
+    const byBounds = new Map(
+        affected.map((row) => [intervalInstantKey(row), row]),
+    );
+    return rows.map((row) => {
+        const match = byBounds.get(intervalInstantKey(row));
+        return {
+            ...row,
+            affected_mean_power_mw: match?.mean_power_mw ?? null,
+            affected_energy_mwh: match?.energy_mwh ?? null,
+            affected_quality_flags: match?.quality_flags,
+        };
+    });
+}
+
+export type QuarterHourGroup = {
+    key: string;
+    start: string;
+    end: string;
+    rows: Interval[];
+    energy_mwh: number | null;
+    affected_energy_mwh: number | null;
+};
+
+function plainFloatSum(values: readonly number[]): number {
+    let total = 0;
+    for (const value of values) total += value;
+    return total;
+}
+
+function dayBoundsMs(
+    rows: readonly Interval[],
+    day: {
+        date: string;
+        timezone: string;
+        start?: unknown;
+        end?: unknown;
+    },
+): readonly [number, number] {
+    if (typeof day.start === "string" && typeof day.end === "string") {
+        const startMs = Date.parse(day.start);
+        const endMs = Date.parse(day.end);
+        if (
+            Number.isFinite(startMs) &&
+            Number.isFinite(endMs) &&
+            endMs > startMs
+        )
+            return [startMs, endMs];
+    }
+    const sampleMs = rows[0] ? Date.parse(rows[0].start) : undefined;
+    return localDayBoundsMs(day.date, day.timezone, sampleMs);
+}
+
+function fillQuarterHourSlots(
+    bucketRows: readonly Interval[],
+    hourStartMs: number,
+    hourEndMs: number,
+): Interval[] {
+    const byStart = new Map<number, Interval>();
+    for (const row of bucketRows) {
+        const startMs = Date.parse(row.start);
+        const endMs = Date.parse(row.end);
+        if (endMs - startMs === QUARTER_MS) byStart.set(startMs, row);
+    }
+    const filled: Interval[] = [];
+    for (
+        let slot = hourStartMs;
+        slot + QUARTER_MS <= hourEndMs;
+        slot += QUARTER_MS
+    ) {
+        const existing = byStart.get(slot);
+        if (existing) {
+            filled.push(existing);
+        } else {
+            filled.push({
+                start: new Date(slot).toISOString(),
+                end: new Date(slot + QUARTER_MS).toISOString(),
+                quality_flags: ["missing_source_interval"],
+            });
+        }
+    }
+    return filled;
+}
+
+export function quarterHourGroups(
+    rows: Interval[],
+    showFullDay: boolean,
+    day: {
+        date: string;
+        timezone: string;
+        start?: unknown;
+        end?: unknown;
+    },
+): QuarterHourGroup[] {
+    if (rows.length === 0) return [];
+    const [dayStartMs, dayEndMs] = dayBoundsMs(rows, day);
+    const buckets = groupByElapsedHour(rows, {
+        dayStartMs,
+        dayEndMs,
+        startOf: (row) => Date.parse(row.start),
+        includeEmptyHours: true,
+    });
+    const groups: QuarterHourGroup[] = buckets.map((bucket) => {
+        const start = new Date(bucket.startMs).toISOString();
+        const end = new Date(bucket.endMs).toISOString();
+        const normal = sumCompleteHour(
+            bucket.rows,
+            bucket.startMs,
+            bucket.endMs,
+            {
+                startOf: (row) => Date.parse(row.start),
+                endOf: (row) => Date.parse(row.end),
+                valueOf: (row) => row.energy_mwh ?? null,
+                sum: plainFloatSum,
+                expectedDurationMs: QUARTER_MS,
+            },
+        );
+        const affected = sumCompleteHour(
+            bucket.rows,
+            bucket.startMs,
+            bucket.endMs,
+            {
+                startOf: (row) => Date.parse(row.start),
+                endOf: (row) => Date.parse(row.end),
+                valueOf: (row) => row.affected_energy_mwh ?? null,
+                sum: plainFloatSum,
+                expectedDurationMs: QUARTER_MS,
+            },
+        );
+        return {
+            key: start,
+            start,
+            end,
+            rows: fillQuarterHourSlots(
+                bucket.rows,
+                bucket.startMs,
+                bucket.endMs,
+            ),
+            energy_mwh: normal.complete ? normal.total : null,
+            affected_energy_mwh: affected.complete ? affected.total : null,
+        };
+    });
+    if (showFullDay) return groups;
+    const positive = dataIntervalRange(groups, (group) =>
+        group.rows.some(
+            (row) =>
+                typeof row.mean_power_mw === "number" && row.mean_power_mw > 0,
+        ),
+    );
+    return positive.length
+        ? positive
+        : dataIntervalRange(groups, (group) =>
+              group.rows.some((row) => row.mean_power_mw != null),
+          );
 }
 
 export function chartIntervals(

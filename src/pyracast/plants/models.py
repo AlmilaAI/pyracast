@@ -24,6 +24,10 @@ from pyracast.db import (
 )
 from pyracast.energy import ENERGY_MAX_MWH
 from pyracast.epias import MAX_MARKET_ID
+from pyracast.plants.intervals import (
+    DEFAULT_FORECAST_INTERVAL_MINUTES,
+    FORECAST_INTERVAL_MINUTES,
+)
 from pyracast.plants.measurement_policy import V3_MEASUREMENT_POLICY
 from pyracast.regions.models import NAME_MAX_LENGTH, active_region
 
@@ -145,6 +149,10 @@ class PlantEventAction(models.TextChoices):
         "regime_evidence_recorded",
         gettext_lazy("Licence or connection evidence recorded"),
     )
+    FORECAST_INTERVAL_CHANGED = (
+        "forecast_interval_changed",
+        gettext_lazy("Forecast interval changed"),
+    )
 
 
 CONFIGURATION_PARAMETERS = (
@@ -208,6 +216,10 @@ class Plant(models.Model):
     next_calibration_check_at = models.DateTimeField(null=True, db_index=True)
     # A durable request for calibration preparation: due from this time, null when none is open.
     calibration_preparation_due_at = models.DateTimeField(null=True, blank=True)
+    forecast_interval_minutes = models.SmallIntegerField(
+        default=DEFAULT_FORECAST_INTERVAL_MINUTES,
+        db_default=DEFAULT_FORECAST_INTERVAL_MINUTES,
+    )
 
     objects = PlantQuerySet.as_manager()
 
@@ -227,6 +239,10 @@ class Plant(models.Model):
                     next_calibration_check_at__isnull=True,
                 ),
                 name="%(class)s_automation_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(forecast_interval_minutes__in=FORECAST_INTERVAL_MINUTES),
+                name="%(class)s_forecast_interval_chk",
             ),
         )
 
