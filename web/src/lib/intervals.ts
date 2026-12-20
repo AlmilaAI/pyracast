@@ -11,6 +11,13 @@ export function dataIntervalRange<T>(
     return rows.slice(first, last + 1);
 }
 
+export function hourHasProduction<T>(
+    rows: readonly T[],
+    hasProduction: (row: T) => boolean,
+): boolean {
+    return rows.some(hasProduction);
+}
+
 function localDateOf(timeZone: string): (instantMs: number) => string {
     const formatter = new Intl.DateTimeFormat("en-CA", {
         timeZone,

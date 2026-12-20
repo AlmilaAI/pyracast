@@ -1425,7 +1425,23 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
         quarter_payload["intervals"] = quarters
         stored_again(item, payloads={"15": quarter_payload, "60": hourly})
 
-    # 1. Prepare at 15 minutes, then flip plant to 60 before send -> sends frozen 15-minute mail.
+    from base64 import b64decode
+    from typing import Any
+
+    def assert_matches_prepared(sent: EmailMultiAlternatives, prepared: dict[str, Any]) -> None:
+        assert sent.subject == prepared["subject"]
+        assert sent.body == prepared["body"]
+        assert sent.alternatives == [(prepared["html"], "text/html")]
+        assert len(sent.attachments) == 1
+        filename, content, _mimetype = sent.attachments[0]
+        assert filename == prepared["attachment_name"]
+        assert content == b64decode(prepared["attachment_base64"], validate=True)
+
+    def fail_transient(_message: EmailMessage) -> None:
+        raise NotSentError
+
+    # 1. Prepare at 15 minutes, fail transiently, flip plant to 60 before within-window retry
+    # -> retry sends exact frozen 15-minute subject, text, HTML, filename, and attachment bytes.
     set_plant_forecast_interval(
         Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 15
     )
@@ -1434,24 +1450,29 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
     prepare_delivery(delivery_15, SLOT)
     delivery_15.refresh_from_db()
     assert delivery_15.prepared_message is not None
-    assert delivery_15.prepared_message["report_context"]["resolution_minutes"] == 15
-    frozen_attachment_15 = delivery_15.prepared_message["attachment_base64"]
+    prepared_15 = deepcopy(delivery_15.prepared_message)
+    assert prepared_15["report_context"]["resolution_minutes"] == 15
+
+    with replying(fail_transient):
+        assert not process_notification(delivery_15.pk, SLOT)
+    delivery_15.refresh_from_db()
+    assert delivery_15.status == "retry"
+    assert delivery_15.available_at is not None
 
     set_plant_forecast_interval(
         Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 60
     )
     mail.outbox.clear()
-    assert process_notification(delivery_15.pk, SLOT + timedelta(minutes=2))
+    assert process_notification(delivery_15.pk, delivery_15.available_at)
     assert len(mail.outbox) == 1
     msg_15 = cast(EmailMultiAlternatives, mail.outbox[0])
+    assert_matches_prepared(msg_15, prepared_15)
     assert "Hourly and 15-minute values are in the attached Excel file." in msg_15.body
     sheet_15 = attached_sheet(msg_15)
     assert any(cell.value == "15-minute values" for cell in sheet_15["A"])
-    delivery_15.refresh_from_db()
-    assert delivery_15.prepared_message is not None
-    assert delivery_15.prepared_message["attachment_base64"] == frozen_attachment_15
 
-    # 2. Reverse: prepare at 60, flip plant to 15 before send -> sends frozen hourly mail.
+    # 2. Reverse: prepare at 60, fail transiently, flip plant to 15 before within-window retry
+    # -> retry sends exact frozen hourly subject, text, HTML, filename, and attachment bytes.
     schedule = configure_reminders(
         Member(system.member),
         system.tenant.pk,
@@ -1469,15 +1490,23 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
     prepare_delivery(delivery_60, slot_2)
     delivery_60.refresh_from_db()
     assert delivery_60.prepared_message is not None
-    assert delivery_60.prepared_message["report_context"]["resolution_minutes"] == 60
+    prepared_60 = deepcopy(delivery_60.prepared_message)
+    assert prepared_60["report_context"]["resolution_minutes"] == 60
+
+    with replying(fail_transient):
+        assert not process_notification(delivery_60.pk, slot_2)
+    delivery_60.refresh_from_db()
+    assert delivery_60.status == "retry"
+    assert delivery_60.available_at is not None
 
     set_plant_forecast_interval(
         Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 15
     )
     mail.outbox.clear()
-    assert process_notification(delivery_60.pk, slot_2 + timedelta(minutes=2))
+    assert process_notification(delivery_60.pk, delivery_60.available_at)
     assert len(mail.outbox) == 1
     msg_60 = cast(EmailMultiAlternatives, mail.outbox[0])
+    assert_matches_prepared(msg_60, prepared_60)
     assert "Hourly values are in the attached Excel file." in msg_60.body
     sheet_60 = attached_sheet(msg_60)
     assert not any(cell.value == "15-minute values" for cell in sheet_60["A"])

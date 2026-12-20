@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, localcontext
 from math import fsum
-from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, get_args
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, TypeIs, get_args
 
 from pyracast.energy import ENERGY_ROUNDING
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
@@ -97,7 +97,7 @@ def paired_verdict(
             return None
         diff_val = abs(p_val - f_val)
         margin_mwh = rounded_mwh(diff_val, quantum=quantum)
-        if margin_mwh == 0.0:
+        if not margin_mwh:
             return {"closer": "equal", "margin_mwh": 0.0, "error_reduction_percent": None}
         closer: ComparisonCloser = "forecast" if f_val < p_val else "plan"
         larger_val = max(f_val, p_val)
@@ -481,15 +481,33 @@ def _error_sums(errors: _HourlyErrors, *, quantum: Decimal = _DEFAULT_QUANTUM) -
     }
 
 
+def daily_head_to_head_eligible(
+    row: tuple[Decimal | None, Decimal | None, PlanComparisonDay | None],
+    *,
+    plan_mode: PlanMode,
+) -> TypeIs[tuple[Decimal, Decimal, PlanComparisonDay]]:
+    raw_forecast_error, raw_plan_error, plan = row
+    return (
+        plan_mode == "automatic"
+        and plan is not None
+        and plan["measurement_basis_matches"]
+        and plan["forecast_slot_at"] is not None
+        and raw_forecast_error is not None
+        and raw_plan_error is not None
+    )
+
+
 def head_to_head_summary(
     days: Iterable[tuple[Decimal | None, Decimal | None, PlanComparisonDay | None]],
     *,
+    plan_mode: PlanMode,
     quantum: Decimal = _DEFAULT_QUANTUM,
 ) -> _HeadToHeadSummary:
     compared_hour_days = forecast_closer_days = plan_closer_days = equal_days = 0
     forecast_errors: list[Decimal] = []
     plan_errors: list[Decimal] = []
-    for raw_forecast_error, raw_plan_error, plan in days:
+    for row in days:
+        _, _, plan = row
         if (
             plan is None
             or not plan["measurement_basis_matches"]
@@ -507,7 +525,8 @@ def head_to_head_summary(
             forecast_closer_days += closer == "forecast"
             plan_closer_days += closer == "plan"
             equal_days += closer == "equal"
-        if raw_forecast_error is not None and raw_plan_error is not None:
+        if daily_head_to_head_eligible(row, plan_mode=plan_mode):
+            raw_forecast_error, raw_plan_error, _ = row
             forecast_errors.append(abs(raw_forecast_error))
             plan_errors.append(abs(raw_plan_error))
     return {

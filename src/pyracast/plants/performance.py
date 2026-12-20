@@ -51,6 +51,7 @@ from pyracast.plants.plan_comparison import (
     PlanMode,
     PlanReplayVerifier,
     PlanSource,
+    daily_head_to_head_eligible,
     head_to_head_summary,
     paired_verdict,
     plan_comparison,
@@ -378,23 +379,16 @@ def production_comparison(
         raw_h2h_f, raw_h2h_p = raw_h2h_errors.get(row.date, (None, None))
         has_outage = row.date in overlays_by_day
         h2h_forecast_error = raw_h2h_f if has_outage else raw_error
-        h2h_plan_error = raw_h2h_p
-        if (
-            plan is not None
-            and plan["measurement_basis_matches"]
-            and plan["forecast_slot_at"] is not None
-            and h2h_forecast_error is not None
-            and h2h_plan_error is not None
-        ):
-            plan["daily_verdict"] = paired_verdict(
-                (abs(h2h_forecast_error),),
-                (abs(h2h_plan_error),),
+        row_head_to_head = (h2h_forecast_error, raw_h2h_p, plan)
+        if daily_head_to_head_eligible(row_head_to_head, plan_mode=plan_mode):
+            day_forecast_error, day_plan_error, day_plan = row_head_to_head
+            day_plan["daily_verdict"] = paired_verdict(
+                (abs(day_forecast_error),),
+                (abs(day_plan_error),),
                 quantum=summary_quantum,
                 mean=False,
             )
-        head_to_head_rows.append(
-            (h2h_forecast_error if plan_mode == "automatic" else None, h2h_plan_error, plan)
-        )
+        head_to_head_rows.append(row_head_to_head)
         days.append(
             day_report
             | {
@@ -405,7 +399,7 @@ def production_comparison(
     summary: PlanComparisonSummary = {
         **plan_summary,
         # Only Automatic compares the plan with the forecast selected for the day.
-        **head_to_head_summary(head_to_head_rows, quantum=summary_quantum),
+        **head_to_head_summary(head_to_head_rows, plan_mode=plan_mode, quantum=summary_quantum),
     }
     return {
         "plant_id": plant.pk,

@@ -83,8 +83,15 @@ export function stageChange(
     );
 }
 
+export function unstageChanges(
+    items: readonly StagedChange[],
+    keys: ReadonlySet<string>,
+) {
+    return items.filter((item) => !keys.has(item.key));
+}
+
 export function unstageChange(items: readonly StagedChange[], key: string) {
-    return items.filter((item) => item.key !== key);
+    return unstageChanges(items, new Set([key]));
 }
 
 // A staged change that can no longer be sent: its interval left the day, cannot be staged any more, has a newer revision, or its post-undo outcome changed.

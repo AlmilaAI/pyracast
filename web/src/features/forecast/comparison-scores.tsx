@@ -90,6 +90,7 @@ function ScoreBlock({
     verdict = null,
     coverage,
     counts,
+    caption,
     showShare = false,
     heading: Heading,
 }: {
@@ -100,6 +101,7 @@ function ScoreBlock({
     verdict?: ComparisonVerdict | null;
     coverage: string;
     counts?: string;
+    caption?: string;
     showShare?: boolean;
     heading: "h3" | "h4";
 }) {
@@ -143,6 +145,7 @@ function ScoreBlock({
             <Verdict result={verdict} measure={measure} showShare={showShare} />
             {counts && <p className="fine">{counts}</p>}
             <p className="fine">{coverage}</p>
+            {caption && <p className="fine">{caption}</p>}
         </section>
     );
 }
@@ -278,11 +281,14 @@ export function RangeScores({ data }: { data: Performance }) {
                 <ScoreBlock
                     heading="h3"
                     measure="hourly"
-                    title={t("quarter_error_range")}
+                    title={t("quarter_error")}
                     forecast={data.interval_mae_mw}
                     plan={null}
                     verdict={null}
                     coverage={t("compared_quarters_days", quarterCoverage)}
+                    caption={
+                        totals || hourly ? t("plan_compared_hourly") : undefined
+                    }
                 />
             )}
             {totals ? (
@@ -431,7 +437,6 @@ export function DayScores({
     hasPlan: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
-    const units = usePlantUnits();
     const isQuarter = day.comparison_interval_minutes === 15;
     const scores = hourlyScores(day);
     return (
@@ -440,12 +445,17 @@ export function DayScores({
                 <ScoreBlock
                     heading="h4"
                     measure="hourly"
-                    title={t("quarter_error_mw", { unit: units.power })}
+                    title={t("quarter_error")}
                     forecast={day.interval_mae_mw}
                     plan={null}
                     coverage={t("compared_quarters", {
                         count: day.matched_intervals,
                     })}
+                    caption={
+                        scores.plan != null
+                            ? t("plan_compared_hourly")
+                            : undefined
+                    }
                 />
             )}
             {(!isQuarter || scores.plan != null) && (

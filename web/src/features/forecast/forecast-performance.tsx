@@ -28,6 +28,7 @@ import { RangeScores } from "./comparison-scores";
 export function ForecastPerformance({
     scope,
     timezone,
+    forecastInterval,
     address,
     show,
     replaceCurrent,
@@ -36,6 +37,7 @@ export function ForecastPerformance({
 }: {
     scope: PlantScope;
     timezone: string;
+    forecastInterval: number;
     address: PlantAddress;
     show: (next: PlantAddress) => void;
     replaceCurrent: (next: PlantAddress) => boolean;
@@ -68,6 +70,7 @@ export function ForecastPerformance({
                 plan_mode: "automatic",
             },
         },
+        { cacheKey: [forecastInterval] },
     );
     const { data } = resource;
     const hasMismatch =
@@ -179,7 +182,7 @@ export function ForecastPerformance({
                     policyMatches &&
                     data.days.some(hasComparisonValues) && (
                         <ComparisonExport
-                            key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}`}
+                            key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`}
                             scope={scope}
                             data={data}
                             unavailable={navigationPending}
@@ -188,6 +191,7 @@ export function ForecastPerformance({
             </ComparisonPeriod>
             <PerformanceResults
                 resource={resource}
+                forecastInterval={forecastInterval}
                 policyMatches={policyMatches}
                 mismatchExhausted={mismatchExhausted}
                 onRetryMismatch={() =>
@@ -205,6 +209,7 @@ export function ForecastPerformance({
 
 function PerformanceResults({
     resource,
+    forecastInterval,
     policyMatches,
     mismatchExhausted,
     onRetryMismatch,
@@ -212,6 +217,7 @@ function PerformanceResults({
     onChooseDay,
 }: {
     resource: Loaded<Performance>;
+    forecastInterval: number;
     policyMatches: boolean;
     mismatchExhausted: boolean;
     onRetryMismatch: () => void;
@@ -243,8 +249,9 @@ function PerformanceResults({
             {(data) => (
                 <PlantUnits value={data.display_units}>
                     <ComparisonResults
-                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}`}
+                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`}
                         data={data}
+                        forecastInterval={forecastInterval}
                         selectedDay={selectedDay}
                         onChooseDay={onChooseDay}
                     />
@@ -256,10 +263,12 @@ function PerformanceResults({
 
 function ComparisonResults({
     data,
+    forecastInterval,
     selectedDay,
     onChooseDay,
 }: {
     data: Performance;
+    forecastInterval: number;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
 }) {
@@ -336,6 +345,12 @@ function ComparisonResults({
                     {t("official_plan_missing", { count: days.length })}
                 </p>
             )}
+            {!single &&
+                !soleReason &&
+                forecastInterval === 15 &&
+                data.comparison_interval_minutes === 60 && (
+                    <p className="fine">{t("hourly_fallback_range")}</p>
+                )}
             {!single && !soleReason && <RangeScores data={data} />}
             {soleReason ? (
                 <Notice>{soleReason}</Notice>
@@ -368,6 +383,13 @@ function ComparisonResults({
                         hasPlan={hasPlan}
                         timezone={timezone}
                         productionNotice={productionNotice}
+                        hourlyFallbackNotice={
+                            forecastInterval === 15 &&
+                            single.comparison_interval_minutes === 60 &&
+                            !soleReason
+                                ? t("hourly_fallback_day")
+                                : undefined
+                        }
                         showReason={!soleReason}
                     />
                 ) : (

@@ -28,6 +28,7 @@ import {
     needsBatchPreview,
     stageChange,
     unstageChange,
+    unstageChanges,
     type BatchPreview,
     type FieldRefusals,
     type ProposalSend,
@@ -84,6 +85,7 @@ export type ScreenEvent =
       }
     | { type: "stageGroupRevert"; rows: readonly Interval[] }
     | { type: "remove"; key: string }
+    | { type: "removeMany"; keys: readonly string[] }
     | { type: "discard" }
     | { type: "reason"; text: string }
     | { type: "send"; rows: readonly Interval[] | undefined }
@@ -730,23 +732,34 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
         case "stageGroupRevert": {
             if (
                 screen.access !== "propose" ||
-                (editor.status !== "editing" && editor.status !== "failed") ||
+                sending(screen) ||
+                away(screen) ||
                 event.rows.length < 2
             )
                 return screen;
+            const unit =
+                draft?.unit ??
+                (editor.status === "editing" || editor.status === "failed"
+                    ? editor.unit
+                    : null);
+            const decimals =
+                draft?.decimals ??
+                (editor.status === "editing" || editor.status === "failed"
+                    ? editor.decimals
+                    : null);
+            if (unit === null || decimals === null) return screen;
             const stageable = event.rows.filter((r) => canStage(r, "revert"));
             if (stageable.length < 2) return screen;
             const base = draft ?? {
                 day: screen.day,
-                unit: editor.unit,
-                decimals: editor.decimals,
+                unit,
+                decimals,
                 items: [],
                 reason: "",
                 send: IDLE,
                 batchPreview: PREVIEW_IDLE,
             };
             let items = base.items;
-            let send = base.send;
             for (const row of stageable) {
                 const key = intervalKey(row);
                 items = stageChange(items, {
@@ -757,7 +770,6 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                     action: "revert",
                     revertEffective: row.revert_effective,
                 });
-                send = forget(send, key);
             }
             return {
                 ...screen,
@@ -765,7 +777,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                 draft: {
                     ...base,
                     items,
-                    send,
+                    send: base.send.status === "failed" ? IDLE : base.send,
                     batchPreview: initialBatchPreview(
                         items,
                         nextAttempt(base.batchPreview),
@@ -782,6 +794,30 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                 ...screen,
                 draft: items.length
                     ? updatedDraft(draft, items, event.key)
+                    : null,
+            };
+        }
+        case "removeMany": {
+            if (!draft || sending(screen) || event.keys.length === 0)
+                return screen;
+            const removeSet = new Set(event.keys);
+            const items = unstageChanges(draft.items, removeSet);
+            if (items.length === draft.items.length) return screen;
+            let send = draft.send;
+            for (const key of removeSet) send = forget(send, key);
+            return {
+                ...screen,
+                draft: items.length
+                    ? {
+                          ...draft,
+                          items,
+                          send,
+                          batchPreview: initialBatchPreview(
+                              items,
+                              nextAttempt(draft.batchPreview),
+                              draft.unit,
+                          ),
+                      }
                     : null,
             };
         }

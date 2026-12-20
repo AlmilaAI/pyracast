@@ -522,6 +522,7 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("PUT", "regions/plants/outages"): gettext_lazy("Outage updated"),
     ("POST", "regions/plants/outages/cancel"): gettext_lazy("Outage cancelled"),
     ("POST", "regions/plants/outages/resolve"): gettext_lazy("Outage ended"),
+    ("POST", "regions/plants/outages/still-open"): gettext_lazy("Open loss confirmed as ongoing"),
     ("POST", "regions/plants/production-plan"): gettext_lazy("Production plan import processed"),
     ("POST", "regions/plants/production/changes"): gettext_lazy("Production records saved"),
     ("POST", "regions/plants/regime"): gettext_lazy("Licence and sales saved"),

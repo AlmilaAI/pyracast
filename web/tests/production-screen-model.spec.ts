@@ -2184,4 +2184,27 @@ test("prefills stored precision, supports revert-only legacy rows, and drives gr
         viewerStaged.draft?.items.every((item) => item.action === "revert"),
     ).toBe(true);
     expect(viewerStaged.draft?.batchPreview.status).toBe("loading");
+
+    // Expanding a staged hour from a closed editor (e.g. coverage offer in ProposalDraft) adds all rows and removes them cleanly with removeMany.
+    const fourth = row(DAY, 8, {
+        starts_at: `${DAY}T08:45:00Z`,
+        ends_at: `${DAY}T09:00:00Z`,
+        can_edit: false,
+        can_revert: false,
+        can_propose: true,
+        can_propose_revert: true,
+        revision_id: 34,
+        revert_effective: { intervals: [], token: "v1:v-3" },
+    });
+    const expanded = reduceScreen(viewerStaged, {
+        type: "stageGroupRevert",
+        rows: [...viewerRows, fourth],
+    });
+    expect(expanded.draft?.items).toHaveLength(4);
+    expect(expanded.draft?.batchPreview.status).toBe("loading");
+    const removedHour = reduceScreen(expanded, {
+        type: "removeMany",
+        keys: expanded.draft!.items.map((item) => item.key),
+    });
+    expect(removedHour.draft).toBeNull();
 });

@@ -2,6 +2,8 @@ import {
     classifyReturnChange,
     openLossPlacement,
 } from "../src/features/plant/outage/loss-placement";
+import { plantDay } from "../src/lib/format/time";
+import { partialReturnOpen } from "../src/lib/outage-days";
 import { expect, test } from "@playwright/test";
 import { ApiError, UnconfirmedError } from "../src/lib/api/errors";
 import {
@@ -19,6 +21,11 @@ import {
 } from "../src/features/plant/outage/model";
 
 function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
+    const effect = fields.effect ?? "unknown";
+    const status = fields.status ?? "active";
+    const activePartial =
+        status === "active" &&
+        (effect === "stations_out" || effect === "reduced_capacity");
     return {
         id,
         revision: 2,
@@ -27,15 +34,18 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
-        effect: "unknown",
+        effect,
         stations_out: [],
         available_dc_mw: null,
-        status: "active",
+        status,
         declared_configuration_id: 31,
         created_at: "2026-11-09T08:10:00Z",
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: null,
         pending_return_request_id: null,
+        open_loss_question: activePartial ? "still_so" : null,
+        open_loss_next_ask_on: null,
+        open_loss_answer_id: null,
         ...fields,
     };
 }
@@ -1354,7 +1364,12 @@ test("a newer edit keeps the pending return beside its loss", () => {
         pending_return_request_id: 9,
     });
     const forRole = (propose: boolean, hasCard = true) =>
-        openLossPlacement(row, { propose, hasCard });
+        openLossPlacement(row, {
+            propose,
+            hasCard,
+            timezone: "Europe/Istanbul",
+            today: "2026-11-10",
+        });
     expect(forRole(true)).toEqual({
         upper: {
             kind: "waiting_return",
@@ -1363,6 +1378,7 @@ test("a newer edit keeps the pending return beside its loss", () => {
         card: {
             showResolveAction: false,
             link: { requestId: 10, purpose: "other" },
+            restingUntil: null,
         },
     });
     expect(forRole(true, false).upper).toEqual({
@@ -1370,8 +1386,75 @@ test("a newer edit keeps the pending return beside its loss", () => {
         link: { requestId: 9, purpose: "single" },
     });
     expect(forRole(false)).toEqual({
-        upper: { kind: "question", returnHeld: false, link: null },
-        card: { showResolveAction: false, link: null },
+        upper: {
+            kind: "question",
+            question: "still_so",
+            returnHeld: false,
+            link: null,
+        },
+        card: { showResolveAction: false, link: null, restingUntil: null },
+    });
+    const resting = outage(4, {
+        ...row,
+        pending_request_id: 10,
+        pending_return_request_id: null,
+        open_loss_question: null,
+        open_loss_next_ask_on: "2026-11-16",
+        open_loss_answer_id: 77,
+    });
+    expect(
+        openLossPlacement(resting, {
+            propose: false,
+            hasCard: true,
+            timezone: "Europe/Istanbul",
+            today: "2026-11-10",
+        }),
+    ).toEqual({
+        upper: null,
+        card: {
+            showResolveAction: true,
+            link: null,
+            restingUntil: "2026-11-16",
+        },
+    });
+    expect(
+        openLossPlacement(resting, {
+            propose: true,
+            hasCard: true,
+            timezone: "Europe/Istanbul",
+            today: "2026-11-10",
+        }),
+    ).toEqual({
+        upper: null,
+        card: {
+            showResolveAction: true,
+            link: { requestId: 10, purpose: "single" },
+            restingUntil: "2026-11-16",
+        },
+    });
+    const restingPendingReturn = outage(4, {
+        ...row,
+        open_loss_question: null,
+        open_loss_next_ask_on: "2026-11-16",
+        open_loss_answer_id: 77,
+    });
+    expect(
+        openLossPlacement(restingPendingReturn, {
+            propose: true,
+            hasCard: true,
+            timezone: "Europe/Istanbul",
+            today: "2026-11-10",
+        }),
+    ).toEqual({
+        upper: {
+            kind: "waiting_return",
+            link: { requestId: 9, purpose: "return" },
+        },
+        card: {
+            showResolveAction: false,
+            link: { requestId: 10, purpose: "other" },
+            restingUntil: "2026-11-16",
+        },
     });
     const closed = outage(4, {
         ...row,
@@ -1379,15 +1462,69 @@ test("a newer edit keeps the pending return beside its loss", () => {
         ends_at: "2026-11-10T21:00:00Z",
         pending_return_request_id: null,
     });
-    expect(openLossPlacement(closed, { propose: true, hasCard: true })).toEqual(
-        {
-            upper: null,
-            card: {
-                showResolveAction: false,
-                link: { requestId: 10, purpose: "single" },
-            },
+    expect(
+        openLossPlacement(closed, {
+            propose: true,
+            hasCard: true,
+            timezone: "Europe/Istanbul",
+            today: "2026-11-10",
+        }),
+    ).toEqual({
+        upper: null,
+        card: {
+            showResolveAction: false,
+            link: { requestId: 10, purpose: "single" },
+            restingUntil: null,
         },
+    });
+});
+
+test("partialReturnOpen and resting card placement pin both sides of plant-local midnight", () => {
+    const timezone = "Europe/Istanbul";
+    const startsAt = "2026-12-13T21:00:00Z";
+    const beforeMidnight = plantDay(
+        timezone,
+        0,
+        new Date("2026-12-14T20:59:59Z"),
     );
+    const atMidnight = plantDay(timezone, 0, new Date("2026-12-14T21:00:00Z"));
+    expect(beforeMidnight).toBe("2026-12-14");
+    expect(atMidnight).toBe("2026-12-15");
+    expect(partialReturnOpen(startsAt, timezone, beforeMidnight)).toBe(false);
+    expect(partialReturnOpen(startsAt, timezone, atMidnight)).toBe(true);
+
+    const restingToday = outage(4, {
+        effect: "reduced_capacity",
+        starts_at: startsAt,
+        available_dc_mw: 110,
+        open_loss_question: null,
+        open_loss_next_ask_on: "2026-12-21",
+        open_loss_answer_id: 77,
+    });
+    expect(
+        openLossPlacement(restingToday, {
+            propose: false,
+            hasCard: true,
+            timezone,
+            today: beforeMidnight,
+        }).card,
+    ).toEqual({
+        showResolveAction: false,
+        link: null,
+        restingUntil: "2026-12-21",
+    });
+    expect(
+        openLossPlacement(restingToday, {
+            propose: false,
+            hasCard: true,
+            timezone,
+            today: atMidnight,
+        }).card,
+    ).toEqual({
+        showResolveAction: true,
+        link: null,
+        restingUntil: "2026-12-21",
+    });
 });
 
 test("only a return for an active partial loss gets a return receipt", () => {

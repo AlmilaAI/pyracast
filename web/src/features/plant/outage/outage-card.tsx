@@ -99,6 +99,8 @@ export function OutageCard({
     tenantId,
     pendingLink,
     showResolveAction,
+    restingNote,
+    resolveLabel,
     timezone,
     direct,
     offered,
@@ -120,6 +122,8 @@ export function OutageCard({
     tenantId: number;
     pendingLink: ApprovalLink | null;
     showResolveAction: boolean;
+    restingNote?: string | null;
+    resolveLabel: string;
     timezone: string;
     direct: boolean;
     // Whether this card offers its proposal controls; they act only while nothing on the screen is being sent.
@@ -159,6 +163,7 @@ export function OutageCard({
             <OutagePeriod outage={outage} timezone={timezone} />
             <OutageEffect outage={outage} />
             {outage.notes && <p>{outage.notes}</p>}
+            {restingNote && <p className="fine">{restingNote}</p>}
             {configurationChanged && (
                 <Notice>{t("configurationChanged")}</Notice>
             )}
@@ -188,9 +193,7 @@ export function OutageCard({
                             disabled={!controls.acts}
                             onClick={() => onOpen("resolve")}
                         >
-                            {direct
-                                ? t("resolveOutage")
-                                : proposals("proposeResolution")}
+                            {resolveLabel}
                         </button>
                     )}
                 </div>

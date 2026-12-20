@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { routes } from "../src/lib/routes";
+import { deadline } from "../src/lib/saved/deadline";
+import {
+    writeDays,
+    type DaysAnswer as StoreDaysAnswer,
+} from "../src/lib/saved/store";
 import type { components } from "../src/lib/schema";
 import { instant } from "./support/test";
 import {
@@ -3204,13 +3209,29 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, open
         return rows;
     };
 
-    for (const [language, heading, baseLabel, affectedLabel] of [
-        ["en", "15-minute values", "Without full outage", "With full outage"],
+    for (const [
+        language,
+        heading,
+        baseLabel,
+        affectedLabel,
+        baseColumn,
+        affectedColumn,
+    ] of [
+        [
+            "en",
+            "15-minute values",
+            "Without full outage",
+            "With full outage",
+            "Without full outage (MWh)",
+            "With full outage (MWh)",
+        ],
         [
             "tr",
             "15 dakikalık değerler",
             "Tam kesinti olmadan",
             "Tam kesinti dahil",
+            "Tam kesinti olmadan (MWh)",
+            "Tam kesinti dahil (MWh)",
         ],
     ] as const) {
         const body = await savedPage(
@@ -3247,6 +3268,44 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, open
         expect(body).toContain(affectedLabel);
         expect(body).not.toContain("Left bar:");
         expect(body).not.toContain("Soldaki çubuk:");
+        // Each hour summary names both values in legend order as text (readable without colour).
+        const summaries =
+            body.match(
+                /<details class="hour-group"[^>]*>\s*<summary>[\s\S]*?<\/summary>/g,
+            ) ?? [];
+        expect(summaries).toHaveLength(24);
+        for (const summary of summaries) {
+            const firstIdx = summary.indexOf(`${baseLabel}:`);
+            const secondIdx = summary.indexOf(`${affectedLabel}:`);
+            expect(firstIdx).toBeGreaterThan(-1);
+            expect(secondIdx).toBeGreaterThan(firstIdx);
+        }
+        // Caption and three-column header appear once for the day, never repeated inside each open hour.
+        expect(body).not.toContain(`<caption>${heading}</caption>`);
+        expect(body.split(baseColumn).length - 1).toBe(1);
+        expect(body.split(affectedColumn).length - 1).toBe(1);
+        // Offline SVG outage bars overlap at identical x/width pairs with zero gap between quarters.
+        const focusedChart = body.split('<div class="focused-chart">').at(-1)!;
+        const rectBounds = (cls: string) =>
+            [
+                ...focusedChart.matchAll(
+                    new RegExp(
+                        `<rect class="${cls}" x="([0-9.]+)" y="[0-9.]+" width="([0-9.]+)"`,
+                        "g",
+                    ),
+                ),
+            ].map(([, x, width]) => ({ x: Number(x), width: Number(width) }));
+        const normalBars = rectBounds("energy");
+        const affectedBars = rectBounds("affected");
+        expect(normalBars).toHaveLength(8);
+        expect(affectedBars).toEqual(normalBars);
+        for (let idx = 0; idx < normalBars.length - 1; idx += 1) {
+            const current = normalBars[idx]!;
+            const next = normalBars[idx + 1]!;
+            expect(Math.abs(current.x + current.width - next.x)).toBeLessThan(
+                0.05,
+            );
+        }
         // Daylight hours (09:00-10:00 and 10:00-11:00) open by default; 22 night hours closed.
         const openGroups =
             body.match(/<details class="hour-group" open>/g) ?? [];
@@ -3254,55 +3313,163 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, open
         expect(openGroups).toHaveLength(2);
         expect(closedGroups).toHaveLength(22);
         // Never nest <details> inside <table>.
-        for (const tableHtml of body.match(/<table>[\s\S]*?<\/table>/g) ?? []) {
+        for (const tableHtml of body.match(/<table[\s\S]*?<\/table>/g) ?? []) {
             expect(tableHtml).not.toContain("<details");
         }
     }
 
-    // 100 and 104 forecast rows are accepted; 105 forecast rows are rejected.
-    for (const [date, timezone, startIso, count] of [
-        ["2026-10-25", "Europe/Berlin", "2026-10-24T22:00:00Z", 100],
-        ["2026-10-25", "Antarctica/Troll", "2026-10-24T22:00:00Z", 104],
-    ] as const) {
-        const body = await savedPage(
-            plantAddress("forecast", date),
-            copy({
-                plants: [plant({ readOn: "2026-10-26", timezone })],
-                days: [
-                    forecastDay(date, {
-                        timezone,
-                        rows: makeForecastQuarters(startIso, count),
-                    }),
-                ],
-            }),
-        );
-        expect(shownDay(body), `${timezone} ${count}`).toBe(date);
-        expect(tableRows(body)).toHaveLength(count);
-    }
+    // Write forecast days through the real saved-store boundary at 100, 104 and 105 rows,
+    // verify persisted records, and render the persisted 100- and 104-row days offline.
+    const writeWithRealStore = async (
+        db: SavedDatabase,
+        attemptedAt: number,
+        answerPayload: StoreDaysAnswer,
+    ) => {
+        const prevDb = globalThis.indexedDB;
+        const prevRange = globalThis.IDBKeyRange;
+        Object.assign(globalThis, {
+            indexedDB: db.indexedDB,
+            IDBKeyRange: db.IDBKeyRange,
+        });
+        try {
+            return await writeDays(
+                { user: 7, session: "tag-1" },
+                KEY,
+                attemptedAt,
+                answerPayload,
+                deadline(5_000),
+            );
+        } finally {
+            Object.assign(globalThis, {
+                indexedDB: prevDb,
+                IDBKeyRange: prevRange,
+            });
+        }
+    };
 
+    const attemptedAt = NOW - HOUR;
+    const storeDb = copy({
+        plants: [plant({ attemptedAt, refreshedAt: null })],
+        days: [],
+    });
+    const overLimitRows = Array.from({ length: 105 }, (_, idx) => ({
+        start: emitted(Date.parse("2026-10-24T00:00:00Z") + idx * (HOUR / 6)),
+        end: emitted(
+            Date.parse("2026-10-24T00:00:00Z") + (idx + 1) * (HOUR / 6),
+        ),
+        mwh: 0.1,
+        affected_mwh: null,
+    }));
+    const writtenBerlinAndTooMany = await writeWithRealStore(
+        storeDb,
+        attemptedAt,
+        {
+            name: "North field",
+            today: "2026-10-26",
+            timezone: "Europe/Berlin",
+            display_units: defaultDisplayUnits,
+            forecast: [
+                forecastDay("2026-10-25", {
+                    timezone: "Europe/Berlin",
+                    rows: makeForecastQuarters("2026-10-24T22:00:00Z", 100),
+                }),
+                forecastDay("2026-10-24", {
+                    timezone: "UTC",
+                    rows: overLimitRows,
+                }),
+            ],
+            production: [],
+        },
+    );
+    expect(writtenBerlinAndTooMany).toBe(true);
+    expect(storeDb.days()).toHaveLength(1);
+    const berlinBody = await savedPage(
+        plantAddress("forecast", "2026-10-25"),
+        storeDb,
+    );
+    expect(shownDay(berlinBody)).toBe("2026-10-25");
+    expect(tableRows(berlinBody)).toHaveLength(100);
+    const rejected105Body = await savedPage(
+        plantAddress("forecast", "2026-10-24"),
+        storeDb,
+    );
+    expect(shownDay(rejected105Body)).toBeUndefined();
+
+    const trollDb = copy({
+        plants: [plant({ attemptedAt, refreshedAt: null })],
+        days: [],
+    });
+    const writtenTroll = await writeWithRealStore(trollDb, attemptedAt, {
+        name: "North field",
+        today: "2026-10-26",
+        timezone: "Antarctica/Troll",
+        display_units: defaultDisplayUnits,
+        forecast: [
+            forecastDay("2026-10-25", {
+                timezone: "Antarctica/Troll",
+                rows: makeForecastQuarters("2026-10-24T22:00:00Z", 104),
+            }),
+            forecastDay("2026-10-24", {
+                timezone: "UTC",
+                rows: overLimitRows,
+            }),
+        ],
+        production: [],
+    });
+    expect(writtenTroll).toBe(true);
+    expect(trollDb.days()).toHaveLength(1);
+    const trollBody = await savedPage(
+        plantAddress("forecast", "2026-10-25"),
+        trollDb,
+    );
+    expect(shownDay(trollBody)).toBe("2026-10-25");
+    expect(tableRows(trollBody)).toHaveLength(104);
+
+    // Service worker also rejects an already-stored 105-row forecast day directly.
     const tooManyForecast = await savedPage(
         plantAddress("forecast", "2026-11-11"),
         copy({
             days: [
                 forecastDay("2026-11-11", {
                     timezone: "UTC",
-                    rows: Array.from({ length: 105 }, (_, idx) => ({
-                        start: emitted(
-                            Date.parse("2026-11-11T00:00:00Z") +
-                                idx * (HOUR / 6),
-                        ),
-                        end: emitted(
-                            Date.parse("2026-11-11T00:00:00Z") +
-                                (idx + 1) * (HOUR / 6),
-                        ),
-                        mwh: 0.1,
-                        affected_mwh: null,
-                    })),
+                    rows: overLimitRows,
                 }),
             ],
         }),
     );
     expect(shownDay(tooManyForecast)).toBeUndefined();
+
+    // Missing first quarter of a forecast day (skipFirst: true) keeps midnight anchored at 00:00-01:00 and incomplete.
+    const missingFirstForecastDb = copy({
+        plants: [plant({ attemptedAt, refreshedAt: null })],
+        days: [],
+    });
+    expect(
+        await writeWithRealStore(missingFirstForecastDb, attemptedAt, {
+            name: "North field",
+            today: "2026-11-11",
+            timezone: "UTC",
+            display_units: defaultDisplayUnits,
+            forecast: [
+                forecastDay("2026-11-11", {
+                    timezone: "UTC",
+                    rows: makeForecastQuarters("2026-11-11T00:00:00Z", 96, {
+                        skipFirst: true,
+                    }),
+                }),
+            ],
+            production: [],
+        }),
+    ).toBe(true);
+    const missingFirstForecast = await savedPage(
+        plantAddress("forecast", "2026-11-11"),
+        missingFirstForecastDb,
+    );
+    expect(missingFirstForecast).toContain(
+        '<span class="hour-label">00:00–01:00</span><span class="hour-total">—</span> <span class="hour-flag">Incomplete</span>',
+    );
+    expect(missingFirstForecast).not.toContain("00:15–01:15");
+    expect(tableRows(missingFirstForecast)).toHaveLength(95);
 
     // Missing first quarter of a production day still anchors hour groups on local day start (00:00-01:00).
     const missingFirstProd = await savedPage(

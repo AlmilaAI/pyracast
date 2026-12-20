@@ -17,6 +17,10 @@ test.skip(
     "Runs against a build whose saved figures are withdrawn.",
 );
 
+test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 const setting = "Open figures without a connection";
 const minute = 60_000;
 const daysPath = /\/api\/tenants\/\d+\/regions\/\d+\/plants\/\d+\/days\/$/;

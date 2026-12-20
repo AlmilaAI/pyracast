@@ -18,6 +18,10 @@ const turkishCatalogue = (body: string) =>
 const readingTexts = (namespace: string) => (body: string) =>
     body.includes(`("${namespace}")`);
 
+test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 // Every script is answered from the server; one that matches is held until `release`, or aborted,
 // and after `release` none is.
 async function interceptScript(
@@ -31,6 +35,10 @@ async function interceptScript(
     const settled = new Promise<void>((resolve) => (settle = resolve));
     let active = true;
     await page.route(chunks, async (route) => {
+        if (!active) {
+            await route.fallback();
+            return;
+        }
         const response = await route.fetch();
         const body = await response.text();
         if (active && matches(body)) {
@@ -716,6 +724,10 @@ test("a catalogue that cannot be loaded offers a retry that loads the page again
     await mockApi(page);
     let blocked = true;
     await page.route(chunks, async (route) => {
+        if (!blocked) {
+            await route.fallback();
+            return;
+        }
         const response = await route.fetch();
         const body = await response.text();
         if (blocked && englishCatalogue(body))
@@ -777,6 +789,9 @@ test("the open-loss prompt loads on demand on Forecast while Outages stays separ
                                   ends_at: null,
                                   pending_request_id: null,
                                   pending_return_request_id: null,
+                                  open_loss_question: "still_so",
+                                  open_loss_next_ask_on: null,
+                                  open_loss_answer_id: null,
                               },
                           ],
                 ),

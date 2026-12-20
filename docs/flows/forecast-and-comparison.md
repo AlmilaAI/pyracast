@@ -40,12 +40,14 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   stay visible (`0` for stops) with `scored=false` and empty differences, excluded from interval MAE, plan
   verdicts and costs; full-day stops omit daily error, and unknown-effect days report `outage_impact_unknown`
   while scoring unaffected intervals. Totals, differences, MAEs, sums, verdicts and `Daily comparison` use
-  `summary_decimals`; interval cells and sheets use `hourly_decimals`. Zero rounded margins tie. Forecast CSVs
-  export the shown view at `hourly_decimals` without trailing zeros. `PerformanceOutput` carries `display_units`.
+  `summary_decimals`; interval cells and sheets use `hourly_decimals`. Zero rounded margins tie everywhere;
+  daily head-to-head verdicts populate only in automatic mode. Forecast CSVs export the shown view at
+  `hourly_decimals` without trailing zeros. `PerformanceOutput` carries `display_units` so stale figures stay
+  hidden.
 - Comparison follows `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`): a 15-minute plant
   compares at quarters only when the issue has `"15"` and production has quarters, else at hours (summing
   quarters via `math.fsum` / 1 Wh grid, never splitting); hourly plants always use hours. Mixed ranges score at
-  hours so one interval labels range, list and workbook.
+  hours across cards, list and workbook.
 - Viewers see no money values; workspace administrators and support visits see modelled costs.
 - EPİAŞ First KGÜP compares plants in the market zone with confirmed meter basis and matching plant code
   against a forecast whose in-force version committed by the cutoff in `src/pyracast/plants/plan_source.py`.
@@ -55,7 +57,8 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 - Contradicted manual links mask automatic links until revoked; newer complete publications without common
   evidence block earlier totals; code mismatches show without comparison. Live and historical modes use a
   submitted plan only when the whole range lacks official hours; automatic and official leave gaps empty.
-- Plan comparison stays hourly on screen (below the quarter table on 15-minute days) and in Excel (separate
-  `First KGÜP` / `Submitted plan` sheet beside `15-minute comparison`, preserving live/retrospective provenance).
-  Market cutoff, submission and forecast times stay distinct; retrieval times and internal versions stay private.
+- Plan comparison stays hourly on screen (a plain-headed section above the quarter table on 15-minute days,
+  never interleaved) and in Excel (separate `First KGÜP` / `Submitted plan` sheet beside `15-minute
+  comparison`, preserving live/retrospective provenance). Market cutoff, submission and forecast times stay
+  distinct; retrieval times and internal versions stay private.
 - A recorded company plan never changes: repeats succeed, missing costs add once, all else conflicts.

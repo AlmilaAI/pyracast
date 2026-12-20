@@ -18,7 +18,9 @@ DEFAULT_FORECAST_INTERVAL_MINUTES = 60
 
 class HasForecastInterval(Protocol):
     @property
-    def forecast_interval_minutes(self) -> int: ...
+    @abstractmethod
+    def forecast_interval_minutes(self) -> int:
+        """Forecast interval of the plant in minutes."""
 
 
 def require_forecast_interval(resolution_minutes: int) -> int:

@@ -81,9 +81,9 @@ export function SettingsSection({
 }) {
     const t = useTranslations("PlantWorkspace");
     const csvFile = useTranslations("CsvFile");
-    const { manage: canManage, write: canEnterInverterCapacity } =
-        useWorkspaceCapabilities();
+    const { manage: canManage, write: canWrite } = useWorkspaceCapabilities();
     const editable = canManage && !region.edit_blocked_reason;
+    const intervalEditable = canWrite && !region.edit_blocked_reason;
     const labels = {
         configuration: t("technicalDetails"),
         sales: t("sales"),
@@ -112,15 +112,17 @@ export function SettingsSection({
                                 canManage ? region.edit_blocked_reason : null
                             }
                             editable={editable}
+                            showForecastInterval={!intervalEditable}
                             timezone={timezone}
                         />
-                        <ForecastIntervalSection
-                            plant={plant}
-                            scope={scope}
-                            editable={editable}
-                            onSaved={onSaved}
-                            onChanged={onChanged}
-                        />
+                        {intervalEditable && (
+                            <ForecastIntervalSection
+                                plant={plant}
+                                scope={scope}
+                                onSaved={onSaved}
+                                onChanged={onChanged}
+                            />
+                        )}
                         {editable && (
                             <PlantCode scope={scope} plantName={plant.name} />
                         )}
@@ -132,9 +134,7 @@ export function SettingsSection({
                                 }
                                 timezone={timezone}
                                 permitted={editable}
-                                canEnterInverterCapacity={
-                                    canEnterInverterCapacity
-                                }
+                                canEnterInverterCapacity={canWrite}
                             />
                         )}
                         <CsvDownload
@@ -208,83 +208,114 @@ function conflictPlant(error: unknown, id: number): Plant | null {
 function ForecastIntervalSection({
     plant,
     scope,
-    editable,
     onSaved,
     onChanged,
 }: {
     plant: Plant;
     scope: PlantScope;
-    editable: boolean;
     onSaved: (plant: Plant) => void;
     onChanged: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
     const serverValue = String(plant.forecast_interval_minutes);
     const serverKey = `${plant.id}:${serverValue}`;
-    const [choice, setChoice] = useState(() => ({
+    const [state, setState] = useState<{
+        base: string;
+        pendingKey: string | null;
+        value: string;
+        formKey: number;
+    }>(() => ({
         base: serverKey,
+        pendingKey: null,
         value: serverValue,
+        formKey: 0,
     }));
-    const selected = choice.base === serverKey ? choice.value : serverValue;
+    if (state.base !== serverKey) {
+        if (state.pendingKey === serverKey) {
+            setState({
+                base: serverKey,
+                pendingKey: null,
+                value: serverValue,
+                formKey: state.formKey,
+            });
+        } else {
+            setState({
+                base: serverKey,
+                pendingKey: null,
+                value: serverValue,
+                formKey: state.formKey + 1,
+            });
+        }
+    }
     return (
         <section className="panel">
             <h2>{t("forecastInterval")}</h2>
-            {editable ? (
-                <ActionForm
-                    submit={t("save")}
-                    onSubmit={async (data) => {
-                        const interval =
-                            formText(data, "forecast_interval_minutes") === "15"
-                                ? 15
-                                : 60;
-                        const saved = await api.put(
-                            "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast-interval/",
-                            {
-                                path: scope,
-                                body: { forecast_interval_minutes: interval },
-                            },
-                        );
-                        setChoice({
-                            base: serverKey,
-                            value: String(saved.forecast_interval_minutes),
-                        });
-                        onSaved(saved);
-                        return onChanged;
-                    }}
-                >
-                    <div className="form-grid">
-                        <Select
-                            label={t("forecastInterval")}
-                            name="forecast_interval_minutes"
-                            value={selected}
-                            onChange={(event) =>
-                                setChoice({
-                                    base: serverKey,
-                                    value: event.currentTarget.value,
-                                })
-                            }
-                        >
-                            <option value="60">
-                                {t("forecastIntervalHourly")}
-                            </option>
-                            <option value="15">
-                                {t("forecastIntervalQuarter")}
-                            </option>
-                        </Select>
-                    </div>
-                </ActionForm>
-            ) : (
-                <dl className="review-grid">
-                    <div>
-                        <dt>{t("forecastInterval")}</dt>
-                        <dd>
-                            {plant.forecast_interval_minutes === 15
-                                ? t("forecastIntervalQuarter")
-                                : t("forecastIntervalHourly")}
-                        </dd>
-                    </div>
-                </dl>
-            )}
+            <ActionForm
+                key={state.formKey}
+                submit={t("save")}
+                onSubmit={async (data) => {
+                    const interval =
+                        formText(data, "forecast_interval_minutes") === "15"
+                            ? 15
+                            : 60;
+                    const saved = await api.put(
+                        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast-interval/",
+                        {
+                            path: scope,
+                            body: { forecast_interval_minutes: interval },
+                        },
+                    );
+                    const savedValue = String(saved.forecast_interval_minutes);
+                    const savedKey = `${saved.id}:${savedValue}`;
+                    setState((current) => ({
+                        ...current,
+                        pendingKey: savedKey,
+                        value: savedValue,
+                    }));
+                    onSaved(saved);
+                    return async () => {
+                        try {
+                            await onChanged();
+                            setState((current) => ({
+                                ...current,
+                                base: savedKey,
+                                pendingKey: null,
+                                value: savedValue,
+                            }));
+                        } catch (error) {
+                            setState((current) =>
+                                current.pendingKey === savedKey
+                                    ? { ...current, pendingKey: null }
+                                    : current,
+                            );
+                            throw error;
+                        }
+                    };
+                }}
+            >
+                <div className="form-grid">
+                    <Select
+                        label={t("forecastInterval")}
+                        hideLabel
+                        name="forecast_interval_minutes"
+                        value={state.value}
+                        onChange={(event) => {
+                            const nextValue = event.currentTarget.value;
+                            setState((current) => ({
+                                ...current,
+                                value: nextValue,
+                            }));
+                        }}
+                    >
+                        <option value="60">
+                            {t("forecastIntervalHourly")}
+                        </option>
+                        <option value="15">
+                            {t("forecastIntervalQuarter")}
+                        </option>
+                    </Select>
+                </div>
+            </ActionForm>
         </section>
     );
 }
@@ -294,6 +325,7 @@ function PlantConfiguration({
     scope,
     blocked,
     editable,
+    showForecastInterval,
     timezone,
     onSaved,
     onChanged,
@@ -302,12 +334,19 @@ function PlantConfiguration({
     scope: PlantScope;
     blocked: Site["edit_blocked_reason"];
     editable: boolean;
+    showForecastInterval: boolean;
     timezone: string;
     onSaved: (plant: Plant) => void;
     onChanged: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
     const label = useLabel();
+    const intervalValue =
+        plant.forecast_interval_minutes === 15
+            ? t("forecastIntervalQuarter")
+            : t("forecastIntervalHourly");
+    const standaloneIntervalRow =
+        showForecastInterval && (!plant.parameters || editable);
     return (
         <section className="panel">
             <h2>{t("technicalDetails")}</h2>
@@ -326,10 +365,21 @@ function PlantConfiguration({
                     <RecordedDetails
                         plant={plant}
                         parameters={plant.parameters}
+                        forecastInterval={
+                            showForecastInterval ? intervalValue : undefined
+                        }
                     />
                 )
             ) : (
                 <Notice>{t("approvalDetailsRequired")}</Notice>
+            )}
+            {standaloneIntervalRow && (
+                <dl className="review-grid">
+                    <div>
+                        <dt>{t("forecastInterval")}</dt>
+                        <dd>{intervalValue}</dd>
+                    </div>
+                </dl>
             )}
         </section>
     );
@@ -598,11 +648,14 @@ function TechnicalDetails({
 function RecordedDetails({
     plant,
     parameters,
+    forecastInterval,
 }: {
     plant: Plant;
     parameters: Configuration;
+    forecastInterval?: string;
 }) {
     const t = useTranslations("PlantConfiguration");
+    const workspace = useTranslations("PlantWorkspace");
     const format = useFormat();
     const code = plant.market_code;
     const rows = [
@@ -624,6 +677,9 @@ function RecordedDetails({
                     : "acGeneration",
             ),
         ],
+        ...(forecastInterval
+            ? [[workspace("forecastInterval"), forecastInterval]]
+            : []),
     ];
     return (
         <dl className="review-grid">

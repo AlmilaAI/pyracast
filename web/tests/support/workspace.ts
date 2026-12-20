@@ -1638,4 +1638,7 @@ export async function openReminders(page: Page) {
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
         .click();
+    await page
+        .getByRole("region", { name: "Forecast email", exact: true })
+        .waitFor();
 }

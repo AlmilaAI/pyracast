@@ -86,6 +86,8 @@ export function ForecastSummary({
                                     scenario: scenario?.status ?? null,
                                     fetchedAt: collected,
                                     file: t("generation_file"),
+                                    resolutionMinutes:
+                                        result.resolution_minutes,
                                 })
                             }
                         />

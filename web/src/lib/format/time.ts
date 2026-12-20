@@ -107,15 +107,35 @@ export function formatDayMonth(locale: string, day: string): string {
     return date ? calendarDate(locale, date, "UTC", "long", false) : MISSING;
 }
 
+function isoDay(day: string): Date | null {
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? instant(`${day}T00:00:00Z`) : null;
+}
+
 export function formatDay(
     locale: string,
     day: string,
     month?: "short" | "long",
 ): string {
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(day)
-        ? instant(`${day}T00:00:00Z`)
-        : null;
+    const date = isoDay(day);
     return date ? calendarDate(locale, date, "UTC", month) : MISSING;
+}
+
+export function formatShortDay(
+    locale: string,
+    day: string,
+    referenceDay: string,
+): string {
+    const date = isoDay(day);
+    const reference = isoDay(referenceDay);
+    return date && reference
+        ? calendarDate(
+              locale,
+              date,
+              "UTC",
+              undefined,
+              day.slice(0, 4) !== referenceDay.slice(0, 4),
+          )
+        : MISSING;
 }
 
 export function formatDate(
@@ -283,4 +303,27 @@ export function intervalClock(
     return offsets.size > 1
         ? (value) => formatZonedClock(value, timeZone)
         : (value) => formatClock(value, timeZone);
+}
+
+// Local hour containing an instant in plant time, preserving its UTC offset across repeated DST hours.
+export function localHourBounds(
+    value: Instant,
+    timeZone: string,
+): {
+    starts_at: string;
+    ends_at: string;
+    startMs: number;
+    endMs: number;
+} | null {
+    const stamp = plantTimestamp(value, timeZone);
+    if (!stamp) return null;
+    const startMs = Date.parse(`${stamp.slice(0, 14)}00:00${stamp.slice(19)}`);
+    if (!Number.isFinite(startMs)) return null;
+    const endMs = startMs + 3_600_000;
+    return {
+        starts_at: new Date(startMs).toISOString(),
+        ends_at: new Date(endMs).toISOString(),
+        startMs,
+        endMs,
+    };
 }

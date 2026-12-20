@@ -157,6 +157,9 @@ export const activeOutage: Outage = {
     updated_at: "2026-11-09T08:00:00Z",
     pending_request_id: null,
     pending_return_request_id: null,
+    open_loss_question: null,
+    open_loss_next_ask_on: null,
+    open_loss_answer_id: null,
 };
 
 export async function serveOutages(page: Page, outages: Outage[]) {

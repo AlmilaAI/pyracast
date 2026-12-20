@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import type { Tenant } from "@/lib/api";
 import { api, buildUrl } from "@/lib/api/client";
@@ -7,9 +7,14 @@ import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import { cadence, useApiQuery, useRefresh } from "@/lib/api/query";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
 import { MISSING } from "@/lib/format/number";
+import { zoneLabel } from "@/lib/format/time";
 import { isPartial, type Effect } from "@/lib/outages";
 import { useFormat } from "@/lib/format/use-format";
 import {
+    groupByLocalHour,
+    hourTotalMwh,
+    intervalKey,
+    isQuarterInterval,
     qualityOf,
     revertOutcome,
     type RevertInterval,
@@ -24,7 +29,7 @@ import {
     formText,
 } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
-import { useRevertOutcomeText } from "@/ui/revert-outcome";
+import { useGroupRemovalText, useRevertOutcomeText } from "@/ui/revert-outcome";
 import type { DisplayUnits } from "@/ui/plant-units";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
@@ -37,6 +42,7 @@ import {
     useCanManageWorkspace,
     useWorkspaceCapabilities,
 } from "@/ui/workspace-access";
+import styles from "./quarter-review.module.css";
 
 type ChangeRequest = components["schemas"]["ChangeRequestOutput"];
 type IncidentKind = components["schemas"]["IncidentKindEnum"];
@@ -350,20 +356,85 @@ function Triage({ item }: { item: Summary }) {
     const t = useTranslations("ChangeRequests");
     const format = useFormat();
     const time = (value: string) => format.time(value, item.timezone);
+    const renderPeriod = () => {
+        if (item.kind !== "production" || !item.period_end) {
+            return (
+                <>
+                    <time dateTime={item.period_start}>
+                        {time(item.period_start)}
+                    </time>{" "}
+                    –{" "}
+                    {item.period_end ? (
+                        <time dateTime={item.period_end}>
+                            {time(item.period_end)}
+                        </time>
+                    ) : (
+                        t("ongoing")
+                    )}
+                </>
+            );
+        }
+        const startDate = format.date(item.period_start, item.timezone);
+        const endDate = format.date(item.period_end, item.timezone);
+        const startZone = zoneLabel(item.timezone, new Date(item.period_start));
+        const endZone = zoneLabel(item.timezone, new Date(item.period_end));
+        if (startDate === endDate && startZone === endZone) {
+            return (
+                <>
+                    <time dateTime={item.period_start}>
+                        {time(item.period_start)}
+                    </time>
+                    –
+                    <time dateTime={item.period_end}>
+                        {format.clock(item.period_end, item.timezone)}
+                    </time>{" "}
+                    ({startZone})
+                </>
+            );
+        }
+        if (startDate === endDate) {
+            return (
+                <>
+                    <time dateTime={item.period_start}>
+                        {format.zonedTime(item.period_start, item.timezone)}
+                    </time>{" "}
+                    –{" "}
+                    <time dateTime={item.period_end}>
+                        {format.zonedClock(item.period_end, item.timezone)}
+                    </time>
+                </>
+            );
+        }
+        if (startZone === endZone) {
+            return (
+                <>
+                    <time dateTime={item.period_start}>
+                        {time(item.period_start)}
+                    </time>{" "}
+                    –{" "}
+                    <time dateTime={item.period_end}>
+                        {time(item.period_end)}
+                    </time>{" "}
+                    ({startZone})
+                </>
+            );
+        }
+        return (
+            <>
+                <time dateTime={item.period_start}>
+                    {format.zonedTime(item.period_start, item.timezone)}
+                </time>{" "}
+                –{" "}
+                <time dateTime={item.period_end}>
+                    {format.zonedTime(item.period_end, item.timezone)}
+                </time>
+            </>
+        );
+    };
     return (
         <>
             <p>
-                <time dateTime={item.period_start}>
-                    {time(item.period_start)}
-                </time>{" "}
-                –{" "}
-                {item.period_end ? (
-                    <time dateTime={item.period_end}>
-                        {time(item.period_end)}
-                    </time>
-                ) : (
-                    t("ongoing")
-                )}
+                {renderPeriod()}
                 {item.kind === "production" &&
                     ` · ${t("intervals", { count: item.item_count })}`}
             </p>
@@ -514,6 +585,22 @@ function RequestDetail({
             <Heading className="inbox-detail-title" ref={heading} tabIndex={-1}>
                 {t("details")}
             </Heading>
+            {item && Heading === "h2" && item.kind === "production" && (
+                <div className={styles.meta}>
+                    <div className="section-heading">
+                        <p className="eyebrow">{item.plant_name}</p>
+                        <StatusTag
+                            group="ChangeRequestStatus"
+                            value={item.status}
+                        />
+                    </div>
+                    <p>
+                        {t("submitter", { name: item.proposed_by.name })}
+                        {item.former_member ? ` · ${t("formerMember")}` : ""}
+                    </p>
+                    <Triage item={item} />
+                </div>
+            )}
             {resource.loading && <p role="status">{t("loading")}</p>}
             {resource.error && <Notice error>{resource.error}</Notice>}
             {state.status === "error" &&
@@ -550,19 +637,27 @@ function RequestDetail({
                     {item.reason && (
                         <p className="submission-reason">{item.reason}</p>
                     )}
-                    {item.production_items.map((row) => (
-                        <ProductionProposal
-                            key={row.id}
-                            heading={proposalHeading}
-                            row={row}
+                    {item.production_items.some(isQuarterInterval) ? (
+                        <QuarterProductionReview
+                            items={item.production_items}
                             units={item.display_units}
                             timezone={item.timezone}
-                            closed={
-                                item.status === "approved" ||
-                                item.status === "rejected"
-                            }
                         />
-                    ))}
+                    ) : (
+                        item.production_items.map((row) => (
+                            <ProductionProposal
+                                key={row.id}
+                                heading={proposalHeading}
+                                row={row}
+                                units={item.display_units}
+                                timezone={item.timezone}
+                                closed={
+                                    item.status === "approved" ||
+                                    item.status === "rejected"
+                                }
+                            />
+                        ))
+                    )}
                     {item.incident && (
                         <IncidentProposal
                             heading={proposalHeading}
@@ -703,6 +798,446 @@ function RequestDetail({
                 </>
             )}
         </section>
+    );
+}
+
+type ProductionItem = ChangeRequest["production_items"][number];
+
+function singleExactRevertOf(row: ProductionItem): RevertInterval | null {
+    return row.action === "revert" &&
+        row.revert_effective?.intervals.length === 1 &&
+        Date.parse(row.revert_effective.intervals[0]!.starts_at) ===
+            Date.parse(row.starts_at) &&
+        Date.parse(row.revert_effective.intervals[0]!.ends_at) ===
+            Date.parse(row.ends_at)
+        ? row.revert_effective.intervals[0]!
+        : null;
+}
+
+function requestedReadingOf(
+    row: ProductionItem,
+): Pick<Reading, "energy_mwh" | "quality" | "source_kind"> | null {
+    if (row.action === "set") return row.proposed;
+    const exact = singleExactRevertOf(row);
+    if (exact) {
+        return {
+            energy_mwh: exact.energy_mwh,
+            quality: exact.quality,
+            source_kind:
+                exact.source_kind === "earlier_entered"
+                    ? "manual"
+                    : "settlement_injection",
+        };
+    }
+    return row.revert_effective ? null : row.proposed;
+}
+
+function QuarterProductionReview({
+    items,
+    units,
+    timezone,
+}: {
+    items: readonly ProductionItem[];
+    units: DisplayUnits;
+    timezone: string;
+}) {
+    const t = useTranslations("ChangeRequests");
+    const words = useTranslations("CsvFile.words");
+    const format = useFormat();
+    const label = useLabel();
+    const revertText = useRevertOutcomeText(units);
+    const groupRemoval = useGroupRemovalText(units);
+    const reviewId = useId();
+    const [toggled, setToggled] = useState<ReadonlySet<string>>(
+        () => new Set(),
+    );
+
+    const groups = groupByLocalHour(items, timezone).map((group) => ({
+        key: group.key,
+        hour: group.hour,
+        rows: group.items,
+    }));
+
+    const time = format.intervals(
+        timezone,
+        [
+            ...groups.map((group) => group.hour),
+            ...items.flatMap((row) => [
+                row,
+                ...(row.provider_intervals ?? []),
+                ...(row.revert_effective?.intervals ?? []),
+            ]),
+        ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),
+    );
+    const intervalLabel = (bounds: { starts_at: string; ends_at: string }) =>
+        `${time(bounds.starts_at)}–${time(bounds.ends_at)}`;
+    const transitionText = (from: number | null, to: number | null) => {
+        if (from != null && to != null)
+            return `${format.hourly(from, units)} → ${format.hourlyQuantity(to, units)}`;
+        if (from == null && to != null)
+            return `${MISSING} → ${format.hourlyQuantity(to, units)}`;
+        if (from != null && to == null)
+            return `${format.hourlyQuantity(from, units)} → ${MISSING}`;
+        return MISSING;
+    };
+    const qualityText = (quality: string) =>
+        quality === "mixed"
+            ? words("mixed")
+            : label("ObservationQuality", qualityOf(quality));
+    const defaultOpen = groups.length <= 2;
+    const toggle = (key: string) =>
+        setToggled((current) => {
+            const next = new Set(current);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+
+    return (
+        <div className={styles.hourList}>
+            {groups.map((group, index) => {
+                const hourLabel = intervalLabel(group.hour);
+                const isGroupRemoval =
+                    group.rows.length >= 2 &&
+                    group.rows.every((row) => row.action === "revert");
+                if (isGroupRemoval) {
+                    const seen = new Map<string, RevertInterval>();
+                    let hasOutcome = false;
+                    for (const row of group.rows) {
+                        if (row.revert_effective != null) {
+                            hasOutcome = true;
+                            for (const entry of row.revert_effective
+                                .intervals) {
+                                const entryKey = intervalKey(entry);
+                                if (!seen.has(entryKey))
+                                    seen.set(entryKey, entry);
+                            }
+                        }
+                    }
+                    const restored = [...seen.values()].sort(
+                        (a, b) =>
+                            Date.parse(a.starts_at) - Date.parse(b.starts_at),
+                    );
+                    const outcome = hasOutcome
+                        ? revertOutcome(
+                              { intervals: restored, token: "" },
+                              group.hour,
+                          )
+                        : revertOutcome(
+                              null,
+                              group.hour,
+                              group.rows[0]?.proposed,
+                          );
+                    const anyChanged = group.rows.some(
+                        (row) =>
+                            row.baseline_energy_mwh !==
+                                (row.current?.energy_mwh ?? null) ||
+                            row.baseline_source_kind !==
+                                (row.current?.source_kind ?? ""),
+                    );
+                    const warnings = group.rows.flatMap(
+                        (row) => row.warnings ?? [],
+                    );
+                    return (
+                        <div className={styles.hourGroup} key={group.key}>
+                            <div className={styles.removalBody}>
+                                <p className={styles.removalLine}>
+                                    {groupRemoval.summary(
+                                        hourLabel,
+                                        group.rows.length,
+                                        outcome,
+                                        intervalLabel,
+                                    )}
+                                </p>
+                                {anyChanged && (
+                                    <Notice>{t("currentChanged")}</Notice>
+                                )}
+                                {warnings.map((warning) => (
+                                    <Notice
+                                        key={`${warning.code}:${warning.starts_at}`}
+                                    >
+                                        {t("providerHourIncomplete", {
+                                            start: format.zonedTime(
+                                                warning.starts_at,
+                                                timezone,
+                                            ),
+                                            end: format.zonedTime(
+                                                warning.ends_at,
+                                                timezone,
+                                            ),
+                                        })}
+                                    </Notice>
+                                ))}
+                            </div>
+                        </div>
+                    );
+                }
+
+                const open = defaultOpen
+                    ? !toggled.has(group.key)
+                    : toggled.has(group.key);
+                const panelId = `${reviewId}-h${index}`;
+                const currentTotal = hourTotalMwh(
+                    group.hour.startMs,
+                    group.hour.endMs,
+                    group.rows.map((row) => ({
+                        starts_at: row.starts_at,
+                        ends_at: row.ends_at,
+                        energy_mwh: row.current?.energy_mwh ?? null,
+                        quality: row.current?.quality,
+                    })),
+                );
+                const requestedTotal = hourTotalMwh(
+                    group.hour.startMs,
+                    group.hour.endMs,
+                    group.rows.map((row) => {
+                        const req = requestedReadingOf(row);
+                        return {
+                            starts_at: row.starts_at,
+                            ends_at: row.ends_at,
+                            energy_mwh: req?.energy_mwh ?? null,
+                            quality: req?.quality,
+                        };
+                    }),
+                );
+                let cursor = group.hour.startMs;
+                let tilesHour = true;
+                for (const row of group.rows) {
+                    const startMs = Date.parse(row.starts_at);
+                    const endMs = Date.parse(row.ends_at);
+                    if (
+                        startMs !== cursor ||
+                        endMs <= cursor ||
+                        endMs > group.hour.endMs
+                    ) {
+                        tilesHour = false;
+                        break;
+                    }
+                    cursor = endMs;
+                }
+                tilesHour = tilesHour && cursor === group.hour.endMs;
+                const showTotal =
+                    tilesHour || currentTotal != null || requestedTotal != null;
+                const providerIntervals = new Map<
+                    string,
+                    NonNullable<ProductionItem["provider_intervals"]>[number]
+                >();
+                for (const row of group.rows) {
+                    for (const entry of row.provider_intervals ?? []) {
+                        const entryKey = intervalKey(entry);
+                        if (!providerIntervals.has(entryKey))
+                            providerIntervals.set(entryKey, entry);
+                    }
+                }
+
+                return (
+                    <div className={styles.hourGroup} key={group.key}>
+                        <button
+                            type="button"
+                            className={styles.hourToggle}
+                            aria-expanded={open}
+                            aria-controls={panelId}
+                            onClick={() => toggle(group.key)}
+                        >
+                            <span className={styles.hourHeading}>
+                                <span
+                                    className={styles.chevron}
+                                    aria-hidden="true"
+                                >
+                                    {open ? "▾" : "▸"}
+                                </span>
+                                <span>{hourLabel}</span>
+                            </span>
+                            {showTotal && (
+                                <span className={styles.hourTotal}>
+                                    {t("hourTotal")}:{" "}
+                                    <strong>
+                                        {transitionText(
+                                            currentTotal,
+                                            requestedTotal,
+                                        )}
+                                    </strong>
+                                </span>
+                            )}
+                        </button>
+                        {open && (
+                            <div id={panelId}>
+                                <ul className={styles.quarterList}>
+                                    {group.rows.map((row) => {
+                                        const req = requestedReadingOf(row);
+                                        const outcome =
+                                            row.action === "revert"
+                                                ? revertOutcome(
+                                                      row.revert_effective,
+                                                      row,
+                                                      row.proposed,
+                                                  )
+                                                : null;
+                                        const diffs: string[] = [];
+                                        if (row.action === "revert") {
+                                            diffs.push(t("revert"));
+                                            if (outcome)
+                                                diffs.push(
+                                                    revertText(
+                                                        outcome,
+                                                        intervalLabel,
+                                                    ),
+                                                );
+                                        }
+                                        if (
+                                            row.current &&
+                                            req &&
+                                            row.current.quality !== req.quality
+                                        ) {
+                                            diffs.push(
+                                                `${qualityText(row.current.quality)} → ${qualityText(req.quality)}`,
+                                            );
+                                        } else if (
+                                            !row.current &&
+                                            req &&
+                                            req.quality !== "valid"
+                                        ) {
+                                            diffs.push(
+                                                qualityText(req.quality),
+                                            );
+                                        }
+                                        const curSource = row.current
+                                            ? row.current.source_kind ===
+                                              "manual"
+                                                ? "manual"
+                                                : "provider"
+                                            : null;
+                                        const reqSource = req
+                                            ? req.source_kind === "manual"
+                                                ? "manual"
+                                                : "provider"
+                                            : null;
+                                        if (
+                                            curSource &&
+                                            reqSource &&
+                                            curSource !== reqSource
+                                        ) {
+                                            diffs.push(
+                                                `${curSource === "manual" ? t("manual") : t("provider")} → ${reqSource === "manual" ? t("manual") : t("provider")}`,
+                                            );
+                                        }
+                                        const baselineChanged =
+                                            row.baseline_energy_mwh !==
+                                                (row.current?.energy_mwh ??
+                                                    null) ||
+                                            row.baseline_source_kind !==
+                                                (row.current?.source_kind ??
+                                                    "");
+                                        if (baselineChanged) {
+                                            diffs.push(
+                                                `${t("atSubmission")}: ${row.baseline_energy_mwh === null ? t("noReading") : format.hourlyQuantity(row.baseline_energy_mwh, units)}`,
+                                            );
+                                        }
+                                        return (
+                                            <li
+                                                className={styles.quarterRow}
+                                                key={row.id}
+                                            >
+                                                <div
+                                                    className={
+                                                        styles.quarterMain
+                                                    }
+                                                >
+                                                    <span
+                                                        className={
+                                                            styles.quarterTime
+                                                        }
+                                                    >
+                                                        {intervalLabel(row)}
+                                                    </span>
+                                                    <span
+                                                        className={
+                                                            styles.quarterValues
+                                                        }
+                                                    >
+                                                        {transitionText(
+                                                            row.current
+                                                                ?.energy_mwh ??
+                                                                null,
+                                                            req?.energy_mwh ??
+                                                                null,
+                                                        )}
+                                                    </span>
+                                                </div>
+                                                {diffs.length > 0 && (
+                                                    <p
+                                                        className={
+                                                            styles.quarterDiff
+                                                        }
+                                                    >
+                                                        {diffs.join(" · ")}
+                                                    </p>
+                                                )}
+                                                {baselineChanged && (
+                                                    <Notice>
+                                                        {t("currentChanged")}
+                                                    </Notice>
+                                                )}
+                                                {(row.warnings ?? []).map(
+                                                    (warning) => (
+                                                        <Notice
+                                                            key={`${warning.code}:${warning.starts_at}`}
+                                                        >
+                                                            {t(
+                                                                "providerHourIncomplete",
+                                                                {
+                                                                    start: format.zonedTime(
+                                                                        warning.starts_at,
+                                                                        timezone,
+                                                                    ),
+                                                                    end: format.zonedTime(
+                                                                        warning.ends_at,
+                                                                        timezone,
+                                                                    ),
+                                                                },
+                                                            )}
+                                                        </Notice>
+                                                    ),
+                                                )}
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                                {providerIntervals.size > 0 && (
+                                    <div className={styles.hourMeta}>
+                                        <details>
+                                            <summary>
+                                                {t("automaticIntervals")}
+                                            </summary>
+                                            <ul>
+                                                {[
+                                                    ...providerIntervals.values(),
+                                                ].map((interval) => (
+                                                    <li
+                                                        key={intervalKey(
+                                                            interval,
+                                                        )}
+                                                    >
+                                                        {intervalLabel(
+                                                            interval,
+                                                        )}
+                                                        :{" "}
+                                                        {format.hourlyQuantity(
+                                                            interval.energy_mwh,
+                                                            units,
+                                                        )}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </details>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                );
+            })}
+        </div>
     );
 }
 

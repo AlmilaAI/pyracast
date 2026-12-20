@@ -177,4 +177,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("regions", "0013_region_purge_not_before"),
     ("hosted_weather", "0017_satellite_backfill_usage"),
     ("incidents", "0011_outage_reference_state"),
+    ("incidents", "0012_open_loss_answer"),
 )

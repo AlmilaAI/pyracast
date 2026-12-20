@@ -1436,3 +1436,256 @@ def test_plant_days_serves_plant_quarter_interval_with_fallback_and_schema_bound
     schemas = schema["components"]["schemas"]
     assert schemas["ForecastDayOutput"]["properties"]["rows"]["maxItems"] == 104
     assert schemas["SavedProductionDayOutput"]["properties"]["rows"]["maxItems"] == 104
+
+
+@pytest.mark.parametrize(
+    ("timezone_name", "dst_day", "expected_hours", "expected_quarters", "expected_offsets"),
+    [
+        ("Europe/Berlin", date(2026, 3, 29), 23, 92, ("UTC+1", "UTC+2")),
+        ("Europe/Berlin", date(2026, 10, 25), 25, 100, ("UTC+2", "UTC+1")),
+        ("Antarctica/Troll", date(2026, 10, 25), 26, 104, None),
+    ],
+)
+def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
+    monkeypatch: pytest.MonkeyPatch,
+    timezone_name: str,
+    dst_day: date,
+    expected_hours: int,
+    expected_quarters: int,
+    expected_offsets: tuple[str, str] | None,
+) -> None:
+    from io import BytesIO
+    from zoneinfo import ZoneInfo
+
+    from openpyxl import load_workbook
+
+    from pyracast.notifications.models import NotificationDelivery
+    from pyracast.notifications.operations import configure_reminders
+    from pyracast.notifications.preparation import compose
+    from pyracast.notifications.presentation import present_report
+    from pyracast.notifications.scheduler import enqueue_due
+    from pyracast.notifications.workbook import build_workbook
+    from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueOrigin
+    from pyracast.plants.operations import set_plant_forecast_interval
+    from tests.support.method_issues import capacity_of, enroll
+    from tests.support.notifications import member_set
+
+    system, plant = make_plant(monkeypatch)
+    Region.objects.filter(pk=system.region.pk).update(
+        timezone=timezone_name, approved_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    )
+    SiteBinding.objects.filter(pk=system.binding.pk).update(timezone=timezone_name)
+    assert plant.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+        timezone=timezone_name
+    )
+    system.region.timezone = timezone_name
+    system.binding.timezone = timezone_name
+    plant.refresh_from_db()
+
+    facts = enroll(system, plant, monkeypatch, at=datetime(2026, 1, 10, 9, 0, tzinfo=UTC))
+    set_plant_forecast_interval(
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 15
+    )
+
+    start, end = local_day_bounds(dst_day, timezone_name)
+    step_15 = timedelta(minutes=15)
+    step_60 = timedelta(hours=1)
+    assert (end - start) // step_15 == expected_quarters
+    assert (end - start) // step_60 == expected_hours
+
+    quarter_intervals = [
+        {
+            "start": (start + idx * step_15).isoformat(),
+            "end": (start + (idx + 1) * step_15).isoformat(),
+            "mean_power_mw": round(1.0 + (idx % 4) * 0.2, 4),
+            "energy_mwh": round(0.25 + (idx % 4) * 0.05, 4),
+            "partial_energy_mwh": round(0.25 + (idx % 4) * 0.05, 4),
+            "coverage_fraction": 1.0,
+            "complete": True,
+        }
+        for idx in range(expected_quarters)
+    ]
+    hourly_intervals = [
+        {
+            "start": (start + hour * step_60).isoformat(),
+            "end": (start + (hour + 1) * step_60).isoformat(),
+            "mean_power_mw": 1.3,
+            "energy_mwh": 1.3,
+            "partial_energy_mwh": 1.3,
+            "coverage_fraction": 1.0,
+            "complete": True,
+        }
+        for hour in range(expected_hours)
+    ]
+    total_energy = round(expected_hours * 1.3, 4)
+    daylight = {
+        "windows": [{"start": start.isoformat(), "end": end.isoformat()}],
+        "complete": True,
+        "energy_mwh": total_energy,
+        "partial_energy_mwh": total_energy,
+        "coverage_fraction": 1.0,
+        "status": "normal",
+        "sunrise": start.isoformat(),
+        "sunset": end.isoformat(),
+    }
+    base_payload: dict[str, object] = {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "complete": True,
+        "energy_mwh": total_energy,
+        "daylight": daylight,
+        "provenance": {"series": ForecastSeries.OPEN_BLEND_V2.value},
+        "limit_mw": 100.0,
+        "factor": 1.0,
+        "configuration": {},
+        "model_version": ForecastSeries.OPEN_BLEND_V2.value,
+        "quality_flags": [],
+    }
+    slot_at = start - timedelta(hours=3)
+    MethodIssue.objects.create(
+        plant_id=plant.pk,
+        capacity=capacity_of(plant),
+        facts=facts,
+        configuration_id=plant.current_configuration_id,
+        target_date=dst_day,
+        slot_at=slot_at,
+        reference_at=slot_at,
+        issued_at=slot_at,
+        cutoff_at=start + timedelta(hours=16),
+        version=ForecastSeries.OPEN_BLEND_V2,
+        mode="paid",
+        status="issued",
+        origin=MethodIssueOrigin.LIVE,
+        payloads={
+            "60": {**base_payload, "resolution_minutes": 60, "intervals": hourly_intervals},
+            "15": {**base_payload, "resolution_minutes": 15, "intervals": quarter_intervals},
+        },
+        outage_scenarios={"60": None, "15": None},
+        steps=[
+            {"start": row["start"], "end": row["end"], "power_mw": row["mean_power_mw"]}
+            for row in hourly_intervals
+        ],
+        inputs={
+            "site": {
+                "latitude": float(facts.latitude),
+                "longitude": float(facts.longitude),
+                "timezone": timezone_name,
+            },
+            "as_of": slot_at.isoformat(),
+            "weather_ids": [],
+            "meter_snapshot_ids": [],
+        },
+    )
+
+    read_now = start + timedelta(hours=12)
+    monkeypatch.setattr(timezone, "now", lambda: read_now)
+    client = client_for(system.member)
+
+    # 1. Real forecast reader (GET .../forecast/ omitting resolution_minutes)
+    forecast_response = client.get(
+        plant_path(system, plant, "forecast"),
+        {"date": dst_day.isoformat()},
+    )
+    assert forecast_response.status_code == 200, forecast_response.content
+    forecast_body = cast(dict[str, Any], forecast_response.json())
+    result = cast(dict[str, Any], forecast_body["result"])
+    assert result["resolution_minutes"] == 15
+    forecast_rows = cast(list[dict[str, Any]], result["intervals"])
+    assert len(forecast_rows) == expected_quarters
+    assert datetime.fromisoformat(forecast_rows[0]["start"]) == start
+    assert datetime.fromisoformat(forecast_rows[-1]["end"]) == end
+
+    # 2. Real saved-day reader (GET .../days/)
+    days_body = days_of(system, plant)
+    saved_day = by_date(days_body["forecast"])[dst_day]
+    saved_rows = cast(list[dict[str, Any]], saved_day["rows"])
+    assert len(saved_rows) == expected_quarters
+    assert [
+        (datetime.fromisoformat(r["start"]), datetime.fromisoformat(r["end"])) for r in saved_rows
+    ] == [
+        (datetime.fromisoformat(r["start"]), datetime.fromisoformat(r["end"]))
+        for r in forecast_rows
+    ]
+    assert [r["mwh"] for r in saved_rows] == [r["energy_mwh"] for r in forecast_rows]
+
+    zone = ZoneInfo(timezone_name)
+    if expected_quarters == 92:
+        local_hours = {datetime.fromisoformat(r["start"]).astimezone(zone).hour for r in saved_rows}
+        assert 2 not in local_hours
+    elif expected_quarters == 100:
+        repeated = [
+            datetime.fromisoformat(r["start"]).astimezone(zone)
+            for r in saved_rows
+            if datetime.fromisoformat(r["start"]).astimezone(zone).hour == 2
+        ]
+        assert len(repeated) == 8
+        assert [stamp.utcoffset() for stamp in repeated[:4]] == [timedelta(hours=2)] * 4
+        assert [stamp.utcoffset() for stamp in repeated[4:]] == [timedelta(hours=1)] * 4
+    else:
+        repeated_troll = [
+            datetime.fromisoformat(r["start"]).astimezone(zone)
+            for r in saved_rows
+            if datetime.fromisoformat(r["start"]).astimezone(zone).hour in (1, 2)
+        ]
+        assert len(repeated_troll) == 16
+        assert [stamp.utcoffset() for stamp in repeated_troll[:8]] == [timedelta(hours=2)] * 8
+        assert [stamp.utcoffset() for stamp in repeated_troll[8:]] == [timedelta(0)] * 8
+
+    # 3. Real morning-mail composition + workbook agreement for the Berlin clock-change cases
+    if expected_offsets is not None:
+        configure_reminders(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
+            language="en",
+            enabled=True,
+            recipients=["admin@example.com"],
+            times=["09:00"],
+            now=slot_at,
+        )
+        mail_slot = datetime(
+            dst_day.year, dst_day.month, dst_day.day, 9, 0, tzinfo=zone
+        ).astimezone(UTC)
+        delivery_ids = enqueue_due(mail_slot)
+        delivery = NotificationDelivery.objects.get(pk=delivery_ids[0])
+        prepared = compose(delivery, mail_slot)
+        report = present_report(prepared.context, prepared_at=mail_slot, stale=False)
+        report_day = next(day for day in report.days if day.day == dst_day)
+        assert len(report_day.intervals) == expected_hours
+        assert len(report_day.quarter_intervals) == expected_quarters
+        assert [(row.start, row.end) for row in report_day.quarter_intervals] == [
+            (datetime.fromisoformat(r["start"]), datetime.fromisoformat(r["end"]))
+            for r in saved_rows
+        ]
+        wb = load_workbook(BytesIO(build_workbook(report)))
+        sheet = wb.active
+        assert sheet is not None
+        a_col = [sheet.cell(r, 1).value for r in range(1, sheet.max_row + 1)]
+        hourly_r = a_col.index("Hourly values") + 1
+        quarter_r = a_col.index("15-minute values") + 1
+        hourly_sheet_rows = [
+            r
+            for r in range(hourly_r + 1, quarter_r)
+            if isinstance(sheet.cell(r, 1).value, datetime)
+            and isinstance(sheet.cell(r, 2).value, datetime)
+        ]
+        quarter_sheet_rows = [
+            r
+            for r in range(quarter_r + 1, sheet.max_row + 1)
+            if isinstance(sheet.cell(r, 1).value, datetime)
+            and isinstance(sheet.cell(r, 2).value, datetime)
+        ]
+        assert len(hourly_sheet_rows) == expected_hours
+        assert len(quarter_sheet_rows) == expected_quarters
+        formats = {sheet.cell(r, 1).number_format for r in quarter_sheet_rows}
+        for offset in expected_offsets:
+            assert f'hh:mm"\n{offset}"' in formats
+        if expected_quarters == 100:
+            two_am_formats = [
+                sheet.cell(r, 1).number_format
+                for r in quarter_sheet_rows
+                if cast(datetime, sheet.cell(r, 1).value).hour == 2
+            ]
+            assert two_am_formats == ['hh:mm"\nUTC+2"'] * 4 + ['hh:mm"\nUTC+1"'] * 4

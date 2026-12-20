@@ -3325,6 +3325,9 @@ msgstr "Açık sorunlar"
 msgid "Open incidents on stopped official units"
 msgstr "Durdurulmuş resmî birimlerdeki açık olaylar"
 
+msgid "Open loss confirmed as ongoing"
+msgstr "Açık kaybın sürdüğü onaylandı"
+
 msgid "Open market collection incidents"
 msgstr "Açık piyasa toplama sorunları"
 

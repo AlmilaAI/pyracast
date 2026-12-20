@@ -299,6 +299,21 @@ export function savedDatabase(
                     writable();
                     return request(() => entries().clear());
                 },
+                delete: (target: Key | KeyRange) => {
+                    writable();
+                    return request(() => {
+                        if (target instanceof KeyRange) {
+                            for (const [encoded, entry] of [
+                                ...entries().entries(),
+                            ]) {
+                                if (target.includes(entry.key))
+                                    entries().delete(encoded);
+                            }
+                        } else {
+                            entries().delete(JSON.stringify(target));
+                        }
+                    });
+                },
                 put: (value: unknown, key?: Key) => {
                     writable();
                     return request(() => putInto(working, name, value, key));

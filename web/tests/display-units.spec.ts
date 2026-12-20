@@ -772,7 +772,7 @@ for (const { language, width, height } of MATRIX) {
         );
         await expect(energyInput).toHaveValue(tr ? "123,456" : "123.456");
         await expect(
-            page.getByText(tr ? "= 0,123\u00a0MWh" : "= 0.123\u00a0MWh"),
+            page.getByText(tr ? "= 0,123456\u00a0MWh" : "= 0.123456\u00a0MWh"),
         ).toBeVisible();
         await expect(
             page.getByText(
@@ -979,6 +979,10 @@ for (const { language, width, height } of MATRIX) {
                 status: "active",
                 revision: 1,
                 pending_request_id: null,
+                pending_return_request_id: null,
+                open_loss_question: "still_so",
+                open_loss_next_ask_on: null,
+                open_loss_answer_id: null,
             },
         ];
 
@@ -1001,6 +1005,10 @@ for (const { language, width, height } of MATRIX) {
                     status: "active",
                     revision: 1,
                     pending_request_id: null,
+                    pending_return_request_id: null,
+                    open_loss_question: "still_so",
+                    open_loss_next_ask_on: null,
+                    open_loss_answer_id: null,
                 };
                 outages.push(created);
                 return route.fulfill({ status: 201, json: created });
@@ -2552,7 +2560,7 @@ test("production editor preserves exact MWh on quality-only direct save and view
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     const input = page.getByLabel(/Actual production for .* \(kWh\)/);
     await expect(input).toHaveValue("1.005");
-    await expect(page.getByText("= 0.00100\u00a0MWh")).toBeVisible();
+    await expect(page.getByText("= 0.001005\u00a0MWh")).toBeVisible();
     await page.getByLabel("Status").selectOption("curtailed");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => directBodies.length).toBe(1);
@@ -2764,7 +2772,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     const input = page.getByLabel(/Actual production for .* \(kWh\)/);
     await expect(input).toHaveValue("123.456");
-    await expect(page.getByText("= 0.123\u00a0MWh")).toBeVisible();
+    await expect(page.getByText("= 0.123456\u00a0MWh")).toBeVisible();
 
     // Background plant poll changes tier from 800 kW (0 dec) to 30 kW (1 dec) within kWh
     livePlant = { ...ROOF_800_PLANT, display_units: unlicensed30KwUnits };

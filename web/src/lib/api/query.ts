@@ -106,6 +106,7 @@ type Polling = {
     poll?: number | false;
     enabled?: boolean;
     pauseAutomaticRefresh?: boolean;
+    cacheKey?: readonly unknown[];
 };
 
 export function answered<T>(read: () => Promise<Fetched<T>>) {
@@ -198,13 +199,19 @@ async function withSentAt<T>(
 function useLoaded<T>(
     path: string,
     options: object,
-    { poll = false, enabled = true, pauseAutomaticRefresh = false }: Polling,
+    {
+        poll = false,
+        enabled = true,
+        pauseAutomaticRefresh = false,
+        cacheKey,
+    }: Polling,
     read: (url: string) => Promise<Fetched<T>>,
 ): Loaded<T> {
     const owner = useOwner();
     const client = useQueryClient();
     const url = buildUrl(path, options);
-    const queryKey = keys.request(owner, path, options);
+    const baseKey = keys.request(owner, path, options);
+    const queryKey = cacheKey ? ([...baseKey, ...cacheKey] as const) : baseKey;
     const query = useQuery<Stored<T>>({
         queryKey,
         enabled,

@@ -480,7 +480,8 @@ def test_decimal_energy_migration_converts_rows_in_place_and_preserves_guards_an
                 )
 
         # Migrate remaining apps to leaf nodes and verify schema catalog matches byte for byte
-        executor.migrate(executor.loader.graph.leaf_nodes())
+        fresh_executor = MigrationExecutor(db)
+        fresh_executor.migrate(fresh_executor.loader.graph.leaf_nodes())
         assert differences(read_catalog(db), recorded()) == []
 
 
