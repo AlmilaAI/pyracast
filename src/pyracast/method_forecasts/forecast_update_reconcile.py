@@ -212,9 +212,9 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                     _, created_refusal = MethodIssueRefusal.objects.get_or_create(
                         issue_id=issue_id,
                         call_fingerprint=refusal.target_call_fingerprint,
+                        day_fingerprint=refusal.day_fingerprints[target_day],
                         defaults={
                             "plant": locked,
-                            "day_fingerprint": refusal.day_fingerprints[target_day],
                             "reason": refusal.reason,
                             "detail": refusal.detail,
                             "recorded_at": now,
@@ -284,6 +284,11 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
 
             for key, existing in existing_by_key.items():
                 if key in due_by_key or key in refused_by_key:
+                    continue
+                if (
+                    existing.status == ForecastUpdateStatus.REFUSED
+                    and assessment.retained_refused.get(key) == existing.target_call_fingerprint
+                ):
                     continue
                 if existing.status == ForecastUpdateStatus.RUNNING and (
                     existing.lease_expires_at is not None and existing.lease_expires_at > now

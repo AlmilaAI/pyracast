@@ -3,7 +3,7 @@ import itertools
 import logging
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
@@ -85,6 +85,7 @@ class RefusedCall:
 class PlantAssessment:
     due: tuple[DueCall, ...]
     refused: tuple[RefusedCall, ...]
+    retained_refused: Mapping[CallKey, str] = field(default_factory=dict)
 
 
 def call_scope_for_issue(issue: MethodIssue, zone: str) -> str:
@@ -481,10 +482,10 @@ def assess_plant_calls(
     target_dates: Iterable[date] | None = None,
 ) -> PlantAssessment:
     if plant.current_configuration is None:
-        return PlantAssessment((), ())
+        return PlantAssessment((), (), {})
     current_cap = latest_capacity(plant.pk, as_of=now)
     if current_cap is None:
-        return PlantAssessment((), ())
+        return PlantAssessment((), (), {})
     current_cap_rows = capacity_rows(current_cap)
     zone = plant.region.timezone
     today = now.astimezone(ZoneInfo(zone)).date() if today_date is None else today_date
@@ -493,12 +494,12 @@ def assess_plant_calls(
     if target_dates is not None:
         wanted = set(target_dates)
         if not wanted:
-            return PlantAssessment((), ())
+            return PlantAssessment((), (), {})
         pairs = list(
             base_qs.filter(target_date__in=wanted).values_list("reference_at", "slot_at").distinct()
         )
         if not pairs:
-            return PlantAssessment((), ())
+            return PlantAssessment((), (), {})
         pair_filter = Q()
         for ref_at, slot_at in pairs:
             pair_filter |= Q(reference_at=ref_at, slot_at=slot_at)
@@ -509,7 +510,7 @@ def assess_plant_calls(
         .order_by("reference_at", "slot_at", "target_date", "pk")
     )
     if not issues:
-        return PlantAssessment((), ())
+        return PlantAssessment((), (), {})
 
     issue_ids = [row.pk for row in issues]
     versions_by_issue: dict[int, list[MethodIssueVersion]] = defaultdict(list)
@@ -521,11 +522,11 @@ def assess_plant_calls(
     ):
         versions_by_issue[version.issue_id].append(version)
 
-    refusals_by_issue: dict[int, set[str]] = defaultdict(set)
-    for issue_id, fp in MethodIssueRefusal.objects.filter(
+    refusals_by_issue: dict[int, set[tuple[str, str]]] = defaultdict(set)
+    for issue_id, call_fp, day_fp in MethodIssueRefusal.objects.filter(
         plant=plant, issue_id__in=issue_ids
-    ).values_list("issue_id", "call_fingerprint"):
-        refusals_by_issue[issue_id].add(fp)
+    ).values_list("issue_id", "call_fingerprint", "day_fingerprint"):
+        refusals_by_issue[issue_id].add((call_fp, day_fp))
 
     earliest_history = min(
         _history_start(row.facts.history_from, current_cap_rows) for row in issues
@@ -546,6 +547,7 @@ def assess_plant_calls(
 
     due: list[DueCall] = []
     refused: list[RefusedCall] = []
+    retained_refused: dict[CallKey, str] = {}
     for key, call_issues in grouped.items():
         rep = call_issues[0]
         try:
@@ -595,12 +597,27 @@ def assess_plant_calls(
             zone=zone,
         )
 
+        day_fps = {
+            row.target_date: day_fingerprint(
+                row.target_date,
+                capacity_rows_list=current_cap_rows,
+                history_from=rep.facts.history_from,
+                incidents=current_incidents,
+                zone=zone,
+            )
+            for row in call_issues
+        }
+
         # Already committed at target_fp for every target issue in the call.
         if all(ver is not None and ver.call_fingerprint == target_fp for ver in latest_versions):
             continue
 
-        # Already permanently refused at target_fp for every target issue in the call.
-        if all(target_fp in refusals_by_issue[row.pk] for row in call_issues):
+        # Already permanently refused at (target_fp, day_fp) for every target issue in the call.
+        if all(
+            (target_fp, day_fps[row.target_date]) in refusals_by_issue[row.pk]
+            for row in call_issues
+        ):
+            retained_refused[key] = target_fp
             continue
 
         call_first = _history_start(rep.facts.history_from, current_cap_rows)
@@ -747,16 +764,6 @@ def assess_plant_calls(
             for row in current_incidents
             if _overlaps(row, call_history_start, max(effective_meter_end, call_target_end))
         ]
-        day_fps = {
-            row.target_date: day_fingerprint(
-                row.target_date,
-                capacity_rows_list=current_cap_rows,
-                history_from=rep.facts.history_from,
-                incidents=current_incidents,
-                zone=zone,
-            )
-            for row in call_issues
-        }
         due.append(
             DueCall(
                 call_key=key,
@@ -773,7 +780,7 @@ def assess_plant_calls(
                 capacity=current_cap,
             )
         )
-    return PlantAssessment(tuple(due), tuple(refused))
+    return PlantAssessment(tuple(due), tuple(refused), retained_refused)
 
 
 def assess_plant_due_calls(

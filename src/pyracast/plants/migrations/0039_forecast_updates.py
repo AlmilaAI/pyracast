@@ -308,7 +308,8 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="methodissuerefusal",
             constraint=models.UniqueConstraint(
-                fields=("issue", "call_fingerprint"), name="methodissuerefusal_issue_call_fp_uniq"
+                fields=("issue", "call_fingerprint", "day_fingerprint"),
+                name="methodissuerefusal_issue_call_day_fp_uniq",
             ),
         ),
         migrations.AddConstraint(
@@ -355,12 +356,6 @@ class Migration(migrations.Migration):
             model_name="methodissueversion",
             constraint=models.UniqueConstraint(
                 fields=("issue", "version_number"), name="methodissueversion_issue_version_uniq"
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="methodissueversion",
-            constraint=models.UniqueConstraint(
-                fields=("issue", "call_fingerprint"), name="methodissueversion_issue_call_fp_uniq"
             ),
         ),
         migrations.AddConstraint(

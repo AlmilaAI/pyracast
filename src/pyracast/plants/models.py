@@ -1435,10 +1435,6 @@ class MethodIssueVersion(models.Model):
                 fields=("issue", "version_number"),
                 name="methodissueversion_issue_version_uniq",
             ),
-            models.UniqueConstraint(
-                fields=("issue", "call_fingerprint"),
-                name="methodissueversion_issue_call_fp_uniq",
-            ),
             models.CheckConstraint(
                 condition=Q(version_number__gte=1),
                 name="methodissueversion_version_chk",
@@ -1496,8 +1492,8 @@ class MethodIssueRefusal(models.Model):
         )
         constraints = (
             models.UniqueConstraint(
-                fields=("issue", "call_fingerprint"),
-                name="methodissuerefusal_issue_call_fp_uniq",
+                fields=("issue", "call_fingerprint", "day_fingerprint"),
+                name="methodissuerefusal_issue_call_day_fp_uniq",
             ),
             models.CheckConstraint(
                 condition=Q(call_fingerprint__regex=r"^[0-9a-f]{64}$"),

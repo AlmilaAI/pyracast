@@ -5,7 +5,7 @@ from typing import cast
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Max, Q, QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from pyracast.background.admission import try_forward_update_lock
@@ -194,9 +194,9 @@ def _record_refusal(
             MethodIssueRefusal.objects.get_or_create(
                 issue=target_issue,
                 call_fingerprint=due.target_call_fingerprint,
+                day_fingerprint=due.day_fingerprints[target_issue.target_date],
                 defaults={
                     "plant": locked,
-                    "day_fingerprint": due.day_fingerprints[target_issue.target_date],
                     "reason": refusal.reason,
                     "detail": refusal.detail,
                     "recorded_at": now,
@@ -399,7 +399,7 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                     cap_rows,
                     day_result,
                     rep.version,
-                    calculated_at,
+                    target_issue.issued_at,
                     target_issue.slot_at,
                 )
                 day_inputs = {
@@ -476,9 +476,9 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                     MethodIssueRefusal.objects.get_or_create(
                         issue=target_issue,
                         call_fingerprint=due.target_call_fingerprint,
+                        day_fingerprint=due.day_fingerprints[target_issue.target_date],
                         defaults={
                             "plant": locked,
-                            "day_fingerprint": due.day_fingerprints[target_issue.target_date],
                             "reason": ForecastUpdateRefusalReason.WEATHER_WITHDRAWN,
                             "detail": "weather_withdrawn",
                             "recorded_at": now_commit,
@@ -504,22 +504,24 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
             committed_at = max(now_commit, calculated_at)
             written = 0
             for target_issue in call_issues:
-                if MethodIssueVersion.objects.filter(
-                    issue=target_issue, call_fingerprint=due.target_call_fingerprint
-                ).exists():
-                    continue
-                last_ver = (
-                    MethodIssueVersion.objects.filter(issue=target_issue).aggregate(
-                        last=Max("version_number")
-                    )["last"]
-                    or 0
+                latest_ver = (
+                    MethodIssueVersion.objects.filter(issue=target_issue)
+                    .only("version_number", "call_fingerprint")
+                    .order_by("-version_number")
+                    .first()
                 )
+                if (
+                    latest_ver is not None
+                    and latest_ver.call_fingerprint == due.target_call_fingerprint
+                ):
+                    continue
+                next_version = (latest_ver.version_number if latest_ver is not None else 0) + 1
                 day_inputs, day_diag, values = assembled[target_issue.pk]
                 MethodIssueVersion.objects.create(
                     issue=target_issue,
                     plant=locked,
                     capacity=current_cap,
-                    version_number=last_ver + 1,
+                    version_number=next_version,
                     call_fingerprint=due.target_call_fingerprint,
                     day_fingerprint=due.day_fingerprints[target_issue.target_date],
                     incident_revision_ids=list(due.incident_revision_ids),
