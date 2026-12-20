@@ -1,11 +1,12 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 import httpx
 from django.db import transaction
 
+from pyracast.background.deadlines import LEASE
 from pyracast.hosted_weather.accounting import (
     arm_receipt,
     lock_receipt,
@@ -18,8 +19,20 @@ from pyracast.hosted_weather.models import AttemptStatus, Usage
 from pyracast.openmeteo.access import Access
 from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec, OpenMeteoError
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries, fetch_satellite
+from pyracast.update_clock import update_windows
 
+from .morning_schedule import morning_opportunity_open
 from .retrospective_throttle import live_priority
+from .slots import open_method_slots
+
+
+def morning_forecast_active(now: datetime, horizon: timedelta = LEASE) -> bool:
+    lookahead = now + horizon
+    return bool(
+        update_windows(now, horizon)
+        or open_method_slots(now, lookahead).exists()
+        or morning_opportunity_open(now, lookahead)
+    )
 
 
 @dataclass(frozen=True)

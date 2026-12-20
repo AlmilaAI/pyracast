@@ -386,27 +386,20 @@ def record_outage_reference(
     return decision
 
 
-def _record_decision(
-    plant_id: int,
-    *,
-    configuration_id: int,
-    meter_identity_id: int | None,
+def _apply_recorded_decision(
+    plant: Plant,
+    configuration: PlantConfiguration,
+    rows: Sequence[Row],
+    identity: int | None,
+    meter_starts_at: datetime | None,
     benchmark: ReferenceBenchmark,
     now: datetime,
-) -> tuple[PlantConfiguration, OutageReferenceDecision, tuple[Row, ...]]:
-    """The plant's locked current configuration and its steering decision once recorded."""
-    source, evidence = benchmark.selection(now)
-    region_id = Plant.objects.values_list("region_id", flat=True).get(pk=plant_id)
-    Region.objects.select_for_update().filter(pk=region_id).first()
-    plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
-    configuration = cast(PlantConfiguration, plant.current_configuration)
-    rows = capacity_rows(current_capacity(plant.pk))
-    meter = _meter_identity(configuration)
-    identity, meter_starts_at = meter.identity, meter.replacement_starts_at
-    if configuration.pk != configuration_id or identity != meter_identity_id:
-        raise ValidationError(
-            "The outage benchmark no longer matches the plant configuration or meter."
-        )
+    *,
+    scan: OutageDetectionScan | None = None,
+    selection: tuple[OutageReferenceSource, dict[str, object]] | None = None,
+) -> OutageReferenceDecision:
+    """Validate and apply a reference decision while the caller holds the Region -> Plant locks."""
+    source, evidence = benchmark.selection(now) if selection is None else selection
     if benchmark.scope_sha256 != scope_digest(plant.pk, configuration.pk, identity):
         raise ValidationError(
             "The outage benchmark report belongs to a different measurement scope."
@@ -431,14 +424,18 @@ def _record_decision(
     current = _steering_decision(configuration, identity, rows)
     model = current_models[source]
     if current is not None and current.source == source and current.evidence == evidence:
-        scan = OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
-        if scan is not None and not _scan_holds_series(
-            scan, configuration_id, identity, source, model
+        existing_scan = (
+            scan
+            if scan is not None
+            else OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
+        )
+        if existing_scan is not None and not _scan_holds_series(
+            existing_scan, configuration.pk, identity, source, model
         ):
-            _restart_scan(scan, configuration, identity, rows, now, actor_id=None)
-        return configuration, current, rows
+            _restart_scan(existing_scan, configuration, identity, rows, now, actor_id=None)
+        return current
     if OutageReferenceDecision.objects.filter(
-        configuration_id=configuration_id,
+        configuration_id=configuration.pk,
         meter_identity_id=identity,
         evidence__benchmark_id=benchmark.identifier,
     ).exists():
@@ -446,20 +443,55 @@ def _record_decision(
     decision = OutageReferenceDecision.objects.create(
         configuration=configuration, meter_identity_id=identity, source=source, evidence=evidence
     )
-    scan, _ = OutageDetectionScan.objects.select_for_update().get_or_create(
-        plant=plant, defaults={"configuration": configuration, "next_scan_at": now}
-    )
-    series_kept = _scan_holds_series(scan, configuration_id, identity, source, model)
+    if scan is None:
+        scan, _ = OutageDetectionScan.objects.select_for_update().get_or_create(
+            plant=plant, defaults={"configuration": configuration, "next_scan_at": now}
+        )
+    series_kept = _scan_holds_series(scan, configuration.pk, identity, source, model)
     if current is not None and current.source == source and series_kept:
-        return configuration, decision, rows
+        return decision
     if not series_kept or (current is None and meter_starts_at is not None):
         _restart_scan(scan, configuration, identity, rows, now, actor_id=None)
-        return configuration, decision, rows
+        return decision
     scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
     scan.next_scan_at = now
     scan.claimed_until = None
     scan.data_status = DetectionDataStatus.PENDING
     scan.save()
+    return decision
+
+
+def _record_decision(
+    plant_id: int,
+    *,
+    configuration_id: int,
+    meter_identity_id: int | None,
+    benchmark: ReferenceBenchmark,
+    now: datetime,
+) -> tuple[PlantConfiguration, OutageReferenceDecision, tuple[Row, ...]]:
+    """The plant's locked current configuration and its steering decision once recorded."""
+    selected = benchmark.selection(now)
+    region_id = Plant.objects.values_list("region_id", flat=True).get(pk=plant_id)
+    Region.objects.select_for_update().filter(pk=region_id).first()
+    plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
+    configuration = cast(PlantConfiguration, plant.current_configuration)
+    rows = capacity_rows(current_capacity(plant.pk))
+    meter = _meter_identity(configuration)
+    identity, meter_starts_at = meter.identity, meter.replacement_starts_at
+    if configuration.pk != configuration_id or identity != meter_identity_id:
+        raise ValidationError(
+            "The outage benchmark no longer matches the plant configuration or meter."
+        )
+    decision = _apply_recorded_decision(
+        plant,
+        configuration,
+        rows,
+        identity,
+        meter_starts_at,
+        benchmark,
+        now,
+        selection=selected,
+    )
     return configuration, decision, rows
 
 

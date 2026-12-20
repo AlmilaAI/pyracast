@@ -1,5 +1,6 @@
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from math import fsum, isfinite
@@ -168,3 +169,103 @@ def _available_week_hours(first: datetime, last: datetime, monday: date) -> int:
     start = datetime.combine(monday, datetime.min.time(), UTC)
     end = start + timedelta(days=7)
     return (min(last, end) - max(first, start)) // timedelta(hours=1)
+
+
+def _paired_week(monday: date, rows: list[tuple[float, float, float]]) -> WeeklyErrors:
+    solcast_errors = [solcast - actual for actual, solcast, _ in rows]
+    satellite_errors = [satellite - actual for actual, _, satellite in rows]
+    return WeeklyErrors(
+        monday,
+        len(rows),
+        fsum(actual for actual, _, _ in rows),
+        fsum(map(abs, solcast_errors)),
+        fsum(solcast_errors),
+        fsum(map(abs, satellite_errors)),
+        fsum(satellite_errors),
+    )
+
+
+def paired_weeks(
+    actuals: Mapping[datetime, float | None],
+    solcast_hours: Mapping[datetime, float | None],
+    satellite_hours: Mapping[datetime, float | None],
+) -> tuple[WeeklyErrors, ...]:
+    paired: defaultdict[date, list[tuple[float, float, float]]] = defaultdict(list)
+    for start in sorted(actuals.keys() & solcast_hours.keys() & satellite_hours.keys()):
+        actual = actuals[start]
+        solcast_mwh, satellite_mwh = solcast_hours[start], satellite_hours[start]
+        if actual is not None and solcast_mwh is not None and satellite_mwh is not None:
+            paired[iso_week_start(start)].append((actual, solcast_mwh, satellite_mwh))
+    return tuple(_paired_week(monday, rows) for monday, rows in paired.items())
+
+
+def paired_report_payload(
+    *,
+    benchmark_id: str,
+    scope_sha256: str,
+    fit_through: datetime,
+    holdout_start: datetime,
+    holdout_end: datetime,
+    weeks: Sequence[WeeklyErrors],
+    reference_models: Mapping[str, str],
+) -> dict[str, object]:
+    return {
+        "benchmark_id": benchmark_id,
+        "scope_sha256": scope_sha256,
+        "fit_through": fit_through.astimezone(UTC).isoformat(),
+        "holdout_start": holdout_start.astimezone(UTC).isoformat(),
+        "holdout_end": holdout_end.astimezone(UTC).isoformat(),
+        "weekly": [dict(asdict(week), starts_on=week.starts_on.isoformat()) for week in weeks],
+        "reference_models": dict(reference_models),
+    }
+
+
+def paired_evidence_digest(
+    *,
+    benchmark_id: str,
+    scope_sha256: str,
+    fit_through: datetime,
+    holdout_start: datetime,
+    holdout_end: datetime,
+    weeks: Sequence[WeeklyErrors],
+    reference_models: Mapping[str, str],
+) -> str:
+    payload = paired_report_payload(
+        benchmark_id=benchmark_id,
+        scope_sha256=scope_sha256,
+        fit_through=fit_through,
+        holdout_start=holdout_start,
+        holdout_end=holdout_end,
+        weeks=weeks,
+        reference_models=reference_models,
+    )
+    return sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def build_paired_benchmark(
+    *,
+    benchmark_id: str,
+    scope_sha256: str,
+    fit_through: datetime,
+    holdout_start: datetime,
+    holdout_end: datetime,
+    actuals: Mapping[datetime, float | None],
+    solcast_hours: Mapping[datetime, float | None],
+    satellite_hours: Mapping[datetime, float | None],
+    reference_models: Mapping[str, str],
+) -> ReferenceBenchmark:
+    fit = fit_through.astimezone(UTC)
+    first = holdout_start.astimezone(UTC)
+    last = holdout_end.astimezone(UTC)
+    weeks = paired_weeks(actuals, solcast_hours, satellite_hours)
+    models = dict(reference_models)
+    digest = paired_evidence_digest(
+        benchmark_id=benchmark_id,
+        scope_sha256=scope_sha256,
+        fit_through=fit,
+        holdout_start=first,
+        holdout_end=last,
+        weeks=weeks,
+        reference_models=models,
+    )
+    return ReferenceBenchmark(benchmark_id, digest, scope_sha256, fit, first, last, weeks, models)

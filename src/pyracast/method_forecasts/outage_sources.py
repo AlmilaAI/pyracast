@@ -208,10 +208,14 @@ def _measurement_evidence(hour: datetime, rows: list[Measurement]) -> PowerEvide
     )
 
 
+def satellite_area_supported(latitude: float, longitude: float) -> bool:
+    return -38 <= latitude <= 65 and -20 <= longitude < 60
+
+
 def satellite_request(
     configuration: PlantConfiguration, start: datetime, end: datetime
 ) -> SatelliteRequest | None:
-    if not (-38 <= configuration.latitude <= 65 and -20 <= configuration.longitude < 60):
+    if not satellite_area_supported(configuration.latitude, configuration.longitude):
         return None
     utc_hours = _full_hours(max(start, ARCHIVE_START), end)
     if not utc_hours:

@@ -1,10 +1,7 @@
 import json
 import sys
-from collections import defaultdict
-from dataclasses import asdict
-from datetime import UTC, date, datetime, timedelta
-from hashlib import sha256
-from math import fsum, isfinite
+from datetime import UTC, datetime, timedelta
+from math import isfinite
 from typing import Any
 
 from django.core.exceptions import ValidationError
@@ -14,9 +11,8 @@ from django.utils import timezone
 from pyracast.incidents.detection_state import OutageReferenceSource
 from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.outage_reference_benchmark import (
-    ReferenceBenchmark,
-    WeeklyErrors,
-    iso_week_start,
+    build_paired_benchmark,
+    paired_report_payload,
     scope_digest,
 )
 
@@ -82,20 +78,6 @@ def _hours(
     return result
 
 
-def _week(monday: date, rows: list[tuple[float, float, float]]) -> WeeklyErrors:
-    solcast_errors = [solcast - actual for actual, solcast, _ in rows]
-    satellite_errors = [satellite - actual for actual, _, satellite in rows]
-    return WeeklyErrors(
-        monday,
-        len(rows),
-        fsum(actual for actual, _, _ in rows),
-        fsum(map(abs, solcast_errors)),
-        fsum(solcast_errors),
-        fsum(map(abs, satellite_errors)),
-        fsum(satellite_errors),
-    )
-
-
 def build_report(document: dict[str, Any], now: datetime) -> dict[str, object]:
     measured, solcast, satellite = (document[name] for name in ("measured", "solcast", "satellite"))
     scope = _scope(measured)
@@ -111,28 +93,28 @@ def build_report(document: dict[str, Any], now: datetime) -> dict[str, object]:
     actuals = _hours(measured, first, last, measured=True)
     solcast_hours = _hours(solcast, first, last, measured=False)
     satellite_hours = _hours(satellite, first, last, measured=False)
-    paired: defaultdict[date, list[tuple[float, float, float]]] = defaultdict(list)
-    for start in sorted(actuals.keys() & solcast_hours.keys() & satellite_hours.keys()):
-        actual = actuals[start]
-        solcast_mwh, satellite_mwh = solcast_hours[start], satellite_hours[start]
-        if actual is not None and solcast_mwh is not None and satellite_mwh is not None:
-            paired[iso_week_start(start)].append((actual, solcast_mwh, satellite_mwh))
-    weeks = tuple(_week(monday, rows) for monday, rows in paired.items())
-    report: dict[str, object] = {
-        "benchmark_id": document["benchmark_id"],
-        "scope_sha256": scope,
-        "fit_through": fit.isoformat(),
-        "holdout_start": first.isoformat(),
-        "holdout_end": last.isoformat(),
-        "weekly": [dict(asdict(week), starts_on=week.starts_on.isoformat()) for week in weeks],
-        "reference_models": reference_models,
-    }
-    digest = sha256(canonical_json(report).encode("utf-8")).hexdigest()
-    benchmark = ReferenceBenchmark(
-        document["benchmark_id"], digest, scope, fit, first, last, weeks, reference_models
+    benchmark = build_paired_benchmark(
+        benchmark_id=document["benchmark_id"],
+        scope_sha256=scope,
+        fit_through=fit,
+        holdout_start=first,
+        holdout_end=last,
+        actuals=actuals,
+        solcast_hours=solcast_hours,
+        satellite_hours=satellite_hours,
+        reference_models=reference_models,
     )
     benchmark.selection(now)
-    report["evidence_sha256"] = digest
+    report = paired_report_payload(
+        benchmark_id=benchmark.identifier,
+        scope_sha256=benchmark.scope_sha256,
+        fit_through=benchmark.fit_through,
+        holdout_start=benchmark.holdout_start,
+        holdout_end=benchmark.holdout_end,
+        weeks=benchmark.weeks,
+        reference_models=benchmark.reference_models,
+    )
+    report["evidence_sha256"] = benchmark.evidence_sha256
     return report
 
 
