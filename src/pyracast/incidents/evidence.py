@@ -38,7 +38,7 @@ class IncidentEvidence:
         return self.starts_at < end and (self.ends_at is None or self.ends_at > start)
 
 
-def _instant(value: object) -> datetime:
+def decode_instant(value: object) -> datetime:
     if not isinstance(value, str):
         raise TypeError("A stored instant is not text.")
     moment = datetime.fromisoformat(value)
@@ -47,11 +47,11 @@ def _instant(value: object) -> datetime:
     return moment
 
 
-def _moment(value: object) -> datetime | None:
-    return None if value is None else _instant(value)
+def decode_moment(value: object) -> datetime | None:
+    return None if value is None else decode_instant(value)
 
 
-def _panels(value: object) -> float | None:
+def decode_panels(value: object) -> float | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -61,11 +61,11 @@ def _panels(value: object) -> float | None:
     return value
 
 
-def _effect(value: object) -> OutageEffect:
+def decode_effect(value: object) -> OutageEffect:
     return OutageEffect(_text(value))
 
 
-def _stations(value: object) -> tuple[int, ...]:
+def decode_stations(value: object) -> tuple[int, ...]:
     if not isinstance(value, list) or any(
         isinstance(item, bool) or not isinstance(item, int) for item in value
     ):
@@ -87,7 +87,7 @@ def _text(value: object) -> str:
     return value
 
 
-def _recorded(revision: IncidentRevision) -> dict[str, Any]:
+def decode_recorded(revision: IncidentRevision) -> dict[str, Any]:
     if not isinstance(revision.snapshot, dict):
         raise TypeError("A stored incident revision is not an object.")
     return revision.snapshot
@@ -95,8 +95,8 @@ def _recorded(revision: IncidentRevision) -> dict[str, Any]:
 
 def _evidence(revision: IncidentRevision) -> IncidentEvidence:
     with decoding("incident_revision", revision.pk):
-        data = _recorded(revision)
-        effect = _effect(data["effect"])
+        data = decode_recorded(revision)
+        effect = decode_effect(data["effect"])
         return IncidentEvidence(
             incident_id=revision.incident_id,
             revision_id=revision.pk,
@@ -105,16 +105,16 @@ def _evidence(revision: IncidentRevision) -> IncidentEvidence:
             kind=_text(data["kind"]),
             title=_text(data["title"]),
             notes=_text(data["notes"]),
-            starts_at=_instant(data["starts_at"]),
-            ends_at=_moment(data["ends_at"]),
+            starts_at=decode_instant(data["starts_at"]),
+            ends_at=decode_moment(data["ends_at"]),
             effect=effect,
-            stations_out=_stations(data["stations_out"]),
+            stations_out=decode_stations(data["stations_out"]),
             # Snapshots recorded before effects keep their old figures, which no effect reads.
-            available_dc_mw=_panels(data["available_dc_mw"])
+            available_dc_mw=decode_panels(data["available_dc_mw"])
             if effect == OutageEffect.REDUCED_CAPACITY
             else None,
             declared_configuration_id=_identifier(data["declared_configuration_id"]),
-            cancelled_at=_moment(data["cancelled_at"]),
+            cancelled_at=decode_moment(data["cancelled_at"]),
         )
 
 
@@ -132,13 +132,13 @@ def _active_interval(
     revision: IncidentRevision, start: datetime | None = None
 ) -> IncidentInterval | None:
     with decoding("incident_revision", revision.pk):
-        data = _recorded(revision)
-        if _moment(data["cancelled_at"]) is not None:
+        data = decode_recorded(revision)
+        if decode_moment(data["cancelled_at"]) is not None:
             return None
-        ends_at = _moment(data["ends_at"])
+        ends_at = decode_moment(data["ends_at"])
         if start is not None and ends_at is not None and ends_at <= start:
             return None
-        return IncidentInterval(revision.pk, _instant(data["starts_at"]), ends_at)
+        return IncidentInterval(revision.pk, decode_instant(data["starts_at"]), ends_at)
 
 
 def _active_within(revision: IncidentRevision, start: datetime, end: datetime) -> bool:
@@ -217,10 +217,13 @@ def open_partial_effects_known_at(plant_id: int, known_at: datetime) -> tuple[st
     effects: set[OutageEffect] = set()
     for revision in _newest_revisions(plant_id, known_at):
         with decoding("incident_revision", revision.pk):
-            data = _recorded(revision)
-            if _moment(data["cancelled_at"]) is not None or _moment(data["ends_at"]) is not None:
+            data = decode_recorded(revision)
+            if (
+                decode_moment(data["cancelled_at"]) is not None
+                or decode_moment(data["ends_at"]) is not None
+            ):
                 continue
-            effects.add(_effect(data["effect"]))
+            effects.add(decode_effect(data["effect"]))
     return tuple(effect.value for effect in PARTIAL_EFFECTS if effect in effects)
 
 

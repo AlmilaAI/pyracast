@@ -6,8 +6,11 @@ import type { Plant, PlantScope } from "@/lib/api";
 import { DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import { useApiList } from "@/lib/api/query";
 import { outagesExport } from "@/lib/exports";
+import { plantDay } from "@/lib/format/time";
+import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
+import { isPartial } from "@/lib/outages";
 import { CsvDownload } from "@/ui/csv-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
@@ -89,7 +92,9 @@ export function Outages({
     capacity: Plant["capacity"];
 }) {
     const t = useTranslations("Outages");
+    const losses = useTranslations("OpenLosses");
     const csvFile = useTranslations("CsvFile");
+    const format = useFormat();
     const reason = useCodeLabel("Outages.proposalReasons");
     const label = useLabel();
     const proposals = useTranslations("ChangeRequests");
@@ -257,8 +262,26 @@ export function Outages({
         setReturnOutcome(null);
         apply({ type: "open", target, live });
     }
+    const today = plantDay(timezone);
     const card = (outage: OutageRow) => {
-        const placement = openLossPlacement(outage, { propose, hasCard: true });
+        const placement = openLossPlacement(outage, {
+            propose,
+            hasCard: true,
+            timezone,
+            today,
+        });
+        const restingNote = placement.card.restingUntil
+            ? t("restingUntil", {
+                  day: format
+                      .shortDay(placement.card.restingUntil, today)
+                      .replaceAll(" ", "\u00a0"),
+              })
+            : null;
+        const resolveLabel = isPartial(outage.effect)
+            ? losses(direct ? "backInService" : "proposeReturn")
+            : direct
+              ? t("resolveOutage")
+              : proposals("proposeResolution");
         return (
             <OutageCard
                 key={outage.id}
@@ -266,6 +289,8 @@ export function Outages({
                 tenantId={scope.tenant_id}
                 pendingLink={placement.card.link}
                 showResolveAction={placement.card.showResolveAction}
+                restingNote={restingNote}
+                resolveLabel={resolveLabel}
                 timezone={timezone}
                 direct={direct}
                 offered={derived.offered.has(outage.id)}
@@ -383,6 +408,9 @@ export function Outages({
                                       ...carded.outage,
                                       pending_request_id: null,
                                       pending_return_request_id: null,
+                                      open_loss_question: null,
+                                      open_loss_next_ask_on: null,
+                                      open_loss_answer_id: null,
                                   },
                               ]
                             : [];

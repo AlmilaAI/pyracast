@@ -4823,6 +4823,143 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/still-open/": {
+            "post": {
+                "operationId": "tenants_regions_plants_outages_still_open_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "incident_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/StillOpenInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/IncidentListOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/IncidentConflict"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/": {
             "get": {
                 "operationId": "tenants_regions_plants_performance_retrieve",
@@ -9960,6 +10097,29 @@
                         "type": "integer",
                         "nullable": true,
                         "readOnly": true
+                    },
+                    "open_loss_question": {
+                        "nullable": true,
+                        "readOnly": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/OpenLossQuestionKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "open_loss_next_ask_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_answer_id": {
+                        "type": "integer",
+                        "nullable": true,
+                        "readOnly": true
                     }
                 },
                 "required": [
@@ -9971,6 +10131,9 @@
                     "id",
                     "kind",
                     "notes",
+                    "open_loss_answer_id",
+                    "open_loss_next_ask_on",
+                    "open_loss_question",
                     "pending_request_id",
                     "pending_return_request_id",
                     "revision",
@@ -10922,6 +11085,11 @@
                 "enum": ["valid", "outage", "curtailed", "invalid"],
                 "type": "string",
                 "description": "* `valid` - Valid\n* `outage` - Outage\n* `curtailed` - Curtailed\n* `invalid` - Invalid"
+            },
+            "OpenLossQuestionKindEnum": {
+                "enum": ["still_so"],
+                "type": "string",
+                "description": "* `still_so` - Still so"
             },
             "OutageCandidate": {
                 "type": "object",
@@ -15893,6 +16061,24 @@
                 "enum": ["collection_overdue"],
                 "type": "string",
                 "description": "* `collection_overdue` - Collection Overdue"
+            },
+            "StillOpenInput": {
+                "type": "object",
+                "properties": {
+                    "expected_revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "question": {
+                        "$ref": "#/components/schemas/OpenLossQuestionKindEnum"
+                    },
+                    "previous_answer_id": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "nullable": true
+                    }
+                },
+                "required": ["expected_revision", "question"]
             },
             "StorageCouplingEnum": {
                 "enum": ["ac", "dc"],

@@ -90,7 +90,12 @@ from pyracast.hosted_weather.models import (
     WeatherUsage,
 )
 from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceDecision
-from pyracast.incidents.models import IncidentRevision, OutageCandidateEvidence, PlantIncident
+from pyracast.incidents.models import (
+    IncidentRevision,
+    OpenLossAnswer,
+    OutageCandidateEvidence,
+    PlantIncident,
+)
 from pyracast.incidents.operations import create_incident
 from pyracast.metering.code_state import reviewed_market_code, workspace_code_state
 from pyracast.metering.directory_models import (
@@ -181,6 +186,7 @@ from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
 from tests.support.plan_link import MarketServer
+from tests.support.plant_operations import record_answered_partial_loss
 from tests.support.production_changes import edit, revert_token
 from tests.support.series_reads import ROWS, SeriesReads, local_day
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
@@ -210,6 +216,8 @@ class WorkspaceObjects:
     canary: str
     rejected: Region
     incident: PlantIncident
+    partial_incident: PlantIncident
+    open_loss_answer: OpenLossAnswer
     location_change: RegionLocationChangeRequest
     issue: MethodIssue
     observation: ProductionObservation
@@ -316,6 +324,21 @@ def _active_incident(screens: WorkspaceScreens, canary: str) -> PlantIncident:
         effect="unknown",
         stations_out=[],
         available_dc_mw=None,
+    )
+
+
+def _open_partial_loss(
+    monkeypatch: pytest.MonkeyPatch, screens: WorkspaceScreens, canary: str
+) -> tuple[PlantIncident, OpenLossAnswer]:
+    return record_answered_partial_loss(
+        monkeypatch,
+        screens.admin,
+        screens.tenant.pk,
+        screens.plant.region_id,
+        screens.plant,
+        answered_at=NOW - timedelta(days=8),
+        title=labelled("Reduced panel output", canary),
+        notes=labelled("Waiting for module check", canary),
     )
 
 
@@ -482,11 +505,14 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         },
         recorded_by=screens.admin,
     )
+    partial_incident, open_loss_answer = _open_partial_loss(monkeypatch, screens, canary)
     return WorkspaceObjects(
         screens,
         canary,
         _rejected_region(screens, canary),
         _active_incident(screens, canary),
+        partial_incident,
+        open_loss_answer,
         _pending_location_change(screens, canary),
         issue,
         observation,
@@ -1167,10 +1193,16 @@ INCIDENT_SLOTS: Mapping[str, Source] = {
     **PLANT_SLOTS,
     "path:incident_id": lambda objects: objects.incident.pk,
 }
+STILL_OPEN_SLOTS: Mapping[str, Source] = {
+    **PLANT_SLOTS,
+    "path:incident_id": lambda objects: objects.partial_incident.pk,
+    "body:/previous_answer_id": lambda objects: objects.open_loss_answer.pk,
+}
 INVITATION_UNAVAILABLE = Outcome(400, "invitation_unavailable")
 INVALID = Outcome(400, "invalid_request")
 NO_VISIT = Outcome(403, "support_ended")
 REVISION_CHANGED = Outcome(409, "production_revision_changed")
+INCIDENT_REVISION_CHANGED = Outcome(409, "incident_revision_changed")
 # A workspace administrator changes records directly; only other members propose a change.
 ADMIN_EDITS_DIRECTLY: Outcomes = {
     "administrator": Outcome(403, "admin_edits_directly"),
@@ -1676,7 +1708,13 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (PLANT + "outages/", "GET"): read(
         PLANT_SLOTS,
-        listing(lambda objects: {objects.screens.outage.pk, objects.incident.pk}),
+        listing(
+            lambda objects: {
+                objects.screens.outage.pk,
+                objects.incident.pk,
+                objects.partial_incident.pk,
+            }
+        ),
     ),
     (PLANT + "outages/", "POST"): write(
         PLANT_SLOTS,
@@ -1711,6 +1749,19 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                 "ends_at": (NOW - timedelta(hours=1)).isoformat(),
             }
         ),
+    ),
+    (OUTAGE + "still-open/", "POST"): write(
+        STILL_OPEN_SLOTS,
+        body(
+            lambda pair, values: {
+                "expected_revision": PlantIncident.objects.values_list("revision", flat=True).get(
+                    pk=pair.b.partial_incident.pk
+                ),
+                "question": "still_so",
+                "previous_answer_id": values["body:/previous_answer_id"],
+            }
+        ),
+        by_input={"body:/previous_answer_id": INCIDENT_REVISION_CHANGED},
     ),
     (PLANT + "performance/", "GET"): read(
         PLANT_SLOTS, metered(_measured_in_report), build=query(lambda _pair, _values: PERIOD)
@@ -1972,6 +2023,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **_noted(OUTAGE, "PUT", INCIDENT_FORM | _body({"/expected_revision": VERSION})),
     (OUTAGE + "cancel/", "POST", "body:/expected_revision"): VERSION,
     **_noted(OUTAGE + "resolve/", "POST", _body({"/expected_revision": VERSION, "/ends_at": TIME})),
+    (OUTAGE + "still-open/", "POST", "body:/expected_revision"): VERSION,
     **{
         (route, "GET", pointer): TIME
         for route in REPORTS

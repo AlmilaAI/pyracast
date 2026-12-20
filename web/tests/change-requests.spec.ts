@@ -623,6 +623,9 @@ test("member outage reports remain proposals and use explicit action envelopes",
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: null,
         pending_return_request_id: null,
+        open_loss_question: null,
+        open_loss_next_ask_on: null,
+        open_loss_answer_id: null,
     };
     await page.route("**/api/**/outages/", (route) => {
         expect(route.request().method()).toBe("GET");
@@ -2787,6 +2790,9 @@ function activeOutage(): OutageRow {
         updated_at: "2026-11-09T08:10:00Z",
         pending_request_id: null,
         pending_return_request_id: null,
+        open_loss_question: null,
+        open_loss_next_ask_on: null,
+        open_loss_answer_id: null,
     };
 }
 

@@ -569,6 +569,12 @@ VISIT_ACTIVITY = (
     ("POST", "regions/plants/outages/resolve", "Outage ended", "Kesinti sona erdi"),
     (
         "POST",
+        "regions/plants/outages/still-open",
+        "Open loss confirmed as ongoing",
+        "Aç\u0131k kayb\u0131n sürdüğü onayland\u0131",
+    ),
+    (
+        "POST",
         "regions/plants/production-plan",
         "Production plan import processed",
         "Üretim plan\u0131 içe aktarma işlemi tamamland\u0131",

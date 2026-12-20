@@ -37,7 +37,7 @@ from pyracast.forecasts.models import (
     RequestAttempt,
 )
 from pyracast.forecasts.quota import reserve_account_request
-from pyracast.incidents.api import IncidentInput
+from pyracast.incidents.api import IncidentInput, StillOpenInput
 from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceDecision,
@@ -45,7 +45,8 @@ from pyracast.incidents.detection_state import (
     OutageReferenceUnresolvedReason,
 )
 from pyracast.incidents.models import OutageCandidate, PlantIncident
-from pyracast.incidents.operations import save_incident
+from pyracast.incidents.operations import record_open_loss_answer, save_incident
+from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     DirectoryContent,
     DirectoryEdition,
@@ -1337,6 +1338,34 @@ def _save_incident(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
     )
 
 
+def _record_open_loss_answer(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
+    system, plant = make_plant(monkeypatch)
+    loss = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="panels",
+        title="Panels reduced",
+        notes="",
+        starts_at=local_day_bounds(NOW.date(), system.region.timezone)[0],
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=100,
+    )
+    return lambda question: record_open_loss_answer(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=loss.pk,
+        expected_revision=1,
+        question=question,
+        previous_answer_id=None,
+    )
+
+
 def _configure_reminders(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
     system = make_system(approved=True)
     return lambda language: configure_reminders(
@@ -1504,6 +1533,19 @@ INPUT_VOCABULARIES = (
         "kind",
         _save_incident,
         accepted="grid",
+        error="Something went wrong. Try again.",
+    ),
+    InputVocabulary(
+        "open_loss_question",
+        StillOpenInput,
+        {
+            "expected_revision": 1,
+            "question": "still_so",
+            "previous_answer_id": None,
+        },
+        "question",
+        _record_open_loss_answer,
+        accepted="still_so",
         error="Something went wrong. Try again.",
     ),
     InputVocabulary(

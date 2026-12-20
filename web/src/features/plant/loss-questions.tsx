@@ -3,9 +3,10 @@ import dynamic from "next/dynamic";
 import { useState } from "react";
 import type { Loaded } from "@/lib/api/query";
 import { sectionUnavailable } from "@/lib/on-demand";
-import { isPartial } from "@/lib/outages";
 import type { components } from "@/lib/schema";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { LossProps } from "./open-loss-check";
+import { openLossPlacement } from "./outage/loss-placement";
 
 const ForecastCheck = dynamic(
     () =>
@@ -30,9 +31,16 @@ export function LossQuestions({
 }: Omit<LossProps, "items" | "resource"> & {
     resource: Loaded<components["schemas"]["IncidentPage"]>;
 }) {
+    const { propose } = useWorkspaceCapabilities();
+    const hasCard = props.surface === "outages";
     const items =
         resource.data?.results.filter(
-            (row) => row.status === "active" && isPartial(row.effect),
+            (row) =>
+                openLossPlacement(row, {
+                    propose,
+                    hasCard,
+                    timezone: props.timezone,
+                }).upper !== null,
         ) ?? [];
     // Keep the announcement mounted when the last answer removes its record.
     const [opened, setOpened] = useState(false);
@@ -41,6 +49,6 @@ export function LossQuestions({
             return null;
         setOpened(true);
     }
-    const Check = props.surface === "outages" ? OutagesCheck : ForecastCheck;
+    const Check = hasCard ? OutagesCheck : ForecastCheck;
     return <Check {...props} resource={resource} items={items} />;
 }
