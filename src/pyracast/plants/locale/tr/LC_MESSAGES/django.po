@@ -8,6 +8,9 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+msgid "15-minute comparison"
+msgstr "15 dakikalık karşılaştırma"
+
 msgid "A battery"
 msgstr "Batarya"
 
@@ -90,6 +93,9 @@ msgstr "10 yıllık alım dönemi öncesi (%(date)s tarihinde başlar)"
 
 msgid "Both"
 msgstr "İkisi de"
+
+msgid "Calculation time"
+msgstr "Hesaplama zamanı"
 
 msgid "Calibration activated"
 msgstr "Kalibrasyon etkinleştirildi"
@@ -704,11 +710,17 @@ msgstr "Alım başlangıcı"
 msgid "Pyracast (%(unit)s)"
 msgstr "Pyracast (%(unit)s)"
 
+msgid "Pyracast average 15-minute error (%(unit)s)"
+msgstr "Pyracast ortalama 15 dakikalık hata (%(unit)s)"
+
 msgid "Pyracast average hourly error (%(unit)s)"
 msgstr "Pyracast ortalama saatlik hata (%(unit)s)"
 
 msgid "Pyracast − actual (%(unit)s)"
 msgstr "Pyracast − gerçekleşen (%(unit)s)"
+
+msgid "Quarter hours compared"
+msgstr "Karşılaştırılan çeyrek saat"
 
 msgid "Record evidence"
 msgstr "Belge kaydet"

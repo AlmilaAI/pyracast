@@ -46,7 +46,8 @@ export function ComparisonDay({
     const format = useFormat();
     const reason = useComparisonReason();
     const slot = day.forecast_slot_at ?? day.issue?.slot_at;
-    const showScores = day.measured_energy_mwh != null || day.matched_hours > 0;
+    const showScores =
+        day.measured_energy_mwh != null || day.matched_intervals > 0;
     const plan = day.plan_comparison;
     const showHours =
         day.hours.length > 0 ||
@@ -114,7 +115,7 @@ export function ComparisonDay({
                 !headToHead(day) && (
                     <p className="fine">{t("not_compared_with_plan")}</p>
                 )}
-            {showReason && day.reason && day.matched_hours === 0 && (
+            {showReason && day.reason && day.matched_intervals === 0 && (
                 <p className="fine">{reason(day.reason)}</p>
             )}
             {(showScores ||

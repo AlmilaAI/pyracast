@@ -105,13 +105,14 @@ export function missingPerformanceDay(date: string): Schemas["PerformanceDay"] {
         issue: null,
         forecast_slot_at: null,
         forecast_basis: null,
+        comparison_interval_minutes: 60,
         plan_comparison: null,
         measured_energy_mwh: null,
         predicted_energy_mwh: null,
         error_mwh: null,
         provisional_production: "none",
-        matched_hours: 0,
-        hourly_mae_mwh: null,
+        matched_intervals: 0,
+        interval_mae_mw: null,
         hours: [],
     };
 }
@@ -648,9 +649,10 @@ export async function mockApi(
             data = answer("PerformanceOutput", {
                 start_date: "2026-01-01",
                 end_date: "2026-01-01",
+                comparison_interval_minutes: 60,
                 matched_days: 0,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 requested_days: 1,
                 days: [missingPerformanceDay("2026-01-01")],
             });

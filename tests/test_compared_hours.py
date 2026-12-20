@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from itertools import pairwise
 from math import copysign
 from typing import Any
@@ -86,7 +87,7 @@ def test_hourly_comparison_lists_daylight_and_counts_complete_values() -> None:
     assert [hour.predicted_energy_mwh for hour in hours] == list(forecast.values())
     assert [hour.error_mwh for hour in hours] == [None, -1, 0, 3, 22, -1, 1, -1, -2, -0.5]
     assert [hour.start for hour in hours if hour.provisional_production] == [_at(16)]
-    assert hourly_accuracy(hours) == {"matched_hours": 9, "hourly_mae_mwh": 3.5}
+    assert hourly_accuracy(hours) == {"matched_intervals": 9, "interval_mae_mw": 3.5}
 
 
 def test_hourly_comparison_preserves_missing_values_and_requires_exact_meter_coverage() -> None:
@@ -137,9 +138,9 @@ def test_hourly_comparison_preserves_missing_values_and_requires_exact_meter_cov
         None,
     ]
     assert not any(hour.provisional_production for hour in hours)
-    assert hourly_accuracy(hours) == {"matched_hours": 1, "hourly_mae_mwh": 7}
+    assert hourly_accuracy(hours) == {"matched_intervals": 1, "interval_mae_mw": 7}
     assert compared_hours(intervals, NativeProductionDay(DAY, (), None, False, slots)) == ()
-    assert hourly_accuracy(()) == {"matched_hours": 0, "hourly_mae_mwh": None}
+    assert hourly_accuracy(()) == {"matched_intervals": 0, "interval_mae_mw": None}
 
 
 def test_hourly_comparison_matches_meter_rows_by_instant_across_a_clock_change() -> None:
@@ -190,7 +191,7 @@ def test_hourly_average_stays_finite_when_the_total_error_is_out_of_range() -> N
     production = NativeProductionDay(DAY, ((_at(7), _at(10)),), 1e308, False, slots)
     intervals = [_interval(_at(7), 0), _interval(_at(8), 1e308), _interval(_at(9), 0)]
     hours = compared_hours(intervals, production)
-    assert hourly_accuracy(hours) == {"matched_hours": 3, "hourly_mae_mwh": 1e308 * (2 / 3)}
+    assert hourly_accuracy(hours) == {"matched_intervals": 3, "interval_mae_mw": 1e308 * (2 / 3)}
 
 
 def test_rounding_helpers_respect_custom_display_quantum() -> None:
@@ -213,8 +214,8 @@ def test_rounding_helpers_respect_custom_display_quantum() -> None:
     assert rounded_sum([0.001, 0.002, 0.003], quantum=kwh_quantum) == 0.006
     hour = ComparedHour(_at(9), _at(10), 0.456, 0.452, False)
     assert hourly_accuracy([hour], quantum=kwh_quantum) == {
-        "matched_hours": 1,
-        "hourly_mae_mwh": 0.004,
+        "matched_intervals": 1,
+        "interval_mae_mw": 0.004,
     }
 
 
@@ -239,7 +240,7 @@ def test_quarter_hour_accuracy_converts_energy_error_to_power_unit() -> None:
         )
         for idx in range(4)
     )
-    assert hourly_accuracy(quarters) == {"matched_hours": 4, "hourly_mae_mwh": 1.0}
+    assert hourly_accuracy(quarters) == {"matched_intervals": 4, "interval_mae_mw": 1.0}
 
 
 def test_quarter_comparison_matches_quarters_and_coarsens_forecast_without_splitting_meter() -> (
@@ -254,17 +255,17 @@ def test_quarter_comparison_matches_quarters_and_coarsens_forecast_without_split
     assert len(matched) == 4
     assert all(row.end - row.start == timedelta(minutes=15) for row in matched)
     assert [row.error_mwh for row in matched] == [0.25, 0.25, 0.25, 0.25]
-    assert hourly_accuracy(matched) == {"matched_hours": 4, "hourly_mae_mwh": 1.0}
+    assert hourly_accuracy(matched) == {"matched_intervals": 4, "interval_mae_mw": 1.0}
 
     half_slots = (_slot(10, 10.5, 2.0), _slot(10.5, 11, 2.0))
     half_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), 4.0, True, half_slots)
     at_half = compared_hours(intervals, half_day, resolution_minutes=15)
-    assert len(at_half) == 2
-    assert all(row.end - row.start == timedelta(minutes=30) for row in at_half)
-    assert [row.predicted_energy_mwh for row in at_half] == [2.5, 2.5]
-    assert [row.measured_energy_mwh for row in at_half] == [2.0, 2.0]
-    assert [row.error_mwh for row in at_half] == [0.5, 0.5]
-    assert hourly_accuracy(at_half) == {"matched_hours": 2, "hourly_mae_mwh": 1.0}
+    assert len(at_half) == 1
+    assert at_half[0].end - at_half[0].start == HOUR
+    assert at_half[0].predicted_energy_mwh == 5.0
+    assert at_half[0].measured_energy_mwh == 4.0
+    assert at_half[0].error_mwh == 1.0
+    assert hourly_accuracy(at_half) == {"matched_intervals": 1, "interval_mae_mw": 1.0}
 
     hour_slots = (_slot(10, 11, 4.0),)
     hour_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), 4.0, True, hour_slots)
@@ -274,7 +275,7 @@ def test_quarter_comparison_matches_quarters_and_coarsens_forecast_without_split
     assert at_hour[0].predicted_energy_mwh == 5.0
     assert at_hour[0].measured_energy_mwh == 4.0
     assert at_hour[0].error_mwh == 1.0
-    assert hourly_accuracy(at_hour) == {"matched_hours": 1, "hourly_mae_mwh": 1.0}
+    assert hourly_accuracy(at_hour) == {"matched_intervals": 1, "interval_mae_mw": 1.0}
 
 
 @pytest.mark.parametrize(("day", "quarters"), [(date(2026, 3, 29), 92), (date(2026, 10, 25), 100)])
@@ -328,7 +329,7 @@ def test_quarter_forecast_coarsening_blanks_incomplete_or_missing_buckets() -> N
     coarsened = compared_hours(incomplete_and_null, hour_day, resolution_minutes=15)
     assert [row.predicted_energy_mwh for row in coarsened] == [None, None]
     assert [row.power_error_mw for row in coarsened] == [None, None]
-    assert hourly_accuracy(coarsened) == {"matched_hours": 0, "hourly_mae_mwh": None}
+    assert hourly_accuracy(coarsened) == {"matched_intervals": 0, "interval_mae_mw": None}
 
     empty_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), None, False, ())
     unmatched = compared_hours(
@@ -336,6 +337,30 @@ def test_quarter_forecast_coarsening_blanks_incomplete_or_missing_buckets() -> N
         empty_day,
         resolution_minutes=15,
     )
-    assert len(unmatched) == 4
-    assert all(row.end - row.start == timedelta(minutes=15) for row in unmatched)
-    assert all(row.power_error_mw is None for row in unmatched)
+    assert len(unmatched) == 1
+    assert unmatched[0].end - unmatched[0].start == HOUR
+    assert unmatched[0].predicted_energy_mwh == 5.0
+    assert unmatched[0].measured_energy_mwh is None
+    assert unmatched[0].power_error_mw is None
+
+
+def test_quarter_forecast_aggregation_preserves_sub_wh_energy() -> None:
+    from pyracast.plants.compared_hours import compared_hours, display_compared_hour
+
+    intervals = [_quarter_interval(_at(10 + idx * 0.25), 0.000251225) for idx in range(4)]
+    hour_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), 0.001, True, (_slot(10, 11, 0.001),))
+    [row] = compared_hours(intervals, hour_day, resolution_minutes=15)
+    assert row.predicted_energy_mwh == pytest.approx(0.0010049, abs=1e-12)
+    shown = display_compared_hour(row, quantum=Decimal("0.00001"))
+    assert shown.measured_energy_mwh == 0.001
+    assert shown.predicted_energy_mwh == 0.001
+    assert shown.error_mwh == 0.0
+
+
+def test_energy_difference_accepts_float_and_decimal_inputs() -> None:
+    from pyracast.plants.compared_hours import energy_difference, known_energy_difference
+
+    assert energy_difference(None, 1.0) is None
+    assert energy_difference(1.0, None) is None
+    assert energy_difference(Decimal("2.6756"), 0.6054) == pytest.approx(2.0702)
+    assert known_energy_difference(Decimal("1.236"), Decimal("1.234")) == pytest.approx(0.002)

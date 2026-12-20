@@ -8764,6 +8764,33 @@
                 "type": "string",
                 "description": "* `pending` - Pending\n* `running` - Running\n* `retry` - Retry\n* `succeeded` - Succeeded\n* `failed` - Failed\n* `stale` - Stale"
             },
+            "ComparisonCloserEnum": {
+                "enum": ["forecast", "plan", "equal"],
+                "type": "string",
+                "description": "* `forecast` - forecast\n* `plan` - plan\n* `equal` - equal"
+            },
+            "ComparisonIntervalMinutesEnum": {
+                "enum": [15, 60],
+                "type": "integer",
+                "description": "* `15` - 15\n* `60` - 60"
+            },
+            "ComparisonVerdictOutput": {
+                "type": "object",
+                "properties": {
+                    "closer": {
+                        "$ref": "#/components/schemas/ComparisonCloserEnum"
+                    },
+                    "margin_mwh": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "error_reduction_percent": {
+                        "type": "integer",
+                        "nullable": true
+                    }
+                },
+                "required": ["closer", "error_reduction_percent", "margin_mwh"]
+            },
             "ConfigurationOutput": {
                 "type": "object",
                 "properties": {
@@ -11506,6 +11533,9 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "comparison_interval_minutes": {
+                        "$ref": "#/components/schemas/ComparisonIntervalMinutesEnum"
+                    },
                     "measured_energy_mwh": {
                         "type": "number",
                         "format": "double",
@@ -11524,10 +11554,10 @@
                     "provisional_production": {
                         "$ref": "#/components/schemas/ProvisionalProductionEnum"
                     },
-                    "matched_hours": {
+                    "matched_intervals": {
                         "type": "integer"
                     },
-                    "hourly_mae_mwh": {
+                    "interval_mae_mw": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
@@ -11548,13 +11578,14 @@
                     }
                 },
                 "required": [
+                    "comparison_interval_minutes",
                     "date",
                     "error_mwh",
                     "forecast_basis",
                     "forecast_slot_at",
-                    "hourly_mae_mwh",
                     "hours",
-                    "matched_hours",
+                    "interval_mae_mw",
+                    "matched_intervals",
                     "measured_energy_mwh",
                     "plan_comparison",
                     "predicted_energy_mwh",
@@ -11664,6 +11695,9 @@
                         "nullable": true,
                         "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])"
                     },
+                    "comparison_interval_minutes": {
+                        "$ref": "#/components/schemas/ComparisonIntervalMinutesEnum"
+                    },
                     "requested_days": {
                         "type": "integer"
                     },
@@ -11675,14 +11709,14 @@
                         "format": "double",
                         "nullable": true
                     },
-                    "matched_hours": {
+                    "matched_intervals": {
                         "type": "integer"
                     },
-                    "hourly_mae_mwh": {
+                    "interval_mae_mw": {
                         "type": "number",
                         "format": "double",
                         "nullable": true,
-                        "description": "Mean absolute error over compared daylight hours."
+                        "description": "Mean absolute power error over compared daylight intervals."
                     },
                     "plan_comparison": {
                         "$ref": "#/components/schemas/PlanComparisonOutput"
@@ -11698,6 +11732,7 @@
                     }
                 },
                 "required": [
+                    "comparison_interval_minutes",
                     "configuration_id",
                     "daily_mae_mwh",
                     "days",
@@ -11706,9 +11741,9 @@
                     "evaluated_at",
                     "forecast_time",
                     "forecast_times",
-                    "hourly_mae_mwh",
+                    "interval_mae_mw",
                     "matched_days",
-                    "matched_hours",
+                    "matched_intervals",
                     "plan_comparison",
                     "plant_id",
                     "region_id",
@@ -11801,6 +11836,22 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "hourly_verdict": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "daily_verdict": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "hours": {
                         "type": "array",
                         "items": {
@@ -11810,6 +11861,7 @@
                 },
                 "required": [
                     "comparison_cutoff_at",
+                    "daily_verdict",
                     "decision_at",
                     "forecast_basis",
                     "forecast_calculated_at",
@@ -11817,6 +11869,7 @@
                     "forecast_hourly_mae_mwh",
                     "forecast_issued_at",
                     "forecast_slot_at",
+                    "hourly_verdict",
                     "hours",
                     "matched_hours",
                     "measurement_basis",
@@ -11853,6 +11906,27 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "plan_error_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "forecast_error_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "closer": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonCloserEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "provisional_production": {
                         "type": "boolean"
                     },
@@ -11875,10 +11949,13 @@
                 },
                 "required": [
                     "actual_energy_mwh",
+                    "closer",
                     "currency",
                     "end",
                     "forecast_energy_mwh",
+                    "forecast_error_mwh",
                     "plan_cost",
+                    "plan_error_mwh",
                     "planned_energy_mwh",
                     "provisional_production",
                     "pyracast_cost",
@@ -11964,6 +12041,30 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "hourly_verdict": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "hourly_total_verdict": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "daily_verdict": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "financial_scenario": {
                         "allOf": [
                             {
@@ -11977,6 +12078,7 @@
                     "availability",
                     "compared_hour_days",
                     "compared_plan_days",
+                    "daily_verdict",
                     "equal_days",
                     "financial_scenario",
                     "forecast_closer_days",
@@ -11985,6 +12087,8 @@
                     "forecast_hourly_mae_mwh",
                     "historical_assumed_days",
                     "historical_forecast_days",
+                    "hourly_total_verdict",
+                    "hourly_verdict",
                     "incompatible_plan_days",
                     "live_forecast_days",
                     "matched_hours",

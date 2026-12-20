@@ -55,7 +55,7 @@ from pyracast.plants.capacity import (
     plant_capacity,
     row_state,
 )
-from pyracast.plants.compared_hours import ComparedHour
+from pyracast.plants.compared_hours import ComparedHour, DisplayedComparedHour
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import (
     AC_POWER_UNITS,
@@ -95,8 +95,10 @@ from pyracast.plants.parameters import (
     without_negative_zero,
 )
 from pyracast.plants.plan_comparison import (
+    COMPARISON_CLOSERS,
     PLAN_AVAILABILITIES,
     PLAN_MODES,
+    ComparisonVerdict,
     PlanComparisonDay,
     PlanComparisonHour,
     PlanComparisonSummary,
@@ -880,7 +882,7 @@ class IssueOutput(serializers.Serializer[Any]):
     issued_at = serializers.DateTimeField()
 
 
-class PerformanceHour(serializers.Serializer[ComparedHour]):
+class PerformanceHour(serializers.Serializer[ComparedHour | DisplayedComparedHour]):
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
     measured_energy_mwh = serializers.FloatField(allow_null=True)
@@ -897,12 +899,21 @@ class PlanCostOutput(serializers.CharField):
         return digits.rstrip("0").rstrip(".") if "." in digits else digits
 
 
+class ComparisonVerdictOutput(serializers.Serializer[ComparisonVerdict]):
+    closer = serializers.ChoiceField(choices=COMPARISON_CLOSERS)
+    margin_mwh = serializers.FloatField()
+    error_reduction_percent = serializers.IntegerField(allow_null=True)
+
+
 class PlanComparisonHourOutput(serializers.Serializer[PlanComparisonHour]):
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
     planned_energy_mwh = serializers.FloatField()
     forecast_energy_mwh = serializers.FloatField(allow_null=True)
     actual_energy_mwh = serializers.FloatField(allow_null=True)
+    plan_error_mwh = serializers.FloatField(allow_null=True)
+    forecast_error_mwh = serializers.FloatField(allow_null=True)
+    closer = serializers.ChoiceField(choices=COMPARISON_CLOSERS, allow_null=True)
     provisional_production = serializers.BooleanField()
     plan_cost = PlanCostOutput(allow_null=True)
     pyracast_cost = PlanCostOutput(allow_null=True)
@@ -949,6 +960,8 @@ class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):
     plan_error_mwh = serializers.FloatField(allow_null=True)
     plan_hourly_mae_mwh = serializers.FloatField(allow_null=True)
     forecast_hourly_mae_mwh = serializers.FloatField(allow_null=True)
+    hourly_verdict = ComparisonVerdictOutput(allow_null=True)
+    daily_verdict = ComparisonVerdictOutput(allow_null=True)
     hours = PlanComparisonHourOutput(many=True)
 
 
@@ -994,6 +1007,9 @@ class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
     forecast_hourly_mae_mwh = serializers.FloatField(allow_null=True)
     plan_hourly_error_sum_mwh = serializers.FloatField(allow_null=True)
     forecast_hourly_error_sum_mwh = serializers.FloatField(allow_null=True)
+    hourly_verdict = ComparisonVerdictOutput(allow_null=True)
+    hourly_total_verdict = ComparisonVerdictOutput(allow_null=True)
+    daily_verdict = ComparisonVerdictOutput(allow_null=True)
     financial_scenario = PlanFinancialScenarioOutput(allow_null=True)
 
 
@@ -1004,12 +1020,13 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
     issue = IssueOutput(allow_null=True, default=None)
     forecast_slot_at = serializers.DateTimeField(allow_null=True)
+    comparison_interval_minutes = serializers.ChoiceField(choices=FORECAST_INTERVAL_MINUTES)
     measured_energy_mwh = serializers.FloatField(allow_null=True)
     predicted_energy_mwh = serializers.FloatField(allow_null=True)
     error_mwh = serializers.FloatField(allow_null=True)
     provisional_production = serializers.ChoiceField(choices=("none", "some", "all"))
-    matched_hours = serializers.IntegerField()
-    hourly_mae_mwh = serializers.FloatField(allow_null=True)
+    matched_intervals = serializers.IntegerField()
+    interval_mae_mw = serializers.FloatField(allow_null=True)
     hours = PerformanceHour(many=True)
     plan_comparison = PlanComparisonDayOutput(allow_null=True)
 
@@ -1026,12 +1043,13 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
     evaluated_at = serializers.DateTimeField()
     forecast_times = serializers.ListField(child=serializers.RegexField(FORECAST_TIME_PATTERN))
     forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
+    comparison_interval_minutes = serializers.ChoiceField(choices=FORECAST_INTERVAL_MINUTES)
     requested_days = serializers.IntegerField()
     matched_days = serializers.IntegerField()
     daily_mae_mwh = serializers.FloatField(allow_null=True)
-    matched_hours = serializers.IntegerField()
-    hourly_mae_mwh = serializers.FloatField(
-        allow_null=True, help_text="Mean absolute error over compared daylight hours."
+    matched_intervals = serializers.IntegerField()
+    interval_mae_mw = serializers.FloatField(
+        allow_null=True, help_text="Mean absolute power error over compared daylight intervals."
     )
     plan_comparison = PlanComparisonOutput()
     display_units = DisplayUnitsOutput()

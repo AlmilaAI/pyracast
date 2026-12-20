@@ -326,6 +326,7 @@ SPECTACULAR_SETTINGS = {
         "AcPowerUnitEnum": ["MW AC", "kW AC"],
         "UnitScaleEnum": [(1, "1"), (1000, "1000")],
         "ForecastIntervalMinutesEnum": [(15, "15"), (60, "60")],
+        "ComparisonCloserEnum": ["forecast", "plan", "equal"],
         "ObservationQualityEnum": "pyracast.plants.models.ObservationQuality",
         "ProductionPlanSourceEnum": "pyracast.plants.models.ProductionPlanSource",
         "PlantEventActionEnum": "pyracast.plants.models.PlantEventAction",

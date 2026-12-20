@@ -294,7 +294,7 @@ function ComparisonResults({
           ? t("_includes_provisional_reported_production_meter_boundary")
           : undefined;
     const missing = days.filter(
-        (day) => day.status !== "matched" && !(day.matched_hours > 0),
+        (day) => day.status !== "matched" && !(day.matched_intervals > 0),
     );
     const reasons = Map.groupBy(missing, (day) => reason(day.reason));
     const soleReason =

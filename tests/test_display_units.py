@@ -819,7 +819,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
     assert d1["measured_energy_mwh"] == 0.556
     assert d1["predicted_energy_mwh"] == 0.552
     assert d1["error_mwh"] == -0.004
-    assert d1["hourly_mae_mwh"] == 0.004
+    assert d1["interval_mae_mw"] == 0.004
     noon_hour = next(
         h for h in d1["hours"] if datetime.fromisoformat(h["start"]).astimezone(ZONE).hour == 12
     )
@@ -837,6 +837,11 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
     multi_data = multi_resp.json()
     assert multi_data["plan_comparison"]["forecast_daily_mae_mwh"] == 0.003
     assert multi_data["plan_comparison"]["plan_daily_mae_mwh"] == 0.004
+    assert multi_data["plan_comparison"]["daily_verdict"] == {
+        "closer": "forecast",
+        "margin_mwh": 0.002,
+        "error_reduction_percent": 38,
+    }
 
     # Export in EN & TR for 800 kW unlicensed.
     for lang, actual_h, err_h in (

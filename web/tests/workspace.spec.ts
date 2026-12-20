@@ -869,9 +869,10 @@ test("comparison hides the Excel download while a selected range is loading", as
             json: answer("PerformanceOutput", {
                 start_date: dates[0],
                 end_date: dates[1],
+                comparison_interval_minutes: 60,
                 matched_days: 0,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 requested_days: 2,
 
                 daily_mae_mwh: null,
@@ -931,9 +932,10 @@ test("the forecast comparison shows its metrics, days not compared and the selec
             json: answer("PerformanceOutput", {
                 start_date: "2026-11-01",
                 end_date: "2026-11-02",
+                comparison_interval_minutes: 60,
                 matched_days: 1,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 requested_days: 2,
                 daily_mae_mwh: 1.5,
 
@@ -1438,9 +1440,10 @@ test("the plant header names the offset of the day on screen and the present off
             json: answer("PerformanceOutput", {
                 start_date: "2026-10-11",
                 end_date: "2026-11-09",
+                comparison_interval_minutes: 60,
                 matched_days: 0,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 requested_days: 30,
                 days: Array.from({ length: 30 }, (_, index) =>
                     missingPerformanceDay(

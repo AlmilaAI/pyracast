@@ -5,15 +5,14 @@ import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import {
-    closer,
     headToHead,
-    hourlyErrorShare,
     hourlyScores,
     planDayCoverage,
     rangeCoverage,
     rangeTotals,
-    type Closer,
+    type ComparisonCloser,
     type ComparisonDayData,
+    type ComparisonVerdict,
     type Performance,
 } from "./comparison-figures";
 
@@ -38,11 +37,11 @@ export function CloserValue({
 function Verdict({
     result,
     measure,
-    share,
+    showShare = false,
 }: {
-    result: Closer | null;
+    result: ComparisonVerdict | null;
     measure: "hourly" | "daily" | "total";
-    share?: number;
+    showShare?: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
@@ -50,12 +49,21 @@ function Verdict({
     if (!result) return null;
     const unit = measure === "hourly" ? units.power : units.energy;
     const values = {
-        closer: result.kind,
+        closer: result.closer,
         margin:
-            result.kind === "equal" ? "" : format.summary(result.margin, units),
+            result.closer === "equal"
+                ? ""
+                : format.summary(result.margin_mwh, units),
         unit,
     };
-    if (share !== undefined && share >= 1) {
+    const share =
+        showShare &&
+        result.closer !== "equal" &&
+        result.error_reduction_percent != null &&
+        result.error_reduction_percent >= 1
+            ? result.error_reduction_percent
+            : undefined;
+    if (share !== undefined) {
         return (
             <p>
                 {t("hourly_verdict_share", {
@@ -76,16 +84,20 @@ function Verdict({
 
 function ScoreBlock({
     measure,
+    title,
     forecast,
     plan,
+    verdict = null,
     coverage,
     counts,
     showShare = false,
     heading: Heading,
 }: {
     measure: "hourly" | "daily";
+    title?: string;
     forecast: number | null;
     plan: number | null;
+    verdict?: ComparisonVerdict | null;
     coverage: string;
     counts?: string;
     showShare?: boolean;
@@ -96,24 +108,20 @@ function ScoreBlock({
     const units = usePlantUnits();
     if (forecast == null) return null;
     const unit = measure === "hourly" ? units.power : units.energy;
-    const outcome = closer(forecast, plan, units);
-    const share =
-        showShare && plan != null && outcome && outcome.kind !== "equal"
-            ? hourlyErrorShare(outcome.margin, forecast, plan, units)
-            : undefined;
     return (
         <section className="comparison-score">
             <Heading>
-                {t(
-                    measure === "hourly"
-                        ? "hourly_error"
-                        : "daylight_energy_error",
-                )}
+                {title ??
+                    t(
+                        measure === "hourly"
+                            ? "hourly_error"
+                            : "daylight_energy_error",
+                    )}
             </Heading>
             <dl className="comparison-score-values">
                 <dt>{t("daily_forecast")}</dt>
                 <dd>
-                    <CloserValue marked={outcome?.kind === "forecast"}>
+                    <CloserValue marked={verdict?.closer === "forecast"}>
                         {format.summary(forecast, units)}
                         {"\u00a0"}
                         {unit}
@@ -123,7 +131,7 @@ function ScoreBlock({
                     <>
                         <dt>{t("plant_plan")}</dt>
                         <dd>
-                            <CloserValue marked={outcome?.kind === "plan"}>
+                            <CloserValue marked={verdict?.closer === "plan"}>
                                 {format.summary(plan, units)}
                                 {"\u00a0"}
                                 {unit}
@@ -132,7 +140,7 @@ function ScoreBlock({
                     </>
                 )}
             </dl>
-            <Verdict result={outcome} measure={measure} share={share} />
+            <Verdict result={verdict} measure={measure} showShare={showShare} />
             {counts && <p className="fine">{counts}</p>}
             <p className="fine">{coverage}</p>
         </section>
@@ -140,7 +148,15 @@ function ScoreBlock({
 }
 
 function RangeHourlyTotals({
-    totals: { forecast, plan, hours, days, requested },
+    totals: {
+        forecast,
+        plan,
+        averageVerdict,
+        totalVerdict,
+        hours,
+        days,
+        requested,
+    },
     counts,
 }: {
     totals: NonNullable<ReturnType<typeof rangeTotals>>;
@@ -150,16 +166,16 @@ function RangeHourlyTotals({
     const format = useFormat();
     const units = usePlantUnits();
     const title = t("hourly_error_range");
-    const average = closer(forecast.average, plan.average, units);
-    const total = closer(forecast.total, plan.total, units);
     const coverage = rangeCoverage(hours, days, requested);
     const rows: (typeof forecast & {
-        side: Exclude<Closer["kind"], "equal">;
+        side: Exclude<ComparisonCloser, "equal">;
         label: string;
     })[] = [
         { side: "forecast", label: t("daily_forecast"), ...forecast },
         { side: "plan", label: t("plant_plan"), ...plan },
     ];
+    const showAverageTieValue =
+        averageVerdict?.closer === "equal" && forecast.average === plan.average;
 
     return (
         <section className="comparison-score">
@@ -184,7 +200,9 @@ function RangeHourlyTotals({
                                 <th scope="row">{row.label}</th>
                                 <td>
                                     <CloserValue
-                                        marked={average.kind === row.side}
+                                        marked={
+                                            averageVerdict?.closer === row.side
+                                        }
                                     >
                                         {format.summary(row.average, units)}
                                     </CloserValue>
@@ -195,7 +213,7 @@ function RangeHourlyTotals({
                     </tbody>
                 </table>
             </ScrollRegion>
-            {average.kind === "equal" ? (
+            {showAverageTieValue ? (
                 <p>
                     {t("hourly_average_tie", {
                         value: format.summary(forecast.average, units),
@@ -203,29 +221,20 @@ function RangeHourlyTotals({
                     })}
                 </p>
             ) : (
-                <Verdict
-                    result={average}
-                    measure="hourly"
-                    share={hourlyErrorShare(
-                        average.margin,
-                        forecast.average,
-                        plan.average,
-                        units,
-                    )}
-                />
+                <Verdict result={averageVerdict} measure="hourly" showShare />
             )}
-            {total.kind !== "equal" && (
+            {totalVerdict && totalVerdict.closer !== "equal" && (
                 <p>
                     {t("hourly_total_verdict", {
                         ...coverage,
-                        closer: total.kind,
-                        margin: format.summary(total.margin, units),
+                        closer: totalVerdict.closer,
+                        margin: format.summary(totalVerdict.margin_mwh, units),
                         unit: units.energy,
                     })}
                 </p>
             )}
             {counts && <p className="fine">{counts}</p>}
-            {total.kind === "equal" && (
+            {(!totalVerdict || totalVerdict.closer === "equal") && (
                 <p className="fine">{t("compared_hours_days", coverage)}</p>
             )}
         </section>
@@ -234,15 +243,17 @@ function RangeHourlyTotals({
 
 export function RangeScores({ data }: { data: Performance }) {
     const t = useTranslations("ForecastPerformance");
+    const isQuarter = data.comparison_interval_minutes === 15;
     const plan = data.plan_comparison;
     const hourly = plan && plan.compared_hour_days > 0 ? plan : null;
     const daily = plan && plan.compared_plan_days > 0 ? plan : null;
     const totals = rangeTotals(data);
     const planDays = planDayCoverage(data);
-    const hours = hourly?.matched_hours ?? data.matched_hours;
-    const days = hourly
-        ? hourly.compared_hour_days
-        : data.days.filter((day) => day.matched_hours > 0).length;
+    const intervalDays = data.days.filter(
+        (day) => day.matched_intervals > 0,
+    ).length;
+    const hours = hourly?.matched_hours ?? data.matched_intervals;
+    const days = hourly ? hourly.compared_hour_days : intervalDays;
     const counts =
         hourly &&
         hourly.forecast_closer_days +
@@ -255,21 +266,39 @@ export function RangeScores({ data }: { data: Performance }) {
                   equal: hourly.equal_days,
               })
             : undefined;
+    const quarterCoverage = {
+        quarters: data.matched_intervals,
+        days: intervalDays,
+        requested: data.days.length,
+        coverage: intervalDays < data.days.length ? "partial" : "all",
+    };
     return (
         <div className="comparison-score-grid">
+            {isQuarter && data.interval_mae_mw != null && (
+                <ScoreBlock
+                    heading="h3"
+                    measure="hourly"
+                    title={t("quarter_error_range")}
+                    forecast={data.interval_mae_mw}
+                    plan={null}
+                    verdict={null}
+                    coverage={t("compared_quarters_days", quarterCoverage)}
+                />
+            )}
             {totals ? (
                 <RangeHourlyTotals totals={totals} counts={counts} />
             ) : (
-                (hourly || !daily) && (
+                (hourly || (!isQuarter && !daily)) && (
                     <ScoreBlock
                         heading="h3"
                         measure="hourly"
                         forecast={
                             hourly
                                 ? hourly.forecast_hourly_mae_mwh
-                                : data.hourly_mae_mwh
+                                : data.interval_mae_mw
                         }
                         plan={hourly?.plan_hourly_mae_mwh ?? null}
+                        verdict={hourly?.hourly_verdict ?? null}
                         coverage={t(
                             "compared_hours_days",
                             rangeCoverage(hours, days, data.days.length),
@@ -289,6 +318,7 @@ export function RangeScores({ data }: { data: Performance }) {
                             : data.daily_mae_mwh
                     }
                     plan={daily?.plan_daily_mae_mwh ?? null}
+                    verdict={daily?.daily_verdict ?? null}
                     coverage={
                         planDays
                             ? t("compared_days_of", planDays)
@@ -322,9 +352,7 @@ function DayTotals({
     )
         return null;
     const difference = plan?.plan_error_mwh ?? null;
-    const outcome = headToHead(day)
-        ? closer(day.error_mwh, difference, units)
-        : null;
+    const outcome = headToHead(day) ? (plan?.daily_verdict ?? null) : null;
     const title = t("day_total", { unit: units.energy });
 
     return (
@@ -358,7 +386,7 @@ function DayTotals({
                             </td>
                             <td>
                                 <CloserValue
-                                    marked={outcome?.kind === "forecast"}
+                                    marked={outcome?.closer === "forecast"}
                                 >
                                     {format.signedSummary(day.error_mwh, units)}
                                 </CloserValue>
@@ -375,7 +403,7 @@ function DayTotals({
                                 </td>
                                 <td>
                                     <CloserValue
-                                        marked={outcome?.kind === "plan"}
+                                        marked={outcome?.closer === "plan"}
                                     >
                                         {difference == null
                                             ? MISSING
@@ -403,16 +431,33 @@ export function DayScores({
     hasPlan: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
+    const units = usePlantUnits();
+    const isQuarter = day.comparison_interval_minutes === 15;
     const scores = hourlyScores(day);
     return (
         <div className="comparison-score-grid">
-            <ScoreBlock
-                heading="h4"
-                measure="hourly"
-                forecast={scores.forecast}
-                plan={scores.plan}
-                coverage={t("compared_hours", { count: scores.hours })}
-            />
+            {isQuarter && (
+                <ScoreBlock
+                    heading="h4"
+                    measure="hourly"
+                    title={t("quarter_error_mw", { unit: units.power })}
+                    forecast={day.interval_mae_mw}
+                    plan={null}
+                    coverage={t("compared_quarters", {
+                        count: day.matched_intervals,
+                    })}
+                />
+            )}
+            {(!isQuarter || scores.plan != null) && (
+                <ScoreBlock
+                    heading="h4"
+                    measure="hourly"
+                    forecast={scores.forecast}
+                    plan={scores.plan}
+                    verdict={scores.verdict}
+                    coverage={t("compared_hours", { count: scores.hours })}
+                />
+            )}
             <DayTotals day={day} hasPlan={hasPlan} />
         </div>
     );

@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -17,8 +17,10 @@ from pyracast.forecasts.selection import ForecastOption, update_times
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.compared_hours import (
     ComparedHour,
+    as_decimal,
+    common_interval_minutes,
     compared_hours,
-    energy_difference,
+    display_compared_hour,
     hourly_accuracy,
     rounded_mean,
     rounded_mwh,
@@ -27,7 +29,7 @@ from pyracast.plants.comparison_figure import Figure, comparison_figure
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import plant_display_units_and_configuration
 from pyracast.plants.forecasting import require_resolution
-from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
+from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import choose
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
@@ -41,6 +43,7 @@ from pyracast.plants.plan_comparison import (
     PlanReplayVerifier,
     PlanSource,
     head_to_head_summary,
+    paired_verdict,
     plan_comparison,
 )
 from pyracast.plants.plan_source import OfficialPlanRead
@@ -73,7 +76,7 @@ def plant_production_comparison(
     forecast_time: time | None = None,
     plan_mode: PlanMode = "live",
     plan_source: PlanSource | None = None,
-    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    resolution_minutes: int | None = None,
 ) -> dict[str, Any]:
     with read_snapshot():
         include_costs = authorize(access, tenant_id).administrator
@@ -118,9 +121,11 @@ def production_comparison(
     plan_mode: PlanMode = "live",
     plan_source: PlanSource | None = None,
     include_costs: bool = False,
-    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    resolution_minutes: int | None = None,
 ) -> dict[str, Any]:
-    require_resolution(resolution_minutes)
+    if resolution_minutes is not None:
+        require_resolution(resolution_minutes)
+    requested = plant_forecast_interval(plant, resolution_minutes)
     now = timezone.now()
     today = plant_today(plant, now)
     units, configuration = plant_display_units_and_configuration(
@@ -162,7 +167,7 @@ def production_comparison(
         today,
         forecast_time,
         pick_forecast,
-        resolution_minutes=resolution_minutes,
+        resolution_minutes=requested,
     )
     if start_date is None:
         selected = next(
@@ -182,7 +187,7 @@ def production_comparison(
     )
     if forecast_time is not None and forecast_time not in times:
         raise ValidationError({"forecast_time": [UNKNOWN_FORECAST_TIME]})
-    plan_summary, plan_days = plan_comparison(
+    plan_summary, plan_days, raw_plan_errors = plan_comparison(
         plant,
         production,
         now,
@@ -206,40 +211,90 @@ def production_comparison(
     ids = {figure.forecast_id for figure in figures.values() if figure.forecast_id is not None}
     ids.update(pk for plan in plan_days.values() if (pk := plan["forecast_id"]) is not None)
     bases = forecast_basis_by_id(plant.pk, ids) if forecast_basis_by_id else {}
-    for plan in plan_days.values():
-        if (pk := plan["forecast_id"]) is not None:
-            plan["forecast_basis"] = bases.get(pk)
-    days: list[dict[str, Any]] = []
-    scoring_hours: list[ComparedHour] = []
-    for row in production.days:
-        day_report, day_scoring = _day(
+    for plan_day in plan_days.values():
+        if (pk := plan_day["forecast_id"]) is not None:
+            plan_day["forecast_basis"] = bases.get(pk)
+    native_by_day = {
+        row.date: _raw_forecast_hours(
             plant.pk,
             row,
-            figures[row.date],
+            figures[row.date].intervals,
+            resolution_minutes=figures[row.date].resolution_minutes
+            or DEFAULT_FORECAST_INTERVAL_MINUTES,
+        )
+        if figures[row.date].intervals
+        else ()
+        for row in production.days
+    }
+    comparison_interval_minutes = (
+        15
+        if requested == 15
+        and production.days
+        and all(
+            _day_is_quarter(row, figures[row.date], native_by_day[row.date])
+            for row in production.days
+        )
+        else DEFAULT_FORECAST_INTERVAL_MINUTES
+    )
+    days: list[dict[str, Any]] = []
+    scoring_hours: list[ComparedHour] = []
+    raw_daily_errors: list[Decimal | None] = []
+    head_to_head_rows: list[tuple[Decimal | None, Decimal | None, Any]] = []
+    for row in production.days:
+        figure = figures[row.date]
+        native_hours = native_by_day[row.date]
+        raw_hours = (
+            _raw_forecast_hours(
+                plant.pk,
+                row,
+                figure.intervals,
+                resolution_minutes=15,
+                target_minutes=DEFAULT_FORECAST_INTERVAL_MINUTES,
+            )
+            if comparison_interval_minutes == DEFAULT_FORECAST_INTERVAL_MINUTES
+            and _day_is_quarter(row, figure, native_hours)
+            else native_hours
+        )
+        day_report, raw_error = _day(
+            row,
+            figure,
+            raw_hours,
             waiting,
+            comparison_interval_minutes=comparison_interval_minutes,
             summary_quantum=summary_quantum,
             hourly_quantum=hourly_quantum,
         )
-        scoring_hours.extend(day_scoring)
+        scoring_hours.extend(raw_hours)
+        raw_daily_errors.append(raw_error)
+        plan = plan_days.get(row.date)
+        raw_plan_error = raw_plan_errors.get(row.date)
+        if (
+            plan is not None
+            and plan["measurement_basis_matches"]
+            and plan["forecast_slot_at"] is not None
+            and raw_error is not None
+            and raw_plan_error is not None
+        ):
+            plan["daily_verdict"] = paired_verdict(
+                (abs(raw_error),),
+                (abs(raw_plan_error),),
+                quantum=summary_quantum,
+                mean=False,
+            )
+        head_to_head_rows.append(
+            (raw_error if plan_mode == "automatic" else None, raw_plan_error, plan)
+        )
         days.append(
             day_report
             | {
-                "plan_comparison": plan_days.get(row.date),
-                "forecast_basis": bases.get(pk)
-                if (pk := figures[row.date].forecast_id) is not None
-                else None,
+                "plan_comparison": plan,
+                "forecast_basis": bases.get(pk) if (pk := figure.forecast_id) is not None else None,
             }
         )
     summary: PlanComparisonSummary = {
         **plan_summary,
         # Only Automatic compares the plan with the forecast selected for the day.
-        **head_to_head_summary(
-            (
-                (day["error_mwh"] if plan_mode == "automatic" else None, day["plan_comparison"])
-                for day in days
-            ),
-            quantum=summary_quantum,
-        ),
+        **head_to_head_summary(head_to_head_rows, quantum=summary_quantum),
     }
     return {
         "plant_id": plant.pk,
@@ -253,8 +308,9 @@ def production_comparison(
         if forecast_time is not None
         else None,
         "forecast_times": [clock.isoformat(timespec="minutes") for clock in times],
+        "comparison_interval_minutes": comparison_interval_minutes,
         "requested_days": len(days),
-        **_accuracy(days, scoring_hours, quantum=summary_quantum),
+        **_accuracy(raw_daily_errors, scoring_hours, quantum=summary_quantum),
         "plan_comparison": summary,
         "display_units": units.as_dict(),
         "days": days,
@@ -310,36 +366,40 @@ def _forecast_figures(
     )
 
 
+def _day_is_quarter(
+    production: NativeProductionDay,
+    figure: Figure,
+    raw_hours: tuple[ComparedHour, ...],
+) -> bool:
+    return (
+        figure.resolution_minutes == 15
+        and common_interval_minutes(15, production.slots) == 15
+        and bool(raw_hours)
+        and all(hour.end - hour.start == timedelta(minutes=15) for hour in raw_hours)
+    )
+
+
 def _raw_forecast_hours(
     plant_id: int,
     production: NativeProductionDay,
     intervals: tuple[dict[str, Any], ...],
     *,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    target_minutes: int | None = None,
 ) -> tuple[ComparedHour, ...]:
     try:
-        hours = compared_hours(intervals, production, resolution_minutes=resolution_minutes)
+        hours = compared_hours(
+            intervals,
+            production,
+            resolution_minutes=resolution_minutes,
+            target_minutes=target_minutes,
+        )
     except CALCULATION_FAULTS as error:
         log_fault("plant", plant_id, production.date, "performance", error)
         return ()
     if not any(hour.predicted_energy_mwh is not None for hour in hours):
         return ()
     return hours
-
-
-def _round_hours(
-    hours: tuple[ComparedHour, ...],
-    *,
-    quantum: Decimal,
-) -> tuple[ComparedHour, ...]:
-    return tuple(
-        replace(
-            hour,
-            measured_energy_mwh=rounded_mwh(hour.measured_energy_mwh, quantum=quantum),
-            predicted_energy_mwh=rounded_mwh(hour.predicted_energy_mwh, quantum=quantum),
-        )
-        for hour in hours
-    )
 
 
 def _waiting_days(days: tuple[NativeProductionDay, ...], yesterday: date) -> set[date]:
@@ -356,17 +416,23 @@ def _waiting_days(days: tuple[NativeProductionDay, ...], yesterday: date) -> set
 
 
 def _day(
-    plant_id: int,
     production: NativeProductionDay,
     figure: Figure,
+    raw_hours: tuple[ComparedHour, ...],
     waiting: set[date],
     *,
+    comparison_interval_minutes: int,
     summary_quantum: Decimal,
     hourly_quantum: Decimal,
-) -> tuple[dict[str, Any], tuple[ComparedHour, ...]]:
+) -> tuple[dict[str, Any], Decimal | None]:
+    raw_error = (
+        None
+        if production.total_mwh is None or figure.energy_mwh is None
+        else as_decimal(figure.energy_mwh) - as_decimal(production.total_mwh)
+    )
     measured = rounded_mwh(production.total_mwh, quantum=summary_quantum)
     predicted = rounded_mwh(figure.energy_mwh, quantum=summary_quantum)
-    error = energy_difference(predicted, measured)
+    error = rounded_mwh(raw_error, quantum=summary_quantum)
     reason = figure.reason
     if measured is None:
         reason = (
@@ -374,18 +440,7 @@ def _day(
             if production.date in waiting
             else DayReason.INCOMPLETE_OR_INVALID_DAY
         )
-    raw_hours = (
-        _raw_forecast_hours(
-            plant_id,
-            production,
-            figure.intervals,
-            resolution_minutes=figure.resolution_minutes or DEFAULT_FORECAST_INTERVAL_MINUTES,
-        )
-        if figure.intervals
-        else ()
-    )
-    scoring_hours = _round_hours(raw_hours, quantum=summary_quantum)
-    display_hours = _round_hours(raw_hours, quantum=hourly_quantum)
+    display_hours = tuple(display_compared_hour(hour, quantum=hourly_quantum) for hour in raw_hours)
     return (
         {
             "date": production.date,
@@ -395,24 +450,25 @@ def _day(
             "forecast_slot_at": figure.forecast_slot_at,
             "forecast_id": figure.forecast_id,
             "resolution_minutes": figure.resolution_minutes,
+            "comparison_interval_minutes": comparison_interval_minutes,
             "measured_energy_mwh": measured,
             "predicted_energy_mwh": predicted,
             "error_mwh": error,
             "provisional_production": production.provisional_production,
             "hours": display_hours,
-            **hourly_accuracy(scoring_hours, quantum=summary_quantum),
+            **hourly_accuracy(raw_hours, quantum=summary_quantum),
         },
-        scoring_hours,
+        raw_error,
     )
 
 
 def _accuracy(
-    days: list[dict[str, Any]],
-    scoring_hours: list[ComparedHour],
+    raw_daily_errors: Sequence[Decimal | None],
+    scoring_hours: Sequence[ComparedHour],
     *,
     quantum: Decimal,
 ) -> dict[str, Any]:
-    errors = [abs(day["error_mwh"]) for day in days if day["error_mwh"] is not None]
+    errors = [abs(error) for error in raw_daily_errors if error is not None]
     return {
         "matched_days": len(errors),
         "daily_mae_mwh": rounded_mean(errors, quantum=quantum),

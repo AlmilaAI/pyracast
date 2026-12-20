@@ -136,10 +136,11 @@ async function workspace(
             data = answer("PerformanceOutput", {
                 start_date: "2026-01-01",
                 end_date: "2026-01-01",
+                comparison_interval_minutes: 60,
                 days: [missingPerformanceDay("2026-01-01")],
                 matched_days: 0,
-                matched_hours: 0,
-                hourly_mae_mwh: null,
+                matched_intervals: 0,
+                interval_mae_mw: null,
                 requested_days: 1,
             });
         else if (path.endsWith("/outage-candidates/") && method === "GET")

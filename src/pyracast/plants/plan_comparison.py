@@ -2,15 +2,16 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
+from math import fsum
 from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, get_args
 
+from pyracast.energy import ENERGY_ROUNDING
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import (
+    as_decimal,
     compared_hours,
-    energy_difference,
-    known_energy_difference,
     rounded_mean,
     rounded_mwh,
     rounded_sum,
@@ -48,12 +49,75 @@ type PlanMode = Literal["live", "historical", "automatic"]
 type PlanSource = Literal["epias_first_kgup", "company"]
 type PlanAvailability = Literal["available", "missing_mapping", "missing_plan", "not_applicable"]
 type PlanReplayVerifier = Callable[[int, set[int]], dict[int, bool]]
+type ComparisonCloser = Literal["forecast", "plan", "equal"]
 PLAN_MODES = ("live", "historical", "automatic")
 PLAN_AVAILABILITIES: tuple[str, ...] = get_args(PlanAvailability.__value__)
+COMPARISON_CLOSERS = ("forecast", "plan", "equal")
 HOUR = timedelta(hours=1)
 
 
 _DEFAULT_QUANTUM = Decimal("0.01")
+_LARGE_DECIMAL = Decimal("1e15")
+
+
+class ComparisonVerdict(TypedDict):
+    closer: ComparisonCloser
+    margin_mwh: float
+    error_reduction_percent: int | None
+
+
+def _large_aggregate(values: Sequence[float], *, mean: bool) -> float:
+    try:
+        return fsum(values) / len(values) if mean else fsum(values)
+    except OverflowError:
+        if not mean:
+            raise
+        largest = max(map(abs, values))
+        return largest * (fsum(value / largest for value in values) / len(values))
+
+
+def paired_verdict(
+    forecast_errors: Sequence[Decimal],
+    plan_errors: Sequence[Decimal],
+    *,
+    quantum: Decimal = _DEFAULT_QUANTUM,
+    mean: bool = True,
+) -> ComparisonVerdict | None:
+    if not forecast_errors or len(forecast_errors) != len(plan_errors):
+        return None
+    if any(abs(value) >= _LARGE_DECIMAL for value in forecast_errors) or any(
+        abs(value) >= _LARGE_DECIMAL for value in plan_errors
+    ):
+        try:
+            f_val = _large_aggregate([float(value) for value in forecast_errors], mean=mean)
+            p_val = _large_aggregate([float(value) for value in plan_errors], mean=mean)
+        except OverflowError:
+            return None
+        diff_val = abs(p_val - f_val)
+        margin_mwh = rounded_mwh(diff_val, quantum=quantum)
+        if margin_mwh == 0.0:
+            return {"closer": "equal", "margin_mwh": 0.0, "error_reduction_percent": None}
+        closer: ComparisonCloser = "forecast" if f_val < p_val else "plan"
+        larger_val = max(f_val, p_val)
+        pct = int(
+            Decimal(repr((diff_val / larger_val) * 100)).to_integral_value(rounding=ENERGY_ROUNDING)
+        )
+        return {"closer": closer, "margin_mwh": margin_mwh, "error_reduction_percent": pct}
+    sum_f = sum(forecast_errors, Decimal(0))
+    sum_p = sum(plan_errors, Decimal(0))
+    diff = abs(sum_p - sum_f)
+    larger = max(sum_f, sum_p)
+    prec = max(28, (larger.adjusted() if larger else 0) + abs(quantum.adjusted()) + 12)
+    with localcontext() as context:
+        context.prec = prec
+        context.rounding = ENERGY_ROUNDING
+        raw_margin = diff / Decimal(len(forecast_errors)) if mean else diff
+        margin = raw_margin.quantize(quantum)
+        if not margin:
+            return {"closer": "equal", "margin_mwh": 0.0, "error_reduction_percent": None}
+        closer = "forecast" if sum_f < sum_p else "plan"
+        pct = int(((diff * Decimal(100)) / larger).to_integral_value(rounding=ENERGY_ROUNDING))
+        return {"closer": closer, "margin_mwh": float(margin), "error_reduction_percent": pct}
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +141,10 @@ class PlanComparisonHour(TypedDict):
     planned_energy_mwh: float
     forecast_energy_mwh: float | None
     actual_energy_mwh: float | None
+    plan_error_mwh: float | None
+    forecast_error_mwh: float | None
+    closer: ComparisonCloser | None
+    deviation_reduction_mwh: float | None
     provisional_production: bool
     plan_cost: Decimal | None
     pyracast_cost: Decimal | None
@@ -102,6 +170,8 @@ class PlanComparisonDay(TypedDict):
     plan_error_mwh: float | None
     plan_hourly_mae_mwh: float | None
     forecast_hourly_mae_mwh: float | None
+    hourly_verdict: ComparisonVerdict | None
+    daily_verdict: ComparisonVerdict | None
     hours: tuple[PlanComparisonHour, ...]
 
 
@@ -126,6 +196,8 @@ class _PlanSummary(_PlanErrors, _PlanErrorSums):
     matched_hours: int
     planned_hours: int
     provisional_hours: int
+    hourly_verdict: ComparisonVerdict | None
+    hourly_total_verdict: ComparisonVerdict | None
     financial_scenario: PlanFinancialScenario | None
 
 
@@ -137,6 +209,7 @@ class _HeadToHeadSummary(TypedDict):
     compared_plan_days: int
     plan_daily_mae_mwh: float | None
     forecast_daily_mae_mwh: float | None
+    daily_verdict: ComparisonVerdict | None
 
 
 class PlanComparisonSummary(_PlanSummary, _HeadToHeadSummary):
@@ -194,17 +267,50 @@ class _PlanHour:
         )
 
     def report(
-        self, *, priced_basis: bool, quantum: Decimal = _DEFAULT_QUANTUM
+        self,
+        *,
+        priced_basis: bool,
+        basis_matches: bool,
+        quantum: Decimal = _DEFAULT_QUANTUM,
     ) -> PlanComparisonHour:
         scenario_hour = self.scenario_hour() if priced_basis else None
         costs = scenario_hour_cost(scenario_hour) if scenario_hour is not None else None
         plan_cost, pyracast_cost, savings = costs or (None, None, None)
+        raw_plan_err = (
+            None
+            if not basis_matches or self.actual is None
+            else self.planned - as_decimal(self.actual)
+        )
+        raw_forecast_err = (
+            None
+            if self.forecast is None or self.actual is None
+            else as_decimal(self.forecast) - as_decimal(self.actual)
+        )
+        raw_reduction = (
+            None
+            if raw_plan_err is None or raw_forecast_err is None
+            else abs(raw_plan_err) - abs(raw_forecast_err)
+        )
+        verdict = (
+            None
+            if raw_plan_err is None or raw_forecast_err is None
+            else paired_verdict(
+                (abs(raw_forecast_err),),
+                (abs(raw_plan_err),),
+                quantum=quantum,
+                mean=False,
+            )
+        )
         return {
             "start": self.start,
             "end": self.end,
             "planned_energy_mwh": rounded_mwh(self.planned, quantum=quantum),
             "forecast_energy_mwh": rounded_mwh(self.forecast, quantum=quantum),
             "actual_energy_mwh": rounded_mwh(self.actual, quantum=quantum),
+            "plan_error_mwh": rounded_mwh(raw_plan_err, quantum=quantum),
+            "forecast_error_mwh": rounded_mwh(raw_forecast_err, quantum=quantum),
+            "closer": verdict["closer"] if verdict is not None else None,
+            "deviation_reduction_mwh": rounded_mwh(raw_reduction, quantum=quantum),
             "provisional_production": self.provisional,
             "plan_cost": plan_cost,
             "pyracast_cost": pyracast_cost,
@@ -215,15 +321,15 @@ class _PlanHour:
 
 @dataclass(frozen=True, slots=True)
 class _MatchedHour:
-    planned: float
+    planned: Decimal
     forecast: float
     actual: float
     provisional: bool
 
 
 class _HourlyErrors(NamedTuple):
-    plan: list[float]
-    forecast: list[float]
+    plan: list[Decimal]
+    forecast: list[Decimal]
 
 
 def _hours(
@@ -262,46 +368,54 @@ def _day_report(
     *,
     configuration_assumed: bool | None,
     quantum: Decimal = _DEFAULT_QUANTUM,
-) -> PlanComparisonDay:
+) -> tuple[PlanComparisonDay, Decimal | None]:
     start, end = local_day_bounds(plan.target_date, timezone)
     plan_starts = sorted(amount.starts_at.astimezone(UTC) for amount in plan.amounts)
     complete = len(plan_starts) * HOUR == end - start and all(
         moment == start + index * HOUR for index, moment in enumerate(plan_starts)
     )
-    total = (
-        rounded_mwh(
-            sum((amount.energy_mwh for amount in plan.amounts), Decimal(0)), quantum=quantum
-        )
-        if complete
-        else None
+    raw_total = (
+        sum((amount.energy_mwh for amount in plan.amounts), Decimal(0)) if complete else None
     )
-    measured = rounded_mwh(production.total_mwh, quantum=quantum) if plan.basis_matches else None
+    raw_plan_error = (
+        None
+        if raw_total is None or not plan.basis_matches or production.total_mwh is None
+        else raw_total - as_decimal(production.total_mwh)
+    )
+    day_errors = _absolute_errors(matched)
     live = issue is not None and issue.origin == MethodIssueOrigin.LIVE
-    return {
-        "source": plan.source,
-        "measurement_basis": plan.basis,
-        "measurement_basis_matches": plan.basis_matches,
-        "decision_at": plan.decision,
-        "comparison_cutoff_at": plan.cutoff,
-        "forecast_id": issue.pk if issue else None,
-        "forecast_basis": None,
-        "forecast_slot_at": issue.slot_at if issue else None,
-        "forecast_issued_at": issue.issued_at if issue and live else None,
-        "forecast_calculated_at": issue.issued_at if issue and not live else None,
-        "forecast_configuration_assumed": configuration_assumed,
-        "planned_hours": len(hours),
-        "matched_hours": len(matched),
-        "planned_energy_mwh": total,
-        "plan_error_mwh": energy_difference(total, measured),
-        **_errors(_absolute_errors(matched), quantum=quantum),
-        "hours": hours,
-    }
+    return (
+        {
+            "source": plan.source,
+            "measurement_basis": plan.basis,
+            "measurement_basis_matches": plan.basis_matches,
+            "decision_at": plan.decision,
+            "comparison_cutoff_at": plan.cutoff,
+            "forecast_id": issue.pk if issue else None,
+            "forecast_basis": None,
+            "forecast_slot_at": issue.slot_at if issue else None,
+            "forecast_issued_at": issue.issued_at if issue and live else None,
+            "forecast_calculated_at": issue.issued_at if issue and not live else None,
+            "forecast_configuration_assumed": configuration_assumed,
+            "planned_hours": len(hours),
+            "matched_hours": len(matched),
+            "planned_energy_mwh": rounded_mwh(raw_total, quantum=quantum),
+            "plan_error_mwh": rounded_mwh(raw_plan_error, quantum=quantum),
+            **_errors(day_errors, quantum=quantum),
+            "hourly_verdict": paired_verdict(
+                day_errors.forecast, day_errors.plan, quantum=quantum, mean=True
+            ),
+            "daily_verdict": None,
+            "hours": hours,
+        },
+        raw_plan_error,
+    )
 
 
 def _absolute_errors(hours: Sequence[_MatchedHour]) -> _HourlyErrors:
     return _HourlyErrors(
-        plan=[abs(known_energy_difference(hour.planned, hour.actual)) for hour in hours],
-        forecast=[abs(known_energy_difference(hour.forecast, hour.actual)) for hour in hours],
+        plan=[abs(hour.planned - as_decimal(hour.actual)) for hour in hours],
+        forecast=[abs(as_decimal(hour.forecast) - as_decimal(hour.actual)) for hour in hours],
     )
 
 
@@ -324,14 +438,14 @@ def _error_sums(errors: _HourlyErrors, *, quantum: Decimal = _DEFAULT_QUANTUM) -
 
 
 def head_to_head_summary(
-    days: Iterable[tuple[float | None, PlanComparisonDay | None]],
+    days: Iterable[tuple[Decimal | None, Decimal | None, PlanComparisonDay | None]],
     *,
     quantum: Decimal = _DEFAULT_QUANTUM,
 ) -> _HeadToHeadSummary:
     compared_hour_days = forecast_closer_days = plan_closer_days = equal_days = 0
-    forecast_errors: list[float] = []
-    plan_errors: list[float] = []
-    for error, plan in days:
+    forecast_errors: list[Decimal] = []
+    plan_errors: list[Decimal] = []
+    for raw_forecast_error, raw_plan_error, plan in days:
         if (
             plan is None
             or not plan["measurement_basis_matches"]
@@ -339,20 +453,19 @@ def head_to_head_summary(
         ):
             continue
         compared_hour_days += plan["matched_hours"] > 0
-        forecast_mae = plan["forecast_hourly_mae_mwh"]
-        plan_mae = plan["plan_hourly_mae_mwh"]
+        verdict = plan["hourly_verdict"]
         if (
-            forecast_mae is not None
-            and plan_mae is not None
+            verdict is not None
             and plan["planned_energy_mwh"] is not None
             and plan["matched_hours"] == plan["planned_hours"] > 0
         ):
-            forecast_closer_days += forecast_mae < plan_mae
-            plan_closer_days += plan_mae < forecast_mae
-            equal_days += forecast_mae == plan_mae
-        if error is not None and plan["plan_error_mwh"] is not None:
-            forecast_errors.append(abs(error))
-            plan_errors.append(abs(plan["plan_error_mwh"]))
+            closer = verdict["closer"]
+            forecast_closer_days += closer == "forecast"
+            plan_closer_days += closer == "plan"
+            equal_days += closer == "equal"
+        if raw_forecast_error is not None and raw_plan_error is not None:
+            forecast_errors.append(abs(raw_forecast_error))
+            plan_errors.append(abs(raw_plan_error))
     return {
         "compared_hour_days": compared_hour_days,
         "forecast_closer_days": forecast_closer_days,
@@ -361,6 +474,7 @@ def head_to_head_summary(
         "compared_plan_days": len(plan_errors),
         "plan_daily_mae_mwh": rounded_mean(plan_errors, quantum=quantum),
         "forecast_daily_mae_mwh": rounded_mean(forecast_errors, quantum=quantum),
+        "daily_verdict": paired_verdict(forecast_errors, plan_errors, quantum=quantum, mean=True),
     }
 
 
@@ -482,7 +596,7 @@ def plan_comparison(
     automatic_forecasts: AutomaticPlanForecasts | None,
     quantum: Decimal = _DEFAULT_QUANTUM,
     hourly_quantum: Decimal | None = None,
-) -> tuple[_PlanSummary, dict[date, PlanComparisonDay]]:
+) -> tuple[_PlanSummary, dict[date, PlanComparisonDay], dict[date, Decimal | None]]:
     display_quantum = hourly_quantum if hourly_quantum is not None else quantum
     if mode == "automatic":
         source = "epias_first_kgup"
@@ -507,7 +621,8 @@ def plan_comparison(
         selected_ids = live if mode == "live" else historical
     issues = comparison_issues_by_id(plant.pk, set(selected_ids.values()))
     production_by_day = {day.date: day for day in production.days}
-    reports = {}
+    reports: dict[date, PlanComparisonDay] = {}
+    raw_plan_errors: dict[date, Decimal | None] = {}
     all_matched: list[_MatchedHour] = []
     scenario_hours: list[PlanScenarioHour] = []
     provisional_hours = 0
@@ -524,25 +639,26 @@ def plan_comparison(
             daylight_only=mode == "automatic",
         )
         reported_hours = tuple(
-            hour.report(priced_basis=plan.supports_cost and include_costs, quantum=display_quantum)
+            hour.report(
+                priced_basis=plan.supports_cost and include_costs,
+                basis_matches=plan.basis_matches,
+                quantum=display_quantum,
+            )
             for hour in hours
         )
         matched: list[_MatchedHour] = []
         if plan.basis_matches:
             for hour in hours:
-                actual = rounded_mwh(hour.actual, quantum=quantum)
-                if actual is None:
+                if hour.actual is None or hour.forecast is None:
                     continue
-                forecast = rounded_mwh(hour.forecast, quantum=quantum)
-                if forecast is not None:
-                    matched.append(
-                        _MatchedHour(
-                            rounded_mwh(hour.planned, quantum=quantum),
-                            forecast,
-                            actual,
-                            hour.provisional,
-                        )
+                matched.append(
+                    _MatchedHour(
+                        hour.planned,
+                        hour.forecast,
+                        hour.actual,
+                        hour.provisional,
                     )
+                )
         all_matched.extend(matched)
         if matched:
             priced_basis &= plan.basis == MeasurementBasis.NET_EXPORT
@@ -552,7 +668,7 @@ def plan_comparison(
             )
         provisional_hours += sum(hour.provisional for hour in matched)
         assumed = verified.get(issue_id, False) if issue_id is not None else None
-        reports[day.date] = _day_report(
+        report, raw_plan_error = _day_report(
             plan,
             issue,
             reported_hours,
@@ -562,7 +678,10 @@ def plan_comparison(
             configuration_assumed=assumed,
             quantum=quantum,
         )
+        reports[day.date] = report
+        raw_plan_errors[day.date] = raw_plan_error
     errors = _absolute_errors(all_matched)
+    error_sums = _error_sums(errors, quantum=quantum)
     return (
         {
             "mode": mode,
@@ -578,7 +697,16 @@ def plan_comparison(
             "planned_hours": sum(report["planned_hours"] for report in reports.values()),
             "provisional_hours": provisional_hours,
             **_errors(errors, quantum=quantum),
-            **_error_sums(errors, quantum=quantum),
+            **error_sums,
+            "hourly_verdict": paired_verdict(
+                errors.forecast, errors.plan, quantum=quantum, mean=True
+            ),
+            "hourly_total_verdict": (
+                paired_verdict(errors.forecast, errors.plan, quantum=quantum, mean=False)
+                if error_sums["forecast_hourly_error_sum_mwh"] is not None
+                and error_sums["plan_hourly_error_sum_mwh"] is not None
+                else None
+            ),
             "financial_scenario": plan_financial_scenario(
                 scenario_hours, supported_basis=priced_basis
             )
@@ -586,4 +714,5 @@ def plan_comparison(
             else None,
         },
         reports,
+        raw_plan_errors,
     )
