@@ -3,10 +3,11 @@ from datetime import datetime
 from functools import partial
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from dramatiq import Actor
 
+from pyracast.accounts.fairness import band, rotation
 from pyracast.background.admission import try_admission_lock, try_forward_update_lock
 from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import holding
@@ -54,12 +55,19 @@ def dispatch_forward_forecast_updates(
         )
         if in_flight:
             return 0
+        ready = ready_forward_forecast_updates(moment)
+        internal = not ready.filter(plant__region__tenant__is_internal=False).exists()
+        scope = band("forecast_update_forward", internal)
         row = (
-            ready_forward_forecast_updates(moment)
+            ready.filter(plant__region__tenant__is_internal=internal)
+            .alias(**rotation(scope, "plant__region__tenant_id", "plant_id"))
             .order_by(
-                "plant__region__tenant__is_internal",
                 "priority_band",
                 "-focus_date",
+                F("workspace_wrap"),
+                "plant__region__tenant_id",
+                F("plant_wrap"),
+                "plant_id",
                 "due_since",
                 "pk",
             )

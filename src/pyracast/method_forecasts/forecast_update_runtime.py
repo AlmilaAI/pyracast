@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
+from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import try_forward_update_lock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure
@@ -85,7 +86,7 @@ def _claim_state(
     with transaction.atomic():
         row = (
             ForecastUpdateState.objects.select_for_update(of=("self",), skip_locked=True)
-            .select_related("plant__region", "plant__current_configuration")
+            .select_related("plant__region__tenant", "plant__current_configuration")
             .filter(
                 active_plant("plant__"),
                 approved_at_current_revision("plant__region__"),
@@ -155,6 +156,19 @@ def _claim_state(
                 "dispatched_at",
             )
         )
+        tenant = row.plant.region.tenant
+        scope = (
+            band("forecast_update_forward", tenant.is_internal)
+            if row.lane == ForecastUpdateLane.FORWARD
+            else band(BackgroundKind.FORECAST_UPDATE, tenant.is_internal)
+        )
+        advance_turn(
+            scope,
+            workspace_id=tenant.pk,
+            item_id=row.plant_id,
+            is_internal=tenant.is_internal,
+            now=now,
+        )
         return row, token, row.plant
 
 
@@ -207,6 +221,7 @@ def _reschedule_stale(
     row.lane = live_due.lane
     row.priority_band = live_due.priority_band
     row.focus_date = live_due.focus_date
+    row.directly_covered = live_due.directly_covered
     row.automatic_candidate = live_due.automatic_candidate
     if target_changed and live_due.due_since is not None:
         row.due_since = live_due.due_since
@@ -224,6 +239,7 @@ def _reschedule_stale(
             "lane",
             "priority_band",
             "focus_date",
+            "directly_covered",
             "automatic_candidate",
             "due_since",
             "available_at",

@@ -170,6 +170,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                         lane=due.lane,
                         priority_band=due.priority_band,
                         focus_date=due.focus_date,
+                        directly_covered=due.directly_covered,
                         automatic_candidate=due.automatic_candidate,
                         target_call_fingerprint=due.target_call_fingerprint,
                         due_since=target_due_since,
@@ -185,6 +186,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                         ("lane", due.lane),
                         ("priority_band", due.priority_band),
                         ("focus_date", due.focus_date),
+                        ("directly_covered", due.directly_covered),
                         ("automatic_candidate", due.automatic_candidate),
                     ):
                         if getattr(existing, field_name) != value:
@@ -203,6 +205,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                         existing.lane = due.lane
                         existing.priority_band = due.priority_band
                         existing.focus_date = due.focus_date
+                        existing.directly_covered = due.directly_covered
                         existing.automatic_candidate = due.automatic_candidate
                         existing.target_call_fingerprint = due.target_call_fingerprint
                         existing.due_since = target_due_since
@@ -212,6 +215,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                                 "lane",
                                 "priority_band",
                                 "focus_date",
+                                "directly_covered",
                                 "automatic_candidate",
                                 "target_call_fingerprint",
                                 "due_since",
@@ -222,6 +226,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                         existing.lane = due.lane
                         existing.priority_band = due.priority_band
                         existing.focus_date = due.focus_date
+                        existing.directly_covered = due.directly_covered
                         existing.automatic_candidate = due.automatic_candidate
                         existing.target_call_fingerprint = due.target_call_fingerprint
                         existing.due_since = target_due_since
@@ -238,6 +243,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                                 "lane",
                                 "priority_band",
                                 "focus_date",
+                                "directly_covered",
                                 "automatic_candidate",
                                 "target_call_fingerprint",
                                 "due_since",
@@ -278,6 +284,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                         lane=refusal.lane,
                         priority_band=refusal.priority_band,
                         focus_date=refusal.focus_date,
+                        directly_covered=refusal.directly_covered,
                         automatic_candidate=refusal.automatic_candidate,
                         target_call_fingerprint=refusal.target_call_fingerprint,
                         due_since=base_due_since,
@@ -301,6 +308,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                     existing.lane = refusal.lane
                     existing.priority_band = refusal.priority_band
                     existing.focus_date = refusal.focus_date
+                    existing.directly_covered = refusal.directly_covered
                     existing.automatic_candidate = refusal.automatic_candidate
                     existing.target_call_fingerprint = refusal.target_call_fingerprint
                     existing.status = ForecastUpdateStatus.REFUSED
@@ -315,6 +323,7 @@ def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
                             "lane",
                             "priority_band",
                             "focus_date",
+                            "directly_covered",
                             "automatic_candidate",
                             "target_call_fingerprint",
                             "status",

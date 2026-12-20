@@ -252,10 +252,23 @@ def _preparation(now: datetime) -> Iterator[Candidate]:
 
 def _forecast_update_candidates(now: datetime, *, internal: bool) -> Iterator[Candidate]:
     tier = 11 if internal else 1
+    scope = band(BackgroundKind.FORECAST_UPDATE, internal)
     rows = (
         ready_background_forecast_updates(now)
         .filter(plant__region__tenant__is_internal=internal)
-        .order_by("priority_band", "-focus_date", "due_since", "pk")
+        .alias(**rotation(scope, "plant__region__tenant_id", "plant_id"))
+        .order_by(
+            "priority_band",
+            F("workspace_wrap"),
+            "plant__region__tenant_id",
+            F("plant_wrap"),
+            "plant_id",
+            "-directly_covered",
+            "-focus_date",
+            "-automatic_candidate",
+            "due_since",
+            "pk",
+        )
         .values_list("pk", "plant_id", "plant__last_background_served_at")
     )
     for job_id, plant_id, served_at in rows[:MAX_RESERVATION_PROBES]:

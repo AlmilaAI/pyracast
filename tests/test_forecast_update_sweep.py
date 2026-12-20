@@ -145,7 +145,7 @@ def test_settled_refused_plant_without_dirty_mark_is_not_selected_or_locked_on_s
         slot_at=LIVE_SLOT,
         call_scope="ahead",
         lane="background",
-        priority_band=3,
+        priority_band=2,
         focus_date=FIRST,
         automatic_candidate=True,
         target_call_fingerprint="a" * 64,

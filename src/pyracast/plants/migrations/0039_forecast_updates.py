@@ -45,6 +45,7 @@ class Migration(migrations.Migration):
                 ),
                 ("priority_band", models.PositiveSmallIntegerField()),
                 ("focus_date", models.DateField()),
+                ("directly_covered", models.BooleanField(default=True)),
                 ("automatic_candidate", models.BooleanField(default=True)),
                 ("target_call_fingerprint", models.CharField(max_length=64)),
                 ("due_since", models.DateTimeField()),
@@ -207,7 +208,15 @@ class Migration(migrations.Migration):
         migrations.AddIndex(
             model_name="forecastupdatestate",
             index=models.Index(
-                fields=["lane", "status", "priority_band", "-focus_date", "due_since", "id"],
+                fields=[
+                    "lane",
+                    "status",
+                    "priority_band",
+                    "-directly_covered",
+                    "-focus_date",
+                    "due_since",
+                    "id",
+                ],
                 name="forecastupdatestate_due_idx",
             ),
         ),
@@ -267,7 +276,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="forecastupdatestate",
             constraint=models.CheckConstraint(
-                condition=models.Q(("priority_band__lte", 5)),
+                condition=models.Q(("priority_band__lte", 2)),
                 name="forecastupdatestate_priority_chk",
             ),
         ),

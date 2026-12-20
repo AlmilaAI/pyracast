@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from django.db.models import F, Q, QuerySet
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
@@ -76,6 +76,7 @@ class DueCall:
     lane: str
     priority_band: int
     focus_date: date
+    directly_covered: bool
     automatic_candidate: bool
     target_call_fingerprint: str
     reason: str
@@ -93,6 +94,7 @@ class RefusedCall:
     lane: str
     priority_band: int
     focus_date: date
+    directly_covered: bool
     automatic_candidate: bool
     target_call_fingerprint: str
     day_fingerprints: Mapping[date, str]
@@ -146,8 +148,14 @@ def eligible_live_issues(plant: Plant, *, today: date | None = None) -> QuerySet
         configuration__measurement_basis=config.measurement_basis,
     )
     if today is not None:
+        newest_forward = Subquery(
+            rows.filter(target_date=OuterRef("target_date"))
+            .filter(issue_at_current_location())
+            .order_by("-slot_at", "-issued_at", "-pk")
+            .values("pk")[:1]
+        )
         rows = rows.filter(
-            (Q(target_date__gte=today) & issue_at_current_location())
+            (Q(target_date__gte=today) & issue_at_current_location() & Q(pk=newest_forward))
             | Q(target_date__lt=today, issued_at__lt=F("cutoff_at"))
         )
     return rows
@@ -747,16 +755,27 @@ def _safe_refused_call(
         )
         for row in call_issues
     }
-    focus_date = max(target_days)
-    is_forward = focus_date >= today
-    lane = ForecastUpdateLane.FORWARD if is_forward else ForecastUpdateLane.BACKGROUND
-    priority_band = 0 if is_forward else 2
+    active_days = tuple(sorted({row.target_date for row in call_issues}))
+    tomorrow = today + timedelta(days=1)
+    if any(day in (today, tomorrow) for day in active_days):
+        lane = ForecastUpdateLane.FORWARD
+        priority_band = 0
+        focus_date = tomorrow if tomorrow in active_days else today
+    elif max(active_days) >= today:
+        lane = ForecastUpdateLane.FORWARD
+        priority_band = 1
+        focus_date = max(active_days)
+    else:
+        lane = ForecastUpdateLane.BACKGROUND
+        priority_band = 2
+        focus_date = max(active_days)
     auto_candidate = any(_is_automatic_candidate(row, zone) for row in call_issues)
     return RefusedCall(
         call_key=key,
         lane=lane,
         priority_band=priority_band,
         focus_date=focus_date,
+        directly_covered=True,
         automatic_candidate=auto_candidate,
         target_call_fingerprint=target_fp,
         day_fingerprints=day_fps,
@@ -1031,25 +1050,32 @@ def _evaluate_call(
     )
     changed_spans = [*layout_spans, *fact_spans, *excl_spans]
 
-    is_forward = max(target_days) >= today
+    active_days = tuple(sorted({row.target_date for row in call_issues}))
+    tomorrow = today + timedelta(days=1)
     auto_candidate = any(_is_automatic_candidate(row, zone) for row in call_issues)
-    if is_forward:
+    is_direct = any(day in direct_changed_days for day in active_days)
+    if any(day in (today, tomorrow) for day in active_days):
         lane = ForecastUpdateLane.FORWARD
-        if any(day in (today, today + timedelta(days=1)) for day in direct_changed_days):
-            priority_band = 0
-        else:
-            priority_band = 1
+        priority_band = 0
+        focus_date = tomorrow if tomorrow in active_days else today
+        directly_covered = is_direct
+    elif max(active_days) >= today:
+        lane = ForecastUpdateLane.FORWARD
+        priority_band = 1
+        focus_date = max(active_days)
+        directly_covered = is_direct
     else:
         lane = ForecastUpdateLane.BACKGROUND
-        is_direct = bool(direct_changed_days)
         is_tail = (not is_direct) and any(
             span_start < day <= span_end + timedelta(days=PAST_TRAINING_TAIL_DAYS)
-            for day in target_days
+            for day in active_days
             for span_start, span_end in changed_spans
         )
         if not is_direct and not is_tail:
             return None, None, None
-        priority_band = (2 if auto_candidate else 4) if is_direct else (3 if auto_candidate else 5)
+        priority_band = 2
+        focus_date = max(active_days)
+        directly_covered = is_direct
 
     cap_only_facts = bool(
         _series_changed_spans(
@@ -1107,7 +1133,8 @@ def _evaluate_call(
             call_key=key,
             lane=lane,
             priority_band=priority_band,
-            focus_date=max(target_days),
+            focus_date=focus_date,
+            directly_covered=directly_covered,
             automatic_candidate=auto_candidate,
             target_call_fingerprint=target_fp,
             reason=reason,

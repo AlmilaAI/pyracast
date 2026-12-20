@@ -28,14 +28,14 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   qualifying feeds and close fulfilled entry work despite holds or limits.
 - Weather candidates skip locked points; account admission runs before dispatch and under lock before
   purchase. Expiry and publication continue during account holds.
-- Background loads (imports, weather history, initial production, past-day updates, past estimates) run one
-  at a time, yielding to morning updates and open live work
-  (`src/pyracast/method_forecasts/background_admission.py`). Ahead updates (`D0–D+2`, `update_forecast_forward`
-  on `method`) run singly via `FORWARD_UPDATE_LOCK` (`D+1`, `D0`, `D+2`), yielding to pre-morning quiet and
-  `live_work_open`; past-day updates (`update_forecast_background` on `retrospective`) rank direct days newest
-  first (Automatic candidates first), then training days (`[e+1..e+31]`), and spans over one year last. Each
-  call runs one zero-spend replay and commits conditionally under `lock_plant_for_forecast`, discarding stale
-  results without spending attempts.
+- Background loads (imports, weather history, initial production, past-day updates, past estimates) run
+  singly behind mornings and open live work (`src/pyracast/method_forecasts/background_admission.py`).
+  Forecast updates use three bands and fair rotation (`src/pyracast/accounts/fairness.py`):
+  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind pre-morning quiet and
+  `live_work_open`) runs band 0 (newest visible today/tomorrow, tomorrow first) then band 1 (other
+  forward days); superseded forward issues skip updates. `update_forecast_background` runs band 2 (past
+  days, direct before training-only `[e+1..e+31]`, newest first). Zero-spend replays commit under
+  `lock_plant_for_forecast`, discarding stale results without spending attempts.
 - Earlier weather runs at tier 3 after ordinary work and before internal tasks, rotating by last turn. Workers
   recheck priority at claim, reservation and send; new priority cancels unsent calls and refunds debits
   ([earlier weather](weather-extensions.md)).

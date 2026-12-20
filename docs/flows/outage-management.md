@@ -43,13 +43,12 @@ is in [outage-detection.md](outage-detection.md).
   (or names the record if the first refresh cannot show it); later refreshes show only the current proposal.
   Returns default to today in plant time, and a partial outage starting today can first end tomorrow because
   it covers whole days.
-- Forecast-affecting outage and capacity writes stamp `Plant.forecast_updates_dirty_since` and schedule
-  zero-spend replay updates (`src/pyracast/method_forecasts/forecast_update_reconcile.py`); direct admin
-  writes and inbox approvals return an updating-days receipt (`forecast_update`) instead of a morning cutoff.
-  Any outage write or proposal whose effective capacity or stop spans change more than 31 eligible live
-  forecast days requires atomic confirmation (`409 outage_update_confirmation_required`, retried with
-  `confirm_large_update=true` without consuming the idempotency key); pending inbox proposals show the same
-  line inline from `forecast_update_impact`.
+- Forecast-affecting outage and capacity writes stamp `Plant.forecast_updates_dirty_since` for zero-spend
+  replay updates (`src/pyracast/method_forecasts/forecast_update_reconcile.py`); admin writes and inbox
+  approvals return an updating-days receipt (`forecast_update`) instead of a morning cutoff. Writes or
+  proposals changing more than 31 eligible live forecast days require atomic confirmation
+  (`409 outage_update_confirmation_required`, retried with `confirm_large_update=true` without consuming
+  the idempotency key); pending inbox proposals show the same line inline from `forecast_update_impact`.
 - Detection only proposes candidates; an administrator confirms one, links it to an outage or rejects it.
   Reviewed candidates never change.
 - A candidate confirmed as or linked to a partial outage does not cover a further loss on the days that

@@ -1520,6 +1520,7 @@ class ForecastUpdateState(models.Model):
     lane = models.CharField(max_length=16, choices=ForecastUpdateLane)
     priority_band = models.PositiveSmallIntegerField()
     focus_date = models.DateField()
+    directly_covered = models.BooleanField(default=True)
     automatic_candidate = models.BooleanField(default=True)
     target_call_fingerprint = models.CharField(max_length=64)
     due_since = models.DateTimeField()
@@ -1539,7 +1540,15 @@ class ForecastUpdateState(models.Model):
     class Meta:
         indexes = (
             models.Index(
-                fields=("lane", "status", "priority_band", "-focus_date", "due_since", "id"),
+                fields=(
+                    "lane",
+                    "status",
+                    "priority_band",
+                    "-directly_covered",
+                    "-focus_date",
+                    "due_since",
+                    "id",
+                ),
                 name="forecastupdatestate_due_idx",
             ),
             models.Index(
@@ -1557,7 +1566,7 @@ class ForecastUpdateState(models.Model):
             choices_check("status", ForecastUpdateStatus),
             lease_check((ForecastUpdateStatus.RUNNING,)),
             models.CheckConstraint(
-                condition=Q(priority_band__lte=5),
+                condition=Q(priority_band__lte=2),
                 name="forecastupdatestate_priority_chk",
             ),
             models.CheckConstraint(
