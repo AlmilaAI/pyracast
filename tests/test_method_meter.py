@@ -136,9 +136,8 @@ def test_two_valid_half_hours_form_one_hour_without_synthetic_observation_identi
         (0, "valid", "outage", 1.25),
         (0, "invalid", "valid", 1.25),
         (5, "valid", "valid", 1.25),
-        (0, "valid", "valid", 1e308),
     ],
-    ids=["first-outage", "second-outage", "invalid", "misaligned", "overflow"],
+    ids=["first-outage", "second-outage", "invalid", "misaligned"],
 )
 def test_unusable_half_hour_pairs_withhold_both_native_rows(
     method_meter: tuple[System, PlantConfiguration, WeatherSite],

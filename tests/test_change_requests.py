@@ -273,6 +273,19 @@ def test_invalid_production_numbers_do_not_create_requests(
     assert not ChangeRequest.objects.exists()
 
 
+@pytest.mark.parametrize("available_dc_mw", [float("nan"), float("inf")])
+def test_non_finite_incident_values_do_not_create_requests(
+    monkeypatch: pytest.MonkeyPatch, available_dc_mw: float
+) -> None:
+    case = make_request_case(monkeypatch)
+    values = incident_values() | {"effect": "reduced_capacity", "available_dc_mw": available_dc_mw}
+    with pytest.raises(ValidationError):
+        submit_incident(
+            *case.scope(case.proposer), action="create", idempotency_key=uuid4(), values=values
+        )
+    assert not ChangeRequest.objects.exists()
+
+
 def test_pending_changes_do_not_enter_measurements_or_selection_fingerprint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -821,6 +834,7 @@ def test_production_proposal_approval_preserves_mwh_energy_bit_for_bit(
 ) -> None:
     from pyracast.plants.production_changes import ObservationInput
     from tests.support.production_files import import_file
+
     case = make_request_case(monkeypatch)
     cfg = case.plant.current_configuration
     assert cfg is not None
@@ -1223,3 +1237,143 @@ def test_change_request_decimal_storage_reviewed_context_and_json_number_output(
     assert rejected.status_code == 200, rejected.content
     rejected_req = ChangeRequest.objects.get(pk=req_reject_id)
     assert rejected_req.reviewed_context["production_items"][0]["energy_mwh"] == 2.345
+
+
+def test_production_proposals_parse_raw_json_decimals_and_canonicalize_idempotency_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import LicenceKind
+
+    case = _tiered_request_case(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="crraw"
+    )
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+
+    client = Client()
+    client.force_login(case.proposer)
+    url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}/"
+        f"plants/{case.plant.pk}/change-requests/production/"
+    )
+
+    def raw_body(
+        slot: datetime, unit: str, energy_token: str, key: str, reason: str = "Fix"
+    ) -> str:
+        return (
+            "{"
+            f'"configuration_id": {cfg.pk}, '
+            f'"unit": "{unit}", '
+            f'"idempotency_key": "{key}", '
+            f'"reason": "{reason}", '
+            '"changes": [{'
+            f'"starts_at": "{slot.isoformat()}", '
+            f'"ends_at": "{(slot + timedelta(hours=1)).isoformat()}", '
+            '"expected_revision_id": null, '
+            '"action": "set", '
+            f'"energy": {energy_token}'
+            "}]"
+            "}"
+        )
+
+    for bad_token in ("123.000000000000001", "1.2300000000000001e2"):
+        refused = client.post(
+            url, raw_body(h10, "kWh", bad_token, str(uuid4())), content_type="application/json"
+        )
+        assert refused.status_code == 400, (bad_token, refused.content)
+        assert "Enter a whole number." in str(refused.json())
+
+    huge = client.post(
+        url, raw_body(h11, "MWh", "1e1000000", str(uuid4())), content_type="application/json"
+    )
+    assert huge.status_code == 400, huge.content
+    assert "This value is too large." in str(huge.json())
+
+    for bad_json in ("NaN", "Infinity"):
+        invalid = client.post(
+            url, raw_body(h11, "MWh", bad_json, str(uuid4())), content_type="application/json"
+        )
+        assert invalid.status_code == 400, (bad_json, invalid.content)
+
+    key = str(uuid4())
+    first = client.post(url, raw_body(h10, "kWh", "123", key), content_type="application/json")
+    assert first.status_code == 201, first.content
+    first_id = first.json()["id"]
+
+    for unit, spelling in (("kWh", "123.0"), ("kWh", "1.23e2"), ("MWh", "0.123")):
+        replay = client.post(
+            url, raw_body(h10, unit, spelling, key), content_type="application/json"
+        )
+        assert replay.status_code == 201, (unit, spelling, replay.content)
+        assert replay.json()["id"] == first_id
+
+    for unit, changed_energy in (("kWh", "124"), ("MWh", "123"), ("kWh", "123.000000000000001")):
+        conflict = client.post(
+            url, raw_body(h10, unit, changed_energy, key), content_type="application/json"
+        )
+        assert conflict.status_code == 409, (unit, changed_energy, conflict.content)
+        assert conflict.json()["code"] == "idempotency_key_reused"
+
+    changed_reason = client.post(
+        url, raw_body(h10, "kWh", "123", key, reason="Different"), content_type="application/json"
+    )
+    assert changed_reason.status_code == 409, changed_reason.content
+    assert changed_reason.json()["code"] == "idempotency_key_reused"
+
+
+def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_proposal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import LicenceKind
+    from pyracast.plants.production_changes import ObservationInput
+    from tests.support.metering import connect
+    from tests.support.production_files import import_file
+
+    case = _tiered_request_case(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="crinv0"
+    )
+    start, _ = local_day_bounds(DAY, case.system.binding.timezone)
+    h12 = start + timedelta(hours=12)
+    import_file(
+        case.system,
+        case.plant,
+        [ObservationInput(h12, h12 + timedelta(hours=1), Decimal("0.123456"), "invalid", "meter")],
+    )
+
+    connect(case.plant, case.system.admin)
+    case.plant.refresh_from_db()
+    cfg = case.plant.current_configuration
+    assert cfg is not None
+    assert cfg.code_run > 0
+
+    client = Client()
+    client.force_login(case.proposer)
+    url = (
+        f"/api/tenants/{case.system.tenant.pk}/regions/{case.system.region.pk}/"
+        f"plants/{case.plant.pk}/change-requests/production/"
+    )
+    refused = client.post(
+        url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "idempotency_key": str(uuid4()),
+            "reason": "Keep invalid fallback",
+            "changes": [
+                {
+                    "starts_at": h12.isoformat(),
+                    "ends_at": (h12 + timedelta(hours=1)).isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 0.123456,
+                    "quality": "curtailed",
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert refused.status_code == 400, refused.content
+    assert "Enter a whole number." in str(refused.json())

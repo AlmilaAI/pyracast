@@ -71,8 +71,6 @@ def slot_value(rows: list[Measurement], start: datetime, end: datetime) -> dict[
     if not _complete_slot(contained, start, end):
         return None
     energy = sum_tiled_energy(row.energy_mwh for row in contained)
-    if energy is None:
-        return None
     qualities = {row.quality for row in contained}
     return {
         "energy_mwh": energy,
@@ -114,7 +112,6 @@ def _day_values(
             # Keep native bounds on both sides of a shifted hour.
             shifted.update((begin, begin + hour))
 
-    # Coverage is independent of whether the energy sum fits in a float.
     covered = []
     for begin, group in groups.items():
         if begin in shifted or _complete_slot(group, begin, begin + hour):

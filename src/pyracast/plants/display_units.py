@@ -93,6 +93,7 @@ class DisplayUnits:
         trailing = len(tup.digits) - 1 - idx
         min_exponent = -(self.hourly_decimals + (3 if self.scale == 1000 else 0))
         return tup.exponent + trailing >= min_exponent
+
     @property
     def excel_summary_format(self) -> str:
         return _excel_format(self.summary_decimals)

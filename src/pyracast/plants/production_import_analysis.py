@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import groupby, pairwise
+from math import isfinite
 from statistics import median
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -198,12 +199,16 @@ def _option(
     if not peaks:
         peaks = [max(day) for day in daily.values()]
     peak = _percentile(peaks, 0.95) if peaks else 0
-    ratios = {
-        u: float(interval_energy_to_mwh(Decimal(str(peak)), cast(EnergyInputUnit, u), minutes))
-        * 60
-        / minutes
-        for u in UNITS
-    }
+    ratios = (
+        {
+            u: float(interval_energy_to_mwh(Decimal(str(peak)), cast(EnergyInputUnit, u), minutes))
+            * 60
+            / minutes
+            for u in UNITS
+        }
+        if isfinite(peak)
+        else {}
+    )
     possible = [u for u, v in ratios.items() if v <= PLAUSIBLE_CAPACITY_FACTOR]
     fits = [u for u in possible if ratios[u] >= 0.05]
     result["fits_capacity"] = bool(fits)

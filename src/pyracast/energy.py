@@ -62,7 +62,7 @@ def quantize_energy_mwh(value_mwh: Decimal, *, allow_negative: bool = False) -> 
         return ZERO_ENERGY_MWH
     if not allow_negative and value_mwh < 0:
         raise ValueError("Energy must be non-negative.")
-    if abs(value_mwh) >= ENERGY_MAX_MWH:
+    if value_mwh.copy_abs() >= ENERGY_MAX_MWH:
         raise ValueError("Energy exceeds storage range.")
     if value_mwh.adjusted() < -7:
         return ZERO_ENERGY_MWH
@@ -70,7 +70,7 @@ def quantize_energy_mwh(value_mwh: Decimal, *, allow_negative: bool = False) -> 
         rounded = value_mwh.quantize(ENERGY_QUANTUM_MWH, rounding=ENERGY_ROUNDING)
     if rounded == 0:
         return ZERO_ENERGY_MWH
-    if abs(rounded) >= ENERGY_MAX_MWH:
+    if rounded.copy_abs() >= ENERGY_MAX_MWH:
         raise ValueError("Energy exceeds storage range.")
     return rounded
 

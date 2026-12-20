@@ -197,3 +197,94 @@ def test_import_quantizes_exact_decimals_half_away_from_zero_and_normalizes_nega
         "exceeds_capacity": 1,
         "below_zero": 1,
     }
+
+
+def _xlsx_with_raw_numeric_xml(raw_value_xml: str) -> bytes:
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["Start", "End", "Actual (kWh)"])
+    sheet.append(["2026-05-01 10:00", "2026-05-01 11:00", 1.1])
+    raw = BytesIO()
+    book.save(raw)
+
+    patched = BytesIO()
+    with ZipFile(BytesIO(raw.getvalue())) as src, ZipFile(patched, "w") as dst:
+        for info in src.infolist():
+            content = src.read(info.filename)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                xml_text = content.decode("utf-8")
+                assert "<v>1.1</v>" in xml_text
+                content = xml_text.replace("<v>1.1</v>", f"<v>{raw_value_xml}</v>", 1).encode(
+                    "utf-8"
+                )
+            dst.writestr(info, content)
+    return patched.getvalue()
+
+
+def test_workbook_numeric_cells_use_shortest_double_text_while_csv_keeps_exact_text() -> None:
+    from pyracast.plants.production_import_analysis import analyse_file
+    from pyracast.plants.production_import_reader import number, read_file
+
+    capacity = Row(1, date(2025, 1, 1), 14, 16)
+    cutoff = datetime(2026, 11, 9, tzinfo=UTC)
+    short_book = _xlsx_with_raw_numeric_xml("1.1")
+    long_book = _xlsx_with_raw_numeric_xml("1.1000000000000001")
+
+    short_result = analyse_file(
+        read_file(short_book, "xlsx"),
+        {"unit": "kWh"},
+        zone="Europe/Istanbul",
+        latitude=40,
+        longitude=29,
+        basis="net_export",
+        capacities=(capacity,),
+        cutoff=cutoff,
+    )
+    long_result = analyse_file(
+        read_file(long_book, "xlsx"),
+        {"unit": "kWh"},
+        zone="Europe/Istanbul",
+        latitude=40,
+        longitude=29,
+        basis="net_export",
+        capacities=(capacity,),
+        cutoff=cutoff,
+    )
+    assert [row.energy_mwh for row in short_result.rows] == [Decimal("0.001100")]
+    assert [row.energy_mwh for row in long_result.rows] == [Decimal("0.001100")]
+
+    csv_text = "Start,End,Actual (kWh)\n2026-05-01 10:00,2026-05-01 11:00,1.2344999999999999\n"
+    csv_table = read_file(csv_text.encode(), "csv")
+    assert number(csv_table.rows[0].cells[2], csv_table.decimal_comma) == Decimal(
+        "1.2344999999999999"
+    )
+    csv_result = analyse(csv_text, unit="kWh")
+    assert [row.energy_mwh for row in csv_result.rows] == [Decimal("0.001234")]
+
+
+def test_unit_heuristic_refuses_finite_values_whose_capacity_ratio_overflows() -> None:
+    small_plant = Row(1, date(2025, 1, 1), 0.03, 0.03)
+    huge = "1" + "0" * 308
+
+    single_day = analyse(
+        f"time,power\n2026-05-01 11:00,{huge}\n2026-05-01 12:00,10\n",
+        small_plant,
+        timestamp_edge="start",
+    )
+    assert single_day.review["refusal_code"] == "no_unit_fits"
+    assert single_day.rows == []
+
+    two_days = analyse(
+        f"time,power\n2026-05-01 11:00,{huge}\n2026-05-01 12:00,10\n"
+        f"2026-05-02 11:00,{huge}\n2026-05-02 12:00,10\n",
+        small_plant,
+        timestamp_edge="start",
+    )
+    assert two_days.review["refusal_code"] == "no_unit_fits"
+    assert two_days.rows == []

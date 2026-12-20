@@ -892,9 +892,4 @@ def test_import_equality_rejects_overflowing_tiled_sum() -> None:
         Measurement(start, mid, 600_000_000.0, "valid", "manual", 1, end),
         Measurement(mid, end, 600_000_000.0, "valid", "manual", 2, end),
     ]
-    overflowing = [
-        Measurement(start, mid, 1e308, "valid", "manual", 1, end),
-        Measurement(mid, end, 1e308, "valid", "manual", 2, end),
-    ]
     assert _equal(reading, too_large) is False
-    assert _equal(reading, overflowing) is False

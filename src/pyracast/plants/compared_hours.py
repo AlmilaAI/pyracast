@@ -94,8 +94,7 @@ def _actual(
             return None, False
         values.append(value["energy_mwh"])
         provisional |= bool(value["provisional"])
-    energy = sum_tiled_energy(values)
-    return energy, energy is not None and provisional
+    return sum_tiled_energy(values), provisional
 
 
 def _forecast(value: object) -> float | None:

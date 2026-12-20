@@ -995,8 +995,6 @@ def _combine_intervals(hour: datetime, rows: list[Measurement]) -> Measurement |
     if tile_exact(rows, hour, end) is None or any(row.quality != "valid" for row in rows):
         return None
     total = sum_tiled_energy(row.energy_mwh for row in rows)
-    if total is None:
-        return None
     sources = {row.source for row in rows}
     return Measurement(
         hour,

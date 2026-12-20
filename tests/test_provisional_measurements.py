@@ -718,6 +718,8 @@ def test_provider_decode_quantizes_sub_wh_readings_and_returns_float_measurement
         "1000000000",
         "-1",
         True,
+        "1e1000000",
+        "-1e1000000",
     ]
     readings = [
         {
@@ -733,6 +735,8 @@ def test_provider_decode_quantizes_sub_wh_readings_and_returns_float_measurement
         Decimal("0.031793"),
         Decimal("0.000000"),
         Decimal("0.000000"),
+        None,
+        None,
         None,
         None,
         None,

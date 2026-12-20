@@ -70,7 +70,7 @@ def _equal(row: Reading, group: list[Measurement]) -> bool:
     ):
         return False
     total = sum_tiled_energy(m.energy_mwh for m in group)
-    if total is None or total >= float(ENERGY_MAX_MWH):
+    if total >= float(ENERGY_MAX_MWH):
         return False
     return quantize_energy_mwh(Decimal(repr(total))) == row.energy_mwh
 

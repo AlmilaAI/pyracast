@@ -302,35 +302,14 @@ def test_native_api_preview_roundtrip_and_scope_errors(monkeypatch: pytest.Monke
     )
 
 
-def test_huge_finite_energy_does_not_publish_infinite_totals(
+def test_huge_finite_energy_is_refused_at_entry_boundary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from decimal import Decimal
-
-    from pyracast.plants.intervals import sum_tiled_energy
-    from pyracast.plants.measurements import Measurement
-    from pyracast.plants.production import slot_value
-    from tests.support.domain import NOW
-
     system, plant = make_plant(monkeypatch)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
-    with pytest.raises(ValidationError, match=r"This value is too large\."):
-        write(system, plant, [edit(start, Decimal("1e308"))], confirm_implausible=True)
-    assert sum_tiled_energy([1e308, 1e308]) is None
-    assert sum_tiled_energy([float("inf")]) is None
-    overflow_rows = [
-        Measurement(start, start + timedelta(minutes=30), 1e308, "valid", "meter", 1, NOW),
-        Measurement(
-            start + timedelta(minutes=30),
-            start + timedelta(hours=1),
-            1e308,
-            "valid",
-            "meter",
-            2,
-            NOW,
-        ),
-    ]
-    assert slot_value(overflow_rows, start, start + timedelta(hours=1)) is None
+    for huge in (Decimal("1000000000"), Decimal("1e308")):
+        with pytest.raises(ValidationError, match=r"This value is too large\."):
+            write(system, plant, [edit(start, huge)], confirm_implausible=True)
 
 
 def test_reentry_reads_only_the_live_head_and_can_replace_a_withdrawal(
@@ -419,3 +398,43 @@ def test_sum_tiled_energy_snaps_to_watt_hour_grid_without_negative_zero(
     )
     assert len(hours) == 1
     assert hours[0].measured_energy_mwh == 0.3
+
+    # Complete covered day whose raw float sum carries an IEEE-754 tail (0.5551280000000001).
+    from pyracast.plants.production_changes import ObservationInput
+    from tests.support.production_files import import_file
+
+    other_hours = [
+        (
+            h,
+            Decimal("0.031793") + Decimal("0.000008") * h if 8 <= h <= 16 else Decimal("0.000000"),
+        )
+        for h in range(24)
+        if h != 10
+    ]
+    expected_exact = (
+        Decimal("0.100000") + Decimal("0.200000") + sum((v for _, v in other_hours), Decimal(0))
+    )
+    expected_float = float(expected_exact)
+    raw_float_sum = math.fsum([0.1, 0.2, *(float(v) for _, v in other_hours)])
+    assert raw_float_sum != expected_float
+    assert expected_float == 0.555128
+    import_file(
+        system,
+        plant,
+        [
+            ObservationInput(
+                start + timedelta(hours=h),
+                start + timedelta(hours=h + 1),
+                value,
+                source="meter",
+            )
+            for h, value in other_hours
+        ],
+    )
+    full_history = production_history(plant, start_date=DAY, end_date=DAY)
+    [day_summary] = full_history["days"]
+    assert day_summary["date"] == DAY
+    assert day_summary["complete"] is True
+    assert day_summary["total_mwh"] == expected_float
+    full_day_rows = native_production_days(plant, DAY, DAY, NOW).days[0]
+    assert full_day_rows.total_mwh == expected_float
