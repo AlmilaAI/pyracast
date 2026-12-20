@@ -96,6 +96,9 @@ from tests.support.retrospective import (
     SLOT as RETRO_SLOT,
 )
 from tests.support.retrospective import (
+    TIMES as RETRO_TIMES,
+)
+from tests.support.retrospective import (
     held_run,
     retrospective_plant,
 )
@@ -242,8 +245,12 @@ def test_method_issuance_writes_coherent_quarters_across_dated_layout_change_and
         _assert_coherent_quarter_payload(row.payloads["60"], row.payloads["15"], cap_mw=cap)
 
     # Confirm TOMORROW used the west-facing layout effective on TOMORROW rather than TODAY's east.
-    today_h11 = by_day[TODAY].payloads["15"]["intervals"][4 * 11 : 4 * 12]  # type: ignore[index]
-    tomorrow_h11 = by_day[TOMORROW].payloads["15"]["intervals"][4 * 11 : 4 * 12]  # type: ignore[index]
+    today_payloads = by_day[TODAY].payloads
+    tomorrow_payloads = by_day[TOMORROW].payloads
+    assert today_payloads is not None
+    assert tomorrow_payloads is not None
+    today_h11 = today_payloads["15"]["intervals"][4 * 11 : 4 * 12]
+    tomorrow_h11 = tomorrow_payloads["15"]["intervals"][4 * 11 : 4 * 12]
     # East-facing peaks earlier (declining across hour 11); west-facing ramps upward across hour 11.
     assert today_h11[0]["energy_mwh"] > today_h11[3]["energy_mwh"]
     assert tomorrow_h11[3]["energy_mwh"] > tomorrow_h11[0]["energy_mwh"]
@@ -336,22 +343,35 @@ def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shad
     visible = issued_days(plant.pk, date(2026, 12, 20), date(2026, 12, 22), known_by=shadow_slot)
     assert all(entry.issue.origin == MethodIssueOrigin.LIVE for entry in visible.values())
 
-    # 2. Retrospective replacement writes coherent "15" alongside "60".
-    retro_system, retro_plant, _ = retrospective_plant(monkeypatch, label="retro")
+
+def test_retrospective_issuance_writes_coherent_quarters(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.models import RetrospectiveRequest
+    from pyracast.orchestration.reconcile import reconcile
+
+    retro_system, retro_plant, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
     recorded_access(monkeypatch, settings)
+    weather_transport(monkeypatch, weather)
     monkeypatch.setattr(timezone, "now", lambda: RETRO_NOW)
     fake_version(monkeypatch, make_day=_subcap_day)
     for member in Member:
-        held_run(member, RETRO_SLOT)
+        held_run(gate_run(member, RETRO_SLOT), fetched_at=RETRO_SLOT, member=member)
     request = start_retrospective(
-        Platform(retro_system.admin),
-        retro_plant.pk,
+        retro_system.admin,
+        retro_system.region.pk,
         RETRO_DAY,
         RETRO_DAY,
-        reason="Quarter verification",
+        RETRO_TIMES,
+        expected_facts=facts.pk,
+        expected_capacity=capacity_of(retro_plant).pk,
+        now=RETRO_NOW,
     )
     unit = request.units.get()
     deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert (unit.outcome, unit.reason) == ("computed", "")
     retro_issue = MethodIssue.objects.get(
         plant=retro_plant, target_date=RETRO_DAY, origin=MethodIssueOrigin.RETROSPECTIVE
     )
@@ -362,6 +382,35 @@ def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shad
     _assert_coherent_quarter_payload(
         retro_issue.payloads["60"], retro_issue.payloads["15"], cap_mw=70.0
     )
+
+    # Atomic replacement after a layout change writes a fresh coherent "15" payload.
+    later = RETRO_NOW + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    record_capacity(
+        retro_plant,
+        (Row(1, HISTORY_FROM, 70.0, 92.0, arrays=WEST_FIXED),),
+        actor=retro_system.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=later,
+        revision=capacity_of(retro_plant).revision + 1,
+    )
+    reconcile(later)
+    replacement_request = RetrospectiveRequest.objects.latest("pk")
+    assert replacement_request.pk != request.pk
+    replacement_unit = replacement_request.units.get()
+    deliver_retrospective_unit(replacement_unit.pk)
+    replacement_unit.refresh_from_db()
+    assert (replacement_unit.outcome, replacement_unit.reason) == ("replaced", "")
+    replaced = MethodIssue.objects.get(
+        plant=retro_plant, target_date=RETRO_DAY, origin=MethodIssueOrigin.RETROSPECTIVE
+    )
+    assert replaced.pk != retro_issue.pk
+    assert replaced.payloads is not None
+    assert replaced.outage_scenarios is not None
+    assert set(replaced.payloads) == {"15", "60"}
+    assert set(replaced.outage_scenarios) == {"15", "60"}
+    _assert_coherent_quarter_payload(replaced.payloads["60"], replaced.payloads["15"], cap_mw=70.0)
+    assert replaced.payloads["15"] != retro_issue.payloads["15"]
 
 
 def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused(
@@ -520,9 +569,9 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
     caplog: pytest.LogCaptureFixture,
     stable_workbook: None,
 ) -> None:
-    import pyracast.forecast_method.quarters as quarters_mod
-
+    from pyracast.forecast_method import quarters as quarters_mod
     from pyracast.method_forecasts import payloads as payloads_mod
+    from pyracast.plants.incident_forecasts import incident_scenario as original_scenario
 
     morning.hold_previous()
     fake_version(morning.monkeypatch)
@@ -536,7 +585,6 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
 
         morning.monkeypatch.setattr(quarters_mod, "quarter_energies", boom_disaggregate)
     else:
-        original_scenario = payloads_mod.incident_scenario
 
         def boom_scenario(*args: Any, **kwargs: Any) -> Any:
             if args[2] == 15:
@@ -593,8 +641,7 @@ def test_archive_quarter_failure_is_isolated_and_preserves_hourly_issuance(
     failure_stage: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    import pyracast.forecast_method.quarters as quarters_mod
-
+    from pyracast.forecast_method import quarters as quarters_mod
     from pyracast.plants import forecast_archive as archive_mod
 
     day = date(2026, 11, 10)
@@ -631,3 +678,67 @@ def test_archive_quarter_failure_is_isolated_and_preserves_hourly_issuance(
     assert len(logged) == 1
     assert f"plant_id={plant.pk}" in logged[0]
     assert f"day={day.isoformat()}" in logged[0]
+
+
+@pytest.mark.parametrize("defect", ["missing_dated_facts", "mismatched_cap"])
+def test_figures_isolates_missing_dated_facts_and_mismatched_cap(
+    monkeypatch: pytest.MonkeyPatch,
+    defect: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from pyracast.forecast_method.contract import DatedFacts, DatedLayout, PlantFacts, Site
+    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.method_forecasts.payloads import figures
+    from tests.support.method_issues import VERSION
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    day = date(2026, 11, 29)
+    start, _ = local_day_bounds(day, configuration.timezone)
+    day_forecast = DayForecast(
+        day=day,
+        status="issued",
+        members_used=(Member.ICON_GLOBAL, Member.GFS),
+        hours=tuple(
+            HourForecast(start + timedelta(hours=h), 20.0 if 9 <= h < 15 else 0.0, "blend")
+            for h in range(24)
+        ),
+        diagnostics=DayDiagnostics({}, {}, 120.0, 400, 30),
+        stages=None,
+    )
+    if defect == "missing_dated_facts":
+        plant_facts = PlantFacts(
+            Site(configuration.latitude, configuration.longitude, 1000.0),
+            configuration.timezone,
+            (),
+            (),
+        )
+    else:
+        plant_facts = PlantFacts(
+            Site(configuration.latitude, configuration.longitude, 1000.0),
+            configuration.timezone,
+            (DatedFacts(HISTORY_FROM, 92.0, 55.0),),
+            (DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),),
+        )
+
+    caplog.clear()
+    built = figures(
+        day_forecast,
+        plant_facts,
+        Row(1, HISTORY_FROM, 70.0, 92.0),
+        configuration,
+        VERSION,
+        start,
+        start,
+        label=start,
+    )
+    payloads = built["payloads"]
+    outage_scenarios = built["outage_scenarios"]
+    assert isinstance(payloads, dict)
+    assert isinstance(outage_scenarios, dict)
+    assert set(payloads) == {"60"}
+    assert set(outage_scenarios) == {"60"}
+    assert any("method_quarter_payload_failed" in r.getMessage() for r in caplog.records)

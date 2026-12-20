@@ -12,7 +12,11 @@ from pyracast.plants.forecasting import (
     stored_result,
     stored_scenario,
 )
-from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
+from pyracast.plants.incident_forecasts import (
+    MethodDayPower,
+    incident_scenario,
+    issue_power_intervals,
+)
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, select_interval_payload
 from pyracast.plants.issued_forecasts import capacity_for_issue, issue_is_stale
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
@@ -75,11 +79,19 @@ def _decode_issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[i
 
 def _current_issue(
     issue: MethodIssue, resolution_minutes: int
-) -> tuple[int, dict[str, Any], Issue, tuple[PowerInterval, ...]]:
+) -> tuple[
+    int,
+    dict[str, Any],
+    Issue,
+    tuple[PowerInterval, ...],
+    tuple[PowerInterval, ...],
+]:
     require_resolution(resolution_minutes)
     with decoding("method_issue", issue.pk):
         served_minutes, result, public_issue = _issue_result(issue, resolution_minutes)
-        return served_minutes, result, public_issue, _issue_steps(issue.steps)
+        hourly_steps = _issue_steps(issue.steps)
+        scenario_steps = issue_power_intervals(result, served_minutes, hourly_steps=hourly_steps)
+        return served_minutes, result, public_issue, hourly_steps, scenario_steps
 
 
 def method_outlook(
@@ -97,11 +109,13 @@ def method_outlook(
         return missing_forecast(plant, target_date, now)
     if past:
         stored, public_issue, scenario = past_method_issue(issue, resolution_minutes)
-        live_issue: tuple[int, tuple[PowerInterval, ...]] | None = None
+        live_issue: tuple[int, tuple[PowerInterval, ...], tuple[PowerInterval, ...]] | None = None
     else:
-        served_minutes, stored, public_issue, steps = _current_issue(issue, resolution_minutes)
+        served_minutes, stored, public_issue, hourly_steps, scenario_steps = _current_issue(
+            issue, resolution_minutes
+        )
         scenario = None
-        live_issue = (served_minutes, steps)
+        live_issue = (served_minutes, hourly_steps, scenario_steps)
     result = deepcopy(stored)
     configuration = cast(PlantConfiguration, issue.configuration)
     if past:
@@ -124,11 +138,16 @@ def method_outlook(
         "outage_scenario": scenario,
     }
     if live_issue is not None:
-        served_minutes, steps = live_issue
+        served_minutes, hourly_steps, scenario_steps = live_issue
         daylight = daylight_window(
             target_date, configuration.timezone, configuration.latitude, configuration.longitude
         )
-        power = MethodDayPower(steps, daylight, capacity_for_issue(issue))
+        power = MethodDayPower(
+            scenario_steps,
+            daylight,
+            capacity_for_issue(issue),
+            hourly_steps=hourly_steps if served_minutes == 15 else None,
+        )
         outlook["outage_scenario"] = incident_scenario(
             outlook, target_date, served_minutes, now, method_day=power
         ).scenario

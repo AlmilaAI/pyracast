@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
 from pyracast.forecasts.models import ForecastSnapshot
@@ -12,8 +12,10 @@ from pyracast.plants.forecasting import (
     forecast_daylight,
     power_intervals,
     power_limit,
+    stored_figure,
 )
 from pyracast.plants.incident_policy import exclusions_changed, impact_unknown
+from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import CalibrationRun, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
@@ -22,6 +24,7 @@ from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows
 
 SCENARIO_POLICY = "reported-operating-limits-v3"
 EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
+_QUARTER = timedelta(seconds=900)
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,106 @@ def with_calibration_evidence(result: dict[str, object], changed: bool) -> dict[
 
 def operating_limits(incidents: Iterable[IncidentEvidence]) -> tuple[OperatingLimit, ...]:
     return tuple(OperatingLimit(row.starts_at, row.ends_at, row.stops_plant) for row in incidents)
+
+
+def _aware_utc(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise TypeError("Stored interval instant is not text.")
+    moment = datetime.fromisoformat(value)
+    if moment.utcoffset() is None:
+        raise ValueError("Stored interval instant has no UTC offset.")
+    return moment.astimezone(UTC)
+
+
+def issue_power_intervals(
+    normal: Mapping[str, Any],
+    resolution_minutes: int,
+    *,
+    hourly_steps: tuple[PowerInterval, ...] | None = None,
+    allow_incomplete: bool = False,
+) -> tuple[PowerInterval, ...]:
+    require_forecast_interval(resolution_minutes)
+    if resolution_minutes == 60:
+        if hourly_steps is None:
+            raise ValueError("Hourly steps are required for 60-minute scenarios.")
+        return hourly_steps
+    if "start" in normal or "end" in normal:
+        start = _aware_utc(normal["start"])
+        end = _aware_utc(normal["end"])
+    elif hourly_steps:
+        start = hourly_steps[0].start.astimezone(UTC)
+        end = hourly_steps[-1].end.astimezone(UTC)
+    else:
+        raise KeyError("start")
+    if end <= start:
+        raise ValueError("Stored quarter forecast end must follow start.")
+    rows = normal["intervals"]
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Stored quarter intervals must be a nonempty array.")
+    steps: list[PowerInterval] = []
+    expected_start = start
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise TypeError("Stored quarter interval is not an object.")
+        row_start = _aware_utc(row["start"])
+        row_end = _aware_utc(row["end"])
+        if row_start != expected_start or row_end - row_start != _QUARTER:
+            raise ValueError("Stored quarter intervals must tile the day in 15-minute steps.")
+        complete = row.get("complete")
+        raw_energy = row.get("energy_mwh")
+        if allow_incomplete and (complete is False or raw_energy is None):
+            if raw_energy is not None or row.get("mean_power_mw") is not None:
+                raise ValueError("Incomplete quarter interval must not carry energy or mean power.")
+            steps.append(PowerInterval(row_start, row_end, None))
+        else:
+            if "complete" in row and complete is not True:
+                raise ValueError("Stored quarter interval must be complete.")
+            energy = stored_figure(row["energy_mwh"])
+            if energy is None or energy < 0.0:
+                raise ValueError("Stored quarter energy must be finite and nonnegative.")
+            power_mw = energy * 4.0
+            if "mean_power_mw" in row:
+                mean_power = stored_figure(row["mean_power_mw"])
+                if mean_power is None or mean_power != power_mw:
+                    raise ValueError("Stored quarter mean power must equal 4 * energy_mwh.")
+            steps.append(PowerInterval(row_start, row_end, power_mw))
+        expected_start = row_end
+    if expected_start != end:
+        raise ValueError("Stored quarter intervals must cover the full day.")
+    return tuple(steps)
+
+
+def quarter_archive_scenario(
+    normal: dict[str, Any],
+    configuration: PlantConfiguration,
+    capacity: Row,
+    quarter_steps: tuple[PowerInterval, ...],
+    incidents: tuple[IncidentEvidence, ...],
+    bounds: tuple[datetime, datetime],
+    daylight: Daylight,
+    energy_windows: TimeWindows,
+    known_at: datetime,
+    *,
+    evidence_changed: bool,
+) -> dict[str, object] | None:
+    if not incidents:
+        return None
+    result = _limited_forecast(
+        normal,
+        configuration,
+        capacity,
+        quarter_steps,
+        operating_limits(incidents),
+        bounds,
+        15,
+        daylight,
+        energy_windows=energy_windows,
+        factor=1.0,
+        method=False,
+    )
+    return _scenario_envelope(
+        normal, result, incidents, known_at, evidence_changed=evidence_changed
+    )
 
 
 def _limited_forecast(

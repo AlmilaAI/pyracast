@@ -2,6 +2,7 @@ import json
 import math
 from datetime import UTC, date, datetime, timedelta
 from fractions import Fraction
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -374,7 +375,7 @@ def test_quarter_energies_handles_empty_input_and_rejects_invalid_inputs() -> No
             facts,
             SYNTHETIC_ROOF,
             valid_starts,
-            np.array([1, 2], dtype=np.int64),  # type: ignore[arg-type]
+            cast(Any, np.array([1, 2], dtype=np.int64)),
         )
     with pytest.raises(ValueError, match="export limit"):
         quarter_energies(
@@ -424,5 +425,150 @@ def test_quarter_energies_handles_empty_input_and_rejects_invalid_inputs() -> No
         _verify_hour_quarters(np.array([-0.1, 1.0, 1.0, 0.0]), 1.9, lit, 10.0, 2.5)
     with pytest.raises(ValueError, match="sum"):
         _verify_hour_quarters(np.array([1.0, 1.0, 0.5, 0.0]), 3.0, lit, 10.0, 2.5)
-    with pytest.raises(ValueError, match="dark"):
+    with pytest.raises(ValueError, match="Dark quarter"):
         _verify_hour_quarters(np.array([1.0, 1.0, 0.5, 0.5]), 3.0, lit, 10.0, 2.5)
+
+    # Half-ULP tie on the largest entry advances residual repair to the next positive quarter.
+    from pyracast.forecast_method.quarters import _repair_residual
+
+    tie_hour = 1.0 + math.ldexp(1.0, -52)
+    tie_values = np.array([1.0, math.ldexp(1.0, -53), 0.0, 0.0], dtype=np.float64)
+    repaired = _repair_residual(
+        tie_values,
+        tie_hour,
+        np.zeros(4, dtype=np.bool_),
+        np.array([True, True, False, False], dtype=np.bool_),
+        8.0,
+        2.0,
+        strict_dark=True,
+    )
+    assert math.fsum(repaired) == tie_hour
+    assert float(repaired[1]) == math.ldexp(1.0, -52)
+
+
+def test_quarter_payload_handles_polar_night_incomplete_flags_and_rejects_bad_hourly() -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.plants.numerics import PowerInterval, forecast
+    from pyracast.plants.quarter_forecast import quarter_payload
+    from pyracast.solar import Daylight
+
+    day = date(2026, 12, 21)
+    start, end = local_day_bounds(day, "UTC")
+    polar_night = Daylight((), None, None, "polar_night")
+    facts = DatedFacts(day, 12.5, 10.0)
+    site = Site(75.0, 15.0, 0.0)
+    layout = DatedLayout(day, SYNTHETIC_ROOF.arrays)
+    zero_hours = tuple(
+        PowerInterval(start + timedelta(hours=h), start + timedelta(hours=h + 1), 0.0)
+        for h in range(24)
+    )
+    hourly_polar = forecast(
+        zero_hours,
+        start=start,
+        end=end,
+        resolution_minutes=60,
+        limit_mw=10.0,
+        daylight=polar_night,
+    )
+    hourly_polar["configuration"] = {"id": 1}
+    hourly_polar["provenance"] = {"series": "open-blend-v4"}
+    hourly_polar["quality_flags"] = []
+    q_polar = quarter_payload(
+        hourly_polar,
+        site=site,
+        facts=facts,
+        layout=layout,
+        start=start,
+        end=end,
+        daylight=polar_night,
+        energy_windows=(),
+        limit_mw=10.0,
+        factor=1.0,
+    )
+    assert q_polar["complete"] is True
+    assert q_polar["energy_mwh"] == 0.0
+    polar_daylight = cast(dict[str, Any], q_polar["daylight"])
+    assert polar_daylight["complete"] is False
+    assert polar_daylight["energy_mwh"] is None
+
+    # Incomplete hourly payload missing "incomplete" in quality_flags still gains "incomplete".
+    polar_intervals = cast(list[dict[str, Any]], hourly_polar["intervals"])
+    incomplete_hourly = {
+        **hourly_polar,
+        "complete": False,
+        "energy_mwh": None,
+        "intervals": [
+            {**row, "complete": False, "energy_mwh": None, "mean_power_mw": None}
+            if idx == 23
+            else row
+            for idx, row in enumerate(polar_intervals)
+        ],
+    }
+    q_incomplete = quarter_payload(
+        incomplete_hourly,
+        site=site,
+        facts=facts,
+        layout=layout,
+        start=start,
+        end=end,
+        daylight=polar_night,
+        energy_windows=(),
+        limit_mw=10.0,
+        factor=1.0,
+    )
+    assert q_incomplete["complete"] is False
+    assert "incomplete" in cast(list[str], q_incomplete["quality_flags"])
+
+    # Rejects empty intervals, non-contiguous hours, truncated days and uniform_mean_proration.
+    with pytest.raises(ValueError, match="nonempty"):
+        quarter_payload(
+            {**hourly_polar, "intervals": []},
+            site=site,
+            facts=facts,
+            layout=layout,
+            start=start,
+            end=end,
+            daylight=polar_night,
+            energy_windows=(),
+            limit_mw=10.0,
+            factor=1.0,
+        )
+    with pytest.raises(ValueError, match="contiguous"):
+        quarter_payload(
+            {**hourly_polar, "intervals": polar_intervals[1:]},
+            site=site,
+            facts=facts,
+            layout=layout,
+            start=start,
+            end=end,
+            daylight=polar_night,
+            energy_windows=(),
+            limit_mw=10.0,
+            factor=1.0,
+        )
+    with pytest.raises(ValueError, match="full local day"):
+        quarter_payload(
+            {**hourly_polar, "intervals": polar_intervals[:-1]},
+            site=site,
+            facts=facts,
+            layout=layout,
+            start=start,
+            end=end,
+            daylight=polar_night,
+            energy_windows=(),
+            limit_mw=10.0,
+            factor=1.0,
+        )
+    with pytest.raises(ValueError, match="uniform_mean_proration"):
+        quarter_payload(
+            {**hourly_polar, "quality_flags": ["uniform_mean_proration"]},
+            site=site,
+            facts=facts,
+            layout=layout,
+            start=start,
+            end=end,
+            daylight=polar_night,
+            energy_windows=(),
+            limit_mw=10.0,
+            factor=1.0,
+        )

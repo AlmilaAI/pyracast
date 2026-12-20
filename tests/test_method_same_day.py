@@ -89,12 +89,14 @@ def test_tomorrows_rows_commit_before_today_under_the_same_lease(
         )
         assert saved.payloads is not None
         assert saved.outage_scenarios is not None
-        assert set(saved.payloads) == {"60"}
-        assert set(saved.outage_scenarios) == {"60"}
-        for resolution, count in (("60", 24),):
+        assert set(saved.payloads) == {"15", "60"}
+        assert set(saved.outage_scenarios) == {"15", "60"}
+        for resolution, count in (("15", 96), ("60", 24)):
+            assert saved.payloads[resolution]["resolution_minutes"] == int(resolution)
             assert saved.payloads[resolution]["complete"] is True
             assert len(saved.payloads[resolution]["intervals"]) == count
             assert resolution in saved.outage_scenarios
+        assert saved.payloads["15"]["energy_mwh"] == saved.payloads["60"]["energy_mwh"]
         assert morning.checks().count() == 1
 
 

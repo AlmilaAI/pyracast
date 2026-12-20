@@ -384,3 +384,127 @@ def test_twilight_mid_hour_incident_preserves_hourly_daylight_windows(
         )
         assert live_15["outage_scenario"] is not None
         assert live_15["outage_scenario"]["result"]["daylight"] == frozen_15["result"]["daylight"]
+
+
+def test_issue_power_intervals_and_preloaded_configuration_validate_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, date, datetime
+
+    from pyracast.plants.incident_forecasts import issue_power_intervals
+
+    start = datetime(2026, 6, 15, 0, 0, tzinfo=UTC)
+    end = start + timedelta(minutes=30)
+    q1_end = start + timedelta(minutes=15)
+    valid_q1 = {
+        "start": start.isoformat(),
+        "end": q1_end.isoformat(),
+        "complete": True,
+        "energy_mwh": 1.0,
+        "mean_power_mw": 4.0,
+    }
+    valid_q2 = {
+        "start": q1_end.isoformat(),
+        "end": end.isoformat(),
+        "complete": True,
+        "energy_mwh": 0.5,
+    }
+
+    with pytest.raises(ValueError, match="Hourly steps are required"):
+        issue_power_intervals({}, 60, hourly_steps=None)
+
+    with pytest.raises(KeyError):
+        issue_power_intervals({"intervals": []}, 15)
+
+    with pytest.raises(TypeError, match="not text"):
+        issue_power_intervals({"start": 123, "end": end.isoformat(), "intervals": []}, 15)
+
+    with pytest.raises(ValueError, match="no UTC offset"):
+        issue_power_intervals(
+            {"start": "2026-06-15T00:00:00", "end": end.isoformat(), "intervals": []}, 15
+        )
+
+    with pytest.raises(ValueError, match="end must follow start"):
+        issue_power_intervals(
+            {"start": end.isoformat(), "end": start.isoformat(), "intervals": []}, 15
+        )
+
+    with pytest.raises(TypeError, match="not an object"):
+        issue_power_intervals(
+            {"start": start.isoformat(), "end": end.isoformat(), "intervals": ["bad"]}, 15
+        )
+
+    with pytest.raises(ValueError, match="must be complete"):
+        issue_power_intervals(
+            {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "intervals": [{**valid_q1, "complete": False}, valid_q2],
+            },
+            15,
+        )
+
+    with pytest.raises(ValueError, match="must not carry energy"):
+        issue_power_intervals(
+            {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "intervals": [{**valid_q1, "complete": False}, valid_q2],
+            },
+            15,
+            allow_incomplete=True,
+        )
+
+    with pytest.raises(ValueError, match="must not carry energy"):
+        issue_power_intervals(
+            {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "intervals": [
+                    {**valid_q1, "complete": False, "energy_mwh": None, "mean_power_mw": 4.0},
+                    valid_q2,
+                ],
+            },
+            15,
+            allow_incomplete=True,
+        )
+
+    steps = issue_power_intervals(
+        {
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "intervals": [
+                {
+                    "start": start.isoformat(),
+                    "end": q1_end.isoformat(),
+                    "complete": False,
+                    "energy_mwh": None,
+                    "mean_power_mw": None,
+                },
+                valid_q2,
+            ],
+        },
+        15,
+        allow_incomplete=True,
+    )
+    assert steps == (PowerInterval(start, q1_end, None), PowerInterval(q1_end, end, 2.0))
+
+    _system, plant = neutral_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    with pytest.raises(ValueError, match="Preloaded configuration does not match outlook"):
+        incident_scenario(
+            {"result": {}, "configuration_id": configuration.pk + 999, "plant_id": plant.pk},
+            date(2026, 6, 15),
+            60,
+            start,
+            configuration=configuration,
+        )
+    with pytest.raises(ValueError, match="Preloaded configuration does not match outlook"):
+        incident_scenario(
+            {"result": {}, "configuration_id": configuration.pk, "plant_id": plant.pk + 999},
+            date(2026, 6, 15),
+            60,
+            start,
+            configuration=configuration,
+        )

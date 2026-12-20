@@ -1,3 +1,4 @@
+import logging
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -6,22 +7,35 @@ from zoneinfo import ZoneInfo
 
 from django.db.models import F
 
+from pyracast.background.failures import log_failure
+from pyracast.forecast_method.contract import DatedFacts, Site
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, in_force, latest_capacity
 from pyracast.plants.forecasting import (
     calibration_at,
+    forecast_daylight,
     forecast_payload,
     power_intervals,
 )
-from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
+from pyracast.plants.incident_forecasts import (
+    incident_scenario,
+    issue_power_intervals,
+    quarter_archive_scenario,
+    scenario_records,
+    with_calibration_evidence,
+)
 from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
+from pyracast.plants.layout import dated_layouts, layout_refusal, method_cap_mw
 from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import ForecastIssuance, Plant, PlantConfiguration
+from pyracast.plants.quarter_forecast import quarter_payload
 from pyracast.plants.transfer import transfer_model
 from pyracast.solar import daylight_window
+
+logger = logging.getLogger(__name__)
 
 ARCHIVE_SELECTION_POLICY = "latest-published-pre-daylight-issuance-v1"
 
@@ -85,15 +99,16 @@ def _prepare_for_configuration(
         or configuration.created_at > snapshot.collected_at
     ):
         return ()
+    selected = snapshot_rows(snapshot)
     if any(
         row.get("source_kind", "forecast") != "forecast" or row.get("source_kinds")
-        for row in snapshot_rows(snapshot)
+        for row in selected
     ):
         return ()
-    capacity = latest_capacity(configuration.plant_id, as_of=snapshot.collected_at)
-    if capacity is None:
+    capacity_revision = latest_capacity(configuration.plant_id, as_of=snapshot.collected_at)
+    if capacity_revision is None:
         return ()
-    rows = capacity_rows(capacity)
+    rows = capacity_rows(capacity_revision)
     calibration = calibration_at(configuration, snapshot.collected_at, rows=rows)
     if calibration is not None and not production_identity_at(calibration, snapshot.collected_at):
         calibration = None
@@ -102,13 +117,16 @@ def _prepare_for_configuration(
     )
     factor = float(calibration.factor) if calibration and calibration.factor is not None else 1.0
     model = transfer_model(configuration, calibration, rows)
-    native = power_intervals(snapshot, configuration, model_version=model, rows=rows)
+    native = power_intervals(
+        snapshot, configuration, model_version=model, rows=rows, source_intervals=selected
+    )
     first = snapshot.collected_at.astimezone(ZoneInfo(configuration.timezone)).date()
     prepared = []
     for offset in range(3):
         day = first + timedelta(days=offset)
         # A zone change can put the collection day before the earliest row.
-        if in_force(rows, day) is None:
+        capacity = in_force(rows, day)
+        if capacity is None:
             continue
         start, end = local_day_bounds(day, configuration.timezone)
         if not any(row.start < end and row.end > start for row in native):
@@ -118,36 +136,82 @@ def _prepare_for_configuration(
             snapshot.issued_at is not None and snapshot.issued_at >= cutoff
         ):
             continue
-        payloads = {
-            str(resolution): with_calibration_evidence(
-                forecast_payload(
-                    configuration,
-                    snapshot,
-                    calibration,
-                    day,
-                    resolution,
-                    model_version=model,
-                    rows=rows,
-                ),
-                evidence_changed,
-            )
-            for resolution in (DEFAULT_FORECAST_INTERVAL_MINUTES,)
-        }
-        scenarios = {
-            resolution: incident_scenario(
-                {
-                    "plant_id": configuration.plant_id,
-                    "configuration_id": configuration.pk,
-                    "calibration_id": calibration.pk if calibration else None,
-                    "result": payload,
-                },
+        hourly = with_calibration_evidence(
+            forecast_payload(
+                configuration,
+                snapshot,
+                calibration,
                 day,
-                int(resolution),
-                snapshot.collected_at,
-                evidence_changed=evidence_changed,
-            ).scenario
-            for resolution, payload in payloads.items()
-        }
+                DEFAULT_FORECAST_INTERVAL_MINUTES,
+                model_version=model,
+                rows=rows,
+            ),
+            evidence_changed,
+        )
+        incidents = scenario_records(configuration.plant_id, start, end, snapshot.collected_at)
+        hourly_scenario = incident_scenario(
+            {
+                "plant_id": configuration.plant_id,
+                "configuration_id": configuration.pk,
+                "calibration_id": calibration.pk if calibration else None,
+                "result": hourly,
+            },
+            day,
+            DEFAULT_FORECAST_INTERVAL_MINUTES,
+            snapshot.collected_at,
+            evidence_changed=evidence_changed,
+            configuration=configuration,
+            incidents=incidents,
+        ).scenario
+        payloads: dict[str, dict[str, object]] = {"60": hourly}
+        scenarios: dict[str, dict[str, object] | None] = {"60": hourly_scenario}
+        if layout_refusal((capacity,), configuration.measurement_basis) is None:
+            try:
+                limit = method_cap_mw(capacity, configuration.measurement_basis)
+                site = Site(float(configuration.latitude), float(configuration.longitude), 0.0)
+                facts = DatedFacts(capacity.first_day, capacity.dc_capacity_mw, limit)
+                (layout,) = dated_layouts((capacity,))
+                daylight, energy_windows = forecast_daylight(configuration, day, selected)
+                quarter_result = with_calibration_evidence(
+                    quarter_payload(
+                        hourly,
+                        site=site,
+                        facts=facts,
+                        layout=layout,
+                        start=start,
+                        end=end,
+                        daylight=daylight,
+                        energy_windows=energy_windows,
+                        limit_mw=limit,
+                        factor=factor,
+                        provenance_extra={"quarter_shape_altitude_m": 0.0},
+                    ),
+                    evidence_changed,
+                )
+                quarter_steps = issue_power_intervals(quarter_result, 15, allow_incomplete=True)
+                quarter_scenario = quarter_archive_scenario(
+                    quarter_result,
+                    configuration,
+                    capacity,
+                    quarter_steps,
+                    incidents,
+                    (start, end),
+                    daylight,
+                    energy_windows,
+                    snapshot.collected_at,
+                    evidence_changed=evidence_changed,
+                )
+            except Exception as error:
+                log_failure(
+                    logger,
+                    "archive_quarter_payload_failed",
+                    error,
+                    plant_id=configuration.plant_id,
+                    day=day,
+                )
+            else:
+                payloads["15"] = quarter_result
+                scenarios["15"] = quarter_scenario
         prepared.append(
             PreparedForecastIssuance(
                 plant_id=configuration.plant_id,
