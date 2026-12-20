@@ -465,6 +465,7 @@
                 "summary_decimals": 2,
                 "summary_step": 0.01
               },
+              "forecast_interval_minutes": 60,
               "id": 1,
               "market_code": {
                 "code": "40W000000000001A",
@@ -2288,6 +2289,7 @@
                   "summary_decimals": 2,
                   "summary_step": 0.01
                 },
+                "forecast_interval_minutes": 60,
                 "id": 1,
                 "market_code": {
                   "code": "40W000000000001A",
@@ -2413,6 +2415,7 @@
                   "summary_decimals": 2,
                   "summary_step": 0.01
                 },
+                "forecast_interval_minutes": 60,
                 "id": 2,
                 "market_code": null,
                 "name": "Second plant",
@@ -2953,6 +2956,7 @@
                 "summary_decimals": 2,
                 "summary_step": 0.01
               },
+              "forecast_interval_minutes": 60,
               "id": 1,
               "market_code": {
                 "code": "40W000000000001A",
@@ -4544,6 +4548,7 @@
                   "summary_decimals": 2,
                   "summary_step": 0.01
                 },
+                "forecast_interval_minutes": 60,
                 "id": 1,
                 "market_code": {
                   "code": "40W000000000001A",
@@ -4669,6 +4674,7 @@
                   "summary_decimals": 2,
                   "summary_step": 0.01
                 },
+                "forecast_interval_minutes": 60,
                 "id": 2,
                 "market_code": null,
                 "name": "Second plant",
@@ -5159,6 +5165,16 @@
           "message": "Check the highlighted values and try again."
         }
       ],
+      "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/forecast-interval/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "forecast_interval_minutes": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/": [
         400,
         {
@@ -5542,6 +5558,13 @@
         }
       ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/forecast-interval/": [
         403,
         {
           "code": "workspace_admin_required",

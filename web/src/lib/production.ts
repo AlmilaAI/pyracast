@@ -1,4 +1,5 @@
 import { localHourBounds } from "./format/time";
+import { sumCompleteHour } from "./intervals";
 import type { components } from "./schema";
 export const QUALITIES = ["valid", "outage", "curtailed", "invalid"] as const;
 export type Quality = (typeof QUALITIES)[number];
@@ -86,27 +87,19 @@ export function hourTotalMwh(
     hourEndMs: number,
     slices: readonly TiledReading[],
 ): number | null {
-    const ordered = [...slices].sort(
-        (a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at),
-    );
-    let cursor = hourStartMs;
-    let totalWh = 0;
-    for (const slice of ordered) {
-        const startMs = Date.parse(slice.starts_at);
-        const endMs = Date.parse(slice.ends_at);
-        if (
-            startMs !== cursor ||
-            endMs <= cursor ||
-            endMs > hourEndMs ||
-            slice.energy_mwh == null ||
-            slice.quality === "invalid"
-        ) {
-            return null;
-        }
-        totalWh += Math.round(slice.energy_mwh * 1e6);
-        cursor = endMs;
-    }
-    return cursor === hourEndMs ? totalWh / 1e6 : null;
+    return sumCompleteHour(slices, hourStartMs, hourEndMs, {
+        startOf: (slice) => Date.parse(slice.starts_at),
+        endOf: (slice) => Date.parse(slice.ends_at),
+        valueOf: (slice) =>
+            slice.energy_mwh == null || slice.quality === "invalid"
+                ? null
+                : slice.energy_mwh,
+        sum: (values) =>
+            values.reduce(
+                (totalWh, value) => totalWh + Math.round(value * 1e6),
+                0,
+            ) / 1e6,
+    }).total;
 }
 
 export type RevertOutcome =

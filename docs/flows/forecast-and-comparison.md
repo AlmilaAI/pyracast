@@ -36,8 +36,9 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   recorded replays or frozen plan comparisons.
 - Stored-data damage is logged: candidate discovery omits damaged candidates, while decoding a
   selected forecast answers 400 `calculation_out_of_range`.
-- Forecast reads accept 15 or 60 minutes (default 60), fall back cleanly from 15 to 60 when `"15"`
-  is absent and a valid hourly payload exists, and report the served interval.
+- Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`; explicit
+  `15`/`60` still works), fall back from `15` to `60` when `"15"` is absent, and render quarter days with
+  gapless charts, overlaid outage bars, open-by-default hour-grouped quarter tables and per-quarter CSVs.
 
 ## Comparison
 - Each day is scored with the Forecast view's pick, before outage adjustments, from energies rounded once half
@@ -59,8 +60,6 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   comparison. Live and historical comparisons use a submitted plan only when the whole range lacks
   official hours. Automatic and explicit official comparisons leave those gaps empty. Excel follows
   the same selection.
-- Comparison and its Excel export keep the market decision cutoff, company submission time and
-  forecast times distinct. Market retrieval times and internal plan versions stay private.
-- A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else
-  conflicts.
-- Comparison aligns at the finest common interval in power units without splitting measurements.
+- Comparison and its Excel export keep market decision cutoff, company submission and forecast times
+  distinct, keeping retrieval times and internal versions private. Comparison stays hourly.
+- A recorded company plan never changes: repeats succeed, missing costs add once, all else conflicts.

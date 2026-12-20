@@ -340,6 +340,11 @@ li + li { margin-top: 0.25rem; }
 .total strong span { font-size: 0.95rem; font-weight: 600; }
 .meta { display: flex; gap: 0.25rem 1rem; flex-wrap: wrap; }
 .chart-title { font-size: 0.9rem; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 0.375rem 1rem; margin-block: 0.25rem; color: var(--muted); font-size: 0.8125rem; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 0.375rem; }
+.chart-legend i { display: inline-block; width: 0.625rem; height: 0.625rem; border-radius: 2px; }
+.chart-legend .normal { background: var(--success); }
+.chart-legend .affected { background: var(--blue); }
 .chart { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.5rem; margin-block-start: 0.375rem; }
 .chart-y { display: flex; flex-direction: column; justify-content: space-between; text-align: end; }
 .chart-y, .chart-time { color: var(--muted); font-size: 0.75rem; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -363,12 +368,26 @@ summary { display: list-item; min-height: auto; padding-block: 0.625rem; color: 
 .interval-values { border-top: 1px solid var(--line); }
 .hour-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.375rem; margin-block-start: 0.25rem; }
 .hour-group { min-width: 0; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--white); padding: 0 0.625rem; }
-.hour-group > summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.375rem 0.5rem; padding-block: 0.5rem; color: var(--ink); font-variant-numeric: tabular-nums; }
+.hour-group > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem 0.5rem; padding-block: 0.5rem; color: var(--ink); font-variant-numeric: tabular-nums; }
 .hour-group > summary::before { content: "▸"; color: var(--success); }
 .hour-group[open] > summary::before { content: "▾"; }
 .hour-group > summary .hour-label { color: var(--success); }
 .hour-group > summary .hour-total { margin-inline-start: auto; }
+.hour-group > summary .hour-totals { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.15rem 0.75rem; margin-inline-start: auto; font-size: 0.875rem; font-weight: 500; }
+.hour-group > summary .hour-series { display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap; }
+.hour-group > summary .hour-series i { display: inline-block; width: 0.5625rem; height: 0.5625rem; border-radius: 2px; flex: none; }
+.hour-group > summary .hour-series .normal { background: var(--success); }
+.hour-group > summary .hour-series .affected { background: var(--blue); }
+.hour-group > summary .hour-series-name { color: var(--muted); font-weight: 400; }
 .hour-group > summary .hour-flag { font-size: 0.75rem; font-weight: 500; color: var(--muted); }
+.hour-groups-head { display: grid; grid-template-columns: 53fr 47fr; column-gap: 0.5rem; align-items: end; padding: 0.375rem calc(0.625rem + 0.5rem + 1px); border-bottom: 1px solid var(--line); font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.hour-groups-head.has-outage { grid-template-columns: 36fr 32fr 32fr; }
+.hour-groups-head .number { text-align: right; }
+.hour-quarters { table-layout: fixed; }
+.hour-quarters col.col-time { width: 53%; }
+.hour-quarters col.col-val { width: 47%; }
+.hour-quarters.has-outage col.col-time { width: 36%; }
+.hour-quarters.has-outage col.col-val { width: 32%; }
 .hour-group .table { max-width: 100%; margin-block: 0 0.5rem; }
 .table { overflow-x: auto; margin-block-start: 0.25rem; }
 table { border-collapse: collapse; width: 100%; overflow-wrap: break-word; }
@@ -382,6 +401,8 @@ td.number { text-align: right; font-variant-numeric: tabular-nums; }
     .day-navigation:not(:empty) { width: 100%; justify-content: space-between; }
     .chart-time span:nth-child(even):not(:last-child) { display: none; }
     .hour-group { padding: 0 0.375rem; }
+    .hour-group > summary .hour-totals { width: 100%; justify-content: flex-start; margin-inline-start: 0; padding-inline-start: 0.95rem; font-size: 0.8125rem; }
+    .hour-groups-head { padding: 0.3rem calc(0.375rem + 0.1875rem + 1px); font-size: 0.75rem; }
     .hour-group table { font-size: 0.78125rem; }
     .hour-group th, .hour-group td { padding: 0.3rem 0.1875rem; }
 }`;
@@ -1463,7 +1484,7 @@ ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, u
               ]
             : [text.energy(unitFormat.unit)]),
     ];
-    const rows = day.rows.map((row) => {
+    const rowHtml = (row) => {
         const cells = [
             `<td>${escape(interval(row))}</td>`,
             `<td class="number">${escape(unitFormat.hourly(row.mwh))}</td>`,
@@ -1473,8 +1494,98 @@ ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, u
                 `<td class="number">${escape(unitFormat.hourly(row.affected_mwh))}</td>`,
             );
         return `<tr>${cells.join("")}</tr>`;
+    };
+    const chartHtml = charts(
+        text,
+        plant,
+        day,
+        format,
+        language,
+        scenario,
+        unitFormat,
+    );
+    const hasQuarters = day.rows.some(
+        (row) => Date.parse(row.end) - Date.parse(row.start) < 30 * 60_000,
+    );
+    if (!hasQuarters)
+        return `${totals}${provenance}${chartHtml}${table(text, head, day.rows.map(rowHtml))}`;
+    const parsedRows = day.rows.map((row) => ({
+        ...row,
+        start: Date.parse(row.start),
+        end: Date.parse(row.end),
+    }));
+    const full = dayRange(day, parsedRows);
+    const plainSum = (values) => values.reduce((sum, value) => sum + value, 0);
+    const grouped = groupQuarterHours(day.rows, full[0], full[1], {
+        valueOf: (row) => row.mwh,
+        sum: plainSum,
+        expectedDurationMs: 15 * 60_000,
     });
-    return `${totals}${provenance}${charts(text, plant, day, format, language, scenario, unitFormat)}${table(text, head, rows)}`;
+    const groups = grouped.map((group) => {
+        const hourLabel = interval({ start: group.start, end: group.end });
+        const baseDisplay = group.complete
+            ? `${unitFormat.hourly(group.total)} ${unitFormat.unit}`
+            : "—";
+        const affectedSummary = affected
+            ? sumHourTile(group.ordered, group.start, group.end, {
+                  valueOf: (row) => row.affected_mwh,
+                  sum: plainSum,
+                  expectedDurationMs: 15 * 60_000,
+              })
+            : null;
+        const affectedDisplay = affectedSummary
+            ? affectedSummary.complete
+                ? `${unitFormat.hourly(affectedSummary.total)} ${unitFormat.unit}`
+                : "—"
+            : null;
+        const totalHtml = affectedSummary
+            ? `<span class="hour-totals"><span class="hour-series"><i class="normal" aria-hidden="true"></i><span class="hour-series-name">${escape(scenario.baseTotal)}:</span> ${escape(baseDisplay)}</span><span class="hour-series"><i class="affected" aria-hidden="true"></i><span class="hour-series-name">${escape(scenario.total)}:</span> ${escape(affectedDisplay)}</span></span>`
+            : `<span class="hour-total">${escape(baseDisplay)}</span>`;
+        const incomplete =
+            !group.complete || (affectedSummary && !affectedSummary.complete);
+        const flag = incomplete
+            ? ` <span class="hour-flag">${escape(text.incompleteHour)}</span>`
+            : "";
+        const isOpen = hourHasProduction(group.ordered);
+        return `<details class="hour-group"${isOpen ? " open" : ""}>
+<summary><span class="hour-label">${escape(hourLabel)}</span>${totalHtml}${flag}</summary>
+${quarterTableBlock(group.ordered.map(rowHtml), `${text.quarterValues} · ${hourLabel}`, Boolean(affected))}
+</details>`;
+    });
+    const groupsHead = `<div class="hour-groups-head${affected ? " has-outage" : ""}"><span>${escape(head[0])}</span>${head
+        .slice(1)
+        .map((cell) => `<span class="number">${escape(cell)}</span>`)
+        .join("")}</div>`;
+    return `${totals}${provenance}${chartHtml}<details class="interval-values" open>
+<summary>${escape(text.quarterValues)}</summary>
+<div class="hour-groups">
+${groupsHead}
+${groups.join("\n")}
+</div>
+</details>
+`;
+}
+
+function hourHasProduction(rows) {
+    return rows.some(
+        (row) =>
+            (typeof row.mwh === "number" && row.mwh > 0) ||
+            (typeof row.affected_mwh === "number" && row.affected_mwh > 0),
+    );
+}
+
+function quarterTableBlock(rows, regionLabel, hasOutage) {
+    const cols = hasOutage
+        ? '<colgroup><col class="col-time"><col class="col-val"><col class="col-val"></colgroup>'
+        : '<colgroup><col class="col-time"><col class="col-val"></colgroup>';
+    return `<div class="table" role="region" aria-label="${escape(regionLabel)}" tabindex="0">
+<table class="hour-quarters${hasOutage ? " has-outage" : ""}" aria-label="${escape(regionLabel)}">
+${cols}
+<tbody>
+${rows.join("\n")}
+</tbody>
+</table>
+</div>`;
 }
 
 function tableBlock(caption, head, rows, regionLabel = caption) {
@@ -1585,6 +1696,9 @@ function charts(text, plant, day, format, language, scenario, unitFormat) {
         day.daylight_windows?.length === 0 && top === 0
             ? null
             : focusRange(rows, daylight, full);
+    const quarter =
+        day.kind === "forecast" &&
+        rows.some((row) => row.end - row.start < 30 * 60_000);
     const chart = (range) =>
         curve(text.curve(plant.name, format.day(day.date), scenario), {
             rows,
@@ -1595,6 +1709,7 @@ function charts(text, plant, day, format, language, scenario, unitFormat) {
             number: unitFormat.hourly,
             clock,
             affected: scenario !== null,
+            quarter,
         });
     const zoomed = focus && (focus[0] !== full[0] || focus[1] !== full[1]);
     const plot =
@@ -1610,16 +1725,20 @@ ${focus ? `<div class="focused-chart">${chart(focus)}</div>` : ""}`;
         : day.daylight_windows?.length === 0
           ? text.noDaylight
           : "";
+    const legend =
+        quarter && scenario
+            ? `<div class="chart-legend"><span><i class="normal" aria-hidden="true"></i>${escape(scenario.baseTotal)}</span><span><i class="affected" aria-hidden="true"></i>${escape(scenario.total)}</span></div>\n`
+            : "";
     const notes = [
         daylightNote,
         day.rows.some(invalid) ? text.invalidReadings : "",
         top === 0 ? text.allZero : "",
-        scenario?.legend ?? "",
+        quarter ? "" : (scenario?.legend ?? ""),
         text.marks,
     ].filter(Boolean);
     return `<div>
 <strong class="chart-title">${escape(text.intervals)} (${escape(unitFormat.unit)})</strong>
-${plot}
+${legend}${plot}
 <div class="chart-note">${notes.map((note) => `<p>${escape(note)}</p>`).join("")}</div>
 </div>
 `;
@@ -1627,7 +1746,7 @@ ${plot}
 
 function curve(
     label,
-    { rows, daylight, range, dayStart, top, number, clock, affected },
+    { rows, daylight, range, dayStart, top, number, clock, affected, quarter },
 ) {
     const width = 600;
     const height = 180;
@@ -1645,6 +1764,21 @@ function curve(
         if (row.start >= last || row.end <= first) return [];
         const start = point(row.start);
         const size = point(row.end) - start;
+        if (quarter) {
+            return [
+                chartBar(row.mwh, start, size, "energy", baseline, top),
+                affected
+                    ? chartBar(
+                          row.affected_mwh,
+                          start,
+                          size,
+                          "affected",
+                          baseline,
+                          top,
+                      )
+                    : "",
+            ];
+        }
         const slot = affected ? size / 2 : size;
         const bar = (value, offset, kind) =>
             chartBar(
@@ -1682,6 +1816,77 @@ function chartBar(value, x, width, kind, baseline, top) {
     return `<rect class="${kind}" x="${x.toFixed(2)}" y="${(baseline - height).toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}"></rect>`;
 }
 
+function sumHourTile(
+    ordered,
+    hourStart,
+    hourEnd,
+    { valueOf, sum, expectedDurationMs = null },
+) {
+    let cursor = hourStart;
+    const values = [];
+    for (const row of ordered) {
+        const startMs = Date.parse(row.start);
+        const endMs = Date.parse(row.end);
+        const val = valueOf(row);
+        if (
+            startMs !== cursor ||
+            endMs <= cursor ||
+            endMs > hourEnd ||
+            (expectedDurationMs !== null &&
+                endMs - startMs !== expectedDurationMs) ||
+            val === null
+        ) {
+            return { total: null, complete: false };
+        }
+        values.push(val);
+        cursor = endMs;
+    }
+    const complete = cursor === hourEnd && values.length > 0;
+    return { total: complete ? sum(values) : null, complete };
+}
+
+function groupQuarterHours(
+    rows,
+    dayStart,
+    dayEnd,
+    { valueOf, sum, expectedDurationMs = null },
+) {
+    const hourMs = 3_600_000;
+    const buckets = new Map();
+    for (const row of rows) {
+        const index = Math.floor((Date.parse(row.start) - dayStart) / hourMs);
+        const bucket = buckets.get(index);
+        if (bucket) bucket.push(row);
+        else buckets.set(index, [row]);
+    }
+    const groups = [];
+    for (const index of [...buckets.keys()].sort((a, b) => a - b)) {
+        const bucket = buckets.get(index);
+        const hourStart = dayStart + index * hourMs;
+        const hourEnd =
+            dayEnd != null
+                ? Math.min(hourStart + hourMs, dayEnd)
+                : hourStart + hourMs;
+        const ordered = [...bucket].sort(
+            (a, b) => Date.parse(a.start) - Date.parse(b.start),
+        );
+        const summary = sumHourTile(ordered, hourStart, hourEnd, {
+            valueOf,
+            sum,
+            expectedDurationMs,
+        });
+        groups.push({
+            start: hourStart,
+            end: hourEnd,
+            rows: bucket,
+            ordered,
+            total: summary.total,
+            complete: summary.complete,
+        });
+    }
+    return groups;
+}
+
 function productionDay(text, plant, day, format, language) {
     const unitFormat = unitFormatters(language, plant.displayUnits);
     const lines = [
@@ -1710,56 +1915,33 @@ function productionDay(text, plant, day, format, language) {
         lines.push(table(text, head, day.rows.map(rowHtml)));
         return lines.join("");
     }
-    const hourMs = 3_600_000;
-    const dayStart = Date.parse(day.rows[0].start);
-    const buckets = new Map();
-    for (const row of day.rows) {
-        const index = Math.floor((Date.parse(row.start) - dayStart) / hourMs);
-        const bucket = buckets.get(index);
-        if (bucket) bucket.push(row);
-        else buckets.set(index, [row]);
-    }
-    const groups = [];
-    for (const [index, bucket] of buckets) {
-        const hourStart = dayStart + index * hourMs;
-        const hourEnd = hourStart + hourMs;
-        const ordered = [...bucket].sort(
-            (a, b) => Date.parse(a.start) - Date.parse(b.start),
-        );
-        let cursor = hourStart;
-        let totalWh = 0;
-        let validTile = true;
-        for (const row of ordered) {
-            const startMs = Date.parse(row.start);
-            const endMs = Date.parse(row.end);
-            if (
-                startMs !== cursor ||
-                endMs <= cursor ||
-                endMs > hourEnd ||
-                row.mwh === null ||
-                row.quality === "invalid"
-            ) {
-                validTile = false;
-                break;
-            }
-            totalWh += Math.round(row.mwh * 1e6);
-            cursor = endMs;
-        }
-        const complete = validTile && cursor === hourEnd;
-        const hourLabel = interval({ start: hourStart, end: hourEnd });
-        const totalDisplay = complete
-            ? `${unitFormat.hourly(totalWh / 1e6)} ${unitFormat.unit}`
+    const parsedRows = day.rows.map((row) => ({
+        start: Date.parse(row.start),
+        end: Date.parse(row.end),
+    }));
+    const [dayStart, dayEnd] = dayRange(day, parsedRows);
+    const grouped = groupQuarterHours(day.rows, dayStart, dayEnd, {
+        valueOf: (row) =>
+            row.mwh === null || row.quality === "invalid" ? null : row.mwh,
+        sum: (values) =>
+            values.reduce(
+                (totalWh, value) => totalWh + Math.round(value * 1e6),
+                0,
+            ) / 1e6,
+    });
+    const groups = grouped.map((group) => {
+        const hourLabel = interval({ start: group.start, end: group.end });
+        const totalDisplay = group.complete
+            ? `${unitFormat.hourly(group.total)} ${unitFormat.unit}`
             : "—";
-        const flag = complete
+        const flag = group.complete
             ? ""
             : ` <span class="hour-flag">${escape(text.incompleteHour)}</span>`;
-        groups.push(
-            `<details class="hour-group">
+        return `<details class="hour-group">
 <summary><span class="hour-label">${escape(hourLabel)}</span><span class="hour-total">${escape(totalDisplay)}</span>${flag}</summary>
-${tableBlock(text.quarterValues, head, bucket.map(rowHtml), `${text.quarterValues} · ${hourLabel}`)}
-</details>`,
-        );
-    }
+${tableBlock(text.quarterValues, head, group.rows.map(rowHtml), `${text.quarterValues} · ${hourLabel}`)}
+</details>`;
+    });
     lines.push(
         `<details class="interval-values" open>
 <summary>${escape(text.intervalValues)}</summary>

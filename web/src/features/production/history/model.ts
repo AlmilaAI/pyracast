@@ -1,6 +1,7 @@
 import type { components } from "@/lib/schema";
 import { ApiError } from "@/lib/api/errors";
 import type { ThousandsDotIssue } from "@/lib/format/number";
+import { groupByElapsedHour, localDayBoundsMs } from "@/lib/intervals";
 import {
     hourTotalMwh,
     intervalKey,
@@ -133,22 +134,31 @@ export type ProductionGroup =
           hasPending: boolean;
       };
 
-export function groupIntervals(intervals: Interval[]): ProductionGroup[] {
+export function groupIntervals(
+    intervals: Interval[],
+    day?: { date: string; timezone: string },
+): ProductionGroup[] {
     if (intervals.length === 0) return [];
-    const dayStartMs = Date.parse(intervals[0]!.starts_at);
-    const buckets = new Map<number, Interval[]>();
-    for (const row of intervals) {
-        const index = Math.floor(
-            (Date.parse(row.starts_at) - dayStartMs) / HOUR_MS,
-        );
-        const bucket = buckets.get(index);
-        if (bucket) bucket.push(row);
-        else buckets.set(index, [row]);
-    }
+    const firstMs = Date.parse(intervals[0]!.starts_at);
+    const [dayStartMs, dayEndMs] = day
+        ? localDayBoundsMs(day.date, day.timezone, firstMs)
+        : [
+              localDayBoundsMs(
+                  intervals[0]!.starts_at.slice(0, 10),
+                  "UTC",
+                  firstMs,
+              )[0],
+              undefined,
+          ];
+    const buckets = groupByElapsedHour(intervals, {
+        dayStartMs,
+        dayEndMs,
+        startOf: (row) => Date.parse(row.starts_at),
+    });
     const groups: ProductionGroup[] = [];
-    for (const [index, bucket] of buckets) {
-        if (!bucket.some(isQuarterInterval)) {
-            for (const row of bucket) {
+    for (const bucket of buckets) {
+        if (!bucket.rows.some(isQuarterInterval)) {
+            for (const row of bucket.rows) {
                 groups.push({
                     kind: "interval",
                     key: intervalKey(row),
@@ -159,14 +169,12 @@ export function groupIntervals(intervals: Interval[]): ProductionGroup[] {
             }
             continue;
         }
-        const hourStartMs = dayStartMs + index * HOUR_MS;
-        const hourEndMs = hourStartMs + HOUR_MS;
-        const starts_at = new Date(hourStartMs).toISOString();
-        const ends_at = new Date(hourEndMs).toISOString();
+        const starts_at = new Date(bucket.startMs).toISOString();
+        const ends_at = new Date(bucket.endMs).toISOString();
         const totalMwh = hourTotalMwh(
-            hourStartMs,
-            hourEndMs,
-            bucket.map((row) => ({
+            bucket.startMs,
+            bucket.endMs,
+            bucket.rows.map((row) => ({
                 starts_at: row.starts_at,
                 ends_at: row.ends_at,
                 energy_mwh: row.effective?.energy_mwh ?? null,
@@ -179,19 +187,23 @@ export function groupIntervals(intervals: Interval[]): ProductionGroup[] {
             key: `${starts_at}/${ends_at}`,
             starts_at,
             ends_at,
-            rows: bucket,
+            rows: bucket.rows,
             totalMwh,
             complete,
-            missingCount: bucket.filter((r) => r.effective == null).length,
-            hasInvalid: bucket.some((r) => r.effective?.quality === "invalid"),
-            hasOutage: bucket.some((r) => r.effective?.quality === "outage"),
-            hasCurtailed: bucket.some(
+            missingCount: bucket.rows.filter((r) => r.effective == null).length,
+            hasInvalid: bucket.rows.some(
+                (r) => r.effective?.quality === "invalid",
+            ),
+            hasOutage: bucket.rows.some(
+                (r) => r.effective?.quality === "outage",
+            ),
+            hasCurtailed: bucket.rows.some(
                 (r) => r.effective?.quality === "curtailed",
             ),
-            hasProvisional: bucket.some(
+            hasProvisional: bucket.rows.some(
                 (r) => r.effective?.provisional === true,
             ),
-            hasPending: bucket.some((r) => r.pending_request_id != null),
+            hasPending: bucket.rows.some((r) => r.pending_request_id != null),
         });
     }
     return groups;

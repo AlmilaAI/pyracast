@@ -1243,3 +1243,158 @@ def test_quarter_payload_without_day_bounds_is_damaged_while_hourly_still_serves
     assert body_60["result"]["resolution_minutes"] == 60
     assert len(body_60["result"]["intervals"]) == 24
     assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]
+
+
+def test_plant_forecast_read_defaults_to_plant_interval_and_falls_back_to_hourly(
+    series_reads: SeriesReads,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.plants.operations import set_plant_forecast_interval
+    from tests.support.incident_calibration import incident
+
+    zone = series_reads.system.region.timezone
+    live_day = local_day(1)
+    past_day = local_day(-1)
+    retro_day = local_day(-3)
+    fallback_day = local_day(0)
+
+    live_issue = series_reads.issue(1)
+    past_issue = series_reads.issue(-1, frozen=True)
+    fallback_issue = series_reads.issue(0)
+    retro_issue = series_reads.retrospective(-3, datetime(2026, 11, 9, 10).time())
+
+    # Give live, archived, and retrospective issues asymmetric quarters; keep fallback 60-only.
+    for target_issue, target_day, with_frozen_scenario in (
+        (live_issue, live_day, False),
+        (past_issue, past_day, True),
+        (retro_issue, retro_day, False),
+    ):
+        assert target_issue.payloads is not None
+        hourly = deepcopy(target_issue.payloads["60"])
+        quarters = _quarter_payload_from_hourly(hourly, target_day, zone)
+        asymmetric_mw = (2.0, 6.0, 10.0, 14.0)
+        for index, row in enumerate(quarters["intervals"]):
+            power = asymmetric_mw[index % 4]
+            row["mean_power_mw"] = power
+            row["energy_mwh"] = power * 0.25
+            row["partial_energy_mwh"] = power * 0.25
+        scenarios = deepcopy(target_issue.outage_scenarios)
+        if with_frozen_scenario and scenarios is not None and scenarios.get("60") is not None:
+            sc_15 = deepcopy(scenarios["60"])
+            sc_15["result"] = deepcopy(quarters)
+            for row in sc_15["result"]["intervals"]:
+                row["mean_power_mw"] = 0.0
+                row["energy_mwh"] = 0.0
+                row["partial_energy_mwh"] = 0.0
+            scenarios["15"] = sc_15
+        elif scenarios is not None:
+            scenarios["15"] = None
+        stored_again(
+            target_issue, payloads={"15": quarters, "60": hourly}, outage_scenarios=scenarios
+        )
+
+    assert fallback_issue.payloads is not None
+    stored_again(
+        fallback_issue,
+        payloads={"60": deepcopy(fallback_issue.payloads["60"])},
+        outage_scenarios={"60": deepcopy((fallback_issue.outage_scenarios or {}).get("60"))},
+    )
+
+    # Active full outage spanning live_day to verify quarter outage scenario on live read.
+    start_live, _end_live = local_day_bounds(live_day, zone)
+    incident(series_reads.system, series_reads.plant, start_live - timedelta(days=2), None)
+
+    # Hourly plant (default 60): omitted resolution_minutes serves 60 even when "15" exists.
+    hourly_resp = series_reads.client.get(
+        series_reads.path("forecast"), {"date": live_day.isoformat()}
+    )
+    assert hourly_resp.status_code == 200, hourly_resp.content
+    assert hourly_resp.json()["result"]["resolution_minutes"] == 60
+    assert len(hourly_resp.json()["result"]["intervals"]) == 24
+
+    # Switch plant to 15-minute interval.
+    set_plant_forecast_interval(
+        Member(series_reads.system.member),
+        series_reads.system.tenant.pk,
+        series_reads.system.region.pk,
+        series_reads.plant.pk,
+        15,
+    )
+
+    # Omitted resolution_minutes on live, archived, and retrospective days serves 15.
+    caplog.clear()
+    live_resp = series_reads.client.get(
+        series_reads.path("forecast"), {"date": live_day.isoformat()}
+    )
+    assert live_resp.status_code == 200, live_resp.content
+    live_body = live_resp.json()
+    assert live_body["result"]["resolution_minutes"] == 15
+    assert len(live_body["result"]["intervals"]) == 96
+    assert [row["mean_power_mw"] for row in live_body["result"]["intervals"][:4]] == [
+        2.0,
+        6.0,
+        10.0,
+        14.0,
+    ]
+    assert live_body["outage_scenario"] is not None
+    assert live_body["outage_scenario"]["result"]["resolution_minutes"] == 15
+    assert len(live_body["outage_scenario"]["result"]["intervals"]) == 96
+
+    past_resp = series_reads.client.get(
+        series_reads.path("forecast"), {"date": past_day.isoformat()}
+    )
+    assert past_resp.status_code == 200, past_resp.content
+    assert past_resp.json()["result"]["resolution_minutes"] == 15
+    assert len(past_resp.json()["result"]["intervals"]) == 96
+
+    retro_resp = series_reads.client.get(
+        series_reads.path("forecast"), {"date": retro_day.isoformat()}
+    )
+    assert retro_resp.status_code == 200, retro_resp.content
+    assert retro_resp.json()["retrospective"]["resolution_minutes"] == 15
+    assert len(retro_resp.json()["retrospective"]["intervals"]) == 96
+
+    # Fallback day without "15" serves 60 cleanly with zero damage logs.
+    fallback_resp = series_reads.client.get(
+        series_reads.path("forecast"), {"date": fallback_day.isoformat()}
+    )
+    assert fallback_resp.status_code == 200, fallback_resp.content
+    assert fallback_resp.json()["result"]["resolution_minutes"] == 60
+    assert len(fallback_resp.json()["result"]["intervals"]) == 24
+    assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]
+
+    # Explicit ?resolution_minutes=60 and ?resolution_minutes=15 overrides still work.
+    explicit_60 = series_reads.client.get(
+        series_reads.path("forecast"), {"date": live_day.isoformat(), "resolution_minutes": "60"}
+    )
+    assert explicit_60.status_code == 200
+    assert explicit_60.json()["result"]["resolution_minutes"] == 60
+
+    explicit_15 = series_reads.client.get(
+        series_reads.path("forecast"), {"date": live_day.isoformat(), "resolution_minutes": "15"}
+    )
+    assert explicit_15.status_code == 200
+    assert explicit_15.json()["result"]["resolution_minutes"] == 15
+
+    # Blank, repeated, and unsupported query params are rejected with 400.
+    for query in (
+        f"?date={live_day.isoformat()}&resolution_minutes=",
+        f"?date={live_day.isoformat()}&resolution_minutes=15&resolution_minutes=60",
+        f"?date={live_day.isoformat()}&resolution_minutes=30",
+    ):
+        bad = series_reads.client.get(f"{series_reads.path('forecast')}{query}")
+        assert bad.status_code == 400, (query, bad.content)
+
+    # Corrupt present "15" still fails as DamagedStoredDataError (400 calculation_out_of_range).
+    assert live_issue.payloads is not None
+    corrupt_15 = deepcopy(live_issue.payloads["15"])
+    corrupt_15["intervals"] = "damaged"
+    stored_again(live_issue, payloads={"15": corrupt_15, "60": live_issue.payloads["60"]})
+    caplog.clear()
+    damaged_resp = series_reads.client.get(
+        series_reads.path("forecast"), {"date": live_day.isoformat()}
+    )
+    assert damaged_resp.status_code == 400
+    assert damaged_resp.json()["code"] == "calculation_out_of_range"
+    assert any("forecast_read_fault" in r.getMessage() for r in caplog.records)

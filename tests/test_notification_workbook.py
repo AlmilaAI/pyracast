@@ -281,12 +281,12 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
         "en": [
             "Newer forecast data was not available.",
             "Mon 26 Oct 2026: the recorded outage is not included.",
-            "Tue 27 Oct 2026: data is missing for some hours; no daily total.",
+            "Tue 27 Oct 2026: data is missing for part of the day; no daily total.",
         ],
         "tr": [
             "Daha yeni tahmin verisi al\u0131namad\u0131.",
             "26 Ekim 2026 Pazartesi: kay\u0131tl\u0131 kesinti dahil değildir.",
-            "27 Ekim 2026 Sal\u0131: baz\u0131 saatlerin verisi eksik; günlük toplam verilmedi.",
+            "27 Ekim 2026 Sal\u0131: günün bir bölümünde veri eksik; günlük toplam yok.",
         ],
     }[language]
     note_rows = [sheet.cell(row, 1).value for row in (12, 13, 14, 15)]
@@ -710,3 +710,314 @@ def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cel
     assert sheet_licensed["D17"].number_format == "#,##0.000"
     assert sheet_licensed["C18"].value is None
     assert sheet_licensed["D18"].value is None
+
+
+def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days() -> None:
+    from pyracast.notifications.presentation import present_report, quarter_days
+
+    day_one = date(2026, 10, 26)
+    day_two = date(2026, 10, 27)
+    step = timedelta(minutes=15)
+
+    def quarter_payload(
+        target_day: date,
+        *,
+        incomplete_second_hour: bool = False,
+        outage: bool = False,
+    ) -> dict[str, object]:
+        base = datetime(target_day.year, target_day.month, target_day.day, 8, tzinfo=UTC)
+        rows = []
+        # Hour 0: 4 complete quarters (1.0 MWh normal; outage zeroes Q2 & Q3 -> 0.5 MWh).
+        for q, normal_e in enumerate((0.1, 0.2, 0.3, 0.4)):
+            value = 0.0 if (outage and q in (1, 2)) else normal_e
+            rows.append(
+                {
+                    "start": (base + q * step).isoformat(),
+                    "end": (base + (q + 1) * step).isoformat(),
+                    "energy_mwh": value,
+                    "partial_energy_mwh": value,
+                    "coverage_fraction": 1.0,
+                    "complete": True,
+                }
+            )
+        # Hour 1: 3 of 4 quarters when incomplete_second_hour, else 4 quarters.
+        hour_two = base + timedelta(hours=1)
+        count = 3 if incomplete_second_hour else 4
+        for q in range(count):
+            value = 0.25
+            rows.append(
+                {
+                    "start": (hour_two + q * step).isoformat(),
+                    "end": (hour_two + (q + 1) * step).isoformat(),
+                    "energy_mwh": value,
+                    "partial_energy_mwh": value,
+                    "coverage_fraction": 1.0,
+                    "complete": True,
+                }
+            )
+        day_start = datetime(target_day.year, target_day.month, target_day.day, 0, tzinfo=UTC)
+        return {
+            "start": day_start.isoformat(),
+            "end": (day_start + timedelta(days=1)).isoformat(),
+            "resolution_minutes": 15,
+            "intervals": rows,
+            "daylight": {
+                "energy_mwh": None if incomplete_second_hour else (1.5 if outage else 2.0),
+                "partial_energy_mwh": 1.75 if incomplete_second_hour else (1.5 if outage else 2.0),
+                "coverage_fraction": 0.875 if incomplete_second_hour else 1.0,
+                "windows": [
+                    {"start": base.isoformat(), "end": (base + timedelta(hours=2)).isoformat()}
+                ],
+            },
+        }
+
+    def hourly_payload(target_day: date) -> dict[str, object]:
+        base = datetime(target_day.year, target_day.month, target_day.day, 8, tzinfo=UTC)
+        return {
+            "resolution_minutes": 60,
+            "intervals": [
+                {
+                    "start": base.isoformat(),
+                    "end": (base + timedelta(hours=1)).isoformat(),
+                    "energy_mwh": 1.5,
+                    "partial_energy_mwh": 1.5,
+                    "coverage_fraction": 1.0,
+                    "complete": True,
+                }
+            ],
+            "daylight": {
+                "energy_mwh": 1.5,
+                "partial_energy_mwh": 1.5,
+                "coverage_fraction": 1.0,
+                "windows": [
+                    {"start": base.isoformat(), "end": (base + timedelta(hours=1)).isoformat()}
+                ],
+            },
+        }
+
+    def build_context(
+        first_normal: dict[str, object] | None,
+        second_normal: dict[str, object] | None,
+        second_outage: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        return {
+            "tenant_id": 3,
+            "workspace_name": "Delta",
+            "show_plant_id": False,
+            "region_id": 9,
+            "plant_id": 1,
+            "plant_name": "Solar One",
+            "timezone": "UTC",
+            "resolution_minutes": 15,
+            "days": [
+                {
+                    "date": day_one.isoformat(),
+                    "slot_at": datetime(2026, 10, 26, 6, tzinfo=UTC).isoformat()
+                    if first_normal
+                    else None,
+                    "normal": first_normal,
+                    "outage": None,
+                    "outage_status": None,
+                    "assumed_state": None,
+                    "forecast_basis": None,
+                },
+                {
+                    "date": day_two.isoformat(),
+                    "slot_at": datetime(2026, 10, 26, 6, tzinfo=UTC).isoformat()
+                    if second_normal
+                    else None,
+                    "normal": second_normal,
+                    "outage": second_outage,
+                    "outage_status": "estimated" if second_outage else None,
+                    "assumed_state": None,
+                    "forecast_basis": None,
+                },
+            ],
+        }
+
+    # Mixed mail order A: today hourly (60), tomorrow quarters (15) with outage & incomplete hour.
+    ctx_a = build_context(
+        hourly_payload(day_one),
+        quarter_payload(day_two, incomplete_second_hour=True, outage=False),
+        quarter_payload(day_two, incomplete_second_hour=True, outage=True),
+    )
+    report_a = present_report(ctx_a, prepared_at=datetime(2026, 10, 26, 7, tzinfo=UTC), stale=False)
+    assert [d.day for d in quarter_days(report_a)] == [day_two]
+    for language, sheet_title, hourly_heading, quarter_heading in (
+        ("en", "Forecast", "Hourly values", "15-minute values"),
+        ("tr", "Tahmin", "Saatlik değerler", "15 dakikal\u0131k değerler"),
+    ):
+        book = _book(report_a, language)
+        assert len(book.worksheets) == 1
+        sheet = cast(Worksheet, book.worksheets[0])
+        assert sheet.title == sheet_title
+        a_values = [sheet.cell(r, 1).value for r in range(1, sheet.max_row + 1)]
+        hourly_row = a_values.index(hourly_heading) + 1
+        quarter_row = a_values.index(quarter_heading) + 1
+        assert quarter_row > hourly_row
+        assert sheet.print_area.endswith(str(sheet.max_row))
+
+        # Section 3 lists ONLY day_two (not day_one) and has zero subtotal rows.
+        section3_dates = [
+            cell
+            for r in range(quarter_row + 1, sheet.max_row + 1)
+            if isinstance(cell := sheet.cell(r, 1).value, datetime)
+            and cell.hour == 0
+            and cell.minute == 0
+            and sheet.cell(r, 2).value is None
+        ]
+        assert [d.date() for d in section3_dates] == [day_two]
+        section3_rows = [
+            (r, start_cell, end_cell)
+            for r in range(quarter_row + 1, sheet.max_row + 1)
+            if isinstance(start_cell := sheet.cell(r, 1).value, datetime)
+            and isinstance(end_cell := sheet.cell(r, 2).value, datetime)
+        ]
+        assert len(section3_rows) == 7
+        assert all(end_cell - start_cell == step for _, start_cell, end_cell in section3_rows)
+        assert all(sheet.cell(r, 3).number_format == "#,##0.000" for r, _, _ in section3_rows)
+
+        # Section 2 has hourly rows for day_two: hour 0 summed (1.0 normal), hour 1 blank (3/4).
+        section2_rows = [
+            r
+            for r in range(hourly_row + 1, quarter_row)
+            if isinstance(sheet.cell(r, 1).value, datetime)
+            and isinstance(sheet.cell(r, 2).value, datetime)
+        ]
+        assert len(section2_rows) == 3  # 1 hour for day_one + 2 hours for day_two
+        # Normal value (outage day total is None, so the outage scenario is excluded).
+        assert sheet.cell(section2_rows[1], 3).value == 1.0
+        assert sheet.cell(section2_rows[1], 3).number_format == "#,##0.000"
+        assert sheet.cell(section2_rows[2], 3).value is None
+
+    # Complete outage day sums mid-quarter outage energies into the hourly Forecast cell.
+    ctx_outage = build_context(
+        hourly_payload(day_one),
+        quarter_payload(day_two, incomplete_second_hour=False, outage=False),
+        quarter_payload(day_two, incomplete_second_hour=False, outage=True),
+    )
+    report_outage = present_report(
+        ctx_outage, prepared_at=datetime(2026, 10, 26, 7, tzinfo=UTC), stale=False
+    )
+    sheet_outage = _sheet(report_outage, "en")
+    a_out = [sheet_outage.cell(r, 1).value for r in range(1, sheet_outage.max_row + 1)]
+    hourly_r = a_out.index("Hourly values") + 1
+    quarter_r = a_out.index("15-minute values") + 1
+    sec2 = [
+        r
+        for r in range(hourly_r + 1, quarter_r)
+        if isinstance(sheet_outage.cell(r, 1).value, datetime)
+        and isinstance(sheet_outage.cell(r, 2).value, datetime)
+    ]
+    assert sheet_outage.cell(sec2[1], 3).value == 0.5  # with mid-quarter full outage
+    assert sheet_outage.cell(sec2[1], 4).value == 1.0  # without full outage
+
+    # Mixed mail order B: today quarters (15), tomorrow missing -> section 3 lists ONLY day_one.
+    ctx_b = build_context(quarter_payload(day_one), None)
+    report_b = present_report(ctx_b, prepared_at=datetime(2026, 10, 26, 7, tzinfo=UTC), stale=False)
+    assert [d.day for d in quarter_days(report_b)] == [day_one]
+    sheet_b = _sheet(report_b, "en")
+    a_b = [sheet_b.cell(r, 1).value for r in range(1, sheet_b.max_row + 1)]
+    q_b = a_b.index("15-minute values") + 1
+    sec3_dates_b = [
+        cell
+        for r in range(q_b + 1, sheet_b.max_row + 1)
+        if isinstance(cell := sheet_b.cell(r, 1).value, datetime)
+        and cell.hour == 0
+        and cell.minute == 0
+        and sheet_b.cell(r, 2).value is None
+    ]
+    assert [d.date() for d in sec3_dates_b] == [day_one]
+
+
+@pytest.mark.parametrize(
+    ("dst_day", "expected_hours", "expected_quarters", "expected_offsets"),
+    [
+        (date(2026, 3, 29), 23, 92, ("UTC+1", "UTC+2")),
+        (date(2026, 10, 25), 25, 100, ("UTC+2", "UTC+1")),
+    ],
+)
+def test_quarter_workbook_and_days_handle_europe_berlin_dst_transitions(
+    dst_day: date,
+    expected_hours: int,
+    expected_quarters: int,
+    expected_offsets: tuple[str, str],
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.notifications.presentation import present_report
+
+    start, end = local_day_bounds(dst_day, "Europe/Berlin")
+    step = timedelta(minutes=15)
+    assert (end - start) // step == expected_quarters
+    intervals = [
+        {
+            "start": (start + idx * step).isoformat(),
+            "end": (start + (idx + 1) * step).isoformat(),
+            "mean_power_mw": 1.0,
+            "energy_mwh": 0.25,
+            "partial_energy_mwh": 0.25,
+            "coverage_fraction": 1.0,
+            "complete": True,
+        }
+        for idx in range(expected_quarters)
+    ]
+    normal: dict[str, object] = {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "resolution_minutes": 15,
+        "intervals": intervals,
+        "daylight": {
+            "energy_mwh": expected_hours * 1.0,
+            "partial_energy_mwh": expected_hours * 1.0,
+            "coverage_fraction": 1.0,
+            "windows": [{"start": start.isoformat(), "end": end.isoformat()}],
+        },
+    }
+    ctx: dict[str, object] = {
+        "tenant_id": 3,
+        "workspace_name": "Delta",
+        "show_plant_id": False,
+        "region_id": 9,
+        "plant_id": 1,
+        "plant_name": "Berlin Solar",
+        "timezone": "Europe/Berlin",
+        "resolution_minutes": 15,
+        "days": [
+            {
+                "date": dst_day.isoformat(),
+                "slot_at": start.isoformat(),
+                "normal": normal,
+                "outage": None,
+                "outage_status": None,
+                "assumed_state": None,
+                "forecast_basis": None,
+            }
+        ],
+    }
+    report = present_report(ctx, prepared_at=start, stale=False)
+    assert len(report.days[0].intervals) == expected_hours
+    assert all(row.complete and row.energy == 1.0 for row in report.days[0].intervals)
+    assert len(report.days[0].quarter_intervals) == expected_quarters
+    assert report.days[0].quarter_intervals[-1].end == end
+
+    sheet = _sheet(report, "en")
+    a_col = [sheet.cell(r, 1).value for r in range(1, sheet.max_row + 1)]
+    hourly_r = a_col.index("Hourly values") + 1
+    quarter_r = a_col.index("15-minute values") + 1
+    hourly_rows = [
+        r
+        for r in range(hourly_r + 1, quarter_r)
+        if isinstance(sheet.cell(r, 1).value, datetime)
+        and isinstance(sheet.cell(r, 2).value, datetime)
+    ]
+    quarter_rows = [
+        r
+        for r in range(quarter_r + 1, sheet.max_row + 1)
+        if isinstance(sheet.cell(r, 1).value, datetime)
+        and isinstance(sheet.cell(r, 2).value, datetime)
+    ]
+    assert len(hourly_rows) == expected_hours
+    assert len(quarter_rows) == expected_quarters
+    formats = {sheet.cell(r, 1).number_format for r in quarter_rows}
+    for offset in expected_offsets:
+        assert f'hh:mm"\n{offset}"' in formats

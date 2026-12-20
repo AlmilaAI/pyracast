@@ -24,7 +24,7 @@ from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.report_identity import workbook_heading
 
 if TYPE_CHECKING:
-    from pyracast.notifications.presentation import ForecastReport
+    from pyracast.notifications.presentation import ForecastReport, ReportDay, ReportInterval
 
 type Value = str | float | date | datetime | None
 
@@ -120,7 +120,9 @@ def _notes(report: ForecastReport, figures: list[Figure], outage: bool) -> list[
         if shown.gap == "missing":
             notes.append(_("%(date)s: no forecast data.") % values)
         elif shown.gap == "incomplete":
-            notes.append(_("%(date)s: data is missing for some hours; no daily total.") % values)
+            notes.append(
+                _("%(date)s: data is missing for part of the day; no daily total.") % values
+            )
         elif shown.outage in ("excluded", "unknown"):
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
     details = [" · ".join(day_notes(day, report.display_units)) for day in report.days]
@@ -219,12 +221,13 @@ def _time(moment: datetime, zone: ZoneInfo, *, offset: bool) -> tuple[Value, int
     return local.replace(tzinfo=None), 1, shown
 
 
-def _days(
+def _interval_section(
     sheet: Worksheet,
     report: ForecastReport,
-    figures: list[Figure],
+    entries: Sequence[tuple[ReportDay, Figure, tuple[ReportInterval, ...]]],
     widths: Sequence[int],
     *,
+    heading: str,
     after: int,
     outage: bool,
     day_format: str,
@@ -241,8 +244,8 @@ def _days(
     if outage:
         titles.append((_("Without full outage (%(unit)s)") % {"unit": units.energy}, 1, ""))
     row = after + 2
-    _heading(sheet, row, widths, _("Hourly values"))
-    for position, (day, shown) in enumerate(zip(report.days, figures, strict=True)):
+    _heading(sheet, row, widths, heading)
+    for position, (day, shown, items) in enumerate(entries):
         start, end = local_day_bounds(day.day, report.timezone)
         offset = end - start != timedelta(days=1)
         fill = _TINT if position % 2 else _WHITE
@@ -256,7 +259,7 @@ def _days(
             )
         row += 1
         _row(sheet, row, widths, _INK, titles)
-        for item in day.intervals:
+        for item in items:
             row += 1
             cells = [
                 _time(item.start, zone, offset=offset),
@@ -288,16 +291,37 @@ def build_workbook(report: ForecastReport) -> bytes:
     shared_slot = report.shared_slot_at
     _top(sheet, report, widths, day_format, shared_slot)
     last = _daily(sheet, report, figures, widths, outage=outage, day_format=day_format)
-    last = _days(
+    hourly_entries = [
+        (day, shown, day.intervals) for day, shown in zip(report.days, figures, strict=True)
+    ]
+    last = _interval_section(
         sheet,
         report,
-        figures,
+        hourly_entries,
         widths,
+        heading=_("Hourly values"),
         after=last,
         outage=outage,
         day_format=day_format,
         individual_slots=shared_slot is None,
     )
+    quarter_entries = [
+        (day, shown, day.quarter_intervals)
+        for day, shown in zip(report.days, figures, strict=True)
+        if day.quarter_intervals
+    ]
+    if quarter_entries:
+        last = _interval_section(
+            sheet,
+            report,
+            quarter_entries,
+            widths,
+            heading=_("15-minute values"),
+            after=last,
+            outage=outage,
+            day_format=day_format,
+            individual_slots=shared_slot is None,
+        )
     sheet.sheet_view.showGridLines = False
     sheet.sheet_view.showRowColHeaders = False
     sheet.sheet_view.zoomScale = 100

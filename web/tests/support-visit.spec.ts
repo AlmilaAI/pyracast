@@ -667,6 +667,69 @@ for (const language of ["en", "tr"] as const) {
                     description,
                 );
             }
+            if (screen.name === "Technical details") {
+                const {
+                    forecastInterval,
+                    forecastIntervalHourly,
+                    forecastIntervalQuarter,
+                    save,
+                } = (language === "en" ? enWorkspace : trWorkspace)
+                    .PlantWorkspace;
+                await expect(
+                    page.getByRole("heading", {
+                        name: forecastInterval,
+                        exact: true,
+                    }),
+                ).toHaveCount(0);
+                await expect(
+                    page.getByRole("combobox", {
+                        name: forecastInterval,
+                        exact: true,
+                    }),
+                ).toHaveCount(0);
+                const lines = shared.split("\n");
+                const headingLine = `- heading "${forecastInterval}" [level=2]`;
+                const headingIdx = lines.findIndex(
+                    (line) => line.trim() === headingLine,
+                );
+                expect(headingIdx).toBeGreaterThan(-1);
+                const indent = lines[headingIdx]!.match(/^(\s*)/)![1]!;
+                // The read-only support visit omits the Forecast interval edit card and shows
+                // its value as a definition row at the end of Technical details.
+                const cardLines = [
+                    `${indent}- heading "${forecastInterval}" [level=2]`,
+                    `${indent}- group:`,
+                    `${indent}  - text: ${forecastInterval}`,
+                    `${indent}  - combobox "${forecastInterval}":`,
+                    `${indent}    - option "${forecastIntervalHourly}" [selected]`,
+                    `${indent}    - option "${forecastIntervalQuarter}"`,
+                    `${indent}  - button "${save}"`,
+                ];
+                expect(
+                    lines.slice(headingIdx, headingIdx + cardLines.length),
+                ).toEqual(cardLines);
+                const readOnly = [
+                    ...lines.slice(0, headingIdx),
+                    `${indent}- term: ${forecastInterval}`,
+                    `${indent}- definition: ${forecastIntervalHourly}`,
+                    ...lines.slice(headingIdx + cardLines.length),
+                ].join("\n");
+                await expect(page.locator("main")).toMatchAriaSnapshot(
+                    readOnly,
+                );
+                await expectAccessibleScreen(page, screen.name);
+                const { Support } =
+                    language === "en" ? enWorkspace : trWorkspace;
+                await page
+                    .getByRole("switch", { name: Support.editing })
+                    .click();
+                await expect(
+                    page.getByRole("combobox", {
+                        name: forecastInterval,
+                        exact: true,
+                    }),
+                ).toBeVisible();
+            }
             await expect(page.locator("main")).toMatchAriaSnapshot(shared);
             await expectAccessibleScreen(page, screen.name);
             for (const request of session.requests) {

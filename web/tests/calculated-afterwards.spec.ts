@@ -113,7 +113,7 @@ for (const language of ["en", "tr"] as const) {
             expect(await accessibilityViolations(page)).toEqual([]);
             expect(
                 new Set(reads.map((query) => query.get("resolution_minutes"))),
-            ).toEqual(new Set(["60"]));
+            ).toEqual(new Set([null]));
         });
     }
 }

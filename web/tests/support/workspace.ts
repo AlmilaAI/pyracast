@@ -244,6 +244,7 @@ export const plant = {
         ],
     },
     parameters_revision: 1,
+    forecast_interval_minutes: 60,
     display_units: defaultDisplayUnits,
 } satisfies Mock<Schemas["PlantOutput"]>;
 export const user = {
@@ -1636,4 +1637,7 @@ export async function openReminders(page: Page) {
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
         .click();
+    await page
+        .getByRole("region", { name: "Forecast email", exact: true })
+        .waitFor();
 }

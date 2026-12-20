@@ -13,7 +13,7 @@ from pyracast.notifications.reminder_slot import (
 )
 from pyracast.notifications.report_data import report_context, report_plant
 from pyracast.notifications.send_window import next_check, overdue
-from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, require_forecast_interval
+from pyracast.plants.intervals import plant_forecast_interval
 from pyracast.plants.models import MethodIssue, Plant
 from pyracast.update_clock import morning_of
 
@@ -41,12 +41,12 @@ def compose(
     now: datetime,
     *,
     plant: Plant | None = None,
-    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    resolution_minutes: int | None = None,
 ) -> PreparedForecast:
     """Composes as of `now`: the issues, their reference morning and the outages."""
-    require_forecast_interval(resolution_minutes)
     today, tomorrow = slot_days(delivery)
     plant = plant if plant is not None else report_plant(delivery)
+    requested = plant_forecast_interval(plant, resolution_minutes)
     days = published_days(delivery, plant.pk, now) if plant is not None else {}
     selection = days.get(tomorrow)
     issue = selection.issue if selection is not None else None
@@ -67,7 +67,7 @@ def compose(
             days,
             plant=plant,
             known_at=now,
-            resolution_minutes=resolution_minutes,
+            resolution_minutes=requested,
         ),
     )
 

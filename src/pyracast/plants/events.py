@@ -206,6 +206,10 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
         "kind": TEXT,
         "reference": TEXT,
     },
+    PlantEventAction.FORECAST_INTERVAL_CHANGED: {
+        "previous_minutes": INTEGER,
+        "forecast_interval_minutes": INTEGER,
+    },
 }
 
 CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
@@ -253,6 +257,9 @@ CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     PlantEventAction.PLANT_CODE_REMOVED: frozenset(PLANT_CODE_REMOVED),
     PlantEventAction.REGIME_CHANGED: frozenset({"revision", "operation", "origin", "row_count"}),
     PlantEventAction.REGIME_EVIDENCE_RECORDED: frozenset({"evidence_id", "kind", "reference"}),
+    PlantEventAction.FORECAST_INTERVAL_CHANGED: frozenset(
+        {"previous_minutes", "forecast_interval_minutes"}
+    ),
 }
 
 

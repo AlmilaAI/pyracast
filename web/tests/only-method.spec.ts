@@ -117,7 +117,7 @@ test("automatic forecast and comparison reads omit source and time parameters", 
                     (url) =>
                         url.pathname.endsWith("/plants/21/forecast/") &&
                         url.searchParams.get("date") === date &&
-                        url.searchParams.get("resolution_minutes") === "60",
+                        url.searchParams.get("resolution_minutes") === null,
                 ),
             )
             .toBe(true);
@@ -128,7 +128,7 @@ test("automatic forecast and comparison reads omit source and time parameters", 
     ).toBeVisible();
     expect(
         new Set(forecastReads.map((query) => query.get("resolution_minutes"))),
-    ).toEqual(new Set(["60"]));
+    ).toEqual(new Set([null]));
     await page.goto(comparisonPath);
     await expect(page.getByRole("table").first()).toBeVisible();
     expect(

@@ -69,6 +69,7 @@ from pyracast.plants.serializers import (
     PerformanceQuery,
     PlantConflict,
     PlantDaysOutput,
+    PlantForecastIntervalInput,
     PlantForecastOutput,
     PlantForecastQuery,
     PlantOutput,
@@ -169,6 +170,20 @@ class PlantView(ScopedView[Plant]):
                 mounting_type=validated.get("mounting_type", UNSET),
                 inverter_capacity_mw=validated.get("inverter_capacity_mw", UNSET),
             ).plant
+        return Response(PlantOutput(plant).data)
+
+
+class PlantForecastIntervalView(ScopedView[Plant]):
+    serializer_class = PlantOutput
+
+    @extend_schema(request=PlantForecastIntervalInput, responses=PlantOutput)
+    def put(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = PlantForecastIntervalInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        plant = operations.set_plant_forecast_interval(
+            *scope, data.validated_data["forecast_interval_minutes"]
+        )
         return Response(PlantOutput(plant).data)
 
 
@@ -323,7 +338,7 @@ class PlantForecastView(ScopedView[Plant]):
             readiness=forecast_wait_reasons,
             prepare=with_readiness,
             target_date=values["date"],
-            resolution_minutes=values["resolution_minutes"],
+            resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
             mode=values.get("selection_mode", "auto"),
         )

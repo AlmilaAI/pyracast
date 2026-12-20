@@ -15,7 +15,7 @@ from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import DisplayUnitsPayload, plant_display_units
 from pyracast.plants.forecasting import require_resolution, stored_figure
 from pyracast.plants.history import day_outlook
-from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
+from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue
 from pyracast.plants.models import Plant
@@ -117,7 +117,7 @@ def plant_days(
     region_id: int,
     plant_id: int,
     *,
-    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    resolution_minutes: int | None = None,
     assumed_state: Explanation | None = None,
     forecast_basis: Explanation | None = None,
 ) -> PlantDays:
@@ -130,7 +130,9 @@ def plant_days(
             pk=plant_id, region=region
         )
         plant.region = region
-        require_resolution(resolution_minutes)
+        if resolution_minutes is not None:
+            require_resolution(resolution_minutes)
+        requested = plant_forecast_interval(plant, resolution_minutes)
         now = timezone.now()
         today = now.astimezone(ZoneInfo(region.timezone)).date()
         first = today - timedelta(days=FORECAST_DAYS_BEFORE)
@@ -155,7 +157,7 @@ def plant_days(
                     chosen,
                     assumed_state,
                     forecast_basis,
-                    resolution_minutes=resolution_minutes,
+                    resolution_minutes=requested,
                 )
                 for day, chosen in selections.items()
             ),

@@ -3437,8 +3437,7 @@
                         "name": "resolution_minutes",
                         "schema": {
                             "enum": [15, 60],
-                            "type": "integer",
-                            "default": 60
+                            "type": "integer"
                         },
                         "description": "* `15` - 15\n* `60` - 60"
                     },
@@ -3520,6 +3519,125 @@
                     },
                     "429": {
                         "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast-interval/": {
+            "put": {
+                "operationId": "tenants_regions_plants_forecast_interval_update",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlantForecastIntervalInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlantOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -9323,7 +9441,7 @@
                         "items": {
                             "$ref": "#/components/schemas/ForecastDayRowOutput"
                         },
-                        "maxItems": 52
+                        "maxItems": 104
                     }
                 },
                 "required": [
@@ -9365,6 +9483,11 @@
                     }
                 },
                 "required": ["affected_mwh", "end", "mwh", "start"]
+            },
+            "ForecastIntervalMinutesEnum": {
+                "enum": [15, 60],
+                "type": "integer",
+                "description": "* `15` - 15\n* `60` - 60"
             },
             "ForecastOptionOutput": {
                 "type": "object",
@@ -12315,10 +12438,20 @@
                     "calibration_automation_disabled",
                     "calibration_automatic_skipped",
                     "outage_history_rechecked",
-                    "regime_changed"
+                    "regime_changed",
+                    "forecast_interval_changed"
                 ],
                 "type": "string",
-                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_imported` - Production imported\n* `production_changed` - Production changed\n* `calibration_requested` - Calibration requested\n* `calibration_scheduled` - Calibration scheduled\n* `calibration_completed` - Calibration completed\n* `calibration_activated` - Calibration activated\n* `calibration_automatically_activated` - Calibration automatically activated\n* `calibration_reset` - Calibration reset\n* `calibration_automation_enabled` - Automatic calibration enabled\n* `calibration_automation_disabled` - Automatic calibration disabled\n* `calibration_automatic_skipped` - Automatic calibration skipped\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed"
+                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_imported` - Production imported\n* `production_changed` - Production changed\n* `calibration_requested` - Calibration requested\n* `calibration_scheduled` - Calibration scheduled\n* `calibration_completed` - Calibration completed\n* `calibration_activated` - Calibration activated\n* `calibration_automatically_activated` - Calibration automatically activated\n* `calibration_reset` - Calibration reset\n* `calibration_automation_enabled` - Automatic calibration enabled\n* `calibration_automation_disabled` - Automatic calibration disabled\n* `calibration_automatic_skipped` - Automatic calibration skipped\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed\n* `forecast_interval_changed` - Forecast interval changed"
+            },
+            "PlantForecastIntervalInput": {
+                "type": "object",
+                "properties": {
+                    "forecast_interval_minutes": {
+                        "$ref": "#/components/schemas/ForecastIntervalMinutesEnum"
+                    }
+                },
+                "required": ["forecast_interval_minutes"]
             },
             "PlantForecastOutput": {
                 "type": "object",
@@ -12564,6 +12697,14 @@
                         "type": "integer",
                         "readOnly": true
                     },
+                    "forecast_interval_minutes": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ForecastIntervalMinutesEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
                     "capacity": {
                         "allOf": [
                             {
@@ -12600,6 +12741,7 @@
                     "created_at",
                     "current_configuration",
                     "display_units",
+                    "forecast_interval_minutes",
                     "id",
                     "market_code",
                     "name",
@@ -15263,7 +15405,7 @@
                         "items": {
                             "$ref": "#/components/schemas/ProductionDayRowOutput"
                         },
-                        "maxItems": 52
+                        "maxItems": 104
                     }
                 },
                 "required": [

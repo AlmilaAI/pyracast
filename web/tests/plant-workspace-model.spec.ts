@@ -14,6 +14,7 @@ const plant = (parameters_revision: number, fields: Partial<Plant> = {}) =>
         current_configuration: null,
         parameters: null,
         parameters_revision,
+        forecast_interval_minutes: 60,
         capacity: { revision: 1, rows: [] },
         regime: null,
         display_units: licensed100MwUnits,

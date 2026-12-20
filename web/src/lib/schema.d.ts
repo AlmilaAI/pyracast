@@ -516,6 +516,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast-interval/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["tenants_regions_plants_forecast_interval_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/": {
         parameters: {
             query?: never;
@@ -1922,6 +1938,12 @@ export interface components {
             /** Format: double */
             affected_mwh: number | null;
         };
+        /**
+         * @description * `15` - 15
+         *     * `60` - 60
+         * @enum {integer}
+         */
+        ForecastIntervalMinutesEnum: 15 | 60;
         ForecastOptionOutput: {
             forecast_id: number;
             /** Format: date-time */
@@ -3129,6 +3151,7 @@ export interface components {
          *     * `calibration_automatic_skipped` - Automatic calibration skipped
          *     * `outage_history_rechecked` - Outage history rechecked
          *     * `regime_changed` - Licence and sales changed
+         *     * `forecast_interval_changed` - Forecast interval changed
          * @enum {string}
          */
         PlantEventActionEnum:
@@ -3149,7 +3172,11 @@ export interface components {
             | "calibration_automation_disabled"
             | "calibration_automatic_skipped"
             | "outage_history_rechecked"
-            | "regime_changed";
+            | "regime_changed"
+            | "forecast_interval_changed";
+        PlantForecastIntervalInput: {
+            forecast_interval_minutes: components["schemas"]["ForecastIntervalMinutesEnum"];
+        };
         PlantForecastOutput: {
             /** Format: date */
             date: string;
@@ -3220,6 +3247,7 @@ export interface components {
             readonly market_code:
                 components["schemas"]["MarketCodeOutput"] | null;
             readonly parameters_revision: number;
+            readonly forecast_interval_minutes: components["schemas"]["ForecastIntervalMinutesEnum"];
             readonly capacity: components["schemas"]["CapacityOutput"];
             readonly regime: components["schemas"]["RegimeOutput"] | null;
             readonly display_units: components["schemas"]["DisplayUnitsOutput"];
@@ -7152,6 +7180,87 @@ export interface operations {
             };
             /** @description Too many requests; Retry-After gives the seconds to wait. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_forecast_interval_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlantForecastIntervalInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlantOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

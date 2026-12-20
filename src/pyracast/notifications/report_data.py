@@ -24,6 +24,7 @@ from pyracast.plants.incident_forecasts import (
 )
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
+    plant_forecast_interval,
     require_forecast_interval,
     select_interval_payload,
 )
@@ -163,9 +164,9 @@ def report_context(
     *,
     plant: Plant | None,
     known_at: datetime,
-    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    resolution_minutes: int | None = None,
 ) -> dict[str, object]:
-    require_forecast_interval(resolution_minutes)
+    requested = plant_forecast_interval(plant, resolution_minutes)
     timezone = delivery.schedule.region.timezone
     today = delivery.scheduled_for.astimezone(ZoneInfo(timezone)).date()
     tomorrow = today + timedelta(days=1)
@@ -191,10 +192,10 @@ def report_context(
         plant_name=name,
         show_plant_id=needs_plant_id(delivery, name),
         timezone=timezone,
-        resolution_minutes=resolution_minutes,
+        resolution_minutes=requested,
         display_units=units.as_dict(),
         days=[
-            _issued_day(day, days.get(day), known_at, resolution_minutes=resolution_minutes)
+            _issued_day(day, days.get(day), known_at, resolution_minutes=requested)
             for day in (today, tomorrow)
         ],
     )

@@ -102,6 +102,7 @@ type LayoutPlant = {
         rows: LayoutRow[];
     };
     parameters_revision: number;
+    forecast_interval_minutes: 15 | 60;
     display_units: typeof plant.display_units;
 };
 
@@ -280,6 +281,7 @@ function makePlant({
             rows,
         },
         parameters_revision: 1,
+        forecast_interval_minutes: 60,
         display_units: displayUnits,
     };
 }
@@ -1026,6 +1028,7 @@ async function mockForecastNoticeSettings(
             rows,
         },
         parameters_revision: 1,
+        forecast_interval_minutes: 60,
         display_units: plant.display_units,
     };
     const sitePayload = {

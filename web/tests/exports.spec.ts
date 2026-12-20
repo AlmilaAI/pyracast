@@ -1238,6 +1238,184 @@ test("CSVs write unquoted shortest decimal energy at storage scale for productio
     expect(retro).toContain(",10,10,");
 });
 
+test("quarter-hour forecast and retrospective CSV power rounds at summary_decimals without trailing zeros while hourly and fallback stay exact", () => {
+    const rowValues = (csv: string, column: number) =>
+        csv
+            .replace(/^\uFEFF/, "")
+            .trimEnd()
+            .split("\r\n")
+            .slice(1)
+            .map((line) => line.split(",")[column]);
+
+    // Licensed MW plant (scale 1, summary_decimals 2, hourly_decimals 3):
+    // 0.309 MWh quarter -> 1.236 MW rounds to 1.24; 1.200 -> 1.2; 1.235 -> 1.24; -0 -> 0.
+    const mwQuarterRows = [
+        {
+            start: "2026-11-11T08:00:00Z",
+            end: "2026-11-11T08:15:00Z",
+            energy_mwh: 0.309,
+            mean_power_mw: 1.236,
+            affected_energy_mwh: 0.1545,
+            affected_mean_power_mw: 0.618,
+        },
+        {
+            start: "2026-11-11T08:15:00Z",
+            end: "2026-11-11T08:30:00Z",
+            energy_mwh: 0.3,
+            mean_power_mw: 1.2,
+            affected_energy_mwh: 0.30875,
+            affected_mean_power_mw: 1.235,
+        },
+        {
+            start: "2026-11-11T08:30:00Z",
+            end: "2026-11-11T08:45:00Z",
+            energy_mwh: -0,
+            mean_power_mw: -0,
+            affected_energy_mwh: 0,
+            affected_mean_power_mw: -0,
+        },
+    ];
+    const mwNormal = written(
+        forecastExport(plant, { date: methodDate }, mwQuarterRows, {
+            scenario: null,
+            file: "forecast",
+            resolutionMinutes: 15,
+        }),
+        "en",
+    );
+    expect(rowValues(mwNormal, 4)).toEqual(["0.309", "0.3", "0"]);
+    expect(rowValues(mwNormal, 5)).toEqual(["1.24", "1.2", "0"]);
+
+    const mwOutage = written(
+        forecastExport(plant, { date: methodDate }, mwQuarterRows, {
+            scenario: "estimated",
+            file: "forecast",
+            resolutionMinutes: 15,
+        }),
+        "en",
+    );
+    expect(rowValues(mwOutage, 4)).toEqual(["0.309", "0.3", "0"]);
+    expect(rowValues(mwOutage, 5)).toEqual(["0.155", "0.309", "0"]);
+    expect(rowValues(mwOutage, 6)).toEqual(["1.24", "1.2", "0"]);
+    expect(rowValues(mwOutage, 7)).toEqual(["0.62", "1.24", "0"]);
+
+    const mwRetro = written(
+        retrospectiveExport(
+            plant,
+            retrospectiveDate,
+            mwQuarterRows.map(({ start, end, energy_mwh, mean_power_mw }) => ({
+                start,
+                end,
+                energy_mwh,
+                mean_power_mw,
+            })),
+            "model-forecast",
+            null,
+            15,
+        ),
+        "en",
+    );
+    expect(rowValues(mwRetro, 4)).toEqual(["0.309", "0.3", "0"]);
+    expect(rowValues(mwRetro, 5)).toEqual(["1.24", "1.2", "0"]);
+
+    // Unlicensed kW plant (800 kW: scale 1000, summary_decimals 0, hourly_decimals 0):
+    // 0.1244 MW = 124.4 kW -> 124; 0.1245 MW = 124.5 kW -> 125.
+    const kwPlant = { ...plant, displayUnits: unlicensed800KwUnits };
+    const kwQuarterRows = [
+        {
+            start: "2026-11-11T08:00:00Z",
+            end: "2026-11-11T08:15:00Z",
+            energy_mwh: 0.0311,
+            mean_power_mw: 0.1244,
+            affected_energy_mwh: 0.0155625,
+            affected_mean_power_mw: 0.06225,
+        },
+        {
+            start: "2026-11-11T08:15:00Z",
+            end: "2026-11-11T08:30:00Z",
+            energy_mwh: 0.031125,
+            mean_power_mw: 0.1245,
+            affected_energy_mwh: 0.025,
+            affected_mean_power_mw: 0.1,
+        },
+    ];
+    const kwNormal = written(
+        forecastExport(kwPlant, { date: methodDate }, kwQuarterRows, {
+            scenario: null,
+            file: "forecast",
+            resolutionMinutes: 15,
+        }),
+        "en",
+    );
+    expect(rowValues(kwNormal, 5)).toEqual(["124", "125"]);
+
+    const kwOutage = written(
+        forecastExport(kwPlant, { date: methodDate }, kwQuarterRows, {
+            scenario: "estimated",
+            file: "forecast",
+            resolutionMinutes: 15,
+        }),
+        "en",
+    );
+    expect(rowValues(kwOutage, 6)).toEqual(["124", "125"]);
+    expect(rowValues(kwOutage, 7)).toEqual(["62", "100"]);
+
+    const kwRetro = written(
+        retrospectiveExport(
+            kwPlant,
+            retrospectiveDate,
+            kwQuarterRows.map(({ start, end, energy_mwh, mean_power_mw }) => ({
+                start,
+                end,
+                energy_mwh,
+                mean_power_mw,
+            })),
+            "model-forecast",
+            null,
+            15,
+        ),
+        "en",
+    );
+    expect(rowValues(kwRetro, 5)).toEqual(["124", "125"]);
+
+    // Hourly (resolutionMinutes: 60) and omitted resolution produce byte-identical unrounded power.
+    const fallbackBytes = written(
+        forecastExport(plant, { date: methodDate }, mwQuarterRows, {
+            scenario: null,
+            file: "forecast",
+            resolutionMinutes: 60,
+        }),
+        "en",
+    );
+    const omittedBytes = written(
+        forecastExport(plant, { date: methodDate }, mwQuarterRows, {
+            scenario: null,
+            file: "forecast",
+        }),
+        "en",
+    );
+    expect(fallbackBytes).toBe(omittedBytes);
+    expect(rowValues(fallbackBytes, 5)).toEqual(["1.236", "1.2", "0"]);
+
+    const fallbackRetro = written(
+        retrospectiveExport(
+            plant,
+            retrospectiveDate,
+            mwQuarterRows.map(({ start, end, energy_mwh, mean_power_mw }) => ({
+                start,
+                end,
+                energy_mwh,
+                mean_power_mw,
+            })),
+            "model-forecast",
+            null,
+            60,
+        ),
+        "en",
+    );
+    expect(rowValues(fallbackRetro, 5)).toEqual(["1.236", "1.2", "0"]);
+});
+
 test("exports native quarter-hour intervals at storage scale without gaps and preserves hourly output", () => {
     const quarterInterval = (
         starts_at: string,

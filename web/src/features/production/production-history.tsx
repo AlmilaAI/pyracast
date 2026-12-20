@@ -240,7 +240,8 @@ export function ProductionHistory({
     }, [editor.status]);
     const rows = history?.intervals ?? [];
     const day = history?.days.find((day) => day.date === date);
-    const groups = groupIntervals(rows);
+    const zone = history?.timezone ?? timezone;
+    const groups = groupIntervals(rows, { date, timezone: zone });
     const daylight = daylightGroups(groups, day?.daylight_windows ?? []);
     const editing =
         editor.status !== "closed" && editor.status !== "orphaned"
@@ -265,7 +266,6 @@ export function ProductionHistory({
     const missing = visibleIntervals.filter(
         (row) => row.effective == null,
     ).length;
-    const zone = history?.timezone ?? timezone;
     const time = format.intervals(
         zone,
         [

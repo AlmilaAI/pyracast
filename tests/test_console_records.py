@@ -585,6 +585,12 @@ VISIT_ACTIVITY = (
         "Licence and sales saved",
         "Lisans ve sat\u0131ş bilgileri kaydedildi",
     ),
+    (
+        "PUT",
+        "regions/plants/forecast-interval",
+        "Forecast interval saved",
+        "Tahmin aral\u0131ğ\u0131 kaydedildi",
+    ),
 )
 NON_RECORDING_POSTS = {
     ("POST", "sites/location-check"),

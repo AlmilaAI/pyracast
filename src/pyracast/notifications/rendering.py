@@ -25,6 +25,7 @@ from pyracast.notifications.presentation import (
     ReportDay,
     figure,
     present_report,
+    quarter_days,
 )
 from pyracast.notifications.report_notes import NBSP, day_notes
 from pyracast.notifications.workbook import build_workbook
@@ -100,7 +101,7 @@ def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
 
 def _gap(shown: Figure) -> str:
     if shown.gap == "incomplete":
-        return _("Data is missing for some hours, so no daily total is given.")
+        return _("Data is missing for part of the day, so no daily total is given.")
     return _("No forecast data for this day.")
 
 
@@ -213,7 +214,11 @@ def render_forecast(
         "unit": report.unit,
         "stale": _("Newer forecast data was not available.") if report.stale else "",
         "data_line": _data_line(shared_slot, report.timezone),
-        "attachment_line": _("Hourly values are in the attached Excel file."),
+        "attachment_line": (
+            _("Hourly and 15-minute values are in the attached Excel file.")
+            if quarter_days(report)
+            else _("Hourly values are in the attached Excel file.")
+        ),
         "due_line": mail.due_line,
         "action_label": _("Open forecast in Pyracast"),
         "url": forecast_day_url(mail.plant_url, tomorrow.day),

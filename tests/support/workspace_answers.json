@@ -1120,6 +1120,7 @@
               "summary_decimals": 2,
               "summary_step": 0.01
             },
+            "forecast_interval_minutes": 60,
             "id": 1,
             "market_code": {
               "code": "40W000000000001A",
@@ -1245,6 +1246,7 @@
               "summary_decimals": 2,
               "summary_step": 0.01
             },
+            "forecast_interval_minutes": 60,
             "id": 2,
             "market_code": null,
             "name": "Second plant",
@@ -2421,6 +2423,7 @@
               "summary_decimals": 2,
               "summary_step": 0.01
             },
+            "forecast_interval_minutes": 60,
             "id": 1,
             "market_code": {
               "code": "40W000000000001A",
@@ -2546,6 +2549,7 @@
               "summary_decimals": 2,
               "summary_step": 0.01
             },
+            "forecast_interval_minutes": 60,
             "id": 2,
             "market_code": null,
             "name": "Second plant",

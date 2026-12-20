@@ -67,7 +67,6 @@ from pyracast.plants.display_units import (
     plant_display_units,
 )
 from pyracast.plants.intervals import (
-    DEFAULT_FORECAST_INTERVAL_MINUTES,
     FORECAST_INTERVAL_MINUTES,
     SUPPORTED_INTERVAL_MINUTES,
 )
@@ -669,6 +668,10 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
         return dict(plant_display_units(plant).as_dict())
 
     region_id = serializers.IntegerField()
+    forecast_interval_minutes = serializers.ChoiceField(
+        choices=[(minutes, str(minutes)) for minutes in FORECAST_INTERVAL_MINUTES],
+        read_only=True,
+    )
     current_configuration = ConfigurationOutput(allow_null=True)
     parameters = serializers.SerializerMethodField(
         help_text="The declared values: those awaiting approval, else the current configuration."
@@ -717,12 +720,19 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "parameters",
             "market_code",
             "parameters_revision",
+            "forecast_interval_minutes",
             "capacity",
             "regime",
             "display_units",
             "created_at",
         )
         read_only_fields = fields
+
+
+class PlantForecastIntervalInput(InputSerializer):
+    forecast_interval_minutes = serializers.ChoiceField(
+        choices=[(minutes, str(minutes)) for minutes in FORECAST_INTERVAL_MINUTES]
+    )
 
 
 class PlantConflict(serializers.Serializer[dict[str, Any]]):
@@ -1129,8 +1139,9 @@ class EmptyInput(InputSerializer):
 class PlantForecastQuery(InputSerializer):
     date = serializers.DateField()
     forecast_id = serializers.IntegerField(min_value=1, required=False)
-    resolution_minutes = serializers.ChoiceField(
-        choices=FORECAST_INTERVAL_MINUTES, default=DEFAULT_FORECAST_INTERVAL_MINUTES
+    resolution_minutes = SingleChoice(
+        choices=[(minutes, str(minutes)) for minutes in FORECAST_INTERVAL_MINUTES],
+        required=False,
     )
     selection_mode = SingleChoice(choices=REQUESTED_MODES, required=False)
 
@@ -1340,7 +1351,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     retrospective = RetrospectiveField(allow_null=True, default=None)
 
 
-ROWS_PER_DAY_LIMIT = 52
+ROWS_PER_DAY_LIMIT = 104
 
 
 class ForecastDayRowOutput(serializers.Serializer[Any]):

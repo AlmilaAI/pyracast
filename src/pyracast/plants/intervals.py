@@ -16,10 +16,28 @@ FORECAST_INTERVAL_MINUTES = (15, 60)
 DEFAULT_FORECAST_INTERVAL_MINUTES = 60
 
 
+class HasForecastInterval(Protocol):
+    @property
+    @abstractmethod
+    def forecast_interval_minutes(self) -> int:
+        """Forecast interval of the plant in minutes."""
+
+
 def require_forecast_interval(resolution_minutes: int) -> int:
     if isinstance(resolution_minutes, bool) or resolution_minutes not in FORECAST_INTERVAL_MINUTES:
         raise ValueError("Resolution must be 15 or 60 minutes")
     return resolution_minutes
+
+
+def plant_forecast_interval(
+    plant: HasForecastInterval | None,
+    resolution_minutes: int | None = None,
+) -> int:
+    if resolution_minutes is not None:
+        return require_forecast_interval(resolution_minutes)
+    if plant is not None:
+        return require_forecast_interval(plant.forecast_interval_minutes)
+    return DEFAULT_FORECAST_INTERVAL_MINUTES
 
 
 def select_interval_payload(payloads: object, requested_minutes: int) -> tuple[int, object]:

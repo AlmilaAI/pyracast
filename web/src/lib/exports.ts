@@ -216,15 +216,24 @@ type ScenarioStatus = Schemas["OutageScenarioStatusEnum"];
 function forecastValues(
     scenario: ScenarioStatus | null,
     displayUnits: DisplayUnits,
+    resolutionMinutes?: number | null,
 ): Column<ForecastRow>[] {
-    const { scale, hourly_decimals: decimals } = displayUnits;
+    const {
+        scale,
+        hourly_decimals: decimals,
+        summary_decimals: powerDecimals,
+    } = displayUnits;
+    const powerCell = (value: number | null | undefined): CsvCell =>
+        resolutionMinutes === 15
+            ? energyCell(value, scale, powerDecimals)
+            : scaleOpt(value, scale);
     if (!scenario)
         return [
             [
                 "forecast_mwh",
                 (row) => energyCell(row.energy_mwh, scale, decimals),
             ],
-            ["power_mw", (row) => scaleOpt(row.mean_power_mw, scale)],
+            ["power_mw", (row) => powerCell(row.mean_power_mw)],
         ];
     const outage = scenario === "estimated" ? "full_outage" : "outage";
     return [
@@ -236,13 +245,10 @@ function forecastValues(
             `with_${outage}_mwh`,
             (row) => energyCell(row.affected_energy_mwh, scale, decimals),
         ],
-        [
-            `power_without_${outage}_mw`,
-            (row) => scaleOpt(row.mean_power_mw, scale),
-        ],
+        [`power_without_${outage}_mw`, (row) => powerCell(row.mean_power_mw)],
         [
             `power_with_${outage}_mw`,
-            (row) => scaleOpt(row.affected_mean_power_mw, scale),
+            (row) => powerCell(row.affected_mean_power_mw),
         ],
     ];
 }
@@ -318,7 +324,13 @@ export function forecastExport(
         scenario,
         file,
         fetchedAt,
-    }: { scenario: ScenarioStatus | null; file: string; fetchedAt?: string },
+        resolutionMinutes,
+    }: {
+        scenario: ScenarioStatus | null;
+        file: string;
+        fetchedAt?: string;
+        resolutionMinutes?: number | null;
+    },
 ): CsvExport {
     const { displayUnits } = plant;
     return table<ForecastRow>(
@@ -335,7 +347,7 @@ export function forecastExport(
                 (row) => row.start,
                 (row) => row.end,
             ),
-            ...forecastValues(scenario, displayUnits),
+            ...forecastValues(scenario, displayUnits, resolutionMinutes),
             ...basisColumns(plant, forecast.forecast_basis),
         ],
         rows,
@@ -349,6 +361,7 @@ export function retrospectiveExport(
     rows: readonly RetrospectiveRow[],
     file: string,
     basis: Basis | null,
+    resolutionMinutes?: number | null,
 ): CsvExport {
     const { displayUnits } = plant;
     return table<RetrospectiveRow>(
@@ -371,7 +384,14 @@ export function retrospectiveExport(
             ],
             [
                 "power_mw",
-                (row) => scaleOpt(row.mean_power_mw, displayUnits.scale),
+                (row) =>
+                    resolutionMinutes === 15
+                        ? energyCell(
+                              row.mean_power_mw,
+                              displayUnits.scale,
+                              displayUnits.summary_decimals,
+                          )
+                        : scaleOpt(row.mean_power_mw, displayUnits.scale),
             ],
             ...basisColumns(plant, basis),
             [

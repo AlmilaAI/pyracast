@@ -208,7 +208,7 @@ test("a publication that reuses the chosen id at another time returns to Automat
     await expect(dataLine).toHaveText(methodDataLine);
     expect((await automatic).status()).toBe(200);
     const next = new URL((await pollOnce(page)).url());
-    expect(next.searchParams.get("resolution_minutes")).toBe("60");
+    expect(next.searchParams.get("resolution_minutes")).toBeNull();
     expect(next.searchParams.has("forecast_id")).toBe(false);
     await expect(dataLine).toHaveText(methodDataLine);
     await expect(times).toHaveValue("");
@@ -241,7 +241,7 @@ test("a time chosen today that is refused after midnight shows the automatic for
         .toBe(false);
     await expect(controls.locator(".tag")).toHaveCount(0);
     const next = new URL((await pollOnce(page)).url());
-    expect(next.searchParams.get("resolution_minutes")).toBe("60");
+    expect(next.searchParams.get("resolution_minutes")).toBeNull();
     expect(next.searchParams.has("forecast_id")).toBe(false);
     await expect(times).toHaveCount(0);
     await expect(panel).not.toContainText("237.77");
