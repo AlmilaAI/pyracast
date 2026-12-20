@@ -52,8 +52,9 @@ per plant for today and the following two days.
   weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
   and outage revisions known at cutoff. Claims and outage/capacity writers share `lock_incident_plant`.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios (with `"15"` omitted on
-  legacy archive rows refused by `pyracast.plants.layout.layout_refusal`); no flat-split `"30"`
-  payload is stored.
+  legacy archive rows refused by `pyracast.plants.layout.layout_refusal`, and omitted with `"60"`
+  unchanged when building it fails, logged as `method_quarter_payload_failed` for issues or
+  `archive_quarter_payload_failed` for archive); no flat-split `"30"` payload is stored.
 - `forecast_method_status` inspects morning and shadow slots read-only (`--export-inputs --origin shadow`
   replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores paired morning and
   shadow issues on common post-lead daylight hours read-only, adding excess energy only when

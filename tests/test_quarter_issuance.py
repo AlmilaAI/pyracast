@@ -564,75 +564,217 @@ def test_legacy_archive_writes_quarters_for_computable_layouts_and_omits_refused
 
 @pytest.mark.parametrize("failure_stage", ["disaggregate", "scenario"])
 def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email(
-    morning: Morning,
+    settings: LazySettings,
     failure_stage: str,
     caplog: pytest.LogCaptureFixture,
     stable_workbook: None,
 ) -> None:
+    from copy import deepcopy
+
+    from django.core.mail import EmailMultiAlternatives
+    from django.core.management import call_command
+
     from pyracast.forecast_method import quarters as quarters_mod
     from pyracast.method_forecasts import payloads as payloads_mod
     from pyracast.plants.incident_forecasts import incident_scenario as original_scenario
+    from tests.support.morning import build_morning
+    from tests.support.weather_accounts import seed_services
 
-    morning.hold_previous()
-    fake_version(morning.monkeypatch)
-    morning.cycle(REFERENCE + TICK, deliver=False)
-
-    # First run baseline email expectations on an active configuration with forced failure.
-    if failure_stage == "disaggregate":
-
-        def boom_disaggregate(*args: object, **kwargs: object) -> object:
-            raise RuntimeError("quarter math fault")
-
-        morning.monkeypatch.setattr(quarters_mod, "quarter_energies", boom_disaggregate)
-    else:
-
-        def boom_scenario(*args: Any, **kwargs: Any) -> Any:
-            if args[2] == 15:
-                raise RuntimeError("quarter scenario fault")
-            return original_scenario(*args, **kwargs)
-
-        morning.monkeypatch.setattr(payloads_mod, "incident_scenario", boom_scenario)
-
-    caplog.clear()
-    deliver_method_issue(morning.job().pk)
-
-    rows = list(morning.rows())
-    assert len(rows) == 3
-    for row in rows:
-        assert row.status == "issued"
+    def _normalize_hourly(row: MethodIssue) -> tuple[date, dict[str, Any], dict[str, Any], Any]:
         assert row.payloads is not None
         assert row.outage_scenarios is not None
-        assert set(row.payloads) == {"60"}
-        assert set(row.outage_scenarios) == {"60"}
-        assert "15" not in row.payloads
-        assert "15" not in row.outage_scenarios
+        payload = deepcopy(row.payloads["60"])
+        assert payload["configuration"]["id"] == row.configuration_id
+        payload["configuration"]["id"] = 1
+        scenario = deepcopy(row.outage_scenarios["60"])
+        assert scenario is not None
+        scenario["incident_revision_ids"] = list(
+            range(1, len(scenario["incident_revision_ids"]) + 1)
+        )
+        for idx, inc in enumerate(scenario["incidents"], 1):
+            assert inc["declared_configuration_id"] == row.configuration_id
+            inc["id"] = idx
+            inc["incident_id"] = idx
+            inc["revision_id"] = idx
+            inc["declared_configuration_id"] = 1
+        assert scenario["result"]["configuration"]["id"] == row.configuration_id
+        scenario["result"]["configuration"]["id"] = 1
+        scenario["result"]["provenance"]["incident_revision_ids"] = list(
+            scenario["incident_revision_ids"]
+        )
+        return row.target_date, payload, scenario, row.steps
 
-    logged = [
-        record.getMessage()
-        for record in caplog.records
-        if "method_quarter_payload_failed" in record.getMessage()
-    ]
-    assert len(logged) == 3
-    assert all(f"plant_id={morning.plant.pk}" in message for message in logged)
+    def _run_morning(
+        fault: str | None,
+    ) -> tuple[
+        list[tuple[date, dict[str, Any], dict[str, Any], Any]],
+        tuple[str, str, str, bytes],
+        list[str],
+        int,
+        int,
+    ]:
+        call_command("flush", verbosity=0, interactive=False)
+        seed_services()
+        mail.outbox.clear()
+        with pytest.MonkeyPatch.context() as patch:
+            scene = build_morning(patch, settings)
+            # Ongoing stop ensures outage_scenarios["60"] is non-null in both clean and fault runs.
+            scene.now = REFERENCE - HOUR
+            save_incident(
+                WorkspaceMember(scene.system.member),
+                scene.system.tenant.pk,
+                scene.system.region.pk,
+                scene.plant.pk,
+                kind="grid",
+                title="Ongoing grid stop",
+                notes="",
+                starts_at=REFERENCE - HOUR,
+                ends_at=None,
+                effect="plant_stopped",
+                stations_out=[],
+                available_dc_mw=None,
+            )
+            scene.hold_previous()
+            fake_version(patch)
+            scene.cycle(REFERENCE + TICK, deliver=False)
 
-    # Morning email still sends cleanly, and 15-minute API read falls back to "60".
-    when = REFERENCE + 20 * MINUTE
-    morning.cycle(when)
-    delivery = NotificationDelivery.objects.get(
-        schedule__region_id=morning.system.region.pk, scheduled_for=when
+            if fault == "disaggregate":
+
+                def boom_disaggregate(*args: object, **kwargs: object) -> object:
+                    raise RuntimeError("quarter math fault")
+
+                patch.setattr(quarters_mod, "quarter_energies", boom_disaggregate)
+            elif fault == "scenario":
+
+                def boom_scenario(*args: Any, **kwargs: Any) -> Any:
+                    if args[2] == 15:
+                        raise RuntimeError("quarter scenario fault")
+                    return original_scenario(*args, **kwargs)
+
+                patch.setattr(payloads_mod, "incident_scenario", boom_scenario)
+
+            caplog.clear()
+            deliver_method_issue(scene.job().pk)
+            rows = list(scene.rows())
+            assert len(rows) == 3
+            expected_keys = {"60"} if fault else {"15", "60"}
+            configuration = scene.plant.current_configuration
+            assert configuration is not None
+            from pyracast.forecast_method.contract import PlantFacts, Site
+            from pyracast.method_forecasts.payloads import power_payload
+            from pyracast.plants.capacity import capacity_rows, covering
+            from pyracast.plants.forecasting import configuration_payload
+            from pyracast.plants.numerics import PowerInterval
+
+            cap_rows = capacity_rows(capacity_of(scene.plant))
+            plant_site = PlantFacts(
+                Site(
+                    float(scene.facts.latitude),
+                    float(scene.facts.longitude),
+                    float(scene.facts.altitude_m),
+                ),
+                configuration.timezone,
+                (),
+                (),
+            )
+            for row in rows:
+                assert row.status == "issued"
+                assert row.payloads is not None
+                assert row.outage_scenarios is not None
+                assert row.steps is not None
+                assert set(row.payloads) == expected_keys
+                assert set(row.outage_scenarios) == expected_keys
+                if fault:
+                    assert "15" not in row.payloads
+                    assert "15" not in row.outage_scenarios
+                    row_steps = tuple(
+                        PowerInterval(
+                            datetime.fromisoformat(step["start"]),
+                            datetime.fromisoformat(step["end"]),
+                            step["power_mw"],
+                        )
+                        for step in row.steps
+                    )
+                    row_cap = covering(cap_rows, row.target_date)
+                    pure_60 = power_payload(
+                        row_steps,
+                        row.target_date,
+                        plant_site,
+                        row_cap,
+                        60,
+                        configuration.measurement_basis,
+                    )
+                    pure_60["model_version"] = row.version
+                    pure_60["configuration"] = configuration_payload(configuration, row_cap)
+                    pure_60["provenance"] = {
+                        "series": row.version,
+                        "slot_at": row.slot_at.isoformat(),
+                        "issued_at": row.issued_at.isoformat(),
+                        "members": list(row.diagnostics["members"]),
+                    }
+                    pure_60["quality_flags"] = [
+                        flag
+                        for flag in pure_60["quality_flags"]
+                        if flag != "unvalidated_plant_proxy"
+                    ]
+                    assert row.payloads["60"] == pure_60
+
+            logged = [
+                record.getMessage()
+                for record in caplog.records
+                if "method_quarter_payload_failed" in record.getMessage()
+            ]
+            when = REFERENCE + 20 * MINUTE
+            scene.cycle(when)
+            delivery = NotificationDelivery.objects.get(
+                schedule__region_id=scene.system.region.pk, scheduled_for=when
+            )
+            assert process_notification(delivery.pk, when)
+            assert len(mail.outbox) == 1
+            message = mail.outbox[0]
+            assert isinstance(message, EmailMultiAlternatives)
+            ((html, mimetype),) = message.alternatives
+            assert mimetype == "text/html"
+            assert isinstance(html, str)
+            ((_, workbook_bytes, _),) = message.attachments
+            assert isinstance(workbook_bytes, bytes)
+            link = f"/app/w/{scene.system.tenant.pk}/plants/{scene.system.region.pk}/"
+            email_bundle = (
+                message.subject,
+                message.body.replace(link, "/app/w/1/plants/1/"),
+                html.replace(link, "/app/w/1/plants/1/"),
+                workbook_bytes,
+            )
+
+            client = Client()
+            client.force_login(scene.system.member)
+            resp = client.get(
+                f"/api/tenants/{scene.system.tenant.pk}/regions/{scene.system.region.pk}"
+                f"/plants/{scene.plant.pk}/forecast/",
+                {"date": TOMORROW.isoformat(), "resolution_minutes": "15"},
+            )
+            assert resp.status_code == 200
+            served_minutes = int(resp.json()["result"]["resolution_minutes"])
+            return (
+                [_normalize_hourly(row) for row in rows],
+                email_bundle,
+                logged,
+                scene.plant.pk,
+                served_minutes,
+            )
+
+    clean_hourly, clean_email, clean_logs, _, clean_served = _run_morning(None)
+    assert clean_logs == []
+    assert clean_served == 15
+
+    faulted_hourly, faulted_email, faulted_logs, faulted_plant_id, faulted_served = _run_morning(
+        failure_stage
     )
-    assert process_notification(delivery.pk, when)
-    assert len(mail.outbox) == 1
-
-    client = Client()
-    client.force_login(morning.system.member)
-    resp = client.get(
-        f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
-        f"/plants/{morning.plant.pk}/forecast/",
-        {"date": TOMORROW.isoformat(), "resolution_minutes": "15"},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["result"]["resolution_minutes"] == 60
+    assert faulted_hourly == clean_hourly
+    assert faulted_email == clean_email
+    assert len(faulted_logs) == 3
+    assert all(f"plant_id={faulted_plant_id}" in message for message in faulted_logs)
+    assert faulted_served == 60
 
 
 @pytest.mark.parametrize("failure_stage", ["disaggregate", "scenario"])
@@ -641,13 +783,29 @@ def test_archive_quarter_failure_is_isolated_and_preserves_hourly_issuance(
     failure_stage: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    from django.db import transaction
+
     from pyracast.forecast_method import quarters as quarters_mod
     from pyracast.plants import forecast_archive as archive_mod
 
     day = date(2026, 11, 10)
     system, plant = make_plant(monkeypatch, mounting_type="tracking", label=f"fail-{failure_stage}")
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=1)
+    monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(minutes=1))
+    incident(system, plant, NOW - timedelta(hours=1), None)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     snap = snapshot_for(system, day, collected_at=NOW)
+
+    with transaction.atomic():
+        clean_prepared = prepare_forecast_issuances(snap)
+        save_forecast_issuances(clean_prepared, snap, NOW, plant=plant)
+        clean_issuance = ForecastIssuance.objects.get(plant=plant, target_date=day)
+        assert set(clean_issuance.payloads) == {"15", "60"}
+        assert set(clean_issuance.outage_scenarios) == {"15", "60"}
+        assert clean_issuance.outage_scenarios["60"] is not None
+        clean_payload_60 = clean_issuance.payloads["60"]
+        clean_scenario_60 = clean_issuance.outage_scenarios["60"]
+        transaction.set_rollback(True)
 
     if failure_stage == "disaggregate":
 
@@ -670,6 +828,33 @@ def test_archive_quarter_failure_is_isolated_and_preserves_hourly_issuance(
     assert set(issuance.payloads) == {"60"}
     assert set(issuance.outage_scenarios) == {"60"}
     assert issuance.payloads["60"]["complete"] is True
+    assert issuance.payloads["60"] == clean_payload_60
+    assert issuance.outage_scenarios["60"] == clean_scenario_60
+
+    from pyracast.plants.capacity import capacity_rows
+    from pyracast.plants.forecast_archive import ARCHIVE_SELECTION_POLICY, forecast_cutoff
+    from pyracast.plants.forecasting import forecast_payload
+    from pyracast.plants.transfer import transfer_model
+
+    configuration = plant.current_configuration
+    assert configuration is not None
+    cap_rows = capacity_rows(capacity_of(plant))
+    model = transfer_model(configuration, None, cap_rows)
+    pure_60 = forecast_payload(
+        configuration, snap, None, day, 60, model_version=model, rows=cap_rows
+    )
+    pure_provenance = pure_60["provenance"]
+    assert isinstance(pure_provenance, dict)
+    pure_provenance.update(
+        selection_policy=ARCHIVE_SELECTION_POLICY,
+        collected_at=snap.collected_at.isoformat(),
+        published_at=NOW.isoformat(),
+        selection_cutoff=forecast_cutoff(day, configuration).isoformat(),
+        calibration_id=None,
+        model_version=model,
+        factor=1.0,
+    )
+    assert issuance.payloads["60"] == pure_60
     logged = [
         record.getMessage()
         for record in caplog.records
