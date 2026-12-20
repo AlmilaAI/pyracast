@@ -78,6 +78,7 @@ async function setupSettings(
     let currentInterval: 15 | 60 = initialInterval;
     const savedBodies: unknown[] = [];
     const forecastQueries: URLSearchParams[] = [];
+    const sitesReads: (15 | 60)[] = [];
 
     const currentPlant = () => ({
         ...plant,
@@ -90,13 +91,14 @@ async function setupSettings(
         edit_blocked_reason: suspended ? "suspended" : null,
     };
 
-    await page.route("**/api/tenants/1/sites/", (route) =>
-        route.fulfill({
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        sitesReads.push(currentInterval);
+        return route.fulfill({
             json: paged([
                 { ...currentRegion, plant: currentPlant(), reminder: null },
             ]),
-        }),
-    );
+        });
+    });
     await page.route(
         "**/api/tenants/1/regions/11/plants/21/forecast-interval/",
         async (route) => {
@@ -129,9 +131,24 @@ async function setupSettings(
         });
     });
 
+    async function pollSites(expected: 15 | 60) {
+        const before = sitesReads.length;
+        const response = page.waitForResponse(
+            (r) =>
+                r.url().endsWith("/api/tenants/1/sites/") &&
+                r.request().method() === "GET" &&
+                r.ok(),
+        );
+        await page.clock.fastForward(125_000);
+        await response;
+        expect(sitesReads.length).toBeGreaterThan(before);
+        expect(sitesReads.at(-1)).toBe(expected);
+    }
+
     return {
         savedBodies,
         forecastQueries,
+        pollSites,
         setServerInterval: (next: 15 | 60) => {
             currentInterval = next;
         },
@@ -254,7 +271,7 @@ test("settings draft rebases on save, discards superseded drafts for good, and c
     page,
 }) => {
     await page.clock.install({ time: new Date("2026-11-10T09:00:00Z") });
-    const { setServerInterval } = await setupSettings(page, {
+    const { pollSites, setServerInterval } = await setupSettings(page, {
         language: "en",
         role: "admin",
         initialInterval: 60,
@@ -275,18 +292,22 @@ test("settings draft rebases on save, discards superseded drafts for good, and c
 
     // 2. Another administrator externally flips the plant back to 60 -> next /sites/ poll updates value to 60 and clears Saved. without remounting.
     setServerInterval(60);
-    await page.clock.fastForward(125_000);
+    await pollSites(60);
     await expect(select).toHaveValue("60");
     await expect(panel.locator(".form-status")).toHaveText("");
 
     // 3. Unsaved draft made against 60 is discarded permanently once server advances to 15 and later returns to 60.
     await select.selectOption("15");
     await expect(select).toHaveValue("15");
+    const draftForm = await panel.locator("form").elementHandle();
     setServerInterval(15);
-    await page.clock.fastForward(125_000);
+    await pollSites(15);
+    await expect
+        .poll(() => draftForm.evaluate((el) => el.isConnected))
+        .toBe(false);
     await expect(select).toHaveValue("15");
     setServerInterval(60);
-    await page.clock.fastForward(125_000);
+    await pollSites(60);
     await expect(select).toHaveValue("60");
 });
 
@@ -485,10 +506,12 @@ test("an open historical forecast refreshes without polling when /sites/ reports
     );
 
     let currentInterval: 15 | 60 = 60;
+    const sitesReads: (15 | 60)[] = [];
     const forecastReads: { date: string | null; resolution: string | null }[] =
         [];
-    await page.route("**/api/tenants/1/sites/", (route) =>
-        route.fulfill({
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        sitesReads.push(currentInterval);
+        return route.fulfill({
             json: paged([
                 {
                     ...region,
@@ -499,8 +522,8 @@ test("an open historical forecast refreshes without polling when /sites/ reports
                     reminder: null,
                 },
             ]),
-        }),
-    );
+        });
+    });
     await page.route("**/plants/21/forecast/**", async (route) => {
         const params = new URL(route.request().url()).searchParams;
         const requestedDate = params.get("date");
@@ -547,8 +570,18 @@ test("an open historical forecast refreshes without polling when /sites/ reports
     expect(forecastReads).toHaveLength(1);
 
     // Server switches plant to 15 minutes; the next /sites/ poll triggers a fresh historical forecast read.
+    const readsBefore = sitesReads.length;
     currentInterval = 15;
+    const sitesPoll = page.waitForResponse(
+        (r) =>
+            r.url().endsWith("/api/tenants/1/sites/") &&
+            r.request().method() === "GET" &&
+            r.ok(),
+    );
     await page.clock.fastForward(125_000);
+    await sitesPoll;
+    expect(sitesReads.length).toBeGreaterThan(readsBefore);
+    expect(sitesReads.at(-1)).toBe(15);
     await expect(page.locator("details.interval-details > summary")).toHaveText(
         "15-minute values",
     );
