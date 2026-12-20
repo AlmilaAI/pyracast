@@ -777,7 +777,7 @@ for (const { language, width, height } of MATRIX) {
             await energyInput.fill("123,457");
             await saveBtn.click();
             await expect(
-                page.getByText("kWh cinsinden tam sayı girin.", {
+                page.getByText("Tam sayı girin.", {
                     exact: true,
                 }),
             ).toBeVisible();
@@ -798,7 +798,7 @@ for (const { language, width, height } of MATRIX) {
             await energyInput.fill("123.45");
             await saveBtn.click();
             await expect(
-                page.getByText("Enter a whole number in kWh.", {
+                page.getByText("Enter a whole number.", {
                     exact: true,
                 }),
             ).toBeVisible();
@@ -2724,7 +2724,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
     await input.fill("123.45");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
-        page.getByText("Enter a whole number in kWh.", { exact: true }),
+        page.getByText("Enter a whole number.", { exact: true }),
     ).toBeVisible();
     expect(submitted).toHaveLength(1);
 
@@ -2748,7 +2748,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
     await input.fill("24.45");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
-        page.getByText("Enter at most 1 decimal place in kWh.", {
+        page.getByText("Enter up to 1 decimal place.", {
             exact: true,
         }),
     ).toBeVisible();
@@ -2798,6 +2798,13 @@ test("separator prompts format both choices with fixed decimals on 30 kW TR and 
     await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
     const inputTr = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
     await expect(inputTr).toHaveValue("24,0");
+    await inputTr.fill("24,45");
+    await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    await expect(
+        page.getByText("En fazla 1 ondalık basamak girin.", {
+            exact: true,
+        }),
+    ).toBeVisible();
     await inputTr.fill("1.200");
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();
     await expect(
@@ -2858,7 +2865,7 @@ test("separator prompts format both choices with fixed decimals on 30 kW TR and 
     await inputEn.fill("1.2345");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
-        page.getByText("Enter at most 3 decimal places in MWh.", {
+        page.getByText("Enter up to 3 decimal places.", {
             exact: true,
         }),
     ).toBeVisible();

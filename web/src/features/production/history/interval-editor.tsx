@@ -206,10 +206,9 @@ export function IntervalEditor({
                 ) : editor.issue === "too_many_decimals" ? (
                     <Notice error>
                         {editor.decimals === 0
-                            ? t("whole_energy_only", { unit: editor.unit })
+                            ? t("whole_energy_only")
                             : t("too_many_decimals", {
                                   decimals: editor.decimals,
-                                  unit: editor.unit,
                               })}
                     </Notice>
                 ) : isThousandsDotIssue(editor.issue) ? (
