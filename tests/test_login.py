@@ -68,8 +68,8 @@ def test_anonymous_tenant_listing_is_denied() -> None:
     assert response["WWW-Authenticate"] == "Session"
 
 
-@pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
-def test_tenant_list_does_not_allow_writes(method: str) -> None:
+@pytest.mark.parametrize("method", ["put", "patch", "delete"])
+def test_tenant_list_does_not_allow_unsupported_writes(method: str) -> None:
     user = User.objects.create_user(username="customer")
     client = Client()
     client.force_login(user)
@@ -77,4 +77,16 @@ def test_tenant_list_does_not_allow_writes(method: str) -> None:
     response = getattr(client, method)("/api/tenants/", {}, content_type="application/json")
 
     assert response.status_code == 405
+    assert not Tenant.objects.exists()
+
+
+def test_tenant_list_post_requires_a_workspace_name() -> None:
+    user = User.objects.create_user(username="customer")
+    client = Client()
+    client.force_login(user)
+
+    response = client.post("/api/tenants/", {}, content_type="application/json")
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_request"
     assert not Tenant.objects.exists()

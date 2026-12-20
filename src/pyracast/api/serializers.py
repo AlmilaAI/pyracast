@@ -1,11 +1,18 @@
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import ProhibitNullCharactersValidator
 from django.db import models
 from django.http import QueryDict
 from django.utils.translation import gettext_lazy
 from rest_framework import serializers
 
+from pyracast.accounts.forms import (
+    WORKSPACE_NAME_INVISIBLE_CHARACTER,
+    WORKSPACE_NAME_MAX_LENGTH,
+    WORKSPACE_NAME_REQUIRED,
+    workspace_name,
+)
 from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED
 from pyracast.forecasts.selection import SELECTION_MODES, SELECTION_RULES
@@ -61,6 +68,33 @@ class PlantName(serializers.CharField):
             else validator
             for validator in self.validators
         ]
+
+
+class WorkspaceName(serializers.CharField):
+    default_error_messages: ClassVar[dict[str, StrOrPromise]] = {
+        "required": WORKSPACE_NAME_REQUIRED,
+        "blank": WORKSPACE_NAME_REQUIRED,
+        "null": WORKSPACE_NAME_REQUIRED,
+    }
+
+    def __init__(self) -> None:
+        super().__init__(max_length=WORKSPACE_NAME_MAX_LENGTH)
+        self.validators = [
+            ProhibitNullCharactersValidator(WORKSPACE_NAME_INVISIBLE_CHARACTER)
+            if isinstance(validator, ProhibitNullCharactersValidator)
+            else validator
+            for validator in self.validators
+        ]
+
+
+class TenantInput(InputSerializer):
+    name = WorkspaceName()
+
+    def validate_name(self, value: str) -> str:
+        try:
+            return workspace_name(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages) from exc
 
 
 class TenantOutput(serializers.ModelSerializer[Tenant]):
