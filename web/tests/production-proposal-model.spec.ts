@@ -15,6 +15,7 @@ import {
     refusals,
     stageChange,
     unstageChange,
+    unstageChanges,
     type BatchPreview,
     type StagedChange,
 } from "../src/features/production/history/proposal";
@@ -65,6 +66,7 @@ test("staging keeps one change per interval in time order", () => {
     const corrected = staged(9, { energy: 2 });
     expect(stageChange(items, corrected)).toEqual([eight, corrected]);
     expect(unstageChange(items, eight.key)).toEqual([nine]);
+    expect(unstageChanges(items, new Set([eight.key, nine.key]))).toEqual([]);
 });
 
 test("a staged change becomes a change row of one request", () => {

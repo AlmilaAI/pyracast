@@ -9,7 +9,7 @@ import { cadence, useApiQuery } from "@/lib/api/query";
 import { productionExport } from "@/lib/exports";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { qualityOf } from "@/lib/production";
-import { plantDay } from "@/lib/format/time";
+import { localHourBounds, plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import type { Vocabulary } from "@/lib/vocabulary";
@@ -283,9 +283,11 @@ export function ProductionHistory({
             editor.status === "group_revert_saving"
                 ? editor.groupOutcome.intervals
                 : []),
-            ...(draft?.items.flatMap<Bounds>((item) =>
-                item.action === "revert"
+            ...(draft?.items.flatMap<Bounds>((item) => {
+                const hour = localHourBounds(item.starts_at, zone);
+                return item.action === "revert"
                     ? [
+                          ...(hour ? [hour] : []),
                           item,
                           ...(effectiveRevertFor(
                               item,
@@ -294,8 +296,8 @@ export function ProductionHistory({
                               draft.unit,
                           )?.intervals ?? []),
                       ]
-                    : [item],
-            ) ?? []),
+                    : [...(hour ? [hour] : []), item];
+            }) ?? []),
         ].map((bounds) => [bounds.starts_at, bounds.ends_at] as const),
     );
     const intervalLabel = (row: Bounds) =>
@@ -397,12 +399,32 @@ export function ProductionHistory({
             }),
         );
     }
+    function stageDraftGroupRevert(
+        hour: Bounds,
+        groupRows: readonly Interval[],
+    ) {
+        const next = request({ type: "stageGroupRevert", rows: groupRows });
+        if (!next) return;
+        setMessage(
+            proposals("staged", {
+                interval: intervalLabel(hour),
+            }),
+        );
+    }
     function unstage(key: string) {
         const item = draft?.items.find((item) => item.key === key);
         const next = item && request({ type: "remove", key });
         if (!item || !next) return;
         setMessage(
             proposals("stagedRemoved", { interval: intervalLabel(item) }),
+        );
+        if (!next.draft) summaryRef.current?.focus();
+    }
+    function unstageGroup(hour: Bounds, keys: readonly string[]) {
+        const next = request({ type: "removeMany", keys });
+        if (!next) return;
+        setMessage(
+            proposals("stagedRemoved", { interval: intervalLabel(hour) }),
         );
         if (!next.draft) summaryRef.current?.focus();
     }
@@ -865,6 +887,7 @@ export function ProductionHistory({
                                     <IntervalEditor
                                         row={row}
                                         basis={basis}
+                                        timezone={zone}
                                         editor={editor}
                                         intervalLabel={intervalLabel}
                                         canManage={canManage}
@@ -937,6 +960,7 @@ export function ProductionHistory({
                     key={draft.day}
                     scope={scope}
                     configuration={configuration}
+                    timezone={zone}
                     draft={draft}
                     controls={derived}
                     rows={history?.intervals}
@@ -945,6 +969,8 @@ export function ProductionHistory({
                     onEvent={apply}
                     onEdit={editStaged}
                     onRemove={unstage}
+                    onRemoveGroup={unstageGroup}
+                    onGroupStageRevert={stageDraftGroupRevert}
                     onReturn={() => onKeepDay(draft.day)}
                     onDiscard={() => {
                         if (request({ type: "discard" }))

@@ -221,8 +221,16 @@
         "staged_short": "{count} taslakta",
         "remove_hour_entered": "{hour} için girilen {count} değerin tamamını kaldır",
         "remove_hour_halves": "{hour} için girilen 2 değeri birlikte kaldır",
-        "confirm_remove_hour": "Kaldırmayı onayla",
-        "previewing_remove_hour": "Geri yüklenecek değerler kontrol ediliyor…"
+        "confirm_remove_hour": "{hour} için {count} değeri kaldır",
+        "previewing_remove_hour": "Geri yüklenecek değerler kontrol ediliyor…",
+        "group_removed_hour": "{hour}: girilen {count} değer kaldırılır.",
+        "group_applies_meter": "Sayaç değeri geçerli olur: {value}.",
+        "group_applies_earlier_entered": "Daha önce girilen değer geçerli olur: {value}.",
+        "group_applies_meter_interval": "{interval} için sayaç değeri geçerli olur: {value}.",
+        "group_applies_earlier_entered_interval": "{interval} için daha önce girilen değer geçerli olur: {value}.",
+        "group_applies_multiple": "Şu değerler geçerli olur: {items}.",
+        "group_applies_none": "Bu saat için değer kalmaz.",
+        "group_applies_none_interval": "{interval} için değer kalmaz."
     },
     "ProductionImport": {
         "choose": "Dosya içe aktar",

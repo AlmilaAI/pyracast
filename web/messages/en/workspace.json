@@ -752,7 +752,11 @@
         "otherChangeProposalLabel": "Other change",
         "waitingForApproval": "Waiting for approval · View",
         "waitingForApprovalOf": "Waiting for approval · View ({subject})",
-        "linkedRequest": "Change request"
+        "linkedRequest": "Change request",
+        "hourTotal": "Hour total",
+        "takeOutOfRequest": "Take out of request",
+        "takeOutOfRequestNamed": "Take out of request: {interval}",
+        "addOtherQuarters": "Add the other quarters of {hour}"
     },
     "CoordinateField": {
         "latitude": "Enter a latitude from -90 to 90, such as 41.0082.",

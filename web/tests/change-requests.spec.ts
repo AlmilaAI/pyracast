@@ -4223,21 +4223,21 @@ test("viewer stages four quarter removals over a provider hour after batch previ
         panel.getByRole("button", { name: "Send for approval", exact: true }),
     ).toBeEnabled();
 
-    // Removing two staged quarters leaves a partial-hour removal that batch preview refuses.
-    await panel
-        .getByRole("button", { name: /^Remove the correction for 08:30/ })
-        .click();
-    await panel
-        .getByRole("button", { name: /^Remove the correction for 08:45/ })
-        .click();
+    // Staged hour is one unit with one Take out of request button (no per-quarter remove).
     await expect(panel).toContainText(
-        "Change all four quarters of this hour together.",
+        "08:00–09:00: the 4 entered values are removed. The meter reading applies: 2.000\u00a0MWh.",
     );
     await expect(
-        panel.getByRole("button", { name: "Send for approval", exact: true }),
-    ).toBeDisabled();
+        panel.getByRole("button", { name: /^Take out of request/ }),
+    ).toHaveCount(1);
+    await expect(
+        panel.getByRole("button", { name: /^Remove the correction for 08:/ }),
+    ).toHaveCount(0);
 
-    // Re-staging via the grouped removal restores all 4 quarters and enables submission.
+    // Taking the hour out of the request clears the draft; re-staging restores all 4 quarters.
+    await panel.getByRole("button", { name: /^Take out of request/ }).click();
+    await expect(panel).toHaveCount(0);
+
     await page.getByRole("button", { name: /^Edit 08:00/ }).click();
     await page
         .getByRole("button", {
@@ -4496,4 +4496,687 @@ test("viewer grouped removal handles three quarters with a gap and server-refuse
             }),
         ],
     });
+});
+
+test("quarter request review groups items by hour, shows hour totals, hides unchanged baseline, and collapses requests over two hours at 390px", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const kwhThree = {
+        ...defaultDisplayUnits,
+        energy: "kWh" as const,
+        scale: 1000 as const,
+        hourly_decimals: 3,
+        summary_decimals: 0,
+    };
+    const date = "2026-11-09";
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const qSet = (
+        id: number,
+        start: string,
+        end: string,
+        currentKwh: number,
+        proposedKwh: number,
+        extra: Record<string, unknown> = {},
+    ) => ({
+        id,
+        starts_at: at(start),
+        ends_at: at(end),
+        action: "set",
+        expected_revision_id: id,
+        baseline_energy_mwh: currentKwh / 1000,
+        baseline_source_kind: "manual",
+        current: {
+            energy_mwh: currentKwh / 1000,
+            quality: "valid",
+            source: "operator",
+            source_kind: "manual",
+            provisional: false,
+            aggregated: false,
+        },
+        automatic: null,
+        provider_intervals: [],
+        warnings: [],
+        proposed: {
+            energy_mwh: proposedKwh / 1000,
+            quality: "valid",
+            source: "operator",
+            source_kind: "manual",
+            provisional: false,
+            aggregated: false,
+        },
+        revert_effective: null,
+        energy_mwh: proposedKwh / 1000,
+        quality: "valid",
+        source: "operator",
+        applied_observation_id: null,
+        ...extra,
+    });
+    const oneHour = {
+        ...proposal(201),
+        plant_name: "Roof 800 kW",
+        proposed_by: { name: "Deniz" },
+        item_count: 4,
+        period_start: at("08:00"),
+        period_end: at("09:00"),
+        display_units: kwhThree,
+        production_items: [
+            qSet(1, "08:00", "08:15", 44, 45.5),
+            qSet(2, "08:15", "08:30", 45, 46.2, {
+                proposed: {
+                    energy_mwh: 0.0462,
+                    quality: "curtailed",
+                    source: "operator",
+                    source_kind: "manual",
+                    provisional: false,
+                    aggregated: false,
+                },
+                quality: "curtailed",
+            }),
+            qSet(3, "08:30", "08:45", 46, 47, {
+                baseline_energy_mwh: 0.043,
+            }),
+            qSet(4, "08:45", "09:00", 47, 48),
+        ],
+    };
+    const meter08 = {
+        starts_at: at("08:00"),
+        ends_at: at("09:00"),
+        energy_mwh: 0.19,
+        quality: "valid" as const,
+        source_kind: "meter" as const,
+        provisional: false,
+    };
+    const groupRemoval = {
+        ...proposal(202),
+        plant_name: "Roof 800 kW",
+        proposed_by: { name: "Deniz" },
+        item_count: 4,
+        period_start: at("08:00"),
+        period_end: at("09:00"),
+        display_units: kwhThree,
+        production_items: [
+            ["08:00", "08:15", 11],
+            ["08:15", "08:30", 12],
+            ["08:30", "08:45", 13],
+            ["08:45", "09:00", 14],
+        ].map(([start, end, id]) => ({
+            id,
+            starts_at: at(start as string),
+            ends_at: at(end as string),
+            action: "revert",
+            expected_revision_id: id,
+            baseline_energy_mwh: 0.045,
+            baseline_source_kind: "manual",
+            current: {
+                energy_mwh: 0.045,
+                quality: "valid",
+                source: "operator",
+                source_kind: "manual",
+                provisional: false,
+                aggregated: false,
+            },
+            automatic: null,
+            provider_intervals: [],
+            warnings: [],
+            proposed: null,
+            revert_effective: {
+                intervals: [meter08],
+                token: `v1:grp-${id}`,
+            },
+            energy_mwh: null,
+            quality: "valid",
+            source: "operator",
+            applied_observation_id: null,
+        })),
+    };
+    const makeHourQuarters = (hour: number, baseId: number, kwh: number) =>
+        [0, 15, 30, 45].map((min, idx) => {
+            const s = `${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+            const eHour = min === 45 ? hour + 1 : hour;
+            const eMin = (min + 15) % 60;
+            const e = `${String(eHour).padStart(2, "0")}:${String(eMin).padStart(2, "0")}`;
+            return qSet(baseId + idx, s, e, kwh, kwh + 1);
+        });
+    const threeHours = {
+        ...proposal(203),
+        plant_name: "Roof 800 kW",
+        proposed_by: { name: "Deniz" },
+        item_count: 12,
+        period_start: at("08:00"),
+        period_end: at("11:00"),
+        display_units: kwhThree,
+        production_items: [
+            ...makeHourQuarters(8, 301, 40),
+            ...makeHourQuarters(9, 311, 50),
+            ...makeHourQuarters(10, 321, 60),
+        ],
+    };
+
+    const account = await mockApi(page);
+    await page.route("**/change-requests/?*", (route) =>
+        route.fulfill({ json: paged([oneHour, groupRemoval, threeHours]) }),
+    );
+    await page.route("**/change-requests/201/", (route) =>
+        route.fulfill({ json: oneHour }),
+    );
+    await page.route("**/change-requests/202/", (route) =>
+        route.fulfill({ json: groupRemoval }),
+    );
+    await page.route("**/change-requests/203/", (route) =>
+        route.fulfill({ json: threeHours }),
+    );
+
+    // 1. One-hour request: open by default, compact, hour total, diff-only secondary lines.
+    await page.goto("/app/w/1/inbox/?request=201");
+    const linked = page.getByRole("region", { name: "Change request" });
+    await expect(linked.locator(".proposal-comparison")).toHaveCount(0);
+    await expect(linked).toContainText("Hour total");
+    await expect(linked).toContainText("182.000 → 186.700\u00a0kWh");
+    await expect(linked).toContainText("08:00–08:15");
+    await expect(linked).toContainText("44.000 → 45.500\u00a0kWh");
+    await expect(linked).toContainText("Normal → Production curtailed");
+    // Only the 08:30-08:45 quarter whose baseline differs from current shows "Value when sent".
+    await expect(linked.getByText(/Value when sent/)).toHaveCount(1);
+    await expect(linked).toContainText("43.000\u00a0kWh");
+    // Date and zone appear once at top, never repeated in quarter rows.
+    await expect(linked.getByText(/UTC\+3/)).toHaveCount(1);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+
+    // 2. Grouped removal request: one line in English.
+    await page.goto("/app/w/1/inbox/?request=202");
+    await expect(linked).toContainText(
+        "08:00–09:00: the 4 entered values are removed. The meter reading applies: 190.000\u00a0kWh.",
+    );
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+
+    // 3. Three-hour request: closed by default, toggleable hour by hour.
+    await page.goto("/app/w/1/inbox/?request=203");
+    const h08Toggle = linked.getByRole("button", { name: /08:00–09:00/ });
+    const h09Toggle = linked.getByRole("button", { name: /09:00–10:00/ });
+    const h10Toggle = linked.getByRole("button", { name: /10:00–11:00/ });
+    await expect(h08Toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(h09Toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(h10Toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(linked.getByText("08:00–08:15")).toHaveCount(0);
+    await h08Toggle.click();
+    await expect(h08Toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(linked.getByText("08:00–08:15")).toBeVisible();
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+
+    // 4. Turkish grouped removal and hour total wording.
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/w/1/inbox/?request=202");
+    const linkedTr = page.getByRole("region", { name: "Değişiklik talebi" });
+    await expect(linkedTr).toContainText(
+        "08:00–09:00: girilen 4 değer kaldırılır. Sayaç değeri geçerli olur: 190,000\u00a0kWh.",
+    );
+    await page.goto("/app/w/1/inbox/?request=201");
+    await expect(linkedTr).toContainText("Saat toplamı");
+    await expect(linkedTr).toContainText("182,000 → 186,700\u00a0kWh");
+});
+
+test("production change review cards start with plant name, proposer, and zoned period when opened by link or from the list at 390px", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page);
+    const hourlyItem = {
+        ...proposal(301),
+        plant_name: "North solar",
+        proposed_by: { name: "Aylin" },
+        period_start: "2026-11-09T08:00:00+03:00",
+        period_end: "2026-11-09T09:00:00+03:00",
+        item_count: 1,
+        production_items: [
+            {
+                ...proposal(301).production_items[0]!,
+                starts_at: "2026-11-09T08:00:00+03:00",
+                ends_at: "2026-11-09T09:00:00+03:00",
+            },
+        ],
+    };
+    await page.route("**/change-requests/?*", (route) =>
+        route.fulfill({ json: paged([hourlyItem]) }),
+    );
+    await page.route("**/change-requests/301/", (route) =>
+        route.fulfill({ json: hourlyItem }),
+    );
+
+    await page.goto("/app/w/1/inbox/?request=301");
+    const linked = page.getByRole("region", { name: "Change request" });
+    await expect(linked).toContainText("North solar");
+    await expect(linked).toContainText("Sent by Aylin");
+    await expect(linked).toContainText("9 Nov 2026, 08:00–09:00 (UTC+3)");
+    // Hourly plant keeps today's per-interval comparison card.
+    await expect(linked.locator(".proposal-comparison")).toHaveCount(1);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+
+    // Opened from the list shows the same facts with zone at the top of the card.
+    await page.goto("/app/w/1/inbox/");
+    const card = page.locator("article.inbox-card").first();
+    await card
+        .getByRole("button", { name: "Review details", exact: true })
+        .click();
+    await expect(card).toContainText("North solar");
+    await expect(card).toContainText("Sent by Aylin");
+    await expect(card).toContainText("9 Nov 2026, 08:00–09:00 (UTC+3)");
+});
+
+test("staged quarter hours act as one unit with a single Take out of request control at 390px", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const kwhThree = {
+        ...defaultDisplayUnits,
+        energy: "kWh" as const,
+        scale: 1000 as const,
+        hourly_decimals: 3,
+        summary_decimals: 0,
+    };
+    const date = "2026-11-09";
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const providerH08 = {
+        starts_at: at("08:00"),
+        ends_at: at("09:00"),
+        energy_mwh: 0.19,
+        quality: "valid",
+        source_kind: "settlement_injection",
+        provisional: false,
+    };
+    const slots = [
+        ["08:00", "08:15", 11, 0.044],
+        ["08:15", "08:30", 12, 0.045],
+        ["08:30", "08:45", 13, 0.046],
+        ["08:45", "09:00", 14, 0.047],
+    ] as const;
+
+    const setup = async (language: "en" | "tr") => {
+        await member(page, language);
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    { ...region, plant: { ...plant, display_units: kwhThree } },
+                ]),
+            }),
+        );
+        await page.route("**/api/**/production/?*", (route) =>
+            route.fulfill({
+                json: {
+                    plant_id: 11,
+                    configuration_id: 31,
+                    timezone: "Europe/Istanbul",
+                    start_date: date,
+                    end_date: date,
+                    resolution_minutes: 60,
+                    days: [
+                        {
+                            date,
+                            available_count: 4,
+                            recorded_count: 4,
+                            missing_count: 0,
+                            complete: true,
+                            total_mwh: 0.182,
+                            daylight_windows: [
+                                {
+                                    starts_at: at("07:00"),
+                                    ends_at: at("17:00"),
+                                },
+                            ],
+                        },
+                    ],
+                    intervals: slots.map(([start, end, id, energy]) => ({
+                        starts_at: at(start),
+                        ends_at: at(end),
+                        effective: {
+                            energy_mwh: energy,
+                            quality: "valid",
+                            source: "operator",
+                            source_kind: "manual",
+                            provisional: false,
+                            aggregated: false,
+                        },
+                        observation: {
+                            id,
+                            configuration_id: 31,
+                            measurement_basis: "net_export",
+                            starts_at: at(start),
+                            ends_at: at(end),
+                            energy_mwh: energy,
+                            quality: "valid",
+                            source: "operator",
+                            created_at: `${date}T12:00:00Z`,
+                            supersedes_id: null,
+                            is_reverted: false,
+                        },
+                        provider_originals: [providerH08],
+                        other_basis_observations: [],
+                        revision_id: id,
+                        can_edit: false,
+                        can_revert: false,
+                        can_propose: true,
+                        can_propose_revert: true,
+                        edit_unavailable_reason: "workspace_readonly",
+                        proposal_unavailable_reason: null,
+                        pending_request_id: null,
+                        revert_effective: {
+                            intervals: [],
+                            token: `v1:empty-${id}`,
+                        },
+                    })),
+                },
+            }),
+        );
+        await page.route("**/production/changes/preview/", (route) => {
+            const body = route.request().postDataJSON() as {
+                changes: {
+                    starts_at: string;
+                    ends_at: string;
+                    expected_revision_id: number;
+                }[];
+            };
+            return route.fulfill({
+                json: {
+                    changes: body.changes.map((c) => ({
+                        starts_at: c.starts_at,
+                        ends_at: c.ends_at,
+                        revert_effective: {
+                            intervals: [
+                                {
+                                    starts_at: at("08:00"),
+                                    ends_at: at("09:00"),
+                                    energy_mwh: 0.19,
+                                    quality: "valid",
+                                    source_kind: "meter",
+                                    provisional: false,
+                                },
+                            ],
+                            token: `v1:all4-${c.expected_revision_id}`,
+                        },
+                    })),
+                },
+            });
+        });
+    };
+
+    await setup("en");
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
+    await page.getByRole("button", { name: /^Edit 08:00/ }).click();
+    await page
+        .getByRole("button", {
+            name: /^Remove all 4 entered values for 08:00.09:00$/,
+        })
+        .click();
+
+    const panel = draft(page);
+    await expect(panel).toContainText(
+        "08:00–09:00: the 4 entered values are removed. The meter reading applies: 190.000\u00a0kWh.",
+    );
+    await expect(
+        panel.getByRole("button", { name: /^Take out of request/ }),
+    ).toHaveCount(1);
+    await expect(panel.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+    await panel.getByRole("button", { name: /^Take out of request/ }).click();
+    await expect(panel).toHaveCount(0);
+
+    // Stage 4 changed quarters -> one hour unit with 4 editable quarter lines and one Take out of request button.
+    for (const [start, , , energy] of slots) {
+        await page
+            .getByRole("button", { name: new RegExp(`^Edit ${start}`) })
+            .click();
+        await page
+            .locator(".production-row-editor input")
+            .fill(String(energy * 1000 + 1));
+        await page
+            .getByRole("button", { name: "Add to change request", exact: true })
+            .click();
+    }
+    await expect(panel).toContainText("08:00–09:00");
+    await expect(panel).toContainText("186.000\u00a0kWh");
+    await expect(
+        panel.getByRole("button", { name: /^Edit the correction for 08:/ }),
+    ).toHaveCount(4);
+    await expect(
+        panel.getByRole("button", { name: /^Take out of request/ }),
+    ).toHaveCount(1);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+
+    // Turkish grouped removal wording and button label.
+    await setup("tr");
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
+    await page.getByRole("button", { name: /08:00.08:15.*düzenle/ }).click();
+    await page
+        .getByRole("button", {
+            name: /^08:00.09:00 için girilen 4 değerin tamamını kaldır$/,
+        })
+        .click();
+    const panelTr = page.locator(".production-proposal");
+    await expect(panelTr).toContainText(
+        "08:00–09:00: girilen 4 değer kaldırılır. Sayaç değeri geçerli olur: 190,000\u00a0kWh.",
+    );
+    await expect(
+        panelTr.getByRole("button", { name: /^Talepten çıkar/ }),
+    ).toHaveCount(1);
+});
+
+test("coverage refusal in the change request panel offers to add the other quarters of the hour without Try again at 390px", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const date = "2026-11-09";
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const meter08 = {
+        starts_at: at("08:00"),
+        ends_at: at("09:00"),
+        energy_mwh: 0.19,
+        quality: "valid",
+        source_kind: "settlement_injection",
+        provisional: false,
+    };
+    const makeRow = (
+        id: number,
+        start: string,
+        end: string,
+        energy: number | null,
+    ) => ({
+        starts_at: at(start),
+        ends_at: at(end),
+        effective:
+            energy == null
+                ? null
+                : {
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+        observation:
+            energy == null
+                ? null
+                : {
+                      id,
+                      configuration_id: 31,
+                      measurement_basis: "net_export",
+                      starts_at: at(start),
+                      ends_at: at(end),
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      created_at: `${date}T12:00:00Z`,
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+        provider_originals: [meter08],
+        other_basis_observations: [],
+        revision_id: energy == null ? null : id,
+        can_edit: false,
+        can_revert: false,
+        can_propose: true,
+        can_propose_revert: energy != null,
+        edit_unavailable_reason: "workspace_readonly",
+        proposal_unavailable_reason: null,
+        pending_request_id: null,
+        revert_effective:
+            energy == null ? null : { intervals: [], token: `v1:empty-${id}` },
+    });
+
+    for (const language of ["en", "tr"] as const) {
+        let fourthArrived = false;
+        await member(page, language);
+        await page.route("**/api/**/production/?*", (route) =>
+            route.fulfill({
+                json: {
+                    plant_id: 11,
+                    configuration_id: 31,
+                    timezone: "Europe/Istanbul",
+                    start_date: date,
+                    end_date: date,
+                    resolution_minutes: 60,
+                    days: [
+                        {
+                            date,
+                            available_count: 4,
+                            recorded_count: fourthArrived ? 4 : 3,
+                            missing_count: fourthArrived ? 0 : 1,
+                            complete: fourthArrived,
+                            total_mwh: fourthArrived ? 0.18 : null,
+                            daylight_windows: [
+                                {
+                                    starts_at: at("08:00"),
+                                    ends_at: at("09:00"),
+                                },
+                            ],
+                        },
+                    ],
+                    intervals: [
+                        makeRow(81, "08:00", "08:15", 0.045),
+                        makeRow(82, "08:15", "08:30", 0.045),
+                        makeRow(83, "08:30", "08:45", 0.045),
+                        makeRow(
+                            84,
+                            "08:45",
+                            "09:00",
+                            fourthArrived ? 0.045 : null,
+                        ),
+                    ],
+                },
+            }),
+        );
+        await page.route("**/production/changes/preview/", (route) => {
+            const body = route.request().postDataJSON() as {
+                changes: {
+                    starts_at: string;
+                    ends_at: string;
+                    expected_revision_id: number;
+                }[];
+            };
+            if (body.changes.length < 4) {
+                fourthArrived = true;
+                return route.fulfill({
+                    status: 400,
+                    json: {
+                        code: "production_partial_hour_coverage",
+                        message:
+                            language === "tr"
+                                ? "Bu saatin dört çeyreğini birlikte değiştirin."
+                                : "Change all four quarters of this hour together.",
+                        fields: {
+                            changes: [
+                                language === "tr"
+                                    ? "Bu saatin dört çeyreğini birlikte değiştirin."
+                                    : "Change all four quarters of this hour together.",
+                            ],
+                        },
+                    },
+                });
+            }
+            return route.fulfill({
+                json: {
+                    changes: body.changes.map((c) => ({
+                        starts_at: c.starts_at,
+                        ends_at: c.ends_at,
+                        revert_effective: {
+                            intervals: [
+                                {
+                                    starts_at: at("08:00"),
+                                    ends_at: at("09:00"),
+                                    energy_mwh: 0.19,
+                                    quality: "valid",
+                                    source_kind: "meter",
+                                    provisional: false,
+                                },
+                            ],
+                            token: `v1:all4-${c.expected_revision_id}`,
+                        },
+                    })),
+                },
+            });
+        });
+
+        await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+        await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
+        await page
+            .getByRole("button", {
+                name:
+                    language === "tr" ? /08:00.08:15.*düzenle/ : /^Edit 08:00/,
+            })
+            .click();
+        await page
+            .getByRole("button", {
+                name:
+                    language === "tr"
+                        ? /^08:00.09:00 için girilen 3 değerin tamamını kaldır$/
+                        : /^Remove all 3 entered values for 08:00.09:00$/,
+            })
+            .click();
+
+        const panel = page.locator(".production-proposal");
+        const offerButton = panel.getByRole("button", {
+            name:
+                language === "tr"
+                    ? "08:00–09:00 saatinin diğer çeyreklerini ekle"
+                    : "Add the other quarters of 08:00–09:00",
+            exact: true,
+        });
+        await expect(offerButton).toBeVisible();
+        await expect(
+            panel.getByRole("button", {
+                name: language === "tr" ? "Tekrar dene" : "Try again",
+                exact: true,
+            }),
+        ).toHaveCount(0);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(390);
+
+        await offerButton.click();
+        await expect(
+            panel.getByRole("button", {
+                name: language === "tr" ? "Onaya gönder" : "Send for approval",
+                exact: true,
+            }),
+        ).toBeEnabled();
+    }
 });

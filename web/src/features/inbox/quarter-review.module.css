@@ -1,0 +1,112 @@
+.meta {
+    display: grid;
+    gap: var(--space-1);
+    margin: var(--space-2) 0 var(--space-3);
+}
+.meta p {
+    margin: 0;
+}
+.hourList {
+    display: grid;
+    gap: var(--space-2);
+    margin: var(--space-3) 0;
+}
+.hourGroup {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--white);
+    overflow: hidden;
+}
+.hourToggle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-2);
+    width: 100%;
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    background: var(--neutral-33);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.hourToggle:focus-visible {
+    outline: 2px solid var(--teal-753);
+    outline-offset: -2px;
+}
+.hourHeading {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-weight: 600;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.chevron {
+    flex-shrink: 0;
+    color: var(--teal-753);
+}
+.hourTotal {
+    font-size: 13px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.hourTotal strong {
+    color: var(--ink);
+    font-weight: 600;
+}
+.removalBody {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-2-5) var(--space-3);
+}
+.removalLine {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+.quarterList {
+    list-style: none;
+    margin: 0;
+    padding: var(--space-1) var(--space-3) var(--space-2);
+    display: grid;
+}
+.quarterRow {
+    display: grid;
+    gap: var(--space-0-5);
+    padding-block: var(--space-1-5);
+    border-top: 1px solid var(--line);
+}
+.quarterRow:first-child {
+    border-top: 0;
+}
+.quarterMain {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-2);
+    font-variant-numeric: tabular-nums;
+}
+.quarterTime {
+    color: var(--muted);
+    font-size: 14px;
+    white-space: nowrap;
+}
+.quarterValues {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.quarterDiff {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+}
+.hourMeta {
+    padding: 0 var(--space-3) var(--space-2);
+    font-size: 13px;
+}

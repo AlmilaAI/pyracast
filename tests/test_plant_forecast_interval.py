@@ -1,6 +1,9 @@
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from copy import deepcopy
+from datetime import date, timedelta
+from queue import Queue
 from threading import Event
 from typing import Any, cast
 
@@ -11,8 +14,9 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import Membership, SupportChange, WorkspaceRole
-from pyracast.errors import ErrorCode, ForbiddenError
+from pyracast.accounts.models import Membership, SupportChange, Tenant, WorkspaceRole
+from pyracast.errors import ErrorCode
+from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
@@ -21,7 +25,9 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import PlantEvent, PlantEventAction
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from tests.support.concurrency import _backend_pid, _waits_for, behind_open_transaction
 from tests.support.domain import NOW, make_system
+from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notifications import SLOT, configured, member_set
 from tests.support.plant_operations import make_plant
@@ -195,14 +201,42 @@ def test_forecast_interval_endpoint_roles_validation_noop_and_audit(
     assert viewer_resp.status_code == 403
     assert viewer_resp.json()["code"] == ErrorCode.WORKSPACE_ADMIN_REQUIRED
 
-    # Demoted admin checked under transaction lock is refused with workspace_admin_required.
-    from pyracast.plants.operations import set_plant_forecast_interval
+    # An admitted admin demoted between view admission and the locked recheck is refused
+    # with zero plant and zero audit writes.
+    demote_system, demote_plant = make_plant(monkeypatch, label="demote-interval")
+    demote_url = _interval_url(demote_system.tenant.pk, demote_system.region.pk, demote_plant.pk)
+    demoted_client = _client_for(demote_system.member)
+    assert demote_plant.forecast_interval_minutes == 60
+    events_before = PlantEvent.objects.filter(
+        plant=demote_plant, action=PlantEventAction.FORECAST_INTERVAL_CHANGED
+    ).count()
 
-    with pytest.raises(ForbiddenError) as demoted:
-        set_plant_forecast_interval(
-            Member(viewer), system.tenant.pk, system.region.pk, plant.pk, 15
+    def demote_under_tenant_lock() -> None:
+        Tenant.objects.select_for_update().get(pk=demote_system.tenant.pk)
+        Membership.objects.filter(user=demote_system.member, tenant=demote_system.tenant).update(
+            role=WorkspaceRole.VIEWER
         )
-    assert demoted.value.code == ErrorCode.WORKSPACE_ADMIN_REQUIRED
+
+    def attempt_put() -> Any:
+        return demoted_client.put(
+            demote_url,
+            {"forecast_interval_minutes": 15},
+            content_type="application/json",
+        )
+
+    _, demoted_resp = behind_open_transaction(
+        demote_under_tenant_lock, attempt_put, expect_waiter="blocks"
+    )
+    assert demoted_resp.status_code == 403, demoted_resp.content
+    assert demoted_resp.json()["code"] == ErrorCode.WORKSPACE_ADMIN_REQUIRED
+    demote_plant.refresh_from_db()
+    assert demote_plant.forecast_interval_minutes == 60
+    assert (
+        PlantEvent.objects.filter(
+            plant=demote_plant, action=PlantEventAction.FORECAST_INTERVAL_CHANGED
+        ).count()
+        == events_before
+    )
 
     # Foreign tenant receives 404.
     other = make_system(approved=True, label="foreign-interval")
@@ -294,28 +328,49 @@ def test_concurrent_interval_save_serializes_with_mail_preparation(
     system, _schedule = configured()
     facts = enroll_reminder(system, monkeypatch)
     plant = facts.plant
-    issue(facts, TODAY, MORNING, 50)
-    issue(facts, TOMORROW, MORNING, 75)
+    today_issue = issue(facts, TODAY, MORNING, 50)
+    tomorrow_issue = issue(facts, TOMORROW, MORNING, 75)
+    for item, target_day, power in ((today_issue, TODAY, 50.0), (tomorrow_issue, TOMORROW, 75.0)):
+        assert item.payloads is not None
+        hourly = deepcopy(item.payloads["60"])
+        start, end = local_day_bounds(target_day, "Europe/Istanbul")
+        step = timedelta(minutes=15)
+        quarter_payload = deepcopy(hourly)
+        quarter_payload["start"] = start.isoformat()
+        quarter_payload["end"] = end.isoformat()
+        quarter_payload["resolution_minutes"] = 15
+        quarter_payload["intervals"] = [
+            {
+                "start": (start + idx * step).isoformat(),
+                "end": (start + (idx + 1) * step).isoformat(),
+                "mean_power_mw": power if 36 <= idx < 44 else 0.0,
+                "energy_mwh": (power * 0.25) if 36 <= idx < 44 else 0.0,
+                "partial_energy_mwh": (power * 0.25) if 36 <= idx < 44 else 0.0,
+                "coverage_fraction": 1.0,
+                "complete": True,
+            }
+            for idx in range((end - start) // step)
+        ]
+        stored_again(item, payloads={"15": quarter_payload, "60": hourly})
+
     delivery_ids = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_ids[0])
 
     locked = Event()
-    release = Event()
-    writer_started = Event()
-    writer_done = Event()
+    writer_blocked = Event()
+    holder_pid: Queue[int] = Queue()
+    waiter_pid: Queue[int] = Queue()
 
     def hold_mail_lock() -> dict[str, Any]:
         close_old_connections()
         try:
             with transaction.atomic():
+                holder_pid.put(_backend_pid())
                 held = _locked_delivery(delivery.pk)
                 assert held is not None
                 locked.set()
-                assert writer_started.wait(timeout=10)
-                # Confirm the writer cannot commit while the Region row lock is held.
-                assert not writer_done.wait(timeout=0.15)
+                assert writer_blocked.wait(timeout=10)
                 prepared = compose(held, SLOT)
-                release.set()
                 return cast(dict[str, Any], prepared.context)
         finally:
             connections.close_all()
@@ -324,7 +379,7 @@ def test_concurrent_interval_save_serializes_with_mail_preparation(
         close_old_connections()
         try:
             assert locked.wait(timeout=10)
-            writer_started.set()
+            waiter_pid.put(_backend_pid())
             updated = set_plant_forecast_interval(
                 Member(system.member),
                 system.tenant.pk,
@@ -332,19 +387,39 @@ def test_concurrent_interval_save_serializes_with_mail_preparation(
                 plant.pk,
                 15,
             )
-            writer_done.set()
             return updated.forecast_interval_minutes
         finally:
             connections.close_all()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         mail_future = pool.submit(hold_mail_lock)
-        save_future = pool.submit(save_interval)
+        try:
+            assert locked.wait(timeout=10), mail_future.exception(timeout=0)
+            holder = holder_pid.get(timeout=5)
+            save_future = pool.submit(save_interval)
+            waiter = waiter_pid.get(timeout=5)
+            assert holder != waiter
+            deadline = time.monotonic() + 10
+            blocked = False
+            while not save_future.done():
+                if blocked := _waits_for(holder, waiter):
+                    break
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            assert blocked, "Expected interval save to block on the mail preparation lock."
+            assert not save_future.done()
+        finally:
+            writer_blocked.set()
         context = mail_future.result(timeout=15)
         saved_minutes = save_future.result(timeout=15)
 
-    assert release.is_set()
     assert context["resolution_minutes"] == 60
+    days = cast(list[dict[str, Any]], context["days"])
+    assert len(days) == 2
+    for day in days:
+        normal = cast(dict[str, Any], day["normal"])
+        assert normal["resolution_minutes"] == 60
+        assert len(normal["intervals"]) == 24
     assert saved_minutes == 15
     plant.refresh_from_db()
     assert plant.forecast_interval_minutes == 15

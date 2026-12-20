@@ -4,18 +4,31 @@ import { useEffect, useEffectEvent, useId, useRef } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, UnconfirmedError } from "@/lib/api/errors";
+import { unscaleDecimal } from "@/lib/format/number";
 import type { Vocabulary } from "@/lib/vocabulary";
 import { useFormat } from "@/lib/format/use-format";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
-import { revertOutcome } from "@/lib/production";
+import {
+    groupByLocalHour,
+    revertOutcome,
+    type RevertInterval,
+} from "@/lib/production";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
-import { useRevertOutcomeText } from "@/ui/revert-outcome";
+import { useGroupRemovalText, useRevertOutcomeText } from "@/ui/revert-outcome";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import type { EnergyUnit, Interval } from "./model";
+import {
+    hourTotalMwh,
+    intervalKey,
+    isQuarterInterval,
+    saveFailure,
+    type EnergyUnit,
+    type Interval,
+} from "./model";
 import {
     batchPreviewOutcomes,
+    canStage,
     effectiveRevertFor,
     fieldRefusals,
     needsBatchPreview,
@@ -26,6 +39,7 @@ import {
     type StagedChange,
 } from "./proposal";
 import type { Controls, Proposal, Screen, ScreenEvent } from "./screen";
+import styles from "./proposal-draft.module.css";
 
 type ProposalBody = {
     configuration_id: number;
@@ -37,6 +51,7 @@ type ProposalBody = {
 export function ProposalDraft({
     scope,
     configuration,
+    timezone,
     draft,
     controls,
     rows,
@@ -45,6 +60,8 @@ export function ProposalDraft({
     onEvent,
     onEdit,
     onRemove,
+    onRemoveGroup,
+    onGroupStageRevert,
     onReturn,
     onDiscard,
     onReload,
@@ -52,6 +69,7 @@ export function ProposalDraft({
 }: {
     scope: PlantScope;
     configuration: number;
+    timezone: string;
     draft: Proposal;
     controls: Controls;
     // The rows of the shown day.
@@ -62,6 +80,14 @@ export function ProposalDraft({
     onEvent: (event: ScreenEvent) => void;
     onEdit: (key: string) => void;
     onRemove: (key: string) => void;
+    onRemoveGroup: (
+        hour: Pick<Interval, "starts_at" | "ends_at">,
+        keys: readonly string[],
+    ) => void;
+    onGroupStageRevert: (
+        hour: Pick<Interval, "starts_at" | "ends_at">,
+        rows: readonly Interval[],
+    ) => void;
     onReturn: () => void;
     onDiscard: () => void;
     onReload: () => Promise<unknown>;
@@ -74,7 +100,13 @@ export function ProposalDraft({
     const units = usePlantUnits();
     const draftDay = format.day(draft.day);
     const label = useLabel();
+    const draftUnits = {
+        scale: draft.unit === "kWh" ? (1000 as const) : (1 as const),
+        hourly_decimals: draft.decimals,
+        energy: draft.unit,
+    };
     const revertText = useRevertOutcomeText(units);
+    const groupRemoval = useGroupRemovalText(draftUnits);
     const attempt = useAttempt<ProposalBody>();
     const headingId = useId();
     const heldId = useId();
@@ -209,6 +241,152 @@ export function ProposalDraft({
         }
     }
 
+    const stagedEnergyText = (
+        item: Extract<StagedChange, { action: "set" }>,
+    ) =>
+        item.preservedEnergyMwh !== undefined
+            ? format.hourlyQuantity(item.preservedEnergyMwh, draftUnits)
+            : format.hourlyQuantity(item.energy, {
+                  scale: 1,
+                  hourly_decimals: draft.decimals,
+                  energy: draft.unit,
+              });
+    const stagedEnergyMwh = (item: Extract<StagedChange, { action: "set" }>) =>
+        item.preservedEnergyMwh !== undefined
+            ? item.preservedEnergyMwh
+            : draft.unit === "kWh"
+              ? unscaleDecimal(item.energy, 1000)
+              : item.energy;
+
+    const hourBuckets = groupByLocalHour(items, timezone);
+    type HourBounds = (typeof hourBuckets)[number]["hour"];
+
+    const previewCoverageRefused =
+        batchPreview.status === "failed" &&
+        saveFailure(batchPreview.error).partialHourCoverage;
+    const sendCoverageRefused =
+        send.status === "failed" && saveFailure(send.error).partialHourCoverage;
+    const coverageRefused = previewCoverageRefused || sendCoverageRefused;
+    const stagedKeys = new Set(items.map((item) => item.key));
+    type CoverageOffer =
+        | {
+              kind: "revert";
+              hour: HourBounds;
+              rows: Interval[];
+          }
+        | {
+              kind: "set";
+              hour: HourBounds;
+              firstKey: string;
+          };
+    const coverageOffers: CoverageOffer[] = [];
+    if (coverageRefused && rows && !controls.away) {
+        for (const bucket of hourBuckets) {
+            if (!bucket.items.some(isQuarterInterval)) continue;
+            const hourRows = rows.filter((row) => {
+                const startMs = Date.parse(row.starts_at);
+                const endMs = Date.parse(row.ends_at);
+                return (
+                    startMs >= bucket.hour.startMs && endMs <= bucket.hour.endMs
+                );
+            });
+            if (bucket.items.every((item) => item.action === "revert")) {
+                const removable = hourRows.filter((row) =>
+                    canStage(row, "revert"),
+                );
+                if (
+                    removable.length >= 2 &&
+                    removable.some((row) => !stagedKeys.has(intervalKey(row)))
+                ) {
+                    coverageOffers.push({
+                        kind: "revert",
+                        hour: bucket.hour,
+                        rows: removable,
+                    });
+                }
+            } else {
+                const missingSettable = hourRows.filter(
+                    (row) =>
+                        !stagedKeys.has(intervalKey(row)) &&
+                        canStage(row, "set"),
+                );
+                if (missingSettable.length > 0) {
+                    coverageOffers.push({
+                        kind: "set",
+                        hour: bucket.hour,
+                        firstKey: intervalKey(missingSettable[0]!),
+                    });
+                }
+            }
+        }
+    }
+
+    const renderPlainItem = (item: StagedChange, quarter: boolean) => {
+        const interval = intervalLabel(item);
+        const refusal = refused(item);
+        const outcome =
+            item.action === "revert"
+                ? revertOutcome(
+                      effectiveRevertFor(item, items, batchPreview, draft.unit),
+                      item,
+                  )
+                : null;
+        return (
+            <li key={item.key}>
+                <span>
+                    <strong>{interval}</strong>{" "}
+                    {item.action === "set"
+                        ? `${stagedEnergyText(item)} · ${label("ObservationQuality", item.quality)}`
+                        : history("remove_correction")}
+                </span>
+                {item.action === "revert" && outcome && (
+                    <span className="fine">
+                        {revertText(outcome, intervalLabel)}
+                    </span>
+                )}
+                {controls.stale.has(item.key) && (
+                    <span className="field-error">
+                        {controls.held.has(item.key)
+                            ? t("stagedPending")
+                            : t("stagedChanged")}
+                    </span>
+                )}
+                {refusal && (
+                    <span className="field-error">{refusal.message}</span>
+                )}
+                <span className="button-group">
+                    <button
+                        className="button secondary"
+                        type="button"
+                        aria-label={t("editStagedInterval", {
+                            interval,
+                        })}
+                        disabled={!controls.editable.has(item.key)}
+                        onClick={() => onEdit(item.key)}
+                    >
+                        {t("editStaged")}
+                    </button>
+                    <button
+                        className="button secondary"
+                        type="button"
+                        aria-label={
+                            quarter
+                                ? t("takeOutOfRequestNamed", { interval })
+                                : t("removeStagedInterval", { interval })
+                        }
+                        disabled={!controls.remove}
+                        onClick={() => {
+                            onRemove(item.key);
+                            if (count > 1) heading.current?.focus();
+                        }}
+                    >
+                        {quarter ? t("takeOutOfRequest") : t("removeStaged")}
+                    </button>
+                </span>
+            </li>
+        );
+    };
+
     return (
         <section
             className="production-proposal"
@@ -233,98 +411,211 @@ export function ProposalDraft({
                 </Notice>
             )}
             <ul className="production-proposal-items">
-                {items.map((item) => {
-                    const interval = intervalLabel(item);
-                    const refusal = refused(item);
-                    const outcome =
-                        item.action === "revert"
+                {hourBuckets.flatMap((bucket) => {
+                    const hasQuarter = bucket.items.some(isQuarterInterval);
+                    if (!hasQuarter)
+                        return bucket.items.map((item) =>
+                            renderPlainItem(item, false),
+                        );
+                    if (bucket.items.length === 1)
+                        return [renderPlainItem(bucket.items[0]!, true)];
+                    const hourLabel = intervalLabel(bucket.hour);
+                    const bucketKeys = bucket.items.map((item) => item.key);
+                    const takeOutButton = (
+                        <button
+                            className="button secondary"
+                            type="button"
+                            aria-label={t("takeOutOfRequestNamed", {
+                                interval: hourLabel,
+                            })}
+                            disabled={!controls.remove}
+                            onClick={() => {
+                                onRemoveGroup(bucket.hour, bucketKeys);
+                                if (count > bucketKeys.length)
+                                    heading.current?.focus();
+                            }}
+                        >
+                            {t("takeOutOfRequest")}
+                        </button>
+                    );
+                    if (
+                        bucket.items.every((item) => item.action === "revert")
+                    ) {
+                        const seen = new Map<string, RevertInterval>();
+                        let allKnown = true;
+                        for (const item of bucket.items) {
+                            if (item.action !== "revert") continue;
+                            const resolved = effectiveRevertFor(
+                                item,
+                                items,
+                                batchPreview,
+                                draft.unit,
+                            );
+                            if (resolved == null) {
+                                allKnown = false;
+                                break;
+                            }
+                            for (const entry of resolved.intervals) {
+                                const entryKey = intervalKey(entry);
+                                if (!seen.has(entryKey))
+                                    seen.set(entryKey, entry);
+                            }
+                        }
+                        const restored = [...seen.values()].sort(
+                            (a, b) =>
+                                Date.parse(a.starts_at) -
+                                Date.parse(b.starts_at),
+                        );
+                        const outcome = allKnown
                             ? revertOutcome(
-                                  effectiveRevertFor(
-                                      item,
-                                      items,
-                                      batchPreview,
-                                      draft.unit,
-                                  ),
-                                  item,
+                                  { intervals: restored, token: "" },
+                                  bucket.hour,
                               )
                             : null;
-                    return (
-                        <li key={item.key}>
-                            <span>
-                                <strong>{interval}</strong>{" "}
-                                {item.action === "set"
-                                    ? `${
-                                          item.preservedEnergyMwh !== undefined
-                                              ? format.hourlyQuantity(
-                                                    item.preservedEnergyMwh,
-                                                    {
-                                                        scale:
-                                                            draft.unit === "kWh"
-                                                                ? 1000
-                                                                : 1,
-                                                        hourly_decimals:
-                                                            draft.decimals,
-                                                        energy: draft.unit,
-                                                    },
-                                                )
-                                              : format.hourlyQuantity(
-                                                    item.energy,
-                                                    {
-                                                        scale: 1,
-                                                        hourly_decimals:
-                                                            draft.decimals,
-                                                        energy: draft.unit,
-                                                    },
-                                                )
-                                      } · ${label("ObservationQuality", item.quality)}`
-                                    : history("remove_correction")}
-                            </span>
-                            {item.action === "revert" && outcome && (
-                                <span className="fine">
-                                    {revertText(outcome, intervalLabel)}
-                                </span>
-                            )}
-                            {controls.stale.has(item.key) && (
-                                <span className="field-error">
-                                    {controls.held.has(item.key)
-                                        ? t("stagedPending")
-                                        : t("stagedChanged")}
-                                </span>
-                            )}
-                            {refusal && (
-                                <span className="field-error">
-                                    {refusal.message}
-                                </span>
-                            )}
-                            <span className="button-group">
-                                <button
-                                    className="button secondary"
-                                    type="button"
-                                    aria-label={t("editStagedInterval", {
-                                        interval,
-                                    })}
-                                    disabled={!controls.editable.has(item.key)}
-                                    onClick={() => onEdit(item.key)}
-                                >
-                                    {t("editStaged")}
-                                </button>
-                                <button
-                                    className="button secondary"
-                                    type="button"
-                                    aria-label={t("removeStagedInterval", {
-                                        interval,
-                                    })}
-                                    disabled={!controls.remove}
-                                    onClick={() => {
-                                        onRemove(item.key);
-                                        if (count > 1) heading.current?.focus();
-                                    }}
-                                >
-                                    {t("removeStaged")}
-                                </button>
-                            </span>
-                        </li>
+                        const anyHeld = bucket.items.some((item) =>
+                            controls.held.has(item.key),
+                        );
+                        const anyStale = bucket.items.some((item) =>
+                            controls.stale.has(item.key),
+                        );
+                        const groupRefusals = [
+                            ...new Set(
+                                bucket.items
+                                    .map((item) => refused(item)?.message)
+                                    .filter((text): text is string =>
+                                        Boolean(text),
+                                    ),
+                            ),
+                        ];
+                        return [
+                            <li className={styles.hourCard} key={bucket.key}>
+                                <div className={styles.hourHeader}>
+                                    <span>
+                                        {groupRemoval.summary(
+                                            hourLabel,
+                                            bucket.items.length,
+                                            outcome,
+                                            intervalLabel,
+                                        )}
+                                    </span>
+                                    {takeOutButton}
+                                </div>
+                                {anyStale && (
+                                    <span className="field-error">
+                                        {anyHeld
+                                            ? t("stagedPending")
+                                            : t("stagedChanged")}
+                                    </span>
+                                )}
+                                {groupRefusals.map((message) => (
+                                    <span className="field-error" key={message}>
+                                        {message}
+                                    </span>
+                                ))}
+                            </li>,
+                        ];
+                    }
+                    const totalMwh = hourTotalMwh(
+                        bucket.hour.startMs,
+                        bucket.hour.endMs,
+                        bucket.items.map((item) => ({
+                            starts_at: item.starts_at,
+                            ends_at: item.ends_at,
+                            energy_mwh:
+                                item.action === "set"
+                                    ? stagedEnergyMwh(item)
+                                    : null,
+                            quality:
+                                item.action === "set" ? item.quality : null,
+                        })),
                     );
+                    return [
+                        <li className={styles.hourCard} key={bucket.key}>
+                            <div className={styles.hourHeader}>
+                                <span className={styles.hourTitle}>
+                                    <strong>{hourLabel}</strong>
+                                    {totalMwh != null && (
+                                        <span className={styles.hourTotal}>
+                                            {t("hourTotal")}:{" "}
+                                            {format.hourlyQuantity(
+                                                totalMwh,
+                                                draftUnits,
+                                            )}
+                                        </span>
+                                    )}
+                                </span>
+                                {takeOutButton}
+                            </div>
+                            <ul className={styles.quarterRows}>
+                                {bucket.items.map((item) => {
+                                    const interval = intervalLabel(item);
+                                    const refusal = refused(item);
+                                    return (
+                                        <li
+                                            className={styles.quarterRow}
+                                            key={item.key}
+                                        >
+                                            <span
+                                                className={styles.quarterLabel}
+                                            >
+                                                <span
+                                                    className={
+                                                        styles.quarterTime
+                                                    }
+                                                >
+                                                    {interval}
+                                                </span>
+                                                <span
+                                                    className={
+                                                        styles.quarterValue
+                                                    }
+                                                >
+                                                    {item.action === "set"
+                                                        ? item.quality ===
+                                                          "valid"
+                                                            ? stagedEnergyText(
+                                                                  item,
+                                                              )
+                                                            : `${stagedEnergyText(item)} · ${label("ObservationQuality", item.quality)}`
+                                                        : history(
+                                                              "remove_correction",
+                                                          )}
+                                                </span>
+                                            </span>
+                                            <button
+                                                className="button secondary"
+                                                type="button"
+                                                aria-label={t(
+                                                    "editStagedInterval",
+                                                    { interval },
+                                                )}
+                                                disabled={
+                                                    !controls.editable.has(
+                                                        item.key,
+                                                    )
+                                                }
+                                                onClick={() => onEdit(item.key)}
+                                            >
+                                                {t("editStaged")}
+                                            </button>
+                                            {controls.stale.has(item.key) && (
+                                                <span className="field-error">
+                                                    {controls.held.has(item.key)
+                                                        ? t("stagedPending")
+                                                        : t("stagedChanged")}
+                                                </span>
+                                            )}
+                                            {refusal && (
+                                                <span className="field-error">
+                                                    {refusal.message}
+                                                </span>
+                                            )}
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </li>,
+                    ];
                 })}
             </ul>
             <form
@@ -362,16 +653,18 @@ export function ProposalDraft({
                         {send.status !== "failed" && (
                             <WriteFailure error={batchPreview.error} />
                         )}
-                        <button
-                            className="button secondary"
-                            type="button"
-                            onClick={() => {
-                                onEvent({ type: "reloadPreview" });
-                                void onReload().catch(() => undefined);
-                            }}
-                        >
-                            {t("retryPreview")}
-                        </button>
+                        {!previewCoverageRefused && (
+                            <button
+                                className="button secondary"
+                                type="button"
+                                onClick={() => {
+                                    onEvent({ type: "reloadPreview" });
+                                    void onReload().catch(() => undefined);
+                                }}
+                            >
+                                {t("retryPreview")}
+                            </button>
+                        )}
                     </div>
                 )}
                 {send.status === "failed" &&
@@ -381,6 +674,30 @@ export function ProposalDraft({
                                 ` ${send.fields.general.join(" ")}`}
                         </WriteFailure>
                     )}
+                {coverageOffers.length > 0 && (
+                    <div className={styles.coverageOffers}>
+                        {coverageOffers.map((offer) => (
+                            <button
+                                key={intervalKey(offer.hour)}
+                                className="button secondary"
+                                type="button"
+                                disabled={sending}
+                                onClick={() =>
+                                    offer.kind === "revert"
+                                        ? onGroupStageRevert(
+                                              offer.hour,
+                                              offer.rows,
+                                          )
+                                        : onEdit(offer.firstKey)
+                                }
+                            >
+                                {t("addOtherQuarters", {
+                                    hour: intervalLabel(offer.hour),
+                                })}
+                            </button>
+                        ))}
+                    </div>
+                )}
                 {attempt.outstanding && (
                     <UnconfirmedNotice
                         repeatable={

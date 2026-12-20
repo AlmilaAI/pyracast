@@ -37,6 +37,7 @@ export function RetrospectiveSummary({
                                 rows,
                                 t("model_forecast_file"),
                                 value.forecast_basis,
+                                value.resolution_minutes,
                             )
                         }
                     />

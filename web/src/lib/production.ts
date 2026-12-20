@@ -1,3 +1,5 @@
+import { localHourBounds } from "./format/time";
+import { sumCompleteHour } from "./intervals";
 import type { components } from "./schema";
 export const QUALITIES = ["valid", "outage", "curtailed", "invalid"] as const;
 export type Quality = (typeof QUALITIES)[number];
@@ -13,6 +15,92 @@ type Interval = components["schemas"]["ProductionIntervalOutput"];
 export type RevertInterval = components["schemas"]["RevertIntervalOutput"];
 type RevertOutcomeValue = components["schemas"]["RevertOutcomeOutput"];
 export type ProductionSource = "settlement" | "provisional" | "manual";
+
+type Bounds = Pick<Interval, "starts_at" | "ends_at">;
+const QUARTER_MS = 15 * 60_000;
+
+export function intervalKey(row: Bounds) {
+    return `${row.starts_at}/${row.ends_at}`;
+}
+
+export function isQuarterInterval(row: Bounds): boolean {
+    return Date.parse(row.ends_at) - Date.parse(row.starts_at) === QUARTER_MS;
+}
+
+type TiledReading = {
+    starts_at: string;
+    ends_at: string;
+    energy_mwh: number | null;
+    quality?: string | null;
+};
+
+export function groupByLocalHour<T extends Bounds>(
+    items: readonly T[],
+    timeZone: string,
+): {
+    key: string;
+    hour: {
+        starts_at: string;
+        ends_at: string;
+        startMs: number;
+        endMs: number;
+    };
+    items: T[];
+}[] {
+    const byHour = new Map<
+        string,
+        {
+            key: string;
+            hour: {
+                starts_at: string;
+                ends_at: string;
+                startMs: number;
+                endMs: number;
+            };
+            items: T[];
+        }
+    >();
+    for (const item of items) {
+        const hour = localHourBounds(item.starts_at, timeZone) ?? {
+            starts_at: item.starts_at,
+            ends_at: item.ends_at,
+            startMs: Date.parse(item.starts_at),
+            endMs: Date.parse(item.ends_at),
+        };
+        const key = intervalKey(hour);
+        const bucket = byHour.get(key);
+        if (bucket) bucket.items.push(item);
+        else byHour.set(key, { key, hour, items: [item] });
+    }
+    return [...byHour.values()]
+        .map((group) => ({
+            ...group,
+            items: [...group.items].sort(
+                (a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at),
+            ),
+        }))
+        .sort((a, b) => a.hour.startMs - b.hour.startMs);
+}
+
+export function hourTotalMwh(
+    hourStartMs: number,
+    hourEndMs: number,
+    slices: readonly TiledReading[],
+): number | null {
+    return sumCompleteHour(slices, hourStartMs, hourEndMs, {
+        startOf: (slice) => Date.parse(slice.starts_at),
+        endOf: (slice) => Date.parse(slice.ends_at),
+        valueOf: (slice) =>
+            slice.energy_mwh == null || slice.quality === "invalid"
+                ? null
+                : slice.energy_mwh,
+        sum: (values) =>
+            values.reduce(
+                (totalWh, value) => totalWh + Math.round(value * 1e6),
+                0,
+            ) / 1e6,
+    }).total;
+}
 
 export type RevertOutcome =
     | { kind: "earlier_entered"; energy: number }

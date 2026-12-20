@@ -1,0 +1,68 @@
+:global(.production-proposal-items) .hourCard {
+    display: grid;
+    gap: var(--space-2);
+    width: 100%;
+    padding: var(--space-2-5) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--white);
+    min-width: 0;
+}
+.hourHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-variant-numeric: tabular-nums;
+}
+.hourTitle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-2);
+}
+.hourTotal {
+    font-size: 13px;
+    color: var(--muted);
+}
+.quarterRows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--space-1);
+    border-top: 1px solid var(--line);
+    padding-top: var(--space-1-5);
+}
+:global(.production-proposal-items) .quarterRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-2);
+    width: 100%;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+}
+.quarterLabel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-2);
+    font-size: 14px;
+}
+.quarterTime {
+    color: var(--muted);
+    white-space: nowrap;
+}
+.quarterValue {
+    font-weight: 600;
+    white-space: nowrap;
+}
+.coverageOffers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block: var(--space-2) var(--space-3);
+}
