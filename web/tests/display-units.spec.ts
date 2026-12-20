@@ -758,10 +758,15 @@ for (const { language, width, height } of MATRIX) {
         await editBtn.click();
         await energyInput.fill("1.200");
         await saveBtn.click();
+        await expect(page.locator(".field-dot-warning")).toContainText(
+            tr
+                ? "1.200 içindeki noktayı kontrol edin: 1200 kWh için noktayı kaldırın."
+                : "Check the dot in 1.200: remove it for 1200 kWh.",
+        );
         const warningButtons = page.locator(".field-dot-warning button");
         await expect(warningButtons).toHaveCount(1);
         await expect(warningButtons.nth(0)).toHaveText(
-            tr ? "1.200 kWh kullan" : "Use 1,200 kWh",
+            tr ? "1200 kWh kullan" : "Use 1200 kWh",
         );
         await expect(reloadBtn).toHaveCount(0);
         expect(submittedBodies).toHaveLength(1);
@@ -783,11 +788,11 @@ for (const { language, width, height } of MATRIX) {
             await saveBtn.click();
             await expect(
                 page.getByText(
-                    /Check the comma in 1,200: remove it for 1,200 kWh\./,
+                    /Check the comma in 1,200: remove it for 1200 kWh\./,
                 ),
             ).toBeVisible();
             await expect(reloadBtn).toHaveCount(0);
-            await page.getByRole("button", { name: "Use 1,200 kWh" }).click();
+            await page.getByRole("button", { name: "Use 1200 kWh" }).click();
             await expect(energyInput).toHaveValue("1200");
 
             await energyInput.fill("123.45");
@@ -882,9 +887,15 @@ test("production editor in Turkish sends 1200 kWh after choosing the whole-numbe
 
     await energyInput.fill("1.200");
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    await expect(
+        page.getByText(
+            "1.200 içindeki noktayı kontrol edin: 1200 kWh için noktayı kaldırın.",
+            { exact: true },
+        ),
+    ).toBeVisible();
     const warningButtons = page.locator(".field-dot-warning button");
     await expect(warningButtons).toHaveCount(1);
-    await expect(warningButtons.nth(0)).toHaveText("1.200 kWh kullan");
+    await expect(warningButtons.nth(0)).toHaveText("1200 kWh kullan");
     await expect(
         page.getByRole("button", { name: "Güncel değerleri yükle" }),
     ).toHaveCount(0);
@@ -2720,7 +2731,12 @@ test("production editor reformats untouched energy on same-unit tier change and 
     await input.fill("1.200");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
-        page.getByRole("button", { name: "Use 1,200 kWh", exact: true }),
+        page.getByText("Check the dot in 1.200: remove it for 1200 kWh.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Use 1200 kWh", exact: true }),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: /Use 1\.2/ })).toHaveCount(0);
 
@@ -2784,8 +2800,14 @@ test("separator prompts format both choices with fixed decimals on 30 kW TR and 
     await expect(inputTr).toHaveValue("24,0");
     await inputTr.fill("1.200");
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();
+    await expect(
+        page.getByText(
+            "1.200 içindeki noktayı kontrol edin: 1200,0 kWh için noktayı kaldırın ya da 1,2 kWh olarak onaylayın.",
+            { exact: true },
+        ),
+    ).toBeVisible();
     const trButtons = page.locator(".field-dot-warning button");
-    await expect(trButtons.nth(0)).toHaveText("1.200,0 kWh kullan");
+    await expect(trButtons.nth(0)).toHaveText("1200,0 kWh kullan");
     await expect(trButtons.nth(1)).toHaveText("1,2 kWh kullan");
     await trButtons.nth(1).click();
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();
@@ -2842,8 +2864,14 @@ test("separator prompts format both choices with fixed decimals on 30 kW TR and 
     ).toBeVisible();
     await inputEn.fill("1,500");
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText(
+            "Check the comma in 1,500: remove it for 1500.000 MWh, or confirm 1.500 MWh.",
+            { exact: true },
+        ),
+    ).toBeVisible();
     const enButtons = page.locator(".field-dot-warning button");
-    await expect(enButtons.nth(0)).toHaveText("Use 1,500.000 MWh");
+    await expect(enButtons.nth(0)).toHaveText("Use 1500.000 MWh");
     await expect(enButtons.nth(1)).toHaveText("Use 1.500 MWh");
     await inputEn.fill("1.234");
     await page.getByRole("button", { name: "Save", exact: true }).click();

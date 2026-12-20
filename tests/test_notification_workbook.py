@@ -508,7 +508,7 @@ def test_a_very_long_name_of_wide_letters_stops_at_the_tallest_row() -> None:
     assert _title_height("Ova", "W" * 2000) == 409
 
 
-def test_values_keep_full_precision_and_a_missing_value_is_never_zero() -> None:
+def test_workbook_cells_round_to_display_decimals_and_a_missing_value_is_never_zero() -> None:
     precise = _day(TODAY, 1234567.891234, intervals=(_interval(10, 1234.5678912),))
     sheet = _sheet(_report(precise, _day(TOMORROW, None, coverage=0)))
     assert sheet["C10"].value == 1234567.89
