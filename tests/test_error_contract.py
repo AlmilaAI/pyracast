@@ -947,6 +947,12 @@ CASES: dict[str, Case] = {
             contact="info@pyracast.app",
         ),
     ),
+    "outage_update_confirmation_required": Case(
+        409,
+        "This change updates forecasts across more than 31 days. Confirm to save.",
+        "Bu değişiklik 31 günden fazla günün tahminini güncelliyor. Kaydetmek için onaylay\u0131n.",
+        domain("ConflictError", "outage_update_confirmation_required"),
+    ),
 }
 
 

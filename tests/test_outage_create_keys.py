@@ -167,7 +167,7 @@ def test_the_direct_create_declares_its_conflict_with_the_error_body() -> None:
     conflict = json.loads(output.getvalue())["paths"][path]["post"]["responses"]["409"]
 
     assert conflict["content"]["application/json"]["schema"] == {
-        "$ref": "#/components/schemas/Error"
+        "$ref": "#/components/schemas/IncidentConflict"
     }
 
 

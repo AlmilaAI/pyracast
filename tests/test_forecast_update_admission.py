@@ -10,12 +10,6 @@ from pyracast import update_clock
 from pyracast.background import admission
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.collection_models import MeterRequirement, RequirementState
-from pyracast.metering.models import (
-    EpiasCollectionJob,
-    EpiasJobStatus,
-    ScheduleDiscoveryJob,
-)
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
@@ -57,18 +51,21 @@ def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_be
     for day in HISTORY_DAYS:
         rp.meters(day, kind="realtime_generation", value="20")
     rp.morning(LIVE_SLOT)
+    rp.connection.enabled = False
+    rp.connection.save(update_fields=("enabled",))
 
-    # Occupy the ordinary background slot with a running ProductionImportJob and save an outage.
+    # Save an outage before QUIET_BEFORE (05:35 UTC) and occupy the ordinary background slot.
+    pre_quiet = datetime(2026, 11, 28, 5, 35, tzinfo=UTC)
     now = datetime(2026, 11, 28, 5, 50, tzinfo=UTC)
     today_start, _ = local_day_bounds(LIVE_SLOT.date(), rp.system.region.timezone)
     rp.outage(
         today_start,
         None,
-        recorded_at=now - timedelta(minutes=1),
+        recorded_at=pre_quiet - timedelta(minutes=1),
         effect="reduced_capacity",
         panels_mw=60.0,
     )
-    rp.at(now)
+    rp.at(pre_quiet)
     ProductionImportJob.objects.create(
         plant=rp.plant,
         configuration=rp.configuration,
@@ -84,7 +81,7 @@ def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_be
         status=ProductionImportJobStatus.ANALYSING,
         cutoff_at=now,
         expires_at=now + timedelta(hours=24),
-        available_at=now,
+        available_at=pre_quiet,
         lease_token=uuid4(),
         lease_expires_at=now + timedelta(minutes=5),
     )
@@ -92,48 +89,33 @@ def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_be
     broker = StubBroker()
     actors = register_actors(broker)
 
-    # While live Solcast/EPİAŞ bindings schedule live jobs during the cycle, live_work_open blocks
-    # the forward lane cleanly.
+    # Reconcile at 05:35 UTC (QUIET_BEFORE): forward lane must yield even with no live work open.
+    CollectionJob.objects.update(
+        status=CollectionJobStatus.SUCCEEDED,
+        lease_token=None,
+        lease_expires_at=None,
+    )
+    reconcile_forecast_updates(pre_quiet)
+    assert live_work_open(pre_quiet) is False
+    assert (
+        dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=pre_quiet) == 0
+    )
+
+    # Advance to 05:50 UTC (QUIET_AFTER): while live collection work is open, forward lane yields.
+    rp.at(now)
     dispatch_cycle(actors, now)
     assert live_work_open(now) is True
     forward_states = list(state_model.objects.filter(plant=rp.plant, lane="forward"))
     assert forward_states
     assert all(s.dispatched_at is None for s in forward_states)
 
-    # Once the morning's live collection/metering jobs have finished:
+    # Once live collection jobs finish, forward lane dispatches during QUIET_AFTER beside import.
     CollectionJob.objects.update(
         status=CollectionJobStatus.SUCCEEDED,
         lease_token=None,
         lease_expires_at=None,
     )
-    EpiasCollectionJob.objects.update(
-        status=EpiasJobStatus.SUCCEEDED,
-        lease_token=None,
-        lease_expires_at=None,
-    )
-    MeterRequirement.objects.update(
-        status=RequirementState.COMPLETE,
-        lease_token=None,
-        lease_expires_at=None,
-    )
-    ScheduleDiscoveryJob.objects.update(
-        status=EpiasJobStatus.SUCCEEDED,
-        lease_token=None,
-        lease_expires_at=None,
-    )
-    rp.connection.enabled = False
-    rp.connection.save(update_fields=("enabled",))
     assert live_work_open(now) is False
-
-    # In QUIET_BEFORE (05:35 UTC), the forward lane yields even with no live work open.
-    pre_quiet = datetime(2026, 11, 28, 5, 35, tzinfo=UTC)
-    rp.at(pre_quiet)
-    assert (
-        dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=pre_quiet) == 0
-    )
-
-    # At 05:50 UTC (QUIET_AFTER), forward lane dispatches while ordinary background is busy.
-    rp.at(now)
     reconcile_forecast_updates(now)
     dispatch_cycle(actors, now)
     forward_states = list(state_model.objects.filter(plant=rp.plant, lane="forward"))

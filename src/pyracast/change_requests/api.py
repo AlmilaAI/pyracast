@@ -143,7 +143,8 @@ class ApproveView(RequestView):
                 **data.validated_data,
             )
             summary = request_summary(access_of(request._request), tenant_id, approved)
-            summary["forecast_update"] = receipts[0] if receipts else None
+            if receipts:
+                summary["forecast_update"] = receipts[0]
         return Response(ChangeRequestSummaryOutput(summary).data)
 
 

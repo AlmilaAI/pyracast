@@ -30,6 +30,7 @@ ENVELOPE = {
     "plant_name",
     "forecast_basis",
     "assumed_state",
+    "forecast_update",
     "forecast_reasons",
     "plant_id",
     "date",

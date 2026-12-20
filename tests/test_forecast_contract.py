@@ -29,6 +29,7 @@ def test_the_comparison_schema_types_reasons_without_exposing_selection_rules() 
         "invalid_forecast_data",
         "incomplete_or_invalid_day",
         "production_not_in_yet",
+        "outage_impact_unknown",
     }
     assert "rule" not in day
 
