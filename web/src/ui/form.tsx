@@ -238,6 +238,7 @@ export function Field({
     type?: string;
     defaultValue?: string | number;
     value?: string;
+    disabled?: boolean;
     required?: boolean;
     min?: number | string;
     max?: number | string;

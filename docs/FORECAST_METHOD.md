@@ -23,6 +23,9 @@ data a forecast is issued is in [flows/forecast-issuance.md](flows/forecast-issu
   ([forecast-issuance.md](flows/forecast-issuance.md)).
 - Days are plant-local, so daylight-saving days have 23 or 25 hours, and the plant facts in force apply per
   day.
+- Four intervals stay independent: each stored measurement row carries its own interval (`15`, `30` or `60`
+  minutes), forecast delivery follows the plant's interval (`60` minutes today, `15` minutes to come), the
+  forecast method calculates hourly, and market periods follow the published contract.
 - The DC per day is the capacity in service: the capacity rows scaled by the recorded partial outages of that
   day (`pyracast.incidents.capacity_in_service`), carried by the input builder, not by the method. Meter
   hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage

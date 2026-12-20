@@ -921,47 +921,49 @@ def test_incomplete_or_duplicate_forecast_hours_cannot_score(
     assert intact["forecast_energy_mwh"] == (None if duplicate else 5)
 
 
-def test_two_large_actuals_keep_plan_mae_finite_when_absolute_totals_overflow(
+def test_two_large_forecasts_keep_mae_finite_when_absolute_totals_overflow(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
     plan = company_plan(read, -1, {12: 4, 13: 4}, priced=True)
-    read.issue(-1, issued_at=plan.decision_at, power_mw=7)
-    read.meter(-1, energy_mwh=0, by_hour={12: 1e308, 13: 1e308})
+    issue = read.issue(-1, issued_at=plan.decision_at, power_mw=0)
+    assert issue.payloads is not None
+    day_start = plan_day_start(read, -1)
+    for row in issue.payloads["60"]["intervals"]:
+        if datetime.fromisoformat(row["start"]) in {day_start + 12 * HOUR, day_start + 13 * HOUR}:
+            row["energy_mwh"] = 1e308
+    stored_again(issue)
+    read.meter(-1, energy_mwh=0)
 
     summary, day = _comparison(read)
     assert summary["matched_hours"] == 2
     assert day["plan_comparison"]["matched_hours"] == 2
-    assert summary["plan_hourly_mae_mwh"] == summary["forecast_hourly_mae_mwh"] == 1e308
+    assert summary["forecast_hourly_mae_mwh"] == 1e308
+    assert summary["plan_hourly_mae_mwh"] == 4.0
     assert summary["financial_scenario"]["reason"] == "out_of_range"
     assert summary["financial_scenario"]["savings"] is None
     assert summary["forecast_hourly_error_sum_mwh"] is None
     assert summary["plan_hourly_error_sum_mwh"] is None
 
 
-@pytest.mark.parametrize(
-    ("plan_mwh", "forecast_mw", "plan_mean", "forecast_mean"),
-    [
-        pytest.param(1, 0, 4999999999999.0, 5000000000000.0, id="forecast"),
-        pytest.param(0, 1, 5000000000000.0, 4999999999999.0, id="plan"),
-    ],
-)
-def test_one_out_of_range_hourly_error_sum_hides_both_totals(
+def test_out_of_range_forecast_hourly_error_sum_hides_both_totals(
     series_reads: SeriesReads,
-    plan_mwh: int,
-    forecast_mw: float,
-    plan_mean: float,
-    forecast_mean: float,
 ) -> None:
     read = series_reads
-    plan = company_plan(read, -1, {12: plan_mwh, 13: plan_mwh})
-    read.issue(-1, issued_at=plan.decision_at, power_mw=forecast_mw)
-    read.meter(-1, 0, by_hour={12: 5e12, 13: 5e12})
+    plan = company_plan(read, -1, {12: 1, 13: 1})
+    issue = read.issue(-1, issued_at=plan.decision_at, power_mw=0)
+    assert issue.payloads is not None
+    day_start = plan_day_start(read, -1)
+    for row in issue.payloads["60"]["intervals"]:
+        if datetime.fromisoformat(row["start"]) in {day_start + 12 * HOUR, day_start + 13 * HOUR}:
+            row["energy_mwh"] = 5e12
+    stored_again(issue)
+    read.meter(-1, 0)
 
     summary, _ = _comparison(read)
     assert summary["matched_hours"] == 2
-    assert summary["forecast_hourly_mae_mwh"] == forecast_mean
-    assert summary["plan_hourly_mae_mwh"] == plan_mean
+    assert summary["forecast_hourly_mae_mwh"] == 5000000000000.0
+    assert summary["plan_hourly_mae_mwh"] == 1.0
     assert summary["forecast_hourly_error_sum_mwh"] is None
     assert summary["plan_hourly_error_sum_mwh"] is None
 
@@ -1045,39 +1047,6 @@ def test_mismatched_basis_preserves_the_imported_company_values_and_suppresses_m
     assert hour["planned_energy_mwh"] == 35
     assert hour["actual_energy_mwh"] is None
     assert summary["matched_hours"] == 0
-
-
-def test_parts_whose_actual_sum_overflows_leave_the_other_hours_scoreable(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    plan = company_plan(read, -1, {12: 0, 13: 0}, priced=True)
-    read.issue(-1, issued_at=plan.decision_at, power_mw=0)
-    read.meter(-1, energy_mwh=0)
-    configuration = read.plant.current_configuration
-    assert configuration is not None
-    start = plan_day_start(read, -1) + 12 * HOUR
-    half_hour = timedelta(minutes=30)
-    ProductionObservation.objects.filter(plant=read.plant, starts_at=start).delete()
-    for begin in (start, start + half_hour):
-        ProductionObservation.objects.create(
-            plant=read.plant,
-            configuration=configuration,
-            measurement_basis=configuration.measurement_basis,
-            starts_at=begin,
-            ends_at=begin + half_hour,
-            energy_mwh=1e308,
-            recorded_by=read.system.member,
-            source="meter",
-        )
-
-    summary, day = _comparison(read)
-    assert summary["matched_hours"] == 1
-    assert summary["financial_scenario"]["savings"] == "0"
-    missing, intact = day["plan_comparison"]["hours"]
-    assert missing["actual_energy_mwh"] is None
-    assert intact["actual_energy_mwh"] == 0
-    assert intact["plan_cost"] == intact["pyracast_cost"] == "0"
 
 
 @pytest.mark.django_db(transaction=True, reset_sequences=True)

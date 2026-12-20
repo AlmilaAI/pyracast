@@ -17,6 +17,7 @@ from pyracast.plants.forecasting import (
 )
 from pyracast.plants.incident_forecasts import incident_scenario, with_calibration_evidence
 from pyracast.plants.incident_policy import exclusions_changed
+from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import ForecastIssuance, Plant, PlantConfiguration
 from pyracast.plants.transfer import transfer_model
@@ -130,7 +131,7 @@ def _prepare_for_configuration(
                 ),
                 evidence_changed,
             )
-            for resolution in (30, 60)
+            for resolution in (DEFAULT_FORECAST_INTERVAL_MINUTES,)
         }
         scenarios = {
             resolution: incident_scenario(
@@ -158,7 +159,7 @@ def _prepare_for_configuration(
                 target_date=day,
                 cutoff_at=cutoff,
                 calibration_id=calibration.pk if calibration else None,
-                model_version=cast(str, payloads["30"]["model_version"]),
+                model_version=cast(str, payloads["60"]["model_version"]),
                 factor=factor,
                 payloads=payloads,
                 outage_scenarios=scenarios,

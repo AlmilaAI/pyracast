@@ -1,6 +1,7 @@
 import logging
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -287,11 +288,13 @@ def test_history_api_validates_bounds_and_tenant_scope(monkeypatch: pytest.Monke
         {"end_date": "2026-11-01"},
         {"start_date": "2026-11-08", "end_date": "2026-11-07"},
         {"start_date": "2026-10-01", "end_date": "2026-11-08"},
-        {"resolution_minutes": "15"},
+        {"resolution_minutes": "20"},
     ):
         assert client.get(url, query).status_code == 400
     with pytest.raises(ValidationError):
-        production_history(plant, resolution_minutes=15)
+        production_history(plant, resolution_minutes=20)
+    with pytest.raises(ValidationError):
+        production_history(plant, resolution_minutes=True)
     other = Tenant.objects.create(name="Other")
     user = User.objects.create_user(username="other")
     Membership.objects.create(tenant=other, user=user)
@@ -418,3 +421,191 @@ def test_current_incomplete_day_does_not_become_available(monkeypatch: pytest.Mo
     source.collected_at = source.available_at = NOW
     stored_again(source)
     assert available_date_bounds(configuration, NOW) == (None, None)
+
+
+def _seed_observations(
+    system: System,
+    plant: Plant,
+    rows: list[tuple[datetime, datetime, float]],
+) -> list[ProductionObservation]:
+    configuration = plant.current_configuration
+    assert configuration is not None
+    return ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
+            code_run=configuration.code_run,
+            starts_at=begin,
+            ends_at=finish,
+            energy_mwh=energy,
+            recorded_by=system.member,
+            source="meter",
+        )
+        for begin, finish, energy in rows
+    )
+
+
+def test_production_reads_support_15_30_60_sum_complete_only_and_preserve_native_ui(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    q = timedelta(minutes=15)
+    _seed_observations(
+        system,
+        plant,
+        [
+            (start, start + q, 0.1),
+            (start + q, start + 2 * q, 0.2),
+            (start + 2 * q, start + 3 * q, 0.3),
+            (start + 3 * q, start + 4 * q, 0.4),
+            (start + 4 * q, start + 5 * q, 0.5),
+            (start + 5 * q, start + 6 * q, 0.5),
+            (start + 6 * q, start + 7 * q, 0.5),
+        ],
+    )
+    client = Client()
+    client.force_login(system.member)
+    url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/"
+    )
+
+    resp_15 = client.get(
+        url,
+        {"start_date": DAY.isoformat(), "end_date": DAY.isoformat(), "resolution_minutes": "15"},
+    )
+    assert resp_15.status_code == 200, resp_15.content
+    body_15 = resp_15.json()
+    assert body_15["resolution_minutes"] == 15
+    assert len(body_15["intervals"]) == 96
+    assert all(
+        datetime.fromisoformat(row["ends_at"]) - datetime.fromisoformat(row["starts_at"]) == q
+        for row in body_15["intervals"]
+    )
+    assert [
+        row["effective"]["energy_mwh"] if row["effective"] else None
+        for row in body_15["intervals"][:8]
+    ] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.5, 0.5, None]
+
+    grid_30 = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
+    assert grid_30["resolution_minutes"] == 30
+    assert len(grid_30["intervals"]) == 48
+    assert grid_30["intervals"][0]["effective"]["energy_mwh"] == 0.3
+    assert grid_30["intervals"][1]["effective"]["energy_mwh"] == 0.7
+    assert grid_30["intervals"][2]["effective"]["energy_mwh"] == 1.0
+    assert grid_30["intervals"][3]["effective"] is None
+
+    grid_60 = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=60)
+    assert grid_60["resolution_minutes"] == 60
+    assert len(grid_60["intervals"]) == 24
+    assert grid_60["intervals"][0]["effective"]["energy_mwh"] == 1.0
+    assert grid_60["intervals"][1]["effective"] is None
+
+    native = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    assert len(native["intervals"]) == 96
+    assert all(row["ends_at"] - row["starts_at"] == q for row in native["intervals"])
+    assert [
+        row["effective"]["energy_mwh"] if row["effective"] else None
+        for row in native["intervals"][:8]
+    ] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.5, 0.5, None]
+
+
+def test_production_grid_refuses_finer_view_than_effective_stored_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.production_changes import edit, revert_token, write
+
+    system, plant = make_plant(monkeypatch)
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    client = Client()
+    client.force_login(system.member)
+    url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/"
+    )
+    query = {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()}
+
+    for minutes in ("15", "30", "60"):
+        empty_resp = client.get(url, {**query, "resolution_minutes": minutes})
+        assert empty_resp.status_code == 200, (minutes, empty_resp.content)
+
+    hour_id = write(system, plant, [edit(start, 4.0)])["ids"][0]
+    for finer in (15, 30):
+        resp = client.get(url, {**query, "resolution_minutes": str(finer)})
+        assert resp.status_code == 400
+        assert resp.json()["code"] == "invalid_request"
+        with pytest.raises(ValidationError):
+            production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=finer)
+    assert client.get(url, {**query, "resolution_minutes": "60"}).status_code == 200
+
+    write(
+        system,
+        plant,
+        [
+            edit(
+                start,
+                revision_id=hour_id,
+                action="revert",
+                expected_revert_token=revert_token(plant, start),
+            )
+        ],
+    )
+    q = timedelta(minutes=15)
+    _seed_observations(
+        system,
+        plant,
+        [(start + idx * q, start + (idx + 1) * q, 1.0) for idx in range(4)],
+    )
+    superseded_resp = client.get(url, {**query, "resolution_minutes": "15"})
+    assert superseded_resp.status_code == 200, superseded_resp.content
+    assert superseded_resp.json()["intervals"][0]["effective"]["energy_mwh"] == 1.0
+
+    other_day = DAY - timedelta(days=1)
+    other_start, _ = local_day_bounds(other_day, system.binding.timezone)
+    _seed_observations(system, plant, [(other_start, other_start + timedelta(minutes=30), 2.0)])
+    other_query = {"start_date": other_day.isoformat(), "end_date": other_day.isoformat()}
+    assert client.get(url, {**other_query, "resolution_minutes": "15"}).status_code == 400
+    with pytest.raises(ValidationError):
+        production_history(plant, start_date=other_day, end_date=other_day, resolution_minutes=15)
+    assert client.get(url, {**other_query, "resolution_minutes": "30"}).status_code == 200
+    assert client.get(url, {**other_query, "resolution_minutes": "60"}).status_code == 200
+
+
+@pytest.mark.parametrize(("day", "quarters"), [(date(2026, 3, 29), 92), (date(2026, 10, 25), 100)])
+def test_dst_quarter_production_history_emits_92_and_100_intervals_with_midnight_boundary(
+    monkeypatch: pytest.MonkeyPatch, day: date, quarters: int
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    zone = "Europe/Berlin"
+    system.binding.timezone = zone
+    system.binding.save(update_fields=("timezone",))
+    Region.objects.filter(pk=system.region.pk).update(timezone=zone)
+    PlantConfiguration.objects.filter(plant=plant).update(timezone=zone)
+    plant.refresh_from_db()
+
+    start, end = local_day_bounds(day, zone)
+    q = timedelta(minutes=15)
+    previous_tail = (start - q, start, 9.0)
+    day_rows = [(start + index * q, start + (index + 1) * q, 0.25) for index in range(quarters)]
+    next_head = (end, end + q, 7.0)
+    _seed_observations(system, plant, [previous_tail, *day_rows, next_head])
+
+    result = production_history(plant, start_date=day, end_date=day, resolution_minutes=15)
+    assert result["resolution_minutes"] == 15
+    rows = result["intervals"]
+    assert len(rows) == quarters
+    assert rows[0]["starts_at"] == start
+    assert rows[-1]["ends_at"] == end
+    assert len({row["starts_at"] for row in rows}) == quarters
+    assert all(left["ends_at"] == right["starts_at"] for left, right in pairwise(rows))
+    assert all(row["effective"]["energy_mwh"] == 0.25 for row in rows)
+    assert result["days"][0]["complete"] is True
+    assert result["days"][0]["total_mwh"] == quarters * 0.25
+
+    previous_day = day - timedelta(days=1)
+    previous = production_history(
+        plant, start_date=previous_day, end_date=previous_day, resolution_minutes=15
+    )
+    assert previous["intervals"][-1]["starts_at"] == start - q
+    assert previous["intervals"][-1]["ends_at"] == start
+    assert previous["intervals"][-1]["effective"]["energy_mwh"] == 9.0

@@ -154,6 +154,19 @@ def validate_batch(unit: str, count: int) -> None:
         raise ValidationError(gettext("Save 1 to 2,000 values at a time."))
 
 
+def canonical_energy_mwh(value: Decimal, unit: str) -> tuple[Decimal, Decimal]:
+    if unit not in {"MWh", "kWh"}:
+        raise ValidationError(UNEXPECTED)
+    if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+        raise ValidationError(gettext("Enter zero or a positive number."))
+    try:
+        raw_mwh = interval_energy_to_mwh(value, cast(EnergyInputUnit, unit))
+        quantized_mwh = quantize_energy_mwh(raw_mwh)
+    except ValueError as exc:
+        raise ValidationError(gettext("This value is too large.")) from exc
+    return raw_mwh, quantized_mwh
+
+
 def _normalize_with_raw(
     observation: ObservationInput,
     unit: str,
@@ -171,19 +184,12 @@ def _normalize_with_raw(
         allowed_minutes=allowed_intervals,
         check_alignment=check_alignment,
     )
-    value = observation.energy
-    if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
-        raise ValidationError(gettext("Enter zero or a positive number."))
+    raw_mwh, quantized_mwh = canonical_energy_mwh(observation.energy, unit)
     if observation.quality not in ObservationQuality.values:
         raise ValidationError(UNEXPECTED)
     source = observation.source.strip()
     if not source or len(source) > 200:
         raise ValidationError(UNEXPECTED)
-    try:
-        raw_mwh = interval_energy_to_mwh(value, cast(EnergyInputUnit, unit))
-        quantized_mwh = quantize_energy_mwh(raw_mwh)
-    except ValueError as exc:
-        raise ValidationError(gettext("This value is too large.")) from exc
     return start, end, raw_mwh, quantized_mwh, observation.quality, source
 
 
@@ -263,14 +269,12 @@ def _effective_energy_mwh(
     effective: list[Measurement], start: datetime, end: datetime
 ) -> Decimal | None:
     contained = [row for row in effective if row.starts_at >= start and row.ends_at <= end]
-    if len(contained) == 1 and contained[0].starts_at == start and contained[0].ends_at == end:
-        return quantize_energy_mwh(Decimal(repr(contained[0].energy_mwh)))
     if tile_exact(contained, start, end) is None or any(
         row.quality == "invalid" for row in contained
     ):
         return None
     total = sum_tiled_energy(row.energy_mwh for row in contained)
-    if total is None or total >= float(ENERGY_MAX_MWH):
+    if total >= float(ENERGY_MAX_MWH):
         return None
     return quantize_energy_mwh(Decimal(repr(total)))
 

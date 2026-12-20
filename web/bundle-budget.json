@@ -2,7 +2,7 @@
     "tolerancePercent": 1,
     "firstLoad": {
         "/app": 680379,
-        "/app/w/[tenantId]": 714682,
+        "/app/w/[tenantId]": 723487,
         "/app/w/[tenantId]/plants/[siteId]/[section]": 824838
     },
     "onDemand": {
@@ -12,16 +12,17 @@
         "submitOutageChange": 1212,
         "OutageCard": 5825,
         "OutageCandidates": 10645,
-        "ProductionSection": 47396,
+        "ProductionSection": 47390,
         "ProductionImport": 11504,
         "ForecastPerformance": 27017,
         "ReminderEditor": 15373,
         "PlantCode": 7645,
         "RegimeSection": 29303,
         "PlantOnboarding": 43165,
+        "NewWorkspaceDialog": 5233,
         "copyState": 7747,
-        "english": 84375,
-        "turkish": 91250
+        "english": 85263,
+        "turkish": 92237
     },
-    "otherOnDemand": 37259
+    "otherOnDemand": 38287
 }

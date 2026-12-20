@@ -348,11 +348,17 @@ def test_daily_accuracy_uses_only_matched_days_with_signed_errors(
     assert answer["daily_mae_mwh"] == pytest.approx((first["error_mwh"] - last["error_mwh"]) / 2)
 
 
-def test_daily_accuracy_stays_finite_for_two_large_measured_days(series_reads: SeriesReads) -> None:
+def test_daily_accuracy_stays_finite_for_two_large_forecast_days(series_reads: SeriesReads) -> None:
+    from tests.support.invariants import stored_again
+
     read = series_reads
     for offset in (-2, -1):
-        read.issue(offset, power_mw=4)
-        read.meter(offset, energy_mwh=0, by_hour={12: 1e308})
+        issue = read.issue(offset, power_mw=4)
+        assert issue.payloads is not None
+        issue.payloads["60"]["daylight"]["energy_mwh"] = 1e308
+        issue.payloads["60"]["energy_mwh"] = 1e308
+        stored_again(issue)
+        read.meter(offset, energy_mwh=0)
     read.client.raise_request_exception = False
 
     response = read.client.get(
@@ -363,7 +369,7 @@ def test_daily_accuracy_stays_finite_for_two_large_measured_days(series_reads: S
     assert response.status_code == 200, response.content[:200]
     answer = response.json()
     assert answer["matched_days"] == 2
-    assert [day["measured_energy_mwh"] for day in answer["days"]] == [1e308, 1e308]
+    assert [day["predicted_energy_mwh"] for day in answer["days"]] == [1e308, 1e308]
     assert isfinite(answer["daily_mae_mwh"])
     assert answer["daily_mae_mwh"] == 1e308
 

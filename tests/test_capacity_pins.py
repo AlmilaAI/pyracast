@@ -93,7 +93,7 @@ def issued_answers(site: CapacitySite, closest: MethodIssue, automatic: MethodIs
     day = closest.target_date.isoformat()
     tomorrow = (TODAY + timedelta(days=1)).isoformat()
     queries = [
-        ("forecast", {"date": tomorrow, "resolution_minutes": "30"}),
+        ("forecast", {"date": tomorrow, "resolution_minutes": "15"}),
         ("forecast", {"date": tomorrow, "resolution_minutes": "60"}),
         ("days", {}),
         ("performance", {"start_date": day, "end_date": day, "plan_mode": "automatic"}),

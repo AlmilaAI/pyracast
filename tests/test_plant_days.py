@@ -621,13 +621,12 @@ def failing_on(monkeypatch: pytest.MonkeyPatch, day: date, error: Exception) -> 
     def failing(
         plant: Plant,
         target_date: date,
-        resolution_minutes: int,
         now: datetime,
         **options: Any,
     ) -> dict[str, object]:
         if target_date == day:
             raise error
-        return day_outlook(plant, target_date, resolution_minutes, now, **options)
+        return day_outlook(plant, target_date, now, **options)
 
     monkeypatch.setattr("pyracast.plants.plant_days.day_outlook", failing)
 
@@ -1281,3 +1280,77 @@ def test_the_days_read_takes_at_most_25_single_day_forecast_reads(
     )
     today_forecast = forecast_read(client, system, plant, TODAY)
     assert today_forecast["issue"] is not None
+
+
+def test_plant_days_reports_served_resolution_on_fallback_quarter_and_missing_days(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    zone = read.system.region.timezone
+
+    damaged = read.issue(-1, frozen=True)
+    assert damaged.payloads is not None
+    bad_60 = deepcopy(damaged.payloads["60"])
+    bad_60["intervals"] = "damaged"
+    stored_again(damaged, payloads={"60": bad_60})
+
+    fallback = read.issue(0)
+    assert fallback.payloads is not None
+    stored_again(fallback, payloads={"60": deepcopy(fallback.payloads["60"])})
+
+    quarter_issue = read.issue(1)
+    assert quarter_issue.payloads is not None
+    hourly = deepcopy(quarter_issue.payloads["60"])
+    start, end = local_day_bounds(local_day(1), zone)
+    step = timedelta(minutes=15)
+    quarter_payload = deepcopy(hourly)
+    quarter_payload["resolution_minutes"] = 15
+    quarter_payload["intervals"] = [
+        {
+            "start": (start + index * step).isoformat(),
+            "end": (start + (index + 1) * step).isoformat(),
+            "mean_power_mw": 5.0,
+            "energy_mwh": 1.25,
+            "partial_energy_mwh": 1.25,
+            "coverage_fraction": 1.0,
+            "complete": True,
+        }
+        for index in range((end - start) // step)
+    ]
+    stored_again(
+        quarter_issue,
+        payloads={"15": quarter_payload, "60": hourly},
+        outage_scenarios={"15": None, "60": None},
+    )
+
+    days_15 = plant_days(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        resolution_minutes=15,
+    )
+    by_day_15 = {day.date: day for day in days_15.forecast}
+    assert by_day_15[local_day(-1)].unavailable_reason == ErrorCode.CALCULATION_OUT_OF_RANGE
+    assert by_day_15[local_day(-1)].resolution_minutes is None
+    assert by_day_15[local_day(0)].resolution_minutes == 60
+    assert len(by_day_15[local_day(0)].rows) == 24
+    assert by_day_15[local_day(1)].resolution_minutes == 15
+    assert len(by_day_15[local_day(1)].rows) == 96
+    assert by_day_15[local_day(2)].issue is None
+    assert by_day_15[local_day(2)].resolution_minutes is None
+
+    days_60 = plant_days(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        resolution_minutes=60,
+    )
+    by_day_60 = {day.date: day for day in days_60.forecast}
+    assert by_day_60[local_day(0)].resolution_minutes == 60
+    assert by_day_60[local_day(1)].resolution_minutes == 60
+    assert by_day_60[local_day(2)].resolution_minutes is None
+
+    http_days = read.read("days")
+    assert all("resolution_minutes" not in row for row in http_days["forecast"])

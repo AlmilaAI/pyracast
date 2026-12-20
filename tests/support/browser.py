@@ -228,7 +228,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
             str(resolution): forecast_payload(
                 configuration, snapshot, None, day, resolution, model_version=model, rows=rows
             )
-            for resolution in (30, 60)
+            for resolution in (60,)
         }
         steps = power_intervals(snapshot, configuration, model_version=model, rows=rows)
         MethodIssue.objects.create(
@@ -245,7 +245,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
             mode="paid",
             status=MethodIssueStatus.ISSUED,
             payloads=payloads,
-            outage_scenarios={"30": None, "60": None},
+            outage_scenarios={"60": None},
             steps=[
                 {
                     "start": row.start.isoformat(),

@@ -1015,8 +1015,8 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
             origin=origin,
             status=status,
             inputs={},
-            payloads={"30": {}, "60": {}} if status == MethodIssueStatus.ISSUED else None,
-            outage_scenarios={"30": {}, "60": {}} if status == MethodIssueStatus.ISSUED else None,
+            payloads={"60": {}} if status == MethodIssueStatus.ISSUED else None,
+            outage_scenarios={"60": {}} if status == MethodIssueStatus.ISSUED else None,
             steps=[{}] if status == MethodIssueStatus.ISSUED else None,
             diagnostics={},
         )

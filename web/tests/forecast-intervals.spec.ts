@@ -264,8 +264,8 @@ test("an issued forecast uses its update time in the CSV filename", async ({
         "Measured history days",
     ]);
     expect(records.data.map((row) => row["Forecast (MWh)"])).toEqual([
-        "2.000",
-        "2.000",
+        "2",
+        "2",
     ]);
     await page.screenshot({
         path: testInfo.outputPath("forecast-intervals.png"),
@@ -317,7 +317,7 @@ test("generation intervals show energy without redundant visible power columns",
         Start: "2026-11-14T12:00:00+03:00",
         End: "2026-11-14T13:00:00+03:00",
         "Average power (MW)": "2",
-        "Forecast (MWh)": "2.000",
+        "Forecast (MWh)": "2",
     });
     expect(
         new Set(requests.map((query) => query.get("resolution_minutes"))),
@@ -412,8 +412,8 @@ for (const scenario of ["outage"] as const) {
             "Measured history days",
         ]);
         expect(records.data[0]).toMatchObject({
-            "Without full outage (MWh)": "2.000",
-            "With full outage (MWh)": "1.000",
+            "Without full outage (MWh)": "2",
+            "With full outage (MWh)": "1",
             "Average power without full outage (MW)": "2",
             "Average power with full outage (MW)": "1",
         });

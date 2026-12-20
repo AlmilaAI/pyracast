@@ -149,6 +149,19 @@ export function formatArrayPower(
     return `${number}${UNIT_SPACE}${units.dc_power}`;
 }
 
+export function formatEditableHourly(
+    locale: string,
+    value: number,
+    units: HourlyPolicy,
+): string {
+    return decimalText(locale, scaleDecimalText(value, units.scale), {
+        useGrouping: false,
+        minimumFractionDigits: units.hourly_decimals,
+        maximumFractionDigits: units.hourly_decimals,
+        roundingMode: ENERGY_ROUNDING_MODE,
+    });
+}
+
 export function formatEditableStored(
     locale: string,
     value: number,
@@ -308,7 +321,7 @@ export function formatFileEnergy(
     if (!Number.isFinite(value)) return "";
     return decimalText("en", scaleDecimalText(value, scale), {
         useGrouping: false,
-        minimumFractionDigits: decimals,
+        minimumFractionDigits: 0,
         maximumFractionDigits: decimals,
         roundingMode: ENERGY_ROUNDING_MODE,
     });

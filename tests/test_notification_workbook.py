@@ -508,7 +508,7 @@ def test_a_very_long_name_of_wide_letters_stops_at_the_tallest_row() -> None:
     assert _title_height("Ova", "W" * 2000) == 409
 
 
-def test_values_keep_full_precision_and_a_missing_value_is_never_zero() -> None:
+def test_workbook_cells_round_to_display_decimals_and_a_missing_value_is_never_zero() -> None:
     precise = _day(TODAY, 1234567.891234, intervals=(_interval(10, 1234.5678912),))
     sheet = _sheet(_report(precise, _day(TOMORROW, None, coverage=0)))
     assert sheet["C10"].value == 1234567.89
@@ -612,6 +612,54 @@ def test_the_report_title_keeps_both_identifiers_and_literal_names() -> None:
         assert all(
             cell.data_type == "s" for row in sheet for cell in row if isinstance(cell.value, str)
         )
+
+
+@pytest.mark.parametrize(
+    ("day", "quarters", "expected_offsets"),
+    [
+        (date(2026, 3, 29), 92, {"UTC+1", "UTC+2"}),
+        (date(2026, 10, 25), 100, {"UTC+2", "UTC+1"}),
+    ],
+)
+def test_dst_quarter_intervals_render_92_and_100_rows_with_utc_offsets(
+    day: date, quarters: int, expected_offsets: set[str]
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+
+    start, end = local_day_bounds(day, "Europe/Berlin")
+    step = timedelta(minutes=15)
+    rows = tuple(
+        ReportInterval(
+            start=start + index * step,
+            end=start + (index + 1) * step,
+            energy=0.25,
+            outage_energy=None,
+            complete=True,
+            outage_complete=False,
+        )
+        for index in range(quarters)
+    )
+    assert rows[-1].end == end
+    sheet = _sheet(_report(_day(day, total=quarters * 0.25, intervals=rows)))
+    heading = next(
+        row for row in range(1, sheet.max_row + 1) if sheet.cell(row, 1).value == "Hourly values"
+    )
+    interval_rows = [
+        row
+        for row in range(heading + 1, sheet.max_row + 1)
+        if isinstance(sheet.cell(row, 1).value, datetime)
+        and isinstance(sheet.cell(row, 2).value, datetime)
+    ]
+    assert len(interval_rows) == quarters
+    formats = {sheet.cell(row, 1).number_format for row in interval_rows}
+    for offset in expected_offsets:
+        assert f'hh:mm"\n{offset}"' in formats
+
+
+@pytest.mark.parametrize("invalid", [30, True])
+def test_build_workbook_rejects_unsupported_resolution_minutes(invalid: int) -> None:
+    with pytest.raises(ValueError, match="15 or 60"):
+        build_workbook(replace(_report(), resolution_minutes=invalid))
 
 
 def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cells_blank() -> None:

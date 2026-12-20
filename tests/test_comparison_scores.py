@@ -2,6 +2,7 @@ from datetime import datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO
 from math import copysign
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -609,6 +610,379 @@ def test_latest_comparison_without_production_falls_back_to_yesterday(
     assert day["reason"] == "production_not_in_yet"
 
 
+def test_comparison_falls_back_from_15_to_60_with_identical_scores_and_no_fault(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    from copy import deepcopy
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.method_forecasts.plan_replay import verified_plan_replays
+    from pyracast.plants.performance import plant_production_comparison, production_comparison
+
+    read = series_reads
+    read.meter(-1, 0, by_hour={hour: float(a) for hour, (a, _, _) in enumerate(DECEMBER_HOURS, 7)})
+    issue = read.issue(
+        -1,
+        issued_at=_morning(-1),
+        power_mw=0,
+        by_hour={hour: float(f) for hour, (_, f, _) in enumerate(DECEMBER_HOURS, 7)},
+    )
+    assert issue.payloads is not None
+    assert issue.outage_scenarios is not None
+    stored_again(
+        issue,
+        payloads={"60": deepcopy(issue.payloads["60"])},
+        outage_scenarios={"60": deepcopy(issue.outage_scenarios["60"])},
+    )
+    day = local_day(-1)
+    caplog.clear()
+    baseline = production_comparison(
+        read.plant,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=60,
+    )
+    fallback = production_comparison(
+        read.plant,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=15,
+    )
+    assert fallback == baseline | {"evaluated_at": fallback["evaluated_at"]}
+
+    plant_baseline = plant_production_comparison(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=60,
+    )
+    plant_fallback = plant_production_comparison(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=15,
+    )
+    assert plant_fallback == plant_baseline | {"evaluated_at": plant_fallback["evaluated_at"]}
+    assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]
+
+
+def test_comparison_scores_quarter_issue_with_quarter_production_and_refuses_30(
+    series_reads: SeriesReads,
+) -> None:
+    from copy import deepcopy
+
+    from django.core.exceptions import ValidationError
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.method_forecasts.plan_replay import verified_plan_replays
+    from pyracast.plants.models import ProductionObservation
+    from pyracast.plants.performance import production_comparison
+
+    read = series_reads
+    day = local_day(-1)
+    start, _ = local_day_bounds(day, read.system.region.timezone)
+    step = timedelta(minutes=15)
+    configuration = read.plant.current_configuration
+    assert configuration is not None
+    ProductionObservation.objects.bulk_create(
+        [
+            ProductionObservation(
+                plant=read.plant,
+                configuration=configuration,
+                measurement_basis=configuration.measurement_basis,
+                starts_at=start + index * step,
+                ends_at=start + (index + 1) * step,
+                energy_mwh=1.0,
+                quality="valid",
+                source="meter",
+                recorded_by=read.system.member,
+            )
+            for index in range(96)
+        ]
+    )
+    issue = read.issue(-1, issued_at=_morning(-1), power_mw=5.0)
+    assert issue.payloads is not None
+    hourly = deepcopy(issue.payloads["60"])
+    quarter_payload = deepcopy(hourly)
+    quarter_payload["resolution_minutes"] = 15
+    quarter_payload["intervals"] = [
+        {
+            "start": (start + index * step).isoformat(),
+            "end": (start + (index + 1) * step).isoformat(),
+            "mean_power_mw": 5.0,
+            "energy_mwh": 1.25,
+            "partial_energy_mwh": 1.25,
+            "coverage_fraction": 1.0,
+            "complete": True,
+            "quality_flags": [],
+        }
+        for index in range(96)
+    ]
+    stored_again(
+        issue,
+        payloads={"15": quarter_payload, "60": hourly},
+        outage_scenarios={"15": None, "60": None},
+    )
+
+    scored = production_comparison(
+        read.plant,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=15,
+    )
+    assert scored["matched_days"] == 1
+    assert scored["days"][0]["hourly_mae_mwh"] == 1.0
+    assert scored["days"][0]["matched_hours"] > 24
+
+    with pytest.raises(ValidationError):
+        production_comparison(
+            read.plant,
+            verify_plan_replays=verified_plan_replays,
+            start_date=day,
+            end_date=day,
+            resolution_minutes=30,
+        )
+
+    from pyracast.plants.comparison_figure import comparison_figure
+
+    retrospective = read.retrospective(-2, time(9, 50), power_mw=5.0)
+    retrospective.refresh_from_db()
+    fallback_figure = comparison_figure(retrospective, context="performance", resolution_minutes=15)
+    assert fallback_figure.resolution_minutes == 60
+    assert fallback_figure.energy_mwh is not None
+    with pytest.raises(ValidationError):
+        comparison_figure(retrospective, context="performance", resolution_minutes=30)
+
+
+@pytest.mark.parametrize(
+    ("case", "asked"),
+    [
+        ("normal_60_says_15", 60),
+        ("normal_60_says_15", 15),
+        ("normal_15_says_60", 15),
+        ("scenario_60_says_15", 60),
+        ("scenario_60_says_15", 15),
+        ("scenario_15_says_60", 15),
+    ],
+)
+def test_comparison_refuses_mismatched_resolution_in_normal_payload_or_frozen_scenario(
+    series_reads: SeriesReads,
+    case: str,
+    asked: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from copy import deepcopy
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.method_forecasts.plan_replay import verified_plan_replays
+    from pyracast.plants.comparison_figure import comparison_figure
+    from pyracast.plants.day_reason import DayReason
+    from pyracast.plants.performance import production_comparison
+
+    read = series_reads
+    day = local_day(-1)
+    start, _ = local_day_bounds(day, read.system.region.timezone)
+    step = timedelta(minutes=15)
+    read.meter(-1, 5.0)
+    issue = read.issue(-1, issued_at=_morning(-1), power_mw=5.0, frozen=True)
+    assert issue.payloads is not None
+    assert issue.outage_scenarios is not None
+    valid_60 = deepcopy(issue.payloads["60"])
+    valid_scenario_60 = deepcopy(issue.outage_scenarios["60"])
+
+    def quarter_from(base: dict[str, Any]) -> dict[str, Any]:
+        quarter = deepcopy(base)
+        quarter["resolution_minutes"] = 15
+        quarter["intervals"] = [
+            {
+                "start": (start + index * step).isoformat(),
+                "end": (start + (index + 1) * step).isoformat(),
+                "mean_power_mw": 5.0,
+                "energy_mwh": 1.25,
+                "partial_energy_mwh": 1.25,
+                "coverage_fraction": 1.0,
+                "complete": True,
+                "quality_flags": [],
+            }
+            for index in range(96)
+        ]
+        return quarter
+
+    if case == "normal_60_says_15":
+        bad_60 = deepcopy(valid_60)
+        bad_60["resolution_minutes"] = 15
+        stored_again(issue, payloads={"60": bad_60})
+    elif case == "normal_15_says_60":
+        bad_15 = quarter_from(valid_60)
+        bad_15["resolution_minutes"] = 60
+        stored_again(
+            issue,
+            payloads={"15": bad_15, "60": valid_60},
+            outage_scenarios={"15": None, "60": valid_scenario_60},
+        )
+    elif case == "scenario_60_says_15":
+        bad_scenario_60 = deepcopy(valid_scenario_60)
+        bad_scenario_60["result"]["resolution_minutes"] = 15
+        stored_again(issue, outage_scenarios={"60": bad_scenario_60})
+    elif case == "scenario_15_says_60":
+        valid_15 = quarter_from(valid_60)
+        bad_scenario_15 = deepcopy(valid_scenario_60)
+        bad_scenario_15["result"] = quarter_from(valid_scenario_60["result"])
+        bad_scenario_15["result"]["resolution_minutes"] = 60
+        stored_again(
+            issue,
+            payloads={"15": valid_15, "60": valid_60},
+            outage_scenarios={"15": bad_scenario_15, "60": valid_scenario_60},
+        )
+    issue.refresh_from_db()
+
+    caplog.clear()
+    fig = comparison_figure(issue, context="performance", resolution_minutes=asked)
+    assert fig.energy_mwh is None
+    assert fig.reason == DayReason.INVALID_FORECAST_DATA
+    assert fig.resolution_minutes is None
+    assert fig.intervals == ()
+    assert [
+        record.getMessage().split("record=")[-1]
+        for record in caplog.records
+        if "forecast_read_fault" in record.getMessage()
+    ] == [f"method_issue:{issue.pk} error=ValueError"]
+
+    caplog.clear()
+    compared = production_comparison(
+        read.plant,
+        verify_plan_replays=verified_plan_replays,
+        start_date=day,
+        end_date=day,
+        resolution_minutes=asked,
+    )
+    [day_row] = compared["days"]
+    assert day_row["status"] == "missing"
+    assert day_row["reason"] == DayReason.INVALID_FORECAST_DATA
+    assert day_row["predicted_energy_mwh"] is None
+    assert day_row["resolution_minutes"] is None
+    assert day_row["hours"] == ()
+    assert [
+        record.getMessage().split("record=")[-1]
+        for record in caplog.records
+        if "forecast_read_fault" in record.getMessage()
+    ] == [f"method_issue:{issue.pk} error=ValueError"]
+
+
+def test_comparison_day_result_reports_served_resolution_without_changing_http_output(
+    series_reads: SeriesReads,
+) -> None:
+    from copy import deepcopy
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.method_forecasts.plan_replay import verified_plan_replays
+    from pyracast.plants.models import ProductionObservation
+    from pyracast.plants.performance import plant_production_comparison, production_comparison
+
+    read = series_reads
+    read.meter(-3, 5.0)
+    read.meter(-2, 5.0)
+    fallback_issue = read.issue(-2, issued_at=_morning(-2), power_mw=5.0)
+    assert fallback_issue.payloads is not None
+    assert fallback_issue.outage_scenarios is not None
+    stored_again(
+        fallback_issue,
+        payloads={"60": deepcopy(fallback_issue.payloads["60"])},
+        outage_scenarios={"60": deepcopy(fallback_issue.outage_scenarios["60"])},
+    )
+
+    quarter_day = local_day(-1)
+    start, _ = local_day_bounds(quarter_day, read.system.region.timezone)
+    step = timedelta(minutes=15)
+    configuration = read.plant.current_configuration
+    assert configuration is not None
+    ProductionObservation.objects.bulk_create(
+        [
+            ProductionObservation(
+                plant=read.plant,
+                configuration=configuration,
+                measurement_basis=configuration.measurement_basis,
+                starts_at=start + index * step,
+                ends_at=start + (index + 1) * step,
+                energy_mwh=1.0,
+                quality="valid",
+                source="meter",
+                recorded_by=read.system.member,
+            )
+            for index in range(96)
+        ]
+    )
+    quarter_issue = read.issue(-1, issued_at=_morning(-1), power_mw=5.0)
+    assert quarter_issue.payloads is not None
+    hourly = deepcopy(quarter_issue.payloads["60"])
+    quarter_payload = deepcopy(hourly)
+    quarter_payload["resolution_minutes"] = 15
+    quarter_payload["intervals"] = [
+        {
+            "start": (start + index * step).isoformat(),
+            "end": (start + (index + 1) * step).isoformat(),
+            "mean_power_mw": 5.0,
+            "energy_mwh": 1.25,
+            "partial_energy_mwh": 1.25,
+            "coverage_fraction": 1.0,
+            "complete": True,
+            "quality_flags": [],
+        }
+        for index in range(96)
+    ]
+    stored_again(
+        quarter_issue,
+        payloads={"15": quarter_payload, "60": hourly},
+        outage_scenarios={"15": None, "60": None},
+    )
+
+    direct_15 = production_comparison(
+        read.plant,
+        verify_plan_replays=verified_plan_replays,
+        start_date=local_day(-3),
+        end_date=quarter_day,
+        resolution_minutes=15,
+    )
+    assert [row["resolution_minutes"] for row in direct_15["days"]] == [None, 60, 15]
+
+    scoped_15 = plant_production_comparison(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        verify_plan_replays=verified_plan_replays,
+        start_date=local_day(-3),
+        end_date=quarter_day,
+        resolution_minutes=15,
+    )
+    assert [row["resolution_minutes"] for row in scoped_15["days"]] == [None, 60, 15]
+
+    direct_60 = production_comparison(
+        read.plant,
+        verify_plan_replays=verified_plan_replays,
+        start_date=local_day(-3),
+        end_date=quarter_day,
+        resolution_minutes=60,
+    )
+    assert [row["resolution_minutes"] for row in direct_60["days"]] == [None, 60, 60]
+
+    http_days = read.compare(-3, -1)
+    assert len(http_days) == 3
+    assert all("resolution_minutes" not in row for row in http_days)
+
+
 def test_comparison_hourly_display_uses_hourly_decimals_without_changing_scores_or_winner(
     series_reads: SeriesReads,
 ) -> None:
@@ -639,6 +1013,8 @@ def test_comparison_hourly_display_uses_hourly_decimals_without_changing_scores_
     assert plan_hour["actual_energy_mwh"] == 1.234
     assert plan_hour["forecast_energy_mwh"] == 1.236
     assert plan_hour["planned_energy_mwh"] == 1.227
+    assert day["hourly_mae_mwh"] == 0.01
+    assert answer["hourly_mae_mwh"] == 0.01
     assert plan["forecast_hourly_mae_mwh"] == 0.01
     assert plan["plan_hourly_mae_mwh"] == 0.00
     assert answer["plan_comparison"]["forecast_hourly_error_sum_mwh"] == 0.11

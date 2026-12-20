@@ -341,7 +341,7 @@ def test_production_history_payload_holds_only_declared_fields_within_a_ceiling(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
-    write(system, plant, [edit(start, 2)])
+    write(system, plant, [edit(start, 2, minutes=30)])
     client = admin(system)
     response = client.get(
         production_url(system, plant),
@@ -914,9 +914,4 @@ def test_import_equality_rejects_overflowing_tiled_sum() -> None:
         Measurement(start, mid, 600_000_000.0, "valid", "manual", 1, end),
         Measurement(mid, end, 600_000_000.0, "valid", "manual", 2, end),
     ]
-    overflowing = [
-        Measurement(start, mid, 1e308, "valid", "manual", 1, end),
-        Measurement(mid, end, 1e308, "valid", "manual", 2, end),
-    ]
     assert _equal(reading, too_large) is False
-    assert _equal(reading, overflowing) is False

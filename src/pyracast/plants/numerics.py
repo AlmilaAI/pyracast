@@ -10,6 +10,7 @@ from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 from pyracast.forecasts.faults import CalculationOutOfRangeError
+from pyracast.plants.intervals import require_forecast_interval
 from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows, summarize_daylight
 
 MODEL_VERSION = "reference-power-transfer-v1"
@@ -150,8 +151,7 @@ def forecast(
     energy_windows: TimeWindows | None = None,
 ) -> dict[str, object]:
     start, end = _bounds(start, end)
-    if resolution_minutes not in (30, 60):
-        raise ValueError("Resolution must be 30 or 60 minutes")
+    require_forecast_interval(resolution_minutes)
     _positive(factor, "factor")
     if limit_mw is not None:
         _nonnegative(limit_mw, "limit_mw")

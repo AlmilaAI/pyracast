@@ -46,7 +46,7 @@ from pyracast.change_requests.preparation import (
     production_context,
     validate_request,
 )
-from pyracast.energy import quantize_energy_mwh
+from pyracast.energy import ZERO_ENERGY_MWH, quantize_energy_mwh
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.models import IncidentRevision
 from pyracast.incidents.operations import (
@@ -59,6 +59,7 @@ from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import (
     AuditContext,
     ProductionChange,
+    canonical_energy_mwh,
     change_production,
     lock_production_configuration,
     prepare_production_changes,
@@ -122,9 +123,13 @@ def _refuse_outage_proposal(authority: Authority, plant: Plant) -> None:
         raise DomainError(refusal)
 
 
-def _payload_change(row: ProductionChange) -> dict[str, Any]:
+def _payload_change(row: ProductionChange, unit: str) -> dict[str, Any]:
     data = asdict(row)
-    if row.action != "revert":
+    if row.action == "revert":
+        data["energy"] = f"{ZERO_ENERGY_MWH:.6f}"
+    else:
+        raw_mwh, quantized_mwh = canonical_energy_mwh(row.energy, unit)
+        data["energy"] = f"{quantized_mwh:.6f}" if raw_mwh == quantized_mwh else str(raw_mwh)
         data.pop("expected_revert_token", None)
     return data
 
@@ -155,8 +160,7 @@ def submit_production(
             "plant": plant_id,
             "region": region_id,
             "configuration": configuration_id,
-            "unit": unit,
-            "changes": [_payload_change(row) for row in changes],
+            "changes": [_payload_change(row, unit) for row in changes],
             "reason": reason,
         }
     )

@@ -618,10 +618,12 @@ def test_half_hour_manual_quality_suppresses_whole_provider_hour(
     result = production_history(plant, start_date=DAY, end_date=DAY)
     assert result["intervals"][10]["edit_unavailable_reason"] == "observation_overlap"
     assert result["days"][0]["total_mwh"] is None
-    half = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
-    assert half["intervals"][20]["effective"]["energy_mwh"] == 0
-    assert half["intervals"][21]["effective"] is None
-    assert half["intervals"][20]["provider_originals"][0]["ends_at"] == slot + timedelta(hours=1)
+    with pytest.raises(ValidationError):
+        production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
+    native = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    assert native["intervals"][10]["effective"]["energy_mwh"] == 0
+    assert native["intervals"][11]["effective"] is None
+    assert native["intervals"][10]["provider_originals"][0]["ends_at"] == slot + timedelta(hours=1)
 
 
 def test_preview_units_stale_token_and_missing_are_explicit(
@@ -3072,6 +3074,13 @@ def test_effective_energy_mwh_tiles_subintervals_and_guards_overflow() -> None:
     ) == (start, end, Decimal("0.031793"), "valid", "meter")
     with pytest.raises(ValidationError):
         normalize_observation(
+            ObservationInput(start, end, Decimal("1"), "valid", "meter"),
+            "Wh",
+            zone,
+            end + timedelta(hours=1),
+        )
+    with pytest.raises(ValidationError):
+        normalize_observation(
             ObservationInput(start, end, Decimal("1"), "bogus", "meter"),
             "MWh",
             zone,
@@ -3089,6 +3098,7 @@ def test_effective_energy_mwh_tiles_subintervals_and_guards_overflow() -> None:
         return Measurement(s, e, energy, quality, "manual", 1, end)
 
     assert _effective_energy_mwh([m(start, end, 0.123456)], start, end) == Decimal("0.123456")
+    assert _effective_energy_mwh([m(start, end, 0.123456, quality="invalid")], start, end) is None
     assert _effective_energy_mwh(
         [m(start, mid, 0.061728), m(mid, end, 0.061728)], start, end
     ) == Decimal("0.123456")
@@ -3103,7 +3113,6 @@ def test_effective_energy_mwh_tiles_subintervals_and_guards_overflow() -> None:
         )
         is None
     )
-    assert _effective_energy_mwh([m(start, mid, 1e308), m(mid, end, 1e308)], start, end) is None
 
 
 @pytest.mark.parametrize(
@@ -3698,3 +3707,163 @@ def test_import_classify_and_manual_projection_agree_on_coverage_violations(
         assert [(v[0].starts_at, v[0].ends_at) for v in c_violations] == [
             (v[0].starts_at, v[0].ends_at) for v in p_violations
         ]
+
+
+def test_production_endpoints_parse_raw_json_decimals_strictly_and_refuse_extreme_exponents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import LicenceKind
+
+    sys800, p800 = _tiered_plant(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="raw800"
+    )
+    cfg = p800.current_configuration
+    assert cfg is not None
+    start, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    h10 = start + timedelta(hours=10)
+    h11 = start + timedelta(hours=11)
+
+    client = Client()
+    client.force_login(sys800.member)
+    commit_url = (
+        f"/api/tenants/{sys800.tenant.pk}/regions/{sys800.region.pk}/"
+        f"plants/{p800.pk}/production/changes/"
+    )
+    preview_url = f"{commit_url}preview/"
+
+    def raw_body(slot: datetime, unit: str, energy_token: str) -> str:
+        return (
+            "{"
+            f'"configuration_id": {cfg.pk}, '
+            f'"unit": "{unit}", '
+            '"changes": [{'
+            f'"starts_at": "{slot.isoformat()}", '
+            f'"ends_at": "{(slot + timedelta(hours=1)).isoformat()}", '
+            '"expected_revision_id": null, '
+            '"action": "set", '
+            f'"energy": {energy_token}'
+            "}]"
+            "}"
+        )
+
+    for bad_token in ("123.000000000000001", "1.2300000000000001e2"):
+        refused = client.post(
+            commit_url, raw_body(h10, "kWh", bad_token), content_type="application/json"
+        )
+        assert refused.status_code == 400, (bad_token, refused.content)
+        assert "Enter a whole number." in str(refused.json())
+
+    accepted_exp = client.post(
+        commit_url, raw_body(h10, "kWh", "1.23e2"), content_type="application/json"
+    )
+    assert accepted_exp.status_code == 200, accepted_exp.content
+    assert ProductionObservation.objects.get(pk=accepted_exp.json()["ids"][0]).energy_mwh == (
+        Decimal("0.123000")
+    )
+
+    baseline = client.post("/api/session/language/", "{", content_type="application/json")
+    assert baseline.status_code == 400
+    assert baseline.json() == {
+        "code": "bad_request",
+        "message": "Something went wrong. Try again.",
+    }
+
+    for endpoint in (commit_url, preview_url):
+        huge = client.post(
+            endpoint, raw_body(h11, "MWh", "1e1000000"), content_type="application/json"
+        )
+        assert huge.status_code == 400, (endpoint, huge.content)
+        assert "This value is too large." in str(huge.json())
+
+        for payload in (
+            '{"configuration_id": ',
+            raw_body(h11, "MWh", "1e99999999999999999999"),
+            raw_body(h11, "MWh", "NaN"),
+            raw_body(h11, "MWh", "Infinity"),
+        ):
+            invalid = client.post(endpoint, payload, content_type="application/json")
+            assert invalid.status_code == baseline.status_code == 400, (
+                endpoint,
+                payload,
+                invalid.content,
+            )
+            assert invalid.json() == baseline.json()
+            text = invalid.content.decode("utf-8")
+            for leaked in (
+                "line ",
+                "column ",
+                "char ",
+                "configuration_id",
+                "NaN",
+                "Infinity",
+                "1e99999999999999999999",
+                "JSONDecodeError",
+                "InvalidOperation",
+                "DecimalException",
+                "ValueError",
+                "ParseError",
+                "Malformed JSON",
+            ):
+                assert leaked not in text, (endpoint, payload, leaked, text)
+
+    # Preview uses exact decimal parsing: 999999999.99999949 rounds to 999999999.999999 (< 1e9),
+    # whereas float decoding rounds it up to 999999999.9999995 -> 1e9 overflow.
+    preview_ok = client.post(
+        preview_url, raw_body(h11, "MWh", "999999999.99999949"), content_type="application/json"
+    )
+    assert preview_ok.status_code == 200, preview_ok.content
+
+
+def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_direct_save(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.models import LicenceKind
+
+    sys800, p800 = _tiered_plant(
+        monkeypatch, dc_mw=0.8, licence_kind=LicenceKind.UNLICENSED, label="invrun0"
+    )
+    start, _ = local_day_bounds(DAY, sys800.binding.timezone)
+    h12 = start + timedelta(hours=12)
+    day_text = DAY.isoformat()
+
+    early_job = _upload_csv(
+        sys800,
+        p800,
+        "Start,End,Actual (MWh),Status,Source\n"
+        f"{day_text} 12:00,{day_text} 13:00,0.123456,invalid,meter\n",
+        "invalid_run0.csv",
+    )
+    assert early_job.status == "succeeded", early_job.review
+
+    connect(p800, sys800.admin)
+    p800.refresh_from_db()
+    cfg = p800.current_configuration
+    assert cfg is not None
+    assert cfg.code_run > 0
+
+    client = Client()
+    client.force_login(sys800.member)
+    url = (
+        f"/api/tenants/{sys800.tenant.pk}/regions/{sys800.region.pk}/"
+        f"plants/{p800.pk}/production/changes/"
+    )
+    refused = client.post(
+        url,
+        {
+            "configuration_id": cfg.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": h12.isoformat(),
+                    "ends_at": (h12 + timedelta(hours=1)).isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 0.123456,
+                    "quality": "curtailed",
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert refused.status_code == 400, refused.content
+    assert "Enter a whole number." in str(refused.json())

@@ -1,12 +1,15 @@
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.contrib.auth.models import User
 from django.db import connection, transaction
 from django.utils import timezone
 from psycopg import sql
 
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant
 from tests.support.domain import NOW
@@ -18,7 +21,7 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("resolution", [30, 60])
+@pytest.mark.parametrize("resolution", [15, 60])
 def test_forecast_uses_the_published_issue_at_each_resolution(
     series_reads: SeriesReads, resolution: int
 ) -> None:
@@ -31,10 +34,11 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
         "slot_at": "2026-11-09T12:00:00Z",
     }
     assert issue.payloads is not None
-    payload = public_result(issue.payloads[str(resolution)])
+    payload = public_result(issue.payloads["60"])
     assert answer["result"] == payload
+    assert answer["result"]["resolution_minutes"] == 60
     assert answer["result"]["energy_mwh"] == 24 * 76
-    assert len(answer["result"]["intervals"]) == 1440 // resolution
+    assert len(answer["result"]["intervals"]) == 24
     assert not {"inputs", "diagnostics", "steps", "mode", "facts"} & keys(
         {key: value for key, value in answer.items() if key != "selection"}
     )
@@ -297,7 +301,7 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     damaged_window = "window" in damage
     offset = -1 if frozen else 1
     resolution = (
-        "30"
+        "15"
         if damage
         in {
             "invalid:configuration",
@@ -310,6 +314,9 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     issue = series_reads.issue(offset, frozen=frozen)
     assert issue.payloads is not None
     assert issue.steps is not None
+    if resolution == "15":
+        issue.payloads["15"] = deepcopy(issue.payloads["60"])
+        issue.payloads["15"]["resolution_minutes"] = 15
     result = issue.payloads[resolution]
     result["private_test_value"] = "stored-forecast-body"
     steps = issue.steps
@@ -497,3 +504,642 @@ def test_the_forecast_refuses_a_damaged_outage_overlapping_today(
 def test_an_older_forecast_has_no_assumed_state(series_reads: SeriesReads) -> None:
     series_reads.issue(1)
     assert series_reads.forecast(1)["assumed_state"] is None
+
+
+def _quarter_payload_from_hourly(hourly: dict[str, Any], day: date, zone: str) -> dict[str, Any]:
+    start, end = local_day_bounds(day, zone)
+    step = timedelta(minutes=15)
+    intervals = []
+    cursor = start
+    total = 0.0
+    while cursor < end:
+        stop = cursor + step
+        power = float(hourly["limit_mw"])
+        energy = power * 0.25
+        intervals.append(
+            {
+                "start": cursor.isoformat(),
+                "end": stop.isoformat(),
+                "mean_power_mw": power,
+                "energy_mwh": energy,
+                "partial_energy_mwh": energy,
+                "coverage_fraction": 1.0,
+                "complete": True,
+            }
+        )
+        total += energy
+        cursor = stop
+    payload = deepcopy(hourly)
+    payload["resolution_minutes"] = 15
+    payload["intervals"] = intervals
+    payload["energy_mwh"] = total
+    payload["partial_energy_mwh"] = total
+    payload["quality_flags"] = [
+        flag for flag in payload["quality_flags"] if flag != "uniform_mean_proration"
+    ]
+    return payload
+
+
+def test_forecast_api_defaults_to_60_refuses_30_and_falls_back_from_15_to_60(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    past_only_60 = series_reads.issue(-1, frozen=True)
+    assert past_only_60.payloads is not None
+    assert past_only_60.outage_scenarios is not None
+    stored_again(
+        past_only_60,
+        payloads={"60": deepcopy(past_only_60.payloads["60"])},
+        outage_scenarios={"60": deepcopy(past_only_60.outage_scenarios["60"])},
+    )
+
+    legacy = series_reads.issue(-2, frozen=True)
+    assert legacy.payloads is not None
+    assert legacy.outage_scenarios is not None
+    legacy_30 = deepcopy(legacy.payloads["60"])
+    legacy_30["resolution_minutes"] = 30
+    legacy_scenario_30 = deepcopy(legacy.outage_scenarios["60"])
+    legacy_scenario_30["result"]["resolution_minutes"] = 30
+    stored_again(
+        legacy,
+        payloads={"30": legacy_30, "60": deepcopy(legacy.payloads["60"])},
+        outage_scenarios={"30": legacy_scenario_30, "60": deepcopy(legacy.outage_scenarios["60"])},
+    )
+
+    live_only_60 = series_reads.issue(0)
+    assert live_only_60.payloads is not None
+    assert live_only_60.outage_scenarios is not None
+    stored_again(
+        live_only_60,
+        payloads={"60": deepcopy(live_only_60.payloads["60"])},
+        outage_scenarios={"60": deepcopy(live_only_60.outage_scenarios["60"])},
+    )
+    series_reads.outage()
+
+    viewer = User.objects.create_user("interval-viewer")
+    Membership.objects.create(
+        user=viewer, tenant=series_reads.system.tenant, role=WorkspaceRole.VIEWER
+    )
+    for actor in (series_reads.system.member, viewer):
+        series_reads.client.force_login(actor)
+        caplog.clear()
+
+        default_resp = series_reads.client.get(
+            series_reads.path("forecast"), {"date": local_day(0).isoformat()}
+        )
+        assert default_resp.status_code == 200, default_resp.content
+        default_body = default_resp.json()
+        assert default_body["result"]["resolution_minutes"] == 60
+        assert len(default_body["result"]["intervals"]) == 24
+        assert default_body["outage_scenario"]["result"]["resolution_minutes"] == 60
+
+        refused_30 = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(0).isoformat(), "resolution_minutes": "30"},
+        )
+        assert refused_30.status_code == 400
+
+        past_15 = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(-1).isoformat(), "resolution_minutes": "15"},
+        )
+        assert past_15.status_code == 200, past_15.content
+        past_body = past_15.json()
+        assert past_body["result"]["resolution_minutes"] == 60
+        assert len(past_body["result"]["intervals"]) == 24
+        assert past_body["outage_scenario"]["result"]["resolution_minutes"] == 60
+        assert len(past_body["outage_scenario"]["result"]["intervals"]) == 24
+
+        legacy_15 = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(-2).isoformat(), "resolution_minutes": "15"},
+        )
+        assert legacy_15.status_code == 200, legacy_15.content
+        assert legacy_15.json()["result"]["resolution_minutes"] == 60
+        assert legacy_15.json()["outage_scenario"]["result"]["resolution_minutes"] == 60
+
+        live_15 = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(0).isoformat(), "resolution_minutes": "15"},
+        )
+        assert live_15.status_code == 200, live_15.content
+        live_body = live_15.json()
+        assert live_body["result"]["resolution_minutes"] == 60
+        assert len(live_body["result"]["intervals"]) == 24
+        assert live_body["outage_scenario"]["result"]["resolution_minutes"] == 60
+        assert len(live_body["outage_scenario"]["result"]["intervals"]) == 24
+
+        assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]
+
+    other_tenant = Tenant.objects.create(name="Foreign workspace")
+    outsider = User.objects.create_user("interval-outsider")
+    Membership.objects.create(user=outsider, tenant=other_tenant, role=WorkspaceRole.ADMIN)
+    series_reads.client.force_login(outsider)
+    assert (
+        series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(0).isoformat(), "resolution_minutes": "15"},
+        ).status_code
+        == 403
+    )
+    foreign_url = series_reads.path("forecast").replace(
+        f"/tenants/{series_reads.system.tenant.pk}/", f"/tenants/{other_tenant.pk}/"
+    )
+    assert (
+        series_reads.client.get(
+            foreign_url,
+            {"date": local_day(0).isoformat(), "resolution_minutes": "15"},
+        ).status_code
+        == 404
+    )
+
+
+def test_forecast_api_serves_quarter_payload_when_present_and_keeps_scenario_aligned(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    zone = series_reads.system.region.timezone
+    past = series_reads.issue(-1, frozen=True)
+    assert past.payloads is not None
+    assert past.outage_scenarios is not None
+    past_15 = _quarter_payload_from_hourly(past.payloads["60"], local_day(-1), zone)
+    past_scenario_15 = deepcopy(past.outage_scenarios["60"])
+    past_scenario_15["result"] = _quarter_payload_from_hourly(
+        past.outage_scenarios["60"]["result"], local_day(-1), zone
+    )
+    stored_again(
+        past,
+        payloads={"15": past_15, "60": deepcopy(past.payloads["60"])},
+        outage_scenarios={"15": past_scenario_15, "60": deepcopy(past.outage_scenarios["60"])},
+    )
+
+    live = series_reads.issue(0)
+    assert live.payloads is not None
+    assert live.outage_scenarios is not None
+    live_15 = _quarter_payload_from_hourly(live.payloads["60"], local_day(0), zone)
+    stored_again(
+        live,
+        payloads={"15": live_15, "60": deepcopy(live.payloads["60"])},
+        outage_scenarios={"15": None, "60": None},
+    )
+    series_reads.outage()
+
+    caplog.clear()
+    past_resp = series_reads.client.get(
+        series_reads.path("forecast"),
+        {"date": local_day(-1).isoformat(), "resolution_minutes": "15"},
+    )
+    assert past_resp.status_code == 200, past_resp.content
+    past_body = past_resp.json()
+    assert past_body["result"]["resolution_minutes"] == 15
+    assert len(past_body["result"]["intervals"]) == 96
+    assert all(
+        datetime.fromisoformat(row["end"]) - datetime.fromisoformat(row["start"])
+        == timedelta(minutes=15)
+        for row in past_body["result"]["intervals"]
+    )
+    assert past_body["outage_scenario"]["result"]["resolution_minutes"] == 15
+    assert len(past_body["outage_scenario"]["result"]["intervals"]) == 96
+
+    live_resp = series_reads.client.get(
+        series_reads.path("forecast"),
+        {"date": local_day(0).isoformat(), "resolution_minutes": "15"},
+    )
+    assert live_resp.status_code == 200, live_resp.content
+    live_body = live_resp.json()
+    assert live_body["result"]["resolution_minutes"] == 15
+    assert (
+        live_body["outage_scenario"]["result"]["resolution_minutes"]
+        == live_body["result"]["resolution_minutes"]
+    )
+    assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]
+
+
+@pytest.mark.parametrize(
+    ("damage", "offset", "fault"),
+    [
+        ("none_15", 1, "TypeError"),
+        ("corrupt_15", 1, "TypeError"),
+        ("missing_60", 1, "KeyError"),
+        ("payloads_not_object", 1, "TypeError"),
+        ("corrupt_60_on_fallback", 1, "TypeError"),
+        ("missing_60_scenario_on_fallback", -1, "KeyError"),
+        ("scenarios_not_object_on_fallback", -1, "TypeError"),
+    ],
+)
+def test_fallback_never_masks_genuine_stored_data_damage(
+    series_reads: SeriesReads,
+    damage: str,
+    offset: int,
+    fault: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    issue = series_reads.issue(offset, frozen=offset < 0)
+    assert issue.payloads is not None
+    assert issue.outage_scenarios is not None
+    valid_60 = deepcopy(issue.payloads["60"])
+    if damage == "none_15":
+        stored_again(issue, payloads={"15": None, "60": valid_60})
+    elif damage == "corrupt_15":
+        corrupt = deepcopy(valid_60)
+        corrupt["resolution_minutes"] = 15
+        corrupt["intervals"] = "damaged"
+        stored_again(issue, payloads={"15": corrupt, "60": valid_60})
+    elif damage == "missing_60":
+        stored_again(issue, payloads={})
+    elif damage == "payloads_not_object":
+        stored_again(issue, payloads=[])
+    elif damage == "corrupt_60_on_fallback":
+        corrupt_60 = deepcopy(valid_60)
+        corrupt_60["intervals"] = "damaged"
+        stored_again(issue, payloads={"60": corrupt_60})
+    elif damage == "missing_60_scenario_on_fallback":
+        stored_again(issue, payloads={"60": valid_60}, outage_scenarios={})
+    elif damage == "scenarios_not_object_on_fallback":
+        stored_again(issue, payloads={"60": valid_60}, outage_scenarios=[])
+
+    caplog.clear()
+    response = series_reads.client.get(
+        series_reads.path("forecast"),
+        {"date": local_day(offset).isoformat(), "resolution_minutes": "15"},
+    )
+    if damage in {"missing_60", "payloads_not_object"}:
+        from pyracast.forecasts.faults import DamagedStoredDataError
+        from pyracast.plants.method_outlook import (
+            method_outlook,
+            past_method_issue,
+            retrospective_value,
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["freshness"] == "missing"
+        assert body["result"] is None
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{issue.pk} error=TypeError"]
+        with pytest.raises(DamagedStoredDataError) as outlook_damage:
+            method_outlook(
+                series_reads.plant,
+                issue,
+                local_day(offset),
+                NOW,
+                resolution_minutes=15,
+                past=False,
+                selection=None,
+            )
+        assert outlook_damage.value.fault == fault
+        with pytest.raises(DamagedStoredDataError) as past_damage:
+            past_method_issue(issue, 15)
+        assert past_damage.value.fault == fault
+        with pytest.raises(DamagedStoredDataError) as retro_damage:
+            retrospective_value(issue, 15)
+        assert retro_damage.value.fault == fault
+        return
+    assert response.status_code == 400
+    assert response.json()["code"] == "calculation_out_of_range"
+    assert [
+        record.getMessage().split("record=")[-1]
+        for record in caplog.records
+        if "forecast_read_fault" in record.getMessage()
+    ] == [f"method_issue:{issue.pk} error={fault}"]
+
+
+def test_interval_helpers_and_caller_validation_stay_outside_damage_decoding(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    from django.core.exceptions import ValidationError
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.plants.comparison_figure import comparison_figure
+    from pyracast.plants.intervals import require_forecast_interval, select_interval_payload
+    from pyracast.plants.method_outlook import (
+        _current_issue,
+        method_outlook,
+        past_method_issue,
+        retrospective_value,
+    )
+    from pyracast.plants.plant_days import plant_days
+
+    assert require_forecast_interval(15) == 15
+    assert require_forecast_interval(60) == 60
+    for invalid in (30, True):
+        with pytest.raises(ValueError, match="15 or 60"):
+            require_forecast_interval(invalid)
+
+    with pytest.raises(TypeError, match="not an object"):
+        select_interval_payload([], 15)
+    assert select_interval_payload({"15": {"k": 1}, "60": {"k": 2}}, 15) == (15, {"k": 1})
+    assert select_interval_payload({"60": {"k": 2}}, 15) == (60, {"k": 2})
+    with pytest.raises(KeyError):
+        select_interval_payload({}, 15)
+    with pytest.raises(KeyError):
+        select_interval_payload({"15": {"k": 1}}, 15)
+    with pytest.raises(KeyError):
+        select_interval_payload({"15": {"k": 1}}, 60)
+    with pytest.raises(KeyError):
+        select_interval_payload({"60": {"k": 2}}, 30)
+
+    issue = series_reads.issue(1)
+    caplog.clear()
+    with pytest.raises(ValidationError):
+        past_method_issue(issue, 30)
+    with pytest.raises(ValidationError):
+        retrospective_value(issue, 30)
+    with pytest.raises(ValidationError):
+        _current_issue(issue, 30)
+    with pytest.raises(ValidationError):
+        method_outlook(
+            series_reads.plant,
+            issue,
+            local_day(1),
+            NOW,
+            resolution_minutes=30,
+            past=False,
+            selection=None,
+        )
+    with pytest.raises(ValidationError):
+        comparison_figure(issue, context="performance", resolution_minutes=30)
+    with pytest.raises(ValidationError):
+        plant_days(
+            Member(series_reads.system.member),
+            series_reads.system.tenant.pk,
+            series_reads.system.region.pk,
+            series_reads.plant.pk,
+            resolution_minutes=30,
+        )
+    days = plant_days(
+        Member(series_reads.system.member),
+        series_reads.system.tenant.pk,
+        series_reads.system.region.pk,
+        series_reads.plant.pk,
+        resolution_minutes=15,
+    )
+    assert any(day.date == local_day(1) and day.issue is not None for day in days.forecast)
+    assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]
+
+    for bad_payloads, expected_error in (({}, "KeyError"), ([], "TypeError")):
+        retro = series_reads.retrospective(-3, datetime(2026, 11, 9, 10).time())
+        stored_again(retro, payloads=bad_payloads)
+        caplog.clear()
+        response = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(-3).isoformat(), "resolution_minutes": "15"},
+        )
+        assert response.status_code == 200
+        assert response.json()["retrospective"] is None
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{retro.pk} error={expected_error}"]
+        retro.delete()
+
+
+@pytest.mark.parametrize(
+    ("case", "offset", "queries", "expected_fault"),
+    [
+        ("normal_60_says_15", 1, ("60", "15"), "ValueError"),
+        ("normal_15_says_60", 1, ("15",), "ValueError"),
+        ("missing_resolution_in_60", 1, ("60", "15"), "KeyError"),
+        ("scenario_60_says_15", -1, ("60", "15"), "ValueError"),
+        ("scenario_15_says_60", -1, ("15",), "ValueError"),
+        ("missing_resolution_in_scenario", -1, ("60", "15"), "KeyError"),
+    ],
+)
+def test_mismatched_stored_resolution_in_payload_or_frozen_scenario_is_damaged(
+    series_reads: SeriesReads,
+    case: str,
+    offset: int,
+    queries: tuple[str, ...],
+    expected_fault: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from pyracast.forecasts.faults import DamagedStoredDataError
+    from pyracast.plants.method_outlook import retrospective_value
+
+    zone = series_reads.system.region.timezone
+    issue = series_reads.issue(offset, frozen=offset < 0)
+    assert issue.payloads is not None
+    assert issue.outage_scenarios is not None
+    valid_60 = deepcopy(issue.payloads["60"])
+    valid_scenario_60 = deepcopy(issue.outage_scenarios["60"])
+    if case == "normal_60_says_15":
+        bad_60 = deepcopy(valid_60)
+        bad_60["resolution_minutes"] = 15
+        stored_again(issue, payloads={"60": bad_60})
+    elif case == "normal_15_says_60":
+        bad_15 = _quarter_payload_from_hourly(valid_60, local_day(offset), zone)
+        bad_15["resolution_minutes"] = 60
+        stored_again(issue, payloads={"15": bad_15, "60": valid_60})
+    elif case == "missing_resolution_in_60":
+        bad_60 = deepcopy(valid_60)
+        del bad_60["resolution_minutes"]
+        stored_again(issue, payloads={"60": bad_60})
+    elif case == "scenario_60_says_15":
+        bad_scenario_60 = deepcopy(valid_scenario_60)
+        bad_scenario_60["result"]["resolution_minutes"] = 15
+        stored_again(issue, outage_scenarios={"60": bad_scenario_60})
+    elif case == "scenario_15_says_60":
+        valid_15 = _quarter_payload_from_hourly(valid_60, local_day(offset), zone)
+        bad_scenario_15 = deepcopy(valid_scenario_60)
+        bad_scenario_15["result"] = _quarter_payload_from_hourly(
+            valid_scenario_60["result"], local_day(offset), zone
+        )
+        bad_scenario_15["result"]["resolution_minutes"] = 60
+        stored_again(
+            issue,
+            payloads={"15": valid_15, "60": valid_60},
+            outage_scenarios={"15": bad_scenario_15, "60": valid_scenario_60},
+        )
+    elif case == "missing_resolution_in_scenario":
+        bad_scenario_60 = deepcopy(valid_scenario_60)
+        del bad_scenario_60["result"]["resolution_minutes"]
+        stored_again(issue, outage_scenarios={"60": bad_scenario_60})
+
+    for asked in queries:
+        caplog.clear()
+        response = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(offset).isoformat(), "resolution_minutes": asked},
+        )
+        assert response.status_code == 400, (case, asked, response.content)
+        assert response.json()["code"] == "calculation_out_of_range"
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{issue.pk} error={expected_fault}"]
+
+    if case == "normal_60_says_15":
+        retro = series_reads.retrospective(-3, datetime(2026, 11, 9, 10).time())
+        assert retro.payloads is not None
+        bad_retro = deepcopy(retro.payloads["60"])
+        bad_retro["resolution_minutes"] = 15
+        stored_again(retro, payloads={"60": bad_retro})
+        retro.refresh_from_db()
+        with pytest.raises(DamagedStoredDataError) as damage:
+            retrospective_value(retro, 60)
+        assert damage.value.fault == "ValueError"
+        with pytest.raises(DamagedStoredDataError) as fallback_damage:
+            retrospective_value(retro, 15)
+        assert fallback_damage.value.fault == "ValueError"
+
+
+def test_issue_without_valid_60_payload_is_damaged_at_both_15_and_60(
+    series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
+) -> None:
+    from pyracast.forecasts.faults import DamagedStoredDataError
+    from pyracast.plants.comparison_figure import comparison_figure
+    from pyracast.plants.day_reason import DayReason
+    from pyracast.plants.intervals import select_interval_payload
+    from pyracast.plants.method_outlook import (
+        method_outlook,
+        past_method_issue,
+        retrospective_value,
+    )
+
+    zone = series_reads.system.region.timezone
+    issue = series_reads.issue(-1, frozen=True)
+    assert issue.payloads is not None
+    assert issue.outage_scenarios is not None
+    valid_60 = deepcopy(issue.payloads["60"])
+    valid_scenario_60 = deepcopy(issue.outage_scenarios["60"])
+    valid_15 = _quarter_payload_from_hourly(valid_60, local_day(-1), zone)
+    scenario_15 = deepcopy(valid_scenario_60)
+    scenario_15["result"] = _quarter_payload_from_hourly(
+        valid_scenario_60["result"], local_day(-1), zone
+    )
+    stored_again(
+        issue,
+        payloads={"15": valid_15},
+        outage_scenarios={"15": scenario_15},
+    )
+    issue.refresh_from_db()
+
+    for asked in (15, 60):
+        with pytest.raises(KeyError):
+            select_interval_payload({"15": valid_15}, asked)
+        with pytest.raises(DamagedStoredDataError) as past_damage:
+            past_method_issue(issue, asked)
+        assert past_damage.value.fault == "KeyError"
+        with pytest.raises(DamagedStoredDataError) as outlook_damage:
+            method_outlook(
+                series_reads.plant,
+                issue,
+                local_day(-1),
+                NOW,
+                resolution_minutes=asked,
+                past=True,
+                selection=None,
+            )
+        assert outlook_damage.value.fault == "KeyError"
+        with pytest.raises(DamagedStoredDataError) as retro_damage:
+            retrospective_value(issue, asked)
+        assert retro_damage.value.fault == "KeyError"
+        caplog.clear()
+        fig = comparison_figure(issue, context="performance", resolution_minutes=asked)
+        assert fig.energy_mwh is None
+        assert fig.reason == DayReason.INVALID_FORECAST_DATA
+        assert fig.resolution_minutes is None
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{issue.pk} error=KeyError"]
+
+        caplog.clear()
+        response = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(-1).isoformat(), "resolution_minutes": str(asked)},
+        )
+        assert response.status_code == 200
+        assert response.json()["freshness"] == "missing"
+        assert response.json()["result"] is None
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{issue.pk} error=TypeError"]
+
+    corrupt_60 = deepcopy(valid_60)
+    corrupt_60["intervals"] = "damaged"
+    stored_again(
+        issue,
+        payloads={"15": valid_15, "60": corrupt_60},
+        outage_scenarios={"15": scenario_15, "60": valid_scenario_60},
+    )
+    for asked in (15, 60):
+        caplog.clear()
+        response = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(-1).isoformat(), "resolution_minutes": str(asked)},
+        )
+        assert response.status_code == 400
+        assert response.json()["code"] == "calculation_out_of_range"
+        assert [
+            record.getMessage().split("record=")[-1]
+            for record in caplog.records
+            if "forecast_read_fault" in record.getMessage()
+        ] == [f"method_issue:{issue.pk} error=TypeError"]
+
+
+def test_day_outlook_and_method_outlook_default_to_60_minutes_keyword_only(
+    series_reads: SeriesReads,
+) -> None:
+    from typing import cast
+
+    from pyracast.plants.history import day_outlook
+    from pyracast.plants.issue_choice import Chosen
+    from pyracast.plants.method_outlook import method_outlook
+
+    zone = series_reads.system.region.timezone
+    for offset, past in ((1, False), (-1, True)):
+        day = local_day(offset)
+        issue = series_reads.issue(offset, frozen=past)
+        assert issue.payloads is not None
+        assert issue.outage_scenarios is not None
+        valid_60 = deepcopy(issue.payloads["60"])
+        valid_15 = _quarter_payload_from_hourly(valid_60, day, zone)
+        scenario_60 = deepcopy(issue.outage_scenarios["60"])
+        scenario_15 = deepcopy(scenario_60)
+        if scenario_15 is not None:
+            scenario_15["result"] = _quarter_payload_from_hourly(scenario_15["result"], day, zone)
+        stored_again(
+            issue,
+            payloads={"15": valid_15, "60": valid_60},
+            outage_scenarios={"15": scenario_15, "60": scenario_60},
+        )
+        issue.refresh_from_db()
+        chosen = Chosen(issue, None)
+
+        default_day = day_outlook(series_reads.plant, day, NOW, chosen=chosen)
+        explicit_60_day = day_outlook(
+            series_reads.plant, day, NOW, resolution_minutes=60, chosen=chosen
+        )
+        explicit_15_day = day_outlook(
+            series_reads.plant, day, NOW, resolution_minutes=15, chosen=chosen
+        )
+        assert default_day == explicit_60_day
+        assert cast(dict[str, Any], default_day["result"])["resolution_minutes"] == 60
+        assert cast(dict[str, Any], explicit_15_day["result"])["resolution_minutes"] == 15
+
+        default_method = method_outlook(
+            series_reads.plant, issue, day, NOW, past=past, selection=None
+        )
+        explicit_60_method = method_outlook(
+            series_reads.plant, issue, day, NOW, resolution_minutes=60, past=past, selection=None
+        )
+        explicit_15_method = method_outlook(
+            series_reads.plant, issue, day, NOW, resolution_minutes=15, past=past, selection=None
+        )
+        assert default_method == explicit_60_method
+        assert default_method["result"]["resolution_minutes"] == 60
+        assert explicit_15_method["result"]["resolution_minutes"] == 15
+
+        with pytest.raises(TypeError):
+            cast(Any, day_outlook)(series_reads.plant, day, 60, NOW, chosen=chosen)
+        with pytest.raises(TypeError):
+            cast(Any, method_outlook)(
+                series_reads.plant, issue, day, 60, NOW, past=past, selection=None
+            )

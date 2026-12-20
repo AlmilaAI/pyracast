@@ -8,6 +8,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from pyracast.accounts.authorization import access_of, authorize, member_of
+from pyracast.api.parsers import DecimalJSONParser
 from pyracast.change_requests import operations
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.queries import (
@@ -48,6 +49,8 @@ class RequestView(GenericAPIView[ChangeRequest]):
 
 
 class ProductionRequestsView(RequestView):
+    parser_classes = (DecimalJSONParser,)
+
     @extend_schema(request=ProductionRequestInput, responses={201: ChangeRequestSummaryOutput})
     def post(self, request: Request, tenant_id: int, region_id: int, plant_id: int) -> Response:
         data = ProductionRequestInput(data=request.data)

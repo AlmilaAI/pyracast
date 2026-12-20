@@ -3,7 +3,8 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from django.db import IntegrityError, transaction
+from django.core.exceptions import ValidationError
+from django.db import DataError, IntegrityError, connection, transaction
 
 from pyracast.accounts.authorization import Member
 from pyracast.connections.models import SiteBinding
@@ -144,8 +145,30 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
         revision=1,
         created_by=system.member,
     )
-    for energy in (-1.0, float("inf"), float("nan")):
-        with pytest.raises(IntegrityError), transaction.atomic():
+    with pytest.raises(IntegrityError), transaction.atomic():
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=config,
+            measurement_basis=config.measurement_basis,
+            starts_at=NOW,
+            ends_at=NOW + timedelta(minutes=30),
+            energy_mwh=Decimal("-1"),
+            source="meter",
+            recorded_by=system.member,
+        )
+    with pytest.raises((IntegrityError, DataError)), transaction.atomic():
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=config,
+            measurement_basis=config.measurement_basis,
+            starts_at=NOW,
+            ends_at=NOW + timedelta(minutes=30),
+            energy_mwh=Decimal("1000000000"),
+            source="meter",
+            recorded_by=system.member,
+        )
+    for energy in (float("inf"), float("nan")):
+        with pytest.raises(ValidationError):
             ProductionObservation.objects.create(
                 plant=plant,
                 configuration=config,
@@ -155,6 +178,33 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
                 energy_mwh=energy,
                 source="meter",
                 recorded_by=system.member,
+            )
+    for raw_sql_energy in ("-1", "1000000000", "Infinity", "NaN"):
+        with (
+            pytest.raises((IntegrityError, DataError)),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                """
+                INSERT INTO plants_productionobservation (
+                    plant_id, configuration_id, code_run, measurement_basis,
+                    starts_at, ends_at, energy_mwh, quality, source,
+                    recorded_by_id, created_at, is_current, is_reverted
+                ) VALUES (
+                    %s, %s, 0, %s, %s, %s, %s::numeric, 'valid', 'meter', %s, %s, true, false
+                )
+                """,
+                [
+                    plant.pk,
+                    config.pk,
+                    config.measurement_basis,
+                    NOW,
+                    NOW + timedelta(minutes=30),
+                    raw_sql_energy,
+                    system.member.pk,
+                    NOW,
+                ],
             )
     with pytest.raises(IntegrityError), transaction.atomic():
         ProductionObservation.objects.create(

@@ -23,13 +23,19 @@ class Migration(migrations.Migration):
         migrations.SeparateDatabaseAndState(
             database_operations=[
                 migrations.RunSQL(
-                    sql=(
-                        'ALTER TABLE "change_requests_productionchangeitem" '
-                        'ALTER COLUMN "energy_mwh" TYPE numeric(15, 6) '
-                        'USING round("energy_mwh"::numeric, 6), '
-                        'ALTER COLUMN "baseline_energy_mwh" TYPE numeric(15, 6) '
-                        'USING round("baseline_energy_mwh"::numeric, 6)'
-                    ),
+                    # PostgreSQL double::numeric truncates to 15 significant digits; casting via
+                    # text with extra_float_digits > 0 emits float8out's shortest exact decimal
+                    # (matching repr/Decimal ingestion) regardless of session defaults.
+                    sql=[
+                        "SET LOCAL extra_float_digits = 3",
+                        (
+                            'ALTER TABLE "change_requests_productionchangeitem" '
+                            'ALTER COLUMN "energy_mwh" TYPE numeric(15, 6) '
+                            'USING round(("energy_mwh"::text)::numeric, 6), '
+                            'ALTER COLUMN "baseline_energy_mwh" TYPE numeric(15, 6) '
+                            'USING round(("baseline_energy_mwh"::text)::numeric, 6)'
+                        ),
+                    ],
                     reverse_sql=(
                         'ALTER TABLE "change_requests_productionchangeitem" '
                         'ALTER COLUMN "energy_mwh" TYPE double precision '

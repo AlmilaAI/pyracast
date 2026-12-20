@@ -64,9 +64,18 @@ def test_quantize_energy_mwh_rounds_half_away_from_zero_and_enforces_bounds() ->
             quantize_energy_mwh(bad)
     with pytest.raises(ValueError, match="non-negative"):
         quantize_energy_mwh(Decimal("-0.000001"))
-    for overflow in (Decimal("1000000000"), Decimal("999999999.9999995"), Decimal("1e26")):
+    for overflow in (
+        Decimal("1000000000"),
+        Decimal("999999999.9999995"),
+        Decimal("1e26"),
+        Decimal("1e1000000"),
+    ):
         with pytest.raises(ValueError, match="storage range"):
             quantize_energy_mwh(overflow)
+    with pytest.raises(ValueError, match="storage range"):
+        quantize_energy_mwh(Decimal("-1e1000000"), allow_negative=True)
+    with pytest.raises(ValueError, match="storage range"):
+        quantize_interval_energy_mwh(Decimal("1e1000000"), "kWh")
 
 
 def test_quantize_interval_energy_mwh_composes_conversion_and_rounding() -> None:

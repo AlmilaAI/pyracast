@@ -100,7 +100,7 @@ def held_issue(
         origin=origin,
         status="issued",
         inputs=held_inputs(issued_at) if inputs is None else inputs,
-        payloads={"30": {}, "60": {}},
-        outage_scenarios={"30": {}, "60": {}},
+        payloads={"60": {}},
+        outage_scenarios={"60": {}},
         steps=[{}],
     )

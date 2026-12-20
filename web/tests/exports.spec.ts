@@ -126,7 +126,7 @@ for (const language of ["en", "tr"] as const) {
             );
             expect(rows).toHaveLength(4);
             expect(rows[1]!.slice(4)).toEqual([
-                "10.000",
+                "10",
                 "10",
                 ...Array(8).fill(""),
             ]);
@@ -194,7 +194,7 @@ for (const language of ["en", "tr"] as const) {
                     "East array (#11)",
                     "2026-11-11T09:00:00+03:00",
                     "2026-11-11T10:00:00+03:00",
-                    "12.000",
+                    "12",
                     "12",
                     ...Array(7).fill(""),
                 ],
@@ -390,16 +390,16 @@ test("the production file names its columns, saved statuses and sources in the r
     );
     expect(lines(file)).toEqual([
         '"Start","End","Actual (MWh)","Status","Source"',
-        '"2026-11-10T08:00:00+03:00","2026-11-10T08:30:00+03:00",0.500000,"Normal","meter"',
-        '"2026-11-10T09:00:00+03:00","2026-11-10T09:30:00+03:00",0.250000,"Normal","UEVM"',
-        '"2026-11-10T09:30:00+03:00","2026-11-10T10:00:00+03:00",0.125000,"Normal","Real-time"',
+        '"2026-11-10T08:00:00+03:00","2026-11-10T08:30:00+03:00",0.5,"Normal","meter"',
+        '"2026-11-10T09:00:00+03:00","2026-11-10T09:30:00+03:00",0.25,"Normal","UEVM"',
+        '"2026-11-10T09:30:00+03:00","2026-11-10T10:00:00+03:00",0.125,"Normal","Real-time"',
         "",
     ]);
     expect(lines(file, "tr")).toEqual([
         '"Başlangıç","Bitiş","Gerçekleşen (MWh)","Durum","Kaynak"',
-        '"2026-11-10T08:00:00+03:00","2026-11-10T08:30:00+03:00",0.500000,"Normal","meter"',
-        '"2026-11-10T09:00:00+03:00","2026-11-10T09:30:00+03:00",0.250000,"Normal","UEVM"',
-        '"2026-11-10T09:30:00+03:00","2026-11-10T10:00:00+03:00",0.125000,"Normal","Gerçek zamanlı"',
+        '"2026-11-10T08:00:00+03:00","2026-11-10T08:30:00+03:00",0.5,"Normal","meter"',
+        '"2026-11-10T09:00:00+03:00","2026-11-10T09:30:00+03:00",0.25,"Normal","UEVM"',
+        '"2026-11-10T09:30:00+03:00","2026-11-10T10:00:00+03:00",0.125,"Normal","Gerçek zamanlı"',
         "",
     ]);
     expect(written(file).startsWith("\uFEFF")).toBe(true);
@@ -430,12 +430,12 @@ test("a row saved as normal reads Normal while a recorded outage covers it, ente
         "actual-production",
     );
     expect(lines(file).slice(1, 3)).toEqual([
-        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",1.000000,"Normal","meter"',
-        '"2026-11-10T09:00:00+03:00","2026-11-10T10:00:00+03:00",2.000000,"Normal","UEVM"',
+        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",1,"Normal","meter"',
+        '"2026-11-10T09:00:00+03:00","2026-11-10T10:00:00+03:00",2,"Normal","UEVM"',
     ]);
     expect(lines(file, "tr").slice(1, 3)).toEqual([
-        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",1.000000,"Normal","meter"',
-        '"2026-11-10T09:00:00+03:00","2026-11-10T10:00:00+03:00",2.000000,"Normal","UEVM"',
+        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",1,"Normal","meter"',
+        '"2026-11-10T09:00:00+03:00","2026-11-10T10:00:00+03:00",2,"Normal","UEVM"',
     ]);
 });
 
@@ -464,21 +464,21 @@ for (const [language, curtailed] of [
             header,
             first,
             second!
-                .replace(",0.250000,", ",0.375000,")
+                .replace(",0.25,", ",0.375,")
                 .replace('"Normal"', `"${curtailed}"`),
         ].join("\r\n");
         expect(Papa.parse<string[]>(corrected).data.slice(1, 3)).toEqual([
             [
                 "2026-11-10T08:00:00+03:00",
                 "2026-11-10T08:30:00+03:00",
-                "0.500000",
+                "0.5",
                 "Normal",
                 "meter",
             ],
             [
                 "2026-11-10T08:30:00+03:00",
                 "2026-11-10T09:00:00+03:00",
-                "0.375000",
+                "0.375",
                 curtailed,
                 "UEVM",
             ],
@@ -511,10 +511,10 @@ test("a saved source that starts like a formula is guarded in the downloaded fil
     for (const language of ["en", "tr"] as const) {
         const rows = lines(file, language);
         expect(rows[1]).toBe(
-            `"2026-11-10T03:00:00+03:00","2026-11-10T04:00:00+03:00",1.000000,"Normal","'+meter"`,
+            `"2026-11-10T03:00:00+03:00","2026-11-10T04:00:00+03:00",1,"Normal","'+meter"`,
         );
         expect(rows[6]).toBe(
-            `"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",1.000000,"Normal","''+meter"`,
+            `"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",1,"Normal","''+meter"`,
         );
         expect(
             Papa.parse<string[]>(written(file, language), {
@@ -548,10 +548,10 @@ test("an hour of half hours with different statuses is marked as mixed in both l
         "actual-production",
     );
     expect(lines(file)[1]).toBe(
-        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",0.750000,"Different statuses","Entered"',
+        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",0.75,"Different statuses","Entered"',
     );
     expect(lines(file, "tr")[1]).toBe(
-        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",0.750000,"Farklı durumlar","Girilen"',
+        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",0.75,"Farklı durumlar","Girilen"',
     );
 });
 
@@ -639,7 +639,7 @@ test("the generation file names its columns as the values table does, without qu
         .soft(lines(file).slice(0, 2))
         .toEqual([
             '"Workspace","Plant","Start","End","Forecast (MWh)","Average power (MW)","Panel capacity (MWp)","Power limit (MW)","Limit basis","Meter point","History from","History through","Measured history days"',
-            '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2.000,2,,,,,,,',
+            '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2,,,,,,,',
         ]);
     const turkish = forecastExport(plant, forecast, [forecastRow], {
         scenario: null,
@@ -650,7 +650,7 @@ test("the generation file names its columns as the values table does, without qu
     );
     expect(lines(turkish, "tr").slice(0, 2)).toEqual([
         '"Çalışma alanı","Santral","Başlangıç","Bitiş","Tahmin (MWh)","Ortalama güç (MW)","Panel kurulu gücü (MWp)","Güç sınırı (MW)","Sınır kaynağı","Ölçüm noktası","Geçmiş başlangıcı","Geçmiş sonu","Ölçümlü geçmiş günü"',
-        '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2.000,2,,,,,,,',
+        '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,2,,,,,,,',
     ]);
 });
 
@@ -679,11 +679,11 @@ test("the generation file with an outage of unknown effect holds both figures wi
         .soft(outageFile("en"))
         .toEqual([
             '"Workspace","Plant","Start","End","Without outage (MWh)","With outage (MWh)","Average power without outage (MW)","Average power with outage (MW)","Panel capacity (MWp)","Power limit (MW)","Limit basis","Meter point","History from","History through","Measured history days"',
-            '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2.000,0.000,2,0,,,,,,,',
+            '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0,,,,,,,',
         ]);
     expect(outageFile("tr")).toEqual([
         '"Çalışma alanı","Santral","Başlangıç","Bitiş","Kesinti olmadan (MWh)","Kesinti dahil (MWh)","Kesinti olmadan ortalama güç (MW)","Kesinti dahil ortalama güç (MW)","Panel kurulu gücü (MWp)","Güç sınırı (MW)","Sınır kaynağı","Ölçüm noktası","Geçmiş başlangıcı","Geçmiş sonu","Ölçümlü geçmiş günü"',
-        '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2.000,0.000,2,0,,,,,,,',
+        '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0,,,,,,,',
     ]);
 });
 
@@ -699,11 +699,11 @@ test("the generation file with a declared full outage names the full outage in i
         .soft(outageFile("en"))
         .toEqual([
             '"Workspace","Plant","Start","End","Without full outage (MWh)","With full outage (MWh)","Average power without full outage (MW)","Average power with full outage (MW)","Panel capacity (MWp)","Power limit (MW)","Limit basis","Meter point","History from","History through","Measured history days"',
-            '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2.000,0.000,2,0,,,,,,,',
+            '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0,,,,,,,',
         ]);
     expect(outageFile("tr")).toEqual([
         '"Çalışma alanı","Santral","Başlangıç","Bitiş","Tam kesinti olmadan (MWh)","Tam kesinti dahil (MWh)","Tam kesinti olmadan ortalama güç (MW)","Tam kesinti dahil ortalama güç (MW)","Panel kurulu gücü (MWp)","Güç sınırı (MW)","Sınır kaynağı","Ölçüm noktası","Geçmiş başlangıcı","Geçmiş sonu","Ölçümlü geçmiş günü"',
-        '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2.000,0.000,2,0,,,,,,,',
+        '"Delta (#1)","Doğu: array (#11)","2026-11-12T11:00:00+03:00","2026-11-12T12:00:00+03:00",2,0,2,0,,,,,,,',
     ]);
 });
 
@@ -796,7 +796,7 @@ test("an unlicensed plant exports scaled kWh, kW, kWp and kW AC headers and valu
     );
     expect(lines(prod).slice(0, 2)).toEqual([
         '"Start","End","Actual (kWh)","Status","Source"',
-        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",456.000,"Normal","meter"',
+        '"2026-11-10T08:00:00+03:00","2026-11-10T09:00:00+03:00",456,"Normal","meter"',
     ]);
     expect(lines(prod, "tr")[0]).toBe(
         '"Başlangıç","Bitiş","Gerçekleşen (kWh)","Durum","Kaynak"',
@@ -963,7 +963,7 @@ test("forecast CSV labels keep words separate across whitespace controls", () =>
     expect(row?.slice(0, 2)).toEqual(["West Park (#1)", "North plant (#11)"]);
 });
 
-test("CSVs write unquoted storage-scale decimals for production and display decimals for forecasts", () => {
+test("CSVs write unquoted shortest decimal energy at storage scale for production and display scale for forecasts", () => {
     const small5KwUnits = {
         ...unlicensed800KwUnits,
         summary_step: 0.01,
@@ -1010,6 +1010,10 @@ test("CSVs write unquoted storage-scale decimals for production and display deci
         pending_request_id: null,
         revert_effective: null,
     });
+    const energyCells = (csv: string, column: number) =>
+        Papa.parse<string[]>(csv, { skipEmptyLines: true })
+            .data.slice(1)
+            .map((row) => row[column]!);
 
     const kwhProduction = written(
         productionExport(
@@ -1021,21 +1025,45 @@ test("CSVs write unquoted storage-scale decimals for production and display deci
                 makeInterval(10, 0.123456),
                 makeInterval(11, 0.0010045),
                 makeInterval(12, 0.0010044999999999998),
-                makeInterval(13, 1),
+                makeInterval(13, 0.632),
+                makeInterval(14, 0.6325),
+                makeInterval(15, 0),
+                makeInterval(16, -0),
+                makeInterval(17, 0.0001 + 0.0002),
+                makeInterval(18, 1),
             ],
             "production",
         ),
         "tr",
     );
+    const kwhCells = energyCells(kwhProduction, 2);
+    expect(kwhCells).toEqual([
+        "3647.047",
+        "31.793",
+        "123.456",
+        "1.005",
+        "1.004",
+        "632",
+        "632.5",
+        "0",
+        "0",
+        "0.3",
+        "1000",
+    ]);
     for (const token of [
         ",3647.047,",
-        ",31.793,",
-        ",123.456,",
-        ",1.005,",
-        ",1.004,",
-        ",1000.000,",
+        ",632,",
+        ",632.5,",
+        ",0,",
+        ",0.3,",
+        ",1000,",
     ]) {
         expect(kwhProduction).toContain(token);
+    }
+    // Non-3-decimal rows never gain a Turkish-thousands pattern (^\d{1,3}\.\d{3}$) through zero padding.
+    for (const cell of kwhCells.slice(5)) {
+        expect(cell).not.toMatch(/^\d{1,3}\.\d{3}$/);
+        expect(cell).not.toMatch(/[eE]/);
     }
 
     const mwhProduction = written(
@@ -1047,19 +1075,31 @@ test("CSVs write unquoted storage-scale decimals for production and display deci
                 makeInterval(9, 0.25),
                 makeInterval(10, 0.125),
                 makeInterval(11, 3.6470474999999998),
+                makeInterval(12, 0),
+                makeInterval(13, -0),
+                makeInterval(14, 0.1 + 0.2),
+                makeInterval(15, 1e-6),
+                makeInterval(16, 2),
             ],
             "production",
         ),
         "en",
     );
-    for (const token of [
-        ",0.500000,",
-        ",0.250000,",
-        ",0.125000,",
-        ",3.647047,",
-    ]) {
-        expect(mwhProduction).toContain(token);
-    }
+    expect(energyCells(mwhProduction, 2)).toEqual([
+        "0.5",
+        "0.25",
+        "0.125",
+        "3.647047",
+        "0",
+        "0",
+        "0.3",
+        "0.000001",
+        "2",
+    ]);
+    expect(mwhProduction).toContain(",0.5,");
+    expect(mwhProduction).toContain(",0.3,");
+    expect(mwhProduction).toContain(",0.000001,");
+    expect(mwhProduction).toContain(",2,");
 
     const smallForecast = written(
         forecastExport(
@@ -1072,12 +1112,25 @@ test("CSVs write unquoted storage-scale decimals for production and display deci
                     energy_mwh: 0.0010049999999999998,
                     mean_power_mw: 0.0015,
                 },
+                {
+                    start: "2026-11-11T09:00:00Z",
+                    end: "2026-11-11T10:00:00Z",
+                    energy_mwh: 0.0015,
+                    mean_power_mw: 0.0015,
+                },
+                {
+                    start: "2026-11-11T10:00:00Z",
+                    end: "2026-11-11T11:00:00Z",
+                    energy_mwh: 0.00125,
+                    mean_power_mw: 0.00125,
+                },
             ],
             { scenario: null, file: "forecast" },
         ),
         "en",
     );
-    expect(smallForecast).toContain(",1.00,");
+    expect(energyCells(smallForecast, 4)).toEqual(["1", "1.5", "1.25"]);
+    expect(smallForecast).toContain(",1,");
     expect(smallForecast).not.toContain(",1.005,");
     expect(smallForecast).not.toContain(",1.01,");
 
@@ -1110,12 +1163,47 @@ test("CSVs write unquoted storage-scale decimals for production and display deci
                     energy_mwh: 2,
                     mean_power_mw: 2,
                 },
+                {
+                    start: "2026-11-11T09:00:00Z",
+                    end: "2026-11-11T10:00:00Z",
+                    energy_mwh: 1.5,
+                    mean_power_mw: 1.5,
+                },
+                {
+                    start: "2026-11-11T10:00:00Z",
+                    end: "2026-11-11T11:00:00Z",
+                    energy_mwh: 0,
+                    mean_power_mw: 0,
+                },
+                {
+                    start: "2026-11-11T11:00:00Z",
+                    end: "2026-11-11T12:00:00Z",
+                    energy_mwh: -0,
+                    mean_power_mw: 0,
+                },
+                {
+                    start: "2026-11-11T12:00:00Z",
+                    end: "2026-11-11T13:00:00Z",
+                    energy_mwh: 0.1 + 0.2,
+                    mean_power_mw: 0.3,
+                },
+                {
+                    start: "2026-11-11T13:00:00Z",
+                    end: "2026-11-11T14:00:00Z",
+                    energy_mwh: 1.2344,
+                    mean_power_mw: 1.2344,
+                },
             ],
             { scenario: null, file: "forecast" },
         ),
         "en",
     );
-    expect(mwhForecast).toContain(",2.000,2,");
+    const mwhForecastCells = energyCells(mwhForecast, 4);
+    expect(mwhForecastCells).toEqual(["2", "1.5", "0", "0", "0.3", "1.234"]);
+    expect(mwhForecast).toContain(",2,2,");
+    for (const cell of mwhForecastCells.slice(0, 5)) {
+        expect(cell).not.toMatch(/^\d{1,3}\.\d{3}$/);
+    }
 
     const retro = written(
         retrospectiveExport(
@@ -1128,13 +1216,26 @@ test("CSVs write unquoted storage-scale decimals for production and display deci
                     energy_mwh: 10,
                     mean_power_mw: 10,
                 },
+                {
+                    start: "2026-11-08T09:00:00Z",
+                    end: "2026-11-08T10:00:00Z",
+                    energy_mwh: 1.5,
+                    mean_power_mw: 1.5,
+                },
+                {
+                    start: "2026-11-08T10:00:00Z",
+                    end: "2026-11-08T11:00:00Z",
+                    energy_mwh: 0.1 + 0.2,
+                    mean_power_mw: 0.3,
+                },
             ],
             "model-forecast",
             null,
         ),
         "en",
     );
-    expect(retro).toContain(",10.000,10,");
+    expect(energyCells(retro, 4)).toEqual(["10", "1.5", "0.3"]);
+    expect(retro).toContain(",10,10,");
 });
 
 test("exports native quarter-hour intervals at storage scale without gaps and preserves hourly output", () => {

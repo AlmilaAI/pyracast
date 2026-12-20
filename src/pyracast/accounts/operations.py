@@ -38,10 +38,14 @@ from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 
 
+def create_workspace(user: User, name: str) -> Membership:
+    tenant = Tenant.objects.create(name=name)
+    return Membership.objects.create(user=user, tenant=tenant, role=WorkspaceRole.ADMIN)
+
+
 def register_account(user: User, *, language: str, workspace_name: str | None) -> None:
     if workspace_name is not None:
-        tenant = Tenant.objects.create(name=workspace_name)
-        Membership.objects.create(user=user, tenant=tenant, role=WorkspaceRole.ADMIN)
+        create_workspace(user, workspace_name)
     UserLanguagePreference.objects.create(user=user, language=language)
 
 

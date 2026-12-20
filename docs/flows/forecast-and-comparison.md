@@ -4,22 +4,21 @@ Customers read the issued forecast per day in the Forecast view and score it aga
 Comparison; `src/pyracast/plants/` serves both. They see only the forecast method's issues, never Solcast.
 
 ## Which issue a day shows
-- Each forecast reports the capacity, effective limit, meter point and available history window
-  from its recorded inputs. Panel capacity and meter point come from the hourly forecast even when
-  they differ from the linked records. Only a missing field falls back to the issue's dated capacity
-  or configuration. A retrospective estimate flags settings approved later. The comparison
-  workbook identifies the workspace and plant. Its final sheet gives capacity and limit in the
-  plant's display units without rounding to the energy precision. It includes a
-  separate entry when the plan used a different issue. The comparison screen calls out only
-  the settings that differed for that forecast.
-- A read takes only paid live issues known at read time whose measurement basis matches the plant's current
-  measurement basis: for a past day made before its first daylight, for today and later made at the plant's
-  current location. After a measurement-basis switch, earlier-basis live issues no longer qualify, and without
-  a matching issue the read answers as when none exists. Reads use one read-only snapshot and call no provider.
-- For a missing current or future forecast, the screen shows the server's ordered prerequisites when
-  available. Layout reasons name the affected row's start date. Customers see measured history counts with the
-  local check date. Preliminary coverage stays in the platform console. Until counts are measured,
-  customers see only that history is being gathered. A missing past day keeps its ordinary message.
+- Each forecast reports capacity, effective limit, meter point and available history window from its
+  recorded inputs. Panel capacity and meter point come from the hourly forecast even when differing
+  from linked records; only missing fields fall back to the issue's dated capacity or configuration.
+  Retrospective estimates flag settings approved later. The comparison workbook identifies workspace
+  and plant; its final sheet gives capacity and limit in plant display units without energy rounding,
+  adding a separate entry when the plan used another issue. The comparison screen calls out only
+  differing settings for that forecast.
+- A read takes only paid live issues known at read time matching the plant's current measurement
+  basis: past days made before first daylight, today and later at the current location. After a
+  basis switch, earlier-basis live issues no longer qualify and reads answer as when none exists.
+  Reads use one read-only snapshot and call no provider.
+- For a missing current or future forecast, the screen shows ordered prerequisites when available.
+  Layout reasons name the affected row's start date. Customers see measured history counts with the
+  local check date; preliminary coverage stays in the platform console. Until measured, customers
+  see only that history is being gathered. Missing past days keep their ordinary message.
 - For a past day Automatic picks the day-ahead issue closest to measured production (newest wins a tie), else
   the newest day-ahead issue, and keeps its frozen outage scenario. Today and later show the newest issue with
   full outages and outages of unknown effect recomputed from current reports; a partial outage is already in
@@ -32,19 +31,22 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   logs a fault and omits the line. Capacity calculations must preserve past issues' digests.
 - Today and later, [open loss questions](outage-management.md) follow current records independently.
   A failed check leaves the forecast visible.
-- Past days before the first live issue day of the current measurement basis show estimates of the current
-  measurement basis ([retrospective-values.md](retrospective-values.md)); switching basis does not move
+- Past days before the first live issue day of the current measurement basis show current-basis
+  estimates ([retrospective-values.md](retrospective-values.md)); switching basis does not move
   recorded replays or frozen plan comparisons.
-- Damaged stored data is logged and left out of a read; it never breaks the whole read.
+- Stored-data damage is logged: candidate discovery omits damaged candidates, while decoding a
+  selected forecast answers 400 `calculation_out_of_range`.
+- Forecast reads accept 15 or 60 minutes (default 60), fall back cleanly from 15 to 60 when `"15"`
+  is absent and a valid hourly payload exists, and report the served interval.
 
 ## Comparison
 - Each day is scored with the Forecast view's pick, before outage adjustments, from energies rounded once half
-  away from zero at the plant's `summary_quantum_mwh` (`src/pyracast/plants/compared_hours.py`,
-  `src/pyracast/plants/display_units.py`), so daily totals, daily differences, hourly MAEs, hourly error sums,
-  head-to-head day verdicts and the `Daily comparison` sheet stay on `summary_decimals`. Hourly comparison
-  cells, hourly differences and both hourly Excel sheets (`Hourly comparison` and `Plan`) show fixed
-  `hourly_decimals` (`hourly_quantum_mwh`), matching Production and Forecast. `PerformanceOutput` carries
-  `display_units` so the browser suppresses stale rounded figures if a plant's unit policy changes live.
+  away from zero at `summary_quantum_mwh` (`src/pyracast/plants/compared_hours.py`,
+  `src/pyracast/plants/display_units.py`); daily totals, differences, hourly MAEs, error sums, day verdicts
+  and `Daily comparison` stay on `summary_decimals`. Hourly cells, differences and both hourly Excel sheets
+  (`Hourly comparison`, `Plan`) show fixed `hourly_decimals` (`hourly_quantum_mwh`). Forecast and
+  retrospective CSV energy cells are rounded at `hourly_decimals` and written without trailing zeros.
+  `PerformanceOutput` carries `display_units` so the browser hides stale figures if units change live.
 - Viewers see no money values; workspace administrators and support visits see modelled costs.
 - The EPİAŞ First KGÜP plan is compared only for plants in the market time zone with a confirmed meter
   basis and matching plant code, against a forecast issued by the cutoff in
@@ -61,3 +63,4 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   forecast times distinct. Market retrieval times and internal plan versions stay private.
 - A recorded company plan never changes: a repeat is accepted, missing costs may be added once, all else
   conflicts.
+- Comparison aligns at the finest common interval in power units without splitting measurements.

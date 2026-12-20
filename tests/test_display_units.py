@@ -1191,7 +1191,6 @@ def test_round_energy_helpers_match_half_away_from_zero_and_normalize_negative_z
     neg_hourly = mwh.round_hourly(-0.0001)
     assert neg_hourly == 0.0
     assert copysign(1.0, neg_hourly) == 1.0
-
     kwh_30kw = display_units_for(0.03, LicenceKind.UNLICENSED)
     assert not mwh.fits_hourly_step(Decimal("NaN"))
     assert not mwh.fits_hourly_step(Decimal("Infinity"))

@@ -233,8 +233,8 @@ def morning_rows(site: Morning, *, refused: bool = False) -> None:
         version=VERSION,
         mode="paid",
         status="too_few_members" if refused else "issued",
-        payloads=None if refused else {"30": {}, "60": {}},
-        outage_scenarios=None if refused else {"30": {}, "60": {}},
+        payloads=None if refused else {"60": {}},
+        outage_scenarios=None if refused else {"60": {}},
         steps=None if refused else [{}],
     )
 

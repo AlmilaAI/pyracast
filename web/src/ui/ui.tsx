@@ -81,10 +81,12 @@ export function Tag({
 export function Empty({
     title,
     children,
+    action,
     page = false,
 }: {
     title: string;
     children?: ReactNode;
+    action?: ReactNode;
     page?: boolean;
 }) {
     const Heading = page ? "h1" : "h2";
@@ -105,6 +107,7 @@ export function Empty({
             </svg>
             <Heading>{title}</Heading>
             {children && <p>{children}</p>}
+            {action}
         </div>
     );
 }

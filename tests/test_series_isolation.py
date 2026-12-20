@@ -75,7 +75,7 @@ def test_customer_answers_never_name_the_weather_models(series_reads: SeriesRead
     forecasts = [
         series_reads.forecast(offset, resolution)
         for offset in (-1, 0, 1)
-        for resolution in (30, 60)
+        for resolution in (15, 60)
     ]
     days = series_reads.read("days")
     comparison = series_reads.compare(-1, -1)

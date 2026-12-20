@@ -78,7 +78,7 @@ def test_forecast_refuses_unknown_keys_and_empty_dates(
 
 
 @pytest.mark.parametrize("offset", [-1, 0, 1, 2])
-@pytest.mark.parametrize("resolution", [30, 60])
+@pytest.mark.parametrize("resolution", [15, 60])
 def test_each_forecast_state_matches_its_schema(
     series_reads: SeriesReads, offset: int, resolution: int
 ) -> None:

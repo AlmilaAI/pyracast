@@ -19,6 +19,7 @@ from pyracast.plants.capacity import (
     in_force,
     local_day,
 )
+from pyracast.plants.intervals import FORECAST_INTERVAL_MINUTES
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
@@ -258,7 +259,7 @@ def forecast_payload(
 
 
 def require_resolution(resolution_minutes: int) -> None:
-    if isinstance(resolution_minutes, bool) or resolution_minutes not in (30, 60):
+    if isinstance(resolution_minutes, bool) or resolution_minutes not in FORECAST_INTERVAL_MINUTES:
         raise ValidationError(UNEXPECTED)
 
 

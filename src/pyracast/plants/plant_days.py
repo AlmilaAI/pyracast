@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
@@ -13,8 +13,9 @@ from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_
 from pyracast.forecasts.selection import ForecastSelection, SelectionRule
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import DisplayUnitsPayload, plant_display_units
-from pyracast.plants.forecasting import stored_figure
+from pyracast.plants.forecasting import require_resolution, stored_figure
 from pyracast.plants.history import day_outlook
+from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue
 from pyracast.plants.models import Plant
@@ -30,7 +31,7 @@ from pyracast.regions.models import Region
 FORECAST_DAYS_BEFORE = 7
 FORECAST_DAYS_AFTER = 2
 PRODUCTION_DAYS_BEFORE = 30
-RESOLUTION_MINUTES = 60
+RESOLUTION_MINUTES = DEFAULT_FORECAST_INTERVAL_MINUTES
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,7 @@ class ForecastDay:
     rule: SelectionRule | None = None
     forecast_basis: dict[str, object] | None = None
     assumed_state: dict[str, object] | None = None
+    resolution_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,7 @@ def plant_days(
     region_id: int,
     plant_id: int,
     *,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     assumed_state: Explanation | None = None,
     forecast_basis: Explanation | None = None,
 ) -> PlantDays:
@@ -127,6 +130,7 @@ def plant_days(
             pk=plant_id, region=region
         )
         plant.region = region
+        require_resolution(resolution_minutes)
         now = timezone.now()
         today = now.astimezone(ZoneInfo(region.timezone)).date()
         first = today - timedelta(days=FORECAST_DAYS_BEFORE)
@@ -144,7 +148,15 @@ def plant_days(
             timezone=region.timezone,
             display_units=plant_display_units(plant, today=today).as_dict(),
             forecast=tuple(
-                _forecast_day(plant, day, now, chosen, assumed_state, forecast_basis)
+                _forecast_day(
+                    plant,
+                    day,
+                    now,
+                    chosen,
+                    assumed_state,
+                    forecast_basis,
+                    resolution_minutes=resolution_minutes,
+                )
                 for day, chosen in selections.items()
             ),
             production=production,
@@ -158,10 +170,14 @@ def _forecast_day(
     chosen: Chosen,
     assumed_state: Explanation | None,
     forecast_basis: Explanation | None,
+    *,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
 ) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):
-            outlook = day_outlook(plant, day, RESOLUTION_MINUTES, now, chosen=chosen)
+            outlook = day_outlook(
+                plant, day, now, resolution_minutes=resolution_minutes, chosen=chosen
+            )
     except DomainError as refusal:
         if refusal.code != ErrorCode.CALCULATION_OUT_OF_RANGE:
             raise
@@ -200,6 +216,7 @@ def _projected(
         assumed_state=assumed_state,
         forecast_basis=forecast_basis,
         rule=selection.rule if selection is not None else None,
+        resolution_minutes=cast(int, result["resolution_minutes"]) if result is not None else None,
     )
 
 
