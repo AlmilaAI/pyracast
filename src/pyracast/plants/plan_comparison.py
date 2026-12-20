@@ -95,7 +95,7 @@ def paired_verdict(
             return None
         diff_val = abs(p_val - f_val)
         margin_mwh = rounded_mwh(diff_val, quantum=quantum)
-        if margin_mwh == 0.0:
+        if not margin_mwh:
             return {"closer": "equal", "margin_mwh": 0.0, "error_reduction_percent": None}
         closer: ComparisonCloser = "forecast" if f_val < p_val else "plan"
         larger_val = max(f_val, p_val)
