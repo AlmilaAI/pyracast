@@ -20,6 +20,7 @@ import {
     formatClock,
     formatDate,
     formatDay,
+    formatShortDay,
     formatTime,
     formatZonedClock,
     formatZonedTime,
@@ -165,6 +166,17 @@ test("a day reads with the short English or the full Turkish month", () => {
     expect(formatDay("tr", "2026-12-31")).toBe("31 Aralık 2026");
     expect(formatDay("en", "2027-01-01")).toBe("1 Jan 2027");
     expect(formatDay("en", "26.11.2026")).toBe(MISSING);
+});
+
+test("a short day omits the year in the same year and keeps it across a year boundary", () => {
+    expect(formatShortDay("en", "2026-12-21", "2026-12-14")).toBe("21 Dec");
+    expect(formatShortDay("tr", "2026-12-21", "2026-12-14")).toBe("21 Aralık");
+    expect(formatShortDay("en", "2027-01-04", "2026-12-28")).toBe("4 Jan 2027");
+    expect(formatShortDay("tr", "2027-01-04", "2026-12-28")).toBe(
+        "4 Ocak 2027",
+    );
+    expect(formatShortDay("en", "26.11.2026", "2026-12-14")).toBe(MISSING);
+    expect(formatShortDay("en", "2026-12-21", "bad")).toBe(MISSING);
 });
 
 test("the date of an instant is the calendar date in the given zone", () => {

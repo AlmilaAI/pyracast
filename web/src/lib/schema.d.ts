@@ -660,6 +660,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/still-open/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_regions_plants_outages_still_open_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/": {
         parameters: {
             query?: never;
@@ -2161,6 +2177,15 @@ export interface components {
             readonly updated_at: string;
             readonly pending_request_id: number | null;
             readonly pending_return_request_id: number | null;
+            readonly open_loss_question:
+                | (
+                      | components["schemas"]["OpenLossQuestionKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            readonly open_loss_next_ask_on: string | null;
+            readonly open_loss_answer_id: number | null;
         };
         IncidentOutput: {
             readonly id: number;
@@ -2579,6 +2604,11 @@ export interface components {
          * @enum {string}
          */
         ObservationQualityEnum: "valid" | "outage" | "curtailed" | "invalid";
+        /**
+         * @description * `still_so` - Still so
+         * @enum {string}
+         */
+        OpenLossQuestionKindEnum: "still_so";
         OutageCandidate: {
             readonly id: number;
             readonly revision: number;
@@ -4404,6 +4434,11 @@ export interface components {
          * @enum {string}
          */
         StaleReasonEnum: "collection_overdue";
+        StillOpenInput: {
+            expected_revision: number;
+            question: components["schemas"]["OpenLossQuestionKindEnum"];
+            previous_answer_id?: number | null;
+        };
         /**
          * @description * `ac` - AC-coupled
          *     * `dc` - DC-coupled
@@ -7944,6 +7979,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IncidentOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentConflict"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_outages_still_open_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                incident_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StillOpenInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentListOutput"];
                 };
             };
             /** @description The request input was refused. */

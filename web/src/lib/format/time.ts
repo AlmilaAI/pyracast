@@ -107,15 +107,35 @@ export function formatDayMonth(locale: string, day: string): string {
     return date ? calendarDate(locale, date, "UTC", "long", false) : MISSING;
 }
 
+function isoDay(day: string): Date | null {
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? instant(`${day}T00:00:00Z`) : null;
+}
+
 export function formatDay(
     locale: string,
     day: string,
     month?: "short" | "long",
 ): string {
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(day)
-        ? instant(`${day}T00:00:00Z`)
-        : null;
+    const date = isoDay(day);
     return date ? calendarDate(locale, date, "UTC", month) : MISSING;
+}
+
+export function formatShortDay(
+    locale: string,
+    day: string,
+    referenceDay: string,
+): string {
+    const date = isoDay(day);
+    const reference = isoDay(referenceDay);
+    return date && reference
+        ? calendarDate(
+              locale,
+              date,
+              "UTC",
+              undefined,
+              day.slice(0, 4) !== referenceDay.slice(0, 4),
+          )
+        : MISSING;
 }
 
 export function formatDate(

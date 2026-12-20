@@ -1,5 +1,10 @@
+import { partialReturnOpen } from "@/lib/outage-days";
 import { isPartial } from "@/lib/outages";
+import type { components } from "@/lib/schema";
 import type { OutageChange, OutageRow, OutageScreen } from "./model";
+
+export type OpenLossQuestion =
+    components["schemas"]["OpenLossQuestionKindEnum"];
 
 export type ApprovalLink = {
     requestId: number;
@@ -9,14 +14,33 @@ export type ApprovalLink = {
 type Placement = {
     upper:
         | { kind: "waiting_return"; link: ApprovalLink }
-        | { kind: "question"; link: ApprovalLink | null; returnHeld: boolean }
+        | {
+              kind: "question";
+              question: OpenLossQuestion;
+              link: ApprovalLink | null;
+              returnHeld: boolean;
+          }
         | null;
-    card: { showResolveAction: boolean; link: ApprovalLink | null };
+    card: {
+        showResolveAction: boolean;
+        link: ApprovalLink | null;
+        restingUntil: string | null;
+    };
 };
 
 export function openLossPlacement(
     row: OutageRow,
-    { propose, hasCard }: { propose: boolean; hasCard: boolean },
+    {
+        propose,
+        hasCard,
+        timezone,
+        today,
+    }: {
+        propose: boolean;
+        hasCard: boolean;
+        timezone: string;
+        today?: string;
+    },
 ): Placement {
     const general = propose ? row.pending_request_id : null;
     const link: ApprovalLink | null =
@@ -24,26 +48,56 @@ export function openLossPlacement(
     if (row.status !== "active" || !isPartial(row.effect))
         return {
             upper: null,
-            card: { showResolveAction: row.status === "active", link },
+            card: {
+                showResolveAction: row.status === "active",
+                link,
+                restingUntil: null,
+            },
         };
 
+    const restingUntil =
+        row.open_loss_question == null ? row.open_loss_next_ask_on : null;
     const pending = propose ? row.pending_return_request_id : null;
-    if (pending == null)
+    if (pending != null) {
+        const dual = hasCard && general != null && general !== pending;
         return {
-            upper: { kind: "question", link, returnHeld: !!link },
-            card: { showResolveAction: false, link: null },
+            upper: {
+                kind: "waiting_return",
+                link: {
+                    requestId: pending,
+                    purpose: dual ? "return" : "single",
+                },
+            },
+            card: {
+                showResolveAction: false,
+                link: dual ? { requestId: general, purpose: "other" } : null,
+                restingUntil,
+            },
+        };
+    }
+
+    if (row.open_loss_question == null)
+        return {
+            upper: null,
+            card: {
+                showResolveAction: partialReturnOpen(
+                    row.starts_at,
+                    timezone,
+                    today,
+                ),
+                link,
+                restingUntil,
+            },
         };
 
-    const dual = hasCard && general != null && general !== pending;
     return {
         upper: {
-            kind: "waiting_return",
-            link: { requestId: pending, purpose: dual ? "return" : "single" },
+            kind: "question",
+            question: row.open_loss_question,
+            link,
+            returnHeld: !!link,
         },
-        card: {
-            showResolveAction: false,
-            link: dual ? { requestId: general, purpose: "other" } : null,
-        },
+        card: { showResolveAction: false, link: null, restingUntil: null },
     };
 }
 
