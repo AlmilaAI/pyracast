@@ -60,6 +60,10 @@ def update_times(now: datetime, *, through: datetime | None = None) -> tuple[dat
     )
 
 
+def in_pre_morning_quiet(now: datetime) -> bool:
+    return any(slot - QUIET_BEFORE <= now < slot for slot in update_times(now))
+
+
 def in_update_window(now: datetime) -> bool:
     return any(slot - QUIET_BEFORE <= now <= slot + QUIET_AFTER for slot in update_times(now))
 

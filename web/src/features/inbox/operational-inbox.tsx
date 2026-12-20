@@ -28,6 +28,10 @@ import { useRevertOutcomeText } from "@/ui/revert-outcome";
 import type { DisplayUnits } from "@/ui/plant-units";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
+import {
+    ForecastUpdatingReceipt,
+    type ForecastUpdateReceipt,
+} from "@/ui/forecast-update-feedback";
 import { useWorkspaceMembership } from "@/features/workspace/workspace-shell";
 import {
     useCanManageWorkspace,
@@ -88,14 +92,18 @@ export function OperationalInbox({
     const [update, setUpdate] = useState<{
         revision: number;
         outcome: Decision | null;
+        forecastUpdate: ForecastUpdateReceipt | null;
         reuse: boolean;
-    }>({ revision: 0, outcome: null, reuse: false });
+    }>({ revision: 0, outcome: null, forecastUpdate: null, reuse: false });
     const feedback = useRef<HTMLDivElement>(null);
     const [page, setPage] = useState(1);
     const { manage } = useWorkspaceCapabilities();
     const member = useWorkspaceMembership();
     const effectiveScope = manage ? scope : "mine";
-    const changed = (outcome: Decision | null = null) => {
+    const changed = (
+        outcome: Decision | null = null,
+        forecastUpdate: ForecastUpdateReceipt | null = null,
+    ) => {
         const reset =
             outcome !== null &&
             outcome !== "seen" &&
@@ -106,6 +114,7 @@ export function OperationalInbox({
         setUpdate((value) => ({
             revision: value.revision + 1,
             outcome,
+            forecastUpdate,
             reuse,
         }));
     };
@@ -159,6 +168,11 @@ export function OperationalInbox({
                             )[update.outcome],
                         )}
                     </Notice>
+                    {update.forecastUpdate && (
+                        <ForecastUpdatingReceipt
+                            receipt={update.forecastUpdate}
+                        />
+                    )}
                 </div>
             )}
             {linked !== undefined && (
@@ -220,7 +234,10 @@ function InboxPage({
     tenantId: number;
     scope: Scope;
     page: number;
-    onChanged: (action: Decision | null) => void;
+    onChanged: (
+        action: Decision | null,
+        forecastUpdate?: ForecastUpdateReceipt | null,
+    ) => void;
     onPage: (page: number) => void;
 }) {
     const t = useTranslations("ChangeRequests");
@@ -378,9 +395,14 @@ function RequestDetail({
     id: number;
     tenantId: number;
     heading: "h2" | "h3";
-    onChanged: (action: Decision | null) => void;
+    onChanged: (
+        action: Decision | null,
+        forecastUpdate?: ForecastUpdateReceipt | null,
+    ) => void;
 }) {
     const t = useTranslations("ChangeRequests");
+    const forecastUpdatesT = useTranslations("ForecastUpdates");
+    const format = useFormat();
     const member = useWorkspaceMembership();
     const manage = useCanManageWorkspace();
     const proposalHeading = Heading === "h2" ? "h3" : "h4";
@@ -437,10 +459,17 @@ function RequestDetail({
         const sending = attempt.next({ action, body });
         setState({ status: "pending" });
         try {
-            await run();
+            const result = await run();
             attempt.settle(sending);
             setState({ status: "idle" });
-            onChanged(action);
+            const forecastUpdate =
+                action === "approve" &&
+                typeof result === "object" &&
+                result !== null &&
+                "forecast_update" in result
+                    ? ((result as Summary).forecast_update ?? null)
+                    : null;
+            onChanged(action, forecastUpdate);
         } catch (error) {
             attempt.settle(sending, error);
             if (error instanceof UnconfirmedError)
@@ -566,6 +595,22 @@ function RequestDetail({
                                     name: item.reviewed_by.name,
                                 })}
                             </p>
+                        )}
+                    {item.status === "pending" &&
+                        item.forecast_update_impact &&
+                        item.forecast_update_impact.changed_days > 31 && (
+                            <Notice>
+                                {forecastUpdatesT("largeUpdateConfirm", {
+                                    count: item.forecast_update_impact
+                                        .changed_days,
+                                    first: format.day(
+                                        item.forecast_update_impact.first_date,
+                                    ),
+                                    last: format.day(
+                                        item.forecast_update_impact.last_date,
+                                    ),
+                                })}
+                            </Notice>
                         )}
                     {rejectable && (
                         <div className="inbox-decisions">

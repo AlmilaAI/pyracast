@@ -52,6 +52,7 @@ def test_forecast_api_as_issued_toggle_qp_interval_display_changed_and_saved_day
 
     # Now commit a version whose figures differ from as-issued and verify past vs today+ behavior.
     version_model = apps.get_model("plants", "MethodIssueVersion")
+    assert issue.payloads is not None
     modified = {
         k: {
             **v,

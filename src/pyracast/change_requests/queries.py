@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
 from django.db.models import Count, Max, Min, OuterRef, Q, QuerySet, Subquery
+from django.utils import timezone
 
 from pyracast.accounts.attribution import shown_actor
 from pyracast.accounts.authorization import Authority, WorkspaceAccess, authorize
@@ -34,12 +35,14 @@ from pyracast.change_requests.policy import (
 from pyracast.change_requests.preparation import (
     digest,
     incident_values,
+    prepare_incident_change,
     production_context,
     review_context,
 )
-from pyracast.errors import MESSAGES, ErrorCode
+from pyracast.errors import MESSAGES, DomainError, ErrorCode
 from pyracast.incidents.models import IncidentRevision, OutageEffect
-from pyracast.incidents.operations import lock_incident_plant
+from pyracast.incidents.operations import StaleIncidentError, lock_incident_plant
+from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.models import Plant
 
@@ -172,6 +175,7 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
         else None
     )
     incident = None
+    forecast_update_impact: dict[str, object] | None = None
     if request.kind == ChangeRequestKind.INCIDENT:
         change = request.incident_change
         baseline = (
@@ -190,6 +194,26 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
             "before": _before(baseline) if baseline else None,
             "applied_revision_id": change.applied_revision_id,
         }
+        if request.status == ChangeRequestStatus.PENDING and conflict is None:
+            try:
+                prepared = prepare_incident_change(
+                    authority.user,
+                    plant,
+                    action=change.action,
+                    incident_id=change.incident_id,
+                    expected_revision=change.expected_revision,
+                    values=incident_values(change) if change.action in INCIDENT_EDITS else None,
+                    ends_at=(
+                        change.ends_at if change.action == IncidentChangeAction.RESOLVE else None
+                    ),
+                    lock=False,
+                )
+            except ValidationError, ObjectDoesNotExist, DomainError, StaleIncidentError:
+                forecast_update_impact = None
+            else:
+                forecast_update_impact = incident_impact_for_write(
+                    plant, prepared, timezone.now()
+                ).impact_payload()
     return {
         **_single_summary(request, authority),
         "display_units": plant_display_units(plant).as_dict(),
@@ -197,6 +221,7 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
         "review_fingerprint": fingerprint,
         "production_items": items,
         "incident": incident,
+        "forecast_update_impact": forecast_update_impact,
     }
 
 

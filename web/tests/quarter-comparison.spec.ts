@@ -75,6 +75,7 @@ function quarterDayData(
             predicted_energy_mwh: 0.309,
             error_mwh: 0.001,
             provisional_production: false,
+            scored: true,
         },
         {
             start: `${date}T09:15:00+03:00`,
@@ -83,6 +84,7 @@ function quarterDayData(
             predicted_energy_mwh: 0.309,
             error_mwh: 0.001,
             provisional_production: false,
+            scored: true,
         },
         {
             start: `${date}T09:30:00+03:00`,
@@ -91,6 +93,7 @@ function quarterDayData(
             predicted_energy_mwh: 0.309,
             error_mwh: 0,
             provisional_production: false,
+            scored: true,
         },
         {
             start: `${date}T09:45:00+03:00`,
@@ -99,6 +102,7 @@ function quarterDayData(
             predicted_energy_mwh: 0.309,
             error_mwh: 0.001,
             provisional_production: false,
+            scored: true,
         },
     ];
     const planComparison = withPlan
@@ -135,6 +139,7 @@ function quarterDayData(
                               ? ("equal" as const)
                               : ("forecast" as const),
                       provisional_production: false,
+                      scored: true,
                       plan_cost: null,
                       pyracast_cost: null,
                       savings: null,

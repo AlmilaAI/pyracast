@@ -16,7 +16,8 @@ A plant can have one open request.
   days it calculates.
   An outage edit matters only if it changes the active revisions overlapping the estimate's training
   history or target day. A live day-ahead issue protects its whole target day. Other live issues
-  protect their own slots. Live forecasts never change.
+  protect their own slots. Live `MethodIssue` rows never mutate; later record edits update live days via
+  append-only `MethodIssueVersion` rows ([forecast-issuance.md](forecast-issuance.md)).
 - Each calculation uses records stored by the request time and weather published by the original slot
   on the previous day. It never calls a provider. Units share the
   [background slot](background-processing.md) and yield to live work without spending an attempt.

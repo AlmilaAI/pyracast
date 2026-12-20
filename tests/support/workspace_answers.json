@@ -142,6 +142,7 @@
         "summary_decimals": 2,
         "summary_step": 0.01
       },
+      "forecast_update_impact": null,
       "former_member": false,
       "id": 2,
       "incident": {
@@ -277,6 +278,12 @@
           "storage_present": null
         }
       ],
+      "forecast_update": {
+        "as_issued_available": false,
+        "showing_as_issued": false,
+        "state": "none",
+        "updated_at": null
+      },
       "freshness": "missing",
       "issue": null,
       "outage_scenario": null,
@@ -438,7 +445,6 @@
     "outages": {
       "can_propose": false,
       "count": 1,
-      "morning_update": "08:40",
       "next": null,
       "previous": null,
       "proposal_unavailable_reason": "admin_edits_directly",
@@ -981,6 +987,7 @@
         "summary_decimals": 2,
         "summary_step": 0.01
       },
+      "forecast_update_impact": null,
       "former_member": false,
       "id": 1,
       "incident": null,
@@ -1471,6 +1478,7 @@
         "summary_decimals": 2,
         "summary_step": 0.01
       },
+      "forecast_update_impact": null,
       "former_member": false,
       "id": 2,
       "incident": {
@@ -1572,6 +1580,12 @@
           "storage_present": null
         }
       ],
+      "forecast_update": {
+        "as_issued_available": false,
+        "showing_as_issued": false,
+        "state": "none",
+        "updated_at": null
+      },
       "freshness": "missing",
       "issue": null,
       "outage_scenario": null,
@@ -1743,7 +1757,6 @@
     "outages": {
       "can_propose": true,
       "count": 1,
-      "morning_update": "08:40",
       "next": null,
       "previous": null,
       "proposal_unavailable_reason": null,
@@ -2286,6 +2299,7 @@
         "summary_decimals": 2,
         "summary_step": 0.01
       },
+      "forecast_update_impact": null,
       "former_member": false,
       "id": 1,
       "incident": null,

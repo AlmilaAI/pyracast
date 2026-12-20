@@ -128,6 +128,7 @@ def test_quarter_plant_partial_hour_stop_excludes_only_the_overlapped_quarter_an
     ProductionObservation.objects.bulk_create(obs)
 
     issue = read.issue(-1, issued_at=start - timedelta(hours=15), power_mw=40)
+    assert issue.payloads is not None
     # Add a coherent "15" payload matching the hourly payload.
     q_intervals = []
     for hour_row in issue.payloads["60"]["intervals"]:

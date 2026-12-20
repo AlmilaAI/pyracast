@@ -48,7 +48,7 @@ def test_atomic_409_confirmation_above_31_changed_days_receipts_and_retired_morn
     last_day = local_day(-1)
     start_iso = local_day_bounds(first_day, zone)[0].isoformat()
     idem = str(uuid4())
-    payload = {
+    payload: dict[str, object] = {
         "kind": "panels",
         "title": "Long panel loss",
         "notes": "",
@@ -61,7 +61,7 @@ def test_atomic_409_confirmation_above_31_changed_days_receipts_and_retired_morn
     }
     resp = read.client.post(_outages_url(read), payload, content_type="application/json")
     assert resp.status_code == 409, (
-        f"Expected 409 confirmation, got {resp.status_code}: {resp.content}"
+        f"Expected 409 confirmation, got {resp.status_code}: {resp.content.decode()}"
     )
     body = resp.json()
     assert body["code"] == "outage_update_confirmation_required"
@@ -88,7 +88,7 @@ def test_atomic_409_confirmation_above_31_changed_days_receipts_and_retired_morn
     # 4. Viewer proposal >31 days returns 409 until confirmed; detail exposes impact.
     from django.contrib.auth.models import User
 
-    viewer = User.objects.create_user("viewer_p13")
+    viewer = User.objects.create_user("viewer_confirm")
     Membership.objects.create(user=viewer, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
     vclient = Client()
     vclient.force_login(viewer)
@@ -120,3 +120,53 @@ def test_atomic_409_confirmation_above_31_changed_days_receipts_and_retired_morn
         "first_date": first_day.isoformat(),
         "last_date": last_day.isoformat(),
     }
+
+
+def test_full_stop_and_unknown_effect_overlay_spans_drive_409_confirmation_without_replay_receipt(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    zone = read.system.region.timezone
+    for offset in range(-33, 0):
+        day = local_day(offset)
+        day_start, _ = local_day_bounds(day, zone)
+        read.issue(offset, issued_at=day_start - timedelta(hours=15), power_mw=40)
+
+    first_day = local_day(-33)
+    last_day = local_day(-1)
+    start_iso = local_day_bounds(first_day, zone)[0].isoformat()
+    base_payload: dict[str, object] = {
+        "kind": "grid",
+        "title": "Long unknown outage",
+        "notes": "",
+        "starts_at": start_iso,
+        "ends_at": None,
+        "effect": "unknown",
+        "stations_out": [],
+        "available_dc_mw": None,
+        "idempotency_key": str(uuid4()),
+    }
+    resp_409 = read.client.post(_outages_url(read), base_payload, content_type="application/json")
+    assert resp_409.status_code == 409, resp_409.content
+    assert resp_409.json()["changed_days"] == 33
+    assert resp_409.json()["first_date"] == first_day.isoformat()
+    assert resp_409.json()["last_date"] == last_day.isoformat()
+
+    # Full stop overlapping the same 33 days also triggers 409 confirmation.
+    stop_payload = {
+        **base_payload,
+        "title": "Long full stop",
+        "effect": "plant_stopped",
+        "idempotency_key": str(uuid4()),
+    }
+    stop_409 = read.client.post(_outages_url(read), stop_payload, content_type="application/json")
+    assert stop_409.status_code == 409, stop_409.content
+    assert stop_409.json()["changed_days"] == 33
+
+    # Confirming the unknown-effect outage succeeds (zero changed replay days when outside tail).
+    confirmed = read.client.post(
+        _outages_url(read),
+        {**base_payload, "confirm_large_update": True},
+        content_type="application/json",
+    )
+    assert confirmed.status_code == 201, confirmed.content

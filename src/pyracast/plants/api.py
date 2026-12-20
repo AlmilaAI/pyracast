@@ -33,7 +33,11 @@ from pyracast.method_forecasts.capacity_save import (
     revise_plant_declaration,
     save_capacity,
 )
-from pyracast.method_forecasts.issue_basis import forecast_basis_by_id, forecast_basis_payload
+from pyracast.method_forecasts.forecast_update_scope import due_call_keys
+from pyracast.method_forecasts.issue_basis import (
+    forecast_basis_by_key,
+    forecast_basis_payload,
+)
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.method_forecasts.readiness import (
     forecast_wait_reasons,
@@ -278,8 +282,9 @@ class PerformanceView(ScopedView[Plant]):
         result = plant_production_comparison(
             *scope,
             verify_plan_replays=verified_plan_replays,
-            forecast_basis_by_id=forecast_basis_by_id,
+            forecast_basis_by_key=forecast_basis_by_key,
             official_plan_read=OFFICIAL_PLAN_READ,
+            pending_calls=due_call_keys,
             **data.validated_data,
         )
         return Response(PerformanceOutput(result).data)
@@ -307,8 +312,9 @@ class PerformanceExportView(ScopedView[Plant]):
             plant_production_comparison(
                 *scope,
                 verify_plan_replays=verified_plan_replays,
-                forecast_basis_by_id=forecast_basis_by_id,
+                forecast_basis_by_key=forecast_basis_by_key,
                 official_plan_read=OFFICIAL_PLAN_READ,
+                pending_calls=due_call_keys,
                 **query.validated_data,
             ),
         )
@@ -337,10 +343,12 @@ class PlantForecastView(ScopedView[Plant]):
             forecast_basis=forecast_basis_payload,
             readiness=forecast_wait_reasons,
             prepare=with_readiness,
+            pending_calls=due_call_keys,
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
             mode=values.get("selection_mode", "auto"),
+            as_issued=values["as_issued"],
         )
         return Response(PlantForecastOutput(result).data)
 
@@ -361,6 +369,7 @@ class PlantDaysView(ScopedView[Plant]):
                     *self.scope(),
                     assumed_state=assumed_state_payload,
                     forecast_basis=forecast_basis_payload,
+                    pending_calls=due_call_keys,
                 )
             ).data
         finally:

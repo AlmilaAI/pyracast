@@ -26,9 +26,11 @@ import {
 export function ForecastPanel({
     forecast,
     afterSummary,
+    onToggleAsIssued,
 }: {
     forecast: Forecast;
     afterSummary?: ReactNode;
+    onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const locale = useLocale();
@@ -115,6 +117,7 @@ export function ForecastPanel({
                     scenario={scenario}
                     names={names}
                     rows={allRows}
+                    onToggleAsIssued={onToggleAsIssued}
                 />
             ) : (
                 <RetrospectiveSummary

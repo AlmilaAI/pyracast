@@ -14,7 +14,14 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
-from tests.support.forecast_replay import FIRST, READ_AT, ReplayPlant, replay_plant
+from tests.support.forecast_replay import (
+    FIRST,
+    READ_AT,
+    ReplayPlant,
+    replay_plant,
+    rewrite,
+    without,
+)
 from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT, TRACKING_ARRAYS
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
@@ -148,6 +155,8 @@ def test_legacy_unpinned_net_export_issue_keeps_records_unavailable_on_restorati
     issue = rp.issue_on(FIRST)
     # Verify fresh net_export issue pins meter_withdrawal_ids even without publications.
     assert "meter_withdrawal_ids" in issue.inputs
+    # Strip meter_withdrawal_ids to emulate a legacy unpinned net_export issue.
+    rewrite(issue, inputs=without(issue.inputs, "meter_withdrawal_ids"))
     rp.meters(
         FIRST, kind="settlement_injection", value="20", collected_at=READ_AT - timedelta(hours=2)
     )
@@ -155,4 +164,5 @@ def test_legacy_unpinned_net_export_issue_keeps_records_unavailable_on_restorati
     rp.cancel(stop, cancel_at)
     rp.at(READ_AT)
     report = _run_replay_json(rp, FIRST, cancel_at + timedelta(minutes=1))
-    assert report["replay_check"]["matched_days"] == 1
+    [day_report] = report["days"]
+    assert day_report["b"]["status"] == "records_unavailable"

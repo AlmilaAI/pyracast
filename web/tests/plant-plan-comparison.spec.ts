@@ -38,6 +38,7 @@ const hours = hourlyValues.map(([actual, forecast], index) => ({
     predicted_energy_mwh: forecast,
     error_mwh: Number((forecast - actual).toFixed(2)),
     provisional_production: true,
+    scored: true,
 }));
 type MockVerdict = {
     closer: "forecast" | "plan" | "equal";
@@ -108,6 +109,7 @@ function mockPlanHour(
         forecast_error_mwh: forecastErr,
         closer,
         provisional_production: provisional,
+        scored: true,
     };
 }
 
@@ -1506,6 +1508,7 @@ test("day totals and the daily verdict follow a late night reading", async ({
             predicted_energy_mwh: midday ? 6 : 0,
             error_mwh: midday ? 1 : 0,
             provisional_production: true,
+            scored: true,
         };
     });
     const planHours = measuredHours.map((hour) =>

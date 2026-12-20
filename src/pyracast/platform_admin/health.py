@@ -435,6 +435,15 @@ PRESENTATION: Mapping[str, Presentation] = {
         PLANTS,
         "delay",
     ),
+    "overdue_forecast_updates": Presentation(
+        gettext_lazy("Delayed forecast updates"),
+        gettext_lazy(
+            "A forecast update after an outage or capacity change has waited past "
+            "its target time. Check the dispatcher and worker."
+        ),
+        PLANTS,
+        "action",
+    ),
 }
 
 

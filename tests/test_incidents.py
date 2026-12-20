@@ -474,7 +474,7 @@ def test_open_partial_scope_filters_before_pagination_and_exposes_clock(
     assert [row["id"] for row in filtered["results"]] == [station.pk, panels.pk]
     assert filtered["count"] == 2
     assert filtered["next"] is None
-    assert filtered["morning_update"] == "08:40"
+    assert "morning_update" not in filtered
     assert client.get(url, {"scope": "invalid"}).status_code == 400
     assert (
         client.get(url).json()["count"] == client.get(url, {"scope": "all"}).json()["count"] == 57

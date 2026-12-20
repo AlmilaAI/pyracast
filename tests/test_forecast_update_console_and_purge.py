@@ -85,11 +85,10 @@ def test_console_operations_summary_overdue_alarm_and_trash_purge_order(
         call_fingerprint="c" * 64,
         day_fingerprint="d" * 64,
         reason="weather_withdrawn",
-        refused_at=now,
+        recorded_at=now,
     )
     Region.objects.filter(pk=rp.system.region.pk).update(
         deleted_at=now - RETENTION - timedelta(days=1),
-        purge_after=now - timedelta(hours=1),
     )
     purge_expired(now)
     assert not Plant.objects.filter(pk=rp.plant.pk).exists()

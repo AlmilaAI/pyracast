@@ -5,7 +5,8 @@ import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
-import { Notice } from "@/ui/ui";
+import { plantDay } from "@/lib/format/time";
+import { Notice, Tag } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
@@ -47,12 +48,14 @@ export function ForecastSummary({
     scenario,
     names,
     rows,
+    onToggleAsIssued,
 }: {
     forecast: Forecast;
     result: ForecastResult;
     scenario: OutageScenario | null;
     names: ScenarioNames | null;
     rows: Interval[];
+    onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const freshness = useTranslations("Enums.Freshness");
@@ -62,6 +65,15 @@ export function ForecastSummary({
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
     const collected = shownForecastTime(forecast);
+    const today = plantDay(plant.timezone);
+    const isPast = forecast.date < today;
+    const update = forecast.forecast_update;
+    const whenIssued = forecast.issue?.slot_at
+        ? format.updateTime(forecast.issue.slot_at, plant.timezone, today)
+        : null;
+    const whenUpdated = update?.updated_at
+        ? format.updateTime(update.updated_at, plant.timezone, today)
+        : null;
     return (
         <>
             <ForecastHeading
@@ -88,6 +100,41 @@ export function ForecastSummary({
                         {t("collected_at", {
                             time: format.time(collected, plant.timezone),
                         })}
+                    </p>
+                )}
+                {!isPast && update?.state === "updating" && (
+                    <div className="tags">
+                        <Tag tone="neutral">{t("updating")}</Tag>
+                    </div>
+                )}
+                {!isPast &&
+                    update?.state === "updated" &&
+                    !update.showing_as_issued &&
+                    whenUpdated && (
+                        <div className="tags">
+                            <Tag tone="success">
+                                {t("updatedAt", { when: whenUpdated })}
+                            </Tag>
+                        </div>
+                    )}
+                {!isPast && update?.state === "failed" && whenIssued && (
+                    <p className="fine">
+                        {t("updateFailed", { when: whenIssued })}
+                    </p>
+                )}
+                {update?.as_issued_available && onToggleAsIssued && (
+                    <p className="fine">
+                        <button
+                            type="button"
+                            className="text-button"
+                            onClick={onToggleAsIssued}
+                        >
+                            {update.showing_as_issued
+                                ? t("showCurrent")
+                                : whenIssued
+                                  ? t("showAsIssued", { when: whenIssued })
+                                  : t("showCurrent")}
+                        </button>
                     </p>
                 )}
             </ForecastHeading>

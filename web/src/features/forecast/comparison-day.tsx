@@ -115,9 +115,12 @@ export function ComparisonDay({
                 !headToHead(day) && (
                     <p className="fine">{t("not_compared_with_plan")}</p>
                 )}
-            {showReason && day.reason && day.matched_intervals === 0 && (
-                <p className="fine">{reason(day.reason)}</p>
-            )}
+            {showReason &&
+                day.reason &&
+                (day.matched_intervals === 0 ||
+                    day.reason === "outage_impact_unknown") && (
+                    <p className="fine">{reason(day.reason)}</p>
+                )}
             {(showScores ||
                 (day.reason !== "production_not_in_yet" &&
                     plan?.planned_energy_mwh != null)) && (

@@ -20,7 +20,11 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
+    ForecastUpdateRefusalReason,
+    IssueVersionReason,
     MethodIssue,
+    MethodIssueRefusal,
+    MethodIssueVersion,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -73,6 +77,31 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
     snapshot = saved(system)
     (delivery,) = enqueue_due(SLOT)
     facts = enroll(system, plant, monkeypatch)
+    live_issue = issue(facts, TOMORROW, NOW, 12.5)
+    version = MethodIssueVersion.objects.create(
+        issue=live_issue,
+        plant=plant,
+        capacity=live_issue.capacity,
+        version_number=1,
+        call_fingerprint="a" * 64,
+        day_fingerprint="b" * 64,
+        incident_revision_ids=[],
+        reason=IssueVersionReason.OUTAGE_RECORD,
+        calculated_at=NOW,
+        committed_at=NOW,
+        inputs={},
+        diagnostics={},
+        payloads=live_issue.payloads,
+        steps=live_issue.steps,
+    )
+    refusal = MethodIssueRefusal.objects.create(
+        issue=live_issue,
+        plant=plant,
+        call_fingerprint="c" * 64,
+        day_fingerprint="d" * 64,
+        reason=ForecastUpdateRefusalReason.WEATHER_WITHDRAWN,
+        recorded_at=NOW,
+    )
     return {
         Region: system.region,
         RegionLocationChangeRequest: RegionLocationChangeRequest.objects.create(
@@ -94,7 +123,9 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
         CalibrationActivation: CalibrationActivation.objects.create(
             plant=plant, configuration=configuration, calibration=run
         ),
-        MethodIssue: issue(facts, TOMORROW, NOW, 12.5),
+        MethodIssue: live_issue,
+        MethodIssueVersion: version,
+        MethodIssueRefusal: refusal,
         PlantEvent: PlantEvent.objects.filter(plant=plant).earliest("pk"),
     }
 

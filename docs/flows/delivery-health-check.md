@@ -38,7 +38,9 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   alarms (`overdue_method_jobs`, `interrupted_method_jobs`, `failed_method_jobs`,
   `weather_key_refused`) exclude shadow slots, and `failed_method_jobs` excludes
   `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
-  runtime faults alarming. `delayed_shadow_updates` (`delay`, `alarm=False`) surfaces a missing or
+  runtime faults alarming. `overdue_forecast_updates` (`scope="plants"`, `alarm=True`, internal separate)
+  alarms when an active approved plant has an open forward update or dirty sweep past 30 minutes, or a
+  background update past 24 hours. `delayed_shadow_updates` (`delay`, `alarm=False`) surfaces a missing or
   unfinished shadow slot after `SHADOW_DUE_AFTER` (60 minutes). `tomorrow_missing` alarms only for
   enrolled plants with a live paid issue at their current location and basis and a computable
   layout; withdrawn altitude weather can hold issuance without unenrolling. Approved plants refused

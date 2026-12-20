@@ -34,6 +34,7 @@ from .inputs import (
     Prepared,
     RecordedCall,
     WeatherSite,
+    has_complete_pre_exclusion_meter_pin,
     outage_records_known_at,
     prepare,
     recorded_call,
@@ -244,7 +245,9 @@ def _recorded_counterfactual(
     records = outage_records_known_at(
         changed.site, known_at, target_days=call.target_days, meter_known_by=call.meter_known_by
     )
-    if not _covers(_stops(records), _stops_at_slot(row, call), call.window):
+    if not has_complete_pre_exclusion_meter_pin(row) and not _covers(
+        _stops(records), _stops_at_slot(row, call), call.window
+    ):
         return unavailable
     try:
         prepared = changed.prepare(incident_revision_ids=_ids(records))

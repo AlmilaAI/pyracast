@@ -127,6 +127,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     location_change_already_pending: true,
     location_change_already_reviewed: true,
     incident_revision_changed: true,
+    outage_update_confirmation_required: true,
     outage_candidate_changed: true,
     outage_candidate_unrelated: true,
     idempotency_key_reused: true,

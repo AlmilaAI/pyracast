@@ -6,6 +6,7 @@ from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.metering.jobs import reconcile_completed_meter_jobs
 from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.method_forecasts.background_admission import CycleAdmission
+from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.morning_schedule import prune_old_morning_opportunities
 from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.method_forecasts.retrospective_reconcile import reconcile_retrospective
@@ -44,6 +45,7 @@ def reconcile(now: datetime, *, admission: CycleAdmission | None = None) -> Phas
         (partial(reconcile_method_facts, now, admission=admission), True),
         (partial(reconcile_weather_feeds, now, admission=admission), False),
         (partial(reconcile_retrospective, now, admission=admission), False),
+        (partial(reconcile_forecast_updates, now), False),
     )
     for step, invalidates in steps:
         failures += _run_step(step, admission, invalidates=invalidates)

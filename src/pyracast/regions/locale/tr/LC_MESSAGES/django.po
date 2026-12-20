@@ -214,6 +214,13 @@ msgstr "Sırada bekleyen veya hesaplanan bir kalibrasyon zaten var."
 msgid "A check is pending or was requested within the last hour."
 msgstr "Bekleyen veya son bir saat içinde istenen bir kontrol var."
 
+msgid ""
+"A forecast update after an outage or capacity change has waited past its "
+"target time. Check the dispatcher and worker."
+msgstr ""
+"Bir kesinti veya kurulu güç değişikliği sonrasındaki tahmin güncellemesi "
+"hedef süreyi aştı. Dağıtıcıyı ve çalışanı kontrol edin."
+
 msgid "A location change request is already in review by Pyracast."
 msgstr "Pyracast'in incelediği bir konum değişikliği talebi zaten var."
 
@@ -658,6 +665,9 @@ msgstr "Santrale dön"
 
 msgid "Back to plants"
 msgstr "Santrallere dön"
+
+msgid "Background"
+msgstr "Arka plan"
 
 msgid "Background work"
 msgstr "Arka plan işleri"
@@ -1320,6 +1330,9 @@ msgstr "Geciken veri toplama işleri"
 msgid "Delayed forecast emails"
 msgstr "Geciken tahmin e-postaları"
 
+msgid "Delayed forecast updates"
+msgstr "Geciken tahmin güncellemeleri"
+
 msgid "Delayed morning updates"
 msgstr "Geciken sabah güncellemeleri"
 
@@ -1413,6 +1426,9 @@ msgstr "Hava durumu geçmişi indiriliyor."
 
 msgid "Drop a Solcast file here or choose a file"
 msgstr "Solcast dosyasını buraya bırakın veya dosya seçin"
+
+msgid "Due"
+msgstr "Bekleyen"
 
 msgid "Duplicate JSON object keys are not supported."
 msgstr "JSON dosyasında aynı alan birden fazla kez tanımlanmış."
@@ -1972,8 +1988,17 @@ msgstr "Tahmin mevcut değil"
 msgid "Forecast update delayed. Pyracast will try again."
 msgstr "Tahmin güncellemesi gecikti. Pyracast yeniden deneyecek."
 
+msgid "Forecast update refusals"
+msgstr "Tahmin güncelleme retleri"
+
 msgid "Forecast update times changed"
 msgstr "Tahmin güncelleme saatleri değişti"
+
+msgid "Forecast update versions"
+msgstr "Tahmin güncelleme sürümleri"
+
+msgid "Forecast updates"
+msgstr "Tahmin güncellemeleri"
 
 msgid ""
 "Forecast updates continue from the weather data already stored. Ask the "
@@ -1994,6 +2019,9 @@ msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
 
 msgid "Formula cell"
 msgstr "Formül hücresi"
+
+msgid "Forward"
+msgstr "Öncelikli"
 
 msgid "Free account"
 msgstr "Ücretsiz hesap"
@@ -3224,6 +3252,9 @@ msgstr "Resmî plan toplama olayları"
 msgid "Official schedules (KGÜP)"
 msgstr "Resmî planlar (KGÜP)"
 
+msgid "Oldest due"
+msgstr "En eski bekleyen"
+
 msgid "Onboarding"
 msgstr "Kurulum"
 
@@ -3496,6 +3527,9 @@ msgstr "Bekleyen değişiklik (bu onayın parçası değil)"
 
 msgid "Pending request limit"
 msgstr "Bekleyen istek sınırı"
+
+msgid "Pending sweep"
+msgstr "Tarama bekliyor"
 
 msgid "Period"
 msgstr "Dönem"
@@ -5095,6 +5129,9 @@ msgstr ""
 msgid "Switch connection"
 msgstr "Bağlantıyı değiştir"
 
+msgid "Target day"
+msgstr "Hedef gün"
+
 msgid "Technical details"
 msgstr "Teknik bilgiler"
 
@@ -5754,6 +5791,12 @@ msgstr ""
 msgid ""
 "This change request no longer matches the plant and cannot be approved."
 msgstr "Bu değişiklik talebi artık santralle uyuşmuyor ve onaylanamaz."
+
+msgid ""
+"This change updates forecasts across more than 31 days. Confirm to save."
+msgstr ""
+"Bu değişiklik 31 günden fazla günün tahminini güncelliyor. Kaydetmek için "
+"onaylayın."
 
 msgid "This code change is made in an editing support visit."
 msgstr "Bu kod değişikliği düzenleme yetkili destek ziyaretinde yapılır."

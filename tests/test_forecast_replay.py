@@ -616,6 +616,9 @@ def test_records_the_recorded_pins_cannot_support_are_reported_unavailable(
     start = local_hour(HISTORY_DAYS[1], 0)
     known = replay.outage(start, start + 24 * HOUR, recorded_at=LIVE_SLOT - HOUR)
     replay.morning()
+    for target in (FIRST, SECOND):
+        legacy = replay.issue_on(target)
+        rewrite(legacy, inputs=without(legacy.inputs, "meter_withdrawal_ids"))
     replay.at(AFTER_SLOT)
     replay.named_runs(MISSED, (Member.ICON_GLOBAL, Member.GFS), AFTER_SLOT)
     replay.cancel(known, LATE_RECORD)
@@ -716,7 +719,7 @@ def test_outage_records_pinned_in_the_manifest_are_arm_as_records(replay: Replay
 
     (day,) = document["days"]
     assert day["inputs"]["outages"] == "pinned"
-    assert day["b"]["status"] == "records_unavailable"
+    assert day["b"]["status"] == "issued"
     assert document["replay_check"]["equal"] == 1
 
 

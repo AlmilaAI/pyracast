@@ -1,5 +1,6 @@
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import date, datetime
+from typing import cast
 
 from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
@@ -13,13 +14,72 @@ from pyracast.forecasts.selection import RequestedMode
 from pyracast.plants.forecasting import require_resolution, with_latest_known_configuration
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
-from pyracast.plants.issued_forecasts import retrospective_days
-from pyracast.plants.method_outlook import method_outlook, retrospective_value
-from pyracast.plants.models import Plant
+from pyracast.plants.issued_forecasts import (
+    call_key_tuple,
+    call_update_status,
+    retrospective_days,
+)
+from pyracast.plants.method_outlook import display_changed, method_outlook, retrospective_value
+from pyracast.plants.models import ForecastUpdateStatus, Plant, PlantConfiguration
 from pyracast.plants.production import plant_today, production_total
 from pyracast.regions.models import Region
 
 FORECAST_DAYS = range(-366, 3)
+type PendingCallsReader = Callable[[Plant, datetime], Collection[tuple[datetime, datetime, str]]]
+
+
+def _forecast_update_payload(
+    plant: Plant,
+    chosen: Chosen,
+    *,
+    target_date: date,
+    today: date,
+    resolution_minutes: int,
+    as_issued: bool,
+    extra_pending: set[tuple[datetime, datetime, str]],
+) -> dict[str, object]:
+    if chosen.issue is None:
+        return {
+            "state": "none",
+            "updated_at": None,
+            "as_issued_available": False,
+            "showing_as_issued": False,
+        }
+    changed = display_changed(
+        plant,
+        chosen.version,
+        chosen.issue,
+        resolution_minutes=resolution_minutes,
+        today=today,
+    )
+    as_issued_available = chosen.version is not None and changed
+    updated_at = (
+        chosen.version.committed_at if as_issued_available and chosen.version is not None else None
+    )
+    if target_date < today:
+        state = "updated" if as_issued_available else "none"
+    else:
+        zone = cast(PlantConfiguration, chosen.issue.configuration).timezone
+        key = call_key_tuple(chosen.issue, zone)
+        status = call_update_status(plant.pk, key)
+        if key in extra_pending or status in (
+            ForecastUpdateStatus.PENDING,
+            ForecastUpdateStatus.RUNNING,
+            ForecastUpdateStatus.RETRY,
+        ):
+            state = "updating"
+        elif status in (ForecastUpdateStatus.FAILED, ForecastUpdateStatus.REFUSED):
+            state = "failed"
+        elif as_issued_available:
+            state = "updated"
+        else:
+            state = "none"
+    return {
+        "state": state,
+        "updated_at": updated_at,
+        "as_issued_available": as_issued_available,
+        "showing_as_issued": bool(as_issued),
+    }
 
 
 def plant_outlook(
@@ -32,10 +92,12 @@ def plant_outlook(
     resolution_minutes: int | None = None,
     forecast_id: int | None = None,
     mode: RequestedMode = "auto",
+    as_issued: bool = False,
     prepare: Callable[[QuerySet[Plant], datetime], QuerySet[Plant]] | None = None,
     forecast_basis: Callable[[Chosen], Mapping[str, object] | None] | None = None,
     assumed_state: Callable[[Chosen], Mapping[str, object] | None] | None = None,
     readiness: Callable[[Plant, datetime], Sequence[object]] | None = None,
+    pending_calls: PendingCallsReader | None = None,
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
@@ -55,6 +117,11 @@ def plant_outlook(
         if mode == "best" and target_date >= today:
             raise ValidationError({"selection_mode": [UNEXPECTED]})
         with stored_data("plant", plant.pk, target_date, "outlook"):
+            extra_pending = (
+                set(pending_calls(plant, now))
+                if pending_calls is not None and plant.forecast_updates_dirty_since is not None
+                else set()
+            )
             selections = chosen_days(
                 plant,
                 target_date,
@@ -63,21 +130,37 @@ def plant_outlook(
                 production=lambda day: production_total(plant, day, now),
                 mode=mode,
                 forecast_id=forecast_id,
+                extra_pending_calls=extra_pending,
             )
             chosen = selections[target_date]
             if chosen.issue is None and target_date >= today and prepare is not None:
                 plant = with_latest_known_configuration(prepare(plants, now), now).get()
+            effective_chosen = Chosen(chosen.issue, chosen.selection, None) if as_issued else chosen
             outlook = day_outlook(
-                plant, target_date, now, resolution_minutes=requested, chosen=chosen
+                plant,
+                target_date,
+                now,
+                resolution_minutes=requested,
+                chosen=chosen,
+                as_issued=as_issued,
             )
             outlook.update(
                 tenant_id=region.tenant_id,
                 workspace_name=region.tenant.name,
                 region_id=region.pk,
                 plant_name=plant.name,
-                forecast_basis=forecast_basis(chosen) if forecast_basis else None,
+                forecast_basis=forecast_basis(effective_chosen) if forecast_basis else None,
+                forecast_update=_forecast_update_payload(
+                    plant,
+                    chosen,
+                    target_date=target_date,
+                    today=today,
+                    resolution_minutes=requested,
+                    as_issued=as_issued,
+                    extra_pending=extra_pending,
+                ),
             )
-            outlook["assumed_state"] = assumed_state(chosen) if assumed_state else None
+            outlook["assumed_state"] = assumed_state(effective_chosen) if assumed_state else None
             outlook["retrospective"] = None
             if (
                 mode == "auto"
@@ -119,6 +202,7 @@ def day_outlook(
     *,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     chosen: Chosen,
+    as_issued: bool = False,
 ) -> dict[str, object]:
     return method_outlook(
         plant,
@@ -128,4 +212,6 @@ def day_outlook(
         resolution_minutes=resolution_minutes,
         past=target_date < plant_today(plant, now),
         selection=chosen.selection,
+        version=chosen.version,
+        as_issued=as_issued,
     )

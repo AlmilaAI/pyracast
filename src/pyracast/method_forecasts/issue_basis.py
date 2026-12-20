@@ -9,8 +9,18 @@ from pyracast.method_forecasts.inputs import meter_window, recorded_call
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.forecasting import stored_figure
 from pyracast.plants.issue_choice import Chosen
-from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_issue, issues_by_id
-from pyracast.plants.models import MeasurementBasis, MethodIssue, MethodIssueOrigin
+from pyracast.plants.issued_forecasts import (
+    Issued,
+    capacity_rows_for_source,
+    issues_by_id,
+    versions_by_id,
+)
+from pyracast.plants.models import (
+    MeasurementBasis,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueVersion,
+)
 
 type LimitKind = Literal["export_limit", "inverter_capacity"]
 
@@ -73,15 +83,17 @@ def _limit_kind(row: Row, basis: MeasurementBasis, limit: float | None) -> Limit
     return "export_limit"
 
 
-def _basis(issue: MethodIssue) -> ForecastBasis:
+def _basis(issue: MethodIssue, *, version: MethodIssueVersion | None = None) -> ForecastBasis:
     configuration = issue.configuration
+    capacity_obj = version.capacity if version is not None else issue.capacity
     if configuration is None or any(
-        source.plant_id != issue.plant_id for source in (configuration, issue.capacity, issue.facts)
+        source.plant_id != issue.plant_id for source in (configuration, capacity_obj, issue.facts)
     ):
         raise ValueError("Inconsistent forecast plant.")
-    rows = capacity_rows_for_issue(issue)
+    rows = capacity_rows_for_source(issue, version)
     row = covering(rows, issue.target_date)
-    if not issue.payloads or not isinstance(hour := issue.payloads["60"], dict):
+    payloads = version.payloads if version is not None else issue.payloads
+    if not payloads or not isinstance(hour := payloads["60"], dict):
         raise ValueError("Invalid hourly forecast.")
     recorded = hour["configuration"]
     if not isinstance(recorded, dict):
@@ -92,7 +104,8 @@ def _basis(issue: MethodIssue) -> ForecastBasis:
         raise ValueError("Invalid forecast panel capacity.")
     limit = stored_figure(hour.get("limit_mw"))
     first, last = _window(issue, rows)
-    diagnostics = issue.diagnostics if isinstance(issue.diagnostics, dict) else {}
+    raw_diag = version.diagnostics if version is not None else issue.diagnostics
+    diagnostics = raw_diag if isinstance(raw_diag, dict) else {}
     method = diagnostics.get("method")
     days = method.get("meter_days") if isinstance(method, dict) else None
     simulated = issue.origin == MethodIssueOrigin.RETROSPECTIVE
@@ -110,10 +123,12 @@ def _basis(issue: MethodIssue) -> ForecastBasis:
     )
 
 
-def safe_forecast_basis(issue: MethodIssue) -> ForecastBasis | None:
+def safe_forecast_basis(
+    issue: MethodIssue, *, version: MethodIssueVersion | None = None
+) -> ForecastBasis | None:
     try:
         with decoding("method_issue", issue.pk):
-            return _basis(issue)
+            return _basis(issue, version=version)
     except DamagedStoredDataError as damage:
         log_fault("plant", issue.plant_id, issue.target_date, "forecast_basis", damage)
         return None
@@ -123,7 +138,8 @@ def forecast_basis_payload(
     source: Chosen | Issued | MethodIssue | None,
 ) -> dict[str, object] | None:
     issue = source.issue if isinstance(source, (Chosen, Issued)) else source
-    basis = safe_forecast_basis(issue) if issue else None
+    version = source.version if isinstance(source, Chosen) else None
+    basis = safe_forecast_basis(issue, version=version) if issue else None
     return basis.as_dict() if basis else None
 
 
@@ -133,3 +149,24 @@ def forecast_basis_by_id(plant_id: int, ids: Collection[int]) -> dict[int, dict[
         for pk, issue in issues_by_id(plant_id, ids).items()
         if (basis := safe_forecast_basis(issue)) is not None
     }
+
+
+def forecast_basis_by_key(
+    plant_id: int, keys: Collection[tuple[int, int | None]]
+) -> dict[tuple[int, int | None], dict[str, object]]:
+    if not keys:
+        return {}
+    issues = issues_by_id(plant_id, {issue_id for issue_id, _ in keys})
+    versions = versions_by_id(plant_id, {ver_id for _, ver_id in keys if ver_id is not None})
+    bases: dict[tuple[int, int | None], dict[str, object]] = {}
+    for issue_id, ver_id in keys:
+        issue = issues.get(issue_id)
+        if issue is None:
+            continue
+        version = versions.get(ver_id) if ver_id is not None else None
+        if ver_id is not None and (version is None or version.issue_id != issue_id):
+            continue
+        basis = safe_forecast_basis(issue, version=version)
+        if basis is not None:
+            bases[(issue_id, ver_id)] = basis.as_dict()
+    return bases

@@ -11,11 +11,12 @@ export type ForecastQuery = {
     date: string;
     forecastId?: number;
     best?: boolean;
+    asIssued?: boolean;
     poll: number | false;
 };
 
 export function useForecastRead(
-    { scope, date, forecastId, best, poll }: ForecastQuery,
+    { scope, date, forecastId, best, asIssued, poll }: ForecastQuery,
     enabled = true,
 ): Loaded<Forecast> {
     return useApiQuery(
@@ -26,6 +27,7 @@ export function useForecastRead(
                 date,
                 forecast_id: forecastId,
                 selection_mode: best ? "best" : undefined,
+                as_issued: asIssued ? true : undefined,
             },
         },
         { poll, enabled },
@@ -35,9 +37,11 @@ export function useForecastRead(
 export function PlantForecast({
     resource,
     afterSummary,
+    onToggleAsIssued,
 }: {
     resource?: Loaded<Forecast>;
     afterSummary?: ReactNode;
+    onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("PlantWorkspace");
     const loading = t("loadingGeneration");
@@ -49,6 +53,7 @@ export function PlantForecast({
                         <ForecastPanel
                             forecast={forecast}
                             afterSummary={afterSummary}
+                            onToggleAsIssued={onToggleAsIssued}
                         />
                     )}
                 </Resource>

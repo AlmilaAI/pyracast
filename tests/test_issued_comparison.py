@@ -290,13 +290,28 @@ def test_comparison_returns_daylight_errors_for_the_scored_forecast(
     forecast = read.forecast(-1)
     intervals = _daylight_intervals(read, -1, forecast["result"]["intervals"])
     if outage:
+        # Read-time full-stop overlay applies on past days; as_issued=true keeps frozen scenario.
         scenario = _daylight_intervals(read, -1, forecast["outage_scenario"]["result"]["intervals"])
-        assert [row["energy_mwh"] for row in scenario] == [35] * len(intervals)
+        assert [row["energy_mwh"] for row in scenario] == [0.0] * len(intervals)
+        as_issued = read.forecast(-1, as_issued="true")
+        frozen = _daylight_intervals(read, -1, as_issued["outage_scenario"]["result"]["intervals"])
+        assert [row["energy_mwh"] for row in frozen] == [35] * len(intervals)
     answer = _comparison(read, first=-1)
     [day] = answer["days"]
-    assert day["status"] == "matched"
     rows = day["hours"]
     assert len(rows) == len(intervals)
+    if outage:
+        assert day["status"] == "missing"
+        assert day["predicted_energy_mwh"] == 0.0
+        assert day["error_mwh"] is None
+        assert answer["matched_days"] == 0
+        assert answer["matched_intervals"] == 0
+        for row in rows:
+            assert row["scored"] is False
+            assert row["predicted_energy_mwh"] == 0.0
+            assert row["error_mwh"] is None
+        return
+    assert day["status"] == "matched"
     for row, interval in zip(rows, intervals, strict=True):
         start = datetime.fromisoformat(row["start"])
         assert start == datetime.fromisoformat(interval["start"])

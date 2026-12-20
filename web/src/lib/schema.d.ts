@@ -1351,11 +1351,15 @@ export interface components {
                   )
                 | null;
             incident_title: string | null;
+            forecast_update?:
+                components["schemas"]["ForecastUpdateImpactOutput"] | null;
             display_units: components["schemas"]["DisplayUnitsOutput"];
             conflict: components["schemas"]["ConflictOutput"] | null;
             review_fingerprint: string | null;
             production_items: components["schemas"]["ProductionItemOutput"][];
             incident: components["schemas"]["IncidentChangeOutput"] | null;
+            forecast_update_impact:
+                components["schemas"]["ForecastUpdateImpactOutput"] | null;
         };
         /**
          * @description * `pending` - Pending
@@ -1399,6 +1403,8 @@ export interface components {
                   )
                 | null;
             incident_title: string | null;
+            forecast_update?:
+                components["schemas"]["ForecastUpdateImpactOutput"] | null;
         };
         CheckingPlantCodeProposalOutput: {
             /**
@@ -1775,6 +1781,7 @@ export interface components {
          *     * `balance_group_overlap` - Balance Group Overlap
          *     * `plant_edit_blocked` - Plant Edit Blocked
          *     * `unapproved_workspace_limit` - Unapproved Workspace Limit
+         *     * `outage_update_confirmation_required` - Outage Update Confirmation Required
          * @enum {string}
          */
         ErrorCode:
@@ -1875,7 +1882,8 @@ export interface components {
             | "participant_changed"
             | "balance_group_overlap"
             | "plant_edit_blocked"
-            | "unapproved_workspace_limit";
+            | "unapproved_workspace_limit"
+            | "outage_update_confirmation_required";
         ForecastBasisOutput: {
             /** Format: double */
             panel_capacity_mwp: number;
@@ -1915,6 +1923,8 @@ export interface components {
                 | null;
             assumed_state: components["schemas"]["AssumedStateOutput"] | null;
             forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
+            /** Format: date-time */
+            updated_at: string | null;
             daylight_windows?:
                 components["schemas"]["DaylightWindowOutput"][] | null;
             issue?: components["schemas"]["IssueOutput"] | null;
@@ -2002,6 +2012,29 @@ export interface components {
             forecast_id: number | null;
             options: components["schemas"]["ForecastOptionOutput"][];
         };
+        ForecastUpdateImpactOutput: {
+            changed_days: number;
+            /** Format: date */
+            first_date: string;
+            /** Format: date */
+            last_date: string;
+        };
+        ForecastUpdateOutput: {
+            state: components["schemas"]["ForecastUpdateOutputStateEnum"];
+            /** Format: date-time */
+            updated_at: string | null;
+            as_issued_available: boolean;
+            showing_as_issued: boolean;
+        };
+        /**
+         * @description * `none` - none
+         *     * `updated` - updated
+         *     * `updating` - updating
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        ForecastUpdateOutputStateEnum:
+            "none" | "updated" | "updating" | "failed";
         /**
          * @description * `missing_inverter_capacity` - Missing Inverter Capacity
          *     * `export_limit_not_known` - Export Limit Not Known
@@ -2117,7 +2150,12 @@ export interface components {
         IncidentConflict: {
             code: components["schemas"]["ErrorCode"];
             message: string;
-            current: components["schemas"]["IncidentListOutput"];
+            current?: components["schemas"]["IncidentListOutput"];
+            changed_days?: number;
+            /** Format: date */
+            first_date?: string;
+            /** Format: date */
+            last_date?: string;
         };
         IncidentCreate: {
             kind: components["schemas"]["IncidentKindEnum"];
@@ -2134,6 +2172,8 @@ export interface components {
             available_dc_mw?: number | null;
             /** Format: uuid */
             idempotency_key?: string;
+            /** @default false */
+            confirm_large_update?: boolean;
         };
         IncidentInput: {
             kind: components["schemas"]["IncidentKindEnum"];
@@ -2201,9 +2241,10 @@ export interface components {
             readonly created_at: string;
             /** Format: date-time */
             readonly updated_at: string;
+            forecast_update?:
+                components["schemas"]["ForecastUpdateImpactOutput"] | null;
         };
         IncidentPage: {
-            morning_update: string;
             count: number;
             /** Format: uri */
             next: string | null;
@@ -2224,6 +2265,8 @@ export interface components {
             values?: components["schemas"]["IncidentInput"];
             /** Format: date-time */
             ends_at?: string;
+            /** @default false */
+            confirm_large_update?: boolean;
         };
         /**
          * @description * `active` - Active
@@ -2246,6 +2289,8 @@ export interface components {
             /** Format: double */
             available_dc_mw?: number | null;
             expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
         };
         InvitationAcceptanceOutput: {
             tenant_id: number;
@@ -2665,6 +2710,8 @@ export interface components {
         OutageCandidateKindEnum: "short_stop" | "persistent_derating";
         OutageCandidateLink: {
             expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
             incident_id: number;
         };
         OutageCandidatePage: {
@@ -2684,6 +2731,8 @@ export interface components {
         };
         OutageCandidateReject: {
             expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
             /** @default  */
             reason?: string;
         };
@@ -2884,6 +2933,7 @@ export interface components {
          *     * `invalid_forecast_data` - Invalid Forecast Data
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
          *     * `production_not_in_yet` - Production Not In Yet
+         *     * `outage_impact_unknown` - Outage Impact Unknown
          * @enum {string}
          */
         PerformanceDayReasonEnum:
@@ -2891,7 +2941,8 @@ export interface components {
             | "no_forecast_at_time"
             | "invalid_forecast_data"
             | "incomplete_or_invalid_day"
-            | "production_not_in_yet";
+            | "production_not_in_yet"
+            | "outage_impact_unknown";
         /**
          * @description * `matched` - matched
          *     * `missing` - missing
@@ -2910,6 +2961,7 @@ export interface components {
             /** Format: double */
             error_mwh: number | null;
             provisional_production: boolean;
+            scored: boolean;
         };
         PerformanceOutput: {
             tenant_id: number;
@@ -3000,6 +3052,7 @@ export interface components {
                   )
                 | null;
             provisional_production: boolean;
+            scored: boolean;
             plan_cost: string | null;
             pyracast_cost: string | null;
             savings: string | null;
@@ -3212,6 +3265,7 @@ export interface components {
             plant_name: string;
             forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
             assumed_state?: components["schemas"]["AssumedStateOutput"] | null;
+            forecast_update: components["schemas"]["ForecastUpdateOutput"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
             /** Format: date-time */
@@ -4129,6 +4183,8 @@ export interface components {
         ResolutionMinutesEnum: 15 | 30 | 60;
         ResolveInput: {
             expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
             /** Format: date-time */
             ends_at: string;
         };
@@ -4195,6 +4251,8 @@ export interface components {
         };
         RevisionInput: {
             expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
         };
         SavedProductionDayOutput: {
             /** Format: date */
@@ -7117,6 +7175,7 @@ export interface operations {
     tenants_regions_plants_forecast_retrieve: {
         parameters: {
             query: {
+                as_issued?: boolean;
                 date: string;
                 forecast_id?: number;
                 /**
@@ -7758,7 +7817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["IncidentConflict"];
                 };
             };
             /** @description Use the content type specified for this request. */

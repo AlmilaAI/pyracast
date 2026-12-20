@@ -77,6 +77,7 @@ def _capacity_and_meter_method(
                         used,
                         (),
                         DayDiagnostics(dict.fromkeys(used, 1.0), dict.fromkeys(used), 0, 0, 0),
+                        stages=None,
                     )
                 )
                 continue
@@ -140,6 +141,9 @@ def _run_dispatch_until_idle(now: datetime, max_cycles: int = 10) -> None:
                 except Exception:
                     break
                 message = Message.decode(raw)
+                assert message.actor_name != "collect_morning_weather"
+                if message.actor_name == "deliver_weather_feed":
+                    continue
                 actors[message.actor_name].fn(*message.args, **message.kwargs)
                 ran = True
         if not ran:
@@ -198,6 +202,8 @@ def _setup_plant(
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)
     rp = ReplayPlant(system, plant, facts, configuration, connection, monkeypatch)
+    system.account.enabled = False
+    system.account.save(update_fields=("enabled",))
     rp.issue_with(_capacity_and_meter_method(rp.issued_calls))
     if with_stations:
         count_stations(rp.plant, rp.system.admin, LIVE_SLOT - timedelta(days=5), count=10)
@@ -440,6 +446,7 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
             ends_at=_day_midnight(day1),
         )
 
+    late.at(late_at + timedelta(minutes=1))
     _run_dispatch_until_idle(late_at + timedelta(minutes=1))
 
     # Original live MethodIssue rows must remain byte-identical.
@@ -495,6 +502,7 @@ def test_today_call_clamped_replay_matches_timely_today_issue_with_pre_cutoff_me
         _day_midnight(today), None, recorded_at=late_at, effect="reduced_capacity", panels_mw=55.0
     )
 
+    late.at(late_at + timedelta(minutes=1))
     _run_dispatch_until_idle(late_at + timedelta(minutes=1))
 
     late.at(late_at + timedelta(minutes=5))

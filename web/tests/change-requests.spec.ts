@@ -1560,7 +1560,7 @@ const partialWords = {
     en: {
         inbox: "Inbox",
         details: "Review details",
-        notice: "Approving this outage changes the forecasts from the next update.",
+        notice: "Approving this outage updates the forecasts for the days it covers.",
         immediate:
             "Approving this ongoing outage changes the forecasts and the forecast email at once.",
         effect: "Effect",
@@ -1574,7 +1574,7 @@ const partialWords = {
     tr: {
         inbox: "Gelen kutusu",
         details: "Ayrıntıları incele",
-        notice: "Bu kesintiyi onaylarsanız tahminler bir sonraki güncellemeden itibaren değişir.",
+        notice: "Bu kesintiyi onaylarsanız kapsadığı günlerin tahminleri güncellenir.",
         immediate:
             "Devam eden bu kesintiyi onaylarsanız tahminler ve tahmin e-postası hemen değişir.",
         effect: "Etki",

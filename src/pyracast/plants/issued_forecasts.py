@@ -4,10 +4,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import reduce
 from operator import or_
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
+from zoneinfo import ZoneInfo
 
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
@@ -25,9 +26,14 @@ from pyracast.plants.forecasting import stored_figure
 
 from .models import (
     METHOD_SERIES,
+    ForecastUpdateCallScope,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
     MethodIssue,
     MethodIssueOrigin,
+    MethodIssueRefusal,
     MethodIssueStatus,
+    MethodIssueVersion,
     Plant,
     PlantConfiguration,
     PlantProductionPlan,
@@ -107,6 +113,43 @@ def capacity_for_issue(issue: MethodIssue) -> Row:
     return covering(capacity_rows_for_issue(issue), issue.target_date)
 
 
+def capacity_rows_for_source(
+    issue: MethodIssue, version: MethodIssueVersion | None = None
+) -> tuple[Row, ...]:
+    if version is None:
+        return capacity_rows_for_issue(issue)
+    held = getattr(version, "pinned_rows", None)
+    return capacity_rows(version.capacity) if held is None else decode_capacity_rows(held)
+
+
+def capacity_for_source(issue: MethodIssue, version: MethodIssueVersion | None = None) -> Row:
+    return covering(capacity_rows_for_source(issue, version), issue.target_date)
+
+
+def call_key_tuple(issue: MethodIssue, zone: str) -> tuple[datetime, datetime, str]:
+    slot_local_day = issue.reference_at.astimezone(ZoneInfo(zone)).date()
+    scope = (
+        ForecastUpdateCallScope.TODAY
+        if issue.target_date == slot_local_day
+        else ForecastUpdateCallScope.AHEAD
+    )
+    return (issue.reference_at, issue.slot_at, scope)
+
+
+def call_update_status(plant_id: int, call_key: tuple[datetime, datetime, str]) -> str | None:
+    reference_at, slot_at, call_scope = call_key
+    return (
+        ForecastUpdateState.objects.filter(
+            plant_id=plant_id,
+            reference_at=reference_at,
+            slot_at=slot_at,
+            call_scope=call_scope,
+        )
+        .values_list("status", flat=True)
+        .first()
+    )
+
+
 def issue_at_current_location() -> Q:
     return Q(
         configuration__latitude=F("plant__region__latitude"),
@@ -154,6 +197,124 @@ def issued_days(
     return {issue.target_date: Issued(issue) for issue in _with_capacity(issues)}
 
 
+def _version_summary_rows(
+    plant_id: int, issue_ids: Collection[int], known_by: datetime
+) -> dict[int, list[Any]]:
+    if not issue_ids:
+        return {}
+    hourly = KeyTransform("60", "payloads")
+    rows = (
+        MethodIssueVersion.objects.filter(
+            plant_id=plant_id,
+            issue_id__in=issue_ids,
+            committed_at__lte=known_by,
+        )
+        .only("id", "issue_id", "version_number", "day_fingerprint", "committed_at")
+        .annotate(
+            daylight=KeyTransform("daylight", hourly),
+            complete=KeyTransform("complete", hourly),
+            energy_mwh=KeyTransform("energy_mwh", hourly),
+        )
+        .order_by("issue_id", "-version_number")
+    )
+    by_issue: dict[int, list[Any]] = defaultdict(list)
+    for row in rows:
+        by_issue[row.issue_id].append(row)
+    return by_issue
+
+
+def _option_for_candidate(
+    plant_id: int,
+    issue: Any,
+    version: Any | None,
+    cutoffs: dict[tuple[int, date], datetime],
+) -> ForecastOption | None:
+    day = issue.target_date
+    if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
+        return ForecastOption(
+            issue.pk,
+            issue.issued_at,
+            day_ahead=True,
+            slot_at=issue.slot_at,
+            version_id=None,
+            committed_at=issue.issued_at,
+        )
+    source = version if version is not None else issue
+    try:
+        total = _option_total(source, issue_id=issue.pk)
+    except DamagedStoredDataError as damage:
+        log_fault("plant", plant_id, day, "options", damage)
+        return None
+    configuration = cast(PlantConfiguration, issue.configuration)
+    key = (configuration.pk, day)
+    if key not in cutoffs:
+        cutoffs[key] = forecast_cutoff(day - timedelta(days=1), configuration)
+    return ForecastOption(
+        issue.pk,
+        issue.issued_at,
+        is_day_ahead(issue.issued_at, cutoffs[key], by_approval=False),
+        total,
+        slot_at=issue.slot_at,
+        version_id=None if version is None else version.pk,
+        committed_at=issue.issued_at if version is None else version.committed_at,
+    )
+
+
+def _resolve_past_day_versions(
+    day_issues: list[Any],
+    versions_by_issue: Mapping[int, list[Any]],
+    refusals_by_issue: Mapping[int, list[tuple[str, datetime]]],
+    pending_calls: set[tuple[datetime, datetime, str]],
+) -> list[tuple[Any, Any | None]]:
+    live_issues = [row for row in day_issues if row.origin == MethodIssueOrigin.LIVE]
+    if not any(versions_by_issue.get(row.pk) for row in live_issues):
+        return [(row, None) for row in day_issues]
+
+    fp_newest_commit: dict[str, datetime] = {}
+    for row in live_issues:
+        for ver in versions_by_issue.get(row.pk, ()):
+            prev = fp_newest_commit.get(ver.day_fingerprint)
+            if prev is None or ver.committed_at > prev:
+                fp_newest_commit[ver.day_fingerprint] = ver.committed_at
+
+    ordered_fps = sorted(fp_newest_commit.keys(), key=lambda fp: fp_newest_commit[fp], reverse=True)
+    day_settled = not any(
+        call_key_tuple(row, cast(PlantConfiguration, row.configuration).timezone) in pending_calls
+        for row in live_issues
+    )
+
+    for index, fp in enumerate(ordered_fps):
+        is_newest = index == 0
+        resolved: list[tuple[Any, Any | None]] = []
+        reached_count = 0
+        blocked = False
+        for row in day_issues:
+            if row.origin == MethodIssueOrigin.RETROSPECTIVE:
+                resolved.append((row, None))
+                continue
+            vers = versions_by_issue.get(row.pk, ())
+            matched_ver = next((v for v in vers if v.day_fingerprint == fp), None)
+            if matched_ver is not None:
+                resolved.append((row, matched_ver))
+                reached_count += 1
+                continue
+            refs = refusals_by_issue.get(row.pk, ())
+            if any(ref_fp == fp for ref_fp, _ in refs):
+                # Evicted at this fingerprint.
+                continue
+            latest_ver = vers[0] if vers else None
+            latest_at = latest_ver.committed_at if latest_ver is not None else row.issued_at
+            has_newer_refusal = any(ref_at > latest_at for _, ref_at in refs)
+            if day_settled and is_newest and not has_newer_refusal:
+                resolved.append((row, latest_ver))
+                continue
+            blocked = True
+            break
+        if not blocked and reached_count > 0:
+            return resolved
+    return [(row, None) for row in day_issues]
+
+
 def issue_options(
     plant_id: int,
     target_dates: Collection[date],
@@ -161,6 +322,9 @@ def issue_options(
     known_by: datetime,
     today: date,
     include_retrospective: bool = False,
+    extra_pending_calls: Collection[tuple[datetime, datetime, str]] = (),
+    has_incidents_expr: Any | None = None,
+    has_incidents_out: list[bool] | None = None,
 ) -> dict[date, tuple[ForecastOption, ...]]:
     hourly = KeyTransform("60", "payloads")
     candidates = _eligible_issues(plant_id, known_by).filter(
@@ -172,57 +336,101 @@ def issue_options(
         candidates |= _retrospective_issues(
             plant_id, min(target_dates), max(target_dates), today, known_by=known_by
         )
-    issues = (
+    annotations: dict[str, Any] = {
+        "daylight": KeyTransform("daylight", hourly),
+        "complete": KeyTransform("complete", hourly),
+        "energy_mwh": KeyTransform("energy_mwh", hourly),
+        "has_versions": Exists(
+            MethodIssueVersion.objects.filter(
+                plant_id=plant_id,
+                issue_id=OuterRef("pk"),
+                committed_at__lte=known_by,
+            )
+        ),
+    }
+    if has_incidents_expr is not None:
+        annotations["has_incidents"] = has_incidents_expr
+    issues = list(
         candidates.select_related("configuration")
         .filter(target_date__in=target_dates)
         .only(
             "origin",
             "target_date",
+            "reference_at",
             "slot_at",
             "issued_at",
             "configuration__timezone",
             "configuration__latitude",
             "configuration__longitude",
         )
-        .annotate(
-            daylight=KeyTransform("daylight", hourly),
-            complete=KeyTransform("complete", hourly),
-            energy_mwh=KeyTransform("energy_mwh", hourly),
-        )
+        .annotate(**annotations)
         .order_by("target_date", "-slot_at", "-issued_at", "-pk")
     )
+    if not issues:
+        return {}
+    if has_incidents_expr is not None and has_incidents_out is not None:
+        has_incidents_out.append(bool(getattr(issues[0], "has_incidents", True)))
+
+    live_ids = [row.pk for row in issues if row.origin == MethodIssueOrigin.LIVE]
+    versioned_live_ids = [
+        row.pk
+        for row in issues
+        if row.origin == MethodIssueOrigin.LIVE and getattr(row, "has_versions", False)
+    ]
+    versions_by_issue = (
+        _version_summary_rows(plant_id, versioned_live_ids, known_by) if versioned_live_ids else {}
+    )
+
+    refusals_by_issue: dict[int, list[tuple[str, datetime]]] = defaultdict(list)
+    pending_calls: set[tuple[datetime, datetime, str]] = set(extra_pending_calls)
+    has_past = any(row.target_date < today for row in issues)
+    if versions_by_issue and has_past:
+        for issue_id, day_fp, recorded_at in MethodIssueRefusal.objects.filter(
+            plant_id=plant_id,
+            issue_id__in=live_ids,
+            recorded_at__lte=known_by,
+        ).values_list("issue_id", "day_fingerprint", "recorded_at"):
+            refusals_by_issue[issue_id].append((day_fp, recorded_at))
+        for ref_at, slot_at, scope in (
+            ForecastUpdateState.objects.filter(plant_id=plant_id)
+            .exclude(status=ForecastUpdateStatus.REFUSED)
+            .values_list("reference_at", "slot_at", "call_scope")
+        ):
+            pending_calls.add((ref_at, slot_at, scope))
+
+    grouped_by_day: defaultdict[date, list[Any]] = defaultdict(list)
+    for row in issues:
+        grouped_by_day[row.target_date].append(row)
+
     cutoffs: dict[tuple[int, date], datetime] = {}
-    by_day: defaultdict[date, list[ForecastOption]] = defaultdict(list)
-    for issue in issues:
-        day = issue.target_date
-        if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
-            by_day[day].append(
-                ForecastOption(issue.pk, issue.issued_at, day_ahead=True, slot_at=issue.slot_at)
+    by_day: dict[date, tuple[ForecastOption, ...]] = {}
+    for day, day_issues in grouped_by_day.items():
+        if day < today:
+            pairs = _resolve_past_day_versions(
+                day_issues, versions_by_issue, refusals_by_issue, pending_calls
             )
-            continue
-        try:
-            total = _option_total(issue)
-        except DamagedStoredDataError as damage:
-            log_fault("plant", plant_id, day, "options", damage)
-            continue
-        configuration = cast(PlantConfiguration, issue.configuration)
-        key = (configuration.pk, day)
-        if key not in cutoffs:
-            cutoffs[key] = forecast_cutoff(day - timedelta(days=1), configuration)
-        by_day[day].append(
-            ForecastOption(
-                issue.pk,
-                issue.issued_at,
-                is_day_ahead(issue.issued_at, cutoffs[key], by_approval=False),
-                total,
-                slot_at=issue.slot_at,
-            )
-        )
-    return {day: tuple(options) for day, options in by_day.items()}
+        else:
+            pairs = [
+                (
+                    row,
+                    versions_by_issue[row.pk][0]
+                    if row.origin == MethodIssueOrigin.LIVE and versions_by_issue.get(row.pk)
+                    else None,
+                )
+                for row in day_issues
+            ]
+        options = [
+            opt
+            for row, version in pairs
+            if (opt := _option_for_candidate(plant_id, row, version, cutoffs)) is not None
+        ]
+        if options:
+            by_day[day] = tuple(options)
+    return by_day
 
 
-def _option_total(row: WithAnnotations[MethodIssue, _IssueSummary]) -> float | None:
-    with decoding("method_issue", row.pk):
+def _option_total(row: Any, *, issue_id: int | None = None) -> float | None:
+    with decoding("method_issue", row.pk if issue_id is None else issue_id):
         summary = {"complete": row.complete, "energy_mwh": row.energy_mwh}
         _check_summary(summary)
         daylight = row.daylight
@@ -242,6 +450,8 @@ def _check_summary(summary: Mapping[str, object]) -> None:
 
 
 def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
+    if not ids:
+        return {}
     return _with_capacity(
         MethodIssue.objects.customer_visible()
         .filter(plant_id=plant_id)
@@ -249,13 +459,38 @@ def issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
     ).in_bulk(ids)
 
 
-def comparison_issues_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssue]:
-    return (
-        MethodIssue.objects.customer_visible()
-        .filter(plant_id=plant_id)
-        .only(*_COMPARISON_FIGURE_FIELDS)
-        .in_bulk(ids)
+def versions_by_id(plant_id: int, ids: Collection[int]) -> dict[int, MethodIssueVersion]:
+    if not ids:
+        return {}
+    return cast(
+        dict[int, MethodIssueVersion],
+        MethodIssueVersion.objects.filter(plant_id=plant_id)
+        .select_related("capacity")
+        .annotate(pinned_rows=capacity_rows_subquery(OuterRef("capacity_id")))
+        .in_bulk(ids),
     )
+
+
+def comparison_issues_by_id(
+    plant_id: int, ids: Collection[int], *, with_overlay_fields: bool = False
+) -> dict[int, MethodIssue]:
+    if not ids:
+        return {}
+    qs = MethodIssue.objects.customer_visible().filter(plant_id=plant_id)
+    if with_overlay_fields:
+        return cast(
+            dict[int, MethodIssue],
+            qs.select_related("configuration", "capacity")
+            .annotate(pinned_rows=capacity_rows_subquery(OuterRef("capacity_id")))
+            .only(
+                *_COMPARISON_FIGURE_FIELDS,
+                "steps",
+                "configuration",
+                "capacity",
+            )
+            .in_bulk(ids),
+        )
+    return qs.only(*_COMPARISON_FIGURE_FIELDS).in_bulk(ids)
 
 
 def day_ahead_issues(

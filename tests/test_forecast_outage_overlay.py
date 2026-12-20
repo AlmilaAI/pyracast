@@ -28,7 +28,7 @@ from pyracast.notifications.preparation import compose
 from pyracast.plants.models import MethodIssue
 from tests.support.forecast_replay import HOUR, ReplayPlant
 from tests.support.meter_periods import meter_source
-from tests.support.method_email import stable_workbook  # noqa: F401
+from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     FACTS,
     VERSION,
@@ -93,16 +93,19 @@ def _setup_june_day(
     weather_transport(monkeypatch)
     rp = ReplayPlant(system, plant, facts, configuration, connection, monkeypatch)
     rp.issue_with(_june_daylight_method)
+    prev_slot = slot - timedelta(days=1)
     for offset in range(1, 5):
         day = target - timedelta(days=offset)
         rp.meters(
-            day, kind="realtime_generation", value="20", collected_at=slot - timedelta(days=1)
+            day, kind="realtime_generation", value="20", collected_at=prev_slot - timedelta(hours=1)
         )
     if seed_weather:
+        rp.named_runs(target, (Member.ICON_GLOBAL, Member.GFS), prev_slot - timedelta(hours=1))
         rp.named_runs(
             target + timedelta(days=1), (Member.ICON_GLOBAL, Member.GFS), slot - timedelta(hours=1)
         )
 
+    rp.morning(prev_slot)
     if record_timely:
         rp.outage(stop_start, stop_end, recorded_at=datetime(2027, 6, 15, 5, 20, tzinfo=UTC))
 
@@ -175,7 +178,9 @@ def _compose_mail_figures(
     wb = load_workbook(BytesIO(b64decode(payload["attachment_base64"])), data_only=True)
     sheet = wb.active
     assert sheet is not None
-    rows = [[cell for cell in row] for row in sheet.iter_rows(values_only=True)]
+    rows: list[list[object]] = [[cell for cell in row] for row in sheet.iter_rows(values_only=True)]
+    days_raw = prepared.context["days"]
+    assert isinstance(days_raw, list)
     days_summary = [
         {
             "date": day["date"],
@@ -183,15 +188,15 @@ def _compose_mail_figures(
             "outage_scenario": day.get("outage_scenario"),
             "notes": day.get("notes"),
         }
-        for day in prepared.context["days"]  # type: ignore[union-attr]
+        for day in days_raw
     ]
     return days_summary, rows
 
 
+@pytest.mark.usefixtures("stable_workbook")
 def test_timely_elapsed_full_stop_matches_late_full_stop_with_daylight_overlay_and_identical_mail(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
-    stable_workbook: None,  # noqa: F811
 ) -> None:
     timely, target, stop_start, stop_end = _setup_june_day(
         monkeypatch, settings, record_timely=True, label="timely-overlay", seed_weather=True
@@ -212,7 +217,12 @@ def test_timely_elapsed_full_stop_matches_late_full_stop_with_daylight_overlay_a
     assert timely_rows[2:] == late_rows[2:]
 
     # Stored MethodIssue.outage_scenarios stays frozen None for the elapsed 03:00-04:30 stop.
-    timely_issue = MethodIssue.objects.get(plant=timely.plant, target_date=target)
+    timely_issue = MethodIssue.objects.get(
+        plant=timely.plant,
+        target_date=target,
+        slot_at=datetime(2027, 6, 15, 5, 40, tzinfo=UTC),
+    )
+    assert timely_issue.outage_scenarios is not None
     assert timely_issue.outage_scenarios["60"] is None
 
     # Record the late full outage the next morning.

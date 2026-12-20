@@ -65,9 +65,9 @@ def test_same_day_counterfactual_replay_clamps_meter_window_before_reading_or_de
         f"Target-day meter leaked into replay: "
         f"{[h.start.isoformat() for h in prepared.inputs.meter if h.start >= today_start]}"
     )
-    # SQL queries against epias snapshots must NOT query target_date == today.
+    # SQL queries against epias snapshots must bound target_date strictly before today.
     epias_sql = [q["sql"] for q in queries if "metering_epiassnapshot" in q["sql"]]
     assert epias_sql
-    assert all(today.isoformat() not in sql for sql in epias_sql), (
+    assert all(f"'{today.isoformat()}'::date" not in sql for sql in epias_sql), (
         f"SQL queried target-day snapshot {today}: {epias_sql}"
     )

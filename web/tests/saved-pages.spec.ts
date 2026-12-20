@@ -1935,6 +1935,7 @@ if (workerState === "figures")
                             stale_reason: null,
                             unavailable_reason: null,
                             issue: forecastIssue,
+                            updated_at: null,
                             rule: "latest",
                             forecast_basis: null,
                             assumed_state: null,

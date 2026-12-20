@@ -112,6 +112,7 @@
             "summary_decimals": 2,
             "summary_step": 0.01
           },
+          "forecast_update_impact": null,
           "former_member": false,
           "id": 1,
           "incident": null,
@@ -185,6 +186,7 @@
             "summary_decimals": 2,
             "summary_step": 0.01
           },
+          "forecast_update_impact": null,
           "former_member": false,
           "id": 2,
           "incident": {
@@ -545,7 +547,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -561,7 +564,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -577,7 +581,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -593,7 +598,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -609,7 +615,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -625,7 +632,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -641,7 +649,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -657,7 +666,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -673,7 +683,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -689,7 +700,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             }
           ],
           "name": "Plant",
@@ -1116,6 +1128,12 @@
               "storage_present": null
             }
           ],
+          "forecast_update": {
+            "as_issued_available": false,
+            "showing_as_issued": false,
+            "state": "none",
+            "updated_at": null
+          },
           "freshness": "missing",
           "issue": null,
           "outage_scenario": null,
@@ -1176,7 +1194,6 @@
         {
           "can_propose": false,
           "count": 1,
-          "morning_update": "08:40",
           "next": null,
           "previous": null,
           "proposal_unavailable_reason": "admin_edits_directly",
@@ -2568,6 +2585,7 @@
             "summary_decimals": 2,
             "summary_step": 0.01
           },
+          "forecast_update_impact": null,
           "former_member": false,
           "id": 1,
           "incident": null,
@@ -2641,6 +2659,7 @@
             "summary_decimals": 2,
             "summary_step": 0.01
           },
+          "forecast_update_impact": null,
           "former_member": false,
           "id": 2,
           "incident": {
@@ -3030,7 +3049,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -3046,7 +3066,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -3062,7 +3083,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -3078,7 +3100,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -3094,7 +3117,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -3110,7 +3134,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -3126,7 +3151,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -3142,7 +3168,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -3158,7 +3185,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             },
             {
               "affected": null,
@@ -3174,7 +3202,8 @@
               "stale_reason": null,
               "timezone": "Europe/Istanbul",
               "total_mwh": null,
-              "unavailable_reason": "forecast_unavailable"
+              "unavailable_reason": "forecast_unavailable",
+              "updated_at": null
             }
           ],
           "name": "Plant",
@@ -3601,6 +3630,12 @@
               "storage_present": null
             }
           ],
+          "forecast_update": {
+            "as_issued_available": false,
+            "showing_as_issued": false,
+            "state": "none",
+            "updated_at": null
+          },
           "freshness": "missing",
           "issue": null,
           "outage_scenario": null,
@@ -3661,7 +3696,6 @@
         {
           "can_propose": true,
           "count": 1,
-          "morning_update": "08:40",
           "next": null,
           "previous": null,
           "proposal_unavailable_reason": null,

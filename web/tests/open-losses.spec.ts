@@ -128,7 +128,6 @@ async function site(
         pending: false,
         limit: false,
         failed: 0,
-        morningUpdate: "08:40",
         block: Promise.resolve(),
         reads: 0,
         forecasts: 0,
@@ -201,7 +200,6 @@ async function site(
                 proposal_unavailable_reason: data.limit
                     ? "pending_request_limit"
                     : null,
-                morning_update: data.morningUpdate,
             },
         });
     });
@@ -303,7 +301,7 @@ for (const [language, width, role] of [
             );
             await expect(
                 region.getByText(cutoff[language], { exact: true }),
-            ).toBeVisible();
+            ).toHaveCount(0);
             const reads = data.reads;
             await still.click();
             await expect(
@@ -318,7 +316,9 @@ for (const [language, width, role] of [
             await expect(still).toHaveCount(0);
             await back.click();
             const day = region.getByLabel(
-                en ? "Back in service on" : "Yeniden devrede olduğu gün",
+                en
+                    ? "First day back in service"
+                    : "Yeniden devrede olduğu ilk gün",
             );
             await expect(day).toBeFocused();
             await expect(day).toHaveValue("2026-12-14");
@@ -372,7 +372,7 @@ for (const [language, width, role] of [
             await expect(region).toHaveCount(0);
             await expect(
                 page.getByText(cutoff[language], { exact: true }),
-            ).toBeVisible();
+            ).toHaveCount(0);
         } else {
             await expect(region.getByRole("link")).toBeVisible();
             await expect(back).toHaveCount(0);
@@ -465,7 +465,7 @@ for (const language of ["en", "tr"] as const) {
     );
 
     test(
-        "a saved return keeps the forecast cutoff in " + language,
+        "a saved return omits retired morning cutoff text in " + language,
         async ({ page }) => {
             await site(page, "admin", language);
             await page.goto(forecast);
@@ -490,11 +490,8 @@ for (const language of ["en", "tr"] as const) {
                 );
             await expect(receipt).toBeFocused();
             await expect(
-                receipt.locator("xpath=following-sibling::p[1]"),
-            ).toHaveText(cutoff[language]);
-            await expect(
                 page.getByText(cutoff[language], { exact: true }),
-            ).toHaveCount(1);
+            ).toHaveCount(0);
         },
     );
 
@@ -548,11 +545,10 @@ for (const language of ["en", "tr"] as const) {
     );
 }
 
-test("Outages asks about a loss on the next page with the local cutoff in Turkish", async ({
+test("Outages asks about a loss on the next page in Turkish", async ({
     page,
 }) => {
-    const data = await site(page, "admin", "tr");
-    data.morningUpdate = "09:50";
+    await site(page, "admin", "tr");
     await page.route("**/plants/21/outages/", (route) =>
         route.fulfill({
             json: {
@@ -567,7 +563,6 @@ test("Outages asks about a loss on the next page with the local cutoff in Turkis
                 ),
                 count: 51,
                 next: route.request().url() + "?page=2",
-                morning_update: data.morningUpdate,
             },
         }),
     );
@@ -576,9 +571,7 @@ test("Outages asks about a loss on the next page with the local cutoff in Turkis
     await expect(region).toContainText(
         "devredeki panel gücü 122 MWp olarak kayıtlı",
     );
-    await expect(region).toContainText(
-        "Saat 09:50 ve öncesinde kaydedilen değişiklikler",
-    );
+    await expect(region).not.toContainText(cutoff.tr);
 });
 
 for (const role of ["admin", "viewer"] as const) {
@@ -945,7 +938,6 @@ test("each partial loss has one named question and one return action across page
                 ),
                 count: 52,
                 next: route.request().url() + "?page=2",
-                morning_update: data.morningUpdate,
             },
         }),
     );
@@ -954,7 +946,6 @@ test("each partial loss has one named question and one return action across page
             json: {
                 ...paged([station, panel]),
                 count: 52,
-                morning_update: data.morningUpdate,
             },
         }),
     );
@@ -990,7 +981,6 @@ for (const effect of ["plant_stopped", "unknown"]) {
                 r.fulfill({
                     json: {
                         ...paged([{ ...panel, effect, available_dc_mw: null }]),
-                        morning_update: "08:40",
                     },
                 }),
             );
@@ -1045,7 +1035,6 @@ for (const screen of ["forecast", "outages"]) {
                         return r.fulfill({
                             json: {
                                 ...paged([{ ...panel, revision: 2 }]),
-                                morning_update: "08:40",
                             },
                         });
                     data.closed = result === "closed";
@@ -1165,7 +1154,6 @@ for (const role of ["admin", "viewer"] as const) {
                                     : {}),
                             },
                         ]),
-                        morning_update: "08:40",
                         can_propose: !admin,
                         proposal_unavailable_reason: null,
                     },
@@ -1197,7 +1185,7 @@ for (const role of ["admin", "viewer"] as const) {
             else {
                 await card(page, panel.title).getByText("Edit outage").click();
                 await page
-                    .getByLabel("Back in service on (optional)")
+                    .getByLabel("First day back in service (optional)")
                     .fill("2026-12-14");
             }
             const gate = Promise.withResolvers<void>();
@@ -1243,7 +1231,7 @@ for (const role of ["admin", "viewer"] as const) {
             ).not.toContainText(text);
             await expect(
                 page.getByText(cutoff.en, { exact: true }),
-            ).toHaveCount(1);
+            ).toHaveCount(0);
             await expect(
                 loss(page, station.title).getByText("Still so", {
                     exact: true,
@@ -1323,7 +1311,6 @@ for (const edit of ["title", "notes", "cancel"]) {
                                 pending_return_request_id: null,
                             },
                         ]),
-                        morning_update: "08:40",
                         can_propose: true,
                         proposal_unavailable_reason: null,
                     },
@@ -1402,7 +1389,6 @@ for (const language of ["en", "tr"] as const) {
                                 pending_return_request_id: 9,
                             },
                         ]),
-                        morning_update: "08:40",
                         can_propose: true,
                         proposal_unavailable_reason: null,
                     },
@@ -1533,7 +1519,9 @@ test("a repeated editor save recognises the recorded return and new title", asyn
     await page.goto(outages);
     await card(page, panel.title).getByText("Edit outage").click();
     await page.getByLabel("Title", { exact: true }).fill("Panel service");
-    await page.getByLabel("Back in service on (optional)").fill("2026-12-14");
+    await page
+        .getByLabel("First day back in service (optional)")
+        .fill("2026-12-14");
     const save = page.getByRole("button", { name: "Save", exact: true });
     await save.click();
     await expect(page.getByText("Outcome unknown")).toBeVisible();
@@ -1546,7 +1534,7 @@ test("a repeated editor save recognises the recorded return and new title", asyn
             .getByRole("status")
             .filter({ hasText: "Panel service: Return recorded." }),
     ).toBeFocused();
-    await expect(page.getByText(cutoff.en, { exact: true })).toHaveCount(1);
+    await expect(page.getByText(cutoff.en, { exact: true })).toHaveCount(0);
     expect(data.writes.map((write) => write.body.expected_revision)).toEqual([
         1, 1,
     ]);

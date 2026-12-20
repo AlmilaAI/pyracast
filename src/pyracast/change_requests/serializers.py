@@ -1,6 +1,9 @@
+from collections.abc import Mapping
 from typing import Any
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework.fields import SkipField
 
 from pyracast.api.serializers import InputSerializer
 from pyracast.change_requests.models import (
@@ -10,7 +13,7 @@ from pyracast.change_requests.models import (
     IncidentChangeAction,
     ProductionChangeAction,
 )
-from pyracast.incidents.api import IncidentInput
+from pyracast.incidents.api import ForecastUpdateImpactOutput, IncidentInput
 from pyracast.plants.models import ObservationQuality
 from pyracast.plants.serializers import (
     AwareDateTime,
@@ -38,6 +41,7 @@ class IncidentRequestInput(InputSerializer):
     expected_revision = serializers.IntegerField(min_value=1, required=False)
     values = IncidentInput(required=False)
     ends_at = AwareDateTime(required=False)
+    confirm_large_update = serializers.BooleanField(default=False)
 
 
 class SeenAllOutput(serializers.Serializer[dict[str, int]]):
@@ -117,6 +121,17 @@ class IncidentChangeOutput(serializers.Serializer[dict[str, Any]]):
     applied_revision_id = serializers.IntegerField(allow_null=True)
 
 
+@extend_schema_field(ForecastUpdateImpactOutput(allow_null=True))
+class _OptionalDictForecastUpdateField(serializers.Field[Any, Any, Any, Any]):
+    def get_attribute(self, instance: Any) -> Any:
+        if not isinstance(instance, Mapping) or "forecast_update" not in instance:
+            raise SkipField
+        return instance["forecast_update"]
+
+    def to_representation(self, value: Any) -> dict[str, Any] | None:
+        return ForecastUpdateImpactOutput(value).data if value else None
+
+
 class ChangeRequestSummaryOutput(serializers.Serializer[dict[str, Any]]):
     id = serializers.IntegerField()
     kind = serializers.ChoiceField(choices=ChangeRequestKind.choices)
@@ -141,6 +156,7 @@ class ChangeRequestSummaryOutput(serializers.Serializer[dict[str, Any]]):
     period_end = serializers.DateTimeField(allow_null=True)
     incident_action = serializers.ChoiceField(choices=IncidentChangeAction.choices, allow_null=True)
     incident_title = serializers.CharField(allow_null=True)
+    forecast_update = _OptionalDictForecastUpdateField(required=False, allow_null=True)
 
 
 class ChangeRequestOutput(ChangeRequestSummaryOutput):
@@ -149,3 +165,4 @@ class ChangeRequestOutput(ChangeRequestSummaryOutput):
     review_fingerprint = serializers.CharField(allow_null=True)
     production_items = ProductionItemOutput(many=True)
     incident = IncidentChangeOutput(allow_null=True)
+    forecast_update_impact = ForecastUpdateImpactOutput(allow_null=True)

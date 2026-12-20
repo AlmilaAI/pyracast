@@ -12,6 +12,9 @@ from pyracast.metering.collection_models import MeterRequirement, RequirementSta
 from pyracast.metering.jobs import WithdrawalProjectionContext, withdrawal_projection_context
 from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
     Plant,
     ProductionImportJob,
     active_plant,
@@ -35,6 +38,7 @@ class BackgroundKind(StrEnum):
     PRODUCTION_IMPORT = "production_import"
     WEATHER = "weather"
     PRODUCTION = "production"
+    FORECAST_UPDATE = "forecast_update"
     PAST_DAY = "past_day"
 
 
@@ -91,6 +95,15 @@ def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None 
     weather = WeatherFeed.objects.filter(
         holding(WeatherFeedStatus.COLLECTING, now) | recently_dispatched
     )
+    forecast_updates = ForecastUpdateState.objects.filter(
+        lane=ForecastUpdateLane.BACKGROUND
+    ).filter(
+        holding(ForecastUpdateStatus.RUNNING, now)
+        | (
+            recently_dispatched
+            & Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
+        )
+    )
     active: dict[BackgroundKind, QuerySet[Any]] = {
         BackgroundKind.PRODUCTION_IMPORT: ProductionImportJob.objects.filter(
             holding(ImportStatus.ANALYSING, now)
@@ -98,6 +111,7 @@ def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None 
             | (recently_dispatched & Q(status__in=(ImportStatus.UPLOADED, ImportStatus.QUEUED)))
             | Q(fenced_until__gt=now)
         ),
+        BackgroundKind.FORECAST_UPDATE: forecast_updates,
         BackgroundKind.PAST_DAY: units,
         BackgroundKind.PRODUCTION: production,
         BackgroundKind.WEATHER: weather,
@@ -154,10 +168,27 @@ def due_background_epias_jobs(now: datetime) -> QuerySet[MeterRequirement]:
     return due_requirements(now).filter(background=True)
 
 
+def ready_background_forecast_updates(now: datetime) -> QuerySet[ForecastUpdateState]:
+    return ForecastUpdateState.objects.filter(
+        active_plant("plant__"),
+        lane=ForecastUpdateLane.BACKGROUND,
+    ).filter(
+        (
+            Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
+            & Q(available_at__lte=now)
+        )
+        | claimable(ForecastUpdateStatus.RUNNING, now),
+        Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
+    )
+
+
 def ordinary_background_due(now: datetime) -> bool:
     return (
         ready_production_imports(now).filter(plant__region__tenant__is_internal=False).exists()
         or due_background_epias_jobs(now).exists()
+        or ready_background_forecast_updates(now)
+        .filter(plant__region__tenant__is_internal=False)
+        .exists()
         or due_units(now).filter(request__plant__region__tenant__is_internal=False).exists()
         or (ready_weather(now).exists() and weather_allowed(now))
     )
@@ -177,6 +208,10 @@ def may_claim_background(
     if kind == BackgroundKind.PAST_DAY:
         internal = RetrospectiveUnit.objects.filter(
             pk=job_id, request__plant__region__tenant__is_internal=True
+        ).exists()
+    elif kind == BackgroundKind.FORECAST_UPDATE:
+        internal = ForecastUpdateState.objects.filter(
+            pk=job_id, plant__region__tenant__is_internal=True
         ).exists()
     else:
         internal = ProductionImportJob.objects.filter(

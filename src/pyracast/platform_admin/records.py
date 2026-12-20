@@ -36,6 +36,8 @@ from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     MethodIssue,
+    MethodIssueRefusal,
+    MethodIssueVersion,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -66,6 +68,8 @@ LIVE_ROWS: dict[type[Model], Q] = {
     CalibrationRun: active_plant("plant__"),
     CalibrationActivation: active_plant("plant__"),
     MethodIssue: active_plant("plant__"),
+    MethodIssueVersion: active_plant("plant__"),
+    MethodIssueRefusal: active_plant("plant__"),
     PlantEvent: active_plant("plant__"),
 }
 
@@ -135,6 +139,8 @@ def region_records(region_id: int, *, has_provider_history: bool) -> list[tuple[
             (gettext_lazy("Request attempts"), "forecasts_requestattempt", has_provider_history),
             (gettext_lazy("Forecast email history"), "notifications_notificationdelivery", True),
             (gettext_lazy("Forecast issues"), "plants_methodissue", True),
+            (gettext_lazy("Forecast update versions"), "plants_methodissueversion", True),
+            (gettext_lazy("Forecast update refusals"), "plants_methodissuerefusal", True),
             (gettext_lazy("Provider bindings"), "connections_sitebinding", has_provider_history),
         )
         if visible
@@ -339,6 +345,44 @@ class MethodIssueAdmin(ReadOnlyAdmin):
             for member, entry in sorted(runs.items())
             if isinstance(entry, dict)
         )
+
+
+class MethodIssueVersionAdmin(ReadOnlyAdmin):
+    list_display = ("plant", "issue", "version_number", "reason", "committed_at")
+    list_select_related = ("plant", "issue")
+    list_filter = ("reason", region_filter("plant__region_id"))
+    fields = (
+        "plant",
+        "issue",
+        "version_number",
+        "reason",
+        "call_fingerprint",
+        "day_fingerprint",
+        "calculated_at",
+        "committed_at",
+    )
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[MethodIssueVersion]:
+        return (
+            super()
+            .get_queryset(request)
+            .defer("payloads", "steps", "stages", "inputs", "diagnostics")
+        )
+
+
+class MethodIssueRefusalAdmin(ReadOnlyAdmin):
+    list_display = ("plant", "issue", "reason", "recorded_at")
+    list_select_related = ("plant", "issue")
+    list_filter = ("reason", region_filter("plant__region_id"))
+    fields = (
+        "plant",
+        "issue",
+        "reason",
+        "detail",
+        "call_fingerprint",
+        "day_fingerprint",
+        "recorded_at",
+    )
 
 
 class PlantAdmin(ReadOnlyAdmin):
@@ -612,6 +656,8 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     SupportVisit: SupportVisitAdmin,
     CalibrationRun: CalibrationRunAdmin,
     MethodIssue: MethodIssueAdmin,
+    MethodIssueVersion: MethodIssueVersionAdmin,
+    MethodIssueRefusal: MethodIssueRefusalAdmin,
     **dict.fromkeys(
         (
             Tenant,

@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAnnounce } from "@/ui/live-region";
 import { isPartial } from "@/lib/outages";
 import { OutageApproval } from "./outage/outage-approval";
@@ -25,14 +25,21 @@ import type { components } from "@/lib/schema";
 import {
     ActionForm,
     Field,
+    WriteFailure,
     formText,
     useErrorMessage,
     type Submitted,
 } from "@/ui/form";
+import { routes } from "@/lib/routes";
 import { usePlantUnits } from "@/ui/plant-units";
 import { useReceipt } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
-import { Cutoff } from "./outage/cutoff";
+import {
+    ForecastUpdatingReceipt,
+    LargeUpdateConfirmNotice,
+    largeUpdateConfirmation,
+    type LargeUpdateConfirmation,
+} from "@/ui/forecast-update-feedback";
 import { hasPendingChange, staleVersion } from "./outage/change";
 import type { OutageRow, OutageChange } from "./outage/model";
 import { ProposalReason } from "./outage/proposal-reason";
@@ -77,6 +84,18 @@ function ReturnForm({
 }: ReturnProps) {
     const t = useTranslations("OpenLosses");
     const [attempt, setAttempt] = useState<{ key: string; payload: string }>();
+    const [pendingConfirm, setPendingConfirm] = useState<{
+        impact: LargeUpdateConfirmation;
+        change: OutageChange;
+        key: string;
+        value: string;
+    } | null>(null);
+    const [confirming, setConfirming] = useState(false);
+    const [confirmError, setConfirmError] = useState<unknown>(null);
+    const dateInput = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+        dateInput.current?.focus();
+    }, []);
     const payload = (data: FormData) =>
         JSON.stringify([formText(data, "ends_at"), formText(data, "reason")]);
     async function submit(data: FormData): Promise<Submitted> {
@@ -85,21 +104,35 @@ function ReturnForm({
         if (!ends_at) throw new DisplayError(invalid);
         const value = payload(data);
         const key =
-            attempt?.payload === value ? attempt.key : crypto.randomUUID();
+            attempt?.payload === value
+                ? attempt.key
+                : pendingConfirm?.value === value
+                  ? pendingConfirm.key
+                  : crypto.randomUUID();
+        setConfirmError(null);
+        const change: OutageChange = {
+            action: "resolve",
+            outage: row,
+            ends_at,
+            reason: formText(data, "reason"),
+        };
         try {
             const { submitOutageChange } = await import("./outage/submit");
-            const change: OutageChange = {
-                action: "resolve",
-                outage: row,
-                ends_at,
-                reason: formText(data, "reason"),
-            };
-            const proposal = await submitOutageChange(scope, change, {
-                direct,
-                key,
-            });
-            return () => finish(classifyReturnChange(change, proposal));
+            const { proposal, forecastUpdate } = await submitOutageChange(
+                scope,
+                change,
+                { direct, key },
+            );
+            setPendingConfirm(null);
+            return () =>
+                finish(classifyReturnChange(change, proposal, forecastUpdate));
         } catch (error) {
+            const impact = largeUpdateConfirmation(error);
+            if (impact) {
+                setPendingConfirm({ impact, change, key, value });
+                return;
+            }
+            setPendingConfirm(null);
             if (liftedInPlace(error)) return;
             if (error instanceof UnconfirmedError) {
                 setAttempt({ key, payload: value });
@@ -109,39 +142,92 @@ function ReturnForm({
             return () => finish();
         }
     }
+    async function confirmLarge() {
+        if (!pendingConfirm || confirming) return;
+        const target = pendingConfirm;
+        setConfirming(true);
+        setConfirmError(null);
+        try {
+            const { submitOutageChange } = await import("./outage/submit");
+            const { proposal, forecastUpdate } = await submitOutageChange(
+                scope,
+                target.change,
+                { direct, key: target.key, confirmLargeUpdate: true },
+            );
+            setPendingConfirm(null);
+            await finish(
+                classifyReturnChange(target.change, proposal, forecastUpdate),
+            );
+        } catch (error) {
+            setPendingConfirm(null);
+            if (liftedInPlace(error)) return;
+            if (error instanceof UnconfirmedError) {
+                setAttempt({ key: target.key, payload: target.value });
+                void onChanged();
+            }
+            if (staleVersion(error, row.id)) {
+                await finish();
+                return;
+            }
+            setConfirmError(error);
+        } finally {
+            setConfirming(false);
+        }
+    }
     return (
-        <ActionForm
-            permitted
-            success={null}
-            submit={t(direct ? "saveReturn" : "sendProposal")}
-            attempt={
-                attempt && {
-                    repeats: (data) => attempt.payload === payload(data),
+        <>
+            {confirmError != null && <WriteFailure error={confirmError} />}
+            {pendingConfirm && (
+                <LargeUpdateConfirmNotice
+                    impact={pendingConfirm.impact}
+                    direct={direct}
+                    pending={confirming}
+                    onConfirm={() => void confirmLarge()}
+                    onEditDate={() => {
+                        setPendingConfirm(null);
+                        setConfirmError(null);
+                        dateInput.current?.focus();
+                    }}
+                />
+            )}
+            <ActionForm
+                permitted
+                pending={confirming ? "unanswered" : null}
+                success={null}
+                submit={t(direct ? "saveReturn" : "sendProposal")}
+                attempt={
+                    attempt && {
+                        repeats: (data) => attempt.payload === payload(data),
+                    }
                 }
-            }
-            onSubmit={submit}
-            actions={
-                <button
-                    type="button"
-                    className="button secondary"
-                    onClick={close}
-                >
-                    {t("close")}
-                </button>
-            }
-        >
-            <Field
-                ref={focus}
-                label={t("backInServiceOn")}
-                name="ends_at"
-                type="date"
-                defaultValue={today}
-                min={dayAfter(first)}
-                max={today}
-                required
-            />
-            {!direct && <ProposalReason />}
-        </ActionForm>
+                onEdit={() => {
+                    setPendingConfirm(null);
+                    setConfirmError(null);
+                }}
+                onSubmit={submit}
+                actions={
+                    <button
+                        type="button"
+                        className="button secondary"
+                        onClick={close}
+                    >
+                        {t("close")}
+                    </button>
+                }
+            >
+                <Field
+                    ref={dateInput}
+                    label={t("backInServiceOn")}
+                    name="ends_at"
+                    type="date"
+                    defaultValue={today}
+                    min={dayAfter(first)}
+                    max={today}
+                    required
+                />
+                {!direct && <ProposalReason />}
+            </ActionForm>
+        </>
     );
 }
 
@@ -367,16 +453,17 @@ export function OpenLossCheck({
             editing ||
             ownsReadError ||
             activity.kind === "checking");
-    const { matched, recorded, result } = useReturnReceipt(
+    const { matched, result } = useReturnReceipt(
         outcome,
         setOutcome,
         items,
         resource,
         propose,
     );
+    const forecastUpdate =
+        outcome?.kind === "direct" ? (outcome.forecastUpdate ?? null) : null;
     const questions =
         !propose || items.some((row) => row.pending_return_request_id == null);
-    const cutoff = <Cutoff time={resource.data?.morning_update} />;
     const disabled = locked || busy;
     function renderLoss(row: OutageRow) {
         const { upper } = openLossPlacement(row, {
@@ -524,7 +611,21 @@ export function OpenLossCheck({
                     </p>
                 )}
             {matched == null && result}
-            {recorded && !resource.denied && cutoff}
+            {forecastUpdate && !resource.denied && (
+                <ForecastUpdatingReceipt
+                    receipt={forecastUpdate}
+                    forecastHref={
+                        surface === "outages"
+                            ? routes.plant(
+                                  scope.tenant_id,
+                                  scope.region_id,
+                                  "forecast",
+                                  { date: forecastUpdate.first_date },
+                              )
+                            : undefined
+                    }
+                />
+            )}
             {visible && (
                 <section
                     aria-labelledby={heading}
@@ -535,7 +636,6 @@ export function OpenLossCheck({
                     {questions && limit && surface === "forecast" && (
                         <p>{limits(reason)}</p>
                     )}
-                    {questions && !recorded && cutoff}
                     {questions && propose && (
                         <p className="fine">{t("viewerApprovalHelp")}</p>
                     )}

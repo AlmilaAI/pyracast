@@ -102,7 +102,10 @@ from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     ForecastIssuance,
+    ForecastUpdateState,
     MethodIssue,
+    MethodIssueRefusal,
+    MethodIssueVersion,
     Plant,
     PlantCapacity,
     PlantCapacityArray,
@@ -503,6 +506,9 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantIncident.objects.filter(plant=plant), budget)
     _delete(ForecastIssuance.objects.filter(plant=plant), budget)
     _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)
+    _delete(ForecastUpdateState.objects.filter(plant=plant), budget)
+    _delete(MethodIssueRefusal.objects.filter(plant=plant), budget)
+    _delete(MethodIssueVersion.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
     _delete(MethodCheck.objects.filter(job__plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)

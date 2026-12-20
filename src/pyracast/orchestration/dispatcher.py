@@ -50,10 +50,15 @@ from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
 from pyracast.notifications.outbox import requested_mail
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
-from pyracast.orchestration.background import dispatch_background
+from pyracast.orchestration.background import (
+    dispatch_background,
+    dispatch_forward_forecast_updates,
+)
 from pyracast.orchestration.kinds import (
     CALIBRATION,
     COLLECTION,
+    FORECAST_UPDATE,
+    FORECAST_UPDATE_FORWARD,
     MARKET_KINDS,
     METER_ACQUISITION,
     METERING,
@@ -291,14 +296,19 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
         (
             "background",
             _published(
-                partial(
-                    dispatch_background,
-                    {
-                        BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
-                        BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
-                        BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
-                        BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
-                    },
+                lambda: (
+                    dispatch_forward_forecast_updates(
+                        actors[FORECAST_UPDATE_FORWARD.actor], now=now
+                    )
+                    + dispatch_background(
+                        {
+                            BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
+                            BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
+                            BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
+                            BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor],
+                            BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
+                        }
+                    )
                 )
             ),
         ),

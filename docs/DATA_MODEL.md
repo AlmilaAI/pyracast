@@ -632,6 +632,27 @@ erDiagram
         bigint plant_id FK "references plants_plant.id"
         bigint configuration_id FK "references plants_plantconfiguration.id"
     }
+    plants_forecastupdatestate {
+        bigint id PK
+        timestamp_with_time_zone reference_at
+        timestamp_with_time_zone slot_at
+        varchar_10 call_scope
+        varchar_16 lane
+        smallint priority_band
+        date focus_date
+        boolean automatic_candidate
+        varchar_64 target_call_fingerprint
+        timestamp_with_time_zone due_since
+        varchar_16 status
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone dispatched_at "nullable"
+        uuid lease_token "nullable"
+        timestamp_with_time_zone lease_expires_at "nullable"
+        smallint attempts
+        varchar_200 last_error
+        timestamp_with_time_zone settled_at "nullable"
+        bigint plant_id FK "references plants_plant.id"
+    }
     plants_marketparticipant {
         bigint id PK
         bigint organization_id "nullable"
@@ -664,6 +685,34 @@ erDiagram
         bigint capacity_id FK "references plants_plantcapacity.id"
         jsonb stages "nullable"
     }
+    plants_methodissuerefusal {
+        bigint id PK
+        varchar_64 call_fingerprint
+        varchar_64 day_fingerprint
+        varchar_32 reason
+        varchar_200 detail
+        timestamp_with_time_zone recorded_at
+        bigint issue_id FK "references plants_methodissue.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
+    plants_methodissueversion {
+        bigint id PK
+        integer version_number
+        varchar_64 call_fingerprint
+        varchar_64 day_fingerprint
+        jsonb incident_revision_ids
+        varchar_20 reason
+        timestamp_with_time_zone calculated_at
+        timestamp_with_time_zone committed_at
+        jsonb inputs
+        jsonb diagnostics
+        jsonb payloads
+        jsonb steps
+        jsonb stages "nullable"
+        bigint capacity_id FK "references plants_plantcapacity.id"
+        bigint issue_id FK "references plants_methodissue.id"
+        bigint plant_id FK "references plants_plant.id"
+    }
     plants_plant {
         bigint id PK
         varchar_200 name
@@ -677,6 +726,7 @@ erDiagram
         integer parameters_revision
         timestamp_with_time_zone last_background_served_at "nullable"
         smallint forecast_interval_minutes
+        timestamp_with_time_zone forecast_updates_dirty_since "nullable"
     }
     plants_plantcapacity {
         bigint id PK
@@ -993,12 +1043,18 @@ erDiagram
     forecasts_forecastsnapshot ||--o{ plants_forecastissuance : "snapshot_id"
     plants_plant ||--o{ plants_forecastissuance : "plant_id"
     plants_plantconfiguration ||--o{ plants_forecastissuance : "configuration_id"
+    plants_plant ||--o{ plants_forecastupdatestate : "plant_id"
     accounts_tenant ||--o| plants_marketparticipant : "tenant_id"
     auth_user ||--o{ plants_marketparticipant : "updated_by_id"
     plants_plantconfiguration |o--o{ plants_methodissue : "configuration_id"
     plants_plant ||--o{ plants_methodissue : "plant_id"
     plants_plantmethodfacts ||--o{ plants_methodissue : "facts_id"
     plants_plantcapacity ||--o{ plants_methodissue : "capacity_id"
+    plants_methodissue ||--o{ plants_methodissuerefusal : "issue_id"
+    plants_plant ||--o{ plants_methodissuerefusal : "plant_id"
+    plants_plantcapacity ||--o{ plants_methodissueversion : "capacity_id"
+    plants_methodissue ||--o{ plants_methodissueversion : "issue_id"
+    plants_plant ||--o{ plants_methodissueversion : "plant_id"
     auth_user |o--o{ plants_plant : "automatic_calibration_enabled_by_id"
     regions_region ||--o{ plants_plant : "region_id"
     plants_plantconfiguration |o--o{ plants_plant : "current_configuration_id"
@@ -1102,6 +1158,22 @@ erDiagram
 - `forecastissuance_published_at_chk`: `CHECK ("published_at" < ("cutoff_at"))`
 - `immutable_forecast_issuance`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_forecast_issuance()`
 
+#### `plants_forecastupdatestate`
+
+- `forecastupdatestate_call_fp_chk`: `CHECK ("target_call_fingerprint"::text ~ '^[0-9a-f]{64}$')`
+- `forecastupdatestate_call_scope_chk`: `CHECK ("call_scope" IN ('today', 'ahead'))`
+- `forecastupdatestate_call_uniq`: `UNIQUE ("plant_id", "reference_at", "slot_at", "call_scope")`
+- `forecastupdatestate_due_idx`: `INDEX ("lane", "status", "priority_band", "focus_date" DESC, "due_since", "id")`
+- `forecastupdatestate_lane_chk`: `CHECK ("lane" IN ('forward', 'background'))`
+- `forecastupdatestate_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
+- `forecastupdatestate_priority_chk`: `CHECK ("priority_band" <= 5)`
+- `forecastupdatestate_ps_idx`: `INDEX ("plant_id", "status")`
+- `forecastupdatestate_reference_chk`: `CHECK ("reference_at" <= ("slot_at"))`
+- `forecastupdatestate_settled_chk`: `CHECK ((("settled_at" IS NOT NULL AND "status" IN ('refused', 'failed')) OR ("settled_at" IS NULL AND "status" IN ('pending', 'running', 'retry'))))`
+- `forecastupdatestate_status_chk`: `CHECK ("status" IN ('pending', 'running', 'retry', 'refused', 'failed'))`
+- column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
+- column check (name generated by PostgreSQL): `CHECK ("priority_band" >= 0)`
+
 #### `plants_marketparticipant`
 
 - `marketparticipant_field_sources_chk`: `CHECK ((jsonb_typeof("field_sources") = 'object' AND NOT (jsonb_path_exists("field_sources", 'strict $.keyvalue() ? (!(@.key == "organization_id" || @.key == "name") || @.value.type() != "string" || (@.value != "declared" && @.value != "derived" && @.value != "assumed"))'::jsonpath, '{}', true))))`
@@ -1117,6 +1189,7 @@ erDiagram
 - `methodissue_capacity_plant_fk`: `FOREIGN KEY (capacity_id, plant_id) REFERENCES plants_plantcapacity (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissue_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissue_facts_plant_fk`: `FOREIGN KEY (facts_id, plant_id) REFERENCES plants_plantmethodfacts (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `methodissue_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
 - `methodissue_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_methodissue_update()`
 - `methodissue_issued_at_chk`: `CHECK ("issued_at" >= ("slot_at"))`
 - `methodissue_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
@@ -1131,6 +1204,35 @@ erDiagram
 - `methodissue_status_chk`: `CHECK ("status" IN ('issued', 'too_few_members', 'short_meter_history', 'short_analog_history', 'missing_hours', 'no_configuration', 'unsupported_mounting', 'undeclared_array_direction', 'unsupported_export_limit', 'missing_inverter_capacity', 'unsupported_site_equipment', 'facts_incomplete', 'method_error', 'attempts_exhausted'))`
 - `methodissue_version_chk`: `CHECK ("version" IN ('open-blend-v2', 'open-blend-v3', 'open-blend-v4'))`
 
+#### `plants_methodissuerefusal`
+
+- `methodissuerefusal_call_fp_chk`: `CHECK ("call_fingerprint"::text ~ '^[0-9a-f]{64}$')`
+- `methodissuerefusal_day_fp_chk`: `CHECK ("day_fingerprint"::text ~ '^[0-9a-f]{64}$')`
+- `methodissuerefusal_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_methodissuerefusal()`
+- `methodissuerefusal_issue_call_fp_uniq`: `UNIQUE ("issue_id", "call_fingerprint")`
+- `methodissuerefusal_issue_plant_fk`: `FOREIGN KEY (issue_id, plant_id) REFERENCES plants_methodissue (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `methodissuerefusal_latest_idx`: `INDEX ("plant_id", "issue_id", "recorded_at" DESC)`
+- `methodissuerefusal_reason_chk`: `CHECK ("reason" IN ('history_start_changed', 'layout_incompatible', 'weather_withdrawn', 'weather_missing', 'inputs_mismatched', 'insufficient_history', 'method_error'))`
+
+#### `plants_methodissueversion`
+
+- `methodissueversion_call_fp_chk`: `CHECK ("call_fingerprint"::text ~ '^[0-9a-f]{64}$')`
+- `methodissueversion_capacity_plant_fk`: `FOREIGN KEY (capacity_id, plant_id) REFERENCES plants_plantcapacity (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `methodissueversion_committed_at_chk`: `CHECK ("committed_at" >= ("calculated_at"))`
+- `methodissueversion_day_fp_chk`: `CHECK ("day_fingerprint"::text ~ '^[0-9a-f]{64}$')`
+- `methodissueversion_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_methodissueversion()`
+- `methodissueversion_incidents_chk`: `CHECK (jsonb_typeof("incident_revision_ids") = 'array')`
+- `methodissueversion_issue_call_fp_uniq`: `UNIQUE ("issue_id", "call_fingerprint")`
+- `methodissueversion_issue_plant_fk`: `FOREIGN KEY (issue_id, plant_id) REFERENCES plants_methodissue (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
+- `methodissueversion_issue_version_uniq`: `UNIQUE ("issue_id", "version_number")`
+- `methodissueversion_latest_idx`: `INDEX ("plant_id", "issue_id", "version_number" DESC)`
+- `methodissueversion_payloads_chk`: `CHECK (jsonb_typeof("payloads") = 'object')`
+- `methodissueversion_reason_chk`: `CHECK ("reason" IN ('outage_record', 'capacity_record'))`
+- `methodissueversion_stages_chk`: `CHECK (("stages" IS NULL OR jsonb_typeof("stages") = 'object'))`
+- `methodissueversion_steps_chk`: `CHECK (jsonb_typeof("steps") = 'array')`
+- `methodissueversion_version_chk`: `CHECK ("version_number" >= 1)`
+- column check (name generated by PostgreSQL): `CHECK ("version_number" >= 0)`
+
 #### `plants_plant`
 
 - `plant_automation_chk`: `CHECK ((("automatic_calibration_enabled" AND "automatic_calibration_enabled_by_id" IS NOT NULL AND "next_calibration_check_at" IS NOT NULL) OR (NOT "automatic_calibration_enabled" AND "automatic_calibration_enabled_by_id" IS NULL AND "next_calibration_check_at" IS NULL)))`
@@ -1138,6 +1240,7 @@ erDiagram
 - `plant_forecast_interval_chk`: `CHECK ("forecast_interval_minutes" IN (15, 60))`
 - `plant_id_region_uniq`: `UNIQUE ("id", "region_id")`
 - `plant_region_uniq`: `UNIQUE ("region_id")`
+- `plant_update_dirty_idx`: `INDEX ("forecast_updates_dirty_since") WHERE "forecast_updates_dirty_since" IS NOT NULL`
 - column check (name generated by PostgreSQL): `CHECK ("parameters_revision" >= 0)`
 
 #### `plants_plantcapacity`

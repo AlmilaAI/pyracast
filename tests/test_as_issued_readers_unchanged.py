@@ -22,7 +22,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.preparation import compose
 from tests.support.forecast_replay import CANDIDATE, FIRST, READ_AT, ReplayPlant, replay_plant
-from tests.support.method_email import stable_workbook  # noqa: F401
+from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import LIVE_SLOT
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -97,13 +97,13 @@ def _drain_forecast_updates(now: datetime) -> None:
     reconcile_forecast_updates(now)
     state_model = apps.get_model("plants", "ForecastUpdateState")
     for state in state_model.objects.filter(status__in=("pending", "retry")).order_by("pk"):
-        deliver_forecast_update(state.pk)
+        deliver_forecast_update(state.pk, bypass_admission=True)
 
 
+@pytest.mark.usefixtures("stable_workbook")
 def test_all_seven_named_as_issued_readers_and_mail_stay_byte_identical(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
-    stable_workbook: None,  # noqa: F811
 ) -> None:
     """Preservation guard: as-issued readers stay unchanged before and after forecast updates."""
     rp = replay_plant(monkeypatch, settings)

@@ -133,13 +133,18 @@ class ApproveView(RequestView):
     def post(self, request: Request, tenant_id: int, request_id: int) -> Response:
         data = ApprovalInput(data=request.data)
         data.is_valid(raise_exception=True)
-        return self.summary(
-            request,
-            tenant_id,
-            lambda: operations.approve_request(
-                access_of(request._request), tenant_id, request_id, **data.validated_data
-            ),
-        )
+        receipts: list[dict[str, object] | None] = []
+        with transaction.atomic():
+            approved = operations.approve_request(
+                access_of(request._request),
+                tenant_id,
+                request_id,
+                on_forecast_update=receipts.append,
+                **data.validated_data,
+            )
+            summary = request_summary(access_of(request._request), tenant_id, approved)
+            summary["forecast_update"] = receipts[0] if receipts else None
+        return Response(ChangeRequestSummaryOutput(summary).data)
 
 
 class RejectView(RequestView):

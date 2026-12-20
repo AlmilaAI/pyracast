@@ -8,9 +8,15 @@ from pyracast.forecasts.selection import day_total
 from pyracast.plants.compared_hours import hourly_forecast_values
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.forecasting import require_resolution
+from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
-from pyracast.plants.method_outlook import Issue, past_method_issue, retrospective_value
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin
+from pyracast.plants.method_outlook import (
+    Issue,
+    overlay_method_figure,
+    past_method_issue,
+    retrospective_value,
+)
+from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
 
 # Days are compared at the forecast screen's default resolution, so they compare its figures.
 RESOLUTION_MINUTES = DEFAULT_FORECAST_INTERVAL_MINUTES
@@ -25,6 +31,10 @@ class Figure:
     forecast_id: int | None = None
     intervals: tuple[dict[str, Any], ...] = ()
     resolution_minutes: int | None = None
+    forecast_version_id: int | None = None
+    committed_at: datetime | None = None
+    has_outage_overlay: bool = False
+    has_unknown_outage: bool = False
 
 
 def comparison_figure(
@@ -32,14 +42,60 @@ def comparison_figure(
     *,
     context: str,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    version: MethodIssueVersion | None = None,
+    plant: Plant | None = None,
+    now: datetime | None = None,
+    overlays: tuple[IncidentEvidence, ...] = (),
 ) -> Figure:
     require_resolution(resolution_minutes)
+    active_version = version if issue.origin == MethodIssueOrigin.LIVE else None
+    committed_at = active_version.committed_at if active_version is not None else issue.issued_at
     try:
         public_issue: Issue | None = None
-        if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
+        scenario: dict[str, Any] | None = None
+        if overlays and plant is not None and now is not None:
+            result, live_issue, scenario = overlay_method_figure(
+                plant,
+                issue,
+                resolution_minutes,
+                now,
+                overlays,
+                version=active_version,
+            )
+            if issue.origin != MethodIssueOrigin.RETROSPECTIVE:
+                public_issue = live_issue
+        elif issue.origin == MethodIssueOrigin.RETROSPECTIVE:
             result = retrospective_value(issue, resolution_minutes)
         else:
-            result, public_issue, _ = past_method_issue(issue, resolution_minutes)
+            result, public_issue, _ = past_method_issue(
+                issue, resolution_minutes, version=active_version
+            )
+
+        if scenario is not None:
+            has_unknown = scenario["status"] == "unknown_impact"
+            scenario_result = cast(dict[str, Any], scenario["result"])
+            total = None if has_unknown else day_total(scenario_result)
+            if total is not None and total < 0:
+                raise ValueError("Stored forecast energy must be nonnegative.")
+            reason = (
+                DayReason.OUTAGE_IMPACT_UNKNOWN
+                if has_unknown
+                else (DayReason.INVALID_FORECAST_DATA if total is None else None)
+            )
+            return Figure(
+                total,
+                reason,
+                public_issue,
+                forecast_slot_at=issue.slot_at,
+                forecast_id=issue.pk,
+                intervals=tuple(scenario_result["intervals"]),
+                resolution_minutes=cast(int, scenario_result["resolution_minutes"]),
+                forecast_version_id=None if active_version is None else active_version.pk,
+                committed_at=committed_at,
+                has_outage_overlay=True,
+                has_unknown_outage=has_unknown,
+            )
+
         total = day_total(result)
         if total is not None and total < 0:
             raise ValueError("Stored forecast energy must be nonnegative.")
@@ -54,6 +110,8 @@ def comparison_figure(
         forecast_id=issue.pk,
         intervals=tuple(result["intervals"]),
         resolution_minutes=cast(int, result["resolution_minutes"]),
+        forecast_version_id=None if active_version is None else active_version.pk,
+        committed_at=committed_at,
     )
 
 
@@ -73,6 +131,32 @@ def issued_hourly_forecast(
     try:
         return usable_hourly_figure(
             comparison_figure(issue, context=context, resolution_minutes=60).intervals
+        )
+    except CALCULATION_FAULTS as error:
+        log_fault("plant", issue.plant_id, issue.target_date, context, error)
+        return {}
+
+
+def in_force_hourly_forecast(
+    issue: MethodIssue,
+    *,
+    context: str,
+    version: MethodIssueVersion | None = None,
+    plant: Plant | None = None,
+    now: datetime | None = None,
+    overlays: tuple[IncidentEvidence, ...] = (),
+) -> dict[tuple[datetime, datetime], float]:
+    try:
+        return usable_hourly_figure(
+            comparison_figure(
+                issue,
+                context=context,
+                resolution_minutes=60,
+                version=version,
+                plant=plant,
+                now=now,
+                overlays=overlays,
+            ).intervals
         )
     except CALCULATION_FAULTS as error:
         log_fault("plant", issue.plant_id, issue.target_date, context, error)

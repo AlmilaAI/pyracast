@@ -1,0 +1,387 @@
+from collections import Counter
+from datetime import datetime, timedelta
+from typing import Any
+
+from django.db import OperationalError, transaction
+from django.db.models import Exists, Max, OuterRef, Q
+
+from pyracast.background.lease import claimable
+from pyracast.incidents.models import IncidentRevision
+from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueRefusal,
+    MethodIssueStatus,
+    Plant,
+    PlantCapacity,
+    active_plant,
+)
+
+from .forecast_update_scope import CallKey, assess_plant_due_calls
+from .runtime import lock_plant_for_forecast
+
+FORWARD_OVERDUE_AFTER = timedelta(minutes=30)
+BACKGROUND_OVERDUE_AFTER = timedelta(hours=24)
+DIRTY_OVERDUE_AFTER = timedelta(minutes=30)
+
+_OPEN_STATUSES = (
+    ForecastUpdateStatus.PENDING,
+    ForecastUpdateStatus.RUNNING,
+    ForecastUpdateStatus.RETRY,
+)
+_SETTLED_STATUSES = (
+    ForecastUpdateStatus.REFUSED,
+    ForecastUpdateStatus.FAILED,
+)
+
+
+def _plant_watermark(plant_id: int) -> tuple[int | None, int | None, int | None]:
+    cap_rev = PlantCapacity.objects.filter(plant_id=plant_id).aggregate(last=Max("revision"))[
+        "last"
+    ]
+    inc_rev = IncidentRevision.objects.filter(incident__plant_id=plant_id).aggregate(
+        last=Max("pk")
+    )["last"]
+    issue_id = MethodIssue.objects.filter(
+        plant_id=plant_id,
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    ).aggregate(last=Max("pk"))["last"]
+    return cap_rev, inc_rev, issue_id
+
+
+def _reconcile_one_plant(plant: Plant, now: datetime) -> bool:
+    seen_dirty = plant.forecast_updates_dirty_since
+    seen_watermark = _plant_watermark(plant.pk)
+    due_calls = assess_plant_due_calls(plant, now)
+    due_by_key = {item.call_key: item for item in due_calls}
+
+    try:
+        with transaction.atomic():
+            locked = lock_plant_for_forecast(
+                plant.region.tenant_id, plant.region_id, plant.pk, nowait=True
+            )
+            if locked is None:
+                return False
+            if (
+                locked.forecast_updates_dirty_since != seen_dirty
+                or _plant_watermark(locked.pk) != seen_watermark
+            ):
+                return False
+
+            existing_rows = list(
+                ForecastUpdateState.objects.select_for_update().filter(plant=locked).order_by("pk")
+            )
+            existing_by_key = {
+                CallKey(row.reference_at, row.slot_at, row.call_scope): row for row in existing_rows
+            }
+            wrote = False
+            base_due_since = seen_dirty or now
+
+            # Reclaim expired leases first.
+            for row in existing_rows:
+                if (
+                    row.status == ForecastUpdateStatus.RUNNING
+                    and row.lease_expires_at is not None
+                    and row.lease_expires_at <= now
+                ):
+                    row.status = ForecastUpdateStatus.PENDING
+                    row.lease_token = None
+                    row.lease_expires_at = None
+                    row.dispatched_at = None
+                    row.available_at = now
+                    row.save(
+                        update_fields=(
+                            "status",
+                            "lease_token",
+                            "lease_expires_at",
+                            "dispatched_at",
+                            "available_at",
+                        )
+                    )
+                    wrote = True
+
+            for key, due in due_by_key.items():
+                existing = existing_by_key.get(key)
+                if existing is None:
+                    ForecastUpdateState.objects.create(
+                        plant=locked,
+                        reference_at=key.reference_at,
+                        slot_at=key.slot_at,
+                        call_scope=key.call_scope,
+                        lane=due.lane,
+                        priority_band=due.priority_band,
+                        focus_date=due.focus_date,
+                        automatic_candidate=due.automatic_candidate,
+                        target_call_fingerprint=due.target_call_fingerprint,
+                        due_since=base_due_since,
+                        status=ForecastUpdateStatus.PENDING,
+                        available_at=now,
+                    )
+                    wrote = True
+                elif existing.target_call_fingerprint == due.target_call_fingerprint:
+                    if existing.status in _SETTLED_STATUSES:
+                        continue
+                    updates: list[str] = []
+                    for field_name, value in (
+                        ("lane", due.lane),
+                        ("priority_band", due.priority_band),
+                        ("focus_date", due.focus_date),
+                        ("automatic_candidate", due.automatic_candidate),
+                    ):
+                        if getattr(existing, field_name) != value:
+                            setattr(existing, field_name, value)
+                            updates.append(field_name)
+                    if updates:
+                        existing.save(update_fields=updates)
+                        wrote = True
+                else:
+                    # Target fingerprint changed (new edit or capacity change).
+                    if (
+                        existing.status == ForecastUpdateStatus.RUNNING
+                        and existing.lease_expires_at is not None
+                        and existing.lease_expires_at > now
+                    ):
+                        existing.lane = due.lane
+                        existing.priority_band = due.priority_band
+                        existing.focus_date = due.focus_date
+                        existing.automatic_candidate = due.automatic_candidate
+                        existing.target_call_fingerprint = due.target_call_fingerprint
+                        existing.due_since = min(existing.due_since, base_due_since)
+                        existing.save(
+                            update_fields=(
+                                "lane",
+                                "priority_band",
+                                "focus_date",
+                                "automatic_candidate",
+                                "target_call_fingerprint",
+                                "due_since",
+                            )
+                        )
+                    else:
+                        new_due_since = (
+                            base_due_since
+                            if existing.status in _SETTLED_STATUSES
+                            else min(existing.due_since, base_due_since)
+                        )
+                        existing.lane = due.lane
+                        existing.priority_band = due.priority_band
+                        existing.focus_date = due.focus_date
+                        existing.automatic_candidate = due.automatic_candidate
+                        existing.target_call_fingerprint = due.target_call_fingerprint
+                        existing.due_since = new_due_since
+                        existing.status = ForecastUpdateStatus.PENDING
+                        existing.available_at = now
+                        existing.dispatched_at = None
+                        existing.lease_token = None
+                        existing.lease_expires_at = None
+                        existing.attempts = 0
+                        existing.last_error = ""
+                        existing.settled_at = None
+                        existing.save(
+                            update_fields=(
+                                "lane",
+                                "priority_band",
+                                "focus_date",
+                                "automatic_candidate",
+                                "target_call_fingerprint",
+                                "due_since",
+                                "status",
+                                "available_at",
+                                "dispatched_at",
+                                "lease_token",
+                                "lease_expires_at",
+                                "attempts",
+                                "last_error",
+                                "settled_at",
+                            )
+                        )
+                    wrote = True
+
+            for key, existing in existing_by_key.items():
+                if key in due_by_key:
+                    continue
+                if existing.status == ForecastUpdateStatus.RUNNING and (
+                    existing.lease_expires_at is not None and existing.lease_expires_at > now
+                ):
+                    continue
+                if existing.status in _OPEN_STATUSES or seen_dirty is not None:
+                    existing.delete()
+                    wrote = True
+
+            if locked.forecast_updates_dirty_since is not None:
+                locked.forecast_updates_dirty_since = None
+                locked.save(update_fields=("forecast_updates_dirty_since",))
+                wrote = True
+            return wrote
+    except OperationalError:
+        return False
+
+
+def reconcile_forecast_updates(now: datetime) -> bool:
+    """Level-triggered sweep selecting only dirty plants or plants with unsettled update rows."""
+    unsettled = ForecastUpdateState.objects.filter(plant_id=OuterRef("pk")).filter(
+        Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
+        | claimable(ForecastUpdateStatus.RUNNING, now)
+    )
+    plants = list(
+        Plant.objects.active()
+        .filter(Q(forecast_updates_dirty_since__isnull=False) | Exists(unsettled))
+        .select_related("region", "current_configuration")
+        .order_by("pk")
+    )
+    wrote = False
+    for plant in plants:
+        if _reconcile_one_plant(plant, now):
+            wrote = True
+    return wrote
+
+
+def overdue_forecast_update_region_ids(now: datetime) -> list[int]:
+    forward_cutoff = now - FORWARD_OVERDUE_AFTER
+    background_cutoff = now - BACKGROUND_OVERDUE_AFTER
+    dirty_cutoff = now - DIRTY_OVERDUE_AFTER
+
+    overdue_states = ForecastUpdateState.objects.filter(
+        active_plant("plant__"),
+        status__in=_OPEN_STATUSES,
+    ).filter(
+        Q(lane=ForecastUpdateLane.FORWARD, due_since__lt=forward_cutoff)
+        | Q(lane=ForecastUpdateLane.BACKGROUND, due_since__lt=background_cutoff)
+    )
+    has_live = MethodIssue.objects.filter(
+        plant_id=OuterRef("pk"),
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    )
+    overdue_dirty = (
+        Plant.objects.active()
+        .filter(forecast_updates_dirty_since__lt=dirty_cutoff)
+        .filter(Exists(has_live))
+    )
+
+    region_ids = set(overdue_states.values_list("plant__region_id", flat=True))
+    region_ids.update(overdue_dirty.values_list("region_id", flat=True))
+    return sorted(region_ids)
+
+
+def forecast_update_summary(now: datetime) -> dict[str, Any]:
+    states = ForecastUpdateState.objects.filter(
+        active_plant("plant__"),
+        plant__region__tenant__is_internal=False,
+    )
+    open_states = states.filter(status__in=_OPEN_STATUSES)
+    failed_states = states.filter(status=ForecastUpdateStatus.FAILED)
+    refused_states = states.filter(status=ForecastUpdateStatus.REFUSED)
+
+    has_live = MethodIssue.objects.filter(
+        plant_id=OuterRef("pk"),
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    )
+    dirty_plants = (
+        Plant.objects.active()
+        .filter(
+            region__tenant__is_internal=False,
+            forecast_updates_dirty_since__isnull=False,
+        )
+        .filter(Exists(has_live))
+    )
+
+    due_count = open_states.count()
+    forward_due_count = open_states.filter(lane=ForecastUpdateLane.FORWARD).count()
+    background_due_count = open_states.filter(lane=ForecastUpdateLane.BACKGROUND).count()
+    dirty_plants_count = dirty_plants.count()
+    failed_count = failed_states.count()
+    refused_count = refused_states.count()
+
+    oldest_state = open_states.select_related("plant__region__tenant").order_by("due_since").first()
+    oldest_dirty_plant = (
+        dirty_plants.select_related("region__tenant")
+        .order_by("forecast_updates_dirty_since")
+        .first()
+    )
+    oldest_due: dict[str, Any] | None = None
+    if oldest_state is not None and (
+        oldest_dirty_plant is None
+        or oldest_dirty_plant.forecast_updates_dirty_since is None
+        or oldest_state.due_since <= oldest_dirty_plant.forecast_updates_dirty_since
+    ):
+        oldest_due = {
+            "at": oldest_state.due_since,
+            "plant_id": oldest_state.plant_id,
+            "plant_name": oldest_state.plant.name,
+            "region_id": oldest_state.plant.region_id,
+            "company": oldest_state.plant.region.tenant.name,
+            "lane": oldest_state.lane,
+        }
+    elif (
+        oldest_dirty_plant is not None
+        and oldest_dirty_plant.forecast_updates_dirty_since is not None
+    ):
+        oldest_due = {
+            "at": oldest_dirty_plant.forecast_updates_dirty_since,
+            "plant_id": oldest_dirty_plant.pk,
+            "plant_name": oldest_dirty_plant.name,
+            "region_id": oldest_dirty_plant.region_id,
+            "company": oldest_dirty_plant.region.tenant.name,
+            "lane": "sweep",
+        }
+
+    failed_counter = Counter(
+        reason or "unknown" for reason in failed_states.values_list("last_error", flat=True)
+    )
+    refused_counter: Counter[str] = Counter()
+    for state in refused_states.only("plant_id", "target_call_fingerprint", "last_error"):
+        reason = (
+            MethodIssueRefusal.objects.filter(
+                plant_id=state.plant_id,
+                call_fingerprint=state.target_call_fingerprint,
+            )
+            .order_by("-recorded_at", "-pk")
+            .values_list("reason", flat=True)
+            .first()
+        )
+        refused_counter[reason or state.last_error or "unknown"] += 1
+
+    recent_issues = [
+        {
+            "plant_id": row.plant_id,
+            "plant_name": row.plant.name,
+            "region_id": row.plant.region_id,
+            "company": row.plant.region.tenant.name,
+            "focus_date": row.focus_date,
+            "lane": row.lane,
+            "status": row.status,
+            "reason": row.last_error,
+            "settled_at": row.settled_at,
+        }
+        for row in states.filter(status__in=_SETTLED_STATUSES)
+        .select_related("plant__region__tenant")
+        .order_by("-settled_at", "-pk")[:10]
+    ]
+
+    return {
+        "due_count": due_count,
+        "forward_due_count": forward_due_count,
+        "background_due_count": background_due_count,
+        "dirty_plants_count": dirty_plants_count,
+        "failed_count": failed_count,
+        "refused_count": refused_count,
+        "oldest_due_at": oldest_due["at"] if oldest_due is not None else None,
+        "oldest_due": oldest_due,
+        "failed_reasons": [
+            {"reason": reason, "count": count} for reason, count in failed_counter.most_common()
+        ],
+        "refused_reasons": [
+            {"reason": reason, "count": count} for reason, count in refused_counter.most_common()
+        ],
+        "recent_issues": recent_issues,
+        "overdue_regions": len(overdue_forecast_update_region_ids(now)),
+    }

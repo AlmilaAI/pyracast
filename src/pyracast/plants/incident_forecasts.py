@@ -5,7 +5,13 @@ from typing import Any, cast
 
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
-from pyracast.incidents.evidence import IncidentEvidence, select_incidents
+from pyracast.incidents.evidence import (
+    IncidentEvidence as IncidentEvidence,
+)
+from pyracast.incidents.evidence import (
+    has_incident_revisions as has_incident_revisions,
+)
+from pyracast.incidents.evidence import select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
 from pyracast.plants.forecasting import (

@@ -38,7 +38,10 @@ import {
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { plantMidnight } from "@/lib/outage-days";
-import { Cutoff } from "./cutoff";
+import {
+    LargeUpdateConfirmNotice,
+    type LargeUpdateConfirmation,
+} from "@/ui/forecast-update-feedback";
 import { ProposalReason } from "./proposal-reason";
 import { isPartial, type Effect } from "@/lib/outages";
 import {
@@ -327,7 +330,6 @@ function StationChoice({
 }
 
 export function OutageFields({
-    morningUpdate,
     outage,
     candidate,
     timezone,
@@ -339,7 +341,6 @@ export function OutageFields({
     onConfirmDecimal,
 }: {
     outage?: Outage;
-    morningUpdate?: string;
     candidate?: { starts_at: string; ends_at: string | null; title: string };
     timezone: string;
     ceilings?: Ceilings;
@@ -455,9 +456,7 @@ export function OutageFields({
                             onEdit={edit("ends")}
                         />
                     </div>
-                    {!candidate && (
-                        <Cutoff lead={t("backdateHelp")} time={morningUpdate} />
-                    )}
+                    {!candidate && <p className="fine">{t("backdateHelp")}</p>}
                 </>
             ) : (
                 <div className="form-grid">
@@ -553,7 +552,6 @@ export function OutageFields({
 }
 
 export function OutageEditor({
-    morningUpdate,
     outage,
     stale,
     timezone,
@@ -561,12 +559,15 @@ export function OutageEditor({
     direct,
     controls,
     hold,
+    largeConfirm,
+    onConfirmLarge,
+    onDismissConfirm,
+    onFormEdit,
     onSubmit,
     attempt,
     onClose,
 }: {
     outage?: Outage;
-    morningUpdate?: string;
     stale: Stale | null;
     timezone: string;
     ceilings?: Ceilings;
@@ -574,6 +575,10 @@ export function OutageEditor({
     controls: OutageControls;
     // Why this editor cannot send any more; it can still be closed.
     hold: string | null;
+    largeConfirm?: LargeUpdateConfirmation | null;
+    onConfirmLarge?: () => void;
+    onDismissConfirm?: () => void;
+    onFormEdit?: () => void;
     onSubmit: (change: OutageChange) => Promise<Submitted>;
     attempt: Repeats | null | undefined;
     onClose: () => void;
@@ -625,6 +630,22 @@ export function OutageEditor({
                 />
             )}
             {hold && <Notice>{hold}</Notice>}
+            {largeConfirm && onConfirmLarge && onDismissConfirm && (
+                <LargeUpdateConfirmNotice
+                    impact={largeConfirm}
+                    direct={direct}
+                    pending={!!controls.pending}
+                    onConfirm={onConfirmLarge}
+                    onEditDate={() => {
+                        onDismissConfirm();
+                        const dateInput =
+                            section.current?.querySelector<HTMLElement>(
+                                'input[name="starts_at"], input[name="ends_at"]',
+                            );
+                        dateInput?.focus();
+                    }}
+                />
+            )}
             <ActionForm
                 permitted={controls.editable}
                 pending={controls.pending}
@@ -637,6 +658,7 @@ export function OutageEditor({
                         : proposals("send")
                 }
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
+                onEdit={() => onFormEdit?.()}
                 onSubmit={(data) => {
                     if (data.get("effect") === "reduced_capacity") {
                         const dot = ambiguousThousandsDot(
@@ -666,7 +688,6 @@ export function OutageEditor({
             >
                 {!direct && <ProposalReason />}
                 <OutageFields
-                    morningUpdate={morningUpdate}
                     outage={outage}
                     timezone={timezone}
                     ceilings={ceilings}

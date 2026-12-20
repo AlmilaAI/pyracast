@@ -47,7 +47,10 @@ per plant for today and the following two days.
   (`src/pyracast/hosted_weather/completeness.py`) never trigger waits.
 - Buyers share leases and rate limits, persist account refusals until resolved in Settings, and
   compute from held weather; refused requests stop history work while mornings still try fallbacks.
-- Live issues (`origin='live'`) are immutable; [past-day estimates](retrospective-values.md)
+- Live issues (`origin='live'`) stay immutable for mail and as-issued evaluation readers; later outage or
+  capacity changes append `MethodIssueVersion` rows (or `MethodIssueRefusal` rows on permanent refusal) from
+  each live call's recorded weather and pre-exclusion meter inputs without calling weather providers, while
+  bounding same-day replay meters strictly before local midnight. [Past-day estimates](retrospective-values.md)
   (`origin='retrospective'`) replace atomically when plant records change. Both pin facts, capacity,
   weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
   and outage revisions known at cutoff. Claims and outage/capacity writers share `lock_incident_plant`.
@@ -62,5 +65,6 @@ per plant for today and the following two days.
   select paid live issues on the current basis (screens, stored shadow decisions, retrospective runs
   and frozen comparisons keep their recorded basis).
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or
-  record sets, and fails on drift; run `bash deploy/one-off.sh pyracast replay_forecast_method`
+  record sets, and fails on drift; `rehearse_forecast_updates` benchmarks live forecast-update replay inside
+  a rolled-back transaction with zero weather calls. Run `bash deploy/one-off.sh pyracast replay_forecast_method`
   outside `api`.

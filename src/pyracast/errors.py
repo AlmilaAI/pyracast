@@ -112,6 +112,7 @@ class ErrorCode(models.TextChoices):
     BALANCE_GROUP_OVERLAP = "balance_group_overlap"
     PLANT_EDIT_BLOCKED = "plant_edit_blocked"
     UNAPPROVED_WORKSPACE_LIMIT = "unapproved_workspace_limit"
+    OUTAGE_UPDATE_CONFIRMATION_REQUIRED = "outage_update_confirmation_required"
 
 
 CONTACT_EMAIL = "info@pyracast.app"
@@ -323,6 +324,9 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.PLANT_CODE_CHANGED: _("The EIC code details changed. Check them before continuing."),
     ErrorCode.PLANT_EDIT_BLOCKED: _("The plant's technical details cannot be changed now."),
+    ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED: _(
+        "This change updates forecasts across more than 31 days. Confirm to save."
+    ),
 }
 
 

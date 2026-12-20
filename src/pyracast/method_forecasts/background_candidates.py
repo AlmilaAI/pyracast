@@ -20,6 +20,9 @@ from pyracast.metering.collection_models import OPEN, CollectionState, MeterRequ
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_priority import METER, ExtraLiveDue
 from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
     ProductionImportJob,
 )
 from pyracast.plants.models import (
@@ -31,6 +34,7 @@ from .background_admission import (
     BackgroundKind,
     ordinary_background_due,
     quiet,
+    ready_background_forecast_updates,
     ready_production_imports,
     ready_weather,
 )
@@ -246,9 +250,22 @@ def _preparation(now: datetime) -> Iterator[Candidate]:
         yield from jobs
 
 
+def _forecast_update_candidates(now: datetime, *, internal: bool) -> Iterator[Candidate]:
+    tier = 11 if internal else 1
+    rows = (
+        ready_background_forecast_updates(now)
+        .filter(plant__region__tenant__is_internal=internal)
+        .order_by("priority_band", "-focus_date", "due_since", "pk")
+        .values_list("pk", "plant_id", "plant__last_background_served_at")
+    )
+    for job_id, plant_id, served_at in rows[:MAX_RESERVATION_PROBES]:
+        yield Candidate(BackgroundKind.FORECAST_UPDATE, job_id, plant_id, tier, False, served_at)
+
+
 def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
     yield from _private(ready_production_imports(now), BackgroundKind.PRODUCTION_IMPORT, False, -1)
     yield from _preparation(now)
+    yield from _forecast_update_candidates(now, internal=False)
     past = _past_day_candidate(now)
     if past and past.tier == 2:
         yield past
@@ -258,6 +275,7 @@ def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
         yield from extensions
         return
     yield from _private(ready_production_imports(now), BackgroundKind.PRODUCTION_IMPORT, True, 10)
+    yield from _forecast_update_candidates(now, internal=True)
     if past and past.tier == 12:
         yield past
         yield from _past_day_probes(now, slice(1, MAX_RESERVATION_PROBES))
@@ -283,12 +301,19 @@ def reserve_background_candidate(
         BackgroundKind,
         Callable[
             [datetime],
-            QuerySet[WeatherFeed | MeterRequirement | RetrospectiveUnit | ProductionImportJob],
+            QuerySet[
+                WeatherFeed
+                | MeterRequirement
+                | RetrospectiveUnit
+                | ProductionImportJob
+                | ForecastUpdateState
+            ],
         ],
     ] = {
         BackgroundKind.PRODUCTION_IMPORT: ready_production_imports,
         BackgroundKind.WEATHER: _ready_weather_extensions if candidate.extension else ready_weather,
         BackgroundKind.PRODUCTION: due_background_epias_jobs,
+        BackgroundKind.FORECAST_UPDATE: ready_background_forecast_updates,
         BackgroundKind.PAST_DAY: due_units,
     }
     rows = due[candidate.kind](now).filter(pk=candidate.job_id)
@@ -339,11 +364,20 @@ def has_background_candidates() -> bool:
         )
     )
     units = RetrospectiveUnit.objects.exclude(status=UnitStatus.DONE)
+    forecast_updates = ForecastUpdateState.objects.filter(
+        lane=ForecastUpdateLane.BACKGROUND,
+        status__in=(
+            ForecastUpdateStatus.PENDING,
+            ForecastUpdateStatus.RUNNING,
+            ForecastUpdateStatus.RETRY,
+        ),
+    )
     return (
         imports.order_by()
         .values("pk")
         .union(
             production.order_by().values("pk"),
+            forecast_updates.order_by().values("pk"),
             units.order_by().values("pk"),
             all=True,
         )

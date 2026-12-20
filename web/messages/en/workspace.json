@@ -458,17 +458,17 @@
         "stationsHelp": "Choose every station that is out. Count a station that runs at less than half as out. If the stations differ in size, choose Less panel capacity in service instead.",
         "chooseStations": "Choose the stations that are out.",
         "firstDayOut": "First day out",
-        "backInServiceOptional": "Back in service on (optional)",
-        "backInService": "Back in service on",
+        "backInServiceOptional": "First day back in service (optional)",
+        "backInService": "First day back in service",
         "backdateHelp": "Enter the day the fault began, even if it was weeks ago.",
         "stationCountMissing": "Enter the number of inverter stations under Capacity first.",
         "stationCountMissingViewer": "Ask the workspace administrator to enter the station count.",
         "panelsHelp": "Enter the total panel capacity still in service, counting every fault on those days. If it changes, end this outage and record the new total from that day.",
         "stationsLine": "Stations out: {numbers}",
         "firstDayLine": "{kind} · First day out: {day}",
-        "backInServiceLine": " · Back in service on {day}",
+        "backInServiceLine": " · First day back in service: {day}",
         "chooseFirstDay": "Choose the first day out.",
-        "chooseBackDay": "Choose the day back in service.",
+        "chooseBackDay": "Choose the first day back in service.",
         "backAfterFirstDay": "Choose a day after the first day out.",
         "unknownImpact": "Effect unknown",
         "availablePanelDCCapacityMW": "Panel capacity still in service ({unit})",
@@ -704,7 +704,7 @@
         "conflict": "This change request cannot be applied now.",
         "contextChanged": "The current values changed. Refresh the details and check them before you approve.",
         "openImpact": "Approving this ongoing outage changes the forecasts and the forecast email at once.",
-        "partialImpact": "Approving this outage changes the forecasts from the next update.",
+        "partialImpact": "Approving this outage updates the forecasts for the days it covers.",
         "ongoing": "Ongoing",
         "starts": "Start",
         "ends": "End",
@@ -994,9 +994,6 @@
         "leaveFailed": "Could not leave the visit",
         "console": "Back to console"
     },
-    "OutageTiming": {
-        "cutoffHelp": "Changes recorded by {time} count in that morning's forecast. Later changes count the next morning."
-    },
     "OpenLosses": {
         "heading": "Open loss records",
         "stationsQuestion": "{count, plural, one {Inverter station {numbers} out since {day}. Still out?} other {Inverter stations {numbers} out since {day}. Still out?}}",
@@ -1006,7 +1003,7 @@
         "alreadyUpdated": "This record was already updated.",
         "backInService": "Back in service",
         "proposeReturn": "Propose return",
-        "backInServiceOn": "Back in service on",
+        "backInServiceOn": "First day back in service",
         "saveReturn": "Save return",
         "sendProposal": "Send proposal",
         "unreachable": "Pyracast could not be reached. Check your connection and press “Still so” again.",
@@ -1016,5 +1013,14 @@
         "returnFromTomorrow": "Recorded from today. You can report its return from tomorrow.",
         "viewerApprovalHelp": "Proposals count once a workspace administrator approves them.",
         "invalidReturn": "Choose a valid return day."
+    },
+    "ForecastUpdates": {
+        "largeUpdateConfirm": "This change updates the forecasts of {count, number} days from {first} to {last}.",
+        "confirmSave": "Save",
+        "confirmPropose": "Send proposal",
+        "editDate": "Edit date",
+        "forecastsUpdatingRange": "Forecasts for {first}–{last} are updating.",
+        "forecastUpdatingDay": "The forecast for {day} is updating.",
+        "viewForecast": "View forecast"
     }
 }

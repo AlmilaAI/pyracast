@@ -41,6 +41,7 @@ def _make_two_candidates(
 
 
 def _version_payload(issue: MethodIssue, scale: float) -> dict[str, Any]:
+    assert issue.payloads is not None
     payloads: dict[str, Any] = {}
     for key, body in issue.payloads.items():
         copied = dict(body)
@@ -80,6 +81,7 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
     today = date(2026, 12, 2)
     f1 = "1" * 64
     f2 = "2" * 64
+    assert issue_b.payloads is not None
     orig_b_total = issue_b.payloads["60"]["daylight"]["energy_mwh"]
 
     # 1. Only B commits F1 while A is pending -> Automatic stays at as-issued for both.
@@ -187,7 +189,7 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
         call_fingerprint=f2,
         day_fingerprint=f2,
         reason="weather_withdrawn",
-        refused_at=read_at - timedelta(seconds=10),
+        recorded_at=read_at - timedelta(seconds=10),
     )
     opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
     assert [opt.forecast_id for opt in opts] == [issue_b.pk]

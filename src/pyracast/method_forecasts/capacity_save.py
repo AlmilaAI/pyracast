@@ -449,6 +449,12 @@ def record_capacity_change(
     )
     supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
     changed = first_difference(before, after)
+    if changed is not None:
+        Plant.objects.filter(pk=plant.pk, forecast_updates_dirty_since__isnull=True).update(
+            forecast_updates_dirty_since=now
+        )
+        if plant.forecast_updates_dirty_since is None:
+            plant.forecast_updates_dirty_since = now
     past_limit_change = (
         changed
         if changed is not None and changed <= local_day(now, plant.region.timezone)

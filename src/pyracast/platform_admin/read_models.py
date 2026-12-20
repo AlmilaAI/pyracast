@@ -46,6 +46,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
 from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
+from pyracast.method_forecasts.forecast_update_reconcile import forecast_update_summary
 from pyracast.method_forecasts.grid_cells import grid_review_summary
 from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
 from pyracast.method_forecasts.readiness import (
@@ -1378,6 +1379,43 @@ def _claimed_turns() -> list[tuple[str, int, int]]:
     ]
 
 
+def _forecast_updates_panel(now: datetime) -> dict[str, Any]:
+    summary = forecast_update_summary(now)
+    lane_labels = {
+        "forward": _("Forward"),
+        "background": _("Background"),
+        "sweep": _("Pending sweep"),
+    }
+    status_labels = {
+        "pending": _("Pending"),
+        "running": _("Running"),
+        "retry": _("Retry"),
+        "refused": _("Refused"),
+        "failed": _("Failed"),
+    }
+    oldest = summary.get("oldest_due")
+    if isinstance(oldest, dict):
+        oldest = {
+            **oldest,
+            "lane_label": lane_labels.get(oldest["lane"], oldest["lane"]),
+            "review_url": reverse("admin:workspace_plant", args=(oldest["region_id"],)),
+        }
+    recent = [
+        {
+            **item,
+            "status_label": status_labels.get(item["status"], item["status"]),
+            "review_url": reverse("admin:workspace_plant", args=(item["region_id"],)),
+        }
+        for item in summary["recent_issues"]
+    ]
+    return {
+        **summary,
+        "due_total": summary["due_count"] + summary["dirty_plants_count"],
+        "oldest_due": oldest,
+        "recent_issues": recent,
+    }
+
+
 def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[str, Any]:
     now = timezone.now()
     health = delivery_health(now, broker=read_broker())
@@ -1398,6 +1436,7 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
         ],
         "health_filter": presented(issue, health.counts[issue]) if selected else dispatch,
         "grid_summary": grid_review_summary(),
+        "forecast_updates": _forecast_updates_panel(now),
         "show_collections": not section or section == "collections",
         "show_deliveries": not section or section == "deliveries",
         "show_metering": not section or section == "metering",

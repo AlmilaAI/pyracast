@@ -365,12 +365,10 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
         (f"{plant}outage-candidates/{{candidate_id}}/{action}/", "post")
         for action in ("confirm", "link", "reject")
     }
-    outage_create = f"{plant}outages/"
     reminders = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/"
     plain_conflicts = {
         ("/api/tenants/", "post"),
         ("/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production-plan/", "post"),
-        (outage_create, "post"),
         (reminders, "put"),
         (f"{reminders}preview/", "post"),
     }
@@ -383,8 +381,15 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     assert schema["components"]["schemas"]["LocationRefusal"]["allOf"][0] == {
         "$ref": "#/components/schemas/Error"
     }
+    assert schema["components"]["schemas"]["IncidentConflict"]["properties"].keys() == {
+        "code",
+        "message",
+        "current",
+        "changed_days",
+        "first_date",
+        "last_date",
+    }
     for name in (
-        "IncidentConflict",
         "MarketParticipantConflict",
         "OutageCandidateConflict",
         "PlantCodeConflict",

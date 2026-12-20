@@ -258,6 +258,11 @@ const PRODUCERS: Producers = {
             enumeration: "DayReason",
             definedIn: "src/pyracast/plants/day_reason.py",
         },
+        {
+            module: "src/pyracast/plants/comparison_figure.py",
+            enumeration: "DayReason",
+            definedIn: "src/pyracast/plants/day_reason.py",
+        },
     ],
     "Outages.proposalReasons": [
         {

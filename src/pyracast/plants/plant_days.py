@@ -12,12 +12,12 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import ForecastSelection, SelectionRule
 from pyracast.plants.capacity import with_latest_capacity
-from pyracast.plants.display_units import DisplayUnitsPayload, plant_display_units
+from pyracast.plants.display_units import DisplayUnits, DisplayUnitsPayload, plant_display_units
 from pyracast.plants.forecasting import require_resolution, stored_figure
-from pyracast.plants.history import day_outlook
+from pyracast.plants.history import PendingCallsReader, day_outlook
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
-from pyracast.plants.method_outlook import Issue
+from pyracast.plants.method_outlook import Issue, display_changed
 from pyracast.plants.models import Plant
 from pyracast.plants.production import (
     NativeProduction,
@@ -72,6 +72,7 @@ class ForecastDay:
     forecast_basis: dict[str, object] | None = None
     assumed_state: dict[str, object] | None = None
     resolution_minutes: int | None = None
+    updated_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,7 @@ def plant_days(
     resolution_minutes: int | None = None,
     assumed_state: Explanation | None = None,
     forecast_basis: Explanation | None = None,
+    pending_calls: PendingCallsReader | None = None,
 ) -> PlantDays:
     with read_snapshot():
         authorize(access, tenant_id)
@@ -139,7 +141,21 @@ def plant_days(
         last = today + timedelta(days=FORECAST_DAYS_AFTER)
         production = _production_days(plant, today, now)
         totals = {day.date: day.total_mwh for day in production}
-        selections = chosen_days(plant, first, last, now=now, production=totals.get)
+        with stored_data("plant", plant.pk, today, "days"):
+            extra_pending = (
+                pending_calls(plant, now)
+                if pending_calls is not None and plant.forecast_updates_dirty_since is not None
+                else ()
+            )
+        selections = chosen_days(
+            plant,
+            first,
+            last,
+            now=now,
+            production=totals.get,
+            extra_pending_calls=extra_pending,
+        )
+        units = plant_display_units(plant, today=today)
         return PlantDays(
             tenant_id=tenant_id,
             workspace_name=region.tenant.name,
@@ -148,16 +164,18 @@ def plant_days(
             name=plant.name,
             today=today,
             timezone=region.timezone,
-            display_units=plant_display_units(plant, today=today).as_dict(),
+            display_units=units.as_dict(),
             forecast=tuple(
                 _forecast_day(
                     plant,
                     day,
+                    today,
                     now,
                     chosen,
                     assumed_state,
                     forecast_basis,
                     resolution_minutes=requested,
+                    units=units,
                 )
                 for day, chosen in selections.items()
             ),
@@ -168,12 +186,14 @@ def plant_days(
 def _forecast_day(
     plant: Plant,
     day: date,
+    today: date,
     now: datetime,
     chosen: Chosen,
     assumed_state: Explanation | None,
     forecast_basis: Explanation | None,
     *,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    units: DisplayUnits | None = None,
 ) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):
@@ -184,11 +204,27 @@ def _forecast_day(
         if refusal.code != ErrorCode.CALCULATION_OUT_OF_RANGE:
             raise
         return _refused_day(plant, day)
+    updated_at: datetime | None = None
+    if (
+        day >= today
+        and chosen.issue is not None
+        and chosen.version is not None
+        and display_changed(
+            plant,
+            chosen.version,
+            chosen.issue,
+            resolution_minutes=resolution_minutes,
+            today=today,
+            units=units,
+        )
+    ):
+        updated_at = chosen.version.committed_at
     return _projected(
         day,
         outlook,
         assumed_state(chosen) if assumed_state else None,
         forecast_basis(chosen) if forecast_basis else None,
+        updated_at=updated_at,
     )
 
 
@@ -197,6 +233,8 @@ def _projected(
     outlook: dict[str, Any],
     assumed_state: dict[str, object] | None,
     forecast_basis: dict[str, object] | None,
+    *,
+    updated_at: datetime | None = None,
 ) -> ForecastDay:
     result: dict[str, Any] | None = outlook["result"]
     scenario: dict[str, Any] | None = outlook["outage_scenario"]
@@ -219,6 +257,7 @@ def _projected(
         forecast_basis=forecast_basis,
         rule=selection.rule if selection is not None else None,
         resolution_minutes=cast(int, result["resolution_minutes"]) if result is not None else None,
+        updated_at=updated_at,
     )
 
 

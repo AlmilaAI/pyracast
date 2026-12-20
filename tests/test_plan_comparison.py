@@ -299,7 +299,7 @@ def test_plan_results_only_carry_customer_dates(
         "daily_verdict",
         "hours",
     }
-    assert set(plan) == public_fields | {"forecast_id"}
+    assert set(plan) == public_fields | {"forecast_id", "forecast_version_id"}
     [public] = read.compare(-1, -1, plan_mode=mode)
     assert set(public["plan_comparison"]) == public_fields
 
@@ -1108,7 +1108,7 @@ def test_single_unit_live_shape_with_closed_earlier_period_stays_byte_equal(
     assert load_workbook(BytesIO(workbook.content))["First KGÜP"]["B14"].value == 12
     assert (
         sha256(api.content).hexdigest()
-        == "131d726df4ed9e92aefdf8d5c4ee0f374aa51147dfd4a83dda087107ca2bba9f"
+        == "403e4c85a736cfc502badef6e019174813a2b158eccaba8396fa2ff906e58848"
     )
     assert (
         sha256(workbook.content).hexdigest()

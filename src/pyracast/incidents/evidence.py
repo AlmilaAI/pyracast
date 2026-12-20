@@ -3,7 +3,7 @@ from datetime import datetime
 from math import isfinite
 from typing import Any
 
-from django.db.models import F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision, OutageEffect
@@ -239,6 +239,12 @@ def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime)
 def _require_aware_range(start: datetime, end: datetime, *instants: datetime) -> None:
     if any(x.utcoffset() is None for x in (start, end, *instants)) or end <= start:
         raise ValueError("An aware, nonempty interval and aware instants are required.")
+
+
+def has_incident_revisions(plant_id: int, known_at: datetime) -> Exists:
+    return Exists(
+        IncidentRevision.objects.filter(incident__plant_id=plant_id, created_at__lte=known_at)
+    )
 
 
 def _newest_revisions(plant_id: int, known_at: datetime | None) -> QuerySet[IncidentRevision]:

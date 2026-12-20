@@ -60,7 +60,10 @@ export function ForecastSection({
     };
     const forecastId = typeof forecast === "number" ? forecast : undefined;
     const best = offersBest && forecast === "best";
-    const query: ForecastQuery = { ...read, forecastId, best };
+    const viewKey = `${date}|${forecast ?? ""}`;
+    const [asIssuedKey, setAsIssuedKey] = useState<string | null>(null);
+    const asIssued = asIssuedKey === viewKey;
+    const query: ForecastQuery = { ...read, forecastId, best, asIssued };
     const shown = useForecastRead(query, inRange);
     const refused = shown.invalidFields.some(
         (field) => field === "forecast_id" || field === "selection_mode",
@@ -193,6 +196,11 @@ export function ForecastSection({
                     scope={scope}
                     timezone={timezone}
                     onChanged={onChanged}
+                    onToggleAsIssued={() =>
+                        setAsIssuedKey((current) =>
+                            current === viewKey ? null : viewKey,
+                        )
+                    }
                     key={`${date}-${forecastId}-${best}-${configurationId}`}
                     resource={
                         refused && navigationPending
@@ -212,12 +220,14 @@ function ForecastWithLosses({
     scope,
     timezone,
     onChanged,
+    onToggleAsIssued,
     resource,
 }: {
     ask: boolean;
     scope: PlantScope;
     timezone: string;
     onChanged: () => Promise<unknown>;
+    onToggleAsIssued: () => void;
     resource?: Loaded<Forecast>;
 }) {
     const losses = useApiList(
@@ -229,6 +239,7 @@ function ForecastWithLosses({
     return (
         <PlantForecast
             resource={resource}
+            onToggleAsIssued={onToggleAsIssued}
             afterSummary={
                 ask && (
                     <LossQuestions

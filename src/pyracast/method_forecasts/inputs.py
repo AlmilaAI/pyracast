@@ -42,6 +42,7 @@ from pyracast.plants.measurements import (
     select_plant_meter,
 )
 from pyracast.plants.models import (
+    MeasurementBasis,
     MethodIssue,
     PlantCapacity,
     PlantFactsValidity,
@@ -328,12 +329,15 @@ def prepare(
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
     incident_revision_ids: list[int] | None = None,
     measurement_selection_policy: str = MEASUREMENT_POLICY,
+    max_meter_end: datetime | None = None,
 ) -> Prepared:
     if measurement_selection_policy not in MEASUREMENT_POLICIES:
         raise ValueError("Unknown measurement selection policy")
     slot = site.slot
     first = history_start(site.facts.history_from, site.capacity)
     window = meter_window(site, meter_known_by)
+    if max_meter_end is not None:
+        window = replace(window, end=min(window.end, max_meter_end))
     days = horizons(slot, site.plant.timezone) if target_days is None else target_days
     outages = (
         _outages_read(site, window, days)
@@ -351,20 +355,24 @@ def prepare(
             site.facts.plant, window.cutoff, evidence_id_cutoff=meter_evidence_id_cutoff
         )
     evidence = MeterEvidence()
-    rows, dropped = select_configuration_meter(
-        configurations,
-        window.start,
-        window.end,
-        window.cutoff,
-        measurement_basis=site.measurement_basis,
-        snapshot_ids=snapshot_ids,
-        evidence_id_cutoff=meter_evidence_id_cutoff,
-        meter_withdrawal_ids=meter_withdrawal_ids,
-        evidence=evidence,
-        incident_revision_ids=revision_ids,
-        meter_policy=meter_policy,
-        policy=measurement_selection_policy,
-    )
+    if window.end <= window.start:
+        rows: list[Measurement] = []
+        dropped = 0
+    else:
+        rows, dropped = select_configuration_meter(
+            configurations,
+            window.start,
+            window.end,
+            window.cutoff,
+            measurement_basis=site.measurement_basis,
+            snapshot_ids=snapshot_ids,
+            evidence_id_cutoff=meter_evidence_id_cutoff,
+            meter_withdrawal_ids=meter_withdrawal_ids,
+            evidence=evidence,
+            incident_revision_ids=revision_ids,
+            meter_policy=meter_policy,
+            policy=measurement_selection_policy,
+        )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
     snapshot = visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
     chosen_ids = chosen_weather_ids(plant, slot, first, days, snapshot)
@@ -413,6 +421,11 @@ def prepare(
         manifest["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
     if evidence.snapshot_ids:
         manifest["meter_snapshot_ids"] = sorted(evidence.snapshot_ids)
+    if (
+        (snapshot_ids is None and site.measurement_basis == MeasurementBasis.NET_EXPORT)
+        or meter_withdrawal_ids is not None
+        or evidence.withdrawal_ids
+    ):
         manifest["meter_withdrawal_ids"] = sorted(evidence.withdrawal_ids)
     if meter_policy != MeterHourPolicy.WHOLE_HOURS:
         manifest["meter_policy"] = meter_policy.value
@@ -441,8 +454,21 @@ class RecordedCall:
     def window(self) -> MeterWindow:
         return meter_window(self.site, self.meter_known_by)
 
-    def prepare(self, *, incident_revision_ids: list[int] | None = None) -> Prepared:
+    def prepare(
+        self,
+        *,
+        incident_revision_ids: list[int] | None = None,
+        max_meter_end: datetime | None = None,
+    ) -> Prepared:
         """Other revision ids replay a counterfactual; by default the issue's own are read."""
+        effective_max_end = max_meter_end
+        if effective_max_end is None and incident_revision_ids is not None:
+            days = (
+                horizons(self.site.slot, self.site.plant.timezone)
+                if self.target_days is None
+                else self.target_days
+            )
+            effective_max_end = local_day_bounds(min(days), self.site.plant.timezone)[0]
         return prepare(
             self.site,
             self.as_of,
@@ -460,6 +486,7 @@ class RecordedCall:
                 else incident_revision_ids
             ),
             measurement_selection_policy=self.measurement_selection_policy,
+            max_meter_end=effective_max_end,
         )
 
 
@@ -513,14 +540,35 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
     )
 
 
+def has_complete_pre_exclusion_meter_pin(row: MethodIssue) -> bool:
+    if row.configuration is None or not pins_reads(row.inputs):
+        return False
+    if row.configuration.measurement_basis == MeasurementBasis.AC_GENERATION:
+        return True
+    return "meter_withdrawal_ids" in row.inputs
+
+
 def prepare_recorded_issue(
     row: MethodIssue,
     *,
     capacity: PlantCapacity | None = None,
     incident_revision_ids: list[int] | None = None,
+    max_meter_end: datetime | None = None,
 ) -> Prepared:
-    return recorded_call(row, capacity=capacity).prepare(
-        incident_revision_ids=incident_revision_ids
+    call = recorded_call(row, capacity=capacity)
+    effective_max_end = max_meter_end
+    if effective_max_end is None and incident_revision_ids is not None:
+        days = (
+            horizons(call.site.slot, call.site.plant.timezone)
+            if call.target_days is None
+            else call.target_days
+        )
+        effective_max_end = local_day_bounds(
+            min((*days, row.target_date)), call.site.plant.timezone
+        )[0]
+    return call.prepare(
+        incident_revision_ids=incident_revision_ids,
+        max_meter_end=effective_max_end,
     )
 
 

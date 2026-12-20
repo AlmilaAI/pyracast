@@ -42,6 +42,7 @@ type Column = tuple[str, int, str]
 
 class ComparisonDay(TypedDict):
     forecast_id: int | None
+    forecast_version_id: NotRequired[int | None]
     forecast_basis: dict[str, Any] | None
     date: date
     forecast_slot_at: datetime | None
@@ -474,7 +475,10 @@ def _basis_rows(
             (_("Daily comparison"), day["forecast_slot_at"], day["forecast_basis"])
         ]
         plan = day.get("plan_comparison")
-        if plan and plan["forecast_id"] != day["forecast_id"]:
+        if plan and (plan["forecast_id"], plan.get("forecast_version_id")) != (
+            day["forecast_id"],
+            day.get("forecast_version_id"),
+        ):
             choices.append((_("Plan comparison"), plan["forecast_slot_at"], plan["forecast_basis"]))
         for label, slot, basis in choices:
             if not basis or not slot:

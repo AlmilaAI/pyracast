@@ -1226,11 +1226,11 @@ def _effective_snapshots(
         winning_meter_snapshots(snapshots, first_day, last_day, prefer_complete=prefer_complete)
     )
     publications = {s.meter_publication_id for s in winners if s.meter_publication_id is not None}
+    if evidence is not None:
+        evidence.snapshot_ids.update(s.pk for s in winners)
     if not publications:
         return winners
     notices = MeterWithdrawal.by_publication(publications, cutoff, pinned_ids)
-    if evidence is not None:
-        evidence.snapshot_ids.update(s.pk for s in winners)
     affected = {}
     for winner in winners:
         if winner.meter_publication_id is None:
