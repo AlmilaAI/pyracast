@@ -29,6 +29,7 @@ export function ForecastSection({
     scope,
     timezone,
     configurationId,
+    forecastInterval,
     date,
     forecast,
     show,
@@ -39,6 +40,7 @@ export function ForecastSection({
     scope: PlantScope;
     timezone: string;
     configurationId: number | undefined;
+    forecastInterval: number;
     date: string;
     forecast: PlantAddress["forecast"];
     show: (next: PlantAddress) => void;
@@ -56,6 +58,7 @@ export function ForecastSection({
     const read: ForecastQuery = {
         scope,
         date,
+        forecastInterval,
         poll: date >= plantDay(timezone, -1) ? cadence.live : false,
     };
     const forecastId = typeof forecast === "number" ? forecast : undefined;
@@ -193,7 +196,7 @@ export function ForecastSection({
                     scope={scope}
                     timezone={timezone}
                     onChanged={onChanged}
-                    key={`${date}-${forecastId}-${best}-${configurationId}`}
+                    key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
                     resource={
                         refused && navigationPending
                             ? { ...shown, data: undefined }

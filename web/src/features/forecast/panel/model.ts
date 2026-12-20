@@ -2,6 +2,7 @@ import type { Forecast } from "@/lib/api";
 import {
     dataIntervalRange,
     groupByElapsedHour,
+    hourHasProduction,
     localDayBoundsMs,
     sumCompleteHour,
 } from "@/lib/intervals";
@@ -122,7 +123,19 @@ export type QuarterHourGroup = {
     rows: Interval[];
     energy_mwh: number | null;
     affected_energy_mwh: number | null;
+    defaultOpen: boolean;
 };
+
+function hasPositiveForecast(row: Interval): boolean {
+    return (
+        (typeof row.mean_power_mw === "number" && row.mean_power_mw > 0) ||
+        (typeof row.energy_mwh === "number" && row.energy_mwh > 0) ||
+        (typeof row.affected_mean_power_mw === "number" &&
+            row.affected_mean_power_mw > 0) ||
+        (typeof row.affected_energy_mwh === "number" &&
+            row.affected_energy_mwh > 0)
+    );
+}
 
 function plainFloatSum(values: readonly number[]): number {
     let total = 0;
@@ -229,26 +242,23 @@ export function quarterHourGroups(
                 expectedDurationMs: QUARTER_MS,
             },
         );
+        const filled = fillQuarterHourSlots(
+            bucket.rows,
+            bucket.startMs,
+            bucket.endMs,
+        );
         return {
             key: start,
             start,
             end,
-            rows: fillQuarterHourSlots(
-                bucket.rows,
-                bucket.startMs,
-                bucket.endMs,
-            ),
+            rows: filled,
             energy_mwh: normal.complete ? normal.total : null,
             affected_energy_mwh: affected.complete ? affected.total : null,
+            defaultOpen: hourHasProduction(filled, hasPositiveForecast),
         };
     });
     if (showFullDay) return groups;
-    const positive = dataIntervalRange(groups, (group) =>
-        group.rows.some(
-            (row) =>
-                typeof row.mean_power_mw === "number" && row.mean_power_mw > 0,
-        ),
-    );
+    const positive = dataIntervalRange(groups, (group) => group.defaultOpen);
     return positive.length
         ? positive
         : dataIntervalRange(groups, (group) =>

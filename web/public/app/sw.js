@@ -368,12 +368,26 @@ summary { display: list-item; min-height: auto; padding-block: 0.625rem; color: 
 .interval-values { border-top: 1px solid var(--line); }
 .hour-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.375rem; margin-block-start: 0.25rem; }
 .hour-group { min-width: 0; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--white); padding: 0 0.625rem; }
-.hour-group > summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.375rem 0.5rem; padding-block: 0.5rem; color: var(--ink); font-variant-numeric: tabular-nums; }
+.hour-group > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem 0.5rem; padding-block: 0.5rem; color: var(--ink); font-variant-numeric: tabular-nums; }
 .hour-group > summary::before { content: "▸"; color: var(--success); }
 .hour-group[open] > summary::before { content: "▾"; }
 .hour-group > summary .hour-label { color: var(--success); }
 .hour-group > summary .hour-total { margin-inline-start: auto; }
+.hour-group > summary .hour-totals { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.15rem 0.75rem; margin-inline-start: auto; font-size: 0.875rem; font-weight: 500; }
+.hour-group > summary .hour-series { display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap; }
+.hour-group > summary .hour-series i { display: inline-block; width: 0.5625rem; height: 0.5625rem; border-radius: 2px; flex: none; }
+.hour-group > summary .hour-series .normal { background: var(--success); }
+.hour-group > summary .hour-series .affected { background: var(--blue); }
+.hour-group > summary .hour-series-name { color: var(--muted); font-weight: 400; }
 .hour-group > summary .hour-flag { font-size: 0.75rem; font-weight: 500; color: var(--muted); }
+.hour-groups-head { display: grid; grid-template-columns: 53fr 47fr; column-gap: 0.5rem; align-items: end; padding: 0.375rem calc(0.625rem + 0.5rem + 1px); border-bottom: 1px solid var(--line); font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.hour-groups-head.has-outage { grid-template-columns: 36fr 32fr 32fr; }
+.hour-groups-head .number { text-align: right; }
+.hour-quarters { table-layout: fixed; }
+.hour-quarters col.col-time { width: 53%; }
+.hour-quarters col.col-val { width: 47%; }
+.hour-quarters.has-outage col.col-time { width: 36%; }
+.hour-quarters.has-outage col.col-val { width: 32%; }
 .hour-group .table { max-width: 100%; margin-block: 0 0.5rem; }
 .table { overflow-x: auto; margin-block-start: 0.25rem; }
 table { border-collapse: collapse; width: 100%; overflow-wrap: break-word; }
@@ -387,6 +401,8 @@ td.number { text-align: right; font-variant-numeric: tabular-nums; }
     .day-navigation:not(:empty) { width: 100%; justify-content: space-between; }
     .chart-time span:nth-child(even):not(:last-child) { display: none; }
     .hour-group { padding: 0 0.375rem; }
+    .hour-group > summary .hour-totals { width: 100%; justify-content: flex-start; margin-inline-start: 0; padding-inline-start: 0.95rem; font-size: 0.8125rem; }
+    .hour-groups-head { padding: 0.3rem calc(0.375rem + 0.1875rem + 1px); font-size: 0.75rem; }
     .hour-group table { font-size: 0.78125rem; }
     .hour-group th, .hour-group td { padding: 0.3rem 0.1875rem; }
 }`;
@@ -1499,21 +1515,6 @@ ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, u
         end: Date.parse(row.end),
     }));
     const full = dayRange(day, parsedRows);
-    const daylight = (day.daylight_windows ?? []).map((window) => ({
-        start: Date.parse(window.starts_at),
-        end: daylightEnd(window.ends_at),
-    }));
-    const top = Math.max(
-        0,
-        ...parsedRows.flatMap((row) => [row.mwh ?? 0, row.affected_mwh ?? 0]),
-    );
-    const hasKnown = parsedRows.some(
-        (row) => row.mwh != null || row.affected_mwh != null,
-    );
-    const focus =
-        !hasKnown || (day.daylight_windows?.length === 0 && top === 0)
-            ? null
-            : focusRange(parsedRows, daylight, full);
     const plainSum = (values) => values.reduce((sum, value) => sum + value, 0);
     const grouped = groupQuarterHours(day.rows, full[0], full[1], {
         valueOf: (row) => row.mwh,
@@ -1532,28 +1533,59 @@ ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, u
                   expectedDurationMs: 15 * 60_000,
               })
             : null;
-        const totalDisplay = affectedSummary
-            ? `${baseDisplay} · ${affectedSummary.complete ? `${unitFormat.hourly(affectedSummary.total)} ${unitFormat.unit}` : "—"}`
-            : baseDisplay;
+        const affectedDisplay = affectedSummary
+            ? affectedSummary.complete
+                ? `${unitFormat.hourly(affectedSummary.total)} ${unitFormat.unit}`
+                : "—"
+            : null;
+        const totalHtml = affectedSummary
+            ? `<span class="hour-totals"><span class="hour-series"><i class="normal" aria-hidden="true"></i><span class="hour-series-name">${escape(scenario.baseTotal)}:</span> ${escape(baseDisplay)}</span><span class="hour-series"><i class="affected" aria-hidden="true"></i><span class="hour-series-name">${escape(scenario.total)}:</span> ${escape(affectedDisplay)}</span></span>`
+            : `<span class="hour-total">${escape(baseDisplay)}</span>`;
         const incomplete =
             !group.complete || (affectedSummary && !affectedSummary.complete);
         const flag = incomplete
             ? ` <span class="hour-flag">${escape(text.incompleteHour)}</span>`
             : "";
-        const isOpen =
-            focus === null || (group.start < focus[1] && group.end > focus[0]);
+        const isOpen = hourHasProduction(group.ordered);
         return `<details class="hour-group"${isOpen ? " open" : ""}>
-<summary><span class="hour-label">${escape(hourLabel)}</span><span class="hour-total">${escape(totalDisplay)}</span>${flag}</summary>
-${tableBlock(text.quarterValues, head, group.ordered.map(rowHtml), `${text.quarterValues} · ${hourLabel}`)}
+<summary><span class="hour-label">${escape(hourLabel)}</span>${totalHtml}${flag}</summary>
+${quarterTableBlock(group.ordered.map(rowHtml), `${text.quarterValues} · ${hourLabel}`, Boolean(affected))}
 </details>`;
     });
+    const groupsHead = `<div class="hour-groups-head${affected ? " has-outage" : ""}"><span>${escape(head[0])}</span>${head
+        .slice(1)
+        .map((cell) => `<span class="number">${escape(cell)}</span>`)
+        .join("")}</div>`;
     return `${totals}${provenance}${chartHtml}<details class="interval-values" open>
 <summary>${escape(text.quarterValues)}</summary>
 <div class="hour-groups">
+${groupsHead}
 ${groups.join("\n")}
 </div>
 </details>
 `;
+}
+
+function hourHasProduction(rows) {
+    return rows.some(
+        (row) =>
+            (typeof row.mwh === "number" && row.mwh > 0) ||
+            (typeof row.affected_mwh === "number" && row.affected_mwh > 0),
+    );
+}
+
+function quarterTableBlock(rows, regionLabel, hasOutage) {
+    const cols = hasOutage
+        ? '<colgroup><col class="col-time"><col class="col-val"><col class="col-val"></colgroup>'
+        : '<colgroup><col class="col-time"><col class="col-val"></colgroup>';
+    return `<div class="table" role="region" aria-label="${escape(regionLabel)}" tabindex="0">
+<table class="hour-quarters${hasOutage ? " has-outage" : ""}" aria-label="${escape(regionLabel)}">
+${cols}
+<tbody>
+${rows.join("\n")}
+</tbody>
+</table>
+</div>`;
 }
 
 function tableBlock(caption, head, rows, regionLabel = caption) {

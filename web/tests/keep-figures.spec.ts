@@ -1646,3 +1646,66 @@ test("changed forecast_interval_minutes in /sites/ schedules a saved-pages refre
     await page.clock.fastForward(2 * minute);
     await expect.poll(() => requests.length).toBe(1);
 });
+
+test("a /days/ response started before a /sites/ forecast_interval_minutes change is discarded instead of written", async ({
+    page,
+}) => {
+    await heldCopy(page, [
+        heldPlantOf({
+            openedAt: instant.getTime() - 2 * minute,
+            refreshedAt: null,
+            attemptedAt: null,
+        }),
+    ]);
+    await supplyRegistration(page);
+    await signedIn(page);
+    let intervalMinutes: 15 | 60 = 60;
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    plant: {
+                        ...plant,
+                        forecast_interval_minutes: intervalMinutes,
+                    },
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    let releaseDays: (() => void) | undefined;
+    const daysStarted = new Promise<void>((resolve) => {
+        void page.route(
+            "**/api/tenants/1/regions/11/plants/21/days/",
+            async (route) => {
+                resolve();
+                await new Promise<void>((done) => {
+                    releaseDays = done;
+                });
+                await route.fulfill({ json: daysAnswer() });
+            },
+        );
+    });
+
+    await page.goto("/app/w/1/plants/11/settings/");
+    await expect(plantHeading(page)).toBeVisible();
+    await daysStarted;
+
+    // While the 60-minute /days/ read is in flight, /sites/ refreshes to 15 minutes.
+    intervalMinutes = 15;
+    await page.clock.fastForward(2 * minute);
+    await expect
+        .poll(() =>
+            page
+                .getByLabel("Forecast interval")
+                .inputValue()
+                .catch(() => ""),
+        )
+        .toBe("15");
+
+    // Release the stale 60-minute /days/ response: it must NOT be written into IndexedDB.
+    releaseDays!();
+    await expect.poll(() => refreshIdle(page)).toBe(true);
+    expect((await readCopy(page)).days).toBe(0);
+});

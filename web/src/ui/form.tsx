@@ -289,6 +289,7 @@ export function Field({
 
 export function Select({
     label,
+    hideLabel = false,
     name,
     children,
     required = false,
@@ -296,6 +297,7 @@ export function Select({
     ...select
 }: {
     label: string;
+    hideLabel?: boolean;
     name?: string;
     children: ReactNode;
     defaultValue?: string;
@@ -309,7 +311,12 @@ export function Select({
     const control = useControl(name, hint);
     return (
         <div className="field">
-            <label htmlFor={control.id}>{label}</label>
+            <label
+                htmlFor={control.id}
+                className={hideLabel ? "sr-only" : undefined}
+            >
+                {label}
+            </label>
             <select {...select} {...control.props} required={required}>
                 {children}
             </select>

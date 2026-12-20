@@ -2382,6 +2382,9 @@ details details {
     gap: 0 var(--space-7);
     margin: 0 0 var(--space-6);
 }
+.panel > form + .review-grid {
+    margin-top: var(--space-5);
+}
 .review-grid > div {
     min-width: 0;
     padding: var(--space-3-75) 0;

@@ -3,7 +3,7 @@
     "firstLoad": {
         "/app": 680379,
         "/app/w/[tenantId]": 723487,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 824838
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 838497
     },
     "onDemand": {
         "PendingPlantSummary": 8189,

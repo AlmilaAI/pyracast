@@ -207,12 +207,14 @@ export function mountRefresh(context: RefreshContext): () => void {
 
     const readDays = async (plant: HeldPlant): Promise<Step> => {
         if (!eligible()) return "stop";
+        const key = idOf(plant);
+        const startedInterval = seenInterval.get(key);
         const attemptedAt = Date.now();
         const marked = await call((saved, limit) =>
             saved.markAttempt(owner, plant, attemptedAt, limit),
         );
         if (!marked || !eligible()) return "stop";
-        changed.delete(idOf(plant));
+        changed.delete(key);
         let answer: DaysAnswer;
         try {
             answer = await send<DaysAnswer>({
@@ -244,6 +246,11 @@ export function mountRefresh(context: RefreshContext): () => void {
             }
             return "stop";
         }
+        if (
+            startedInterval !== undefined &&
+            seenInterval.get(key) !== startedInterval
+        )
+            return "go on";
         await call((saved, limit) =>
             saved.writeDays(owner, plant, attemptedAt, answer, limit),
         );
