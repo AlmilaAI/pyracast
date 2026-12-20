@@ -1204,3 +1204,42 @@ def test_corrupt_quarter_intervals_are_rejected_as_damaged_stored_data(
         for record in caplog.records
         if "forecast_read_fault" in record.getMessage()
     ] == [f"method_issue:{issue.pk} error=ValueError"]
+
+
+def test_quarter_payload_without_day_bounds_is_damaged_while_hourly_still_serves(
+    series_reads: SeriesReads,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    zone = series_reads.system.region.timezone
+    day = local_day(1)
+    issue = series_reads.issue(1)
+    assert issue.payloads is not None
+    valid_60 = deepcopy(issue.payloads["60"])
+    bad_15 = _quarter_payload_from_hourly(valid_60, day, zone)
+    del bad_15["start"]
+    del bad_15["end"]
+    stored_again(issue, payloads={"15": bad_15, "60": valid_60})
+
+    caplog.clear()
+    response_15 = series_reads.client.get(
+        series_reads.path("forecast"),
+        {"date": day.isoformat(), "resolution_minutes": "15"},
+    )
+    assert response_15.status_code == 400, response_15.content
+    assert response_15.json()["code"] == "calculation_out_of_range"
+    assert [
+        record.getMessage().split("record=")[-1]
+        for record in caplog.records
+        if "forecast_read_fault" in record.getMessage()
+    ] == [f"method_issue:{issue.pk} error=KeyError"]
+
+    caplog.clear()
+    response_60 = series_reads.client.get(
+        series_reads.path("forecast"),
+        {"date": day.isoformat(), "resolution_minutes": "60"},
+    )
+    assert response_60.status_code == 200, response_60.content
+    body_60 = response_60.json()
+    assert body_60["result"]["resolution_minutes"] == 60
+    assert len(body_60["result"]["intervals"]) == 24
+    assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]

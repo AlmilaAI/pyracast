@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 
 from pyracast.forecasts.models import ForecastSnapshot
@@ -70,14 +70,8 @@ def issue_power_intervals(
         if hourly_steps is None:
             raise ValueError("Hourly steps are required for 60-minute scenarios.")
         return hourly_steps
-    if "start" in normal or "end" in normal:
-        start = stored_instant(normal["start"])
-        end = stored_instant(normal["end"])
-    elif hourly_steps:
-        start = hourly_steps[0].start.astimezone(UTC)
-        end = hourly_steps[-1].end.astimezone(UTC)
-    else:
-        raise KeyError("start")
+    start = stored_instant(normal["start"])
+    end = stored_instant(normal["end"])
     if end <= start:
         raise ValueError("Stored quarter forecast end must follow start.")
     rows = normal["intervals"]

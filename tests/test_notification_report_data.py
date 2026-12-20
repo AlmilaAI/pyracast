@@ -369,6 +369,8 @@ def test_mail_report_serves_quarter_intervals_and_decodes_legacy_context(
         )
         cursor = stop
     quarter_payload = deepcopy(hourly)
+    quarter_payload["start"] = start.isoformat()
+    quarter_payload["end"] = end.isoformat()
     quarter_payload["resolution_minutes"] = 15
     quarter_payload["intervals"] = quarter_rows
     stored_again(selected, payloads={"15": quarter_payload, "60": hourly})
