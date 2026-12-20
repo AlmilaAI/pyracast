@@ -499,7 +499,6 @@ export async function watchStoreChunk(page: Page, held = false) {
         requested: () => requested,
         reached,
         release,
-        stop: () => page.unrouteAll({ behavior: "wait" }),
     };
 }
 
