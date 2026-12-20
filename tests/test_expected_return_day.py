@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import copy
+import hashlib
 import logging
-from datetime import UTC, date, datetime, timedelta
+import math
+from datetime import UTC, date, datetime, time, timedelta
 from html import unescape
 from typing import Any, cast
 from uuid import uuid4
@@ -22,13 +25,12 @@ from pyracast.change_requests.models import IncidentChange
 from pyracast.change_requests.operations import approve_request, submit_incident
 from pyracast.change_requests.queries import request_detail
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.forecast_method.contract import Member as ForecastMember
+from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
-from pyracast.incidents.evidence import (
-    current_incident_revision_ids,
-    pinned_incidents,
-    select_incidents,
-)
+from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import (
     IncidentRevision,
     OpenLossAnswer,
@@ -47,29 +49,71 @@ from pyracast.incidents.operations import (
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
-from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
+from pyracast.method_forecasts.assumed_state import AssumedState, assumed_state_for_issue
+from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.inputs import prepare_recorded_issue
+from pyracast.method_forecasts.models import SlotStatus
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.notifications.formats import assumed_day
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import render_message
 from pyracast.notifications.models import NotificationDelivery, RecipientRole
 from pyracast.notifications.operations import AddressChoice
 from pyracast.notifications.preparation import compose, prepare_delivery
+from pyracast.openmeteo.series import Model
 from pyracast.plants.capacity import Row, Values, capacity_rows
 from pyracast.plants.display_units import display_units_for
-from pyracast.plants.incident_forecasts import incident_scenario
-from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
+from pyracast.plants.models import (
+    MethodIssue,
+    Plant,
+    PlantMethodFacts,
+    ProductionObservation,
+)
 from pyracast.plants.operations import create_plant
 from pyracast.plants.outage_signals import OutageSignal
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import System, make_system
+from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
-from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+from tests.support.method_issues import (
+    HISTORY_FROM,
+    enrol_capacity,
+    enroll,
+    neutral_plant,
+    pending_slot,
+)
+from tests.support.morning import (
+    DAY as MORNING_DAY,
+)
+from tests.support.morning import (
+    DAYS as MORNING_DAYS,
+)
+from tests.support.morning import (
+    HOUR as MORNING_HOUR,
+)
+from tests.support.morning import (
+    MINUTE as MORNING_MINUTE,
+)
+from tests.support.morning import (
+    REFERENCE as MORNING_REFERENCE,
+)
+from tests.support.morning import (
+    TICK as MORNING_TICK,
+)
+from tests.support.morning import (
+    TODAY as MORNING_TODAY,
+)
+from tests.support.morning import (
+    Morning,
+    collect_point,
+    hold_run,
+)
+from tests.support.morning import morning as morning
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, queue_forecast_slot, save_forecast_schedule
-from tests.support.series_reads import SeriesReads
-from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -829,7 +873,8 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         (Row(1, HISTORY_FROM, 100, 130.48, 28),),
     )
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    set_clock(monkeypatch, local_dt(day_14, 9, 0, zone))
+    # Record both losses strictly before the earliest issue that pins them (13 Dec 08:40).
+    set_clock(monkeypatch, local_dt(date(2026, 12, 12), 9, 0, zone))
 
     # Station loss with no expected day (still_so) beside panel loss due 16 Dec (expected_return).
     station_loss = save_incident(
@@ -855,14 +900,29 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         available_dc_mw=122.0,
         expected_return_on=None,
     )
-    _pin_issue_with_losses(issue(facts, day_14, issue_14_at, 50), zone, station_loss, panel_loss)
-    _pin_issue_with_losses(
-        issue(facts, date(2026, 12, 15), issue_15_at, 52), zone, station_loss, panel_loss
-    )
-    _pin_issue_with_losses(issue(facts, day_16, issue_today_at, 55), zone, station_loss, panel_loss)
-    _pin_issue_with_losses(
-        issue(facts, date(2026, 12, 17), issue_tomorrow_at, 70), zone, station_loss, panel_loss
-    )
+    pinned_issues = [
+        _pin_issue_with_losses(
+            issue(facts, day_14, issue_14_at, 50), zone, station_loss, panel_loss
+        ),
+        _pin_issue_with_losses(
+            issue(facts, date(2026, 12, 15), issue_15_at, 52), zone, station_loss, panel_loss
+        ),
+        _pin_issue_with_losses(
+            issue(facts, day_16, issue_today_at, 55), zone, station_loss, panel_loss
+        ),
+        _pin_issue_with_losses(
+            issue(facts, date(2026, 12, 17), issue_tomorrow_at, 70), zone, station_loss, panel_loss
+        ),
+    ]
+    for pinned_issue in pinned_issues:
+        assumed = assumed_state_for_issue(pinned_issue)
+        assert assumed == AssumedState(
+            stations_in_service=27,
+            station_count=28,
+            panels_mwp=122.0,
+            whole_plant=False,
+            since=None,
+        )
     schedule = save_forecast_schedule(
         system,
         ["ext-to@example.test", "ext-cc@example.test", "ext-bcc@example.test"],
@@ -891,6 +951,8 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         queued, ctx_still_so_on_16, prepared_at=send_at, stale=False
     )
 
+    # Enter expected_return_on later (14 Dec 09:00, before pre_at = 10:00).
+    set_clock(monkeypatch, local_dt(day_14, 9, 0, zone))
     save_incident(
         *scope,
         incident_id=panel_loss.pk,
@@ -1000,7 +1062,7 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         assert forbidden not in str(msg_asked.body)
         assert forbidden not in html_asked
 
-    # Station expected_return prompt in kWp units as well.
+    # Station and panel-capacity expected_return prompts in kWp units (roof plant scaling).
     station_expected_prompt = [
         {
             "effect": "stations_out",
@@ -1029,6 +1091,49 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         ),
     }[language]
     assert expected_station_exp in str(msg_station_exp.body)
+
+    panel_kwp_prompt = [
+        {
+            "effect": "reduced_capacity",
+            "since": "2026-12-07",
+            "question": "expected_return",
+            "panels_mwp": 0.4505,
+            "stations_out_count": None,
+            "expected_return_on": "2026-12-16",
+        }
+    ]
+    msg_panel_kwp = render_message(
+        queued,
+        {**asked_ctx, "open_losses": panel_kwp_prompt, "display_units": kwp_units},
+        prepared_at=send_at,
+        stale=False,
+    )
+    expected_panel_kwp, expected_panel_kwp_html = {
+        "en": (
+            (
+                "Panel capacity in service is recorded as 450.5 kWp since 7 Dec 2026. "
+                "16 Dec 2026 was given as the expected return. Is it back in service?"
+            ),
+            (
+                "Panel capacity in service is recorded as 450.5\xa0kWp since 7\xa0Dec\xa02026. "
+                "16\xa0Dec\xa02026 was given as the expected return. Is it back in service?"
+            ),
+        ),
+        "tr": (
+            (
+                "7 Aral\u0131k 2026 tarihinden beri devredeki panel gücü 450,5 kWp olarak "
+                "kay\u0131tl\u0131. 16 Aral\u0131k 2026 dönüş günü olarak girilmişti. "
+                "Yeniden devrede mi?"
+            ),
+            (
+                "7\xa0Aral\u0131k\xa02026 tarihinden beri devredeki panel gücü 450,5\xa0kWp "
+                "olarak kay\u0131tl\u0131. 16\xa0Aral\u0131k\xa02026 dönüş günü olarak "
+                "girilmişti. Yeniden devrede mi?"
+            ),
+        ),
+    }[language]
+    assert expected_panel_kwp in str(msg_panel_kwp.body)
+    assert expected_panel_kwp_html in unescape(str(msg_panel_kwp.alternatives[0][0]))
 
     # After "Not yet" on 16 Dec: panel loss is omitted from mail through 22 Dec, or through 19 Dec
     # when a new expected day (20 Dec) is set in the editor, and wakes on 20 Dec as expected_return.
@@ -1194,6 +1299,113 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     assert "110 MWp" not in second_delivery.prepared_message["body"]
     assert "1 inverter station out since" in second_delivery.prepared_message["body"]
 
+    # Changing ONLY expected_return_on between two dates that are BOTH due (same loss state and
+    # same question kind expected_return) drops the obsolete expected-day line on retry, adds no
+    # corrected line, and keeps every other frozen byte identical.
+    old_due_day = TODAY - timedelta(days=1)
+    set_clock(monkeypatch, second_slot + timedelta(minutes=10))
+    corrected_loss = save_incident(
+        *scope,
+        kind="panels",
+        title="Overdue panels",
+        notes="",
+        starts_at=midnight(TODAY - timedelta(days=5), zone),
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=95.0,
+        expected_return_on=old_due_day,
+    )
+    third_slot = SLOT + timedelta(minutes=50)
+    third_clock = third_slot.astimezone(ZoneInfo(zone)).strftime("%H:%M")
+    delivery.schedule.times = [*delivery.schedule.times, third_clock]
+    delivery.schedule.save(update_fields=("times",))
+    third_delivery = queue_forecast_slot(delivery.schedule, 3)
+    third_delivery.scheduled_for = third_slot
+    third_delivery.available_at = third_slot
+    third_delivery.preparation_deadline = third_slot + timedelta(minutes=15)
+    third_delivery.save(update_fields=("scheduled_for", "available_at", "preparation_deadline"))
+    prepare_delivery(third_delivery, third_slot + timedelta(minutes=1))
+    third_delivery.refresh_from_db()
+    frozen_third = copy.deepcopy(third_delivery.prepared_message)
+    assert frozen_third is not None
+    with translation.override(third_delivery.language):
+        old_due_label = assumed_day(old_due_day)
+        new_due_label = assumed_day(TODAY)
+        since_label = assumed_day(TODAY - timedelta(days=5))
+    assert "95 MWp since" in frozen_third["body"]
+    assert (
+        f"{old_due_label} was given as the expected return. Is it back in service?"
+        in (frozen_third["body"])
+    )
+    set_clock(monkeypatch, third_slot + timedelta(minutes=2))
+    save_incident(
+        *scope,
+        incident_id=corrected_loss.pk,
+        expected_revision=1,
+        kind="panels",
+        title="Overdue panels",
+        notes="",
+        starts_at=midnight(TODAY - timedelta(days=5), zone),
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=95.0,
+        expected_return_on=TODAY,
+    )
+    seen_corrected: list[EmailMultiAlternatives] = []
+    with replying(lambda msg: seen_corrected.append(cast(EmailMultiAlternatives, msg))):
+        assert process_notification(third_delivery.pk, third_slot + timedelta(minutes=3))
+    third_delivery.refresh_from_db()
+    refreshed_third = third_delivery.prepared_message
+    assert refreshed_third is not None
+    assert len(seen_corrected) == 1
+    sent_body = str(seen_corrected[0].body)
+    sent_html = unescape(str(seen_corrected[0].alternatives[0][0]))
+    assert f"{old_due_label} was given as the expected return" not in sent_body
+    assert f"{new_due_label} was given as the expected return" not in sent_body
+    assert "95 MWp" not in sent_body
+    assert "95\xa0MWp" not in sent_html
+    assert "1 inverter station out since" in sent_body
+    assert refreshed_third["body"] == sent_body
+    assert refreshed_third["html"] == str(seen_corrected[0].alternatives[0][0])
+    assert [item["effect"] for item in refreshed_third["report_context"]["open_losses"]] == [
+        "stations_out",
+        "reduced_capacity",
+    ]
+    assert all(
+        item["expected_return_on"] is None
+        for item in refreshed_third["report_context"]["open_losses"]
+    )
+    for key in frozen_third:
+        if key not in ("body", "html", "report_context"):
+            assert refreshed_third[key] == frozen_third[key]
+    for ctx_key in frozen_third["report_context"]:
+        if ctx_key != "open_losses":
+            assert (
+                refreshed_third["report_context"][ctx_key]
+                == frozen_third["report_context"][ctx_key]
+            )
+    removed_line = (
+        f"Panel capacity in service is recorded as 95 MWp since {since_label}. "
+        f"{old_due_label} was given as the expected return. Is it back in service?"
+    )
+    assert frozen_third["body"].replace(f"{removed_line}\n", "") == sent_body
+    removed_line_html = (
+        f"Panel capacity in service is recorded as 95\xa0MWp since "
+        f"{since_label.replace(' ', '\xa0')}. "
+        f"{old_due_label.replace(' ', '\xa0')} was given as the expected return. "
+        "Is it back in service?"
+    )
+    assert (
+        unescape(frozen_third["html"]).replace(
+            '<p style="margin:16px 0 0;font-family:Arial,Helvetica,sans-serif;'
+            f'font-size:16px;line-height:1.5;color:#172b36;">{removed_line_html}</p>\n',
+            "",
+        )
+        == sent_html
+    )
+
     # Damaged expected_return_on in IncidentRevision.snapshot logs step=open_losses without
     # failing mail.
     rev = IncidentRevision.objects.get(incident=resched_loss, revision=2)
@@ -1244,104 +1456,266 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
 
 
 def test_expected_return_day_and_not_yet_never_change_forecast_inputs_or_outputs(
-    series_reads: SeriesReads,
-    monkeypatch: pytest.MonkeyPatch,
+    morning: Morning,
 ) -> None:
-    system = series_reads.system
-    plant = series_reads.plant
-    zone = system.region.timezone
-    day_d = date(2026, 12, 16)
-    first_day = date(2026, 12, 7)
-    enrol_capacity(
-        plant,
-        system.admin,
-        local_dt(date(2026, 1, 1), 0, 0, zone),
-        (Row(1, HISTORY_FROM, 100, 130.48, 28),),
-    )
-    set_clock(monkeypatch, local_dt(day_d, 9, 0, zone))
-    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    zone = morning.system.region.timezone
+    morning.hold_previous()
+    for member in ForecastMember:
+        hold_run(member, gate_run(member, MORNING_REFERENCE), MORNING_REFERENCE)
+    collect_point(MORNING_REFERENCE, MORNING_REFERENCE)
 
-    loss = save_incident(
-        *scope,
-        kind="panels",
-        title="Panel loss",
-        notes="",
-        starts_at=midnight(first_day, zone),
-        ends_at=None,
-        effect="reduced_capacity",
-        stations_out=[],
-        available_dc_mw=122.0,
-        expected_return_on=None,
-    )
-    target_start, target_end = local_day_bounds(day_d, zone)
-    check_at = local_dt(day_d, 9, 5, zone)
-    built = series_reads.issue(0, issued_at=local_dt(day_d, 8, 40, zone))
-    built = stored_again(built, target_date=day_d)
-    assert built.configuration is not None
-    measurement_basis = built.configuration.measurement_basis
-    cap_rows = capacity_rows(built.capacity)
+    # Seed 65 days of matching weather history and meter observations (>400 daylight hours) so
+    # real open-blend-v4 issues all three target days through deliver_method_issue.
+    history_first = MORNING_TODAY - 65 * MORNING_DAY
+    history_last = MORNING_TODAY - MORNING_DAY
+    lat = coordinate_decimal(39.0)
+    lon = coordinate_decimal(35.0)
+    weather_rows: list[HostedRun] = []
+    utc_day = history_first - MORNING_DAY
+    while utc_day <= history_last:
+        first_hour = datetime.combine(utc_day, time.min, UTC)
+        for model in Model:
+            ghi, dni, dhi, temp, wind = [], [], [], [], []
+            for offset in range(24):
+                ts = first_hour + offset * MORNING_HOUR
+                local_hour = (ts.hour + 3) % 24 + 0.5
+                if 6.0 < local_hour < 18.0:
+                    curve = math.sin(math.pi * (local_hour - 6.0) / 12.0)
+                    day_factor = 0.72 + 0.28 * ((ts.date().toordinal() % 7) / 6.0)
+                    ghi.append(round(820.0 * curve * day_factor, 2))
+                    dni.append(round(650.0 * curve * day_factor, 2))
+                    dhi.append(round(170.0 * curve * (1.0 - 0.3 * day_factor), 2))
+                    temp.append(round(18.0 + 6.0 * curve, 2))
+                    wind.append(3.0)
+                else:
+                    ghi.append(0.0)
+                    dni.append(0.0)
+                    dhi.append(0.0)
+                    temp.append(14.0)
+                    wind.append(2.5)
+            digest = hashlib.sha256(
+                f"{lat}:{lon}:{model.value}:fixed_24h:{first_hour.isoformat()}".encode()
+            ).hexdigest()
+            weather_rows.append(
+                HostedRun(
+                    model=model,
+                    kind="fixed_24h",
+                    run_time=None,
+                    first_hour=first_hour,
+                    hour_count=24,
+                    latitude=lat,
+                    longitude=lon,
+                    mode="paid",
+                    cell_latitude=float(lat),
+                    cell_longitude=float(lon),
+                    elevation_m=1000.0,
+                    ghi=ghi,
+                    dni=dni,
+                    dhi=dhi,
+                    temperature_2m=temp,
+                    wind_speed_10m=wind,
+                    request={},
+                    fetched_at=MORNING_REFERENCE - 2 * MORNING_HOUR,
+                    sha256=digest,
+                )
+            )
+        utc_day += MORNING_DAY
+    seed_hosted_runs(weather_rows, ignore_conflicts=True, batch_size=500)
 
-    def measure(at: datetime) -> tuple[Any, ...]:
-        evidence = select_incidents(plant.pk, target_start, target_end, at)
-        rev_ids = list(current_incident_revision_ids(plant.pk, target_start, target_end))
-        pinned = pinned_incidents(plant.pk, rev_ids)
-        partials = partial_outages(pinned)
-        assert not hasattr(evidence[0], "expected_return_on")
-        assert not hasattr(partials[0], "expected_return_on")
-        facts = dated_facts_in_service(cap_rows, partials, zone, measurement_basis)
-        digest = facts_digest(facts)
-        pinned_issue = stored_again(
-            built,
-            inputs={
-                "site": {"timezone": zone},
-                "incident_revision_ids": rev_ids,
-                "facts_sha256": digest,
-            },
+    first_day = MORNING_TODAY - 5 * MORNING_DAY
+
+    def seed_meter(system: System, plant: Plant) -> None:
+        configuration = plant.current_configuration
+        assert configuration is not None
+        rows: list[ProductionObservation] = []
+        day = history_first
+        while day <= history_last:
+            start, end = local_day_bounds(day, zone)
+            hour = start
+            while hour < end:
+                local_hour = (hour.astimezone(UTC).hour + 3) % 24 + 0.5
+                if 6.0 < local_hour < 18.0:
+                    curve = math.sin(math.pi * (local_hour - 6.0) / 12.0)
+                    day_factor = 0.72 + 0.28 * ((hour.date().toordinal() % 7) / 6.0)
+                    energy = round(min(70.0, 58.0 * curve * day_factor), 3)
+                else:
+                    energy = 0.0
+                rows.append(
+                    ProductionObservation(
+                        plant=plant,
+                        configuration=configuration,
+                        measurement_basis=configuration.measurement_basis,
+                        starts_at=hour,
+                        ends_at=hour + MORNING_HOUR,
+                        energy_mwh=energy,
+                        quality="valid",
+                        source="manual",
+                        is_current=True,
+                        recorded_by=system.member,
+                    )
+                )
+                hour += MORNING_HOUR
+            day += MORNING_DAY
+        ProductionObservation.objects.bulk_create(rows, batch_size=2000)
+
+    def make_site(label: str | None) -> tuple[System, Plant]:
+        if label is None:
+            system, plant = morning.system, morning.plant
+        else:
+            system, plant = neutral_plant(morning.monkeypatch, label=label)
+            enroll(system, plant, morning.monkeypatch, at=MORNING_REFERENCE - 4 * MORNING_DAY)
+            morning.monkeypatch.setattr(timezone, "now", lambda: morning.now)
+        seed_meter(system, plant)
+        return system, plant
+
+    def issue_site(plant: Plant) -> list[dict[str, Any]]:
+        job = pending_slot(plant, MORNING_REFERENCE)
+        morning.now = MORNING_REFERENCE + MORNING_TICK
+        deliver_method_issue(job.pk)
+        job.refresh_from_db()
+        while job.status == SlotStatus.RETRY:
+            morning.now = job.available_at + MORNING_TICK
+            deliver_method_issue(job.pk)
+            job.refresh_from_db()
+        assert job.status == SlotStatus.SUCCEEDED
+        rows = list(MethodIssue.objects.filter(plant=plant).order_by("issued_at", "target_date"))
+        assert [row.target_date for row in rows] == list(MORNING_DAYS)
+        records: list[dict[str, Any]] = []
+        for row in rows:
+            assert row.status == "issued"
+            assert row.payloads is not None
+            assert set(row.payloads) == {"60", "15"}
+            prepared = prepare_recorded_issue(row)
+            in_force = [
+                fact
+                for fact in prepared.inputs.plant.facts_by_date
+                if fact.first_day <= row.target_date
+            ][-1]
+            assert in_force.dc_mw == pytest.approx(46.0)
+            assumed = assumed_state_for_issue(row)
+            assert assumed is not None
+            assert not assumed.whole_plant
+            assert assumed.panels_mwp == pytest.approx(46.0)
+            normalized_payloads: dict[str, dict[str, Any]] = {}
+            for resolution, payload in row.payloads.items():
+                assert cast(float, payload["energy_mwh"]) > 0
+                assert payload["configuration"]["id"] == row.configuration_id
+                normalized_payloads[resolution] = {
+                    **payload,
+                    "configuration": {
+                        k: v for k, v in payload["configuration"].items() if k != "id"
+                    },
+                }
+            records.append(
+                {
+                    "target_date": row.target_date,
+                    "intervals": {
+                        res: payload["intervals"] for res, payload in row.payloads.items()
+                    },
+                    "steps": row.steps,
+                    "daily_totals": {
+                        res: (
+                            payload["energy_mwh"],
+                            payload["partial_energy_mwh"],
+                            payload["daylight"],
+                        )
+                        for res, payload in row.payloads.items()
+                    },
+                    "dated_facts": prepared.inputs.plant.facts_by_date,
+                    "facts_sha256": row.inputs["facts_sha256"],
+                    "assumed_state": assumed,
+                    "payloads": normalized_payloads,
+                    "outage_scenarios": row.outage_scenarios,
+                    "inputs_without_revision_ids": {
+                        key: value
+                        for key, value in row.inputs.items()
+                        if key != "incident_revision_ids"
+                    },
+                    "incident_revision_ids": list(row.inputs["incident_revision_ids"]),
+                }
+            )
+        return records
+
+    def without_revision_provenance(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {key: value for key, value in record.items() if key != "incident_revision_ids"}
+            for record in records
+        ]
+
+    # Build three identical sites sharing the same weather runs and meter history, varying only
+    # expected_return_on and "Not yet" on an open partial loss recorded before the slot.
+    sites = [make_site(None), make_site("expected"), make_site("not-yet")]
+    losses: list[PlantIncident] = []
+    morning.now = MORNING_REFERENCE - 2 * MORNING_DAY
+    for system, plant in sites:
+        losses.append(
+            save_incident(
+                Member(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                kind="panels",
+                title="Panel loss",
+                notes="",
+                starts_at=midnight(first_day, zone),
+                ends_at=None,
+                effect="reduced_capacity",
+                stations_out=[],
+                available_dc_mw=46.0,
+                expected_return_on=None,
+            )
         )
-        assumed = assumed_state_for_issue(pinned_issue)
-        scenario = incident_scenario(
-            {
-                "plant_id": plant.pk,
-                "configuration_id": built.configuration_id,
-                "calibration_id": None,
-                "result": built.payloads["60"] if built.payloads else {},
-            },
-            day_d,
-            60,
-            at,
-            evidence_changed=False,
+
+    # Sites 2 and 3 set expected_return_on = MORNING_TODAY before the slot (revision 2);
+    # all three target days lie on or after the expected day.
+    morning.now = MORNING_REFERENCE - 20 * MORNING_MINUTE
+    for (system, plant), loss in zip(sites[1:], losses[1:], strict=True):
+        save_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            incident_id=loss.pk,
+            expected_revision=1,
+            kind="panels",
+            title="Panel loss",
+            notes="",
+            starts_at=midnight(first_day, zone),
+            ends_at=None,
+            effect="reduced_capacity",
+            stations_out=[],
+            available_dc_mw=46.0,
+            expected_return_on=MORNING_TODAY,
         )
-        return (partials, facts, digest, assumed, scenario.scenario)
 
-    baseline = measure(check_at)
-
-    # Set expected_return_on = day_d (creates rev 2) -> forecast inputs & outputs identical.
-    set_clock(monkeypatch, local_dt(day_d, 9, 10, zone))
-    save_incident(
-        *scope,
-        incident_id=loss.pk,
-        expected_revision=1,
-        kind="panels",
-        title="Panel loss",
-        notes="",
-        starts_at=midnight(first_day, zone),
-        ends_at=None,
-        effect="reduced_capacity",
-        stations_out=[],
-        available_dc_mw=122.0,
-        expected_return_on=day_d,
-    )
-    after_expected = measure(local_dt(day_d, 9, 15, zone))
-    assert after_expected == baseline
-
-    # Record "Not yet" -> zero new revisions, forecast inputs & outputs identical.
-    set_clock(monkeypatch, local_dt(day_d, 9, 20, zone))
+    # Site 3 also records "Not yet" before the slot (writes zero new IncidentRevision rows).
+    morning.now = MORNING_REFERENCE - 10 * MORNING_MINUTE
+    system_ny, plant_ny = sites[2]
     record_open_loss_answer(
-        *scope,
-        incident_id=loss.pk,
+        Member(system_ny.member),
+        system_ny.tenant.pk,
+        system_ny.region.pk,
+        plant_ny.pk,
+        incident_id=losses[2].pk,
         expected_revision=2,
         question=OpenLossQuestionKind.EXPECTED_RETURN,
         previous_answer_id=None,
     )
-    after_not_yet = measure(local_dt(day_d, 9, 25, zone))
-    assert after_not_yet == baseline
+    assert IncidentRevision.objects.filter(incident=losses[2]).count() == 2
+
+    baseline = issue_site(sites[0][1])
+    with_expected = issue_site(sites[1][1])
+    after_not_yet = issue_site(sites[2][1])
+
+    # Forecast intervals, daily totals, dated facts, assumed state, and non-provenance inputs
+    # are equal across all three runs; only inputs["incident_revision_ids"] (and each site's
+    # configuration.id) reflects the revision provenance.
+    assert without_revision_provenance(with_expected) == without_revision_provenance(baseline)
+    assert without_revision_provenance(after_not_yet) == without_revision_provenance(baseline)
+    expected_revs = [
+        IncidentRevision.objects.get(incident=loss, revision=rev).pk
+        for loss, rev in zip(losses, (1, 2, 2), strict=True)
+    ]
+    assert [record["incident_revision_ids"] for record in baseline] == [[expected_revs[0]]] * 3
+    assert [record["incident_revision_ids"] for record in with_expected] == [[expected_revs[1]]] * 3
+    assert [record["incident_revision_ids"] for record in after_not_yet] == [[expected_revs[2]]] * 3
