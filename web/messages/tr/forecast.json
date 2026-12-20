@@ -213,7 +213,7 @@
         "hour_provisional": "Geçici",
         "pending_short": "Bekliyor",
         "staged_short": "{count} taslakta",
-        "remove_hour_quarters": "{hour} için girilen 4 değerin tamamını kaldır",
+        "remove_hour_entered": "{hour} için girilen {count} değerin tamamını kaldır",
         "remove_hour_halves": "{hour} için girilen 2 değeri birlikte kaldır",
         "confirm_remove_hour": "Kaldırmayı onayla",
         "previewing_remove_hour": "Geri yüklenecek değerler kontrol ediliyor…"

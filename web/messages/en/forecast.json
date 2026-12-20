@@ -213,7 +213,7 @@
         "hour_provisional": "Provisional",
         "pending_short": "Pending",
         "staged_short": "{count} staged",
-        "remove_hour_quarters": "Remove all 4 entered values for {hour}",
+        "remove_hour_entered": "Remove all {count} entered values for {hour}",
         "remove_hour_halves": "Remove both entered values for {hour}",
         "confirm_remove_hour": "Confirm removal",
         "previewing_remove_hour": "Checking restored values…"

@@ -384,6 +384,19 @@ export function ProductionHistory({
             }),
         );
     }
+    function stageGroupRevert(
+        row: Interval,
+        group: { hour: Bounds; rows: Interval[] },
+    ) {
+        const next = request({ type: "stageGroupRevert", rows: group.rows });
+        if (next?.editor.status !== "closed") return;
+        pendingFocus.current = intervalKey(row);
+        setMessage(
+            proposals("staged", {
+                interval: intervalLabel(group.hour),
+            }),
+        );
+    }
     function unstage(key: string) {
         const item = draft?.items.find((item) => item.key === key);
         const next = item && request({ type: "remove", key });
@@ -815,8 +828,40 @@ export function ProductionHistory({
                                     locale,
                                 })
                             }
-                            renderEditor={(row) =>
-                                editor.status !== "closed" && (
+                            renderEditor={(row) => {
+                                if (editor.status === "closed") return null;
+                                const groupRevert =
+                                    access === "direct"
+                                        ? revertibleHourGroup(
+                                              rows,
+                                              row,
+                                              (r) => r.can_revert,
+                                          )
+                                        : access === "propose"
+                                          ? revertibleHourGroup(
+                                                rows,
+                                                row,
+                                                (r) => canStage(r, "revert"),
+                                            )
+                                          : null;
+                                const draftCoverageRefused =
+                                    draft !== null &&
+                                    groupRevert !== null &&
+                                    ((draft.batchPreview.status === "failed" &&
+                                        saveFailure(draft.batchPreview.error)
+                                            .partialHourCoverage) ||
+                                        (draft.send.status === "failed" &&
+                                            saveFailure(draft.send.error)
+                                                .partialHourCoverage)) &&
+                                    draft.items.some(
+                                        (item) =>
+                                            item.action === "revert" &&
+                                            groupRevert.rows.some(
+                                                (r) =>
+                                                    intervalKey(r) === item.key,
+                                            ),
+                                    );
+                                return (
                                     <IntervalEditor
                                         row={row}
                                         basis={basis}
@@ -824,10 +869,9 @@ export function ProductionHistory({
                                         intervalLabel={intervalLabel}
                                         canManage={canManage}
                                         canSet={canSet(row)}
-                                        groupRevert={
-                                            canManage
-                                                ? revertibleHourGroup(rows, row)
-                                                : null
+                                        groupRevert={groupRevert}
+                                        draftCoverageRefused={
+                                            draftCoverageRefused
                                         }
                                         staged={staged.has(intervalKey(row))}
                                         saving={saving}
@@ -858,13 +902,20 @@ export function ProductionHistory({
                                         onGroupRevertConfirm={() =>
                                             void confirmGroupRevert()
                                         }
+                                        onGroupStageRevert={() => {
+                                            if (groupRevert)
+                                                stageGroupRevert(
+                                                    row,
+                                                    groupRevert,
+                                                );
+                                        }}
                                         onCancel={() =>
                                             cancel(intervalKey(row))
                                         }
                                         onReload={() => void reloadEditor()}
                                     />
-                                )
-                            }
+                                );
+                            }}
                         />
                     )}
                     <CsvDownload

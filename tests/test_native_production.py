@@ -158,6 +158,10 @@ def test_native_writes_refuse_partial_provider_hour_coverage(
 
     # A legacy shifted hour already covering the start of this provider hour lets the second half
     # complete the provider hour.
+    from django.utils import timezone as dj_timezone
+
+    from pyracast.plants.production_changes import effective_manual_after_changes
+
     shifted = ProductionObservation.objects.create(
         plant=plant,
         configuration=config,
@@ -170,8 +174,25 @@ def test_native_writes_refuse_partial_provider_hour_coverage(
         source="operator",
         recorded_by=system.member,
     )
-    assert len(prepare([second])) == 1
-    assert shifted.pk is not None
+    [prepared_second] = prepare([second])
+    assert prepared_second.previous is None
+    assert prepared_second.writes
+    after = effective_manual_after_changes(
+        config, slot, slot + timedelta(hours=1), dj_timezone.now(), [prepared_second]
+    )
+    assert [(row.starts_at, row.ends_at) for row in after] == [
+        (shifted.starts_at, shifted.ends_at),
+        (second.starts_at, second.ends_at),
+    ]
+    [prepared_revert] = prepare_production_changes(
+        config,
+        "MWh",
+        [edit(slot - timedelta(minutes=30), action="revert", minutes=60)],
+        capture_revisions=True,
+    )
+    assert prepared_revert.previous is not None
+    assert prepared_revert.previous.pk == shifted.pk
+    assert prepared_revert.writes
 
 
 def test_native_earlier_configuration_correction_is_shown_apart_and_reentry_after_revert(
@@ -661,3 +682,174 @@ def test_native_production_exposes_quarters_gaps_dst_and_stored_empty_day_cadenc
         assert len(dst_hist["intervals"]) == expected_count
         dst_native = native_production_days(plant, dst_day, dst_day, NOW).days[0]
         assert len(dst_native.slots) == expected_count
+
+
+def test_empty_day_cadence_skips_withdrawn_snapshot_days_and_bounds_queries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import date, datetime
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.epias import TIMEZONE as EPIAS_ZONE
+    from pyracast.metering.models import (
+        EpiasCollectionJob,
+        EpiasSnapshot,
+        EpiasSourceKind,
+        MeterPeriod,
+        MeterRequirement,
+        MeterSubscription,
+    )
+    from pyracast.metering.periods import withdraw_meter_edition
+    from pyracast.plants.measurements import latest_stored_interval_minutes
+    from tests.support.job_states import seed_completed_meter_history
+    from tests.support.meter_periods import Meter, attach
+    from tests.support.provisional_measurements import hourly_readings
+
+    check_now = datetime(2026, 11, 25, 12, tzinfo=EPIAS_ZONE)
+
+    def seed_and_withdraw_days(
+        plant_admin: Any,
+        config: Any,
+        conn: Any,
+        days: list[date],
+        *,
+        withdraw_all: bool,
+        tag: str,
+    ) -> None:
+        collection = MeterSubscription.objects.get(
+            connection=conn, source_kind=EpiasSourceKind.REALTIME_GENERATION
+        ).collection
+        reqs: list[MeterRequirement] = []
+        for target_day in days:
+            _, period_end = local_day_bounds(target_day, str(EPIAS_ZONE))
+            period, _ = MeterPeriod.objects.get_or_create(
+                collection=collection,
+                period_start=target_day,
+                period_end=target_day,
+            )
+            reqs.append(
+                MeterRequirement.objects.create(
+                    period=period,
+                    check_key=f"{tag}:{target_day.isoformat()}",
+                    reason="initial",
+                    background=False,
+                    scheduled_for=period_end + timedelta(hours=1),
+                    available_at=period_end + timedelta(hours=1),
+                )
+            )
+        completed = seed_completed_meter_history(reqs, now=check_now - timedelta(hours=2))
+        identity = {"id": conn.provider_plant_id, "eic": conn.eic, "name": conn.name}
+        for target_day, req in zip(days, completed, strict=True):
+            assert req.receipt is not None
+            assert req.receipt.edition is not None
+            ed = req.receipt.edition
+            _, day_end = local_day_bounds(target_day, str(EPIAS_ZONE))
+            stamp = day_end + timedelta(hours=2)
+            job = EpiasCollectionJob.objects.create(
+                plant_id=conn.plant_id,
+                connection=conn,
+                configuration=config,
+                connection_revision=conn.revision,
+                provider_plant=identity,
+                source_kind=EpiasSourceKind.REALTIME_GENERATION,
+                target_date=target_day,
+                scheduled_for=stamp,
+                available_at=stamp,
+                status="succeeded",
+            )
+            EpiasSnapshot.objects.create(
+                job=job,
+                attempt=1,
+                connection=conn,
+                configuration=config,
+                meter_publication=ed.publication,
+                target_date=target_day,
+                source_kind=EpiasSourceKind.REALTIME_GENERATION,
+                provider_plant=identity,
+                collected_at=stamp,
+                available_at=stamp,
+                readings=hourly_readings(["1.0"] * 24, target_day),
+                raw_payload={},
+                content_sha256="a" * 64,
+            )
+            if withdraw_all:
+                withdraw_meter_edition(
+                    plant_admin.pk,
+                    edition_id=ed.pk,
+                    expected_content_sha256=ed.content_sha256,
+                    starts_at=ed.period_start,
+                    ends_at=ed.period_end,
+                    notice_reference=f"{tag}-{req.pk}",
+                    notice_sha256="b" * 64,
+                    reason="Recalled",
+                    now=check_now - timedelta(hours=1),
+                )
+
+    # (1) Manual quarters on DAY masking same-day provider reading win the tie, and a newer
+    # withdrawn snapshot day (DAY + 1) yields no effective rows so cadence stays 15 minutes.
+    system, plant = make_plant(monkeypatch, label="cadence-withdrawn")
+    conn = attach(monkeypatch, plant, system.admin, check_now - timedelta(days=30), Meter())
+    plant.refresh_from_db()
+    cfg = plant.current_configuration
+    assert cfg is not None
+    q = timedelta(minutes=15)
+    start, _ = local_day_bounds(DAY, cfg.timezone)
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration=cfg,
+            code_run=cfg.code_run,
+            measurement_basis=cfg.measurement_basis,
+            starts_at=start + i * q,
+            ends_at=start + (i + 1) * q,
+            energy_mwh=Decimal("0.250000"),
+            source="meter",
+            recorded_by=system.member,
+        )
+        for i in range(96)
+    )
+    seed_and_withdraw_days(system.admin, cfg, conn, [DAY], withdraw_all=False, tag="tie")
+    seed_and_withdraw_days(
+        system.admin, cfg, conn, [DAY + timedelta(days=1)], withdraw_all=True, tag="empty1"
+    )
+    assert EpiasSnapshot.objects.filter(connection=conn).count() == 2
+    assert latest_stored_interval_minutes(cfg, check_now) == 15
+
+    # (2) A plant with many newest withdrawn snapshot days costs a bounded number of SQL queries
+    # that does not grow with the count of empty snapshot days.
+    system2, plant2 = make_plant(monkeypatch, label="cadence-bounded")
+    conn2 = attach(
+        monkeypatch,
+        plant2,
+        system2.admin,
+        check_now - timedelta(days=30),
+        Meter(code="40W000000000999R", realtime=99),
+    )
+    plant2.refresh_from_db()
+    cfg2 = plant2.current_configuration
+    assert cfg2 is not None
+    seed_and_withdraw_days(
+        system2.admin,
+        cfg2,
+        conn2,
+        [DAY + timedelta(days=i) for i in range(1, 11)],
+        withdraw_all=True,
+        tag="batch1",
+    )
+    assert EpiasSnapshot.objects.filter(connection=conn2).count() == 10
+    with CaptureQueriesContext(connection) as queries_10:
+        assert latest_stored_interval_minutes(cfg2, check_now) == 60
+    seed_and_withdraw_days(
+        system2.admin,
+        cfg2,
+        conn2,
+        [DAY + timedelta(days=i) for i in range(11, 21)],
+        withdraw_all=True,
+        tag="batch2",
+    )
+    assert EpiasSnapshot.objects.filter(connection=conn2).count() == 20
+    with CaptureQueriesContext(connection) as queries_20:
+        assert latest_stored_interval_minutes(cfg2, check_now) == 60
+    assert len(queries_20) == len(queries_10)

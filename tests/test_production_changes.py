@@ -3867,3 +3867,98 @@ def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_direct
     )
     assert refused.status_code == 400, refused.content
     assert "Enter a whole number." in str(refused.json())
+
+
+def test_three_entered_quarters_with_gap_over_provider_hour_can_be_previewed_and_removed_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.errors import DomainError
+    from pyracast.plants.production_changes import ProductionChange, preview_production_changes
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system, plant = make_plant(monkeypatch, label="gap-group-revert")
+    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    q = timedelta(minutes=15)
+    h08 = start + timedelta(hours=8)
+
+    # Connect meter first so entries belong to active code_run=1 before provider readings arrive.
+    conn = connect(plant, system.admin)
+    record_settlement_identity(conn, 77)
+    plant.refresh_from_db()
+    cfg = _current_cfg(plant)
+    assert cfg.code_run == 1
+
+    # Enter three quarters (leaving Q4 as a gap) while no provider reading exists yet.
+    ids = write(system, plant, [edit(h08 + i * q, 0.3, minutes=15) for i in range(3)])["ids"]
+    assert len(ids) == 3
+
+    # Provider reading for h08 arrives later.
+    settlement(
+        conn,
+        cfg,
+        DAY,
+        source_kind="settlement_injection",
+        value=2,
+        identity={"id": conn.settlement_plant_id, "eic": conn.eic, "name": conn.name},
+    )
+
+    # Removing a single quarter is refused by the coverage rule.
+    with pytest.raises(DomainError) as err:
+        write(
+            system,
+            plant,
+            [
+                edit(
+                    h08,
+                    revision_id=ids[0],
+                    action="revert",
+                    minutes=15,
+                    expected_revert_token=revert_token(plant, h08, minutes=15),
+                )
+            ],
+        )
+    assert err.value.code == ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE
+
+    # Previewing removal of all 3 entered quarters together returns the restored provider hour
+    # and 3 tokens; removing all 3 restores the 60m provider reading as effective.
+    preview = preview_production_changes(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        configuration_id=cfg.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(h08 + i * q, h08 + (i + 1) * q, ids[i], "revert") for i in range(3)
+        ],
+    )
+    assert len(preview["changes"]) == 3
+    for row in preview["changes"]:
+        restored = row["revert_effective"]["intervals"]
+        assert [(item["starts_at"], item["ends_at"], item["energy_mwh"]) for item in restored] == [
+            (h08, h08 + timedelta(hours=1), 2.0)
+        ]
+    tokens = [row["revert_effective"]["token"] for row in preview["changes"]]
+    removed = write(
+        system,
+        plant,
+        [
+            edit(
+                h08 + i * q,
+                revision_id=ids[i],
+                action="revert",
+                minutes=15,
+                expected_revert_token=tokens[i],
+            )
+            for i in range(3)
+        ],
+    )
+    assert removed["created"] == 3
+    after = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
+    h08_rows = [
+        row for row in after["intervals"] if h08 <= row["starts_at"] < h08 + timedelta(hours=1)
+    ]
+    assert len(h08_rows) == 1
+    assert h08_rows[0]["ends_at"] == h08 + timedelta(hours=1)
+    assert h08_rows[0]["effective"]["source_kind"] == "settlement_injection"
+    assert h08_rows[0]["effective"]["energy_mwh"] == 2.0

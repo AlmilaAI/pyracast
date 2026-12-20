@@ -2065,4 +2065,35 @@ test("prefills stored precision, supports revert-only legacy rows, and drives gr
         type: "groupRevertSaved",
     });
     expect(doneGroup.editor.status).toBe("closed");
+
+    // Viewer grouped removal stages all removable rows in one step and begins batch preview.
+    const viewerRows = [0, 15, 30].map((min, idx) =>
+        row(DAY, 8, {
+            starts_at: `${DAY}T08:${String(min).padStart(2, "0")}:00Z`,
+            ends_at: `${DAY}T08:${String(min + 15).padStart(2, "0")}:00Z`,
+            can_edit: false,
+            can_revert: false,
+            can_propose: true,
+            can_propose_revert: true,
+            revision_id: 31 + idx,
+            revert_effective: { intervals: [], token: `v1:v-${idx}` },
+        }),
+    );
+    const viewerOpen = reduceScreen(initialScreen(DAY, "propose"), {
+        type: "open",
+        row: viewerRows[0]!,
+        unit: "MWh",
+        decimals: 3,
+        locale: "en",
+    });
+    const viewerStaged = reduceScreen(viewerOpen, {
+        type: "stageGroupRevert",
+        rows: viewerRows,
+    });
+    expect(viewerStaged.editor.status).toBe("closed");
+    expect(viewerStaged.draft?.items).toHaveLength(3);
+    expect(
+        viewerStaged.draft?.items.every((item) => item.action === "revert"),
+    ).toBe(true);
+    expect(viewerStaged.draft?.batchPreview.status).toBe("loading");
 });

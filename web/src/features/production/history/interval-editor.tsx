@@ -34,6 +34,7 @@ export function IntervalEditor({
     canManage,
     canSet,
     groupRevert,
+    draftCoverageRefused = false,
     staged,
     saving,
     onChange,
@@ -41,6 +42,7 @@ export function IntervalEditor({
     onSave,
     onGroupRevertPreview,
     onGroupRevertConfirm,
+    onGroupStageRevert,
     onCancel,
     onReload,
 }: {
@@ -54,6 +56,7 @@ export function IntervalEditor({
         hour: Pick<Interval, "starts_at" | "ends_at">;
         rows: Interval[];
     } | null;
+    draftCoverageRefused?: boolean;
     staged: boolean;
     saving: boolean;
     onChange: (change: DraftChange) => void;
@@ -61,6 +64,7 @@ export function IntervalEditor({
     onSave: (action: "set" | "revert", confirmImplausible?: boolean) => void;
     onGroupRevertPreview: (rows: Interval[]) => void;
     onGroupRevertConfirm: () => void;
+    onGroupStageRevert?: (rows: Interval[]) => void;
     onCancel: () => void;
     onReload: () => void;
 }) {
@@ -131,11 +135,13 @@ export function IntervalEditor({
         ) && (row.revert_effective?.intervals.length ?? 0) === 0;
     const singleOutcome = hasLongerProvider ? null : outcome;
     const directGroupRevert =
-        canManage &&
-        row.can_revert &&
         groupRevert !== null &&
-        editor.attempt?.action !== "revert" &&
-        hasLongerProvider;
+        (canManage
+            ? row.can_revert &&
+              editor.attempt?.action !== "revert" &&
+              hasLongerProvider
+            : row.can_propose_revert &&
+              (hasLongerProvider || draftCoverageRefused));
     const fallbackGroupRevert =
         canManage &&
         row.can_revert &&
@@ -147,12 +153,12 @@ export function IntervalEditor({
         editor.issue.partialHourCoverage === true &&
         editor.issue.action === "revert";
     const groupRemoveLabel = groupRevert
-        ? t(
-              groupRevert.rows.length === 2
-                  ? "remove_hour_halves"
-                  : "remove_hour_quarters",
-              { hour: intervalLabel(groupRevert.hour) },
-          )
+        ? groupRevert.rows.length === 2
+            ? t("remove_hour_halves", { hour: intervalLabel(groupRevert.hour) })
+            : t("remove_hour_entered", {
+                  count: groupRevert.rows.length,
+                  hour: intervalLabel(groupRevert.hour),
+              })
         : "";
     const groupConsequence =
         isGroupReady || isGroupSaving
@@ -251,7 +257,11 @@ export function IntervalEditor({
                         className="button secondary"
                         type="button"
                         disabled={blocked}
-                        onClick={() => onGroupRevertPreview(groupRevert.rows)}
+                        onClick={() =>
+                            canManage
+                                ? onGroupRevertPreview(groupRevert.rows)
+                                : onGroupStageRevert?.(groupRevert.rows)
+                        }
                     >
                         {groupRemoveLabel}
                     </button>

@@ -8,6 +8,7 @@ import {
     intervalKey,
     isQuarterInterval,
     mostFrequentReason,
+    revertibleHourGroup,
     sameInterval,
     saveFailure,
     shiftDay,
@@ -470,4 +471,96 @@ test("groups quarter-hour rows under read-only hours with watt-hour sums and who
         implausible: false,
         partialHourCoverage: true,
     });
+});
+
+test("revertibleHourGroup groups every removable entered row in the hour regardless of length or gaps", () => {
+    const slot = (
+        starts_at: string,
+        ends_at: string,
+        fields: Partial<Interval> = {},
+    ): Interval => ({
+        ...row(0, fields),
+        starts_at,
+        ends_at,
+    });
+
+    // Three entered quarters + 1 gap in 08:00-09:00 -> groups all 3 removable rows.
+    const threeWithGap = [
+        slot("2026-11-09T08:00:00Z", "2026-11-09T08:15:00Z", {
+            can_revert: true,
+            can_propose_revert: true,
+        }),
+        slot("2026-11-09T08:15:00Z", "2026-11-09T08:30:00Z", {
+            can_revert: true,
+            can_propose_revert: true,
+        }),
+        slot("2026-11-09T08:30:00Z", "2026-11-09T08:45:00Z", {
+            can_revert: true,
+            can_propose_revert: true,
+        }),
+        slot("2026-11-09T08:45:00Z", "2026-11-09T09:00:00Z", {
+            can_revert: false,
+            can_propose_revert: false,
+        }),
+    ];
+    const adminThree = revertibleHourGroup(threeWithGap, threeWithGap[0]!);
+    expect(adminThree?.rows).toHaveLength(3);
+    expect(adminThree?.hour).toEqual({
+        starts_at: "2026-11-09T08:00:00.000Z",
+        ends_at: "2026-11-09T09:00:00.000Z",
+    });
+
+    // Viewer predicate follows the same grouping (respecting pending_request_id).
+    const viewerRows = [
+        slot("2026-11-09T08:00:00Z", "2026-11-09T08:15:00Z", {
+            can_revert: false,
+            can_propose_revert: true,
+        }),
+        slot("2026-11-09T08:15:00Z", "2026-11-09T08:30:00Z", {
+            can_revert: false,
+            can_propose_revert: true,
+        }),
+        slot("2026-11-09T08:30:00Z", "2026-11-09T08:45:00Z", {
+            can_revert: false,
+            can_propose_revert: true,
+        }),
+        slot("2026-11-09T08:45:00Z", "2026-11-09T09:00:00Z", {
+            can_revert: false,
+            can_propose_revert: false,
+        }),
+    ];
+    const viewerGroup = revertibleHourGroup(
+        viewerRows,
+        viewerRows[0]!,
+        (r) => r.can_propose_revert && r.pending_request_id == null,
+    );
+    expect(viewerGroup?.rows).toHaveLength(3);
+
+    // Mixed half-hour + two quarters -> groups all 3 rows.
+    const mixedThree = [
+        slot("2026-11-09T08:00:00Z", "2026-11-09T08:30:00Z", {
+            can_revert: true,
+        }),
+        slot("2026-11-09T08:30:00Z", "2026-11-09T08:45:00Z", {
+            can_revert: true,
+        }),
+        slot("2026-11-09T08:45:00Z", "2026-11-09T09:00:00Z", {
+            can_revert: true,
+        }),
+    ];
+    expect(revertibleHourGroup(mixedThree, mixedThree[0]!)?.rows).toHaveLength(
+        3,
+    );
+
+    // Two halves -> 2 rows; 4 quarters -> 4 rows; single row -> null.
+    const twoHalves = [
+        slot("2026-11-09T08:00:00Z", "2026-11-09T08:30:00Z", {
+            can_revert: true,
+        }),
+        slot("2026-11-09T08:30:00Z", "2026-11-09T09:00:00Z", {
+            can_revert: true,
+        }),
+    ];
+    expect(revertibleHourGroup(twoHalves, twoHalves[0]!)?.rows).toHaveLength(2);
+    expect(revertibleHourGroup([twoHalves[0]!], twoHalves[0]!)).toBeNull();
 });

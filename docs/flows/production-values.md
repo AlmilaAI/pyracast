@@ -1,94 +1,81 @@
 # Production values
 
-The plants application owns entered values and file imports.
+`src/pyracast/plants/` owns entered values, file imports and CSV downloads.
 
 ## Which value counts
 
-- Entries belong to a plant, basis and code run; re-approval keeps edits and readings, including
-  half-hour pairs across configurations. Other runs neither count nor block edits. Other-basis
+- Entries belong to a plant, basis and code run; re-approval keeps edits and readings (including
+  half-hour pairs across configurations). Other runs neither count nor block edits; other-basis
   overlaps show read-only by basis name and never enter calculations.
-- Current entries mask overlapping provider hours, including same-basis pre-meter entries (`code_run == 0`)
-  where the active run lacks one. Replacements starting a code run exclude earlier pre-meter
-  intervals; first connection and same-code renumbering keep them. Corrections never supersede across
-  runs or bases.
-- Only `net_export` with EPİAŞ enabled uses provider readings. Cutoff-known period and evidence apply;
-  snapshot and job must match. Delivery starts at the later of production start, subscription floor
-  and code-run replacement. Issues and replays use the last cutoff-known run, pinning equal-timestamp
-  evidence. Shared-code peers cannot alter readings, entries or training. Settlement (UEVM) outranks
-  real-time; renumbering hides prior periods until backfill and keeps entries.
+- Active entries mask overlapping provider hours, including same-basis pre-meter entries (`code_run == 0`)
+  where the active run lacks one. Code-run replacements exclude earlier pre-meter entries; first
+  connection and renumbering keep them. Corrections never supersede across runs or bases.
+- Only `net_export` with EPİAŞ enabled uses provider readings ([epias-collection.md](epias-collection.md)),
+  applying cutoff, matching snapshot/job and delivery floor (latest of production start,
+  subscription floor and replacement); issues and replays pin equal-timestamp evidence.
+  Shared-code peers never alter readings, entries or training. Settlement (UEVM) outranks real-time;
+  outages mark overlapping valid readings.
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else
-  latest partial with readings (including zeros). Keep all attempts; outages mark overlapping valid
-  readings.
-- Never combine editions except withdrawn hours. From withdrawal, affected hours use eligible
-  same-kind answers, then real-time or a gap. Identical rereads cannot restore withdrawn hours;
-  repair checks each withdrawal once per period.
-- Corrections show originals' intervals, values, sources and provisional status; the API includes
-  quality. Snapshot IDs, acquisition/availability times, payloads and digests stay private.
+  latest partial with readings (including zeros). Editions combine only on withdrawn hours (eligible
+  same-kind answers, then real-time or gap; identical rereads never restore them).
+- Corrections show originals' intervals, values, sources and provisional status (plus quality in the
+  API); snapshot IDs, acquisition/availability times, payloads and digests stay private.
 - Production, calibration, outage detection and new forecasts share v4 policy; replay keeps pinned
   publications and recorded policies (v2/v3).
 
 ## Entering and correcting values
 
-- Saves append revisions naming the actor. Removals append reversions revealing eligible pre-meter
-  entries, meter readings or gaps. Re-approval preserves writes and pending proposals; changing basis
-  or run blocks writes and invalidates proposals.
-- Changes name the current revision; removals name the post-undo outcome (`expected_revert_token`).
-  Preview combined removals from one snapshot. Stale revisions or changed outcomes refuse the batch;
-  applied batches replay their answer; mixing applied and new changes fails. New member
-  proposals require current, removable revisions; exact retries return the original by idempotency key.
-- Mean power above the ceiling times `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
-- Manual edits and proposals parse exact decimals, enforce `hourly_step` in MWh regardless of unit
-  (exempting untouched energy on quality-only edits, replays and approvals), refuse `>= 1e9` MWh,
-  and store `numeric(15,6)` MWh (1 Wh, half away from zero; `-0` → `0`). The editor prefills
-  stored precision (removing trailing zeros), sends typed values unrounded, and keeps untouched MWh
-  verbatim on quality-only edits.
-- Manual edits and proposals accept aligned 15-, 30- and 60-minute intervals (each aligned to its own
-  duration on plant local time, never crossing midnight). Removals of existing heads skip alignment so
-  legacy off-grid entries can be removed cleanly without a file import.
-- Direct edits, removals, previews, change requests and file imports share one post-change coverage
-  rule: no change may leave an underlying pre-meter (`code_run == 0`) or provider reading partially
-  masked. Partial sub-hour overrides are refused (`production_partial_hour_coverage`) instead of
-  emitting warnings. When removing entered quarters or halves over a longer provider hour, admins
-  confirm a grouped preview-and-remove for the whole hour; over hidden pre-meter hours the refusal
-  offers the same grouped removal.
-- Native production reads return stored 15-minute intervals and 15-minute gaps directly, inferring an
-  empty day's cadence from the plant's latest completed stored production (defaulting to 60 minutes).
-  Grid reads accept 15, 30 or 60 minutes, default to 60, sum only complete finer intervals without
-  splitting, and refuse grids finer than effective rows. The production table shows quarter-hour
-  values under closed-by-default read-only hour rows; hourly plants render flat hourly rows unchanged.
+- Saves append actor-named revisions; removals append reversions revealing pre-meter entries, meter
+  readings or gaps. Basis or run changes block writes and invalidate proposals
+  ([change-requests.md](change-requests.md)).
+- Changes name the current revision and removals name `expected_revert_token`; stale revisions,
+  changed outcomes or mixed applied/new batches fail while applied batches replay. Mean power above
+  ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
+- Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
+  on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
+  (1 Wh, half away from zero; `-0` → `0`). Editors prefill stored precision without trailing zeros,
+  send typed values unrounded and keep untouched MWh verbatim.
+- Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals (never crossing
+  midnight); removals skip alignment for legacy off-grid entries.
+- Edits, removals, previews, proposals and imports never leave a pre-meter (`code_run == 0`) or
+  provider reading partially masked (`production_partial_hour_coverage`). When single removal breaks
+  coverage in an hour with multiple removable entries, admins and viewers get grouped removal for
+  all of them by actual count (any lengths, even with gaps), previewing restored values first.
+- Native reads return stored 15-minute intervals and gaps, inferring an empty day's cadence from a
+  bounded lookback of newest snapshot days and manual heads (default 60). Grid reads accept 15, 30
+  or 60 minutes (default 60), sum complete finer intervals without splitting and refuse finer grids
+  than effective rows. Quarter-hour days group under closed read-only hour rows; hourly plants
+  render flat.
 
 ## File imports
 
-- Workspace admins upload one CSV or `.xlsx` per plant, read whole. Times are plant-local;
-  explicit offsets distinguish repeated hours. Semicolon CSV and Excel text accept decimal
-  commas and unambiguous points (`0.250`), refusing `12.345`. Numeric Excel cells use shortest
-  double text; CSV and Excel text keep written decimals. Energy or mean power converts to `numeric(15,6)`
-  MWh (1 Wh, half away from zero; `-0` → `0`). Only a unique capacity match preselects; low-output columns
-  keep their unit; single time columns need a start/end choice. Review shows inclusive local date
-  range with gaps; midnight-ending intervals belong to prior day. Conflicting meter points stop import.
-  EN/TR exports preserve status and source; mixed statuses fail.
-- Support can review imports and download refused rows during a visit; editing allows uploads
-  or import changes.
-- Each local day uses dated capacity; zero permitted export stops export imports. Well-covered solar days
-  refuse median raw-reading shifts of an hour or more. For panels alone, valid night readings zero before
-  plausibility checks; daytime negatives within 0.5% of the ceiling zero; frozen daylight readings become
-  invalid, allowing for clipping.
-- Confirmation names the review version. Before each day group the worker rechecks configuration, code run,
-  capacity, readings and hidden protected pre-meter/provider rows; review and commit share the same
-  post-change coverage rule, and any chunk validation mismatch rolls back the chunk and stops the import
-  cleanly (`revisions_changed`). Progress survives requeues and page close; stopping requires confirmation
-  and keeps saved days.
-- One immutable `ProductionImport` links revisions. Matching energy and quality keep the source; repeating a
-  file returns the result by plant and digest. Interval-length changes require full coverage of displaced
-  entries, pre-meter and provider readings. Absent intervals stay gaps; refused rows can leave incomplete hours.
-- Files accept 15, 30 or 60 minutes; incomplete hours contribute nothing to totals. New forecasts use
-  complete contiguous valid UTC hours (`complete_utc_hours_v3`).
+- Workspace admins upload one CSV or `.xlsx` per plant (read whole); support reviews and downloads
+  refused rows during a visit, or uploads/changes when editing is granted.
+- Times are plant-local (offsets distinguish repeated hours); midnight-ending intervals belong to the
+  prior day. Semicolon CSV and Excel text accept commas and unambiguous points (`0.250`), refusing
+  `12.345`. Numeric Excel cells use shortest double text; CSV/text keep written decimals. Energy or
+  mean power converts to `numeric(15,6)` MWh.
+- Only a unique capacity match preselects; low-output columns keep their unit; single time columns
+  need a start/end choice. Conflicting meter points stop import; EN/TR exports keep status and source;
+  mixed statuses fail.
+- Each day uses dated capacity (zero export ceiling stops export imports) and refuses well-covered
+  solar days shifted by ≥1 hour. For panels, valid night readings and daytime negatives within 0.5% of
+  ceiling zero; frozen daylight readings become invalid, allowing for clipping.
+- Confirmation names the review version. Each day group rechecks configuration, code run, capacity,
+  readings and hidden protected rows under the coverage rule; chunk mismatches roll back and stop
+  (`revisions_changed`). Progress survives requeues and page close; stopping confirms and keeps saved
+  days.
+- One immutable `ProductionImport` links revisions; equal energy and quality keep source; repeated
+  files replay by plant and digest. Length changes must fully cover displaced entries, pre-meter and
+  provider readings; absent intervals stay gaps and refused rows can leave incomplete hours.
+- Files require one interval length (15, 30 or 60 minutes); incomplete hours contribute nothing to
+  totals. Forecasts use complete contiguous valid UTC hours (`complete_utc_hours_v3`).
 
 ## CSV download
 
-- The browser exports screen columns without a request or audit using `display_units` (`Actual (kWh)` /
-  `Actual (MWh)`). Native quarter-hour days export 15-minute intervals (skipping gaps) rounded half away
-  from zero at storage scale (at most 3 kWh or 6 MWh decimals), unquoted `.`-decimal without trailing
-  zeros, keeping 1 Wh on re-upload. Omit provenance, internal ids and Solcast data. Guard leading `=`,
-  `+`, `-` or `@` with one apostrophe unless it is a plain signed number; import strips it.
+- Browser exports use `display_units` (`Actual (kWh)` / `Actual (MWh)`). Native days export rows
+  (skipping gaps) rounded half away from zero at storage scale (≤3 kWh or ≤6 MWh decimals), unquoted
+  `.`-decimal without trailing zeros, preserving 1 Wh on re-upload for single-interval-length files.
+  Omit provenance, internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with an
+  apostrophe unless a plain signed number (import strips it).
 - Refused-rows downloads include stable reason codes and translated headings and reasons.

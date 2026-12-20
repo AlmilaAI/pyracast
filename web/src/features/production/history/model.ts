@@ -229,31 +229,25 @@ export function daylightGroups(
 export function revertibleHourGroup(
     rows: readonly Interval[],
     target: Interval,
+    canRemove: (row: Interval) => boolean = (row) => row.can_revert,
 ): { hour: Bounds; rows: Interval[] } | null {
-    if (rows.length === 0) return null;
+    if (rows.length === 0 || !canRemove(target)) return null;
     const dayStartMs = Date.parse(rows[0]!.starts_at);
     const index = Math.floor(
         (Date.parse(target.starts_at) - dayStartMs) / HOUR_MS,
     );
     const hourStartMs = dayStartMs + index * HOUR_MS;
     const hourEndMs = hourStartMs + HOUR_MS;
+    if (Date.parse(target.ends_at) > hourEndMs) return null;
     const candidates = rows
-        .filter(
-            (r) =>
-                r.can_revert &&
-                Math.floor((Date.parse(r.starts_at) - dayStartMs) / HOUR_MS) ===
-                    index,
-        )
+        .filter((r) => {
+            if (!canRemove(r)) return false;
+            const s = Date.parse(r.starts_at);
+            const e = Date.parse(r.ends_at);
+            return s >= hourStartMs && e <= hourEndMs;
+        })
         .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
     if (candidates.length < 2) return null;
-    let cursor = hourStartMs;
-    for (const r of candidates) {
-        const s = Date.parse(r.starts_at);
-        const e = Date.parse(r.ends_at);
-        if (s !== cursor || e <= cursor || e > hourEndMs) return null;
-        cursor = e;
-    }
-    if (cursor !== hourEndMs) return null;
     return {
         hour: {
             starts_at: new Date(hourStartMs).toISOString(),

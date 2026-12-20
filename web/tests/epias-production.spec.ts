@@ -4474,3 +4474,295 @@ test("expands quarter-hour rows under read-only hours, prefills stored precision
         await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
 });
+
+test("admin grouped removal handles gaps, mixed lengths, real counts, and server refusals", async ({
+    page,
+}) => {
+    const account = await mockApi(page);
+    const kwhPlant = {
+        ...plant,
+        display_units: unlicensed800KwUnits,
+    };
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({ json: paged([{ ...region, plant: kwhPlant }]) }),
+    );
+    const date = "2026-11-09";
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const meterAt = (start: string, end: string, energy: number) => ({
+        starts_at: at(start),
+        ends_at: at(end),
+        energy_mwh: energy,
+        quality: "valid",
+        source_kind: "settlement_injection",
+        provisional: false,
+    });
+    const makeRow = (
+        id: number,
+        start: string,
+        end: string,
+        energy: number | null,
+        originals: ReturnType<typeof meterAt>[] = [],
+    ) => ({
+        starts_at: at(start),
+        ends_at: at(end),
+        effective:
+            energy == null
+                ? null
+                : {
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+        observation:
+            energy == null
+                ? null
+                : {
+                      id,
+                      configuration_id: 31,
+                      measurement_basis: "net_export",
+                      starts_at: at(start),
+                      ends_at: at(end),
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      created_at: `${date}T12:00:00Z`,
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+        provider_originals: originals,
+        other_basis_observations: [],
+        revision_id: energy == null ? null : id,
+        can_edit: true,
+        can_revert: energy != null,
+        can_propose: false,
+        can_propose_revert: false,
+        edit_unavailable_reason: null,
+        proposal_unavailable_reason: null,
+        pending_request_id: null,
+        revert_effective:
+            energy == null ? null : { intervals: [], token: `v1:single-${id}` },
+    });
+
+    const meter08 = meterAt("08:00", "09:00", 1.8);
+    const meter09 = meterAt("09:00", "10:00", 2.0);
+    const meter10 = meterAt("10:00", "11:00", 2.2);
+    const meter11 = meterAt("11:00", "12:00", 2.4);
+    let h08Restored = false;
+    const commits: Record<string, unknown>[] = [];
+    const previews: Record<string, unknown>[] = [];
+
+    await page.route("**/api/**/production/?*", (route) => {
+        const h08Rows = h08Restored
+            ? [
+                  {
+                      starts_at: at("08:00"),
+                      ends_at: at("09:00"),
+                      effective: {
+                          energy_mwh: 1.8,
+                          quality: "valid",
+                          source: "settlement_injection",
+                          source_kind: "settlement_injection",
+                          provisional: false,
+                          aggregated: false,
+                      },
+                      observation: null,
+                      provider_originals: [meter08],
+                      other_basis_observations: [],
+                      revision_id: null,
+                      can_edit: true,
+                      can_revert: false,
+                      can_propose: false,
+                      can_propose_revert: false,
+                      edit_unavailable_reason: null,
+                      proposal_unavailable_reason: null,
+                      pending_request_id: null,
+                      revert_effective: null,
+                  },
+              ]
+            : [
+                  makeRow(301, "08:00", "08:15", 0.3, [meter08]),
+                  makeRow(302, "08:15", "08:30", 0.4, [meter08]),
+                  makeRow(303, "08:30", "08:45", 0.5, [meter08]),
+                  makeRow(304, "08:45", "09:00", null, [meter08]),
+              ];
+        return route.fulfill({
+            json: {
+                plant_id: 11,
+                configuration_id: 31,
+                timezone: "Europe/Istanbul",
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                days: [
+                    {
+                        date,
+                        available_count: 10,
+                        recorded_count: 9,
+                        missing_count: h08Restored ? 0 : 1,
+                        complete: h08Restored,
+                        total_mwh: h08Restored ? 8.4 : null,
+                        daylight_windows: [
+                            { starts_at: at("08:00"), ends_at: at("12:00") },
+                        ],
+                    },
+                ],
+                intervals: [
+                    ...h08Rows,
+                    // Hour 09:00-10:00: 1 half-hour + 2 quarters (3 entered values).
+                    makeRow(401, "09:00", "09:30", 1.0, [meter09]),
+                    makeRow(402, "09:30", "09:45", 0.5, [meter09]),
+                    makeRow(403, "09:45", "10:00", 0.5, [meter09]),
+                    // Hour 10:00-11:00: 2 halves ("Remove both entered values").
+                    makeRow(501, "10:00", "10:30", 1.1, [meter10]),
+                    makeRow(502, "10:30", "11:00", 1.1, [meter10]),
+                    // Hour 11:00-12:00: 3 quarters whose grouped removal the server refuses.
+                    makeRow(601, "11:00", "11:15", 0.6, [meter11]),
+                    makeRow(602, "11:15", "11:30", 0.6, [meter11]),
+                    makeRow(603, "11:30", "11:45", 0.6, [meter11]),
+                    makeRow(604, "11:45", "12:00", null, [meter11]),
+                ],
+            },
+        });
+    });
+
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: {
+                starts_at: string;
+                ends_at: string;
+                expected_revision_id: number;
+            }[];
+        };
+        previews.push(body);
+        if (body.changes.some((c) => c.expected_revision_id === 601)) {
+            return route.fulfill({
+                status: 400,
+                json: errorBody(
+                    "production_partial_hour_coverage",
+                    "Change all four quarters of this hour together.",
+                ),
+            });
+        }
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((c) => ({
+                    starts_at: c.starts_at,
+                    ends_at: c.ends_at,
+                    revert_effective: {
+                        intervals: [
+                            {
+                                starts_at: at("08:00"),
+                                ends_at: at("09:00"),
+                                energy_mwh: 1.8,
+                                quality: "valid",
+                                source_kind: "meter",
+                                provisional: false,
+                            },
+                        ],
+                        token: `v1:grp-${c.expected_revision_id}`,
+                    },
+                })),
+            },
+        });
+    });
+
+    await page.route("**/production/changes/", (route) => {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        commits.push(body);
+        h08Restored = true;
+        return route.fulfill({
+            json: { created: 3, existing: 0, ids: [901, 902, 903] },
+        });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+
+    // 1. Half-hour + two quarters -> label says 3.
+    await page.getByRole("button", { name: /^09:00.10:00$/ }).click();
+    await page.getByRole("button", { name: /Edit 09:00.09:30/ }).click();
+    await expect(
+        page.getByRole("button", {
+            name: /^Remove all 3 entered values for 09:00.10:00$/,
+        }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // 2. Two halves -> label says "Remove both entered values".
+    await page.getByRole("button", { name: /Edit 10:00.10:30/ }).click();
+    await expect(
+        page.getByRole("button", {
+            name: /^Remove both entered values for 10:00.11:00$/,
+        }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // 3. Server-refused group shows server's reason and commits nothing.
+    await page.getByRole("button", { name: /^11:00.12:00$/ }).click();
+    await page.getByRole("button", { name: /Edit 11:00.11:15/ }).click();
+    await page
+        .getByRole("button", {
+            name: /^Remove all 3 entered values for 11:00.12:00$/,
+        })
+        .click();
+    await expect(
+        page.getByText("Change all four quarters of this hour together."),
+    ).toBeVisible();
+    expect(commits).toHaveLength(0);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // 4. Three entered quarters + gap over provider hour -> offered, previewed, removed, meter effective again.
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
+    await page.getByRole("button", { name: /Edit 08:00.08:15/ }).click();
+    await page
+        .getByRole("button", {
+            name: /^Remove all 3 entered values for 08:00.09:00$/,
+        })
+        .click();
+    await expect(page.locator(".production-row-editor")).toContainText("1,800");
+    await page
+        .getByRole("button", { name: "Confirm removal", exact: true })
+        .click();
+    await expect.poll(() => commits.length).toBe(1);
+    expect(commits[0]).toMatchObject({
+        unit: "MWh",
+        changes: [
+            expect.objectContaining({
+                expected_revision_id: 301,
+                expected_revert_token: "v1:grp-301",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 302,
+                expected_revert_token: "v1:grp-302",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 303,
+                expected_revert_token: "v1:grp-303",
+                action: "revert",
+            }),
+        ],
+    });
+    await expect(
+        page.locator("tr", { hasText: /08:00.09:00/ }).first(),
+    ).toContainText("1,800");
+
+    // 5. Turkish label says real count (3) for mixed half + two quarters.
+    account.current = accountWith({ language_preference: "tr" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    await page.getByRole("button", { name: /^09:00.10:00$/ }).click();
+    await page.getByRole("button", { name: /09:00.09:30.*düzenle/ }).click();
+    await expect(
+        page.getByRole("button", {
+            name: /^09:00.10:00 için girilen 3 değerin tamamını kaldır$/,
+        }),
+    ).toBeVisible();
+});

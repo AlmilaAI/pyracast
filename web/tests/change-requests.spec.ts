@@ -4212,19 +4212,24 @@ test("viewer stages four quarter removals over a provider hour after batch previ
 
     await openPlant(page, "Production");
     await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
-    const stageRevert = async (start: string) => {
-        await page
-            .getByRole("button", { name: new RegExp(`^Edit ${start}`) })
-            .click();
-        await page
-            .getByRole("button", {
-                name: new RegExp(`^Remove entered value for ${start}`),
-            })
-            .click();
-    };
-    await stageRevert("08:00");
-    await stageRevert("08:15");
+    await page.getByRole("button", { name: /^Edit 08:00/ }).click();
+    await page
+        .getByRole("button", {
+            name: /^Remove all 4 entered values for 08:00.09:00$/,
+        })
+        .click();
     const panel = draft(page);
+    await expect(
+        panel.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toBeEnabled();
+
+    // Removing two staged quarters leaves a partial-hour removal that batch preview refuses.
+    await panel
+        .getByRole("button", { name: /^Remove the correction for 08:30/ })
+        .click();
+    await panel
+        .getByRole("button", { name: /^Remove the correction for 08:45/ })
+        .click();
     await expect(panel).toContainText(
         "Change all four quarters of this hour together.",
     );
@@ -4232,8 +4237,13 @@ test("viewer stages four quarter removals over a provider hour after batch previ
         panel.getByRole("button", { name: "Send for approval", exact: true }),
     ).toBeDisabled();
 
-    await stageRevert("08:30");
-    await stageRevert("08:45");
+    // Re-staging via the grouped removal restores all 4 quarters and enables submission.
+    await page.getByRole("button", { name: /^Edit 08:00/ }).click();
+    await page
+        .getByRole("button", {
+            name: /^Remove all 4 entered values for 08:00.09:00$/,
+        })
+        .click();
     await expect(
         panel.getByRole("button", { name: "Send for approval", exact: true }),
     ).toBeEnabled();
@@ -4262,6 +4272,226 @@ test("viewer stages four quarter removals over a provider hour after batch previ
             expect.objectContaining({
                 expected_revision_id: 14,
                 expected_revert_token: "v1:all4-14",
+                action: "revert",
+            }),
+        ],
+    });
+});
+
+test("viewer grouped removal handles three quarters with a gap and server-refused previews", async ({
+    page,
+}) => {
+    await member(page, "en");
+    const date = "2026-11-09";
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const meterAt = (start: string, end: string, energy: number) => ({
+        starts_at: at(start),
+        ends_at: at(end),
+        energy_mwh: energy,
+        quality: "valid",
+        source_kind: "settlement_injection",
+        provisional: false,
+    });
+    const meter08 = meterAt("08:00", "09:00", 1.8);
+    const meter09 = meterAt("09:00", "10:00", 2.0);
+    const makeRow = (
+        id: number,
+        start: string,
+        end: string,
+        energy: number | null,
+        originals: ReturnType<typeof meterAt>[],
+    ) => ({
+        starts_at: at(start),
+        ends_at: at(end),
+        effective:
+            energy == null
+                ? null
+                : {
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      source_kind: "manual",
+                      provisional: false,
+                      aggregated: false,
+                  },
+        observation:
+            energy == null
+                ? null
+                : {
+                      id,
+                      configuration_id: 31,
+                      measurement_basis: "net_export",
+                      starts_at: at(start),
+                      ends_at: at(end),
+                      energy_mwh: energy,
+                      quality: "valid",
+                      source: "operator",
+                      created_at: `${date}T12:00:00Z`,
+                      supersedes_id: null,
+                      is_reverted: false,
+                  },
+        provider_originals: originals,
+        other_basis_observations: [],
+        revision_id: energy == null ? null : id,
+        can_edit: false,
+        can_revert: false,
+        can_propose: true,
+        can_propose_revert: energy != null,
+        edit_unavailable_reason: "workspace_readonly",
+        proposal_unavailable_reason: null,
+        pending_request_id: null,
+        revert_effective:
+            energy == null ? null : { intervals: [], token: `v1:empty-${id}` },
+    });
+
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: {
+                plant_id: 11,
+                configuration_id: 31,
+                timezone: "Europe/Istanbul",
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                days: [
+                    {
+                        date,
+                        available_count: 8,
+                        recorded_count: 6,
+                        missing_count: 2,
+                        complete: false,
+                        total_mwh: null,
+                        daylight_windows: [
+                            { starts_at: at("08:00"), ends_at: at("10:00") },
+                        ],
+                    },
+                ],
+                intervals: [
+                    // Hour 08:00-09:00: 3 quarters + gap over provider hour (preview succeeds).
+                    makeRow(51, "08:00", "08:15", 0.3, [meter08]),
+                    makeRow(52, "08:15", "08:30", 0.4, [meter08]),
+                    makeRow(53, "08:30", "08:45", 0.5, [meter08]),
+                    makeRow(54, "08:45", "09:00", null, [meter08]),
+                    // Hour 09:00-10:00: 3 quarters whose grouped preview the server refuses.
+                    makeRow(61, "09:00", "09:15", 0.3, [meter09]),
+                    makeRow(62, "09:15", "09:30", 0.4, [meter09]),
+                    makeRow(63, "09:30", "09:45", 0.5, [meter09]),
+                    makeRow(64, "09:45", "10:00", null, [meter09]),
+                ],
+            },
+        }),
+    );
+
+    await page.route("**/production/changes/preview/", (route) => {
+        const body = route.request().postDataJSON() as {
+            changes: {
+                starts_at: string;
+                ends_at: string;
+                expected_revision_id: number;
+            }[];
+        };
+        if (body.changes.some((c) => c.expected_revision_id === 61)) {
+            return route.fulfill({
+                status: 400,
+                json: {
+                    code: "production_partial_hour_coverage",
+                    message: "Change all four quarters of this hour together.",
+                    fields: {
+                        changes: [
+                            "Change all four quarters of this hour together.",
+                        ],
+                    },
+                },
+            });
+        }
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((c) => ({
+                    starts_at: c.starts_at,
+                    ends_at: c.ends_at,
+                    revert_effective: {
+                        intervals: [
+                            {
+                                starts_at: at("08:00"),
+                                ends_at: at("09:00"),
+                                energy_mwh: 1.8,
+                                quality: "valid",
+                                source_kind: "meter",
+                                provisional: false,
+                            },
+                        ],
+                        token: `v1:three-${c.expected_revision_id}`,
+                    },
+                })),
+            },
+        });
+    });
+
+    const submissions: Record<string, unknown>[] = [];
+    await page.route("**/change-requests/production/", (route) => {
+        submissions.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: proposal(101) });
+    });
+
+    await openPlant(page, "Production");
+
+    // 1. Server-refused group shows server's reason, keeps Send disabled, and submits nothing.
+    await page.getByRole("button", { name: /^09:00.10:00$/ }).click();
+    await page.getByRole("button", { name: /^Edit 09:00/ }).click();
+    await page
+        .getByRole("button", {
+            name: /^Remove all 3 entered values for 09:00.10:00$/,
+        })
+        .click();
+    const refusedPanel = draft(page);
+    await expect(refusedPanel).toContainText(
+        "Change all four quarters of this hour together.",
+    );
+    await expect(
+        refusedPanel.getByRole("button", {
+            name: "Send for approval",
+            exact: true,
+        }),
+    ).toBeDisabled();
+    expect(submissions).toHaveLength(0);
+    await refusedPanel
+        .getByRole("button", { name: "Discard change request", exact: true })
+        .click();
+
+    // 2. Three quarters + gap over provider hour -> offered, previewed, submitted with 3 tokens.
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
+    await page.getByRole("button", { name: /^Edit 08:00/ }).click();
+    await page
+        .getByRole("button", {
+            name: /^Remove all 3 entered values for 08:00.09:00$/,
+        })
+        .click();
+    const okPanel = draft(page);
+    await expect(
+        okPanel.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toBeEnabled();
+    await okPanel
+        .getByLabel("Reason for correction")
+        .fill("Restore meter hour after gap");
+    await okPanel
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect.poll(() => submissions.length).toBe(1);
+    expect(submissions[0]).toMatchObject({
+        changes: [
+            expect.objectContaining({
+                expected_revision_id: 51,
+                expected_revert_token: "v1:three-51",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 52,
+                expected_revert_token: "v1:three-52",
+                action: "revert",
+            }),
+            expect.objectContaining({
+                expected_revision_id: 53,
+                expected_revert_token: "v1:three-53",
                 action: "revert",
             }),
         ],

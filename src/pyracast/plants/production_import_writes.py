@@ -281,8 +281,6 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
             post_active_spans,
             post_manual_spans,
         )
-        if not violations:
-            break
         added: set[int] = set()
         for target, _ in violations:
             added.update(

@@ -506,7 +506,7 @@ def test_database_enforces_basis_scoped_keys_concurrent_dual_basis_and_import_fk
     assert isinstance(wrong_plant_fk.value.__cause__, ForeignKeyViolation)
 
 
-def test_quarters_are_stored_but_cannot_be_edited(
+def test_quarters_are_saved_and_unsupported_lengths_are_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from django.core.exceptions import ValidationError
@@ -567,8 +567,9 @@ def test_quarters_are_stored_but_cannot_be_edited(
         ],
     )
     assert len(saved["ids"]) == 1
-    # Unsupported durations (e.g. 20 minutes) are still refused.
-    with pytest.raises(ValidationError):
+    expected_message = "Only whole 15-minute, half-hour or hourly intervals can be changed."
+    # Unsupported durations (e.g. 20 minutes) are refused with the exact code and message.
+    with pytest.raises(ValidationError) as err:
         change_production(
             *scope,
             configuration_id=c1.pk,
@@ -583,6 +584,28 @@ def test_quarters_are_stored_but_cannot_be_edited(
                 )
             ],
         )
+    assert err.value.messages == [expected_message]
+    client = admin(system)
+    refused = client.post(
+        production_url(system, plant) + "changes/",
+        {
+            "configuration_id": c1.pk,
+            "unit": "MWh",
+            "changes": [
+                {
+                    "starts_at": (next_slot + timedelta(hours=1)).isoformat(),
+                    "ends_at": (next_slot + timedelta(hours=1, minutes=20)).isoformat(),
+                    "expected_revision_id": None,
+                    "action": "set",
+                    "energy": 0.25,
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert refused.status_code == 400
+    assert refused.json()["code"] == "invalid_request"
+    assert refused.json()["message"] == expected_message
 
 
 def test_file_imports_are_immutable_and_scoped_to_the_meter_basis(

@@ -382,6 +382,12 @@ def latest_measurement_day(
     return manual_day
 
 
+# Bound empty-day cadence lookup to the newest snapshot days so a plant whose recent snapshots
+# yield no effective rows (for example, withdrawn publications or readings outside the delivery
+# window) never walks its full snapshot history during one production read.
+CADENCE_PROVIDER_DAY_LOOKBACK = 7
+
+
 def latest_stored_interval_minutes(configuration: PlantConfiguration | None, now: datetime) -> int:
     if configuration is None:
         return 60
@@ -411,17 +417,20 @@ def latest_stored_interval_minutes(configuration: PlantConfiguration | None, now
     )
     latest_effective: tuple[datetime, datetime] | None = None
     if configuration.measurement_basis == MeasurementBasis.NET_EXPORT:
-        days = (
-            _current_meter_snapshots([configuration], now, MEASUREMENT_POLICY)
-            .filter(target_date__lte=(now - timedelta(microseconds=1)).astimezone(TIMEZONE).date())
-            .order_by("-target_date", "-collected_at", "-available_at", "-pk")
+        snapshots = _current_meter_snapshots([configuration], now, MEASUREMENT_POLICY).filter(
+            target_date__lte=(now - timedelta(microseconds=1)).astimezone(TIMEZONE).date()
+        )
+        if latest_manual is not None:
+            snapshots = snapshots.filter(
+                target_date__gte=latest_manual[1].astimezone(TIMEZONE).date()
+            )
+        days = list(
+            snapshots.order_by("-target_date")
             .distinct("target_date")
-            .values_list("target_date", flat=True)
+            .values_list("target_date", flat=True)[:CADENCE_PROVIDER_DAY_LOOKBACK]
         )
         for provider_day in days:
             p_start, p_end = local_day_bounds(provider_day, str(TIMEZONE))
-            if latest_manual is not None and p_end <= latest_manual[1]:
-                break
             rows, _ = select_measurements(configuration, p_start, p_end, now)
             if rows:
                 candidate = max(rows, key=lambda row: row.ends_at)

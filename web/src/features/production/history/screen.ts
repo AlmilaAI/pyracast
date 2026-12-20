@@ -82,6 +82,7 @@ export type ScreenEvent =
           action: "set" | "revert";
           locale?: string;
       }
+    | { type: "stageGroupRevert"; rows: readonly Interval[] }
     | { type: "remove"; key: string }
     | { type: "discard" }
     | { type: "reason"; text: string }
@@ -711,6 +712,53 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                 ...screen,
                 editor: CLOSED,
                 draft: updatedDraft(base, items, open.key),
+            };
+        }
+        case "stageGroupRevert": {
+            if (
+                screen.access !== "propose" ||
+                (editor.status !== "editing" && editor.status !== "failed") ||
+                event.rows.length < 2
+            )
+                return screen;
+            const stageable = event.rows.filter((r) => canStage(r, "revert"));
+            if (stageable.length < 2) return screen;
+            const base = draft ?? {
+                day: screen.day,
+                unit: editor.unit,
+                decimals: editor.decimals,
+                items: [],
+                reason: "",
+                send: IDLE,
+                batchPreview: PREVIEW_IDLE,
+            };
+            let items = base.items;
+            let send = base.send;
+            for (const row of stageable) {
+                const key = intervalKey(row);
+                items = stageChange(items, {
+                    key,
+                    starts_at: row.starts_at,
+                    ends_at: row.ends_at,
+                    expectedRevision: row.revision_id,
+                    action: "revert",
+                    revertEffective: row.revert_effective,
+                });
+                send = forget(send, key);
+            }
+            return {
+                ...screen,
+                editor: CLOSED,
+                draft: {
+                    ...base,
+                    items,
+                    send,
+                    batchPreview: initialBatchPreview(
+                        items,
+                        nextAttempt(base.batchPreview),
+                        base.unit,
+                    ),
+                },
             };
         }
         case "remove": {

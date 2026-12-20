@@ -543,7 +543,7 @@ def test_import_review_blocks_partial_edits_over_hidden_protected_hours_and_heal
     assert screen.finish().progress["written"] == 4
 
 
-@pytest.mark.parametrize("error_kind", ["coverage", "overlapping"])
+@pytest.mark.parametrize("error_kind", ["coverage", "overlapping", "lease_lost"])
 def test_import_worker_stops_cleanly_on_commit_validation_errors(
     monkeypatch: pytest.MonkeyPatch, error_kind: str
 ) -> None:
@@ -604,19 +604,35 @@ def test_import_worker_stops_cleanly_on_commit_validation_errors(
     screen.post("confirm")
 
     real_commit = production_import_writes.commit_chunk
+    real_active = production_import_runtime._active
+    active_calls = 0
 
     def failing_commit(job: Any, chunk: Any, changes: Any) -> None:
         real_commit(job, chunk, changes)
-        if error_kind == "coverage":
+        if error_kind in {"coverage", "lease_lost"}:
             raise DomainError(ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE, field="changes")
         raise ValidationError(OVERLAPPING)
 
+    def active_after_cancel(job_id: int, token: Any, status: Any) -> Any:
+        nonlocal active_calls
+        active_calls += 1
+        if error_kind == "lease_lost" and active_calls == 2:
+            # After chunk rollback releases the lock, a concurrent admin cancellation moves the job
+            # out of WRITING before recovery runs; recovery must leave CANCELLED intact.
+            screen.post("cancel")
+        return real_active(job_id, token, status)
+
     with monkeypatch.context() as ctx:
         ctx.setattr(production_import_runtime, "commit_chunk", failing_commit)
+        ctx.setattr(production_import_runtime, "_active", active_after_cancel)
         stopped = screen.deliver()
 
-    assert stopped.status == "stopped"
-    assert stopped.stop_reason == "revisions_changed"
+    if error_kind == "lease_lost":
+        assert stopped.status == "cancelled"
+        assert stopped.stop_reason == "cancelled"
+    else:
+        assert stopped.status == "stopped"
+        assert stopped.stop_reason == "revisions_changed"
     assert stopped.lease_token is None
     assert stopped.file_bytes is None
     # Chunk rollback restored the original head and created no ProductionImport.
