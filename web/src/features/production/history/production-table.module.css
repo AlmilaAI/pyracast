@@ -1,12 +1,12 @@
 .hourRow {
     background: var(--neutral-33);
 }
-.hourRow > th,
-.hourRow > td {
-    vertical-align: middle;
+:global(.production-workspace .production-table) .hourRow > th {
+    padding-block: 0;
+    vertical-align: top;
 }
-.hourRow > th {
-    padding-block: var(--space-1);
+:global(.production-workspace .production-table) .hourRow > td {
+    vertical-align: top;
 }
 .hourToggle {
     display: inline-flex;

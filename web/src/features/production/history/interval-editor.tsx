@@ -5,12 +5,13 @@ import {
     ambiguousThousandsDot,
     formatEnergyUnitEquivalent,
 } from "@/lib/format/number";
+import { localHourBounds } from "@/lib/format/time";
 import { QUALITIES, qualityOf, revertOutcome } from "@/lib/production";
 import type { Vocabulary } from "@/lib/vocabulary";
 import { UnconfirmedError } from "@/lib/api/errors";
 import { ControlField, UnconfirmedNotice, WriteFailure } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
-import { useRevertOutcomeText } from "@/ui/revert-outcome";
+import { useGroupRemovalText, useRevertOutcomeText } from "@/ui/revert-outcome";
 import { ThousandsDotWarning } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
@@ -29,6 +30,7 @@ export type DraftChange = Partial<Pick<Draft, "energy" | "quality">>;
 export function IntervalEditor({
     row,
     basis,
+    timezone,
     editor,
     intervalLabel,
     canManage,
@@ -48,6 +50,7 @@ export function IntervalEditor({
 }: {
     row: Interval;
     basis?: Vocabulary["MeasurementBasis"];
+    timezone: string;
     editor: Exclude<Editor, { status: "closed" }>;
     intervalLabel: (bounds: Pick<Interval, "starts_at" | "ends_at">) => string;
     canManage: boolean;
@@ -75,11 +78,20 @@ export function IntervalEditor({
     const units = usePlantUnits();
     const label = useLabel();
     const revertText = useRevertOutcomeText(units);
+    const groupRemoval = useGroupRemovalText(units);
     const energyRef = useRef<HTMLInputElement>(null);
     const revertRef = useRef<HTMLButtonElement>(null);
+    const confirmGroupRef = useRef<HTMLButtonElement>(null);
+    const isGroupPreviewing = editor.status === "group_revert_previewing";
+    const isGroupReady = editor.status === "group_revert_ready";
+    const isGroupSaving = editor.status === "group_revert_saving";
+    const inGroupFlow = isGroupPreviewing || isGroupReady || isGroupSaving;
     useEffect(() => {
         (canSet ? energyRef.current : revertRef.current)?.focus();
     }, [canSet]);
+    useEffect(() => {
+        if (isGroupReady) confirmGroupRef.current?.focus();
+    }, [isGroupReady]);
     const scale = editor.unit === "kWh" ? 1000 : 1;
     const untouched = energyUntouched(editor);
     const dotPending = untouched
@@ -108,10 +120,12 @@ export function IntervalEditor({
         editor.issue !== "invalid_energy" &&
         editor.issue !== "too_many_decimals" &&
         !isThousandsDotIssue(editor.issue);
-    const isGroupPreviewing = editor.status === "group_revert_previewing";
-    const isGroupReady = editor.status === "group_revert_ready";
-    const isGroupSaving = editor.status === "group_revert_saving";
-    const inGroupFlow = isGroupPreviewing || isGroupReady || isGroupSaving;
+    const isRevertCoverageRefusal =
+        serverFailure &&
+        typeof editor.issue === "object" &&
+        "partialHourCoverage" in editor.issue &&
+        editor.issue.partialHourCoverage === true &&
+        editor.issue.action === "revert";
     // A failure ends the editor's writes until an edit or a reload, unless a write is still outstanding.
     const blocked =
         saving || (canManage && editor.status === "failed" && !editor.attempt);
@@ -147,11 +161,7 @@ export function IntervalEditor({
         row.can_revert &&
         groupRevert !== null &&
         !directGroupRevert &&
-        editor.status === "failed" &&
-        typeof editor.issue === "object" &&
-        "partialHourCoverage" in editor.issue &&
-        editor.issue.partialHourCoverage === true &&
-        editor.issue.action === "revert";
+        isRevertCoverageRefusal;
     const groupRemoveLabel = groupRevert
         ? groupRevert.rows.length === 2
             ? t("remove_hour_halves", { hour: intervalLabel(groupRevert.hour) })
@@ -160,9 +170,16 @@ export function IntervalEditor({
                   hour: intervalLabel(groupRevert.hour),
               })
         : "";
+    const groupHour =
+        groupRevert?.hour ??
+        ((isGroupReady || isGroupSaving) && editor.groupRows[0]
+            ? localHourBounds(editor.groupRows[0].starts_at, timezone)
+            : null) ??
+        row;
+    const groupHourLabel = intervalLabel(groupHour);
     const groupConsequence =
         isGroupReady || isGroupSaving
-            ? revertOutcome(editor.groupOutcome, groupRevert?.hour ?? row)
+            ? revertOutcome(editor.groupOutcome, groupHour)
             : null;
     const canRevertRow = canManage
         ? row.can_revert || editor.attempt?.action === "revert"
@@ -175,7 +192,7 @@ export function IntervalEditor({
                 if (canSet && !inGroupFlow) onSave("set");
             }}
         >
-            {canSet && units.energy !== editor.unit && (
+            {canSet && !inGroupFlow && units.energy !== editor.unit && (
                 <Notice>
                     {configText("unitChangedDuringEdit", {
                         current: units.energy,
@@ -183,7 +200,7 @@ export function IntervalEditor({
                     })}
                 </Notice>
             )}
-            {canSet && (
+            {canSet && !inGroupFlow && (
                 <>
                     <ControlField label={energyLabel} hint={equivalentHint}>
                         {(describedBy) => (
@@ -298,11 +315,16 @@ export function IntervalEditor({
                 <>
                     {groupConsequence && (
                         <p className="fine">
-                            {revertText(groupConsequence, intervalLabel)}
+                            {groupRemoval.confirmation(
+                                groupHourLabel,
+                                groupConsequence,
+                                intervalLabel,
+                            )}
                         </p>
                     )}
                     <div className="button-group">
                         <button
+                            ref={confirmGroupRef}
                             className="button"
                             type="button"
                             disabled={isGroupSaving}
@@ -310,7 +332,10 @@ export function IntervalEditor({
                         >
                             {isGroupSaving
                                 ? t("saving")
-                                : t("confirm_remove_hour")}
+                                : t("confirm_remove_hour", {
+                                      count: editor.groupRows.length,
+                                      hour: groupHourLabel,
+                                  })}
                         </button>
                         <button
                             className="button secondary"
@@ -389,15 +414,17 @@ export function IntervalEditor({
                         )}
                     </>
                 ))}
-            {!saving && (serverFailure || Boolean(editor.attempt)) && (
-                <button
-                    className="button secondary"
-                    type="button"
-                    onClick={onReload}
-                >
-                    {t("reload_values")}
-                </button>
-            )}
+            {!saving &&
+                ((serverFailure && !isRevertCoverageRefusal) ||
+                    Boolean(editor.attempt)) && (
+                    <button
+                        className="button secondary"
+                        type="button"
+                        onClick={onReload}
+                    >
+                        {t("reload_values")}
+                    </button>
+                )}
         </form>
     );
 }

@@ -1,12 +1,14 @@
 import type { components } from "@/lib/schema";
 import { ApiError } from "@/lib/api/errors";
 import type { ThousandsDotIssue } from "@/lib/format/number";
+import { groupByElapsedHour, localDayBoundsMs } from "@/lib/intervals";
 import {
-    groupByElapsedHour,
-    localDayBoundsMs,
-    sumCompleteHour,
-} from "@/lib/intervals";
-import type { Quality } from "@/lib/production";
+    hourTotalMwh,
+    intervalKey,
+    isQuarterInterval,
+    type Quality,
+} from "@/lib/production";
+export { hourTotalMwh, intervalKey, isQuarterInterval };
 
 export type History = components["schemas"]["ProductionHistoryOutput"];
 export type Interval = components["schemas"]["ProductionIntervalOutput"];
@@ -100,17 +102,12 @@ export type Editor =
 type Bounds = Pick<Interval, "starts_at" | "ends_at">;
 
 const HOUR_MS = 3_600_000;
-const QUARTER_MS = 15 * 60_000;
 
 function overlaps(a: Bounds, b: Bounds) {
     return (
         Date.parse(a.starts_at) < Date.parse(b.ends_at) &&
         Date.parse(a.ends_at) > Date.parse(b.starts_at)
     );
-}
-
-export function isQuarterInterval(row: Bounds): boolean {
-    return Date.parse(row.ends_at) - Date.parse(row.starts_at) === QUARTER_MS;
 }
 
 export type ProductionGroup =
@@ -174,31 +171,24 @@ export function groupIntervals(
         }
         const starts_at = new Date(bucket.startMs).toISOString();
         const ends_at = new Date(bucket.endMs).toISOString();
-        const { total, complete } = sumCompleteHour(
-            bucket.rows,
+        const totalMwh = hourTotalMwh(
             bucket.startMs,
             bucket.endMs,
-            {
-                startOf: (row) => Date.parse(row.starts_at),
-                endOf: (row) => Date.parse(row.ends_at),
-                valueOf: (row) =>
-                    row.effective == null || row.effective.quality === "invalid"
-                        ? null
-                        : row.effective.energy_mwh,
-                sum: (values) =>
-                    values.reduce(
-                        (totalWh, value) => totalWh + Math.round(value * 1e6),
-                        0,
-                    ) / 1e6,
-            },
+            bucket.rows.map((row) => ({
+                starts_at: row.starts_at,
+                ends_at: row.ends_at,
+                energy_mwh: row.effective?.energy_mwh ?? null,
+                quality: row.effective?.quality,
+            })),
         );
+        const complete = totalMwh !== null;
         groups.push({
             kind: "hour",
             key: `${starts_at}/${ends_at}`,
             starts_at,
             ends_at,
             rows: bucket.rows,
-            totalMwh: total,
+            totalMwh,
             complete,
             missingCount: bucket.rows.filter((r) => r.effective == null).length,
             hasInvalid: bucket.rows.some(
@@ -266,10 +256,6 @@ export function revertibleHourGroup(
         },
         rows: candidates,
     };
-}
-
-export function intervalKey(row: Pick<Interval, "starts_at" | "ends_at">) {
-    return `${row.starts_at}/${row.ends_at}`;
 }
 
 // Energy as typed in the editor's bound unit, with a comma or a point as the decimal separator; null unless finite and non-negative.

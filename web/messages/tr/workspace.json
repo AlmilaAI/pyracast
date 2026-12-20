@@ -752,7 +752,11 @@
         "waitingForApproval": "Onay bekliyor · Görüntüle",
         "waitingForApprovalOf": "Onay bekliyor · Görüntüle ({subject})",
         "linkedRequest": "Değişiklik talebi",
-        "unread": "Okunmamış"
+        "unread": "Okunmamış",
+        "hourTotal": "Saat toplamı",
+        "takeOutOfRequest": "Talepten çıkar",
+        "takeOutOfRequestNamed": "Talepten çıkar: {interval}",
+        "addOtherQuarters": "{hour} saatinin diğer çeyreklerini ekle"
     },
     "CoordinateField": {
         "latitude": "-90 ile 90 arasında bir enlem girin. Örnek: 41,0082.",

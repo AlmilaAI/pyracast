@@ -5,6 +5,7 @@ import {
     daylightGroups,
     energyValue,
     groupIntervals,
+    hourTotalMwh,
     intervalKey,
     isQuarterInterval,
     mostFrequentReason,
@@ -606,4 +607,49 @@ test("groupIntervals anchors hour buckets on local day start when the first stor
         complete: false,
         totalMwh: null,
     });
+});
+
+test("hourTotalMwh sums complete tiled readings on the 1 Wh grid and returns null on gaps or invalid quality", () => {
+    const startMs = Date.parse("2026-11-09T05:00:00Z");
+    const endMs = Date.parse("2026-11-09T06:00:00Z");
+    const full = [
+        {
+            starts_at: "2026-11-09T05:00:00Z",
+            ends_at: "2026-11-09T05:15:00Z",
+            energy_mwh: 0.044,
+            quality: "valid",
+        },
+        {
+            starts_at: "2026-11-09T05:15:00Z",
+            ends_at: "2026-11-09T05:30:00Z",
+            energy_mwh: 0.045,
+            quality: "valid",
+        },
+        {
+            starts_at: "2026-11-09T05:30:00Z",
+            ends_at: "2026-11-09T05:45:00Z",
+            energy_mwh: 0.046,
+            quality: "curtailed",
+        },
+        {
+            starts_at: "2026-11-09T05:45:00Z",
+            ends_at: "2026-11-09T06:00:00Z",
+            energy_mwh: 0.047,
+            quality: "valid",
+        },
+    ];
+    expect(hourTotalMwh(startMs, endMs, full)).toBe(0.182);
+    expect(hourTotalMwh(startMs, endMs, full.slice(0, 3))).toBeNull();
+    expect(
+        hourTotalMwh(startMs, endMs, [
+            ...full.slice(0, 3),
+            { ...full[3]!, quality: "invalid" },
+        ]),
+    ).toBeNull();
+    expect(
+        hourTotalMwh(startMs, endMs, [
+            ...full.slice(0, 3),
+            { ...full[3]!, energy_mwh: null },
+        ]),
+    ).toBeNull();
 });
