@@ -729,7 +729,7 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
         }),
     ).toBeVisible();
     const intervalValues = page.getByRole("table").locator(".interval-value");
-    await expect(intervalValues).toHaveText(["2", "—"]);
+    await expect(intervalValues).toHaveText(["2.000", "—"]);
     await expect(
         page.getByRole("table").getByRole("cell", { name: /No value\./ }),
     ).toHaveCount(1);

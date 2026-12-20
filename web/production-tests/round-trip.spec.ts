@@ -190,7 +190,7 @@ if (workerState === "figures")
         await expect(
             intervals
                 .getByRole("row", { name: /06:00–07:00/ })
-                .getByRole("cell", { name: "0", exact: true }),
+                .getByRole("cell", { name: "0.000", exact: true }),
         ).toBeVisible();
         await expect(
             intervals

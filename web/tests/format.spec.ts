@@ -346,3 +346,57 @@ test("the offset of plant days names each offset of a day with a clock change", 
         "UTC+3",
     );
 });
+
+test("energy formatters show fixed decimals with half-away-from-zero exact decimal scaling", () => {
+    const mwh = { scale: 1 as const, summary_decimals: 2, hourly_decimals: 3 };
+    const kwh0 = {
+        scale: 1000 as const,
+        summary_decimals: 0,
+        hourly_decimals: 0,
+    };
+    const kwh1 = {
+        scale: 1000 as const,
+        summary_decimals: 1,
+        hourly_decimals: 1,
+    };
+    const kwh2 = {
+        scale: 1000 as const,
+        summary_decimals: 2,
+        hourly_decimals: 2,
+    };
+
+    expect(formatHourly("en", 1.5, mwh)).toBe("1.500");
+    expect(formatHourly("tr", 1.5, mwh)).toBe("1,500");
+    expect(formatHourly("en", 1.234, mwh)).toBe("1.234");
+    expect(formatHourly("tr", 1.234, mwh)).toBe("1,234");
+    expect(formatHourly("en", 0, mwh)).toBe("0.000");
+    expect(formatHourly("en", -0.0001, mwh)).toBe("0.000");
+
+    expect(formatHourly("en", 0.0317925, kwh0)).toBe("32");
+    expect(formatHourly("en", 0.6316575, kwh0)).toBe("632");
+    expect(formatHourly("en", 2.75734, kwh0)).toBe("2,757");
+    expect(formatHourly("tr", 2.75734, kwh0)).toBe("2.757");
+    expect(formatHourly("en", 3.6470474999999998, kwh0)).toBe("3,647");
+    expect(formatHourly("tr", 3.6470474999999998, kwh0)).toBe("3.647");
+    expect(formatHourly("en", 2.4063225, kwh0)).toBe("2,406");
+    expect(formatHourly("tr", 2.4063225, kwh0)).toBe("2.406");
+    expect(formatHourly("en", 1.67008, kwh0)).toBe("1,670");
+    expect(formatHourly("tr", 1.67008, kwh0)).toBe("1.670");
+    expect(formatHourly("en", 0.0005, kwh0)).toBe("1");
+    expect(formatHourly("en", 0.0015, kwh0)).toBe("2");
+    expect(formatHourly("en", 0.0025, kwh0)).toBe("3");
+
+    expect(formatHourly("en", 0.024, kwh1)).toBe("24.0");
+    expect(formatHourly("tr", 0.024, kwh1)).toBe("24,0");
+
+    expect(formatHourly("en", 0.0010049999999999998, kwh2)).toBe("1.00");
+    expect(formatHourly("tr", 0.0010049999999999998, kwh2)).toBe("1,00");
+    expect(formatHourly("en", 0.001005, kwh2)).toBe("1.01");
+    expect(formatHourly("tr", 0.001005, kwh2)).toBe("1,01");
+
+    expect(formatSummary("en", 24.125, mwh)).toBe("24.13");
+    expect(formatSummary("en", 24.124999999999996, mwh)).toBe("24.12");
+    expect(formatSummary("en", 0.0010049999999999998, kwh2)).toBe("1.00");
+    expect(formatSummary("tr", 0.0010049999999999998, kwh2)).toBe("1,00");
+    expect(formatSummary("en", -0.0001, mwh)).toBe("0.00");
+});

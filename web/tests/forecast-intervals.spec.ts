@@ -290,7 +290,10 @@ test("generation intervals show energy without redundant visible power columns",
     await expect(
         table.getByRole("cell").filter({ hasText: "12:00–13:00" }),
     ).toBeVisible();
-    await expect(table.locator(".interval-value")).toHaveText(["2", "2"]);
+    await expect(table.locator(".interval-value")).toHaveText([
+        "2.000",
+        "2.000",
+    ]);
     await expect(table.getByRole("row").nth(1)).toContainText(
         "Average power: 2.00 MW.",
     );
@@ -341,10 +344,10 @@ for (const scenario of ["outage"] as const) {
             "With full outage (MWh)",
         ]);
         await expect(table.locator(".interval-value")).toHaveText([
-            "2",
-            "1",
-            "2",
-            "1",
+            "2.000",
+            "1.000",
+            "2.000",
+            "1.000",
         ]);
         await expect(table).not.toContainText("test flag");
         await expect(page.locator(".interval-notes")).toHaveCount(0);
@@ -432,7 +435,11 @@ test("generation distinguishes zero from unavailable interval values and gives n
         "Time",
         "Forecast (MWh)",
     ]);
-    await expect(table.locator(".interval-value")).toHaveText(["0", "—", "0"]);
+    await expect(table.locator(".interval-value")).toHaveText([
+        "0.000",
+        "—",
+        "0.000",
+    ]);
     await expect(table.getByRole("cell", { name: /No value\./ })).toHaveCount(
         1,
     );
@@ -447,10 +454,70 @@ test("generation distinguishes zero from unavailable interval values and gives n
     await expect(table.getByRole("row")).toHaveCount(6);
     await expect(table.locator(".interval-value")).toHaveText([
         "—",
-        "0",
+        "0.000",
         "—",
-        "0",
+        "0.000",
         "—",
     ]);
     await expect(page.locator(".interval-notes")).toHaveCount(0);
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`forecast hourly table renders fixed hourly decimals in ${language}`, async ({
+        page,
+    }) => {
+        const account = await mockApi(page);
+        if (language === "tr") {
+            account.current = accountWith({ language_preference: "tr" });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: {
+                        ...sessionIdentity(account.current),
+                        language: "tr",
+                    },
+                }),
+            );
+        }
+        await routeHourlyForecast(page, () => ({
+            date: "2026-11-14",
+            timezone: region.timezone,
+            freshness: "fresh",
+            issue: {
+                slot_at: "2026-11-13T18:00:00Z",
+                issued_at: "2026-11-13T18:10:00Z",
+            },
+            result: {
+                start: "2026-11-13T21:00:00Z",
+                end: "2026-11-14T21:00:00Z",
+                complete: true,
+                energy_mwh: 3.5,
+                partial_energy_mwh: 3.5,
+                quality_flags: [],
+                intervals: [
+                    {
+                        start: "2026-11-14T09:00:00Z",
+                        end: "2026-11-14T10:00:00Z",
+                        mean_power_mw: 2,
+                        energy_mwh: 2,
+                        quality_flags: [],
+                    },
+                    {
+                        start: "2026-11-14T10:00:00Z",
+                        end: "2026-11-14T11:00:00Z",
+                        mean_power_mw: 1.5,
+                        energy_mwh: 1.5,
+                        quality_flags: [],
+                    },
+                ],
+            },
+        }));
+        await page.goto("/app/");
+        await page.getByRole("button", { name: /East array/ }).click();
+        const table = page.getByRole("table", {
+            name: language === "tr" ? "Saatlik değerler" : "Hourly values",
+        });
+        await expect(table.locator(".interval-value")).toHaveText(
+            language === "en" ? ["2.000", "1.500"] : ["2,000", "1,500"],
+        );
+    });
+}

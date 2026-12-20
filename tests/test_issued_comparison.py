@@ -396,8 +396,8 @@ def test_comparison_uses_the_hours_of_each_selected_update(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:
     earlier, latest, tomorrow = offered_issues
-    # 26, 22 and 33 MWh over the 11 daylight hours, shown to the hundredth.
-    hourly = {earlier: 2.36, latest: 2.0, tomorrow: 3.0}
+    # 26, 22 and 33 MWh over the 11 daylight hours, shown at the plant's hourly decimals.
+    hourly = {earlier: 2.364, latest: 2.0, tomorrow: 3.0}
     for clock, issues in ((None, (latest, tomorrow)), ("08:50", (earlier, None))):
         answer = (
             _comparison(series_reads)

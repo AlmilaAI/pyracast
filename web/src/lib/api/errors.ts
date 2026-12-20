@@ -164,6 +164,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     participant_changed: true,
     balance_group_overlap: true,
     plant_edit_blocked: true,
+    unapproved_workspace_limit: true,
 };
 
 export function displayMessage(error: unknown, fallback: string): string {

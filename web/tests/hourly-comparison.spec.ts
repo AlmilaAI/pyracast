@@ -196,7 +196,7 @@ test("a historical forecast keeps its hourly values when production is missing",
         row.getByRole("cell", { name: "No value.", exact: true }),
     ).toHaveCount(1);
     await expect(
-        row.getByRole("cell", { name: "1.00", exact: true }),
+        row.getByRole("cell", { name: "1.000", exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText("No forecast to compare", {
@@ -356,3 +356,123 @@ test("the day heading uses the clock of the comparison answer", async ({
     await expect(heading).toContainText("07:00");
     await expect(heading).not.toContainText("09:00");
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`hourly comparison displays fixed hourly decimals and marks closer hour in ${language}`, async ({
+        page,
+    }) => {
+        const date = "2026-11-11";
+        await mockHourlyComparison(page, language, "viewer", () => {
+            const data = hourlyComparison();
+            const base = data.days.find((day) => day.date === date)!;
+            return {
+                ...data,
+                start_date: date,
+                end_date: date,
+                requested_days: 1,
+                matched_days: 1,
+                days: [
+                    {
+                        ...base,
+                        measured_energy_mwh: 2.23,
+                        predicted_energy_mwh: 2.24,
+                        error_mwh: 0.01,
+                        hours: [
+                            {
+                                start: "2026-11-11T08:00:00Z",
+                                end: "2026-11-11T09:00:00Z",
+                                measured_energy_mwh: 1.234,
+                                predicted_energy_mwh: 1.24,
+                                error_mwh: 0.006,
+                                provisional_production: false,
+                            },
+                            {
+                                start: "2026-11-11T09:00:00Z",
+                                end: "2026-11-11T10:00:00Z",
+                                measured_energy_mwh: 1,
+                                predicted_energy_mwh: 1,
+                                error_mwh: 0,
+                                provisional_production: false,
+                            },
+                        ],
+                        plan_comparison: {
+                            source: "first_kgup" as const,
+                            measurement_basis: "net_export" as const,
+                            measurement_basis_matches: true,
+                            decision_at: null,
+                            comparison_cutoff_at: "2026-11-10T11:00:00Z",
+                            forecast_id: 1,
+                            forecast_basis: null,
+                            forecast_slot_at: "2026-11-10T06:00:00Z",
+                            forecast_issued_at: "2026-11-10T06:15:00Z",
+                            forecast_calculated_at: null,
+                            forecast_configuration_assumed: false,
+                            planned_hours: 2,
+                            matched_hours: 2,
+                            planned_energy_mwh: 2.23,
+                            plan_error_mwh: 0,
+                            plan_hourly_mae_mwh: 0,
+                            forecast_hourly_mae_mwh: 0.01,
+                            hours: [
+                                {
+                                    start: "2026-11-11T08:00:00Z",
+                                    end: "2026-11-11T09:00:00Z",
+                                    planned_energy_mwh: 1.23,
+                                    forecast_energy_mwh: 1.24,
+                                    actual_energy_mwh: 1.234,
+                                    provisional_production: false,
+                                    plan_cost: null,
+                                    pyracast_cost: null,
+                                    savings: null,
+                                    currency: null,
+                                },
+                                {
+                                    start: "2026-11-11T09:00:00Z",
+                                    end: "2026-11-11T10:00:00Z",
+                                    planned_energy_mwh: 1,
+                                    forecast_energy_mwh: 1,
+                                    actual_energy_mwh: 1,
+                                    provisional_production: false,
+                                    plan_cost: null,
+                                    pyracast_cost: null,
+                                    savings: null,
+                                    currency: null,
+                                },
+                            ],
+                        },
+                    },
+                ],
+            };
+        });
+        await page.goto(
+            `${plantPath}/production/?view=comparison&start=${date}&end=${date}`,
+        );
+        const rows = page.locator(".comparison-hours tbody tr");
+        const firstCells = rows.nth(0).locator("td");
+        await expect(firstCells.nth(0)).toHaveText(
+            language === "en" ? "1.234" : "1,234",
+        );
+        await expect(firstCells.nth(1)).toContainText(
+            language === "en" ? "1.240" : "1,240",
+        );
+        await expect(firstCells.nth(1)).toContainText(
+            language === "en" ? "+0.006" : "+0,006",
+        );
+        await expect(firstCells.nth(2)).toContainText(
+            language === "en" ? "1.230" : "1,230",
+        );
+        await expect(firstCells.nth(2)).toContainText(
+            language === "en" ? "−0.004" : "−0,004",
+        );
+        await expect(firstCells.nth(2).locator("strong")).toHaveCount(1);
+        await expect(firstCells.nth(1).locator("strong")).toHaveCount(0);
+
+        const secondCells = rows.nth(1).locator("td");
+        await expect(
+            secondCells.nth(1).locator(".comparison-hour-difference"),
+        ).toContainText(language === "en" ? "0.000" : "0,000");
+        await expect(
+            secondCells.nth(1).locator(".comparison-hour-difference"),
+        ).not.toContainText("−");
+    });
+}

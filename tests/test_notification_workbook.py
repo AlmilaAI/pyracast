@@ -508,12 +508,12 @@ def test_a_very_long_name_of_wide_letters_stops_at_the_tallest_row() -> None:
     assert _title_height("Ova", "W" * 2000) == 409
 
 
-def test_values_keep_full_precision_and_a_missing_value_is_never_zero() -> None:
+def test_workbook_cells_round_to_display_decimals_and_a_missing_value_is_never_zero() -> None:
     precise = _day(TODAY, 1234567.891234, intervals=(_interval(10, 1234.5678912),))
     sheet = _sheet(_report(precise, _day(TOMORROW, None, coverage=0)))
-    assert sheet["C10"].value == 1234567.891234
+    assert sheet["C10"].value == 1234567.89
     assert sheet["C11"].value is None
-    assert sheet["C18"].value == 1234.5678912
+    assert sheet["C18"].value == 1234.568
     assert sheet["C18"].number_format == "#,##0.000"
     words = _texts(_book(_report(precise)))
     for word in ("Source", "Estimated", "Partial", "Coverage", "Updated", "Normal operation"):
@@ -660,3 +660,53 @@ def test_dst_quarter_intervals_render_92_and_100_rows_with_utc_offsets(
 def test_build_workbook_rejects_unsupported_resolution_minutes(invalid: int) -> None:
     with pytest.raises(ValueError, match="15 or 60"):
         build_workbook(replace(_report(), resolution_minutes=invalid))
+
+
+def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cells_blank() -> None:
+    from pyracast.plants.models import LicenceKind
+
+    unlicensed_800 = display_units_for(0.8, LicenceKind.UNLICENSED)
+    day_800 = _day(
+        TODAY,
+        total=0.0008,
+        intervals=(
+            _interval(10, 3.6470474999999998),
+            _interval(11, 0.0004),
+            _interval(12, 0.0004),
+        ),
+    )
+    sheet_800 = _sheet(replace(_report(day_800), display_units=unlicensed_800))
+    assert sheet_800["C10"].value == 1.0
+    assert sheet_800["C10"].number_format == "#,##0"
+    assert sheet_800["C16"].value == 3647.0
+    assert sheet_800["C16"].number_format == "#,##0"
+    assert sheet_800["C17"].value == 0.0
+    assert sheet_800["C18"].value == 0.0
+
+    licensed_day = _day(
+        TODAY,
+        total=1234567.891234,
+        outage_total=1234560.004,
+        outage=True,
+        status="estimated",
+        intervals=(
+            _interval(10, 1234.5678912, outage=1000.1234),
+            ReportInterval(
+                start=datetime(2026, 10, 26, 11, tzinfo=UTC),
+                end=datetime(2026, 10, 26, 12, tzinfo=UTC),
+                energy=0.75,
+                outage_energy=0.25,
+                complete=False,
+                outage_complete=False,
+            ),
+        ),
+    )
+    sheet_licensed = _sheet(_report(licensed_day))
+    assert sheet_licensed["C10"].value == 1234560.0
+    assert sheet_licensed["D10"].value == 1234567.89
+    assert sheet_licensed["C17"].value == 1000.123
+    assert sheet_licensed["D17"].value == 1234.568
+    assert sheet_licensed["C17"].number_format == "#,##0.000"
+    assert sheet_licensed["D17"].number_format == "#,##0.000"
+    assert sheet_licensed["C18"].value is None
+    assert sheet_licensed["D18"].value is None

@@ -1141,5 +1141,5 @@ def test_single_unit_live_shape_with_closed_earlier_period_stays_byte_equal(
     )
     assert (
         sha256(workbook.content).hexdigest()
-        == "56eeca671feb2b38b9f7c1be157675a463e1d02a926c2c5f67f4600fbfac5aae"
+        == "b4f163a6cc7bab44a0e20cc42fd2b649b01adb873c288480c5eca9302ba00af3"
     )

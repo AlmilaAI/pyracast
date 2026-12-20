@@ -351,6 +351,14 @@ export async function mockApi(
 ): Promise<AccountState> {
     let submittedSite: Mock<Schemas["SiteOutput"]> | undefined;
     let submittedPlant: Mock<Schemas["PlantOutput"]> | undefined;
+    const tenants: Mock<Schemas["TenantOutput"]>[] = [
+        tenantRow({
+            id: 1,
+            name: "Sunfield Energy",
+            role: "admin",
+        }),
+    ];
+    let nextTenantId = 2;
     await page.route("**/api/**", async (route) => {
         const path = new URL(route.request().url()).pathname,
             method = route.request().method();
@@ -387,31 +395,63 @@ export async function mockApi(
             data = { status: 200, data: [signedInSession] };
         } else if (path === "/api/session/") {
             data = answer("SessionOutput", sessionIdentity(account.current));
-        } else if (path === "/api/tenants/")
+        } else if (path === "/api/tenants/") {
+            if (method === "POST") {
+                if (account.current?.user.is_platform_account) {
+                    await route.fulfill({
+                        status: 400,
+                        json: errorBody(
+                            "platform_account_cannot_join",
+                            "Platform administrator accounts cannot join a workspace.",
+                        ),
+                    });
+                    return;
+                }
+                const body = route
+                    .request()
+                    .postDataJSON() as Schemas["TenantInput"];
+                const created = tenantRow({
+                    id: nextTenantId++,
+                    name: body.name.trim(),
+                    role: "admin",
+                });
+                tenants.push(created);
+                await route.fulfill({
+                    status: 201,
+                    json: answer("TenantOutput", created),
+                });
+                return;
+            }
             data = answer(
                 "PaginatedTenantOutputList",
-                paged(
-                    account.current?.user.is_platform_account
-                        ? []
-                        : [
-                              tenantRow({
-                                  id: 1,
-                                  name: "Sunfield Energy",
-                                  role: "admin",
-                              }),
-                          ],
-                ),
+                paged(account.current?.user.is_platform_account ? [] : tenants),
             );
-        else if (/\/api\/tenants\/\d+\/change-requests\/$/.test(path)) {
+        } else if (/\/api\/tenants\/\d+\/change-requests\/$/.test(path)) {
             data = answer("PaginatedChangeRequestSummaryOutputList", paged([]));
         } else if (path === "/api/tenants/1/sites/location-check/") {
             await route.fulfill({ status: 204 });
             return;
-        } else if (
-            path === "/api/tenants/1/regions/" ||
-            path === "/api/tenants/1/sites/"
-        ) {
-            if (failed) {
+        } else if (/^\/api\/tenants\/(\d+)\/(?:regions|sites)\/$/.test(path)) {
+            const tenantId = Number(
+                /^\/api\/tenants\/(\d+)\/(?:regions|sites)\/$/.exec(path)?.[1],
+            );
+            if (tenantId !== 1) {
+                if (!tenants.some((row) => row.id === tenantId)) {
+                    await route.fulfill({
+                        status: 403,
+                        json: errorBody(
+                            "membership_required",
+                            "You are not a member of this workspace.",
+                        ),
+                    });
+                    return;
+                }
+                await route.fulfill({
+                    status: 200,
+                    json: answer("PaginatedSiteOutputList", paged([])),
+                });
+                return;
+            } else if (failed) {
                 await route.fulfill({
                     status: 503,
                     json: errorBody(

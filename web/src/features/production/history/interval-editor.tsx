@@ -3,9 +3,8 @@ import { useEffect, useId, useRef } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
     ambiguousThousandsDot,
-    otherUnitEquivalent,
+    formatEnergyUnitEquivalent,
 } from "@/lib/format/number";
-import { useFormat } from "@/lib/format/use-format";
 import { QUALITIES, qualityOf, revertOutcome } from "@/lib/production";
 import type { Vocabulary } from "@/lib/vocabulary";
 import { UnconfirmedError } from "@/lib/api/errors";
@@ -17,12 +16,13 @@ import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import {
     energyValue,
+    fitsDecimals,
     isThousandsDotIssue,
     type Draft,
     type Editor,
     type Interval,
 } from "./model";
-import { repeatsAttempt } from "./screen";
+import { energyUntouched, repeatsAttempt } from "./screen";
 
 export type DraftChange = Partial<Pick<Draft, "energy" | "quality">>;
 
@@ -57,27 +57,38 @@ export function IntervalEditor({
     const proposals = useTranslations("ChangeRequests");
     const configText = useTranslations("PlantConfiguration");
     const locale = useLocale();
-    const format = useFormat();
     const units = usePlantUnits();
     const label = useLabel();
     const revertText = useRevertOutcomeText(units);
     const energyRef = useRef<HTMLInputElement>(null);
     useEffect(() => energyRef.current?.focus(), []);
     const scale = editor.unit === "kWh" ? 1000 : 1;
-    const dotPending = ambiguousThousandsDot(
-        editor.energy,
-        scale,
-        editor.opened.energy,
-        editor.confirmedDecimal,
-        locale,
-    );
-    const equivalent =
-        dotPending === null
-            ? otherUnitEquivalent(energyValue(editor.energy), editor.unit)
-            : null;
+    const untouched = energyUntouched(editor);
+    const dotPending = untouched
+        ? null
+        : ambiguousThousandsDot(
+              editor.energy,
+              scale,
+              editor.opened.energy,
+              editor.confirmedDecimal,
+              locale,
+          );
+    const equivalentHint = (() => {
+        if (dotPending !== null) return undefined;
+        if (untouched) {
+            return editor.preservedEnergyMwh > 0
+                ? `= ${formatEnergyUnitEquivalent(locale, editor.preservedEnergyMwh, "MWh", editor.unit, editor.decimals)}`
+                : undefined;
+        }
+        const typed = energyValue(editor.energy);
+        return typed != null && typed > 0
+            ? `= ${formatEnergyUnitEquivalent(locale, typed, editor.unit, editor.unit, editor.decimals)}`
+            : undefined;
+    })();
     const serverFailure =
         editor.status === "failed" &&
         editor.issue !== "invalid_energy" &&
+        editor.issue !== "too_many_decimals" &&
         !isThousandsDotIssue(editor.issue);
     // A failure ends the editor's writes until an edit or a reload, unless a write is still outstanding.
     const blocked =
@@ -109,17 +120,12 @@ export function IntervalEditor({
                     })}
                 </Notice>
             )}
-            <ControlField
-                label={energyLabel}
-                hint={
-                    equivalent
-                        ? `= ${format.recordedQuantity(equivalent.value, equivalent.unit)}`
-                        : undefined
-                }
-            >
+            <ControlField label={energyLabel} hint={equivalentHint}>
                 {(describedBy) => (
                     <input
-                        inputMode="decimal"
+                        inputMode={
+                            editor.decimals === 0 ? "numeric" : "decimal"
+                        }
                         ref={energyRef}
                         value={editor.energy}
                         disabled={saving}
@@ -197,10 +203,29 @@ export function IntervalEditor({
                     <Notice error>
                         {t("invalid_energy", { unit: editor.unit })}
                     </Notice>
+                ) : editor.issue === "too_many_decimals" ? (
+                    <Notice error>
+                        {editor.decimals === 0
+                            ? t("whole_energy_only", { unit: editor.unit })
+                            : t("too_many_decimals", {
+                                  decimals: editor.decimals,
+                                  unit: editor.unit,
+                              })}
+                    </Notice>
                 ) : isThousandsDotIssue(editor.issue) ? (
                     <ThousandsDotWarning
                         issue={editor.issue}
                         unit={editor.unit}
+                        decimals={editor.decimals}
+                        allowDecimal={
+                            editor.issue.kind === "single_dot" ||
+                            editor.issue.kind === "single_comma"
+                                ? fitsDecimals(
+                                      String(editor.issue.decimal),
+                                      editor.decimals,
+                                  )
+                                : true
+                        }
                         onUseWhole={(whole) => onChange({ energy: whole })}
                         onConfirm={onConfirmDecimal}
                     />

@@ -201,11 +201,11 @@ def _daily(
         row += 1
         cells: list[tuple[Value, int, str]] = [
             (day.day, 2, day_format),
-            (units.scale_mwh(shown.value), 1, total_format),
+            (units.round_summary(shown.value), 1, total_format),
         ]
         if outage:
             without = shown.without_outage if shown.outage == "included" else shown.value
-            cells.append((units.scale_mwh(without), 1, total_format))
+            cells.append((units.round_summary(without), 1, total_format))
         _row(sheet, row, widths, _TINT if position % 2 else _WHITE, cells)
     for note in _notes(report, figures, outage):
         row += 1
@@ -261,11 +261,11 @@ def _days(
             cells = [
                 _time(item.start, zone, offset=offset),
                 _time(item.end, zone, offset=offset),
-                (units.scale_mwh(interval_value(item, shown)), 1, hourly_format),
+                (units.round_hourly(interval_value(item, shown)), 1, hourly_format),
             ]
             if outage:
                 cells.append(
-                    (units.scale_mwh(item.energy) if item.complete else None, 1, hourly_format)
+                    (units.round_hourly(item.energy) if item.complete else None, 1, hourly_format)
                 )
             _row(sheet, row, widths, fill, cells)
     return row

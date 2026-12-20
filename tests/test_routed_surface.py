@@ -33,7 +33,7 @@ API_ROUTES = sorted(
         ("api/session/support/editing/", ("POST",)),
         ("api/session/support/end/", ("POST",)),
         ("api/session/language/", ("POST",)),
-        ("api/tenants/", ("GET",)),
+        ("api/tenants/", ("GET", "POST")),
         (TENANT + "change-requests/", ("GET",)),
         (TENANT + "change-requests/<int:request_id>/", ("GET",)),
         (TENANT + "change-requests/<int:request_id>/approve/", ("POST",)),
