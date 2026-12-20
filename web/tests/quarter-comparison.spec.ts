@@ -610,18 +610,20 @@ for (const language of ["en", "tr"] as const) {
             ),
         ).toHaveCount(0);
         await expect(
-            page.locator("details > summary", {
+            page.locator(".comparison-day details > summary", {
                 hasText: tr
                     ? "15 dakikalık karşılaştırma (kWh)"
                     : "15-minute comparison (kWh)",
             }),
         ).toBeVisible();
         await expect(
-            page.getByText(
-                tr
-                    ? "Değerin altındaki küçük rakam, gerçekleşenden farkıdır."
-                    : "The small figure under a value is its difference from actual.",
-            ),
+            page
+                .locator(".comparison-results")
+                .getByText(
+                    tr
+                        ? "Değerin altındaki küçük rakam, gerçekleşenden farkıdır."
+                        : "The small figure under a value is its difference from actual.",
+                ),
         ).toHaveCount(1);
         // First quarter row shows 309 vs 309 with server unrounded difference +1.
         const firstRow = page.locator(".comparison-hours tbody tr").first();
@@ -652,7 +654,7 @@ for (const language of ["en", "tr"] as const) {
         await routePlantInterval(page, 15, unlicensed800KwUnits);
         await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
         await expect(
-            page.getByRole("heading", {
+            page.locator(".comparison-results").getByRole("heading", {
                 name: tr
                     ? "Ortalama 15 dakikalık hata"
                     : "Average 15-minute error",
@@ -822,12 +824,14 @@ for (const language of ["en", "tr"] as const) {
                 ),
             ).toBeVisible();
             await expect(
-                page.getByText(
-                    tr
-                        ? "Değerin altındaki küçük rakam, gerçekleşenden farkıdır."
-                        : "The small figure under a value is its difference from actual.",
-                    { exact: true },
-                ),
+                page
+                    .locator(".comparison-results")
+                    .getByText(
+                        tr
+                            ? "Değerin altındaki küçük rakam, gerçekleşenden farkıdır."
+                            : "The small figure under a value is its difference from actual.",
+                        { exact: true },
+                    ),
             ).toHaveCount(2);
             await expect(page.locator(".comparison-day details")).toHaveCount(
                 1,
@@ -910,7 +914,9 @@ for (const language of ["en", "tr"] as const) {
                     : "Pyracast was 0.01\u00a0MW closer to actual on average (71% less error).",
             ),
         ).toBeVisible();
-        await expect(page.getByText(/100%|%100/)).toHaveCount(0);
+        await expect(
+            page.locator(".comparison-results").getByText(/100%|%100/),
+        ).toHaveCount(0);
         expect(await accessibilityViolations(page)).toEqual([]);
 
         // E1 sub-half-unit tie: "equally close" wording on cards AND "Equal" / "Eşit" in daily list, zero highlight
@@ -927,12 +933,14 @@ for (const language of ["en", "tr"] as const) {
         await mockHourlyComparison(page, language, "admin", () => tieRangePerf);
         await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
         await expect(
-            page.getByText(
-                tr
-                    ? "İkisi de aynı yakınlıktaydı."
-                    : "Both were equally close.",
-                { exact: true },
-            ),
+            page
+                .locator(".comparison-results")
+                .getByText(
+                    tr
+                        ? "İkisi de aynı yakınlıktaydı."
+                        : "Both were equally close.",
+                    { exact: true },
+                ),
         ).toHaveCount(3);
         const dailyListRows = page.locator(".comparison-list-table tbody tr");
         await expect(dailyListRows).toHaveCount(2);
@@ -1102,7 +1110,15 @@ for (const direction of [
             .getByRole("button", { name: "Comparison", exact: true })
             .click();
         await delayedStarted;
-        await expect(page.getByText("Loading…")).toBeVisible();
+        const comparisonPanel = page.locator("section.panel").filter({
+            has: page.getByRole("heading", {
+                name: "Comparison",
+                exact: true,
+            }),
+        });
+        await expect(
+            comparisonPanel.getByRole("status").filter({ hasText: "Loading…" }),
+        ).toBeVisible();
         await expect(page.locator(".comparison-score")).toHaveCount(0);
         await expect(
             page.getByRole("button", { name: "Download Excel", exact: true }),
@@ -1111,7 +1127,11 @@ for (const direction of [
         // 4. Fail replacement read -> alert shown, STILL no old score and no Download Excel.
         replacementMode = "fail";
         releaseDelayed!();
-        await expect(page.getByRole("alert")).toBeVisible();
+        const failure = page
+            .getByRole("main")
+            .getByRole("alert")
+            .filter({ hasText: "Something went wrong. Try again." });
+        await expect(failure).toBeVisible();
         await expect(page.locator(".comparison-score")).toHaveCount(0);
         await expect(
             page.getByRole("button", { name: "Download Excel", exact: true }),
@@ -1119,7 +1139,7 @@ for (const direction of [
 
         // 5. Retry succeeds -> replacement interval renders and Download Excel runs without resolution_minutes.
         replacementMode = "ok";
-        await page
+        await failure
             .getByRole("button", { name: "Try again", exact: true })
             .click();
         const nextSummary =
