@@ -30,6 +30,7 @@ function server(
         current_configuration: null,
         parameters: declared,
         parameters_revision: revision,
+        forecast_interval_minutes: 60,
     } as Plant;
     return [plant, declared] as const;
 }

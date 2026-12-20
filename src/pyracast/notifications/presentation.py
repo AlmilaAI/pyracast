@@ -1,8 +1,10 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
+from math import fsum
 from typing import Any, Literal, cast
 
+from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.method_forecasts.issue_basis import ForecastBasis
 from pyracast.plants.display_units import DisplayUnits
@@ -32,10 +34,15 @@ class ReportDay:
     outage_coverage: float | None
     has_outage: bool
     intervals: tuple[ReportInterval, ...]
+    quarter_intervals: tuple[ReportInterval, ...] = ()
     outage_status: str | None = None
     assumed_state: AssumedState | None = None
     forecast_basis: ForecastBasis | None = None
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
+
+
+def quarter_days(report: ForecastReport) -> tuple[ReportDay, ...]:
+    return tuple(day for day in report.days if day.quarter_intervals)
 
 
 @dataclass(frozen=True)
@@ -105,15 +112,104 @@ def _rows(payload: dict[str, object] | None) -> list[dict[str, object]]:
     return cast(list[dict[str, object]], payload["intervals"])
 
 
-def _visible(row: dict[str, object], payload: dict[str, object]) -> bool:
+def _daylight_windows(payload: dict[str, object]) -> tuple[tuple[datetime, datetime], ...]:
     daylight = cast(dict[str, object], payload["daylight"])
-    begin = datetime.fromisoformat(cast(str, row["start"]))
-    end = datetime.fromisoformat(cast(str, row["end"]))
-    return any(
-        begin < datetime.fromisoformat(window["end"])
-        and end > datetime.fromisoformat(window["start"])
+    return tuple(
+        (datetime.fromisoformat(window["start"]), datetime.fromisoformat(window["end"]))
         for window in cast(list[dict[str, str]], daylight["windows"])
     )
+
+
+def _overlaps_daylight(
+    begin: datetime, end: datetime, windows: Sequence[tuple[datetime, datetime]]
+) -> bool:
+    return any(begin < window_end and end > window_start for window_start, window_end in windows)
+
+
+def _visible(row: dict[str, object], payload: dict[str, object]) -> bool:
+    begin = datetime.fromisoformat(cast(str, row["start"]))
+    end = datetime.fromisoformat(cast(str, row["end"]))
+    return _overlaps_daylight(begin, end, _daylight_windows(payload))
+
+
+def _tiles_hour(quarters: Sequence[ReportInterval], hour_start: datetime) -> bool:
+    if len(quarters) != 4:
+        return False
+    return all(
+        item.start == hour_start + timedelta(minutes=15 * index)
+        and item.end == hour_start + timedelta(minutes=15 * (index + 1))
+        for index, item in enumerate(quarters)
+    )
+
+
+def _group_quarter_hours(
+    normal: dict[str, object],
+    outage: dict[str, object] | None,
+    *,
+    day: date,
+    timezone: str,
+) -> tuple[tuple[ReportInterval, ...], tuple[ReportInterval, ...]]:
+    raw_start = normal.get("start")
+    day_start = (
+        datetime.fromisoformat(raw_start).astimezone(UTC)
+        if isinstance(raw_start, str)
+        else local_day_bounds(day, timezone)[0].astimezone(UTC)
+    )
+    outage_rows = {
+        (
+            datetime.fromisoformat(cast(str, row["start"])).astimezone(UTC),
+            datetime.fromisoformat(cast(str, row["end"])).astimezone(UTC),
+        ): row
+        for row in _rows(outage)
+    }
+    buckets: dict[int, list[ReportInterval]] = {}
+    for row in _rows(normal):
+        begin = datetime.fromisoformat(cast(str, row["start"])).astimezone(UTC)
+        end = datetime.fromisoformat(cast(str, row["end"])).astimezone(UTC)
+        other = outage_rows.get((begin, end), {})
+        hour_index = int((begin - day_start).total_seconds() // 3600)
+        buckets.setdefault(hour_index, []).append(
+            ReportInterval(
+                start=begin,
+                end=end,
+                energy=_energy(row),
+                outage_energy=_energy(other),
+                complete=row.get("complete") is True,
+                outage_complete=other.get("complete") is True,
+            )
+        )
+    windows = _daylight_windows(normal)
+    hourly_rows: list[ReportInterval] = []
+    quarter_rows: list[ReportInterval] = []
+    for hour_index in sorted(buckets):
+        hour_start = day_start + timedelta(hours=hour_index)
+        hour_end = hour_start + timedelta(hours=1)
+        if not _overlaps_daylight(hour_start, hour_end, windows):
+            continue
+        quarters = sorted(buckets[hour_index], key=lambda item: (item.start, item.end))
+        tiled = _tiles_hour(quarters, hour_start)
+        normal_complete = tiled and all(
+            item.complete and item.energy is not None for item in quarters
+        )
+        outage_complete = tiled and all(
+            item.outage_complete and item.outage_energy is not None for item in quarters
+        )
+        hourly_rows.append(
+            ReportInterval(
+                start=hour_start,
+                end=hour_end,
+                energy=fsum(cast(float, item.energy) for item in quarters)
+                if normal_complete
+                else None,
+                outage_energy=fsum(cast(float, item.outage_energy) for item in quarters)
+                if outage_complete
+                else None,
+                complete=normal_complete,
+                outage_complete=outage_complete,
+            )
+        )
+        quarter_rows.extend(quarters)
+    return tuple(hourly_rows), tuple(quarter_rows)
 
 
 def _intervals(
@@ -160,8 +256,16 @@ def _day(
     state: dict[str, Any] | None,
     basis: dict[str, Any] | None,
     report_interval: int,
+    timezone: str,
 ) -> ReportDay:
     summary, alternative = report_summary(normal), report_summary(outage)
+    day_interval = _day_interval(normal, report_interval)
+    if normal is not None and normal.get("resolution_minutes") == 15:
+        intervals, quarter_intervals = _group_quarter_hours(
+            normal, outage, day=day, timezone=timezone
+        )
+    else:
+        intervals, quarter_intervals = _intervals(normal, outage), ()
     return ReportDay(
         assumed_state=AssumedState(
             **{**state, "since": date.fromisoformat(state["since"]) if state["since"] else None}
@@ -188,9 +292,10 @@ def _day(
         outage_partial=cast(float, alternative.get("partial_energy_mwh", 0)),
         outage_coverage=cast(float | None, alternative.get("coverage_fraction")),
         has_outage=outage is not None,
-        intervals=_intervals(normal, outage),
+        intervals=intervals,
+        quarter_intervals=quarter_intervals,
         outage_status=outage_status,
-        resolution_minutes=_day_interval(normal, report_interval),
+        resolution_minutes=day_interval,
     )
 
 
@@ -203,6 +308,7 @@ def present_report(
     report_interval = cast(
         int, context.get("resolution_minutes", DEFAULT_FORECAST_INTERVAL_MINUTES)
     )
+    timezone = cast(str, context["timezone"])
     days = [
         _day(
             date.fromisoformat(cast(str, row["date"])),
@@ -213,6 +319,7 @@ def present_report(
             state=cast(dict[str, Any] | None, row["assumed_state"]),
             basis=cast(dict[str, Any] | None, row["forecast_basis"]),
             report_interval=report_interval,
+            timezone=timezone,
         )
         for row in cast(list[dict[str, object]], context["days"])
     ]
@@ -223,7 +330,7 @@ def present_report(
         open_losses=tuple(cast(list[str], context.get("open_losses", []))),
         plant_name=cast(str, context["plant_name"]),
         show_plant_id=cast(bool, context["show_plant_id"]),
-        timezone=cast(str, context["timezone"]),
+        timezone=timezone,
         prepared_at=prepared_at,
         days=tuple(days),
         display_units=DisplayUnits.from_payload(

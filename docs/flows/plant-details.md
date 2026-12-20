@@ -15,6 +15,10 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - EPİAŞ EIC codes live in the Settings EIC code panel ([epias-collection](epias-collection.md)). Proposed codes
   must pass format and check-character rules in web and server (`src/pyracast/eic.py`), except codes previously
   connected on that plant skip the check-character refusal; codes not starting with 40W only warn.
+- `Plant.forecast_interval_minutes` (`15` or `60`, default `60`) saves via
+  `PUT /plants/{id}/forecast-interval/` for workspace writers on active plants, independent of declaration,
+  approval or `parameters_revision`, recording `FORECAST_INTERVAL_CHANGED`; non-writers and suspended plants
+  read it inside Technical details.
 
 ## Capacity and layout
 - Panel capacity, export limit (`> 0`, `0`, or unknown), inverter AC capacity, optional station count (1–100),
@@ -63,9 +67,9 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   and guard ambiguous thousands separators.
 - Interval displays, mails and Excel exports show fixed `hourly_decimals`; totals show fixed
   `summary_decimals` (summed unrounded and rounded once, so totals may differ from shown rows without
-  adjustment or note). Forecast CSVs are rounded at `hourly_decimals` and production CSVs at storage scale
-  (3 kWh, 6 MWh decimals), both written without trailing zeros. All surfaces round half away from zero from
-  exact shifted decimal text.
+  adjustment or note). CSV cells omit trailing zeros: forecast energy uses `hourly_decimals`, 15-minute
+  forecast mean power uses `summary_decimals` (hourly and fallback power stay full precision), and production
+  uses storage scale (3 kWh, 6 MWh decimals). All surfaces round half away from zero from shifted decimal text.
 
 ## Location
 - Service continues during a proposed move. Approval changes the site and requires renewed review.

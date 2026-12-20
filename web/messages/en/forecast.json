@@ -15,6 +15,7 @@
         "normal_capacity": "Without outage",
         "without_full_outage": "Without full outage",
         "hourly_values": "Hourly values",
+        "quarter_values": "15-minute values",
         "with_outages_title": "With outage",
         "with_full_outage": "With full outage",
         "scenario_tooltip": "{time} · {without}: {normal} {unit} · {with}: {affected} {unit}",

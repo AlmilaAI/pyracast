@@ -34,14 +34,12 @@ Daily recipients and timing (`src/pyracast/notifications/`).
   its preparation deadline ([forecast-issuance](forecast-issuance.md)). Late emails wait only while
   that morning job can publish in time and has not yet published. Waits never cross the morning's
   local day, enter the day's last heartbeat lag, or start weather requests.
-- Each composition selects as of its own moment: the issues labelled and issued by then, the morning that makes
-  one current and the full outages and outages of unknown effect known; a partial outage is in the issue's
-  figures. Totals, hourly rows, Excel headers and number formats follow the plant's `display_units`
-  ([plant-details](plant-details.md#display-units)), and both email totals and attached workbook cells round
-  half away from zero from the exact decimal value so mail, workbook, screens and downloads agree. Only an issue of that moment's morning is current. An
-  unknown effect is only said to be left out; how to enter it stays on the Forecast screen, as the email may
-  reach addresses outside the workspace. Without the morning forecast it uses the newest issued one or says none
-  is available.
+- Each composition selects as of its own moment: issues published by then, the morning making one current,
+  and known full or unknown-effect outages (partial outages are already in the issue). Totals, interval rows,
+  Excel headers and formats follow `display_units` ([plant-details](plant-details.md#display-units)) and round
+  half away from zero from exact decimals. Only that morning's issue is current. Unknown effects are noted as
+  excluded without edit instructions, since external recipients may read the mail. Without a morning forecast
+  it uses the newest issued one or states none is available.
 - Subject and body, including fallback, name plant and workspace. They add the plant number only
   for duplicate shortened subject names within the workspace, ignoring case and binned plants.
   Attachment filenames and workbooks retain both numbers to distinguish identically named workspaces.
@@ -49,9 +47,10 @@ Daily recipients and timing (`src/pyracast/notifications/`).
   limit, meter point and history. Spreadsheets combine identical notes but separate different
   history dates. Each open partial loss type known at composition gets one return reminder,
   even without a forecast. External recipients see no record details. One Outages link requires
-  ordinary sign-in and access. Damaged evidence logs a fault and omits affected text. Composition and
-  workbooks take a delivery interval (60 minutes today), fall back to 60 when `"15"` is absent, and freeze
-  the interval in `prepared_message["report_context"]`.
+  ordinary sign-in and access. Damaged evidence logs a fault and omits affected text. Composition follows the
+  plant's `forecast_interval_minutes` (falling back to `60` per day), freezes it in
+  `prepared_message["report_context"]`, adds a single-sheet `15-minute values` section listing only quarter
+  days with a matching attachment line, and notes incomplete days as missing for part of the day.
 - Prepared content is frozen for retries. A retry that is overdue, or in a later morning than its freeze,
   discards it and composes again.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker

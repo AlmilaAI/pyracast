@@ -566,6 +566,49 @@ test("revertibleHourGroup groups every removable entered row in the hour regardl
     expect(revertibleHourGroup([twoHalves[0]!], twoHalves[0]!)).toBeNull();
 });
 
+test("groupIntervals anchors hour buckets on local day start when the first stored quarter is missing", () => {
+    const qRow = (
+        starts_at: string,
+        ends_at: string,
+        energy: number,
+    ): Interval => ({
+        ...row(0),
+        starts_at,
+        ends_at,
+        effective: {
+            energy_mwh: energy,
+            quality: "valid",
+            source: "operator",
+            source_kind: "manual",
+            provisional: false,
+            aggregated: false,
+        },
+    });
+    const rows = [
+        qRow("2026-11-09T00:15:00Z", "2026-11-09T00:30:00Z", 0.25),
+        qRow("2026-11-09T00:30:00Z", "2026-11-09T00:45:00Z", 0.25),
+        qRow("2026-11-09T00:45:00Z", "2026-11-09T01:00:00Z", 0.25),
+        qRow("2026-11-09T01:00:00Z", "2026-11-09T01:15:00Z", 0.5),
+    ];
+    const groups = groupIntervals(rows);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toMatchObject({
+        kind: "hour",
+        starts_at: "2026-11-09T00:00:00.000Z",
+        ends_at: "2026-11-09T01:00:00.000Z",
+        complete: false,
+        totalMwh: null,
+    });
+    expect(groups[0]?.kind === "hour" ? groups[0].rows : []).toHaveLength(3);
+    expect(groups[1]).toMatchObject({
+        kind: "hour",
+        starts_at: "2026-11-09T01:00:00.000Z",
+        ends_at: "2026-11-09T02:00:00.000Z",
+        complete: false,
+        totalMwh: null,
+    });
+});
+
 test("hourTotalMwh sums complete tiled readings on the 1 Wh grid and returns null on gaps or invalid quality", () => {
     const startMs = Date.parse("2026-11-09T05:00:00Z");
     const endMs = Date.parse("2026-11-09T06:00:00Z");

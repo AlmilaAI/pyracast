@@ -321,7 +321,7 @@ test("generation intervals show energy without redundant visible power columns",
     });
     expect(
         new Set(requests.map((query) => query.get("resolution_minutes"))),
-    ).toEqual(new Set(["60"]));
+    ).toEqual(new Set([null]));
 });
 
 for (const scenario of ["outage"] as const) {

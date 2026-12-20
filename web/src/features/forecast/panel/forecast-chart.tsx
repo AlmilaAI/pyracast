@@ -8,11 +8,13 @@ import type { ScenarioNames } from "./model";
 export function ForecastChart({
     rows,
     outlined,
+    quarter,
     names,
     time,
 }: {
     rows: Interval[];
     outlined?: boolean;
+    quarter?: boolean;
     names: ScenarioNames | null;
     time: (value: string) => string;
 }) {
@@ -55,7 +57,13 @@ export function ForecastChart({
                 </div>
             )}
             <div
-                className={outlined ? "chart outlined" : "chart"}
+                className={[
+                    "chart",
+                    outlined && "outlined",
+                    quarter && "quarter",
+                ]
+                    .filter(Boolean)
+                    .join(" ")}
                 role="img"
                 aria-label={title}
             >

@@ -397,6 +397,12 @@ msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
 msgid "Forecast basis"
 msgstr "Tahmin temeli"
 
+msgid "Forecast interval changed"
+msgstr "Tahmin aralığı değiştirildi"
+
+msgid "Forecast interval saved"
+msgstr "Tahmin aralığı kaydedildi"
+
 msgid "Forecast publication time"
 msgstr "Tahmin yayın zamanı"
 

@@ -127,6 +127,7 @@ CUSTOMER_FIELDS = {
     "ac_power",
     "dc_power",
     "display_units",
+    "forecast_interval_minutes",
     "hourly_decimals",
     "hourly_step",
     "power",

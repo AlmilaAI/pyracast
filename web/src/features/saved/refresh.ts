@@ -20,6 +20,7 @@ const otherAfterMs = 60 * minuteMs;
 const runLock = "pyracast-saved-refresh";
 const productionPath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/";
+const sitesPath = "/api/tenants/{tenant_id}/sites/";
 
 type Step = "go on" | "stop";
 
@@ -31,22 +32,22 @@ function samePlant(one: PlantKey, other: PlantKey | undefined) {
     return other !== undefined && idOf(one) === idOf(other);
 }
 
+function validDecimals(value: unknown) {
+    return (
+        Number.isInteger(value) &&
+        (value as number) >= 0 &&
+        (value as number) <= 5
+    );
+}
+
 function hasValidDisplayUnits(value: unknown): boolean {
     if (typeof value !== "object" || value === null) return false;
     const units = value as Record<string, unknown>;
-    const validPair =
-        (units.energy === "MWh" && units.scale === 1) ||
-        (units.energy === "kWh" && units.scale === 1000);
     return (
-        validPair &&
-        typeof units.summary_decimals === "number" &&
-        Number.isInteger(units.summary_decimals) &&
-        units.summary_decimals >= 0 &&
-        units.summary_decimals <= 5 &&
-        typeof units.hourly_decimals === "number" &&
-        Number.isInteger(units.hourly_decimals) &&
-        units.hourly_decimals >= 0 &&
-        units.hourly_decimals <= 5
+        ((units.energy === "MWh" && units.scale === 1) ||
+            (units.energy === "kWh" && units.scale === 1000)) &&
+        validDecimals(units.summary_decimals) &&
+        validDecimals(units.hourly_decimals)
     );
 }
 
@@ -74,6 +75,13 @@ function productionOf(key: readonly unknown[], plant: PlantKey | undefined) {
     );
 }
 
+type SiteList = {
+    results?: {
+        id: number;
+        plant?: { id: number; forecast_interval_minutes?: number } | null;
+    }[];
+};
+
 function valueOf(data: unknown) {
     return typeof data === "object" && data !== null && "value" in data
         ? data.value
@@ -84,7 +92,28 @@ export function mountRefresh(context: RefreshContext): () => void {
     const owner: Owner = { user: context.user, session: context.session };
     const changed = new Set<string>();
     const seen = new Map<string, unknown>();
+    const seenInterval = new Map<string, number>();
     let stopped = false;
+
+    const noteIntervals = (tenant: number, value: unknown): boolean => {
+        let moved = false;
+        for (const site of (value as SiteList | undefined)?.results ?? []) {
+            const p = site?.plant;
+            const interval = p?.forecast_interval_minutes;
+            if (!p || typeof interval !== "number") continue;
+            const key = idOf({ tenant, site: site.id, plant: p.id });
+            if (seenInterval.has(key) && seenInterval.get(key) !== interval) {
+                changed.add(key);
+                moved = true;
+            }
+            seenInterval.set(key, interval);
+        }
+        return moved;
+    };
+    const noteQuery = (key: readonly unknown[], data: unknown) =>
+        key[4] === sitesPath &&
+        typeof key[3] === "number" &&
+        noteIntervals(key[3], valueOf(data));
     let running = false;
     let again = false;
 
@@ -110,7 +139,7 @@ export function mountRefresh(context: RefreshContext): () => void {
             )
                 return true;
             const onScreen = samePlant(plant, screen);
-            if (onScreen && changed.has(idOf(plant))) return true;
+            if (changed.has(idOf(plant))) return true;
             const age = now - refreshedAt;
             return (
                 age < 0 || age >= (onScreen ? onScreenAfterMs : otherAfterMs)
@@ -149,7 +178,7 @@ export function mountRefresh(context: RefreshContext): () => void {
         const sites = await readListOnce(
             context.client,
             context.owner,
-            "/api/tenants/{tenant_id}/sites/",
+            sitesPath,
             { path: { tenant_id: tenant } },
         );
         if ("refusal" in sites) {
@@ -160,6 +189,7 @@ export function mountRefresh(context: RefreshContext): () => void {
             );
             return "go on";
         }
+        noteIntervals(tenant, sites.value);
         const plants = sites.value.results.flatMap(({ id, plant }) =>
             plant
                 ? [{ tenant, site: id, plant: plant.id, name: plant.name }]
@@ -177,12 +207,14 @@ export function mountRefresh(context: RefreshContext): () => void {
 
     const readDays = async (plant: HeldPlant): Promise<Step> => {
         if (!eligible()) return "stop";
+        const key = idOf(plant);
+        const startedInterval = seenInterval.get(key);
         const attemptedAt = Date.now();
         const marked = await call((saved, limit) =>
             saved.markAttempt(owner, plant, attemptedAt, limit),
         );
         if (!marked || !eligible()) return "stop";
-        changed.delete(idOf(plant));
+        changed.delete(key);
         let answer: DaysAnswer;
         try {
             answer = await send<DaysAnswer>({
@@ -214,6 +246,11 @@ export function mountRefresh(context: RefreshContext): () => void {
             }
             return "stop";
         }
+        if (
+            startedInterval !== undefined &&
+            seenInterval.get(key) !== startedInterval
+        )
+            return "go on";
         await call((saved, limit) =>
             saved.writeDays(owner, plant, attemptedAt, answer, limit),
         );
@@ -274,6 +311,10 @@ export function mountRefresh(context: RefreshContext): () => void {
     const answered = (event: QueryCacheNotifyEvent) => {
         if (event.type !== "updated" || event.action.type !== "success") return;
         const { query } = event;
+        if (noteQuery(query.queryKey, query.state.data)) {
+            start();
+            return;
+        }
         if (!productionOf(query.queryKey, shownPlant())) return;
         const value = valueOf(query.state.data);
         const previous = seen.get(query.queryHash);
@@ -285,8 +326,10 @@ export function mountRefresh(context: RefreshContext): () => void {
     };
 
     const cache = context.client.getQueryCache();
-    for (const query of cache.getAll())
+    for (const query of cache.getAll()) {
         seen.set(query.queryHash, valueOf(query.state.data));
+        noteQuery(query.queryKey, query.state.data);
+    }
     const unsubscribeCache = cache.subscribe(answered);
     const unsubscribeOpened = subscribeOpened(() => void open());
     const onVisible = () => {

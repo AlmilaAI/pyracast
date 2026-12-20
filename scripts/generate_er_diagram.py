@@ -323,7 +323,7 @@ def render(groups: tuple[App, ...]) -> str:
         "",
         "Four intervals stay independent across the model: each stored measurement row carries its",
         "own interval (`15`, `30` or `60` minutes), forecast delivery follows the plant's interval",
-        "(`60` minutes today, `15` minutes to come), the forecast method calculates hourly, and",
+        "(`15` or `60` minutes, default `60`), the forecast method calculates hourly, and",
         "market periods follow the published contract.",
     ]
     for group in groups:

@@ -17,6 +17,7 @@ import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
 import {
     chartIntervals,
+    quarterHourGroups,
     scenarioIntervals,
     shownDay,
     type ScenarioNames,
@@ -73,11 +74,32 @@ export function ForecastPanel({
     const affectedRows: Interval[] = scenario?.result.intervals ?? [];
     const intervals: Interval[] = figure.intervals ?? [];
     const allRows = scenarioIntervals(intervals, scenario && affectedRows);
-    const rows = chartIntervals(allRows, showFullDay, figure);
-    const time = format.intervals(
-        forecast.timezone,
-        rows.map((row) => [row.start, row.end] as const),
-    );
+    const isQuarter = figure.resolution_minutes === 15;
+    const hourGroups = isQuarter
+        ? quarterHourGroups(allRows, showFullDay, {
+              date: forecast.date,
+              timezone: forecast.timezone,
+              start: figure.start,
+              end: figure.end,
+          })
+        : undefined;
+    const rows = hourGroups
+        ? hourGroups.flatMap((group) => group.rows)
+        : chartIntervals(allRows, showFullDay, figure);
+    const timeBounds: Array<readonly [string, string]> = isQuarter
+        ? [
+              ...(typeof figure.start === "string" &&
+              typeof figure.end === "string"
+                  ? ([[figure.start, figure.end]] as const)
+                  : []),
+              ...allRows.map((row) => [row.start, row.end] as const),
+              ...(hourGroups ?? []).map(
+                  (group) => [group.start, group.end] as const,
+              ),
+          ]
+        : rows.map((row) => [row.start, row.end] as const);
+    const time = format.intervals(forecast.timezone, timeBounds);
+    const resetKey = `${forecast.plant_id}|${forecast.date}|${day.kind}|${forecast.issue?.slot_at ?? ""}`;
     // An estimated scenario holds only declared full outages, so its pair of figures names the full outage.
     const names: ScenarioNames | null = !scenario
         ? null
@@ -111,6 +133,7 @@ export function ForecastPanel({
                 <ForecastChart
                     rows={rows}
                     outlined={day.kind === "retrospective"}
+                    quarter={isQuarter}
                     names={names}
                     time={time}
                 />
@@ -123,13 +146,15 @@ export function ForecastPanel({
             {rows.length > 0 && (
                 <ForecastIntervals
                     rows={rows}
+                    hourGroups={hourGroups}
+                    resetKey={resetKey}
                     names={names}
                     valueLabel={
                         day.kind === "retrospective"
                             ? t("model_forecast")
                             : undefined
                     }
-                    label={t("hourly_values")}
+                    label={isQuarter ? t("quarter_values") : t("hourly_values")}
                     formatTime={time}
                 />
             )}
