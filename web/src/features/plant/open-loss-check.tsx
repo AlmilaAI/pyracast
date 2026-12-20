@@ -268,29 +268,34 @@ function useReturnReceipt(
 function formatLossQuestion(
     row: OutageRow,
     questionKind: OpenLossQuestion,
-    day: string,
+    since: string,
     t: ReturnType<typeof useTranslations<"OpenLosses">>,
     format: ReturnType<typeof useFormat>,
     units: ReturnType<typeof usePlantUnits>,
 ) {
+    const state =
+        row.effect === "stations_out"
+            ? t("stationsState", {
+                  numbers: row.stations_out.join(", "),
+                  count: row.stations_out.length,
+                  since,
+              })
+            : t("panelsState", {
+                  panels: format.recordedQuantityScaled(
+                      row.available_dc_mw,
+                      units.dc_power,
+                      units.scale,
+                  ),
+                  since,
+              });
     if (questionKind === "expected_return" && row.expected_return_on)
         return t("expectedReturnQuestion", {
+            state,
             day: format.day(row.expected_return_on).replaceAll(" ", "\u00a0"),
         });
     return row.effect === "stations_out"
-        ? t("stationsQuestion", {
-              numbers: row.stations_out.join(", "),
-              count: row.stations_out.length,
-              day,
-          })
-        : t("panelsQuestion", {
-              panels: format.recordedQuantityScaled(
-                  row.available_dc_mw,
-                  units.dc_power,
-                  units.scale,
-              ),
-              day,
-          });
+        ? t("stillOutQuestion", { state })
+        : t("stillSoQuestion", { state });
 }
 
 export function OpenLossCheck({
@@ -514,11 +519,15 @@ export function OpenLossCheck({
                         ...target,
                         source: "write",
                         text:
-                            error instanceof NetworkError
-                                ? t("unreachable", {
+                            error instanceof UnconfirmedError
+                                ? t("unconfirmed", {
                                       action: answerLabel(question),
                                   })
-                                : message(error),
+                                : error instanceof NetworkError
+                                  ? t("unreachable", {
+                                        action: answerLabel(question),
+                                    })
+                                  : message(error),
                         updatedAt: resource.updatedAt,
                         attempt: (retryError?.attempt ?? 0) + 1,
                     },

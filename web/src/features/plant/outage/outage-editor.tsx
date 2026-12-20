@@ -468,20 +468,21 @@ export function OutageFields({
                             onEdit={edit("ends")}
                         />
                     </div>
+                    {!candidate && (
+                        <Cutoff lead={t("backdateHelp")} time={morningUpdate} />
+                    )}
                     {!period.ends && (
                         <Field
                             label={t("expectedBackOn")}
                             name="expected_return_on"
                             type="date"
+                            hint={t("expectedBackOnHelp")}
                             value={expectedReturnOn}
                             min={startDay ? dayAfter(startDay) : undefined}
                             onChange={(event) =>
                                 setExpectedReturnOn(event.currentTarget.value)
                             }
                         />
-                    )}
-                    {!candidate && (
-                        <Cutoff lead={t("backdateHelp")} time={morningUpdate} />
                     )}
                 </>
             ) : (

@@ -1999,7 +1999,7 @@ test("an administrator's Still so handles 409 conflict, 400 closed and unconfirm
     await expect(
         panelLoss(page).getByRole("alert").filter({
             hasText:
-                "It is not known whether it was saved. Check before you send it again.",
+                "It is not known whether “Still so” was saved. Check before you send it again.",
         }),
     ).toBeFocused();
     await expect(
@@ -2146,7 +2146,7 @@ for (const screen of ["forecast", "outages"] as const) {
         await failedGet;
         const warning = row.getByRole("alert").filter({
             hasText:
-                "It is not known whether it was saved. Check before you send it again.",
+                "It is not known whether “Still so” was saved. Check before you send it again.",
         });
         await expect(warning).toBeVisible();
         await expect(warning).toBeFocused();
@@ -2388,12 +2388,16 @@ for (const [language, width, role] of [
         const region = group(page, en ? question : "Açık kayıp kayıtları");
         const prompt = region.getByText(
             en
-                ? "16 Dec 2026 was given as the expected return. Is it back in service?"
-                : "16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
+                ? "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. 16 Dec 2026 was given as the expected return. Is it back in service?"
+                : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı. 16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
             { exact: true },
         );
         await expect(prompt).toBeVisible();
-        expect(await prompt.textContent()).toContain(
+        const promptText = await prompt.textContent();
+        expect(promptText).toContain(
+            en ? "7\u00a0Dec\u00a02026" : "7\u00a0Aralık\u00a02026",
+        );
+        expect(promptText).toContain(
             en ? "16\u00a0Dec\u00a02026" : "16\u00a0Aralık\u00a02026",
         );
 
@@ -2493,18 +2497,19 @@ for (const [language, width, role] of [
             });
             await page.goto(plantPath + "/outages/");
             const record = card(page, panel.title);
+            const editButton = record.getByRole("button", {
+                name: en ? "Edit outage" : "Kesintiyi düzenle",
+                exact: true,
+            });
+            await expect(record).toBeVisible();
+            await expect(editButton).toBeVisible();
             await expect(region).toHaveCount(0);
             await expect(
                 record.getByText(
                     en ? /^Expected back on:/ : /^Beklenen dönüş günü:/,
                 ),
             ).toHaveCount(0);
-            await record
-                .getByRole("button", {
-                    name: en ? "Edit outage" : "Kesintiyi düzenle",
-                    exact: true,
-                })
-                .click();
+            await editButton.click();
             const editor = page.getByRole("region", {
                 name: en ? "Edit outage" : "Kesintiyi düzenle",
             });
@@ -2586,4 +2591,179 @@ for (const language of ["en", "tr"] as const) {
             region.getByRole("alert").filter({ hasText: alertText }),
         ).toBeFocused();
     });
+
+    test(`an administrator's lost Not yet followed by a failed GET names the action in ${language}`, async ({
+        page,
+    }) => {
+        const en = language === "en";
+        const data = await site(page, "admin", language);
+        data.question = "expected_return";
+        data.expectedReturnOn = "2026-12-16";
+        data.nextAskOn = "2026-12-23";
+        await page.clock.setFixedTime(new Date("2026-12-16T09:00:00Z"));
+
+        await page.goto(forecast);
+        const row = panelLoss(page);
+        const notYet = row.getByRole("button", {
+            name: en ? "Not yet" : "Henüz değil",
+            exact: true,
+        });
+        await expect(notYet).toBeVisible();
+
+        data.response = "lost";
+        data.failed = 500;
+        const failedGet = page.waitForResponse(
+            (r) =>
+                r.url().includes("/plants/21/outages/") &&
+                r.request().method() === "GET" &&
+                r.status() === 500,
+        );
+        await notYet.click();
+        await failedGet;
+        const warningText = en
+            ? "It is not known whether “Not yet” was saved. Check before you send it again."
+            : "“Henüz değil” yanıtının kaydedilip kaydedilmediği bilinmiyor. Yeniden göndermeden önce kontrol edin.";
+        const warning = row.getByRole("alert").filter({ hasText: warningText });
+        await expect(warning).toBeVisible();
+        await expect(warning).toBeFocused();
+        await expect(notYet).toBeEnabled();
+
+        data.failed = 0;
+        await notYet.click();
+        const receiptText = en
+            ? "Panel repair: Saved. We will ask again on 23\u00a0Dec."
+            : "Panel repair: Kaydedildi. 23\u00a0Aralık tarihinde yeniden soracağız.";
+        await expect(
+            page.getByRole("status").filter({ hasText: receiptText }),
+        ).toBeFocused();
+    });
+
+    test(`expected return day questions name stations (singular and plural) and kWp capacity in ${language}`, async ({
+        page,
+    }) => {
+        const en = language === "en";
+        const data = await site(page, "admin", language, true);
+        data.question = "expected_return";
+        data.expectedReturnOn = "2026-12-16";
+        await page.clock.setFixedTime(new Date("2026-12-16T09:00:00Z"));
+
+        // Panel capacity scaled to kWp on Forecast.
+        await page.goto(forecast);
+        const region = group(page, en ? question : "Açık kayıp kayıtları");
+        const kwpPrompt = region.getByText(
+            en
+                ? "Panel capacity in service is recorded as 450.5 kWp since 7 Dec 2026. 16 Dec 2026 was given as the expected return. Is it back in service?"
+                : "7 Aralık 2026 tarihinden beri devredeki panel gücü 450,5 kWp olarak kayıtlı. 16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
+            { exact: true },
+        );
+        await expect(kwpPrompt).toBeVisible();
+
+        // Singular and plural stations out on Outages.
+        await page.route("**/plants/21/outages/**", async (route) => {
+            if (route.request().method() !== "GET") return route.fallback();
+            const rows = [
+                {
+                    ...panel,
+                    id: 61,
+                    title: "Station 4 fault",
+                    effect: "stations_out",
+                    starts_at: "2026-11-30T21:00:00Z",
+                    available_dc_mw: null,
+                    stations_out: [4],
+                    expected_return_on: "2026-12-16",
+                    open_loss_question: "expected_return" as const,
+                },
+                {
+                    ...panel,
+                    id: 62,
+                    title: "Stations 4 and 10 fault",
+                    effect: "stations_out",
+                    starts_at: "2026-11-30T21:00:00Z",
+                    available_dc_mw: null,
+                    stations_out: [4, 10],
+                    expected_return_on: "2026-12-16",
+                    open_loss_question: "expected_return" as const,
+                },
+            ];
+            return route.fulfill({
+                json: {
+                    ...paged(rows),
+                    can_propose: false,
+                    proposal_unavailable_reason: null,
+                    morning_update: "08:40",
+                },
+            });
+        });
+        await page.goto(plantPath + "/outages/");
+        const single = region.getByText(
+            en
+                ? "Inverter station 4 out since 1 Dec 2026. 16 Dec 2026 was given as the expected return. Is it back in service?"
+                : "4 numaralı inverter istasyonu, 1 Aralık 2026 tarihinden beri devre dışı. 16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
+            { exact: true },
+        );
+        const plural = region.getByText(
+            en
+                ? "Inverter stations 4, 10 out since 1 Dec 2026. 16 Dec 2026 was given as the expected return. Is it back in service?"
+                : "4, 10 numaralı inverter istasyonları, 1 Aralık 2026 tarihinden beri devre dışı. 16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
+            { exact: true },
+        );
+        await expect(single).toBeVisible();
+        await expect(plural).toBeVisible();
+        expect(await single.textContent()).toContain(
+            en ? "1\u00a0Dec\u00a02026" : "1\u00a0Aralık\u00a02026",
+        );
+        expect(await plural.textContent()).toContain(
+            en ? "16\u00a0Dec\u00a02026" : "16\u00a0Aralık\u00a02026",
+        );
+    });
 }
+
+test("Outages aligns upper question, card action and resting line for unanswered and resting losses with a future expected day", async ({
+    page,
+}) => {
+    const data = await site(page, "admin", "en");
+    data.expectedReturnOn = "2026-12-20";
+    data.question = "still_so";
+    data.resting = false;
+
+    await page.goto(plantPath + "/outages/");
+    const region = group(page);
+    const record = card(page, panel.title);
+    await expect(record).toBeVisible();
+    await expect(
+        record.getByRole("button", { name: "Edit outage", exact: true }),
+    ).toBeVisible();
+    await expect(
+        region.getByText(
+            "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        record.getByText("Expected back on: 20 Dec 2026", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        record.getByRole("button", { name: "Back in service", exact: true }),
+    ).toHaveCount(0);
+    await expect(record.getByText(/^Confirmed as still so\./)).toHaveCount(0);
+
+    // Switch to resting with the same future expected day -> upper question leaves, card shows
+    // resting line and Back in service action beside Expected back on.
+    data.resting = true;
+    data.nextAskOn = "2026-12-20";
+    await page.reload();
+    await expect(record).toBeVisible();
+    await expect(
+        record.getByRole("button", { name: "Back in service", exact: true }),
+    ).toBeVisible();
+    await expect(
+        record.getByText("Expected back on: 20 Dec 2026", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        record.getByText(
+            "Confirmed as still so. We will ask again on 20\u00a0Dec.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(region).toHaveCount(0);
+});

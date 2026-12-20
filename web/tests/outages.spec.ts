@@ -2587,12 +2587,15 @@ for (const language of ["en", "tr"] as const) {
         const effect = editor.getByLabel(en ? "Effect" : "Etki", {
             exact: true,
         });
-        // Hidden for full outage (default) and unknown effect.
+        // Wait for the editor and its effect selector before asserting hidden fields.
+        await expect(editor).toBeVisible();
+        await expect(effect).toHaveValue("plant_stopped");
         await expect(expectedField).toHaveCount(0);
         await effect.selectOption("unknown");
+        await expect(effect).toHaveValue("unknown");
         await expect(expectedField).toHaveCount(0);
 
-        // Shown for open partial outage with min = day after first day and no max.
+        // Shown for open partial outage after first-day help, with its own help line.
         await effect.selectOption("reduced_capacity");
         await editor
             .getByLabel(en ? "Title" : "Başlık", { exact: true })
@@ -2605,6 +2608,26 @@ for (const language of ["en", "tr"] as const) {
         await expect(expectedField).toBeVisible();
         await expect(expectedField).toHaveAttribute("min", "2026-11-04");
         await expect(expectedField).not.toHaveAttribute("max");
+        const firstDayHelp = editor.getByText(
+            en
+                ? /Enter the day the fault began, even if it was weeks ago\./
+                : /Arıza haftalar önce başladıysa bile başladığı günü girin\./,
+        );
+        await expect(firstDayHelp).toBeVisible();
+        const helpBeforeExpected = await firstDayHelp.evaluate(
+            (helpEl, inputEl) =>
+                Boolean(
+                    helpEl.compareDocumentPosition(inputEl) &
+                    Node.DOCUMENT_POSITION_FOLLOWING,
+                ),
+            await expectedField.elementHandle(),
+        );
+        expect(helpBeforeExpected).toBe(true);
+        await expect(expectedField).toHaveAccessibleDescription(
+            en
+                ? "We ask on this day whether it is back. Forecasts count the loss until the return is recorded."
+                : "Bu gün yeniden devrede olup olmadığını sorarız. Dönüş kaydedilene kadar tahminler kaybı hesaba katar.",
+        );
         await expectedField.fill("2026-11-20");
 
         // Hiding via end date or effect switch preserves draft when returning to open partial.
@@ -2688,6 +2711,9 @@ for (const language of ["en", "tr"] as const) {
             })
             .click();
         await expect(
+            page.getByText(en ? "Ended" : "Sona erdi", { exact: true }),
+        ).toBeVisible();
+        await expect(
             page.getByText(
                 en
                     ? "Expected back on: 25 Nov 2026"
@@ -2704,9 +2730,28 @@ test("a viewer proposal carries expected_return_on for an open partial outage", 
     const state = await workspace(page, false, { role: "viewer" });
     await openStationsForm(page);
     await page.getByLabel("First day out", { exact: true }).fill("2026-11-03");
-    await page
-        .getByLabel("Expected back on (if known)", { exact: true })
-        .fill("2026-11-20");
+    const expectedField = page.getByLabel("Expected back on (if known)", {
+        exact: true,
+    });
+    const firstDayHelp = page.getByText(
+        /Enter the day the fault began, even if it was weeks ago\./,
+    );
+    await expect(firstDayHelp).toBeVisible();
+    await expect(expectedField).toBeVisible();
+    expect(
+        await firstDayHelp.evaluate(
+            (helpEl, inputEl) =>
+                Boolean(
+                    helpEl.compareDocumentPosition(inputEl) &
+                    Node.DOCUMENT_POSITION_FOLLOWING,
+                ),
+            await expectedField.elementHandle(),
+        ),
+    ).toBe(true);
+    await expect(expectedField).toHaveAccessibleDescription(
+        "We ask on this day whether it is back. Forecasts count the loss until the return is recorded.",
+    );
+    await expectedField.fill("2026-11-20");
     await page
         .getByRole("checkbox", { name: "Station 3", exact: true })
         .check();

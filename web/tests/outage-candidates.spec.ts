@@ -1739,6 +1739,10 @@ test("confirming an ongoing candidate as partial offers an optional expected ret
                 .request()
                 .postDataJSON() as Schemas["OutageCandidateConfirm"];
             submitted.push(values);
+            const openPartial =
+                values.ends_at == null &&
+                (values.effect === "reduced_capacity" ||
+                    values.effect === "stations_out");
             outages.push({
                 ...activeOutage,
                 kind: values.kind,
@@ -1749,6 +1753,9 @@ test("confirming an ongoing candidate as partial offers an optional expected ret
                 effect: values.effect,
                 stations_out: values.stations_out ?? [],
                 available_dc_mw: values.available_dc_mw ?? null,
+                open_loss_question: openPartial ? "still_so" : null,
+                open_loss_next_ask_on: null,
+                open_loss_answer_id: null,
             });
             rows = [
                 {
@@ -1772,17 +1779,23 @@ test("confirming an ongoing candidate as partial offers an optional expected ret
         .getByRole("button", { name: "Confirm as outage", exact: true })
         .click();
     const form = candidate.getByRole("region", { name: "Confirm as outage" });
+    const effect = form.getByLabel("Effect");
     const expectedField = form.getByLabel("Expected back on (if known)", {
         exact: true,
     });
-    // Hidden while effect is unknown.
+    // Wait for the candidate confirmation form and its effect field before checking absence.
+    await expect(form).toBeVisible();
+    await expect(effect).toHaveValue("unknown");
     await expect(expectedField).toHaveCount(0);
 
-    // Shown for ongoing partial effect; hides when end date is filled and restores draft when cleared.
-    await form.getByLabel("Effect").selectOption("reduced_capacity");
+    // Shown for ongoing partial effect with its own help line; hides when end date is filled and restores draft when cleared.
+    await effect.selectOption("reduced_capacity");
     await expect(expectedField).toBeVisible();
     await expect(expectedField).toHaveAttribute("min", "2026-07-14");
     await expect(expectedField).not.toHaveAttribute("max");
+    await expect(expectedField).toHaveAccessibleDescription(
+        "We ask on this day whether it is back. Forecasts count the loss until the return is recorded.",
+    );
     await expectedField.fill("2026-12-20");
 
     const backField = form.getByLabel("Back in service on (optional)", {
@@ -1793,9 +1806,9 @@ test("confirming an ongoing candidate as partial offers an optional expected ret
     await backField.fill("");
     await expect(expectedField).toHaveValue("2026-12-20");
 
-    await form.getByLabel("Effect").selectOption("plant_stopped");
+    await effect.selectOption("plant_stopped");
     await expect(expectedField).toHaveCount(0);
-    await form.getByLabel("Effect").selectOption("reduced_capacity");
+    await effect.selectOption("reduced_capacity");
     await expect(expectedField).toHaveValue("2026-12-20");
 
     await form.getByLabel("Panel capacity still in service (MWp)").fill("4");
@@ -1812,7 +1825,30 @@ test("confirming an ongoing candidate as partial offers an optional expected ret
         expected_return_on: "2026-12-20",
         available_dc_mw: 4,
     });
+    const questionsRegion = page.getByRole("region", {
+        name: "Open loss records",
+        exact: true,
+    });
     await expect(
-        page.getByText("Expected back on: 20 Dec 2026", { exact: true }),
+        questionsRegion.getByText(
+            "Panel capacity in service is recorded as 4 MWp since 13 Jul 2026. Still so?",
+            { exact: true },
+        ),
     ).toBeVisible();
+    const recordCard = page
+        .locator("article.provenance")
+        .filter({ hasText: "Expected back on: 20 Dec 2026" });
+    await expect(recordCard).toBeVisible();
+    await expect(
+        recordCard.getByRole("button", { name: "Edit outage", exact: true }),
+    ).toBeVisible();
+    await expect(
+        recordCard.getByRole("button", {
+            name: "Back in service",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+    await expect(recordCard.getByText(/^Confirmed as still so\./)).toHaveCount(
+        0,
+    );
 });
