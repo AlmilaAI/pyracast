@@ -32,7 +32,7 @@ def past_method_issue(
     require_resolution(resolution_minutes)
     with decoding("method_issue", issue.pk):
         served_minutes, result, public_issue = _issue_result(issue, resolution_minutes)
-        return result, public_issue, _frozen_scenario(issue.outage_scenarios, str(served_minutes))
+        return result, public_issue, _frozen_scenario(issue.outage_scenarios, served_minutes)
 
 
 def _issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[int, dict[str, Any], Issue]:
@@ -49,15 +49,27 @@ def retrospective_value(
         return result
 
 
-def _decode_issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[int, dict[str, Any]]:
-    served_minutes, raw = select_interval_payload(issue.payloads, resolution_minutes)
+def _validated_result(raw: object, expected_minutes: int) -> dict[str, Any]:
     result = stored_result(raw)
     finite_numbers(result)
+    if result["resolution_minutes"] != expected_minutes:
+        raise ValueError("Stored issue resolution does not match its selected interval.")
     limit = stored_figure(result["limit_mw"])
     if limit is not None and limit <= 0:
         raise ValueError("Stored issue limit must be positive.")
     if "configuration" not in result:
         raise KeyError("configuration")
+    return result
+
+
+def _decode_issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[int, dict[str, Any]]:
+    served_minutes, raw = select_interval_payload(issue.payloads, resolution_minutes)
+    result = _validated_result(raw, served_minutes)
+    if served_minutes != DEFAULT_FORECAST_INTERVAL_MINUTES:
+        _validated_result(
+            cast(dict[str, object], issue.payloads)["60"],
+            DEFAULT_FORECAST_INTERVAL_MINUTES,
+        )
     return served_minutes, result
 
 
@@ -74,9 +86,9 @@ def method_outlook(
     plant: Plant,
     issue: MethodIssue | None,
     target_date: date,
-    resolution_minutes: int,
     now: datetime,
     *,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     past: bool,
     selection: ForecastSelection | None,
 ) -> dict[str, Any]:
@@ -123,14 +135,16 @@ def method_outlook(
     return outlook
 
 
-def _frozen_scenario(scenarios: Any, resolution: str) -> dict[str, Any] | None:
+def _frozen_scenario(scenarios: Any, served_minutes: int) -> dict[str, Any] | None:
     if not isinstance(scenarios, dict):
         raise TypeError("Stored outage scenarios are not an object.")
-    scenario = scenarios[resolution]
+    scenario = scenarios[str(served_minutes)]
     if scenario is None:
         return None
     stored_scenario(scenario)
     finite_numbers(scenario)
+    if scenario["result"]["resolution_minutes"] != served_minutes:
+        raise ValueError("Stored outage scenario resolution does not match its selected interval.")
     return cast(dict[str, Any], scenario)
 
 

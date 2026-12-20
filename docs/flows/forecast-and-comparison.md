@@ -12,11 +12,11 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   plant's display units without rounding to the energy precision. It includes a
   separate entry when the plan used a different issue. The comparison screen calls out only
   the settings that differed for that forecast.
-- A read takes only paid live issues known at read time whose measurement basis matches the plant's current
+- A read takes only paid live issues known at read time matching the plant's current
   measurement basis: for a past day made before its first daylight, for today and later made at the plant's
   current location. After a measurement-basis switch, earlier-basis live issues no longer qualify, and without
   a matching issue the read answers as when none exists. Reads use one read-only snapshot and call no provider.
-- For a missing current or future forecast, the screen shows the server's ordered prerequisites when
+- For a missing current or future forecast, the screen shows ordered prerequisites when
   available. Layout reasons name the affected row's start date. Customers see measured history counts with the
   local check date. Preliminary coverage stays in the platform console. Until counts are measured,
   customers see only that history is being gathered. A missing past day keeps its ordinary message.
@@ -32,12 +32,13 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   logs a fault and omits the line. Capacity calculations must preserve past issues' digests.
 - Today and later, [open loss questions](outage-management.md) follow current records independently.
   A failed check leaves the forecast visible.
-- Past days before the first live issue day of the current measurement basis show estimates of the current
-  measurement basis ([retrospective-values.md](retrospective-values.md)); switching basis does not move
+- Past days before the first live issue day of the current measurement basis show current-basis
+  estimates ([retrospective-values.md](retrospective-values.md)); switching basis does not move
   recorded replays or frozen plan comparisons.
-- Damaged stored data is logged and left out of a read; it never breaks the whole read.
-- Forecast reads accept 15 or 60 minutes (default 60), fall back to 60 without faults when `"15"` is
-  absent, and report the served interval.
+- Stored-data damage is logged: candidate discovery omits damaged candidates, while decoding a
+  selected forecast answers 400 `calculation_out_of_range`.
+- Forecast reads accept 15 or 60 minutes (default 60), fall back cleanly from 15 to 60 when `"15"`
+  is absent and a valid hourly payload exists, and report the served interval.
 
 ## Comparison
 - Each day is scored with the Forecast view's pick, before outage adjustments, from energies rounded once half

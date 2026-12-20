@@ -53,7 +53,7 @@ def comparison_figure(
         forecast_slot_at=issue.slot_at,
         forecast_id=issue.pk,
         intervals=tuple(result["intervals"]),
-        resolution_minutes=cast(int | None, result.get("resolution_minutes")),
+        resolution_minutes=cast(int, result["resolution_minutes"]),
     )
 
 

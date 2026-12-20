@@ -25,10 +25,12 @@ def require_forecast_interval(resolution_minutes: int) -> int:
 def select_interval_payload(payloads: object, requested_minutes: int) -> tuple[int, object]:
     if not isinstance(payloads, dict):
         raise TypeError("Stored payloads are not an object.")
+    if "60" not in payloads:
+        raise KeyError("60")
     key = str(requested_minutes)
     if key in payloads:
         return requested_minutes, payloads[key]
-    if requested_minutes == 15 and "60" in payloads:
+    if requested_minutes == 15:
         return 60, payloads["60"]
     raise KeyError(key)
 

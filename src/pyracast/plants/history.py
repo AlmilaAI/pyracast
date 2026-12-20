@@ -65,7 +65,9 @@ def plant_outlook(
             chosen = selections[target_date]
             if chosen.issue is None and target_date >= today and prepare is not None:
                 plant = with_latest_known_configuration(prepare(plants, now), now).get()
-            outlook = day_outlook(plant, target_date, resolution_minutes, now, chosen=chosen)
+            outlook = day_outlook(
+                plant, target_date, now, resolution_minutes=resolution_minutes, chosen=chosen
+            )
             outlook.update(
                 tenant_id=region.tenant_id,
                 workspace_name=region.tenant.name,
@@ -111,17 +113,17 @@ def plant_outlook(
 def day_outlook(
     plant: Plant,
     target_date: date,
-    resolution_minutes: int,
     now: datetime,
     *,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     chosen: Chosen,
 ) -> dict[str, object]:
     return method_outlook(
         plant,
         chosen.issue,
         target_date,
-        resolution_minutes,
         now,
+        resolution_minutes=resolution_minutes,
         past=target_date < plant_today(plant, now),
         selection=chosen.selection,
     )

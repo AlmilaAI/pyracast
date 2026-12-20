@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from django.utils import timezone
@@ -71,6 +71,7 @@ class ForecastDay:
     rule: SelectionRule | None = None
     forecast_basis: dict[str, object] | None = None
     assumed_state: dict[str, object] | None = None
+    resolution_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -174,7 +175,9 @@ def _forecast_day(
 ) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):
-            outlook = day_outlook(plant, day, resolution_minutes, now, chosen=chosen)
+            outlook = day_outlook(
+                plant, day, now, resolution_minutes=resolution_minutes, chosen=chosen
+            )
     except DomainError as refusal:
         if refusal.code != ErrorCode.CALCULATION_OUT_OF_RANGE:
             raise
@@ -213,6 +216,7 @@ def _projected(
         assumed_state=assumed_state,
         forecast_basis=forecast_basis,
         rule=selection.rule if selection is not None else None,
+        resolution_minutes=cast(int, result["resolution_minutes"]) if result is not None else None,
     )
 
 

@@ -510,8 +510,8 @@ def test_site_free_forecast_mail_and_outage_paths_do_not_read_provider_tables(
             plant,
             selected.issue,
             tomorrow,
-            60,
             REMINDER_TICK,
+            resolution_minutes=60,
             past=False,
             selection=selected.selection,
         )

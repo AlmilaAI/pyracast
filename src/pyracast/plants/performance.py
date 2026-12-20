@@ -372,6 +372,7 @@ def _day(
         "issue": figure.issue,
         "forecast_slot_at": figure.forecast_slot_at,
         "forecast_id": figure.forecast_id,
+        "resolution_minutes": figure.resolution_minutes,
         "measured_energy_mwh": measured,
         "predicted_energy_mwh": predicted,
         "error_mwh": error,
