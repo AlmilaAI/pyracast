@@ -14,7 +14,7 @@ test("signup entry opens registration with public information links", async ({
     await mockApi(page, { anonymous: true });
     await page.goto("/app/?signup=1");
     await expect(
-        page.getByRole("heading", { name: "Create workspace" }),
+        page.getByRole("heading", { name: "Create account" }),
     ).toBeVisible();
     await expect(
         page.getByRole("link", { name: "Homepage", exact: true }),
@@ -68,7 +68,7 @@ for (const [flow, title] of [
             page.getByRole("heading", { name: title, exact: true }),
         ).toBeVisible();
         await expect(
-            page.getByRole("heading", { name: "Create workspace" }),
+            page.getByRole("heading", { name: "Create account" }),
         ).not.toBeVisible();
     });
 }
@@ -117,7 +117,8 @@ test("requires email verification after registration", async ({ page }) => {
         .getByRole("button", { name: "Hide password", exact: true })
         .click();
     await page
-        .getByRole("button", { name: "Create workspace", exact: true })
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
         .click();
     await expect(
         page.getByRole("heading", { name: "Verify your email", exact: true }),
@@ -152,7 +153,8 @@ test("registration errors identify the field and move keyboard focus to the summ
         .getByLabel("Password", { exact: true })
         .fill("Test-only-cobalt-79!");
     await page
-        .getByRole("button", { name: "Create workspace", exact: true })
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
         .click();
     await expect(page.locator("form").getByRole("alert")).toBeFocused();
     await expect(page.getByLabel("Email", { exact: true })).toHaveAttribute(
@@ -357,15 +359,14 @@ test("the code stage names the address and leaving it ends the pending sign-up o
         .getByLabel("Password", { exact: true })
         .fill("Test-only-cobalt-79!");
     await page
-        .getByRole("button", { name: "Create workspace", exact: true })
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
         .click();
     await expect(
         page.getByRole("heading", { name: "Verify your email", exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByText(
-            "Check your email at owner@example.test and enter the email code.",
-        ),
+        page.getByText("Enter the code sent to owner@example.test."),
     ).toBeVisible();
     await expect(
         page.getByRole("navigation", { name: "Account access" }),
@@ -383,19 +384,19 @@ for (const [flow, title, guide, leave] of [
     [
         "verify_email",
         "Verify your email",
-        "Check your email and enter the email code.",
+        "Enter the code sent to your email.",
         "Use a different address",
     ],
     [
         "mfa_authenticate",
         "Two-step verification",
-        "Enter the code from your authenticator app, or one of your recovery codes.",
+        null,
         "Use a different account",
     ],
     [
         "password_reset_by_code",
         "Choose a new password",
-        "If an account uses the address you entered, Pyracast sends an email code to it. Enter the code and choose a new password.",
+        "If a code reached the address you entered, enter it and choose a new password.",
         "Cancel password reset",
     ],
     [
@@ -413,7 +414,8 @@ for (const [flow, title, guide, leave] of [
         await expect(
             page.getByRole("heading", { name: title, exact: true }),
         ).toBeVisible();
-        await expect(page.getByText(guide, { exact: true })).toBeVisible();
+        if (guide)
+            await expect(page.getByText(guide, { exact: true })).toBeVisible();
         await expect(
             page.getByRole("navigation", { name: "Account access" }),
         ).toHaveCount(0);
@@ -553,7 +555,7 @@ for (const [flow, field, value, submit] of [
         "123456",
         "Verify code",
     ],
-    ["provider_signup", "Company name", "Solar Company", "Create workspace"],
+    ["provider_signup", "Company name", "Solar Company", "Create account"],
 ] as const) {
     test(`an ended ${flow} stage does not speak of an emailed code`, async ({
         page,
@@ -623,7 +625,8 @@ test("a resend offered again after a wait stage counts from the code that was se
         .getByLabel("Password", { exact: true })
         .fill("Test-only-cobalt-79!");
     await page
-        .getByRole("button", { name: "Create workspace", exact: true })
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
         .click();
     await expect(
         page.getByRole("button", {
@@ -713,7 +716,8 @@ test("resend is disabled with a countdown after a code is sent", async ({
         .getByLabel("Password", { exact: true })
         .fill("Test-only-cobalt-79!");
     await page
-        .getByRole("button", { name: "Create workspace", exact: true })
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
         .click();
     await expect(
         page.getByRole("button", {
@@ -868,7 +872,8 @@ test("an unexplained 429 on sign-up asks to wait", async ({ page }) => {
         .getByLabel("Password", { exact: true })
         .fill("Test-only-cobalt-79!");
     await page
-        .getByRole("button", { name: "Create workspace", exact: true })
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
         .click();
     await expect(page.locator("form").getByRole("alert")).toContainText(
         "Too many attempts. Wait a few minutes and try again.",
@@ -1118,7 +1123,7 @@ test("a completed password reset returns to sign in", async ({ page }) => {
     ).toBeVisible();
     await expect(
         page.getByText(
-            "If an account uses owner@example.test, Pyracast sends an email code to it. Enter the code and choose a new password.",
+            "If a code reached owner@example.test, enter it and choose a new password.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -1144,7 +1149,7 @@ test("account access reflows on a narrow screen without accessibility violations
         .getByRole("button", { name: "Create account", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Create workspace" }),
+        page.getByRole("heading", { name: "Create account" }),
     ).toBeVisible();
     expect(
         await page.evaluate(

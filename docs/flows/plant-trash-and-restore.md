@@ -13,8 +13,8 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   collection continue even after the final purge until a platform administrator stops collection.
 - Deleting cancels pending review notices. Restoring cancels pending deletion warnings. Mail already in
   transmission stays uncertain and keeps its lease for the original sender's result.
-- The bin shows coordinates alongside the deletion time so operators can tell plants with the
-  same name apart. Registration withdraws the offer to start a new plant if another plant
+- Deleted plants with the same name are disambiguated by id, and each entry shows until when
+  it can be restored. Registration withdraws the offer to start a new plant if another plant
   now occupies that location.
 - Restore works until the recorded purge date while no other plant in the workspace holds the
   location. The initial period is 30 days (`pyracast.trash.RETENTION`). Lifting a database restore's

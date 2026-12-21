@@ -299,6 +299,7 @@ const copy = {
     en: {
         name: "English",
         plants: "Plants",
+        account: "Account",
         install: "Install app",
         browserMenu: "Open the browser menu and choose Install.",
         homeScreen:
@@ -308,6 +309,7 @@ const copy = {
     tr: {
         name: "Turkish",
         plants: "Santraller",
+        account: "Hesap",
         install: "Uygulamayı yükle",
         browserMenu: "Tarayıcı menüsünü açıp Yükle'yi seçin.",
         homeScreen:
@@ -318,7 +320,7 @@ const copy = {
 type Language = keyof typeof copy;
 const languages = Object.keys(copy) as Language[];
 
-async function openWorkspace(page: Page, language: Language = "en") {
+async function openAccount(page: Page, language: Language = "en") {
     const account = await mockApi(page, {
         account: { current: accountWith({ language_preference: language }) },
     });
@@ -327,15 +329,18 @@ async function openWorkspace(page: Page, language: Language = "en") {
             json: { ...sessionIdentity(account.current), language },
         }),
     );
-    await page.goto("/app/");
+    await page.goto("/app/account/");
     await expect(
-        page.getByRole("heading", { name: copy[language].plants }),
+        page.getByRole("heading", { name: copy[language].account, level: 1 }),
     ).toBeVisible();
+    await expect(page.locator(".sidebar")).not.toContainText(
+        copy[language].install,
+    );
 }
 
 function installSteps(page: Page, language: Language = "en") {
     return page
-        .locator(".sidebar details")
+        .locator("main details.install-app")
         .filter({ hasText: copy[language].install });
 }
 
@@ -361,7 +366,7 @@ function offerInstall(page: Page, outcome: "accepted" | "dismissed") {
 
 function installButton(page: Page) {
     return page
-        .locator(".sidebar")
+        .locator("main")
         .getByRole("button", { name: "Install app", exact: true });
 }
 
@@ -374,7 +379,7 @@ function installPrompts(page: Page) {
 test("the install entry uses a saved install event once and disappears after acceptance", async ({
     page,
 }) => {
-    await openWorkspace(page);
+    await openAccount(page);
     expect(await offerInstall(page, "accepted")).toBe(true);
     const install = installButton(page);
     await install.click();
@@ -386,7 +391,7 @@ test("the install entry uses a saved install event once and disappears after acc
 test("a dismissed install prompt falls back to the browser menu steps", async ({
     page,
 }) => {
-    await openWorkspace(page);
+    await openAccount(page);
     await offerInstall(page, "dismissed");
     const install = installButton(page);
     await install.click();
@@ -398,11 +403,11 @@ test("a dismissed install prompt falls back to the browser menu steps", async ({
 test("an app installed from the browser menu hides the install entry", async ({
     page,
 }) => {
-    await openWorkspace(page);
+    await openAccount(page);
     await offerInstall(page, "accepted");
     await expect(installButton(page)).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
-    await expect(page.locator(".sidebar")).not.toContainText("Install app");
+    await expect(page.locator("main")).not.toContainText("Install app");
     expect(await installPrompts(page)).toBeUndefined();
 });
 
@@ -412,13 +417,13 @@ for (const language of languages) {
     test(`without an install event a Chromium browser shows the browser menu steps in ${name}`, async ({
         page,
     }) => {
-        await openWorkspace(page, language);
+        await openAccount(page, language);
         const steps = installSteps(page, language);
         await steps.locator("summary").focus();
         await page.keyboard.press("Enter");
         await expect(steps).toHaveAttribute("open", "");
         await expect(steps).toContainText(browserMenu);
-        expect(await accessibilityViolations(page, ".sidebar")).toEqual([]);
+        expect(await accessibilityViolations(page, "main")).toEqual([]);
     });
 
     test.describe("on a phone", () => {
@@ -432,11 +437,11 @@ for (const language of languages) {
             page,
         }) => {
             await emulateEngine(page, "webkit");
-            await openWorkspace(page, language);
+            await openAccount(page, language);
             const steps = installSteps(page, language);
             await steps.locator("summary").click();
             await expect(steps).toContainText(homeScreen);
-            expect(await accessibilityViolations(page, ".sidebar")).toEqual([]);
+            expect(await accessibilityViolations(page, "main")).toEqual([]);
         });
     });
 
@@ -444,7 +449,7 @@ for (const language of languages) {
         page,
     }) => {
         await emulateEngine(page, "webkit");
-        await openWorkspace(page, language);
+        await openAccount(page, language);
         const steps = installSteps(page, language);
         await steps.locator("summary").click();
         await expect(steps).toContainText(dock);
@@ -455,15 +460,15 @@ test("a browser with neither the install event nor WebKit shows no install entry
     page,
 }) => {
     await emulateEngine(page, "gecko");
-    await openWorkspace(page);
-    await expect(page.locator(".sidebar")).not.toContainText("Install app");
+    await openAccount(page);
+    await expect(page.locator("main")).not.toContainText("Install app");
 });
 
 test("an installed window shows no install entry", async ({ page }) => {
     await standInDisplayMode(page, "standalone");
-    await openWorkspace(page);
+    await openAccount(page);
     await expect(
         page.getByRole("button", { name: "Sign out", exact: true }),
     ).toBeVisible();
-    await expect(page.locator(".sidebar")).not.toContainText("Install app");
+    await expect(page.locator("main")).not.toContainText("Install app");
 });

@@ -268,7 +268,9 @@ for (const [surface, mode, title] of [
         await page.goto("/app/w/1/plants/11/forecast/");
         await expect(page).toHaveTitle(/^Forecast · East array/);
         await page.evaluate(() => sessionStorage.removeItem("frameRepaired"));
-        await page.getByLabel("Language", { exact: true }).selectOption("tr");
+        language = "tr";
+        account.current = accountWith({ language_preference: "tr" });
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
         await expect(
             page.getByRole("button", { name: "Reload page / Sayfayı yenile" }),
         ).toBeVisible();
