@@ -134,7 +134,9 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
 
     fit_entered = threading.Event()
     sweep_finished = threading.Event()
-    errors: list[BaseException] = []
+    errors: list[Exception] = []
+    fit_seen: list[bool] = []
+    mark_cleared: list[bool] = []
     real_forecast = issue_mod.forecast
     triggered = False
 
@@ -154,7 +156,7 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
 
     def concurrent_save_and_sweep() -> None:
         try:
-            assert fit_entered.wait(timeout=10), "Timed out waiting for morning fit"
+            fit_seen.append(fit_entered.wait(timeout=10))
             start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
             inc = rp.outage(
                 start, None, recorded_at=save_at, effect="reduced_capacity", panels_mw=60.0
@@ -163,9 +165,9 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
             Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=save_at)
             reconcile_forecast_updates(sweep_at)
             rp.plant.refresh_from_db()
-            assert rp.plant.forecast_updates_dirty_since is None
+            mark_cleared.append(rp.plant.forecast_updates_dirty_since is None)
             rp.at(LIVE_SLOT)
-        except BaseException as exc:
+        except Exception as exc:
             errors.append(exc)
         finally:
             connections.close_all()
@@ -179,7 +181,10 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
             deliver_method_issue(job.pk)
     finally:
         worker.join(timeout=15)
+    assert not worker.is_alive()
     assert not errors, errors
+    assert fit_seen == [True]
+    assert mark_cleared == [True]
 
     issued = rp.issue_on(FIRST)
     assert issued.payloads is not None
@@ -212,7 +217,8 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
     job_b = pending_slot(rp_b.plant, LIVE_SLOT)
     fit_b = threading.Event()
     saved_b = threading.Event()
-    errors_b: list[BaseException] = []
+    errors_b: list[Exception] = []
+    fit_seen_b: list[bool] = []
     triggered_b = False
 
     def racing_forecast_b(version: str, inputs: MethodInput) -> MethodOutput:
@@ -226,7 +232,7 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
 
     def concurrent_save_only() -> None:
         try:
-            assert fit_b.wait(timeout=10), "Timed out waiting for morning fit B"
+            fit_seen_b.append(fit_b.wait(timeout=10))
             start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
             inc_b = rp_b.outage(
                 start, None, recorded_at=save_at, effect="reduced_capacity", panels_mw=60.0
@@ -234,7 +240,7 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
             IncidentRevision.objects.filter(incident=inc_b).update(created_at=save_at)
             Plant.objects.filter(pk=rp_b.plant.pk).update(forecast_updates_dirty_since=save_at)
             rp_b.at(LIVE_SLOT)
-        except BaseException as exc:
+        except Exception as exc:
             errors_b.append(exc)
         finally:
             connections.close_all()
@@ -248,7 +254,9 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
             deliver_method_issue(job_b.pk)
     finally:
         worker_b.join(timeout=15)
+    assert not worker_b.is_alive()
     assert not errors_b, errors_b
+    assert fit_seen_b == [True]
     rp_b.at(after_publish)
     reconcile_forecast_updates(after_publish)
     state_b = ForecastUpdateState.objects.get(plant=rp_b.plant, call_scope="ahead")
@@ -669,7 +677,8 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
     active_fits = 0
     max_concurrent_fits = 0
     fit_lock = threading.Lock()
-    worker2_errors: list[BaseException] = []
+    worker2_errors: list[Exception] = []
+    lease_seen: list[bool] = []
 
     def synchronized_forecast(version: str, inputs: MethodInput) -> MethodOutput:
         nonlocal active_fits, max_concurrent_fits
@@ -687,10 +696,10 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
 
     def run_second_worker() -> None:
         try:
-            assert in_fit.wait(timeout=10), "Timed out waiting for first worker to hold lease"
+            lease_seen.append(in_fit.wait(timeout=10))
             # Delayed delivery arrives on an independent DB connection while worker 1 is fitting.
             deliver_forecast_update(st2.pk, bypass_admission=False)
-        except BaseException as exc:
+        except Exception as exc:
             worker2_errors.append(exc)
         finally:
             connections.close_all()
@@ -706,7 +715,9 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
         finally:
             t.join(timeout=15)
 
+    assert not t.is_alive()
     assert not worker2_errors, worker2_errors
+    assert lease_seen == [True]
     assert max_concurrent_fits == 1
     assert not ForecastUpdateState.objects.filter(pk=st1.pk).exists()
     st2.refresh_from_db()
