@@ -166,6 +166,8 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
         raise RuntimeError("Scheduling was interrupted")
 
     monkeypatch.setattr(slots, "update_start", unavailable)
+    monkeypatch.setitem(connections["default"].settings_dict, "CONN_MAX_AGE", 0)
+    connections["default"].close()
     broker, dispatch = method_phase()
     first = dispatch()
     assert first == PhaseOutcome(published=3, error="method_plants_failed:1")
@@ -176,6 +178,52 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
         )
     assert Message.decode(broker.queues["method"].get_nowait()).args == (job.pk,)
     assert dispatch() == PhaseOutcome(published=3)
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_a_shadow_plant_scheduling_failure_still_schedules_later_plants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts import slots
+    from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
+
+    morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
+    shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
+    shadow_at = datetime(2026, 12, 20, 10, 20, tzinfo=UTC)
+
+    system, _ = make_plant(monkeypatch)
+    failing = enrolled_plant(system, monkeypatch)
+    following = enrolled_plant(system, monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
+    for plant in (failing, following):
+        MethodSlotJob.objects.create(
+            plant=plant,
+            slot_at=morning_ref,
+            phase=SlotPhase.WINDOW,
+            available_at=morning_ref,
+            status=SlotStatus.SUCCEEDED,
+            finished_at=morning_ref + timedelta(minutes=5),
+        )
+    monkeypatch.setattr(timezone, "now", lambda: shadow_at)
+    original_update_start = slots.update_start
+
+    def unavailable_for_first(region: Region) -> datetime | None:
+        if region.pk == failing.region_id:
+            raise RuntimeError("Shadow scheduling was interrupted")
+        return original_update_start(region)
+
+    monkeypatch.setattr(slots, "update_start", unavailable_for_first)
+    monkeypatch.setitem(connections["default"].settings_dict, "CONN_MAX_AGE", 0)
+    connections["default"].close()
+    _, dispatch = method_phase()
+    first = dispatch()
+    assert first.error == "method_shadow_failed:1"
+    assert list(
+        MethodSlotJob.objects.filter(phase=SlotPhase.SHADOW, slot_at=shadow_slot).values_list(
+            "plant_id", flat=True
+        )
+    ) == [following.pk]
+    assert dispatch().error == ""
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
