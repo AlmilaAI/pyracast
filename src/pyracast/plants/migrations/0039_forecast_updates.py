@@ -4,11 +4,24 @@ from typing import ClassVar
 
 import django.db.models.deletion
 import django.db.models.lookups
+from django.apps.registry import Apps
 from django.conf import settings
 from django.db import migrations, models
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+from django.utils import timezone
 
 import pyracast.db
 from pyracast.schema_objects import operations
+
+
+def mark_existing_forecasts(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    plant = apps.get_model("plants", "Plant")
+    plant.objects.using(schema_editor.connection.alias).filter(
+        region__deleted_at__isnull=True,
+        region__status="approved",
+        region__revision=models.F("region__approved_revision"),
+        forecast_updates_dirty_since__isnull=True,
+    ).update(forecast_updates_dirty_since=timezone.now())
 
 
 class Migration(migrations.Migration):
@@ -443,4 +456,5 @@ class Migration(migrations.Migration):
             ),
         ),
         *operations("plants", "0039_forecast_updates"),
+        migrations.RunPython(mark_existing_forecasts, migrations.RunPython.noop),
     ]

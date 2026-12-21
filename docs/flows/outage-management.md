@@ -43,6 +43,7 @@ is in [outage-detection.md](outage-detection.md).
   (or names the record if the first refresh cannot show it); later refreshes show only the current proposal.
   Returns default to today in plant time, and a partial outage starting today can first end tomorrow because
   it covers whole days.
+- The release marks active approved plants once so previously saved changes follow the same replay bounds.
 - Forecast-affecting outage and capacity writes stamp `Plant.forecast_updates_dirty_since` for zero-spend
   replay updates (`src/pyracast/method_forecasts/forecast_update_reconcile.py`); admin writes and inbox
   approvals return an updating-days receipt (`forecast_update`) instead of a morning cutoff. Writes or
