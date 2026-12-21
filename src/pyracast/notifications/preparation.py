@@ -14,6 +14,7 @@ from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
 from pyracast.irradiance import local_day_bounds
+from pyracast.json_transforms import KT
 from pyracast.notifications.forecast_updates import (
     safe_forecast_update_statuses,
     safe_forecast_update_waiting,
@@ -417,7 +418,7 @@ def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) ->
     prepared = list(
         NotificationDelivery.objects.filter(
             pk=delivery.pk, prepared_message__isnull=False
-        ).values_list("prepared_message__format", flat=True)[:1]
+        ).values_list(KT("prepared_message__format"), flat=True)[:1]
     )
     has_prepared = bool(prepared)
     if has_prepared and prepared[0] == PreparedMessageFormat.PLAIN:
