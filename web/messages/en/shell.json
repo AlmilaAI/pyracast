@@ -3,7 +3,9 @@
         "title": "Pyracast could not be opened",
         "retry": "Try again",
         "loading": "Loading…",
-        "savedFiguresUnchecked": "The figures kept on this device could not be checked. Try again."
+        "savedFiguresUnchecked": "The figures kept on this device could not be checked. Try again.",
+        "releaseReady": "A new version is ready.",
+        "releaseReload": "Reload"
     },
     "AppError": {
         "title": "This page could not be displayed",

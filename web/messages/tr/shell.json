@@ -3,7 +3,9 @@
         "title": "Pyracast açılamadı",
         "retry": "Tekrar dene",
         "loading": "Yükleniyor…",
-        "savedFiguresUnchecked": "Bu cihazda saklanan değerler kontrol edilemedi. Tekrar deneyin."
+        "savedFiguresUnchecked": "Bu cihazda saklanan değerler kontrol edilemedi. Tekrar deneyin.",
+        "releaseReady": "Yeni sürüm hazır.",
+        "releaseReload": "Yenile"
     },
     "AppError": {
         "title": "Bu sayfa görüntülenemedi",

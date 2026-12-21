@@ -44,6 +44,7 @@ import {
     useSavedFigures,
     useShownWorkspace,
 } from "@/features/saved/saved-figures";
+import { ReleaseNotice } from "@/features/session/release-notice";
 import { ReplaceDocument } from "@/features/session/replace-document";
 import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
 import { SupportWorkspace } from "./support-workspace";
@@ -416,6 +417,7 @@ function Shell({
                 </div>
             </aside>
             <div className="main-wrap">
+                <ReleaseNotice />
                 <main
                     id="main"
                     tabIndex={-1}
