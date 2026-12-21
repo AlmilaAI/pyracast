@@ -28,11 +28,13 @@ MAILS: dict[str, dict[str, Any]] = {
     },
     "mail/test_message.html": {},
     "mail/workspace_invitation.html": {
+        "subject": "You are invited to Tenant",
         "workspace": "Tenant",
+        "inviter": "Alex",
         "email": "guest@example.com",
         "action_url": URL,
-        "role": "Member",
-        "expires": "2 Dec 2026, 15:00 (UTC+3)",
+        "role": "Workspace administrator",
+        "expires": "2 Dec 2026, 15:00",
     },
     "notifications/workspace_event.html": {
         "title": "Plant removed",
@@ -41,21 +43,27 @@ MAILS: dict[str, dict[str, Any]] = {
         "next_step": "Restore it.",
         "action_url": URL,
         "action_label": "Open workspace",
-        "footer": "Footer",
     },
     "notifications/forecast.html": {
         "subject": "Plant: forecast for Thu 26 Nov",
+        "preheader": "Tomorrow: 1.00 MWh",
         "kind": "Generation forecast",
         "plant": "Plant",
         "days": [
-            {"word": "Tomorrow", "date": "Thu 26 Nov 2026", "value": "1.00", "notes": ["Note"]},
+            {
+                "word": "Tomorrow",
+                "date": "Thu 26 Nov 2026",
+                "value": "1.00",
+                "notes": ["Note"],
+                "hours": [("10:00", "1.000")],
+            },
             {"word": "Today", "date": "Wed 25 Nov 2026", "value": "", "gap": "Gap", "notes": []},
         ],
+        "hour_label": "Hour",
         "unit": "MWh",
-        "stale": "Newer forecast data was not available.",
-        "data_line": "Forecast data: 25 Nov 2026, 16:02 (UTC+3)",
-        "attachment_line": "Hourly values are in the attached Excel file.",
-        "due_line": "This email was due at 10:00 (UTC+3).",
+        "stale": "The forecast could not be updated.",
+        "stale_time": "Last update: 25 Nov 2026, 16:02",
+        "due_line": "Sent late (due at 10:00).",
         "action_label": "Open forecast in Pyracast",
         "url": URL,
         "footer": "Footer",
@@ -209,6 +217,10 @@ def in_head(node: Node) -> bool:
     return any(each.tag == "head" for each in node.lineage())
 
 
+def is_preheader(node: Node) -> bool:
+    return any("mail-preheader" in each.classes for each in node.lineage())
+
+
 def conceals(node: Node) -> bool:
     style = node.style
     return (
@@ -272,7 +284,11 @@ def test_in_dark_mode_every_dark_rule_wins_over_the_inline_colours(template: str
 def test_every_visible_text_is_readable_on_its_background(template: str, dark: bool) -> None:
     html = render_to_string(template, MAILS[template])
     rules = dark_rules(html) if dark else []
-    texts = [node for node in Tree(html).nodes if node.text and not in_head(node)]
+    texts = [
+        node
+        for node in Tree(html).nodes
+        if node.text and not in_head(node) and not is_preheader(node)
+    ]
     assert texts
     for node in texts:
         pair = shown(node, "background-color", rules), shown(node, "color", rules)
@@ -309,16 +325,26 @@ def test_the_dark_rules_reach_the_code_the_notice_text_and_the_button_link() -> 
 def test_no_mail_carries_hidden_text_or_invisible_filler(template: str) -> None:
     html = render_to_string(template, MAILS[template])
     nodes = Tree(html).nodes
+    preheaders = [node for node in nodes if "mail-preheader" in node.classes]
+    if template == "notifications/forecast.html":
+        assert len(preheaders) == 1
+        assert preheaders[0].attributes.get("aria-hidden") == "true"
+    else:
+        assert preheaders == []
     hiding = [
         node.attributes
         for node in nodes
-        if any(node.style.get(prop) == value for prop, value in HIDING.items())
+        if not is_preheader(node)
+        and any(node.style.get(prop) == value for prop, value in HIDING.items())
     ]
     assert hiding == []
     concealed = [
         node.attributes
         for node in nodes
-        if node.text and not in_head(node) and any(map(conceals, node.lineage()))
+        if node.text
+        and not in_head(node)
+        and not is_preheader(node)
+        and any(map(conceals, node.lineage()))
     ]
     assert concealed == []
     assert FILLERS.isdisjoint(unescape(html))

@@ -22,7 +22,8 @@ from pyracast.accounts.models import (
     WorkspaceAdminChange,
     WorkspaceRole,
 )
-from pyracast.notifications.links import plant_url, workspace_url
+from pyracast.notifications.links import plant_url, reminders_url, workspace_url
+from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus, purge_due_of
 from pyracast.regions.review import REVIEW_DECISIONS
@@ -30,31 +31,23 @@ from pyracast.regions.review import REVIEW_DECISIONS
 if TYPE_CHECKING:
     from django_stubs_ext import StrPromise
 
-FOOTER = _("Email about the workspace %(workspace)s, sent to the people with a role in it.")
-
 
 @dataclass(frozen=True)
 class ReviewText:
     subject: StrPromise
-    sentence: StrPromise
-    time_label: StrPromise
+    sentence: StrPromise | None = None
     next_step: StrPromise | None = None
 
 
 REVIEW_TEXTS = {
-    AuditAction.REGION_APPROVED: ReviewText(
-        _("%(plant)s is approved"), _("Pyracast approved the plant."), _("Approved at")
-    ),
+    AuditAction.REGION_APPROVED: ReviewText(_("%(plant)s is approved")),
     AuditAction.REGION_REJECTED: ReviewText(
         _("%(plant)s was not approved"),
-        _("Pyracast did not approve the plant."),
-        _("Decided at"),
-        _("Correct the details and send the plant for approval again."),
+        next_step=_("Correct the details and send the plant for approval again."),
     ),
     AuditAction.REGION_SUSPENDED: ReviewText(
         _("%(plant)s is suspended"),
-        _("Pyracast suspended the plant. Forecasts and forecast emails for it are stopped."),
-        _("Suspended at"),
+        _("Forecasts and forecast emails for the plant are stopped."),
     ),
 }
 
@@ -62,7 +55,6 @@ REVIEW_TEXTS = {
 @dataclass(frozen=True)
 class EventMessage:
     tenant_id: int
-    workspace: str
     subject: str
     sentence: str
     action_label: str
@@ -80,8 +72,8 @@ def plant_time(moment: datetime, region: Region) -> str:
     return mail_time(moment, ZoneInfo(region.timezone))
 
 
-def _plant_details(plant: str, region: Region) -> tuple[tuple[str, str], ...]:
-    return (str(_("Plant")), plant), (str(_("Workspace")), region.tenant.name)
+def _plant_details(region: Region) -> tuple[tuple[str, str], ...]:
+    return ((str(_("Workspace")), region.tenant.name),)
 
 
 REVIEW_SUBJECTS: dict[str, tuple[AuditAction, RegionStatus]] = {
@@ -135,19 +127,28 @@ def _review(mail: OutboundMail) -> EventMessage | None:
         return None
     text = REVIEW_TEXTS[action]
     reason = str(event.details.get("reason", ""))
+    setup_email = (
+        action == AuditAction.REGION_APPROVED
+        and not ReminderSchedule.objects.filter(region=region, enabled=True).exists()
+    )
+    action_label = str(_("Set up the forecast email")) if setup_email else str(_("Open plant"))
+    action_url = reminders_url(region) if setup_email else plant_url(region)
+    next_step = (
+        str(_("Choose who receives the forecast email and when."))
+        if setup_email
+        else str(text.next_step or "")
+    )
     return EventMessage(
         region.tenant_id,
-        region.tenant.name,
         text.subject % {"plant": plant},
-        str(text.sentence),
-        str(_("Open plant")),
-        plant_url(region),
+        str(text.sentence or ""),
+        action_label,
+        action_url,
         (
-            *_plant_details(plant, region),
-            (str(text.time_label), plant_time(event.created_at, region)),
+            *_plant_details(region),
             *(((str(_("Reason")), reason),) if reason else ()),
         ),
-        str(text.next_step or ""),
+        next_step,
     )
 
 
@@ -163,7 +164,6 @@ def _role(mail: OutboundMail, *, assigned: bool) -> EventMessage | None:
     if assigned:
         return EventMessage(
             change.tenant_id,
-            change.tenant.name,
             _("You are now the workspace administrator of %(workspace)s") % values,
             str(
                 _(
@@ -176,7 +176,6 @@ def _role(mail: OutboundMail, *, assigned: bool) -> EventMessage | None:
         )
     return EventMessage(
         change.tenant_id,
-        change.tenant.name,
         _("You are no longer the workspace administrator of %(workspace)s") % values,
         str(
             _(
@@ -205,13 +204,12 @@ def _purge_warning(mail: OutboundMail) -> EventMessage | None:
         return None
     return EventMessage(
         region.tenant_id,
-        region.tenant.name,
         _("%(plant)s will be deleted permanently") % {"plant": plant},
         str(_("The plant is in the recycle bin.")),
         str(_("Open recycle bin")),
         workspace_url(region.tenant_id, "trash/"),
         (
-            *_plant_details(plant, region),
+            *_plant_details(region),
             (str(_("Deleted at")), plant_time(region.deleted_at, region)),
             # The warning expires when the purge is due.
             (str(_("Deleted permanently at")), plant_time(mail.expires_at, region)),
@@ -268,7 +266,6 @@ def compose_event_mail(mail: OutboundMail) -> EmailMultiAlternatives | OutboundM
             "next_step": message.next_step,
             "action_label": message.action_label,
             "action_url": message.action_url,
-            "footer": FOOTER % {"workspace": message.workspace},
         }
         email = EmailMultiAlternatives(
             " ".join(message.subject.split()),

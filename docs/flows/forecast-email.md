@@ -42,14 +42,17 @@ Daily recipients and timing (`src/pyracast/notifications/`).
   Pending or failed updates add a compact note (`Updating` / `Could not update. Showing the forecast as of
   ...`) to text, HTML and workbook; update-reader faults log, skip waiting, and degrade only that day's
   status without dropping figures.
-- Subject and body name plant and workspace, adding the plant number only on duplicate shortened workspace
-  names (ignoring case and binned plants); filenames and workbooks always include both numbers.
-- Each day states its assumed state and recorded capacity, limit, meter point and history; workbooks combine
-  identical notes. Non-resting open partial losses get one record-true prompt (no titles, notes or station
-  numbers) and an Outages link; an arrived expected return day adds only that day. Damaged evidence logs a
-  fault and omits affected text; other non-database prompt errors log `notification_open_loss_prompt_failed`
-  and omit prompts. Composition follows `forecast_interval_minutes` (default `60`), freezes it in
-  `prepared_message["report_context"]`, adds `15-minute values` for quarter days, and notes incomplete days.
+- Subject, body and workbook header name plant and workspace (the attachment filename names the plant),
+  adding the plant number only on duplicate shortened workspace names (ignoring case and binned plants).
+- The body lists tomorrow's positive daylight hours (hourly even on 15-minute plants) with the figure in
+  force and a hidden preheader carrying tomorrow's total; the Excel workbook puts tomorrow first. Stale
+  mails note when the forecast was last updated; fresh mails omit data timestamps, per-day basis and
+  assumption notes. Non-resting open partial losses show one record-true counted-state question under
+  tomorrow's figure (no titles, notes or station numbers) and an Outages link; an arrived expected return
+  day adds only that day. Damaged evidence logs a fault and omits affected text; other non-database prompt
+  errors log `notification_open_loss_prompt_failed` and omit prompts. Composition follows
+  `forecast_interval_minutes` (default `60`), freezes it in `prepared_message["report_context"]`, adds
+  `15-minute values` in the workbook for quarter days, and notes incomplete days.
 - Prepared deliveries store durable figure identity (`method_issue`, `today_issue`, `*_version`,
   `*_overlay_revision_ids`, `*_served_minutes`, `*_update_status`) surviving retention trimming; `today_*`
   stay empty without an attachment. While proven unsent, retries and pre-transmit checks compare live state
