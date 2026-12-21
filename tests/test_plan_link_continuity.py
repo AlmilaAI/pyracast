@@ -1,5 +1,5 @@
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from typing import Any
@@ -14,6 +14,7 @@ from django.urls import reverse
 from pyracast import schema_objects
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.epias import EpiasError
 from pyracast.metering.models import (
     EpiasConnectionRevision,
@@ -284,15 +285,17 @@ def test_daily_collection_uses_the_dated_organization_of_an_unchanged_unit(
 
 
 def _assert_plan_kept_without_difference(world: PlanLinkWorld, member: User, day: date) -> None:
-    kept = world.comparison(member)[day]
-    assert kept is not None
-    assert (kept["planned_energy_mwh"], kept["measurement_basis_matches"]) == (
-        float(planned_noon(day)),
-        False,
+    from pyracast.metering.official_schedules import official_schedule_hours
+
+    day_start = market_time(day, 0)
+    stored_hours = official_schedule_hours(
+        world.plant, day_start, day_start + timedelta(days=1), known_by=NOW
     )
-    assert kept["plan_error_mwh"] is None
-    planned = float(planned_noon(day))
-    assert world.workbook_plans(member)[day] == WorkbookPlanDay(planned, None, (planned, None))
+    noon = next(h for h in stored_hours if h.interval_start == market_time(day, 12))
+    assert float(noon.planned_mwh) == float(planned_noon(day))
+    assert noon.matches_meter is False
+    assert world.comparison(member)[day] is None
+    assert world.workbook_plans(member)[day] == WorkbookPlanDay(None, None, None)
 
 
 @pytest.mark.parametrize("discovered", [False, True], ids=["unchecked", "checked"])
@@ -1267,13 +1270,17 @@ def test_p16_removed_code_keeps_plan_comparison_and_unconnected_manual_link_comp
         f"/api/tenants/{manual_sys.tenant.pk}/regions/{manual_sys.region.pk}"
         f"/plants/{manual_plant.pk}/performance/",
         {
-            "plan_source": "first_kgup",
             "start_date": FIRST_DAY.isoformat(),
             "end_date": FIRST_DAY.isoformat(),
         },
     )
     assert perf.status_code == 200, perf.content
-    assert perf.json()["days"][0]["plan_comparison"]["plan_error_mwh"] == expected_diff
+    noon = next(
+        row
+        for row in perf.json()["days"][0]["hours"]
+        if datetime.fromisoformat(row["start"]).astimezone(MARKET_ZONE).hour == 12
+    )
+    assert noon["planned_energy_mwh"] - noon["actual_energy_mwh"] == expected_diff
 
 
 def test_manual_plan_links_accept_null_blank_and_valid_plant_eic_values(

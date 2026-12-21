@@ -263,10 +263,14 @@ def test_timely_elapsed_full_stop_matches_late_full_stop_with_daylight_overlay_a
         ]
         assert stopped_hours
         for h in stopped_hours:
+            assert h["outage"] is True
             assert h["scored"] is False
-            assert h["error_mwh"] is None
-        assert day["matched_intervals"] == len(day["hours"]) - len(stopped_hours)
-    assert comp_timely["days"][0]["interval_mae_mw"] == comp_late["days"][0]["interval_mae_mw"]
+            assert h["forecast_error_mwh"] is None
+        assert day["compared_intervals"] == len(day["hours"]) - len(stopped_hours)
+    assert (
+        comp_timely["days"][0]["forecast_error_average_mwh"]
+        == comp_late["days"][0]["forecast_error_average_mwh"]
+    )
 
     # No version written for full-stop overlay-only outages.
     try:

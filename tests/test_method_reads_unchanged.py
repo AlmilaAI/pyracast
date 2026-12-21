@@ -11,7 +11,15 @@ SERIES_REFERENCE = re.compile(
     r"published_series(?:_by_day)?|publication_history)\b",
     re.IGNORECASE,
 )
-RETIRED_SELECTORS = {"MethodDay", "method_day", "method_days", "day_issue"}
+RETIRED_SELECTORS = {
+    "MethodDay",
+    "method_day",
+    "method_days",
+    "day_issue",
+    "retrospective_days",
+    "plans_with_issue_ids",
+    "official_plan_issue_ids",
+}
 CUSTOMER_READ_MODULES = {
     "plants/history.py",
     "plants/plant_days.py",
@@ -72,29 +80,21 @@ def _retired_forecast_references(relative: Path, source: str) -> set[str]:
     customer_read = module in CUSTOMER_READ_MODULES
     names = LEGACY_READ_SYMBOLS if customer_read else set()
     retired = set() if "migrations" in relative.parts else RETIRED_SELECTORS
-    if module != "plants/issued_forecasts.py":
-        retired = retired | {"retrospective_days"}
-        names = names | {"retrospective_days"}
+    retired_calls = (
+        {"retrospective_days", "plans_with_issue_ids", "official_plan_issue_ids"}
+        if "migrations" not in relative.parts
+        else set()
+    )
+    names = names | retired_calls
     tree = ast.parse(source, filename=str(relative))
-    estimate_imports = {
-        alias
-        for node in tree.body
-        if module == "plants/history.py"
-        and isinstance(node, ast.ImportFrom)
-        and node.level == 0
-        and node.module == "pyracast.plants.issued_forecasts"
-        for alias in node.names
-        if alias.name == "retrospective_days" and alias.asname is None
-    }
-    load_names = names - {"retrospective_days"} if estimate_imports else names
     forbidden = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             forbidden.update({node.name} & retired)
-        elif isinstance(node, ast.alias) and node not in estimate_imports:
+        elif isinstance(node, ast.alias):
             forbidden.update({node.name.rsplit(".", 1)[-1]} & retired)
         elif isinstance(node, ast.Name):
-            forbidden.update({node.id} & (load_names if isinstance(node.ctx, ast.Load) else names))
+            forbidden.update({node.id} & names)
         elif isinstance(node, ast.Attribute):
             forbidden.update({node.attr} & names)
         elif customer_read and isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -141,6 +141,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
     model_symbols = models | {"MethodIssueOrigin"}
     selectors = {
         "chosen_days",
+        "chosen_retrospective_day",
         "comparison_issues_by_id",
         "issue_options",
         "issues_by_id",
@@ -148,8 +149,6 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "issue_is_stale",
         "latest_current_issue_at",
         "plan_replay_issues",
-        "plans_with_issue_ids",
-        "retrospective_days",
         "retrospective_options",
     }
     selector_modules = {"issued_forecasts", "issue_choice"}
@@ -158,8 +157,8 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "plants/history.py": {
             "issue_choice",
             "chosen_days",
+            "chosen_retrospective_day",
             "issued_forecasts",
-            "retrospective_days",
         },
         "plants/issue_choice.py": {
             "MethodIssue",
@@ -169,13 +168,6 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         },
         "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
         "plants/comparison_figure.py": {"MethodIssue", "MethodIssueOrigin"},
-        "plants/plan_comparison.py": {
-            "MethodIssue",
-            "MethodIssueOrigin",
-            "comparison_issues_by_id",
-            "issued_forecasts",
-            "plans_with_issue_ids",
-        },
         replay: {"MethodIssue", "issued_forecasts", "plan_replay_issues"},
         "plants/performance.py": {
             "MethodIssue",
@@ -237,10 +229,18 @@ def test_customer_reads_and_forecast_email_use_only_the_shared_forecast_selector
     assert violations == {}
 
 
-@pytest.mark.parametrize("module", ["plants/plan_comparison.py", "method_forecasts/plan_replay.py"])
-def test_plan_comparison_modules_cannot_query_method_issues_directly(module: str) -> None:
+@pytest.mark.parametrize(
+    ("module", "expected"),
+    [
+        ("plants/plan_comparison.py", {"MethodIssue", "MethodIssue.objects"}),
+        ("method_forecasts/plan_replay.py", {"MethodIssue.objects"}),
+    ],
+)
+def test_plan_comparison_modules_cannot_query_method_issues_directly(
+    module: str, expected: set[str]
+) -> None:
     direct_read = "from pyracast.plants.models import MethodIssue\nMethodIssue.objects.all()"
-    assert _unexpected_forecast_reads(Path(module), direct_read) == {"MethodIssue.objects"}
+    assert _unexpected_forecast_reads(Path(module), direct_read) == expected
 
 
 def _unguarded_method_issue_queries(source: str) -> list[int]:
@@ -347,9 +347,14 @@ def test_forecast_read_scans_detect_forbidden_references(
     assert expected in detector(Path(path), source)
 
 
-def test_the_day_forecast_read_can_use_the_shared_estimate_selector() -> None:
-    source = "from pyracast.plants.issued_forecasts import retrospective_days\nretrospective_days()"
-    assert _retired_forecast_references(Path("plants/history.py"), source) == set()
+def test_the_day_forecast_read_uses_the_shared_estimate_selector() -> None:
+    selector = re.compile(r"\bchosen_retrospective_day\b")
+    readers = {
+        source.relative_to(PACKAGE).as_posix()
+        for source in PACKAGE.rglob("*.py")
+        if selector.search(source.read_text(encoding="utf-8"))
+    }
+    assert readers == {"plants/issue_choice.py", "plants/history.py"}
 
 
 FORECAST_EMAIL_COMPOSITION = {
@@ -487,13 +492,3 @@ def test_notifications_do_not_use_the_customer_forecast_choice() -> None:
                 imports.add(node.module)
                 imports.update(f"{node.module}.{alias.name}" for alias in node.names)
         assert not {name.removeprefix("pyracast.") for name in imports} & forbidden, source
-
-
-def test_only_the_day_forecast_read_uses_the_past_estimate_selector() -> None:
-    selector = re.compile(r"\bretrospective_days\b")
-    readers = {
-        source.relative_to(PACKAGE).as_posix()
-        for source in PACKAGE.rglob("*.py")
-        if selector.search(source.read_text(encoding="utf-8"))
-    }
-    assert readers == {"plants/issued_forecasts.py", "plants/history.py"}

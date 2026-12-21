@@ -1166,15 +1166,6 @@ export interface components {
             | "provider_secret_rotated"
             | "provider_cooldown_cleared";
         /**
-         * @description * `available` - available
-         *     * `missing_mapping` - missing_mapping
-         *     * `missing_plan` - missing_plan
-         *     * `not_applicable` - not_applicable
-         * @enum {string}
-         */
-        AvailabilityEnum:
-            "available" | "missing_mapping" | "missing_plan" | "not_applicable";
-        /**
          * @description * `add` - add
          *     * `correct` - correct
          *     * `revoke` - revoke
@@ -1520,24 +1511,17 @@ export interface components {
         CollectionJobStatusEnum:
             "pending" | "running" | "retry" | "succeeded" | "failed" | "stale";
         /**
-         * @description * `forecast` - forecast
-         *     * `plan` - plan
-         *     * `equal` - equal
-         * @enum {string}
-         */
-        ComparisonCloserEnum: "forecast" | "plan" | "equal";
-        /**
          * @description * `15` - 15
          *     * `60` - 60
          * @enum {integer}
          */
         ComparisonIntervalMinutesEnum: 15 | 60;
-        ComparisonVerdictOutput: {
-            closer: components["schemas"]["ComparisonCloserEnum"];
-            /** Format: double */
-            margin_mwh: number;
-            error_reduction_percent: number | null;
-        };
+        /**
+         * @description * `forecast` - forecast
+         *     * `plan` - plan
+         * @enum {string}
+         */
+        ComparisonSideEnum: "forecast" | "plan";
         ConfigurationOutput: {
             readonly id: number;
             /** Technical details revision */
@@ -1905,26 +1889,6 @@ export interface components {
             | "plant_edit_blocked"
             | "unapproved_workspace_limit"
             | "outage_update_confirmation_required";
-        ForecastBasisOutput: {
-            /** Format: double */
-            panel_capacity_mwp: number;
-            /** Format: double */
-            limit_mw: number | null;
-            limit_kind:
-                | (
-                      | components["schemas"]["LimitKindEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
-            /** Format: date */
-            history_from: string | null;
-            /** Format: date */
-            history_through: string | null;
-            meter_days: number | null;
-            simulated: boolean;
-            configuration_assumed: boolean | null;
-        };
         ForecastDayBasisOutput: {
             /** Format: double */
             panel_capacity_mwp: number;
@@ -2968,68 +2932,78 @@ export interface components {
             | "several_directions"
             | "not_sure";
         PerformanceDay: {
-            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
             /** Format: date */
             date: string;
-            status: components["schemas"]["PerformanceDayStatusEnum"];
             reason:
                 | (
                       | components["schemas"]["PerformanceDayReasonEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            issue?: components["schemas"]["IssueOutput"] | null;
             /** Format: date-time */
             forecast_slot_at: string | null;
-            comparison_interval_minutes: components["schemas"]["ComparisonIntervalMinutesEnum"];
-            /** Format: double */
-            measured_energy_mwh: number | null;
-            /** Format: double */
-            predicted_energy_mwh: number | null;
-            /** Format: double */
-            error_mwh: number | null;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
-            matched_intervals: number;
+            plan_state: components["schemas"]["PlanComparisonStateEnum"];
+            compared_intervals: number;
             /** Format: double */
-            interval_mae_mw: number | null;
+            forecast_error_total_mwh: number | null;
+            /** Format: double */
+            forecast_error_average_mwh: number | null;
+            /** Format: double */
+            plan_error_total_mwh: number | null;
+            /** Format: double */
+            plan_error_average_mwh: number | null;
+            lower_error:
+                | (
+                      | components["schemas"]["ComparisonSideEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             hours: components["schemas"]["PerformanceHour"][];
-            plan_comparison:
-                components["schemas"]["PlanComparisonDayOutput"] | null;
         };
         /**
          * @description * `forecast_not_available` - Forecast Not Available
          *     * `no_forecast_at_time` - No Forecast At Time
+         *     * `no_forecast_before_1530` - No Forecast Before 1530
          *     * `invalid_forecast_data` - Invalid Forecast Data
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
          *     * `production_not_in_yet` - Production Not In Yet
          *     * `outage_impact_unknown` - Outage Impact Unknown
+         *     * `full_outage` - Full Outage
          * @enum {string}
          */
         PerformanceDayReasonEnum:
             | "forecast_not_available"
             | "no_forecast_at_time"
+            | "no_forecast_before_1530"
             | "invalid_forecast_data"
             | "incomplete_or_invalid_day"
             | "production_not_in_yet"
-            | "outage_impact_unknown";
-        /**
-         * @description * `matched` - matched
-         *     * `missing` - missing
-         * @enum {string}
-         */
-        PerformanceDayStatusEnum: "matched" | "missing";
+            | "outage_impact_unknown"
+            | "full_outage";
         PerformanceHour: {
             /** Format: date-time */
             start: string;
             /** Format: date-time */
             end: string;
             /** Format: double */
-            measured_energy_mwh: number | null;
+            actual_energy_mwh: number | null;
             /** Format: double */
-            predicted_energy_mwh: number | null;
+            forecast_energy_mwh: number | null;
             /** Format: double */
-            error_mwh: number | null;
+            planned_energy_mwh: number | null;
+            /** Format: double */
+            forecast_error_mwh: number | null;
+            /** Format: double */
+            plan_error_mwh: number | null;
+            lower_error:
+                | (
+                      | components["schemas"]["ComparisonSideEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             provisional_production: boolean;
+            outage: boolean;
             scored: boolean;
         };
         PerformanceOutput: {
@@ -3049,163 +3023,35 @@ export interface components {
             forecast_time: string | null;
             comparison_interval_minutes: components["schemas"]["ComparisonIntervalMinutesEnum"];
             requested_days: number;
-            matched_days: number;
+            compared_days: number;
+            compared_intervals: number;
+            plan_state: components["schemas"]["PlanComparisonStateEnum"];
+            all_provisional: boolean;
             /** Format: double */
-            daily_mae_mwh: number | null;
-            matched_intervals: number;
-            /**
-             * Format: double
-             * @description Mean absolute power error over compared daylight intervals.
-             */
-            interval_mae_mw: number | null;
-            plan_comparison: components["schemas"]["PlanComparisonOutput"];
+            forecast_error_total_mwh: number | null;
+            /** Format: double */
+            forecast_error_average_mwh: number | null;
+            /** Format: double */
+            plan_error_total_mwh: number | null;
+            /** Format: double */
+            plan_error_average_mwh: number | null;
+            lower_error:
+                | (
+                      | components["schemas"]["ComparisonSideEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             display_units: components["schemas"]["DisplayUnitsOutput"];
             days: components["schemas"]["PerformanceDay"][];
         };
-        PlanComparisonDayOutput: {
-            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
-            source: components["schemas"]["SourceEnum"];
-            measurement_basis:
-                | (
-                      | components["schemas"]["MeasurementBasisEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            measurement_basis_matches: boolean;
-            /** Format: date-time */
-            decision_at: string | null;
-            /** Format: date-time */
-            comparison_cutoff_at: string;
-            /** Format: date-time */
-            forecast_slot_at: string | null;
-            /** Format: date-time */
-            forecast_issued_at: string | null;
-            /** Format: date-time */
-            forecast_calculated_at: string | null;
-            forecast_configuration_assumed: boolean | null;
-            planned_hours: number;
-            matched_hours: number;
-            /** Format: double */
-            planned_energy_mwh: number | null;
-            /** Format: double */
-            plan_error_mwh: number | null;
-            /** Format: double */
-            plan_hourly_mae_mwh: number | null;
-            /** Format: double */
-            forecast_hourly_mae_mwh: number | null;
-            hourly_verdict:
-                components["schemas"]["ComparisonVerdictOutput"] | null;
-            daily_verdict:
-                components["schemas"]["ComparisonVerdictOutput"] | null;
-            hours: components["schemas"]["PlanComparisonHourOutput"][];
-        };
-        PlanComparisonHourOutput: {
-            /** Format: date-time */
-            start: string;
-            /** Format: date-time */
-            end: string;
-            /** Format: double */
-            planned_energy_mwh: number;
-            /** Format: double */
-            forecast_energy_mwh: number | null;
-            /** Format: double */
-            actual_energy_mwh: number | null;
-            /** Format: double */
-            plan_error_mwh: number | null;
-            /** Format: double */
-            forecast_error_mwh: number | null;
-            closer:
-                | (
-                      | components["schemas"]["ComparisonCloserEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            provisional_production: boolean;
-            scored: boolean;
-            plan_cost: string | null;
-            pyracast_cost: string | null;
-            savings: string | null;
-            currency: string | null;
-        };
-        PlanComparisonOutput: {
-            mode: components["schemas"]["PlanComparisonOutputModeEnum"];
-            source: components["schemas"]["SourceEnum"];
-            availability: components["schemas"]["AvailabilityEnum"];
-            live_forecast_days: number;
-            historical_forecast_days: number;
-            historical_assumed_days: number;
-            incompatible_plan_days: number;
-            matched_hours: number;
-            planned_hours: number;
-            provisional_hours: number;
-            compared_hour_days: number;
-            forecast_closer_days: number;
-            plan_closer_days: number;
-            equal_days: number;
-            compared_plan_days: number;
-            /** Format: double */
-            plan_daily_mae_mwh: number | null;
-            /** Format: double */
-            forecast_daily_mae_mwh: number | null;
-            /** Format: double */
-            plan_hourly_mae_mwh: number | null;
-            /** Format: double */
-            forecast_hourly_mae_mwh: number | null;
-            /** Format: double */
-            plan_hourly_error_sum_mwh: number | null;
-            /** Format: double */
-            forecast_hourly_error_sum_mwh: number | null;
-            hourly_verdict:
-                components["schemas"]["ComparisonVerdictOutput"] | null;
-            hourly_total_verdict:
-                components["schemas"]["ComparisonVerdictOutput"] | null;
-            daily_verdict:
-                components["schemas"]["ComparisonVerdictOutput"] | null;
-            financial_scenario:
-                components["schemas"]["PlanFinancialScenarioOutput"] | null;
-        };
         /**
-         * @description * `live` - live
-         *     * `historical` - historical
-         *     * `automatic` - automatic
+         * @description * `none` - none
+         *     * `paired` - paired
+         *     * `missing` - missing
+         *     * `late` - late
          * @enum {string}
          */
-        PlanComparisonOutputModeEnum: "live" | "historical" | "automatic";
-        PlanFinancialScenarioOutput: {
-            status: components["schemas"]["PlanFinancialScenarioOutputStatusEnum"];
-            reason:
-                | (
-                      | components["schemas"]["PlanFinancialScenarioOutputReasonEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            currency: string | null;
-            matched_hours: number;
-            priced_hours: number;
-            plan_cost: string | null;
-            pyracast_cost: string | null;
-            savings: string | null;
-        };
-        /**
-         * @description * `no_matched_hours` - no_matched_hours
-         *     * `missing_costs` - missing_costs
-         *     * `mixed_currencies` - mixed_currencies
-         *     * `unsupported_basis` - unsupported_basis
-         *     * `out_of_range` - out_of_range
-         * @enum {string}
-         */
-        PlanFinancialScenarioOutputReasonEnum:
-            | "no_matched_hours"
-            | "missing_costs"
-            | "mixed_currencies"
-            | "unsupported_basis"
-            | "out_of_range";
-        /**
-         * @description * `available` - available
-         *     * `unavailable` - unavailable
-         * @enum {string}
-         */
-        PlanFinancialScenarioOutputStatusEnum: "available" | "unavailable";
+        PlanComparisonStateEnum: "none" | "paired" | "missing" | "late";
         PlantCodeConflict: {
             code: components["schemas"]["ErrorCode"];
             message: string;
@@ -4552,12 +4398,6 @@ export interface components {
          * @enum {string}
          */
         SnapshotSourceKindEnum: "forecast" | "estimated_actuals";
-        /**
-         * @description * `first_kgup` - first_kgup
-         *     * `company` - company
-         * @enum {string}
-         */
-        SourceEnum: "first_kgup" | "company";
         /**
          * @description * `earlier_entered` - earlier_entered
          *     * `meter` - meter
@@ -8276,17 +8116,6 @@ export interface operations {
             query?: {
                 end_date?: string;
                 forecast_time?: string;
-                /**
-                 * @description * `live` - live
-                 *     * `historical` - historical
-                 *     * `automatic` - automatic
-                 */
-                plan_mode?: "live" | "historical" | "automatic";
-                /**
-                 * @description * `first_kgup` - first_kgup
-                 *     * `company` - company
-                 */
-                plan_source?: "first_kgup" | "company";
                 start_date?: string;
             };
             header?: never;
@@ -8368,17 +8197,6 @@ export interface operations {
             query?: {
                 end_date?: string;
                 forecast_time?: string;
-                /**
-                 * @description * `live` - live
-                 *     * `historical` - historical
-                 *     * `automatic` - automatic
-                 */
-                plan_mode?: "live" | "historical" | "automatic";
-                /**
-                 * @description * `first_kgup` - first_kgup
-                 *     * `company` - company
-                 */
-                plan_source?: "first_kgup" | "company";
                 start_date?: string;
             };
             header?: never;

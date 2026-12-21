@@ -37,7 +37,6 @@ from pyracast.plants.issued_forecasts import (
     issue_options,
     issued_days,
     latest_current_issue_at,
-    plans_with_issue_ids,
 )
 from pyracast.plants.models import (
     ArrayPlacement,
@@ -182,7 +181,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         morning.plant.pk, (TODAY, TOMORROW, AFTER), known_by=known_at, today=TODAY
     )
     assert set(options) == {TODAY, TOMORROW, AFTER}
-    chosen = chosen_days(morning.plant, TODAY, AFTER, now=known_at, production=lambda _: None)
+    chosen = chosen_days(morning.plant, TODAY, AFTER, now=known_at)
     assert all(
         entry.issue is not None and entry.issue.version == "open-blend-v4"
         for entry in chosen.values()
@@ -209,9 +208,6 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         source_version="v1",
         recorded_by=morning.system.member,
     )
-    plans = plans_with_issue_ids(morning.plant, TOMORROW, TOMORROW, known_by=REFERENCE + 3 * HOUR)
-    assert len(plans) == 1
-    assert plans[0].live_issue_id == tomorrow_row.pk
 
     # Customer API JSON hides method version names.
     client = Client()
@@ -553,7 +549,7 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
         morning.plant.pk, (TODAY, TOMORROW, AFTER), known_by=known_at, today=TODAY
     )
     assert set(options) == {TODAY, TOMORROW, AFTER}
-    chosen = chosen_days(morning.plant, TODAY, AFTER, now=known_at, production=lambda _: None)
+    chosen = chosen_days(morning.plant, TODAY, AFTER, now=known_at)
     assert all(
         entry.issue is not None and entry.issue.version == "open-blend-v4"
         for entry in chosen.values()
@@ -579,9 +575,6 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
         source_version="v1",
         recorded_by=morning.system.member,
     )
-    plans = plans_with_issue_ids(morning.plant, TOMORROW, TOMORROW, known_by=REFERENCE + 3 * HOUR)
-    assert len(plans) == 1
-    assert plans[0].live_issue_id == tomorrow_row.pk
 
     client = Client()
     client.force_login(morning.system.member)

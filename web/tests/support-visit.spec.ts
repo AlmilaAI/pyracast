@@ -510,8 +510,10 @@ const parityScreens: ParityScreen[] = [
         name: "Comparison",
         path: `${site}production/?view=comparison`,
         ready: (language) =>
-            (language === "en" ? enForecast : trForecast).ForecastPerformance
-                .daily_values,
+            (language === "en"
+                ? enForecast
+                : trForecast
+            ).ForecastPerformance.days_heading.replace("{unit}", "MWh"),
     },
     {
         name: "Production",

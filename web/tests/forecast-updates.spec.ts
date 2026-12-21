@@ -14,6 +14,7 @@ import {
     tenantRow,
 } from "./support/workspace";
 import {
+    comparisonHour,
     forecastIssue,
     hourlyComparison,
     methodDate,
@@ -154,18 +155,26 @@ test.describe("Forecast update copy and offline contracts", () => {
         expect(trForecast.Forecast.updateFailed).toBe(
             "Güncellenemedi. {when} itibarıyla tahmin gösteriliyor.",
         );
-        expect(enForecast.ForecastPerformance.full_outage_unscored).toBe(
-            "Hours of a recorded full outage are not scored.",
+        expect(
+            enForecast.ForecastPerformance.full_outage_unscored,
+        ).toBeUndefined();
+        expect(
+            trForecast.ForecastPerformance.full_outage_unscored,
+        ).toBeUndefined();
+        expect(enForecast.ForecastPerformance.outage).toBe("Outage");
+        expect(trForecast.ForecastPerformance.outage).toBe("Kesinti");
+        expect(enForecast.ForecastPerformance.reasons.full_outage).toBe(
+            "Outage",
         );
-        expect(trForecast.ForecastPerformance.full_outage_unscored).toBe(
-            "Kayıtlı tam kesinti saatleri puanlanmaz.",
+        expect(trForecast.ForecastPerformance.reasons.full_outage).toBe(
+            "Kesinti",
         );
         expect(
             enForecast.ForecastPerformance.reasons.outage_impact_unknown,
-        ).toBe("Outage impact is unknown");
+        ).toBe("Outage effect unknown");
         expect(
             trForecast.ForecastPerformance.reasons.outage_impact_unknown,
-        ).toBe("Kesintinin üretime etkisi bilinmiyor");
+        ).toBe("Kesinti etkisi bilinmiyor");
         expect(enWorkspace.ForecastUpdates.largeUpdateConfirm).toBe(
             "This change updates the forecasts of {count, number} days from {first} to {last}.",
         );
@@ -346,7 +355,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(failedNotice).toBeVisible();
     });
 
-    test("comparison hides errors for unscored full-stop hours and renders unknown-effect reason", async ({
+    test("comparison marks outage hours inline without differences or explanation prose", async ({
         page,
     }) => {
         await mockHourlyComparison(page, "en", "viewer", () => {
@@ -357,34 +366,23 @@ test.describe("Forecast update copy and offline contracts", () => {
                 start_date: methodDate,
                 end_date: methodDate,
                 requested_days: 1,
-                matched_days: 0,
+                compared_days: 1,
+                compared_intervals: 1,
+                forecast_error_total_mwh: 1.0,
+                forecast_error_average_mwh: 1.0,
                 days: [
                     {
                         ...day,
-                        status: "missing",
-                        reason: "outage_impact_unknown",
-                        predicted_energy_mwh: null,
-                        error_mwh: null,
-                        matched_intervals: 1,
+                        reason: null,
+                        compared_intervals: 1,
+                        forecast_error_total_mwh: 1.0,
+                        forecast_error_average_mwh: 1.0,
                         hours: [
-                            {
-                                start: `${methodDate}T08:00:00Z`,
-                                end: `${methodDate}T09:00:00Z`,
-                                measured_energy_mwh: 1.5,
-                                predicted_energy_mwh: 0,
-                                error_mwh: null,
-                                provisional_production: false,
+                            comparisonHour(methodDate, 11, 0, 1.5, {
+                                outage: true,
                                 scored: false,
-                            },
-                            {
-                                start: `${methodDate}T09:00:00Z`,
-                                end: `${methodDate}T10:00:00Z`,
-                                measured_energy_mwh: 10.0,
-                                predicted_energy_mwh: 11.0,
-                                error_mwh: 1.0,
-                                provisional_production: false,
-                                scored: true,
-                            },
+                            }),
+                            comparisonHour(methodDate, 12, 11.0, 10.0),
                         ],
                     },
                 ],
@@ -395,25 +393,18 @@ test.describe("Forecast update copy and offline contracts", () => {
             `${plantPath}/production/?view=comparison&start=${methodDate}&end=${methodDate}`,
         );
         await expect(
-            page.getByText("Outage impact is unknown", { exact: true }),
-        ).toBeVisible();
-        await expect(
             page.getByText("Hours of a recorded full outage are not scored."),
         ).toHaveCount(0);
         const rows = page.locator(".comparison-hours tbody tr");
         await expect(rows.nth(0)).toContainText("0.000");
-        await expect(
-            rows.nth(0).locator(".comparison-hour-difference"),
-        ).toHaveCount(0);
-        await expect(
-            rows.nth(1).locator(".comparison-hour-difference"),
-        ).toHaveCount(1);
+        await expect(rows.nth(0).locator("td").last()).toHaveText("Outage");
+        await expect(rows.nth(1).locator("td").last()).toHaveText("+1.000");
     });
 
-    test("comparison explains unscored full outage hours under the table and gives admin outage help for unknown effect", async ({
+    test("comparison shows concise outage reasons without prose or admin help text", async ({
         page,
     }) => {
-        let mode: "full" | "unknown" | "unknown-full-day" = "full";
+        let mode: "full" | "unknown-full-day" = "full";
         await mockHourlyComparison(page, "en", "admin", () => {
             const base = hourlyComparison();
             const day = base.days.find((row) => row.date === methodDate)!;
@@ -422,38 +413,33 @@ test.describe("Forecast update copy and offline contracts", () => {
                 start_date: methodDate,
                 end_date: methodDate,
                 requested_days: 1,
-                matched_days: mode === "full" ? 1 : 0,
+                compared_days: mode === "full" ? 1 : 0,
+                compared_intervals: mode === "full" ? 1 : 0,
+                forecast_error_total_mwh: mode === "full" ? 1.0 : null,
+                forecast_error_average_mwh: mode === "full" ? 1.0 : null,
                 days: [
                     {
                         ...day,
-                        status: mode === "full" ? "matched" : "missing",
                         reason:
                             mode === "full" ? null : "outage_impact_unknown",
-                        predicted_energy_mwh: mode === "full" ? 11.0 : null,
-                        error_mwh: mode === "full" ? 1.0 : null,
-                        matched_intervals: mode === "unknown-full-day" ? 0 : 1,
+                        compared_intervals: mode === "full" ? 1 : 0,
+                        forecast_error_total_mwh: mode === "full" ? 1.0 : null,
+                        forecast_error_average_mwh:
+                            mode === "full" ? 1.0 : null,
                         hours:
                             mode === "unknown-full-day"
                                 ? []
                                 : [
-                                      {
-                                          start: `${methodDate}T08:00:00Z`,
-                                          end: `${methodDate}T09:00:00Z`,
-                                          measured_energy_mwh: 0.0,
-                                          predicted_energy_mwh: 0,
-                                          error_mwh: null,
-                                          provisional_production: false,
+                                      comparisonHour(methodDate, 11, 0, 0.0, {
+                                          outage: true,
                                           scored: false,
-                                      },
-                                      {
-                                          start: `${methodDate}T09:00:00Z`,
-                                          end: `${methodDate}T10:00:00Z`,
-                                          measured_energy_mwh: 10.0,
-                                          predicted_energy_mwh: 11.0,
-                                          error_mwh: 1.0,
-                                          provisional_production: false,
-                                          scored: true,
-                                      },
+                                      }),
+                                      comparisonHour(
+                                          methodDate,
+                                          12,
+                                          11.0,
+                                          10.0,
+                                      ),
                                   ],
                     },
                 ],
@@ -464,18 +450,12 @@ test.describe("Forecast update copy and offline contracts", () => {
             `${plantPath}/production/?view=comparison&start=${methodDate}&end=${methodDate}`,
         );
         await expect(
-            page.getByText("Hours of a recorded full outage are not scored.", {
-                exact: true,
-            }),
-        ).toBeVisible();
-
-        const adminUnknownHelp =
-            "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.";
-        mode = "unknown";
-        await page.reload();
-        await expect(
-            page.getByText(adminUnknownHelp, { exact: true }),
-        ).toBeVisible();
+            page
+                .locator(".comparison-hours tbody tr")
+                .first()
+                .locator("td")
+                .last(),
+        ).toHaveText("Outage");
         await expect(
             page.getByText("Hours of a recorded full outage are not scored."),
         ).toHaveCount(0);
@@ -483,8 +463,11 @@ test.describe("Forecast update copy and offline contracts", () => {
         mode = "unknown-full-day";
         await page.reload();
         await expect(
-            page.getByText(adminUnknownHelp, { exact: true }),
+            page.getByText("Outage effect unknown", { exact: true }),
         ).toBeVisible();
+        await expect(
+            page.getByText(/Enter the stations out or the panel capacity/),
+        ).toHaveCount(0);
     });
 
     for (const role of ["admin", "viewer"] as const) {

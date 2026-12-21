@@ -42,11 +42,9 @@ function AssumedPlantState({
 function BasisDetail({
     basis,
     omitCapacity,
-    comparedWith,
 }: {
     basis: Basis;
     omitCapacity: boolean;
-    comparedWith?: Basis | null;
 }) {
     const t = useTranslations("Forecast.basis");
     const column = useTranslations("CsvFile.columns");
@@ -54,37 +52,21 @@ function BasisDetail({
     const format = useFormat();
     const units = usePlantUnits();
     const parts = [];
-    if (
-        !omitCapacity &&
-        basis.panel_capacity_mwp !== comparedWith?.panel_capacity_mwp
-    )
+    if (!omitCapacity)
         parts.push(
             t("panelCapacity", {
                 panels: format.panelPower(basis.panel_capacity_mwp, units),
             }),
         );
-    if (
-        basis.limit_mw != null &&
-        basis.limit_kind &&
-        (basis.limit_mw !== comparedWith?.limit_mw ||
-            basis.limit_kind !== comparedWith?.limit_kind)
-    ) {
+    if (basis.limit_mw != null && basis.limit_kind) {
         const limit = format.panelPower(basis.limit_mw, {
             ...units,
             dc_power: units.power,
         });
         parts.push(`${word(basis.limit_kind)}: ${limit}`);
     }
-    if (basis.measurement_basis !== comparedWith?.measurement_basis)
-        parts.push(
-            `${column("meter_point")}: ${word(basis.measurement_basis)}`,
-        );
-    if (
-        basis.history_from &&
-        (basis.history_from !== comparedWith?.history_from ||
-            basis.history_through !== comparedWith?.history_through ||
-            basis.meter_days !== comparedWith?.meter_days)
-    ) {
+    parts.push(`${column("meter_point")}: ${word(basis.measurement_basis)}`);
+    if (basis.history_from) {
         const from = format.day(basis.history_from);
         if (basis.history_through) {
             const through = format.day(basis.history_through);
@@ -96,31 +78,22 @@ function BasisDetail({
         } else parts.push(`${column("history_from")}: ${from}`);
     }
     const text = parts.join(" · ");
-    const assumed =
-        basis.configuration_assumed && !comparedWith?.configuration_assumed;
+    const assumed = basis.configuration_assumed;
     if (!text && !assumed) return null;
     const detail = [text, assumed && t("settingsAssumed")]
         .filter(Boolean)
         .join(". ");
-    return (
-        <p className="fine">
-            {comparedWith === undefined
-                ? detail
-                : t("planForecast", { basis: detail })}
-        </p>
-    );
+    return <p className="fine">{detail}</p>;
 }
 
 export function ForecastBasisLine({
     basis,
     state,
     stopped = false,
-    plan,
 }: {
     basis: Basis | null;
     state?: Forecast["assumed_state"];
     stopped?: boolean;
-    plan?: Basis | null;
 }) {
     return (
         <>
@@ -129,13 +102,6 @@ export function ForecastBasisLine({
                 <BasisDetail
                     basis={basis}
                     omitCapacity={!!state?.whole_plant}
-                />
-            )}
-            {plan && (
-                <BasisDetail
-                    basis={plan}
-                    comparedWith={basis ?? null}
-                    omitCapacity={false}
                 />
             )}
         </>

@@ -36,11 +36,7 @@ from pyracast.method_forecasts.capacity_save import (
     save_capacity,
 )
 from pyracast.method_forecasts.forecast_update_scope import due_call_keys
-from pyracast.method_forecasts.issue_basis import (
-    forecast_basis_by_key,
-    forecast_basis_with_latest_production,
-)
-from pyracast.method_forecasts.plan_replay import verified_plan_replays
+from pyracast.method_forecasts.issue_basis import forecast_basis_with_latest_production
 from pyracast.method_forecasts.readiness import (
     forecast_wait_reasons,
     plants_forecast_reasons,
@@ -50,13 +46,12 @@ from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError
 from pyracast.plants.comparison_workbook import (
     XLSX_MIME,
-    ComparisonWorkbookData,
     comparison_filename,
     comparison_workbook,
 )
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import Plant
-from pyracast.plants.performance import plant_production_comparison
+from pyracast.plants.performance import comparison_payload, plant_production_comparison
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.plant_days import plant_days
 from pyracast.plants.production import production_history
@@ -285,13 +280,11 @@ class PerformanceView(ScopedView[Plant]):
         data.is_valid(raise_exception=True)
         result = plant_production_comparison(
             *scope,
-            verify_plan_replays=verified_plan_replays,
-            forecast_basis_by_key=forecast_basis_by_key,
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
             **data.validated_data,
         )
-        return Response(PerformanceOutput(result).data)
+        return Response(PerformanceOutput(comparison_payload(result)).data)
 
 
 class ComparisonDownloadNegotiation(DefaultContentNegotiation):
@@ -311,16 +304,11 @@ class PerformanceExportView(ScopedView[Plant]):
         scope = self.scope()
         query = PerformanceQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
-        result = cast(
-            ComparisonWorkbookData,
-            plant_production_comparison(
-                *scope,
-                verify_plan_replays=verified_plan_replays,
-                forecast_basis_by_key=forecast_basis_by_key,
-                official_plan_read=OFFICIAL_PLAN_READ,
-                pending_calls=due_call_keys,
-                **query.validated_data,
-            ),
+        result = plant_production_comparison(
+            *scope,
+            official_plan_read=OFFICIAL_PLAN_READ,
+            pending_calls=due_call_keys,
+            **query.validated_data,
         )
         return HttpResponse(
             comparison_workbook(result),

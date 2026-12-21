@@ -1,17 +1,23 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, Literal, get_args
 
 type Day = Literal["past", "today", "future"]
 type SelectionMode = Literal["auto", "best", "manual"]
 type RequestedMode = Literal["auto", "best"]
 type SelectionRule = Literal["closest_to_production", "latest"]
+type IntervalKey = tuple[datetime, datetime]
+type IntervalEnergies = Mapping[IntervalKey, Decimal]
 SELECTION_MODES: tuple[str, ...] = get_args(SelectionMode.__value__)
 SELECTION_RULES: tuple[str, ...] = get_args(SelectionRule.__value__)
 REQUESTED_MODES: tuple[str, ...] = get_args(RequestedMode.__value__)
 # Distances to production are compared to the watt-hour, so float noise never decides a tie.
 DISTANCE_DECIMALS = 6
+DISTANCE_QUANTUM = Decimal(10) ** -DISTANCE_DECIMALS
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MICROSECOND = timedelta(microseconds=1)
 
 
 @dataclass(frozen=True)
@@ -19,14 +25,10 @@ class ForecastOption:
     forecast_id: int
     fetched_at: datetime
     day_ahead: bool = False
-    total_mwh: float | None = None
+    intervals: IntervalEnergies | None = None
     slot_at: datetime | None = None
     version_id: int | None = None
     committed_at: datetime | None = None
-
-    @property
-    def energy_mwh(self) -> float | None:
-        return self.total_mwh
 
 
 @dataclass(frozen=True)
@@ -58,19 +60,29 @@ def is_day_ahead(fetched_at: datetime, previous_sunrise: datetime, *, by_approva
 
 
 def automatic_selection(
-    options: tuple[ForecastOption, ...], production_mwh: float | None
+    options: tuple[ForecastOption, ...],
+    scored_actuals: IntervalEnergies | None,
+    *,
+    allow_non_day_ahead_fallback: bool = True,
 ) -> ForecastSelection:
     eligible = tuple(option for option in options if option.day_ahead)
-    rule, closest = _closest(eligible, production_mwh)
-    return _selection("auto", options, rule, closest or _newest(eligible) or _newest(options))
+    if not eligible:
+        shown = _newest(options) if allow_non_day_ahead_fallback else None
+        return _selection("auto", options, "latest", shown)
+    if not scored_actuals:
+        return _selection("auto", options, "latest", _newest(eligible))
+    rule, closest = _closest(eligible, scored_actuals)
+    return _selection("auto", options, rule, closest)
 
 
 def best_selection(
-    options: tuple[ForecastOption, ...], production_mwh: float | None
+    options: tuple[ForecastOption, ...], scored_actuals: IntervalEnergies | None
 ) -> ForecastSelection:
-    """A past day's best forecast: every saved option competes; `options` come newest first."""
-    rule, closest = _closest(options, production_mwh)
-    return _selection("best", options, rule, closest or _newest(options))
+    """A past day's best forecast: every saved option competes; ties break to newest."""
+    if not scored_actuals:
+        return _selection("best", options, "latest", _newest(options))
+    rule, closest = _closest(options, scored_actuals)
+    return _selection("best", options, rule, closest)
 
 
 def live_selection(
@@ -115,24 +127,54 @@ def timed_selection(
     return ForecastSelection("manual", None, forecast_id, options)
 
 
+def _instant_us(value: datetime) -> int:
+    return (value.astimezone(UTC) - _EPOCH) // _MICROSECOND
+
+
+def _recency_desc_key(option: ForecastOption) -> tuple[int, int, int]:
+    return (
+        -_instant_us(option.slot_at or option.fetched_at),
+        -_instant_us(option.fetched_at),
+        -option.forecast_id,
+    )
+
+
+def _complete_interval_error(
+    intervals: IntervalEnergies, scored_actuals: IntervalEnergies
+) -> Decimal | None:
+    total = Decimal(0)
+    for key, actual in scored_actuals.items():
+        value = intervals.get(key)
+        if value is None or not value.is_finite() or value < 0:
+            return None
+        total += abs(value - actual)
+    with localcontext() as ctx:
+        ctx.prec = max(ctx.prec, total.adjusted() + 10)
+        return total.quantize(DISTANCE_QUANTUM, rounding=ROUND_HALF_UP)
+
+
 def _closest(
-    options: tuple[ForecastOption, ...], production_mwh: float | None
+    options: tuple[ForecastOption, ...], scored_actuals: IntervalEnergies
 ) -> tuple[SelectionRule, ForecastOption | None]:
-    if production_mwh is None:
-        return "latest", None
-    distances = [
-        (round(abs(option.total_mwh - production_mwh), DISTANCE_DECIMALS), option)
-        for option in options
-        if option.total_mwh is not None
-    ]
+    distances: list[tuple[Decimal, ForecastOption]] = []
+    for option in options:
+        if option.intervals is None:
+            continue
+        distance = _complete_interval_error(option.intervals, scored_actuals)
+        if distance is not None:
+            distances.append((distance, option))
     rule: SelectionRule = "closest_to_production" if len(distances) > 1 else "latest"
-    # The newest forecast wins if the distances tie.
-    closest = min(distances, key=lambda pair: pair[0], default=None)
+    # The newest forecast wins if the watt-hour distances tie.
+    closest = min(
+        distances,
+        key=lambda pair: (pair[0], *_recency_desc_key(pair[1])),
+        default=None,
+    )
     return rule, closest[1] if closest is not None else None
 
 
 def _newest(options: tuple[ForecastOption, ...]) -> ForecastOption | None:
-    return options[0] if options else None
+    return min(options, key=_recency_desc_key, default=None)
 
 
 def _selection(

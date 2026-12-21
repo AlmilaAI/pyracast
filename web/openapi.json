@@ -4990,27 +4990,6 @@
                         }
                     },
                     {
-                        "in": "query",
-                        "name": "plan_mode",
-                        "schema": {
-                            "enum": ["live", "historical", "automatic"],
-                            "type": "string",
-                            "default": "live",
-                            "minLength": 1
-                        },
-                        "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
-                    },
-                    {
-                        "in": "query",
-                        "name": "plan_source",
-                        "schema": {
-                            "enum": ["first_kgup", "company"],
-                            "type": "string",
-                            "minLength": 1
-                        },
-                        "description": "* `first_kgup` - first_kgup\n* `company` - company"
-                    },
-                    {
                         "in": "path",
                         "name": "plant_id",
                         "schema": {
@@ -5143,27 +5122,6 @@
                             "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])",
                             "minLength": 1
                         }
-                    },
-                    {
-                        "in": "query",
-                        "name": "plan_mode",
-                        "schema": {
-                            "enum": ["live", "historical", "automatic"],
-                            "type": "string",
-                            "default": "live",
-                            "minLength": 1
-                        },
-                        "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
-                    },
-                    {
-                        "in": "query",
-                        "name": "plan_source",
-                        "schema": {
-                            "enum": ["first_kgup", "company"],
-                            "type": "string",
-                            "minLength": 1
-                        },
-                        "description": "* `first_kgup` - first_kgup\n* `company` - company"
                     },
                     {
                         "in": "path",
@@ -8083,16 +8041,6 @@
                 "type": "string",
                 "description": "* `region_created` - Plant sent for approval\n* `region_renamed` - Plant renamed\n* `location_change_requested` - Location change requested\n* `location_change_approved` - Location change approved\n* `location_change_rejected` - Location change rejected\n* `location_change_withdrawn` - Location change withdrawn\n* `location_change_rebased` - Location change request moved to the new revision\n* `binding_configured` - Provider connection configured\n* `connection_validated` - Provider connection validated\n* `connection_validation_failed` - Provider connection validation failed\n* `region_approved` - Plant approved\n* `region_rejected` - Plant not approved\n* `region_suspended` - Plant suspended\n* `region_resubmitted` - Plant sent for approval again\n* `region_trashed` - Plant moved to recycle bin\n* `region_restored` - Plant restored\n* `collection_schedule_updated` - Forecast update times changed\n* `reminder_schedule_updated` - Forecast email updated\n* `historical_reference_imported` - Historical reference imported\n* `reference_capacity_normalized` - Reference capacity normalized\n* `provider_account_created` - Provider account created\n* `provider_secret_rotated` - Provider key rotated\n* `provider_cooldown_cleared` - Provider request pause cleared"
             },
-            "AvailabilityEnum": {
-                "enum": [
-                    "available",
-                    "missing_mapping",
-                    "missing_plan",
-                    "not_applicable"
-                ],
-                "type": "string",
-                "description": "* `available` - available\n* `missing_mapping` - missing_mapping\n* `missing_plan` - missing_plan\n* `not_applicable` - not_applicable"
-            },
             "BalanceGroupOperationEnum": {
                 "enum": ["add", "correct", "revoke"],
                 "type": "string",
@@ -8948,32 +8896,15 @@
                 "type": "string",
                 "description": "* `pending` - Pending\n* `running` - Running\n* `retry` - Retry\n* `succeeded` - Succeeded\n* `failed` - Failed\n* `stale` - Stale"
             },
-            "ComparisonCloserEnum": {
-                "enum": ["forecast", "plan", "equal"],
-                "type": "string",
-                "description": "* `forecast` - forecast\n* `plan` - plan\n* `equal` - equal"
-            },
             "ComparisonIntervalMinutesEnum": {
                 "enum": [15, 60],
                 "type": "integer",
                 "description": "* `15` - 15\n* `60` - 60"
             },
-            "ComparisonVerdictOutput": {
-                "type": "object",
-                "properties": {
-                    "closer": {
-                        "$ref": "#/components/schemas/ComparisonCloserEnum"
-                    },
-                    "margin_mwh": {
-                        "type": "number",
-                        "format": "double"
-                    },
-                    "error_reduction_percent": {
-                        "type": "integer",
-                        "nullable": true
-                    }
-                },
-                "required": ["closer", "error_reduction_percent", "margin_mwh"]
+            "ComparisonSideEnum": {
+                "enum": ["forecast", "plan"],
+                "type": "string",
+                "description": "* `forecast` - forecast\n* `plan` - plan"
             },
             "ConfigurationOutput": {
                 "type": "object",
@@ -9357,66 +9288,6 @@
                 ],
                 "type": "string",
                 "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `provider_throttled` - Provider Throttled\n* `quota_exhausted` - Quota Exhausted\n* `server_error` - Server Error\n* `provider_unavailable` - Provider Unavailable\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `provider_authentication_failed` - Provider Authentication Failed\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `forecast_sources_changed` - Forecast Sources Changed\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `estimated_actuals_unavailable` - Estimated Actuals Unavailable\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_import_in_progress` - Production Import In Progress\n* `production_import_stale_review` - Production Import Stale Review\n* `unsupported_import_format` - Unsupported Import Format\n* `import_file_too_large` - Import File Too Large\n* `production_implausible` - Production Implausible\n* `production_partial_hour_coverage` - Production Partial Hour Coverage\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `reminder_time_required` - Reminder Time Required\n* `duplicate_reminder_times` - Duplicate Reminder Times\n* `too_many_reminder_times` - Too Many Reminder Times\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `production_source_changed` - Production Source Changed\n* `outage_history_changed` - Outage History Changed\n* `incumbent_changed` - Incumbent Changed\n* `calibration_not_activatable` - Calibration Not Activatable\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `participant_changed` - Participant Changed\n* `balance_group_overlap` - Balance Group Overlap\n* `plant_edit_blocked` - Plant Edit Blocked\n* `unapproved_workspace_limit` - Unapproved Workspace Limit\n* `outage_update_confirmation_required` - Outage Update Confirmation Required"
-            },
-            "ForecastBasisOutput": {
-                "type": "object",
-                "properties": {
-                    "panel_capacity_mwp": {
-                        "type": "number",
-                        "format": "double"
-                    },
-                    "limit_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "limit_kind": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/LimitKindEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
-                    },
-                    "measurement_basis": {
-                        "$ref": "#/components/schemas/MeasurementBasisEnum"
-                    },
-                    "history_from": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true
-                    },
-                    "history_through": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true
-                    },
-                    "meter_days": {
-                        "type": "integer",
-                        "nullable": true
-                    },
-                    "simulated": {
-                        "type": "boolean"
-                    },
-                    "configuration_assumed": {
-                        "type": "boolean",
-                        "nullable": true
-                    }
-                },
-                "required": [
-                    "configuration_assumed",
-                    "history_from",
-                    "history_through",
-                    "limit_kind",
-                    "limit_mw",
-                    "measurement_basis",
-                    "meter_days",
-                    "panel_capacity_mwp",
-                    "simulated"
-                ]
             },
             "ForecastDayBasisOutput": {
                 "type": "object",
@@ -11894,20 +11765,9 @@
             "PerformanceDay": {
                 "type": "object",
                 "properties": {
-                    "forecast_basis": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ForecastBasisOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
                     "date": {
                         "type": "string",
                         "format": "date"
-                    },
-                    "status": {
-                        "$ref": "#/components/schemas/PerformanceDayStatusEnum"
                     },
                     "reason": {
                         "nullable": true,
@@ -11920,96 +11780,86 @@
                             }
                         ]
                     },
-                    "issue": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/IssueOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
                     "forecast_slot_at": {
                         "type": "string",
                         "format": "date-time",
                         "nullable": true
                     },
-                    "comparison_interval_minutes": {
-                        "$ref": "#/components/schemas/ComparisonIntervalMinutesEnum"
-                    },
-                    "measured_energy_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "predicted_energy_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "error_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
                     "provisional_production": {
                         "$ref": "#/components/schemas/ProvisionalProductionEnum"
                     },
-                    "matched_intervals": {
+                    "plan_state": {
+                        "$ref": "#/components/schemas/PlanComparisonStateEnum"
+                    },
+                    "compared_intervals": {
                         "type": "integer"
                     },
-                    "interval_mae_mw": {
+                    "forecast_error_total_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
+                    },
+                    "forecast_error_average_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "plan_error_total_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "plan_error_average_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "lower_error": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonSideEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     },
                     "hours": {
                         "type": "array",
                         "items": {
                             "$ref": "#/components/schemas/PerformanceHour"
                         }
-                    },
-                    "plan_comparison": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/PlanComparisonDayOutput"
-                            }
-                        ],
-                        "nullable": true
                     }
                 },
                 "required": [
-                    "comparison_interval_minutes",
+                    "compared_intervals",
                     "date",
-                    "error_mwh",
-                    "forecast_basis",
+                    "forecast_error_average_mwh",
+                    "forecast_error_total_mwh",
                     "forecast_slot_at",
                     "hours",
-                    "interval_mae_mw",
-                    "matched_intervals",
-                    "measured_energy_mwh",
-                    "plan_comparison",
-                    "predicted_energy_mwh",
+                    "lower_error",
+                    "plan_error_average_mwh",
+                    "plan_error_total_mwh",
+                    "plan_state",
                     "provisional_production",
-                    "reason",
-                    "status"
+                    "reason"
                 ]
             },
             "PerformanceDayReasonEnum": {
                 "enum": [
                     "forecast_not_available",
                     "no_forecast_at_time",
+                    "no_forecast_before_1530",
                     "invalid_forecast_data",
                     "incomplete_or_invalid_day",
                     "production_not_in_yet",
-                    "outage_impact_unknown"
+                    "outage_impact_unknown",
+                    "full_outage"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `outage_impact_unknown` - Outage Impact Unknown"
-            },
-            "PerformanceDayStatusEnum": {
-                "enum": ["matched", "missing"],
-                "type": "string",
-                "description": "* `matched` - matched\n* `missing` - missing"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `outage_impact_unknown` - Outage Impact Unknown\n* `full_outage` - Full Outage"
             },
             "PerformanceHour": {
                 "type": "object",
@@ -12022,22 +11872,46 @@
                         "type": "string",
                         "format": "date-time"
                     },
-                    "measured_energy_mwh": {
+                    "actual_energy_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
                     },
-                    "predicted_energy_mwh": {
+                    "forecast_energy_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
                     },
-                    "error_mwh": {
+                    "planned_energy_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
+                    },
+                    "forecast_error_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "plan_error_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "lower_error": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonSideEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     },
                     "provisional_production": {
+                        "type": "boolean"
+                    },
+                    "outage": {
                         "type": "boolean"
                     },
                     "scored": {
@@ -12045,10 +11919,14 @@
                     }
                 },
                 "required": [
+                    "actual_energy_mwh",
                     "end",
-                    "error_mwh",
-                    "measured_energy_mwh",
-                    "predicted_energy_mwh",
+                    "forecast_energy_mwh",
+                    "forecast_error_mwh",
+                    "lower_error",
+                    "outage",
+                    "plan_error_mwh",
+                    "planned_energy_mwh",
                     "provisional_production",
                     "scored",
                     "start"
@@ -12106,25 +11984,48 @@
                     "requested_days": {
                         "type": "integer"
                     },
-                    "matched_days": {
+                    "compared_days": {
                         "type": "integer"
                     },
-                    "daily_mae_mwh": {
+                    "compared_intervals": {
+                        "type": "integer"
+                    },
+                    "plan_state": {
+                        "$ref": "#/components/schemas/PlanComparisonStateEnum"
+                    },
+                    "all_provisional": {
+                        "type": "boolean"
+                    },
+                    "forecast_error_total_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
                     },
-                    "matched_intervals": {
-                        "type": "integer"
-                    },
-                    "interval_mae_mw": {
+                    "forecast_error_average_mwh": {
                         "type": "number",
                         "format": "double",
-                        "nullable": true,
-                        "description": "Mean absolute power error over compared daylight intervals."
+                        "nullable": true
                     },
-                    "plan_comparison": {
-                        "$ref": "#/components/schemas/PlanComparisonOutput"
+                    "plan_error_total_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "plan_error_average_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "lower_error": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonSideEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     },
                     "display_units": {
                         "$ref": "#/components/schemas/DisplayUnitsOutput"
@@ -12137,19 +12038,23 @@
                     }
                 },
                 "required": [
+                    "all_provisional",
+                    "compared_days",
+                    "compared_intervals",
                     "comparison_interval_minutes",
                     "configuration_id",
-                    "daily_mae_mwh",
                     "days",
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "forecast_error_average_mwh",
+                    "forecast_error_total_mwh",
                     "forecast_time",
                     "forecast_times",
-                    "interval_mae_mw",
-                    "matched_days",
-                    "matched_intervals",
-                    "plan_comparison",
+                    "lower_error",
+                    "plan_error_average_mwh",
+                    "plan_error_total_mwh",
+                    "plan_state",
                     "plant_id",
                     "region_id",
                     "requested_days",
@@ -12159,429 +12064,10 @@
                     "workspace_name"
                 ]
             },
-            "PlanComparisonDayOutput": {
-                "type": "object",
-                "properties": {
-                    "forecast_basis": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ForecastBasisOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
-                    "source": {
-                        "$ref": "#/components/schemas/SourceEnum"
-                    },
-                    "measurement_basis": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/MeasurementBasisEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
-                    },
-                    "measurement_basis_matches": {
-                        "type": "boolean"
-                    },
-                    "decision_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "comparison_cutoff_at": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "forecast_slot_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "forecast_issued_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "forecast_calculated_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "forecast_configuration_assumed": {
-                        "type": "boolean",
-                        "nullable": true
-                    },
-                    "planned_hours": {
-                        "type": "integer"
-                    },
-                    "matched_hours": {
-                        "type": "integer"
-                    },
-                    "planned_energy_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "plan_error_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "plan_hourly_mae_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "forecast_hourly_mae_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "hourly_verdict": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
-                    "daily_verdict": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
-                    "hours": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/PlanComparisonHourOutput"
-                        }
-                    }
-                },
-                "required": [
-                    "comparison_cutoff_at",
-                    "daily_verdict",
-                    "decision_at",
-                    "forecast_basis",
-                    "forecast_calculated_at",
-                    "forecast_configuration_assumed",
-                    "forecast_hourly_mae_mwh",
-                    "forecast_issued_at",
-                    "forecast_slot_at",
-                    "hourly_verdict",
-                    "hours",
-                    "matched_hours",
-                    "measurement_basis",
-                    "measurement_basis_matches",
-                    "plan_error_mwh",
-                    "plan_hourly_mae_mwh",
-                    "planned_energy_mwh",
-                    "planned_hours",
-                    "source"
-                ]
-            },
-            "PlanComparisonHourOutput": {
-                "type": "object",
-                "properties": {
-                    "start": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "end": {
-                        "type": "string",
-                        "format": "date-time"
-                    },
-                    "planned_energy_mwh": {
-                        "type": "number",
-                        "format": "double"
-                    },
-                    "forecast_energy_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "actual_energy_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "plan_error_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "forecast_error_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "closer": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/ComparisonCloserEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
-                    },
-                    "provisional_production": {
-                        "type": "boolean"
-                    },
-                    "scored": {
-                        "type": "boolean"
-                    },
-                    "plan_cost": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "pyracast_cost": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "savings": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "currency": {
-                        "type": "string",
-                        "nullable": true
-                    }
-                },
-                "required": [
-                    "actual_energy_mwh",
-                    "closer",
-                    "currency",
-                    "end",
-                    "forecast_energy_mwh",
-                    "forecast_error_mwh",
-                    "plan_cost",
-                    "plan_error_mwh",
-                    "planned_energy_mwh",
-                    "provisional_production",
-                    "pyracast_cost",
-                    "savings",
-                    "scored",
-                    "start"
-                ]
-            },
-            "PlanComparisonOutput": {
-                "type": "object",
-                "properties": {
-                    "mode": {
-                        "$ref": "#/components/schemas/PlanComparisonOutputModeEnum"
-                    },
-                    "source": {
-                        "$ref": "#/components/schemas/SourceEnum"
-                    },
-                    "availability": {
-                        "$ref": "#/components/schemas/AvailabilityEnum"
-                    },
-                    "live_forecast_days": {
-                        "type": "integer"
-                    },
-                    "historical_forecast_days": {
-                        "type": "integer"
-                    },
-                    "historical_assumed_days": {
-                        "type": "integer"
-                    },
-                    "incompatible_plan_days": {
-                        "type": "integer"
-                    },
-                    "matched_hours": {
-                        "type": "integer"
-                    },
-                    "planned_hours": {
-                        "type": "integer"
-                    },
-                    "provisional_hours": {
-                        "type": "integer"
-                    },
-                    "compared_hour_days": {
-                        "type": "integer"
-                    },
-                    "forecast_closer_days": {
-                        "type": "integer"
-                    },
-                    "plan_closer_days": {
-                        "type": "integer"
-                    },
-                    "equal_days": {
-                        "type": "integer"
-                    },
-                    "compared_plan_days": {
-                        "type": "integer"
-                    },
-                    "plan_daily_mae_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "forecast_daily_mae_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "plan_hourly_mae_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "forecast_hourly_mae_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "plan_hourly_error_sum_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "forecast_hourly_error_sum_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "hourly_verdict": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
-                    "hourly_total_verdict": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
-                    "daily_verdict": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ComparisonVerdictOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
-                    "financial_scenario": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/PlanFinancialScenarioOutput"
-                            }
-                        ],
-                        "nullable": true
-                    }
-                },
-                "required": [
-                    "availability",
-                    "compared_hour_days",
-                    "compared_plan_days",
-                    "daily_verdict",
-                    "equal_days",
-                    "financial_scenario",
-                    "forecast_closer_days",
-                    "forecast_daily_mae_mwh",
-                    "forecast_hourly_error_sum_mwh",
-                    "forecast_hourly_mae_mwh",
-                    "historical_assumed_days",
-                    "historical_forecast_days",
-                    "hourly_total_verdict",
-                    "hourly_verdict",
-                    "incompatible_plan_days",
-                    "live_forecast_days",
-                    "matched_hours",
-                    "mode",
-                    "plan_closer_days",
-                    "plan_daily_mae_mwh",
-                    "plan_hourly_error_sum_mwh",
-                    "plan_hourly_mae_mwh",
-                    "planned_hours",
-                    "provisional_hours",
-                    "source"
-                ]
-            },
-            "PlanComparisonOutputModeEnum": {
-                "enum": ["live", "historical", "automatic"],
+            "PlanComparisonStateEnum": {
+                "enum": ["none", "paired", "missing", "late"],
                 "type": "string",
-                "description": "* `live` - live\n* `historical` - historical\n* `automatic` - automatic"
-            },
-            "PlanFinancialScenarioOutput": {
-                "type": "object",
-                "properties": {
-                    "status": {
-                        "$ref": "#/components/schemas/PlanFinancialScenarioOutputStatusEnum"
-                    },
-                    "reason": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/PlanFinancialScenarioOutputReasonEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
-                    },
-                    "currency": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "matched_hours": {
-                        "type": "integer"
-                    },
-                    "priced_hours": {
-                        "type": "integer"
-                    },
-                    "plan_cost": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "pyracast_cost": {
-                        "type": "string",
-                        "nullable": true
-                    },
-                    "savings": {
-                        "type": "string",
-                        "nullable": true
-                    }
-                },
-                "required": [
-                    "currency",
-                    "matched_hours",
-                    "plan_cost",
-                    "priced_hours",
-                    "pyracast_cost",
-                    "reason",
-                    "savings",
-                    "status"
-                ]
-            },
-            "PlanFinancialScenarioOutputReasonEnum": {
-                "enum": [
-                    "no_matched_hours",
-                    "missing_costs",
-                    "mixed_currencies",
-                    "unsupported_basis",
-                    "out_of_range"
-                ],
-                "type": "string",
-                "description": "* `no_matched_hours` - no_matched_hours\n* `missing_costs` - missing_costs\n* `mixed_currencies` - mixed_currencies\n* `unsupported_basis` - unsupported_basis\n* `out_of_range` - out_of_range"
-            },
-            "PlanFinancialScenarioOutputStatusEnum": {
-                "enum": ["available", "unavailable"],
-                "type": "string",
-                "description": "* `available` - available\n* `unavailable` - unavailable"
+                "description": "* `none` - none\n* `paired` - paired\n* `missing` - missing\n* `late` - late"
             },
             "PlantCodeConflict": {
                 "type": "object",
@@ -16285,11 +15771,6 @@
                 "enum": ["forecast", "estimated_actuals"],
                 "type": "string",
                 "description": "* `forecast` - Forecast\n* `estimated_actuals` - Estimated actuals"
-            },
-            "SourceEnum": {
-                "enum": ["first_kgup", "company"],
-                "type": "string",
-                "description": "* `first_kgup` - first_kgup\n* `company` - company"
             },
             "SourceKindEnum": {
                 "enum": ["earlier_entered", "meter"],

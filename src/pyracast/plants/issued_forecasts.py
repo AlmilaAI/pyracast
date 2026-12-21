@@ -1,13 +1,13 @@
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import reduce
 from operator import or_
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import Any, TypedDict, cast
 from zoneinfo import ZoneInfo
 
-from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import (
     Case,
     Exists,
@@ -22,8 +22,9 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 
+from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
-from pyracast.forecasts.selection import ForecastOption, day_total, is_day_ahead
+from pyracast.forecasts.selection import ForecastOption, IntervalEnergies, day_total, is_day_ahead
 from pyracast.json_transforms import KeyTransform
 from pyracast.plants.capacity import (
     Row,
@@ -32,6 +33,7 @@ from pyracast.plants.capacity import (
     covering,
     decode_capacity_rows,
 )
+from pyracast.plants.compared_hours import decimal_interval_values
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.forecasting import stored_figure
 
@@ -45,15 +47,8 @@ from .models import (
     MethodIssueRefusal,
     MethodIssueStatus,
     MethodIssueVersion,
-    Plant,
     PlantConfiguration,
-    PlantProductionPlan,
-    ProductionPlanSource,
 )
-
-if TYPE_CHECKING:
-    from django_stubs_ext import WithAnnotations
-
 
 ISSUE_STALE_AFTER = timedelta(days=1, minutes=15)
 _COMPARISON_FIGURE_FIELDS = (
@@ -81,12 +76,6 @@ class _IssueSummary(TypedDict):
     daylight: object
     complete: object
     energy_mwh: object
-
-
-class _PlanIssueIds(TypedDict):
-    live_issue_id: int | None
-    historical_issue_ids: list[int]
-    current_measurement_basis: str | None
 
 
 def issue_at_current_basis() -> Q:
@@ -216,6 +205,7 @@ def _version_summary_rows(
     known_by: datetime,
     *,
     include_intervals: bool = False,
+    include_quarter_intervals: bool = False,
 ) -> dict[int, list[Any]]:
     if not issue_ids:
         return {}
@@ -227,6 +217,9 @@ def _version_summary_rows(
     }
     if include_intervals:
         annotations["hourly_intervals"] = KeyTransform("intervals", hourly)
+        if include_quarter_intervals:
+            quarter = KeyTransform("15", "payloads")
+            annotations["quarter_intervals"] = KeyTransform("intervals", quarter)
     rows = (
         MethodIssueVersion.objects.filter(
             plant_id=plant_id,
@@ -243,46 +236,95 @@ def _version_summary_rows(
     return by_issue
 
 
+def _parse_option_intervals(
+    source: Any,
+    *,
+    resolution_minutes: int,
+    attr: str,
+) -> dict[tuple[datetime, datetime], Decimal] | None:
+    raw = getattr(source, attr, None)
+    if raw is None:
+        return None
+    return decimal_interval_values(raw, resolution_minutes=resolution_minutes)
+
+
 def _option_for_candidate(
     plant_id: int,
     issue: Any,
     version: Any | None,
     cutoffs: dict[tuple[int, date], datetime],
+    *,
+    load_intervals: bool = False,
+    include_quarter_intervals: bool = False,
+    quarter_intervals_out: dict[tuple[int, int | None], IntervalEnergies] | None = None,
 ) -> ForecastOption | None:
     day = issue.target_date
+    source = version if version is not None else issue
+    intervals: dict[tuple[datetime, datetime], Decimal] | None = (
+        _parse_option_intervals(source, resolution_minutes=60, attr="hourly_intervals")
+        if load_intervals
+        else None
+    )
     if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
-        return ForecastOption(
+        opt = ForecastOption(
             issue.pk,
             issue.issued_at,
             day_ahead=True,
+            intervals=intervals,
             slot_at=issue.slot_at,
             version_id=None,
             committed_at=issue.issued_at,
         )
-    source = version if version is not None else issue
-    try:
-        total = _option_total(source, issue_id=issue.pk)
-    except DamagedStoredDataError as damage:
-        log_fault("plant", plant_id, day, "options", damage)
-        return None
-    configuration = cast(PlantConfiguration, issue.configuration)
-    key = (configuration.pk, day)
-    if key not in cutoffs:
-        cutoffs[key] = forecast_cutoff(day - timedelta(days=1), configuration)
-    return ForecastOption(
-        issue.pk,
-        issue.issued_at,
-        is_day_ahead(issue.issued_at, cutoffs[key], by_approval=False),
-        total,
-        slot_at=issue.slot_at,
-        version_id=None if version is None else version.pk,
-        committed_at=issue.issued_at if version is None else version.committed_at,
-    )
+    else:
+        try:
+            _option_total(source, issue_id=issue.pk)
+        except DamagedStoredDataError as damage:
+            log_fault("plant", plant_id, day, "options", damage)
+            return None
+        configuration = cast(PlantConfiguration, issue.configuration)
+        key = (configuration.pk, day)
+        if key not in cutoffs:
+            cutoffs[key] = forecast_cutoff(day - timedelta(days=1), configuration)
+        day_ahead = is_day_ahead(issue.issued_at, cutoffs[key], by_approval=False)
+        opt = ForecastOption(
+            issue.pk,
+            issue.issued_at,
+            day_ahead,
+            intervals,
+            slot_at=issue.slot_at,
+            version_id=None if version is None else version.pk,
+            committed_at=issue.issued_at if version is None else version.committed_at,
+        )
+    if (
+        load_intervals
+        and include_quarter_intervals
+        and quarter_intervals_out is not None
+        and (opt.forecast_id, opt.version_id) not in quarter_intervals_out
+    ):
+        quarter = _parse_option_intervals(source, resolution_minutes=15, attr="quarter_intervals")
+        if quarter is not None:
+            quarter_intervals_out[(opt.forecast_id, opt.version_id)] = quarter
+    return opt
 
 
-def _version_at_limit(versions: Sequence[Any], limit: datetime | None = None) -> Any | None:
-    if limit is None:
-        return versions[0] if versions else None
+def _resolve_plan_day_candidates(
+    day: date,
+    day_issues: Sequence[Any],
+    versions_by_issue: Mapping[int, list[Any]],
+    limit: datetime,
+) -> list[tuple[Any, Any | None]]:
+    previous_day = day - timedelta(days=1)
+    resolved: list[tuple[Any, Any | None]] = []
+    for row in day_issues:
+        if row.slot_at is None or row.slot_at.astimezone(MARKET_ZONE).date() != previous_day:
+            continue
+        pair = _resolve_version_at_limit(row, versions_by_issue.get(row.pk, ()), limit)
+        if pair is not None:
+            resolved.append(pair)
+    return resolved
+
+
+def _version_before_limit(versions: Sequence[Any], limit: datetime) -> Any | None:
     for version in versions:
         if version.committed_at < limit:
             return version
@@ -290,17 +332,13 @@ def _version_at_limit(versions: Sequence[Any], limit: datetime | None = None) ->
 
 
 def _resolve_version_at_limit(
-    issue: Any, versions: Sequence[Any], limit: datetime | None = None
+    issue: Any, versions: Sequence[Any], limit: datetime
 ) -> tuple[Any, Any | None] | None:
-    if limit is None:
-        if issue.origin != MethodIssueOrigin.LIVE:
-            return (issue, None)
-        return (issue, _version_at_limit(versions))
     if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
         return (issue, None) if issue.slot_at < limit else None
     if issue.slot_at >= limit or issue.issued_at >= limit:
         return None
-    return (issue, _version_at_limit(versions, limit))
+    return (issue, _version_before_limit(versions, limit))
 
 
 def _resolve_past_day_versions(
@@ -370,53 +408,75 @@ def issue_options(
     known_by: datetime,
     today: date,
     include_retrospective: bool = False,
+    retrospective_only: bool = False,
+    include_quarter_intervals: bool = False,
+    plan_day_limits: Mapping[date, datetime]
+    | Callable[[Collection[date]], Mapping[date, datetime]]
+    | None = None,
+    pre_deadline_out: dict[date, tuple[ForecastOption, ...]] | None = None,
+    quarter_intervals_out: dict[tuple[int, int | None], IntervalEnergies] | None = None,
     extra_pending_calls: Collection[tuple[datetime, datetime, str]]
     | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
     has_incidents_expr: Any | None = None,
     has_incidents_out: list[bool] | None = None,
     has_live_out: list[bool] | None = None,
-    out_intervals: dict[tuple[int, int | None], list[dict[str, Any]]] | None = None,
 ) -> dict[date, tuple[ForecastOption, ...]]:
+    if not target_dates:
+        if has_live_out is not None:
+            has_live_out.append(False)
+        return {}
     hourly = KeyTransform("60", "payloads")
-    candidates = _eligible_issues(plant_id, known_by).filter(
-        (Q(target_date__gte=today) & issue_at_current_location())
-        | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
-        version__in=METHOD_SERIES,
-    )
-    if include_retrospective and target_dates:
-        candidates |= _retrospective_issues(
+    if retrospective_only:
+        candidates = _retrospective_issues(
             plant_id, min(target_dates), max(target_dates), today, known_by=known_by
         )
+    else:
+        candidates = _eligible_issues(plant_id, known_by).filter(
+            (Q(target_date__gte=today) & issue_at_current_location())
+            | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
+            version__in=METHOD_SERIES,
+        )
+        if include_retrospective:
+            candidates |= _retrospective_issues(
+                plant_id, min(target_dates), max(target_dates), today, known_by=known_by
+            )
     annotations: dict[str, Any] = {
         "daylight": KeyTransform("daylight", hourly),
         "complete": KeyTransform("complete", hourly),
         "energy_mwh": KeyTransform("energy_mwh", hourly),
-        "has_versions": Exists(
+    }
+    if not retrospective_only:
+        annotations["has_versions"] = Exists(
             MethodIssueVersion.objects.filter(
                 plant_id=plant_id,
                 issue_id=OuterRef("pk"),
                 committed_at__lte=known_by,
             )
-        ),
-    }
-    if any(day < today for day in target_dates):
-        annotations["has_settled_update"] = Exists(
-            ForecastUpdateState.objects.filter(
-                plant_id=plant_id,
-                status__in=(ForecastUpdateStatus.REFUSED, ForecastUpdateStatus.FAILED),
-                settled_at__lte=known_by,
-            )
         )
-    if has_incidents_expr is not None:
-        annotations["has_incidents"] = has_incidents_expr
+    has_past_requested = any(day < today for day in target_dates)
+    if has_past_requested:
         annotations["hourly_intervals"] = Case(
-            When(
-                Q(target_date__lt=today, origin=MethodIssueOrigin.LIVE) & has_incidents_expr,
-                then=KeyTransform("intervals", hourly),
-            ),
+            When(Q(target_date__lt=today), then=KeyTransform("intervals", hourly)),
             default=Value(None),
             output_field=JSONField(),
         )
+        if include_quarter_intervals:
+            quarter = KeyTransform("15", "payloads")
+            annotations["quarter_intervals"] = Case(
+                When(Q(target_date__lt=today), then=KeyTransform("intervals", quarter)),
+                default=Value(None),
+                output_field=JSONField(),
+            )
+        if not retrospective_only:
+            annotations["has_settled_update"] = Exists(
+                ForecastUpdateState.objects.filter(
+                    plant_id=plant_id,
+                    status__in=(ForecastUpdateStatus.REFUSED, ForecastUpdateStatus.FAILED),
+                    settled_at__lte=known_by,
+                )
+            )
+    if has_incidents_expr is not None:
+        annotations["has_incidents"] = has_incidents_expr
     issues = list(
         candidates.select_related("configuration")
         .filter(target_date__in=target_dates)
@@ -449,12 +509,14 @@ def issue_options(
         for row in issues
         if row.origin == MethodIssueOrigin.LIVE and getattr(row, "has_versions", False)
     ]
+    has_past = any(row.target_date < today for row in issues)
     versions_by_issue = (
         _version_summary_rows(
             plant_id,
             versioned_live_ids,
             known_by,
-            include_intervals=out_intervals is not None and has_inc,
+            include_intervals=has_past,
+            include_quarter_intervals=has_past and include_quarter_intervals,
         )
         if versioned_live_ids
         else {}
@@ -463,7 +525,6 @@ def issue_options(
     refusals_by_issue: dict[int, list[tuple[str, datetime]]] = defaultdict(list)
     pending_calls: set[tuple[datetime, datetime, str]] = set()
     excluded: set[int] = set()
-    has_past = any(row.target_date < today for row in issues)
     if has_past and (versions_by_issue or getattr(issues[0], "has_settled_update", False)):
         resolved_extra = (
             extra_pending_calls() if callable(extra_pending_calls) else extra_pending_calls
@@ -500,30 +561,65 @@ def issue_options(
     for row in issues:
         grouped_by_day[row.target_date].append(row)
 
+    past_days_present = [day for day in grouped_by_day if day < today]
+    resolved_limits: Mapping[date, datetime] = {}
+    if past_days_present and plan_day_limits is not None:
+        resolved_limits = (
+            plan_day_limits(past_days_present) if callable(plan_day_limits) else plan_day_limits
+        )
+
     cutoffs: dict[tuple[int, date], datetime] = {}
+    option_cache: dict[tuple[int, int | None], ForecastOption | None] = {}
+
+    def build_option(
+        row: Any, version: Any | None, *, load_intervals: bool
+    ) -> ForecastOption | None:
+        cache_key = (row.pk, None if version is None else version.pk)
+        if cache_key in option_cache:
+            return option_cache[cache_key]
+        opt = _option_for_candidate(
+            plant_id,
+            row,
+            version,
+            cutoffs,
+            load_intervals=load_intervals,
+            include_quarter_intervals=include_quarter_intervals,
+            quarter_intervals_out=quarter_intervals_out,
+        )
+        option_cache[cache_key] = opt
+        return opt
+
     by_day: dict[date, tuple[ForecastOption, ...]] = {}
     for day, day_issues in grouped_by_day.items():
         if day < today:
+            if pre_deadline_out is not None and day in resolved_limits:
+                pre_pairs = _resolve_plan_day_candidates(
+                    day, day_issues, versions_by_issue, resolved_limits[day]
+                )
+                pre_opts = [
+                    replace(opt, day_ahead=True)
+                    for row, version in pre_pairs
+                    if (opt := build_option(row, version, load_intervals=True)) is not None
+                ]
+                pre_deadline_out[day] = tuple(pre_opts)
             pairs = _resolve_past_day_versions(
                 day_issues, versions_by_issue, refusals_by_issue, pending_calls, excluded
             )
+            options = [
+                opt
+                for row, version in pairs
+                if (opt := build_option(row, version, load_intervals=True)) is not None
+            ]
         else:
             pairs = [
-                resolved
+                (row, vers[0] if (vers := versions_by_issue.get(row.pk)) else None)
                 for row in day_issues
-                if (resolved := _resolve_version_at_limit(row, versions_by_issue.get(row.pk, ())))
-                is not None
             ]
-        options: list[ForecastOption] = []
-        for row, version in pairs:
-            opt = _option_for_candidate(plant_id, row, version, cutoffs)
-            if opt is not None:
-                options.append(opt)
-                if out_intervals is not None and day < today:
-                    source = version if version is not None else row
-                    raw_intervals = getattr(source, "hourly_intervals", None)
-                    if isinstance(raw_intervals, list):
-                        out_intervals[(opt.forecast_id, opt.version_id)] = raw_intervals
+            options = [
+                opt
+                for row, version in pairs
+                if (opt := build_option(row, version, load_intervals=False)) is not None
+            ]
         if options:
             by_day[day] = tuple(options)
     return by_day
@@ -614,89 +710,6 @@ def day_ahead_issues(
     return {issue.target_date: issue for issue in issues}
 
 
-def _plan_candidates(known_by: datetime) -> QuerySet[MethodIssue]:
-    return MethodIssue.objects.customer_visible().filter(
-        status=MethodIssueStatus.ISSUED,
-        version__in=METHOD_SERIES,
-        mode="paid",
-        issued_at__lte=known_by,
-    )
-
-
-def _live_plan_candidates(candidates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
-    return candidates.filter(
-        origin=MethodIssueOrigin.LIVE,
-        issued_at__lt=F("cutoff_at"),
-    ).order_by("-issued_at", "-slot_at", "-pk")
-
-
-def _historical_plan_candidates(candidates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
-    return candidates.filter(
-        Q(diagnostics__contains={"configuration_assumed": True})
-        | Q(diagnostics__contains={"configuration_assumed": False}),
-        origin=MethodIssueOrigin.RETROSPECTIVE,
-        inputs__has_key="target_runs",
-    ).order_by("-slot_at", "-issued_at", "-pk")
-
-
-def plans_with_issue_ids(
-    plant: Plant, first: date, last: date, *, known_by: datetime
-) -> tuple[WithAnnotations[PlantProductionPlan, _PlanIssueIds], ...]:
-    candidates = _plan_candidates(known_by).filter(
-        plant_id=OuterRef("plant_id"),
-        target_date=OuterRef("target_date"),
-        configuration__measurement_basis=OuterRef("measurement_basis"),
-    )
-    live = _live_plan_candidates(candidates).filter(issued_at__lte=OuterRef("decision_at"))
-    historical = _historical_plan_candidates(candidates).filter(
-        slot_at__lte=OuterRef("decision_at")
-    )
-    rows = (
-        PlantProductionPlan.objects.filter(
-            plant=plant,
-            source=ProductionPlanSource.COMPANY,
-            target_date__range=(first, last),
-            decision_at__lte=known_by,
-            recorded_at__lte=known_by,
-        )
-        .order_by("target_date", "-decision_at", "-pk")
-        .distinct("target_date")
-        .annotate(
-            live_issue_id=Subquery(live.values("pk")[:1]),
-            historical_issue_ids=ArraySubquery(historical.values("pk")),
-            current_measurement_basis=F("plant__current_configuration__measurement_basis"),
-        )
-    )
-    return tuple(rows)
-
-
-def official_plan_issue_ids(
-    plant_id: int, cutoffs: Mapping[date, tuple[datetime, str]], *, known_by: datetime
-) -> tuple[dict[date, list[int]], dict[date, list[int]]]:
-    if not cutoffs:
-        return {}, {}
-    candidates = _plan_candidates(known_by).filter(
-        plant_id=plant_id,
-        target_date__in=cutoffs,
-        configuration__measurement_basis__in={basis for _, basis in cutoffs.values()},
-    )
-    live: defaultdict[date, list[int]] = defaultdict(list)
-    for day, basis, issued_at, pk in _live_plan_candidates(candidates).values_list(
-        "target_date", "configuration__measurement_basis", "issued_at", "pk"
-    ):
-        cutoff, verified_basis = cutoffs[day]
-        if basis == verified_basis and issued_at <= cutoff:
-            live[day].append(pk)
-    historical: defaultdict[date, list[int]] = defaultdict(list)
-    for day, basis, slot_at, pk in _historical_plan_candidates(candidates).values_list(
-        "target_date", "configuration__measurement_basis", "slot_at", "pk"
-    ):
-        cutoff, verified_basis = cutoffs[day]
-        if basis == verified_basis and slot_at <= cutoff:
-            historical[day].append(pk)
-    return dict(live), dict(historical)
-
-
 def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIssue]:
     return (
         MethodIssue.objects.customer_visible()
@@ -712,18 +725,6 @@ def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIs
             "facts__altitude_m",
         )
     )
-
-
-def retrospective_days(
-    plant_id: int, first: date, last: date, today: date
-) -> dict[date, MethodIssue]:
-    issues = (
-        _with_capacity(_retrospective_issues(plant_id, first, last, today))
-        .select_related("configuration")
-        .defer("steps", "stages", "outage_scenarios")
-        .distinct("target_date")
-    )
-    return {issue.target_date: issue for issue in issues}
 
 
 def _retrospective_issues(

@@ -68,13 +68,9 @@ from pyracast.plants.issued_forecasts import (
     issued_days,
     issues_by_id,
     latest_current_issue_at,
-    official_plan_issue_ids,
     plan_replay_issues,
-    plans_with_issue_ids,
-    retrospective_days,
 )
 from pyracast.plants.models import (
-    MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -243,22 +239,18 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
     )
     assert {day: row.pk for day, row in da.items()} == {yesterday: live_y.pk}
 
-    plans = plans_with_issue_ids(read_a.plant, yesterday, yesterday, known_by=known_by)
-    assert len(plans) == 1
-    assert plans[0].live_issue_id == live_y.pk
-    assert shadow_y.pk not in plans[0].historical_issue_ids
-
-    official_live, official_hist = official_plan_issue_ids(
+    retro_options = issue_options(
         plant_id,
-        {yesterday: (shadow_slot_y + HOUR, MeasurementBasis.NET_EXPORT.value)},
+        [day_only_shadow, yesterday],
         known_by=known_by,
+        today=local_day(0),
+        include_retrospective=True,
+        retrospective_only=True,
     )
-    assert shadow_y.pk not in official_live.get(yesterday, [])
-    assert shadow_y.pk not in official_hist.get(yesterday, [])
-
-    retro = retrospective_days(plant_id, day_only_shadow, yesterday, local_day(0))
-    assert day_only_shadow not in retro
-    assert all(row.origin == MethodIssueOrigin.RETROSPECTIVE for row in retro.values())
+    assert day_only_shadow not in retro_options
+    retro_ids = {opt.forecast_id for opts in retro_options.values() for opt in opts}
+    assert not ({shadow_y.pk, shadow_only.pk} & retro_ids)
+    assert all(opt.intervals is not None for opts in options.get(yesterday, ()) for opt in (opts,))
 
     latest_at = (
         Region.objects.filter(pk=read_a.system.region.pk)
@@ -299,14 +291,14 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
 
     perf_days = read_a.compare(-1, -1)
     assert len(perf_days) == 1
-    assert datetime.fromisoformat(perf_days[0]["issue"]["slot_at"]) == live_y.slot_at
+    assert datetime.fromisoformat(perf_days[0]["forecast_slot_at"]) == live_y.slot_at
 
     export_resp = read_a.client.get(
         read_a.path("performance/export"),
         {"start_date": yesterday.isoformat(), "end_date": yesterday.isoformat()},
     )
     assert export_resp.status_code == 200
-    assert shadow_y.payloads["60"]["energy_mwh"] not in _xlsx_values(export_resp.content)
+    assert 75.0 not in _xlsx_values(export_resp.content)
 
     # Foreign tenant B sees nothing of Tenant A's live or shadow issues.
     assert read_b.client.get(

@@ -48,7 +48,6 @@ export function ComparisonExport({
                     start_date: data.start_date,
                     end_date: data.end_date,
                     forecast_time: data.forecast_time ?? undefined,
-                    plan_mode: "automatic",
                 },
             });
             const { blob, disposition } = await sendDownload(

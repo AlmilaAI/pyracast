@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import Literal
@@ -16,8 +16,6 @@ from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import (
     Issued,
     capacity_rows_for_source,
-    issues_by_id,
-    versions_by_id,
 )
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -182,32 +180,3 @@ def forecast_basis_with_latest_production() -> Callable[
         }
 
     return read
-
-
-def forecast_basis_by_id(plant_id: int, ids: Collection[int]) -> dict[int, dict[str, object]]:
-    return {
-        pk: basis.as_dict()
-        for pk, issue in issues_by_id(plant_id, ids).items()
-        if (basis := safe_forecast_basis(issue)) is not None
-    }
-
-
-def forecast_basis_by_key(
-    plant_id: int, keys: Collection[tuple[int, int | None]]
-) -> dict[tuple[int, int | None], dict[str, object]]:
-    if not keys:
-        return {}
-    issues = issues_by_id(plant_id, {issue_id for issue_id, _ in keys})
-    versions = versions_by_id(plant_id, {ver_id for _, ver_id in keys if ver_id is not None})
-    bases: dict[tuple[int, int | None], dict[str, object]] = {}
-    for issue_id, ver_id in keys:
-        issue = issues.get(issue_id)
-        if issue is None:
-            continue
-        version = versions.get(ver_id) if ver_id is not None else None
-        if ver_id is not None and (version is None or version.issue_id != issue_id):
-            continue
-        basis = safe_forecast_basis(issue, version=version)
-        if basis is not None:
-            bases[(issue_id, ver_id)] = basis.as_dict()
-    return bases

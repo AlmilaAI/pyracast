@@ -998,11 +998,12 @@ def _assert_market_readings(body: bytes) -> None:
 
 
 def _assert_plan_day(body: bytes, amount: int) -> None:
-    [day] = json.loads(body)["days"]
-    plan = day["plan_comparison"]
-    assert plan["source"] == "first_kgup"
-    assert plan["planned_energy_mwh"] == amount
-    assert {"retrieved_at", "source_version"}.isdisjoint(plan)
+    payload = json.loads(body)
+    [day] = payload["days"]
+    assert day["plan_state"] in ("paired", "missing")
+    assert any(h["planned_energy_mwh"] == amount for h in day["hours"])
+    assert "retrieved_at" not in str(payload)
+    assert "source_version" not in str(payload)
 
 
 @pytest.mark.parametrize(
@@ -1073,8 +1074,6 @@ def test_market_results_require_current_workspace_authority(
             }
             return client.post(path, body, content_type="application/json", headers=auth)
         query = {"start_date": day, "end_date": day}
-        if route.startswith("performance"):
-            query.update(plan_source=source, plan_mode="live")
         return client.get(path, query, headers=auth)
 
     def refused(client: Client, code: str) -> None:
@@ -1104,19 +1103,15 @@ def test_market_results_require_current_workspace_authority(
             assert response.status_code == 200
             if route == "production":
                 _assert_market_readings(response.content)
+            elif route == "performance":
+                _assert_plan_day(response.content, 12)
+                assert "financial_scenario" not in response.content.decode()
             else:
-                company = request(client, source="company")
-                assert company.status_code == 200
-                if route == "performance":
-                    _assert_plan_day(response.content, 12)
-                    assert (company.json()["plan_comparison"]["financial_scenario"] is None) == (
-                        client == member
-                    )
-                else:
-                    assert load_workbook(BytesIO(response.content)).worksheets[2].max_column == 7
-                    assert load_workbook(BytesIO(company.content)).worksheets[2].max_column == (
-                        7 if client == member else 9
-                    )
+                wb = load_workbook(BytesIO(response.content))
+                assert len(wb.worksheets) == 2
+                assert any(
+                    row[5] == 12 for row in wb.worksheets[1].iter_rows(min_row=2, values_only=True)
+                )
         assert SupportRead.objects.filter(visit=visit, site_id=plant.region_id).exists()
         second = (
             f"/api/tenants/{other.tenant.pk}/regions/{other.region.pk}/plants/{foreign.pk}/{route}/"
@@ -1128,7 +1123,10 @@ def test_market_results_require_current_workspace_authority(
         elif route == "performance":
             _assert_plan_day(authorized.content, 22)
         else:
-            assert load_workbook(BytesIO(authorized.content)).worksheets[2]["B14"].value == 22
+            wb2 = load_workbook(BytesIO(authorized.content))
+            assert any(
+                row[5] == 22 for row in wb2.worksheets[1].iter_rows(min_row=2, values_only=True)
+            )
     membership.delete()
     refused(member, "membership_required")
     refused(client_for(other.member), "membership_required")
@@ -1788,13 +1786,8 @@ def _snapshot_twin(
         query = {
             "start_date": day.isoformat(),
             "end_date": day.isoformat(),
-            "plan_source": "first_kgup",
-            "plan_mode": "live",
         }
-        live = a.client.get(a.url + "performance/", query)
-        assert live.status_code == 200
-        responses["live"] = live.content
-        automatic = a.client.get(a.url + "performance/", query | {"plan_mode": "automatic"})
+        automatic = a.client.get(a.url + "performance/", query)
         assert automatic.status_code == 200
         responses["automatic"] = automatic.content
         exported = a.client.get(a.url + "performance/export/", query)
@@ -1803,11 +1796,11 @@ def _snapshot_twin(
         workbook = _comparison_workbook(a, canonical)
         assert market.calls == calls
         _assert_market_readings(responses["production/"])
-        for key in ("performance/", "live", "automatic"):
+        for key in ("performance/", "automatic"):
             _assert_plan_day(responses[key], 12)
         report = load_workbook(BytesIO(exported.content))
-        sheet = report.worksheets[2]
-        assert sheet.max_column == 7
+        assert len(report.worksheets) == 2
+        sheet = report.worksheets[1]
         stamp = OfficialScheduleSnapshot.objects.get(mapping__plant=a.plant).retrieved_at
         assert all(
             stamp.astimezone(TIMEZONE).replace(tzinfo=None) not in row for row in sheet.values
@@ -2259,8 +2252,6 @@ def test_archive_age_and_a_previous_purge_leave_public_results_unchanged(
         query = {
             "start_date": day.isoformat(),
             "end_date": day.isoformat(),
-            "plan_mode": "live",
-            "plan_source": "first_kgup",
         }
         plan = a.client.get(a.url + "performance/", query)
         assert plan.status_code == 200
@@ -3010,21 +3001,19 @@ def test_equal_named_forecasts_and_exports_follow_the_current_workspace_role(
     other = Membership.objects.create(tenant=b.system.tenant, user=member)
     client.force_login(member)
     day = local_day(-1).isoformat()
-    query = {"start_date": day, "end_date": day, "plan_mode": "live", "plan_source": "company"}
-    for read, limit in [(a, 76), (b, 70)]:
+    query = {"start_date": day, "end_date": day}
+    for read in (a, b):
         answer = read.read("performance", **query)
         assert answer["workspace_name"] == "Delta"
-        result = answer["days"][0]
-        assert result["forecast_basis"]["limit_mw"] == limit
-        assert (result["plan_comparison"]["hours"][0]["savings"] is not None) == (read is a)
+        assert "forecast_basis" not in answer["days"][0]
+        assert "financial_scenario" not in str(answer)
         download = client.get(read.path("performance/export"), query)
         tenant = read.system.tenant.pk
         site = read.plant.region_id
         assert f"w{tenant}-delta-p{site}-ova" in download["Content-Disposition"]
-        sheet = load_workbook(BytesIO(download.content)).worksheets[-1]
+        sheet = load_workbook(BytesIO(download.content)).worksheets[0]
         assert sheet["B1"].value == f"Delta (#{tenant})"
         assert sheet["B2"].value == f"Ova (#{site})"
-        assert sheet["F8"].value == limit
     for region_id in (a.plant.region_id, b.plant.region_id):
         mixed = (
             f"/api/tenants/{a.system.tenant.pk}/regions/{region_id}/"
@@ -3040,7 +3029,7 @@ def test_equal_named_forecasts_and_exports_follow_the_current_workspace_role(
     assert after == before
     Membership.objects.filter(user=member, tenant=a.system.tenant).update(role=WorkspaceRole.VIEWER)
     performance = a.read("performance", **query)
-    assert performance["days"][0]["plan_comparison"]["hours"][0]["savings"] is None
+    assert "plan_comparison" not in performance["days"][0]
     other.delete()
     denied = client.get(b.path("performance/export"), query)
     assert denied.status_code == 403

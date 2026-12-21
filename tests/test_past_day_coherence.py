@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -131,7 +132,9 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
     opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
     assert len(opts) == 2
     by_id = {opt.forecast_id: opt for opt in opts}
-    assert by_id[issue_b.pk].energy_mwh == pytest.approx(orig_b_total)
+    b_intervals = by_id[issue_b.pk].intervals
+    assert b_intervals is not None
+    assert float(sum(b_intervals.values())) == pytest.approx(orig_b_total)
 
     # 2. A commits F1 -> Automatic compares A@F1 and B@F1 with no duplicate option.
     state_model.objects.all().delete()
@@ -155,7 +158,9 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
     opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
     assert len(opts) == 2
     by_id = {opt.forecast_id: opt for opt in opts}
-    assert by_id[issue_b.pk].energy_mwh == pytest.approx(orig_b_total * 0.5)
+    b_intervals = by_id[issue_b.pk].intervals
+    assert b_intervals is not None
+    assert float(sum(b_intervals.values())) == pytest.approx(orig_b_total * 0.5)
 
     # 3. F2 arrives and B commits F2 while A is pending -> stays at F1 (never flickers).
     state_model.objects.create(
@@ -191,7 +196,9 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
     )
     opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
     by_id = {opt.forecast_id: opt for opt in opts}
-    assert by_id[issue_b.pk].energy_mwh == pytest.approx(orig_b_total * 0.5)
+    b_intervals = by_id[issue_b.pk].intervals
+    assert b_intervals is not None
+    assert float(sum(b_intervals.values())) == pytest.approx(orig_b_total * 0.5)
 
     # 4. A refuses at F2 -> A leaves day's set and B@F2 wins.
     state_model.objects.all().delete()
@@ -205,7 +212,8 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
     )
     opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
     assert [opt.forecast_id for opt in opts] == [issue_b.pk]
-    assert opts[0].energy_mwh == pytest.approx(orig_b_total * 0.25)
+    assert opts[0].intervals is not None
+    assert float(sum(opts[0].intervals.values())) == pytest.approx(orig_b_total * 0.25)
 
 
 @pytest.mark.parametrize("both", [False, True])
@@ -281,26 +289,35 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
         assert [opt.forecast_id for opt in options] == [x.pk]
         assert options[0].version_id == MethodIssueVersion.objects.get(issue=x, version_number=2).pk
         previous = MethodIssueVersion.objects.get(issue=x, version_number=1)
-        assert options[0].energy_mwh != pytest.approx(previous.payloads["60"]["energy_mwh"])
+        assert options[0].intervals is not None
+        expected = float(sum(options[0].intervals.values()))
+        assert expected != pytest.approx(previous.payloads["60"]["energy_mwh"])
         client = Client()
         client.force_login(rp.system.member)
         base = (
             f"/api/tenants/{rp.system.tenant.pk}/regions/{rp.system.region.pk}/plants/{rp.plant.pk}"
         )
         forecast = client.get(f"{base}/forecast/", {"date": target.isoformat()}).json()
-        expected = options[0].energy_mwh
-        assert expected is not None
         assert forecast["result"]["energy_mwh"] == pytest.approx(expected)
         query = {"start_date": target.isoformat(), "end_date": target.isoformat()}
         comparison = client.get(f"{base}/performance/", query).json()
-        assert comparison["days"][0]["predicted_energy_mwh"] == pytest.approx(expected)
+        assert sum(
+            h["forecast_energy_mwh"]
+            for h in comparison["days"][0]["hours"]
+            if h["forecast_energy_mwh"] is not None
+        ) == pytest.approx(expected, abs=0.05)
         rp.outage(start, start + timedelta(hours=1), recorded_at=now, effect="unknown")
         dirty = client.get(f"{base}/forecast/", {"date": target.isoformat()}).json()
         assert dirty["result"]["energy_mwh"] == pytest.approx(expected)
         export = client.get(f"{base}/performance/export/", query)
         assert export.status_code == 200
         workbook = load_workbook(BytesIO(export.content))
-        assert workbook["Daily comparison"]["C2"].value == pytest.approx(expected)
+        hours_sheet = workbook["Hours"]
+        assert sum(
+            float(val)
+            for row in hours_sheet.iter_rows(min_row=2, values_only=True)
+            if isinstance(val := row[3], int | float | Decimal)
+        ) == pytest.approx(expected, abs=0.05)
 
 
 def test_exhausted_tail_sibling_leaves_the_unaffected_original_as_the_only_candidate(

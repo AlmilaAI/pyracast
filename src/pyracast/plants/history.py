@@ -15,11 +15,10 @@ from pyracast.forecasts.selection import RequestedMode
 from pyracast.plants.forecasting import require_resolution, with_latest_known_configuration
 from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
-from pyracast.plants.issue_choice import Chosen, chosen_days
+from pyracast.plants.issue_choice import Chosen, chosen_days, chosen_retrospective_day
 from pyracast.plants.issued_forecasts import (
     call_key_tuple,
     call_update_status,
-    retrospective_days,
 )
 from pyracast.plants.method_outlook import display_changed, method_outlook, retrospective_value
 from pyracast.plants.models import (
@@ -29,8 +28,8 @@ from pyracast.plants.models import (
     plant_is_update_eligible,
 )
 from pyracast.plants.plan_source import OfficialPlanRead
-from pyracast.plants.production import plant_today, production_total
-from pyracast.plants.regime import with_latest_regime
+from pyracast.plants.production import plant_today
+from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.regions.models import Region
 
 FORECAST_DAYS = range(-366, 3)
@@ -150,7 +149,11 @@ def plant_outlook(
             plants = with_latest_regime(plants.select_related("current_configuration"))
         plant = plants.get()
         plant.region = region
-        _ = official_plan_read
+        regime_rows = (
+            (() if (loaded := plant_regime(plant)) is None else loaded[1])
+            if target_date < today
+            else None
+        )
         if resolution_minutes is not None:
             require_resolution(resolution_minutes)
         requested = plant_forecast_interval(plant, resolution_minutes)
@@ -182,9 +185,10 @@ def plant_outlook(
                 target_date,
                 target_date,
                 now=now,
-                production=lambda day: production_total(plant, day, now),
                 mode=mode,
                 forecast_id=forecast_id,
+                official_plan_read=official_plan_read,
+                regime_rows=regime_rows,
                 extra_pending_calls=lazy_pending,
                 has_incidents_out=has_incidents,
             )
@@ -225,8 +229,12 @@ def plant_outlook(
                 and target_date < today
                 and chosen.issue is None
             ):
-                issue = retrospective_days(plant.pk, target_date, target_date, today).get(
-                    target_date
+                issue = chosen_retrospective_day(
+                    plant,
+                    target_date,
+                    now=now,
+                    official_plan_read=official_plan_read,
+                    regime_rows=regime_rows,
                 )
                 if issue is not None:
                     try:

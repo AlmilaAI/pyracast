@@ -172,6 +172,59 @@ export async function mockPublishedForecast(page: Page, language: "en" | "tr") {
     return routeHourlyForecast(page, () => publishedForecast(60));
 }
 
+export function comparisonHour(
+    day: string,
+    start: number,
+    forecast: number | null,
+    actual: number | null,
+    options: {
+        planned?: number | null;
+        provisional?: boolean;
+        outage?: boolean;
+        scored?: boolean;
+        lowerError?: "forecast" | "plan" | null;
+    } = {},
+): Schemas["PerformanceHour"] {
+    const timestamp = (clock: number) =>
+        `${day}T${String(clock).padStart(2, "0")}:00:00+03:00`;
+    const planned = options.planned ?? null;
+    const outage = options.outage ?? false;
+    const scored =
+        options.scored ?? (!outage && actual !== null && forecast !== null);
+    const forecastError =
+        !outage && actual !== null && forecast !== null
+            ? forecast - actual
+            : null;
+    const planError =
+        !outage && actual !== null && planned !== null
+            ? planned - actual
+            : null;
+    let lowerError: "forecast" | "plan" | null = options.lowerError ?? null;
+    if (
+        options.lowerError === undefined &&
+        scored &&
+        forecastError !== null &&
+        planError !== null
+    ) {
+        const fa = Math.abs(forecastError);
+        const pa = Math.abs(planError);
+        lowerError = fa < pa ? "forecast" : pa < fa ? "plan" : null;
+    }
+    return {
+        start: timestamp(start),
+        end: timestamp(start + 1),
+        actual_energy_mwh: actual,
+        forecast_energy_mwh: forecast,
+        planned_energy_mwh: planned,
+        forecast_error_mwh: forecastError,
+        plan_error_mwh: planError,
+        lower_error: lowerError,
+        provisional_production: options.provisional ?? false,
+        outage,
+        scored,
+    };
+}
+
 export function methodComparison() {
     return answer("PerformanceOutput", {
         timezone: region.timezone,
@@ -180,66 +233,51 @@ export function methodComparison() {
         start_date: "2026-11-10",
         end_date: methodDate,
         comparison_interval_minutes: 60,
-        matched_days: 2,
-        matched_intervals: 0,
-        interval_mae_mw: null,
         requested_days: 2,
-
-        daily_mae_mwh: 1,
-
+        compared_days: 2,
+        compared_intervals: 2,
+        plan_state: "none",
+        all_provisional: false,
+        forecast_error_total_mwh: 2,
+        forecast_error_average_mwh: 1,
+        plan_error_total_mwh: null,
+        plan_error_average_mwh: null,
+        lower_error: null,
         days: [
             {
                 date: "2026-11-10",
-                status: "matched",
-                comparison_interval_minutes: 60,
-                measured_energy_mwh: 8,
-                predicted_energy_mwh: 8,
-                error_mwh: 0,
-                issue: {
-                    slot_at: "2026-11-09T06:00:00Z",
-                    issued_at: "2026-11-09T06:15:00Z",
-                },
+                reason: null,
+                forecast_slot_at: "2026-11-09T06:00:00Z",
                 provisional_production: "none",
-                hours: [],
+                plan_state: "none",
+                compared_intervals: 1,
+                forecast_error_total_mwh: 0,
+                forecast_error_average_mwh: 0,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
+                hours: [comparisonHour("2026-11-10", 11, 8, 8)],
             },
             {
                 date: methodDate,
-                status: "matched",
-                comparison_interval_minutes: 60,
-                measured_energy_mwh: 10,
-                predicted_energy_mwh: 12,
-                error_mwh: 2,
-                issue: forecastIssue,
+                reason: null,
+                forecast_slot_at: forecastIssue.slot_at,
                 provisional_production: "none",
-                hours: [],
+                plan_state: "none",
+                compared_intervals: 1,
+                forecast_error_total_mwh: 2,
+                forecast_error_average_mwh: 2,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
+                hours: [comparisonHour(methodDate, 11, 12, 10)],
             },
         ],
     });
 }
 
-function hour(
-    day: string,
-    start: number,
-    forecast: number,
-    actual: number | null,
-    provisional = false,
-) {
-    const timestamp = (clock: number) =>
-        `${day}T${String(clock).padStart(2, "0")}:00:00+03:00`;
-    return {
-        start: timestamp(start),
-        end: timestamp(start + 1),
-        measured_energy_mwh: actual,
-        predicted_energy_mwh: forecast,
-        error_mwh: actual === null ? null : forecast - actual,
-        provisional_production: provisional,
-        scored: true,
-    };
-}
-
 export function hourlyComparison(): HourlyAnswer {
     const base = methodComparison();
-    const [saved, issued] = base.days ?? [];
     const earlier = "2026-11-10";
     const hours = [
         [1, null],
@@ -259,31 +297,64 @@ export function hourlyComparison(): HourlyAnswer {
         start_date: "2026-11-09",
         end_date: methodDate,
         requested_days: 3,
-        matched_days: 3,
-        matched_intervals: 12,
-        interval_mae_mw: 3.5,
+        compared_days: 2,
+        compared_intervals: 12,
+        plan_state: "none",
+        all_provisional: false,
+        forecast_error_total_mwh: 42,
+        forecast_error_average_mwh: 3.5,
+        plan_error_total_mwh: null,
+        plan_error_average_mwh: null,
+        lower_error: null,
         days: [
-            { ...saved, date: "2026-11-09", hours: [] },
             {
-                ...issued,
+                date: "2026-11-09",
+                reason: "forecast_not_available",
+                forecast_slot_at: null,
+                provisional_production: "none",
+                plan_state: "none",
+                compared_intervals: 0,
+                forecast_error_total_mwh: null,
+                forecast_error_average_mwh: null,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
+                hours: [],
+            },
+            {
                 date: earlier,
-                interval_mae_mw: 3.5,
-                matched_intervals: 3,
-                issue: { ...forecastIssue, slot_at: "2026-11-09T06:00:00Z" },
+                reason: null,
+                forecast_slot_at: "2026-11-09T06:00:00Z",
+                provisional_production: "none",
+                plan_state: "none",
+                compared_intervals: 3,
+                forecast_error_total_mwh: 10.5,
+                forecast_error_average_mwh: 3.5,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 hours: [
-                    hour(earlier, 11, 20, 16.5),
-                    hour(earlier, 12, 22, 25.5),
-                    hour(earlier, 13, 18, 14.5),
+                    comparisonHour(earlier, 11, 20, 16.5),
+                    comparisonHour(earlier, 12, 22, 25.5),
+                    comparisonHour(earlier, 13, 18, 14.5),
                 ],
             },
             {
-                ...issued,
                 date: methodDate,
+                reason: null,
+                forecast_slot_at: forecastIssue.slot_at,
                 provisional_production: "some",
-                interval_mae_mw: 3.5,
-                matched_intervals: 9,
+                plan_state: "none",
+                compared_intervals: 9,
+                forecast_error_total_mwh: 31.5,
+                forecast_error_average_mwh: 3.5,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 hours: hours.map(([forecast, actual], index) =>
-                    hour(methodDate, index + 7, forecast, actual, index === 9),
+                    comparisonHour(methodDate, index + 7, forecast, actual, {
+                        provisional: index === 9,
+                    }),
                 ),
             },
         ],

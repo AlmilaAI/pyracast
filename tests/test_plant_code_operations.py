@@ -77,7 +77,6 @@ from pyracast.metering.official_schedules import (
 from pyracast.metering.operations import retry_eic_lookup
 from pyracast.metering.periods import bind_request
 from pyracast.metering.plant_codes import connect_proposal
-from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.orchestration.onboarding import reconcile_eic_lookup, reconcile_production
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.activation import activate_calibration
@@ -733,16 +732,22 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    before_diff = plant_production_comparison(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        start_date=day,
-        end_date=day,
-        verify_plan_replays=verified_plan_replays,
-        official_plan_read=OFFICIAL_PLAN_READ,
-    )["days"][0]["plan_comparison"]["plan_error_mwh"]
+    before_plan = [
+        (h.start, h.planned_energy_mwh, h.actual_energy_mwh)
+        for h in plant_production_comparison(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            start_date=day,
+            end_date=day,
+            official_plan_read=OFFICIAL_PLAN_READ,
+        )
+        .days[0]
+        .hours
+        if h.planned_energy_mwh is not None
+    ]
+    assert before_plan == [(noon.astimezone(UTC), Decimal("8"), Decimal("5"))]
 
     for code in (CODE_C, CODE_B):
         st = _get_code(client, system, plant)
@@ -789,17 +794,22 @@ def test_p2_code_only_actions_make_no_configuration_and_keep_every_fact(
     assert candidate.review_status == OutageReviewStatus.REJECTED
     assert candidate.retired_at is None
     assert stub.calls == ["realtime_directory", "realtime_directory", "settlement_directory"]
-    after_diff = plant_production_comparison(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        start_date=day,
-        end_date=day,
-        verify_plan_replays=verified_plan_replays,
-        official_plan_read=OFFICIAL_PLAN_READ,
-    )["days"][0]["plan_comparison"]["plan_error_mwh"]
-    assert after_diff == before_diff
+    after_plan = [
+        (h.start, h.planned_energy_mwh, h.actual_energy_mwh)
+        for h in plant_production_comparison(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            start_date=day,
+            end_date=day,
+            official_plan_read=OFFICIAL_PLAN_READ,
+        )
+        .days[0]
+        .hours
+        if h.planned_energy_mwh is not None
+    ]
+    assert after_plan == before_plan
     fp = request_detail(Member(system.member), system.tenant.pk, req.pk)["review_fingerprint"]
     approve_request(Member(system.member), system.tenant.pk, req.pk, review_fingerprint=fp)
     assert ChangeRequest.objects.get(pk=req.pk).status == "approved"
@@ -1368,10 +1378,12 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
             plant.pk,
             start_date=tue,
             end_date=tue,
-            verify_plan_replays=verified_plan_replays,
             official_plan_read=OFFICIAL_PLAN_READ,
         )
-        assert comp["days"][0]["measured_energy_mwh"] == 3.0
+        assert sum(
+            (h.actual_energy_mwh for h in comp.days[0].hours if h.actual_energy_mwh is not None),
+            Decimal(0),
+        ) == Decimal("3")
 
     change_production(
         Member(system.member),

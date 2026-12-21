@@ -1,28 +1,47 @@
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from django.utils import translation
 
 from pyracast.notifications.formats import file_name
-from pyracast.plants.comparison_workbook import ComparisonWorkbookData, comparison_filename
+from pyracast.plants.comparison_workbook import comparison_filename
+from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.performance import ComparisonResult
 
 
 def test_report_filenames_distinguish_equal_or_unsafe_names() -> None:
     day = date(2026, 11, 16)
     vectors = Path(__file__).parent / "fixtures" / "report_identity_vectors.json"
+    units = DisplayUnits("not_recorded", "MWh", "MW", "MWp", "MW AC", 1, 0.01, 2, 0.001, 3)
     for key, (workspace, plant, ws, site) in enumerate(json.loads(vectors.read_text()), 1):
         stem = f"pyracast-w{key}-{ws}-p{key + 20}-{site}"
-        data = ComparisonWorkbookData(
+        data = ComparisonResult(
             tenant_id=key,
             workspace_name=workspace,
             region_id=key + 20,
+            plant_id=key + 20,
             plant_name=plant,
+            configuration_id=None,
             timezone="UTC",
             start_date=day,
             end_date=day,
+            evaluated_at=datetime(2026, 11, 17, tzinfo=UTC),
+            forecast_times=(),
+            forecast_time=None,
             comparison_interval_minutes=60,
-            days=[],
+            requested_days=0,
+            compared_days=0,
+            compared_intervals=0,
+            plan_state="none",
+            all_provisional=False,
+            forecast_error_total_mwh=None,
+            forecast_error_average_mwh=None,
+            plan_error_total_mwh=None,
+            plan_error_average_mwh=None,
+            lower_error=None,
+            display_units=units,
+            days=(),
         )
         with translation.override("en"):
             assert comparison_filename(data) == f"{stem}-{day}-{day}-comparison.xlsx"

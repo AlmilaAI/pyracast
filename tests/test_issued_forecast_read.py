@@ -478,11 +478,10 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
             end_date=local_day(-1).isoformat(),
         )
         neighbour, current_day = comparison["days"]
-        assert comparison["matched_days"] == 2
-        assert neighbour["status"] == "matched"
-        assert current_day["status"] == "matched"
-        assert current_day["predicted_energy_mwh"] is not None
+        assert comparison["compared_days"] == 2
+        assert neighbour["reason"] is None
         assert current_day["reason"] is None
+        assert current_day["compared_intervals"] > 0
 
         current_forecast = series_reads.client.get(
             series_reads.path("forecast"),

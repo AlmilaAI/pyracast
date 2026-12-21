@@ -97,22 +97,22 @@ export const answer = <K extends keyof Schemas>(
     return value;
 };
 
-export function missingPerformanceDay(date: string): Schemas["PerformanceDay"] {
+export function missingPerformanceDay(
+    date: string,
+    reason: Schemas["PerformanceDayReasonEnum"] = "incomplete_or_invalid_day",
+): Schemas["PerformanceDay"] {
     return {
         date,
-        status: "missing",
-        reason: "incomplete_or_invalid_day",
-        issue: null,
+        reason,
         forecast_slot_at: null,
-        forecast_basis: null,
-        comparison_interval_minutes: 60,
-        plan_comparison: null,
-        measured_energy_mwh: null,
-        predicted_energy_mwh: null,
-        error_mwh: null,
         provisional_production: "none",
-        matched_intervals: 0,
-        interval_mae_mw: null,
+        plan_state: "none",
+        compared_intervals: 0,
+        forecast_error_total_mwh: null,
+        forecast_error_average_mwh: null,
+        plan_error_total_mwh: null,
+        plan_error_average_mwh: null,
+        lower_error: null,
         hours: [],
     };
 }
@@ -649,9 +649,15 @@ export async function mockApi(
                 start_date: "2026-01-01",
                 end_date: "2026-01-01",
                 comparison_interval_minutes: 60,
-                matched_days: 0,
-                matched_intervals: 0,
-                interval_mae_mw: null,
+                compared_days: 0,
+                compared_intervals: 0,
+                plan_state: "none",
+                all_provisional: false,
+                forecast_error_total_mwh: null,
+                forecast_error_average_mwh: null,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 requested_days: 1,
                 days: [missingPerformanceDay("2026-01-01")],
             });

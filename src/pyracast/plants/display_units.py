@@ -107,6 +107,11 @@ class DisplayUnits:
             return value
         return float(Decimal(repr(value)).scaleb(3))
 
+    def scale_decimal_mwh(self, value: Decimal | None) -> Decimal | None:
+        if value is None or self.scale == 1:
+            return value
+        return value.scaleb(3)
+
     def round_summary(self, value: float | None) -> float | None:
         if value is None:
             return None

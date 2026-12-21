@@ -61,7 +61,7 @@ def _interval(start: datetime, energy: object) -> dict[str, Any]:
 
 
 def test_hourly_comparison_lists_daylight_and_counts_complete_values() -> None:
-    from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
+    from pyracast.plants.compared_hours import compared_hours
 
     forecast = dict(enumerate((1, 6, 12, 18, 22, 24, 22, 16, 8, 2), start=7))
     intervals = [_interval(_at(hour), forecast.get(hour, 0)) for hour in range(24)]
@@ -87,11 +87,13 @@ def test_hourly_comparison_lists_daylight_and_counts_complete_values() -> None:
     assert [hour.predicted_energy_mwh for hour in hours] == list(forecast.values())
     assert [hour.error_mwh for hour in hours] == [None, -1, 0, 3, 22, -1, 1, -1, -2, -0.5]
     assert [hour.start for hour in hours if hour.provisional_production] == [_at(16)]
-    assert hourly_accuracy(hours) == {"matched_intervals": 9, "interval_mae_mw": 3.5}
+    assert sum(abs(hour.exact_error_mwh) for hour in hours if hour.exact_error_mwh is not None) == (
+        Decimal("31.5")
+    )
 
 
 def test_hourly_comparison_preserves_missing_values_and_requires_exact_meter_coverage() -> None:
-    from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
+    from pyracast.plants.compared_hours import compared_hours
 
     intervals = [
         _interval(_at(index), value)
@@ -138,9 +140,10 @@ def test_hourly_comparison_preserves_missing_values_and_requires_exact_meter_cov
         None,
     ]
     assert not any(hour.provisional_production for hour in hours)
-    assert hourly_accuracy(hours) == {"matched_intervals": 1, "interval_mae_mw": 7}
+    assert [hour.exact_error_mwh for hour in hours if hour.exact_error_mwh is not None] == [
+        Decimal("-7")
+    ]
     assert compared_hours(intervals, NativeProductionDay(DAY, (), None, False, slots)) == ()
-    assert hourly_accuracy(()) == {"matched_intervals": 0, "interval_mae_mw": None}
 
 
 def test_hourly_comparison_matches_meter_rows_by_instant_across_a_clock_change() -> None:
@@ -185,13 +188,15 @@ def test_hourly_comparison_rejects_repeated_daylight_intervals() -> None:
 
 
 def test_hourly_average_stays_finite_when_the_total_error_is_out_of_range() -> None:
-    from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
+    from pyracast.plants.compared_hours import compared_hours, rounded_mean
 
     slots = (_slot(7, 8, 1e308), _slot(8, 9, 0), _slot(9, 10, 0))
     production = NativeProductionDay(DAY, ((_at(7), _at(10)),), 1e308, False, slots)
     intervals = [_interval(_at(7), 0), _interval(_at(8), 1e308), _interval(_at(9), 0)]
     hours = compared_hours(intervals, production)
-    assert hourly_accuracy(hours) == {"matched_intervals": 3, "interval_mae_mw": 1e308 * (2 / 3)}
+    errors = [abs(hour.exact_error_mwh) for hour in hours if hour.exact_error_mwh is not None]
+    assert len(errors) == 3
+    assert rounded_mean(errors) == 1e308 * (2 / 3)
 
 
 def test_rounding_helpers_respect_custom_display_quantum() -> None:
@@ -199,7 +204,6 @@ def test_rounding_helpers_respect_custom_display_quantum() -> None:
 
     from pyracast.plants.compared_hours import (
         ComparedHour,
-        hourly_accuracy,
         rounded_mean,
         rounded_mwh,
         rounded_sum,
@@ -213,10 +217,7 @@ def test_rounding_helpers_respect_custom_display_quantum() -> None:
     assert rounded_mean([0.001, 0.002], quantum=kwh_quantum) == 0.002
     assert rounded_sum([0.001, 0.002, 0.003], quantum=kwh_quantum) == 0.006
     hour = ComparedHour(_at(9), _at(10), 0.456, 0.452, False)
-    assert hourly_accuracy([hour], quantum=kwh_quantum) == {
-        "matched_intervals": 1,
-        "interval_mae_mw": 0.004,
-    }
+    assert hour.exact_error_mwh == Decimal("-0.004")
 
 
 def _quarter_interval(start: datetime, energy: object) -> dict[str, Any]:
@@ -227,8 +228,8 @@ def _quarter_interval(start: datetime, energy: object) -> dict[str, Any]:
     }
 
 
-def test_quarter_hour_accuracy_converts_energy_error_to_power_unit() -> None:
-    from pyracast.plants.compared_hours import ComparedHour, hourly_accuracy
+def test_quarter_hour_errors_stay_in_energy_units_without_multiplying_by_four() -> None:
+    from pyracast.plants.compared_hours import ComparedHour, aggregate_decimal_intervals
 
     quarters = tuple(
         ComparedHour(
@@ -240,13 +241,17 @@ def test_quarter_hour_accuracy_converts_energy_error_to_power_unit() -> None:
         )
         for idx in range(4)
     )
-    assert hourly_accuracy(quarters) == {"matched_intervals": 4, "interval_mae_mw": 1.0}
+    assert [row.exact_error_mwh for row in quarters] == [Decimal("0.25")] * 4
+    aggregated = aggregate_decimal_intervals(
+        {(row.start, row.end): Decimal("1.25") for row in quarters}, 15, 60
+    )
+    assert aggregated == {(_at(10), _at(11)): Decimal("5.00")}
 
 
 def test_quarter_comparison_matches_quarters_and_coarsens_forecast_without_splitting_meter() -> (
     None
 ):
-    from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
+    from pyracast.plants.compared_hours import compared_hours
 
     intervals = [_quarter_interval(_at(10 + idx * 0.25), 1.25) for idx in range(4)]
     quarter_slots = tuple(_slot(10 + idx * 0.25, 10 + (idx + 1) * 0.25, 1.0) for idx in range(4))
@@ -255,7 +260,6 @@ def test_quarter_comparison_matches_quarters_and_coarsens_forecast_without_split
     assert len(matched) == 4
     assert all(row.end - row.start == timedelta(minutes=15) for row in matched)
     assert [row.error_mwh for row in matched] == [0.25, 0.25, 0.25, 0.25]
-    assert hourly_accuracy(matched) == {"matched_intervals": 4, "interval_mae_mw": 1.0}
 
     half_slots = (_slot(10, 10.5, 2.0), _slot(10.5, 11, 2.0))
     half_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), 4.0, True, half_slots)
@@ -265,7 +269,6 @@ def test_quarter_comparison_matches_quarters_and_coarsens_forecast_without_split
     assert at_half[0].predicted_energy_mwh == 5.0
     assert at_half[0].measured_energy_mwh == 4.0
     assert at_half[0].error_mwh == 1.0
-    assert hourly_accuracy(at_half) == {"matched_intervals": 1, "interval_mae_mw": 1.0}
 
     hour_slots = (_slot(10, 11, 4.0),)
     hour_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), 4.0, True, hour_slots)
@@ -275,7 +278,6 @@ def test_quarter_comparison_matches_quarters_and_coarsens_forecast_without_split
     assert at_hour[0].predicted_energy_mwh == 5.0
     assert at_hour[0].measured_energy_mwh == 4.0
     assert at_hour[0].error_mwh == 1.0
-    assert hourly_accuracy(at_hour) == {"matched_intervals": 1, "interval_mae_mw": 1.0}
 
 
 @pytest.mark.parametrize(("day", "quarters"), [(date(2026, 3, 29), 92), (date(2026, 10, 25), 100)])
@@ -315,7 +317,7 @@ def test_quarter_comparison_matches_92_and_100_dst_intervals_by_utc_instant(
 
 
 def test_quarter_forecast_coarsening_blanks_incomplete_or_missing_buckets() -> None:
-    from pyracast.plants.compared_hours import compared_hours, hourly_accuracy
+    from pyracast.plants.compared_hours import compared_hours
 
     hour_slots = (_slot(10, 11, 4.0), _slot(11, 12, 4.0))
     hour_day = NativeProductionDay(DAY, ((_at(10), _at(12)),), 8.0, True, hour_slots)
@@ -328,8 +330,7 @@ def test_quarter_forecast_coarsening_blanks_incomplete_or_missing_buckets() -> N
     ]
     coarsened = compared_hours(incomplete_and_null, hour_day, resolution_minutes=15)
     assert [row.predicted_energy_mwh for row in coarsened] == [None, None]
-    assert [row.power_error_mw for row in coarsened] == [None, None]
-    assert hourly_accuracy(coarsened) == {"matched_intervals": 0, "interval_mae_mw": None}
+    assert [row.error_mwh for row in coarsened] == [None, None]
 
     empty_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), None, False, ())
     unmatched = compared_hours(
@@ -341,7 +342,7 @@ def test_quarter_forecast_coarsening_blanks_incomplete_or_missing_buckets() -> N
     assert unmatched[0].end - unmatched[0].start == HOUR
     assert unmatched[0].predicted_energy_mwh == 5.0
     assert unmatched[0].measured_energy_mwh is None
-    assert unmatched[0].power_error_mw is None
+    assert unmatched[0].error_mwh is None
 
 
 def test_quarter_forecast_aggregation_preserves_sub_wh_energy() -> None:
@@ -364,3 +365,72 @@ def test_energy_difference_accepts_float_and_decimal_inputs() -> None:
     assert energy_difference(1.0, None) is None
     assert energy_difference(Decimal("2.6756"), 0.6054) == pytest.approx(2.0702)
     assert known_energy_difference(Decimal("1.236"), Decimal("1.234")) == pytest.approx(0.002)
+
+
+def test_compared_hour_unscored_and_decimal_interval_edge_cases() -> None:
+    from pyracast.plants.compared_hours import (
+        ComparedHour,
+        aggregate_decimal_intervals,
+        compared_hours,
+        decimal_interval_values,
+    )
+
+    unscored = ComparedHour(_at(10), _at(11), 4.0, 5.0, False, scored=False)
+    assert unscored.exact_error_mwh is None
+    assert unscored.error_mwh is None
+
+    assert decimal_interval_values("not-a-list") is None
+    assert decimal_interval_values(["bad"]) is None
+    assert decimal_interval_values([{"start": 123, "end": _at(11).isoformat()}]) is None
+    assert decimal_interval_values([{"start": "bad", "end": _at(11).isoformat()}]) is None
+    assert (
+        decimal_interval_values([{"start": "2026-04-12T10:00:00", "end": "2026-04-12T11:00:00"}])
+        is None
+    )
+    # Wrong-duration interval is skipped; overlapping intervals return None.
+    assert decimal_interval_values(
+        [
+            {"start": _at(10).isoformat(), "end": _at(10.5).isoformat(), "energy_mwh": 1.0},
+            {"start": _at(11).isoformat(), "end": _at(12).isoformat(), "energy_mwh": 2.0},
+        ],
+        resolution_minutes=60,
+    ) == {(_at(11), _at(12)): Decimal("2.0")}
+    assert (
+        decimal_interval_values(
+            [
+                {"start": _at(10).isoformat(), "end": _at(11).isoformat(), "energy_mwh": 1.0},
+                {"start": _at(10.5).isoformat(), "end": _at(11.5).isoformat(), "energy_mwh": 2.0},
+            ],
+            resolution_minutes=60,
+        )
+        is None
+    )
+
+    single = {(_at(10), _at(11)): Decimal("3.0")}
+    assert aggregate_decimal_intervals(single, 60, 60) == single
+    partial = {
+        (_at(10), _at(10.25)): Decimal("1.0"),
+        (_at(10.25), _at(10.5)): Decimal("1.0"),
+    }
+    assert aggregate_decimal_intervals(partial, 15, 60) == {(_at(10), _at(11)): None}
+    with_none = {
+        (_at(10), _at(10.25)): Decimal("1.0"),
+        (_at(10.25), _at(10.5)): None,
+        (_at(10.5), _at(10.75)): Decimal("1.0"),
+        (_at(10.75), _at(11)): Decimal("1.0"),
+    }
+    assert aggregate_decimal_intervals(with_none, 15, 60) == {(_at(10), _at(11)): None}
+
+    q_intervals = [_quarter_interval(_at(10 + idx * 0.25), 1.25) for idx in range(4)]
+    q_slots = tuple(_slot(10 + idx * 0.25, 10 + (idx + 1) * 0.25, 1.0) for idx in range(4))
+    q_day = NativeProductionDay(DAY, ((_at(10), _at(11)),), 4.0, True, q_slots)
+    [forced] = compared_hours(
+        q_intervals,
+        q_day,
+        resolution_minutes=15,
+        target_minutes=60,
+        excluded_spans=((_at(10), _at(11)),),
+    )
+    assert forced.end - forced.start == HOUR
+    assert forced.scored is False
+    assert forced.error_mwh is None

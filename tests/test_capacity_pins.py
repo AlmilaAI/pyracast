@@ -96,7 +96,7 @@ def issued_answers(site: CapacitySite, closest: MethodIssue, automatic: MethodIs
         ("forecast", {"date": tomorrow, "resolution_minutes": "15"}),
         ("forecast", {"date": tomorrow, "resolution_minutes": "60"}),
         ("days", {}),
-        ("performance", {"start_date": day, "end_date": day, "plan_mode": "automatic"}),
+        ("performance", {"start_date": day, "end_date": day}),
         ("forecast", {"date": day, "selection_mode": "best"}),
     ]
     answers = []
@@ -106,17 +106,21 @@ def issued_answers(site: CapacitySite, closest: MethodIssue, automatic: MethodIs
         answers.append(response.content)
     comparison = json.loads(answers[3])
     [compared] = comparison["days"]
-    assert comparison["matched_days"] == 1
-    assert datetime.fromisoformat(compared["issue"]["slot_at"]) == automatic.slot_at
-    assert compared["measured_energy_mwh"] == pytest.approx(22)
-    assert compared["predicted_energy_mwh"] == pytest.approx(44)
+    assert comparison["compared_days"] == 1
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == automatic.slot_at
+    assert sum(
+        h["actual_energy_mwh"] for h in compared["hours"] if h["actual_energy_mwh"] is not None
+    ) == pytest.approx(22)
+    assert sum(
+        h["forecast_energy_mwh"] for h in compared["hours"] if h["forecast_energy_mwh"] is not None
+    ) == pytest.approx(44)
     selected = json.loads(answers[4])
     assert selected["selection"]["forecast_id"] == closest.pk
     assert selected["selection"]["rule"] == "closest_to_production"
     assert selected["result"]["daylight"]["energy_mwh"] == pytest.approx(22)
     saved = next(row for row in json.loads(answers[2])["forecast"] if row["date"] == day)
-    assert saved["issue"] == compared["issue"]
-    assert saved["total_mwh"] == pytest.approx(compared["predicted_energy_mwh"])
+    assert datetime.fromisoformat(saved["issue"]["slot_at"]) == automatic.slot_at
+    assert saved["total_mwh"] == pytest.approx(44)
     assert next(row for row in json.loads(answers[2])["production"] if row["date"] == day)["rows"]
     assert saved["rows"]
     return answers

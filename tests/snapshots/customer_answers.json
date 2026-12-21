@@ -1227,26 +1227,25 @@
       "/api/tenants/1/regions/1/plants/1/performance/": [
         200,
         {
+          "all_provisional": false,
+          "compared_days": 0,
+          "compared_intervals": 0,
           "comparison_interval_minutes": 60,
           "configuration_id": 1,
-          "daily_mae_mwh": null,
           "days": [
             {
-              "comparison_interval_minutes": 60,
+              "compared_intervals": 0,
               "date": "2026-11-08",
-              "error_mwh": null,
-              "forecast_basis": null,
+              "forecast_error_average_mwh": null,
+              "forecast_error_total_mwh": null,
               "forecast_slot_at": null,
               "hours": [],
-              "interval_mae_mw": null,
-              "issue": null,
-              "matched_intervals": 0,
-              "measured_energy_mwh": null,
-              "plan_comparison": null,
-              "predicted_energy_mwh": null,
+              "lower_error": null,
+              "plan_error_average_mwh": null,
+              "plan_error_total_mwh": null,
+              "plan_state": "none",
               "provisional_production": "none",
-              "reason": "production_not_in_yet",
-              "status": "missing"
+              "reason": "production_not_in_yet"
             }
           ],
           "display_units": {
@@ -1263,47 +1262,14 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "forecast_error_average_mwh": null,
+          "forecast_error_total_mwh": null,
           "forecast_time": null,
           "forecast_times": [],
-          "interval_mae_mw": null,
-          "matched_days": 0,
-          "matched_intervals": 0,
-          "plan_comparison": {
-            "availability": "missing_mapping",
-            "compared_hour_days": 0,
-            "compared_plan_days": 0,
-            "daily_verdict": null,
-            "equal_days": 0,
-            "financial_scenario": {
-              "currency": null,
-              "matched_hours": 0,
-              "plan_cost": null,
-              "priced_hours": 0,
-              "pyracast_cost": null,
-              "reason": "no_matched_hours",
-              "savings": null,
-              "status": "unavailable"
-            },
-            "forecast_closer_days": 0,
-            "forecast_daily_mae_mwh": null,
-            "forecast_hourly_error_sum_mwh": null,
-            "forecast_hourly_mae_mwh": null,
-            "historical_assumed_days": 0,
-            "historical_forecast_days": 0,
-            "hourly_total_verdict": null,
-            "hourly_verdict": null,
-            "incompatible_plan_days": 0,
-            "live_forecast_days": 0,
-            "matched_hours": 0,
-            "mode": "live",
-            "plan_closer_days": 0,
-            "plan_daily_mae_mwh": null,
-            "plan_hourly_error_sum_mwh": null,
-            "plan_hourly_mae_mwh": null,
-            "planned_hours": 0,
-            "provisional_hours": 0,
-            "source": "first_kgup"
-          },
+          "lower_error": null,
+          "plan_error_average_mwh": null,
+          "plan_error_total_mwh": null,
+          "plan_state": "none",
           "plant_id": 1,
           "region_id": 1,
           "requested_days": 1,
@@ -1317,48 +1283,11 @@
         200,
         [
           [
-            "Daily comparison",
-            [
-              [
-                "Date",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
-                "Forecast time"
-              ],
-              [
-                "2026-11-08 00:00:00",
-                null,
-                null,
-                null,
-                null
-              ]
-            ]
-          ],
-          [
-            "Hourly comparison",
-            [
-              [
-                "Start",
-                "End",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
-                "Forecast time"
-              ]
-            ]
-          ],
-          [
-            "Forecast basis",
+            "Days",
             [
               [
                 "Workspace",
                 "Tenant (#1)",
-                null,
-                null,
-                null,
-                null,
-                null,
                 null,
                 null,
                 null,
@@ -1370,21 +1299,11 @@
                 null,
                 null,
                 null,
-                null,
-                null,
-                null,
-                null,
-                null,
                 null
               ],
               [
                 "Period",
                 "2026-11-08–2026-11-08",
-                null,
-                null,
-                null,
-                null,
-                null,
                 null,
                 null,
                 null,
@@ -1396,11 +1315,6 @@
                 null,
                 null,
                 null,
-                null,
-                null,
-                null,
-                null,
-                null,
                 null
               ],
               [
@@ -1409,7 +1323,26 @@
                 null,
                 null,
                 null,
+                null
+              ],
+              [
+                "Forecast time",
+                "Automatic",
                 null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Coverage",
+                "0 days · 0 hours",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Pyracast — Total (MWh)",
                 null,
                 null,
                 null,
@@ -1417,11 +1350,14 @@
                 null
               ],
               [
+                "Pyracast — Average (MWh)",
                 null,
                 null,
                 null,
                 null,
-                null,
+                null
+              ],
+              [
                 null,
                 null,
                 null,
@@ -1431,16 +1367,34 @@
               ],
               [
                 "Date",
-                "Applies to",
                 "Forecast time",
-                "Forecast type",
-                "Panel capacity (MWp)",
-                "Power limit (MW)",
-                "Limit basis",
-                "Meter point",
-                "History from",
-                "History through",
-                "Measured history days"
+                "Compared hours",
+                "Pyracast error (MWh)",
+                "Provisional",
+                "Status"
+              ],
+              [
+                "2026-11-08 00:00:00",
+                null,
+                0,
+                null,
+                null,
+                "Production not in yet"
+              ]
+            ]
+          ],
+          [
+            "Hours",
+            [
+              [
+                "Start",
+                "End",
+                "Actual (MWh)",
+                "Pyracast (MWh)",
+                "Pyracast − actual (MWh)",
+                "Outage",
+                "Provisional",
+                "Forecast time"
               ]
             ]
           ]
@@ -3734,26 +3688,25 @@
       "/api/tenants/1/regions/1/plants/1/performance/": [
         200,
         {
+          "all_provisional": false,
+          "compared_days": 0,
+          "compared_intervals": 0,
           "comparison_interval_minutes": 60,
           "configuration_id": 1,
-          "daily_mae_mwh": null,
           "days": [
             {
-              "comparison_interval_minutes": 60,
+              "compared_intervals": 0,
               "date": "2026-11-08",
-              "error_mwh": null,
-              "forecast_basis": null,
+              "forecast_error_average_mwh": null,
+              "forecast_error_total_mwh": null,
               "forecast_slot_at": null,
               "hours": [],
-              "interval_mae_mw": null,
-              "issue": null,
-              "matched_intervals": 0,
-              "measured_energy_mwh": null,
-              "plan_comparison": null,
-              "predicted_energy_mwh": null,
+              "lower_error": null,
+              "plan_error_average_mwh": null,
+              "plan_error_total_mwh": null,
+              "plan_state": "none",
               "provisional_production": "none",
-              "reason": "production_not_in_yet",
-              "status": "missing"
+              "reason": "production_not_in_yet"
             }
           ],
           "display_units": {
@@ -3770,38 +3723,14 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "forecast_error_average_mwh": null,
+          "forecast_error_total_mwh": null,
           "forecast_time": null,
           "forecast_times": [],
-          "interval_mae_mw": null,
-          "matched_days": 0,
-          "matched_intervals": 0,
-          "plan_comparison": {
-            "availability": "missing_mapping",
-            "compared_hour_days": 0,
-            "compared_plan_days": 0,
-            "daily_verdict": null,
-            "equal_days": 0,
-            "financial_scenario": null,
-            "forecast_closer_days": 0,
-            "forecast_daily_mae_mwh": null,
-            "forecast_hourly_error_sum_mwh": null,
-            "forecast_hourly_mae_mwh": null,
-            "historical_assumed_days": 0,
-            "historical_forecast_days": 0,
-            "hourly_total_verdict": null,
-            "hourly_verdict": null,
-            "incompatible_plan_days": 0,
-            "live_forecast_days": 0,
-            "matched_hours": 0,
-            "mode": "live",
-            "plan_closer_days": 0,
-            "plan_daily_mae_mwh": null,
-            "plan_hourly_error_sum_mwh": null,
-            "plan_hourly_mae_mwh": null,
-            "planned_hours": 0,
-            "provisional_hours": 0,
-            "source": "first_kgup"
-          },
+          "lower_error": null,
+          "plan_error_average_mwh": null,
+          "plan_error_total_mwh": null,
+          "plan_state": "none",
           "plant_id": 1,
           "region_id": 1,
           "requested_days": 1,
@@ -3815,48 +3744,11 @@
         200,
         [
           [
-            "Daily comparison",
-            [
-              [
-                "Date",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
-                "Forecast time"
-              ],
-              [
-                "2026-11-08 00:00:00",
-                null,
-                null,
-                null,
-                null
-              ]
-            ]
-          ],
-          [
-            "Hourly comparison",
-            [
-              [
-                "Start",
-                "End",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
-                "Forecast time"
-              ]
-            ]
-          ],
-          [
-            "Forecast basis",
+            "Days",
             [
               [
                 "Workspace",
                 "Tenant (#1)",
-                null,
-                null,
-                null,
-                null,
-                null,
                 null,
                 null,
                 null,
@@ -3868,21 +3760,11 @@
                 null,
                 null,
                 null,
-                null,
-                null,
-                null,
-                null,
-                null,
                 null
               ],
               [
                 "Period",
                 "2026-11-08–2026-11-08",
-                null,
-                null,
-                null,
-                null,
-                null,
                 null,
                 null,
                 null,
@@ -3894,11 +3776,6 @@
                 null,
                 null,
                 null,
-                null,
-                null,
-                null,
-                null,
-                null,
                 null
               ],
               [
@@ -3907,7 +3784,26 @@
                 null,
                 null,
                 null,
+                null
+              ],
+              [
+                "Forecast time",
+                "Automatic",
                 null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Coverage",
+                "0 days · 0 hours",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Pyracast — Total (MWh)",
                 null,
                 null,
                 null,
@@ -3915,11 +3811,14 @@
                 null
               ],
               [
+                "Pyracast — Average (MWh)",
                 null,
                 null,
                 null,
                 null,
-                null,
+                null
+              ],
+              [
                 null,
                 null,
                 null,
@@ -3929,16 +3828,34 @@
               ],
               [
                 "Date",
-                "Applies to",
                 "Forecast time",
-                "Forecast type",
-                "Panel capacity (MWp)",
-                "Power limit (MW)",
-                "Limit basis",
-                "Meter point",
-                "History from",
-                "History through",
-                "Measured history days"
+                "Compared hours",
+                "Pyracast error (MWh)",
+                "Provisional",
+                "Status"
+              ],
+              [
+                "2026-11-08 00:00:00",
+                null,
+                0,
+                null,
+                null,
+                "Production not in yet"
+              ]
+            ]
+          ],
+          [
+            "Hours",
+            [
+              [
+                "Start",
+                "End",
+                "Actual (MWh)",
+                "Pyracast (MWh)",
+                "Pyracast − actual (MWh)",
+                "Outage",
+                "Provisional",
+                "Forecast time"
               ]
             ]
           ]
