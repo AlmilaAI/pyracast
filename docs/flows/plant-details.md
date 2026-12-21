@@ -42,20 +42,21 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 
 ## Licence and sales
 - Licence status, powers, seller, commercial terms, scheme, milestone dates, grid level, consumer presence and
-  consumption sites form a dated list saved whole as an immutable `PlantRegime` revision with `declared`,
-  `derived` or `assumed` provenance per field.
-- Workspace administrators manage dated rows via `POST /plants/{id}/regime/`; all roles read them under
-  Settings **Licence and sales** (sub-tabs: **Forecast email**, **Technical details** with the location row,
-  and **Licence and sales**). Settings shows only fields read by the product (`first_day`, `licence_kind`,
-  `seller`/`seller_other`, and unlicensed `feeds_consumer_at_connection_point`); models, API and console review
-  keep all fields, redacting commercial terms and warnings for viewers. Existing plants stay undeclared until saved.
-- Unlicensed grid level defaults to `distribution` (`assumed`); only platform staff change it on the console.
-  Unlicensed rows record consumer presence and allow consumption sites only when yes; licensed rows store neither
-  sites nor unlicensed dates. The 10-year purchase phase derives from `purchase_start` for `unlicensed_purchase`;
-  regulatory warnings compute on read without blocking saves.
-- Each workspace holds one `MarketParticipant` and non-overlapping dated `BalanceGroupMembership` periods on
-  the Members page, summarized under Settings **Licence and sales** for licensed plants. A workspace spanning
-  two companies is a later change.
+  consumption sites form an immutable dated `PlantRegime` revision with per-field provenance
+  (`declared`, `derived`, `assumed`).
+- Workspace admins manage rows via `POST /plants/{id}/regime/`; all roles read them under Settings **Licence
+  and sales** (sub-tabs: **Forecast email**, **Technical details** with the location row, **Licence and sales**).
+  Settings shows only product-read fields (`first_day`, `licence_kind`, `seller`/`seller_other`, `grid_level`,
+  unlicensed `feeds_consumer_at_connection_point`, read-only 10-year purchase period); models, API and console
+  keep all fields, redacting commercial terms and warnings for viewers. Omitted API fields preserve the
+  corrected revision (or row in force on `first_day` for adds) and clear values invalidated by kind, seller or
+  consumer changes; explicit `null` clears. Existing plants stay undeclared until saved.
+- Unlicensed grid level defaults to `distribution` (`assumed`) with effective-date preview; only platform staff
+  change it. Unlicensed rows record consumer presence and sites only when yes; licensed rows store neither sites
+  nor unlicensed dates. The 10-year phase derives from `purchase_start` for `unlicensed_purchase`; warnings
+  compute on read.
+- Each workspace holds one `MarketParticipant` and non-overlapping `BalanceGroupMembership` periods on Members,
+  summarized on **Licence and sales** for licensed plants when set. Multi-company workspaces are a later change.
 
 ## Display units
 - `src/pyracast/plants/display_units.py` derives units from today's licence row (`unlicensed` →

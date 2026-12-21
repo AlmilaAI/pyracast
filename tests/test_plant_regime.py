@@ -1994,3 +1994,402 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
     )
     assert stale_switch.status_code == 409, stale_switch.content
     assert stale_switch.json()["code"] == "regime_entry_changed"
+
+
+def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
+    system = make_system()
+    client = _client_for(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    day1_fixed = (today - timedelta(days=29)).isoformat()
+    day2 = (today - timedelta(days=10)).isoformat()
+    site = _create_site(
+        client,
+        system.tenant.pk,
+        name="Slim Licensed Preserve",
+        latitude=38.8,
+        longitude=30.8,
+        licence_kind="licensed",
+        seller="aggregator",
+        production_start=day1,
+    )
+    url = _regime_url(system.tenant.pk, site["id"], site["plant"]["id"])
+
+    populated = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "licence_power_mwe": 120.0,
+            "licence_power_mwm": 140.0,
+            "connection_power_mw": 110.0,
+            "seller": "aggregator",
+            "aggregator_name": "Portfolio Co",
+            "aggregator_code": "AGG-40",
+            "imbalance_cost_share_pct": "12.5",
+            "seller_fee_per_mwh": "4.25",
+            "seller_fee_currency": "EUR",
+            "scheme": "yekdem",
+            "scheme_version": "CB7189",
+            "has_scheme_addition": True,
+            "scheme_addition": "Local panels",
+            "scheme_ends_on": "2034-12-31",
+            "grid_level": "transmission",
+        },
+        content_type="application/json",
+    )
+    assert populated.status_code == 200, populated.content
+    rev2_row = populated.json()["regime"]["rows"][0]
+    assert rev2_row["warnings"] == ["aggregator_over_100_mw"]
+
+    # Unchanged slim save keeps every omitted field byte for byte and adds no revision.
+    unchanged = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+            "grid_level": "transmission",
+        },
+        content_type="application/json",
+    )
+    assert unchanged.status_code == 200, unchanged.content
+    assert unchanged.json()["regime"]["revision"] == 2
+    assert unchanged.json()["regime"]["rows"][0] == rev2_row
+
+    # Single-field slim correction preserves every omitted field and warnings.
+    slim_correct_payload = {
+        "operation": "correct",
+        "revision": 2,
+        "entry": 1,
+        "first_day": day1_fixed,
+        "licence_kind": "licensed",
+        "seller": "aggregator",
+        "grid_level": "transmission",
+    }
+    corrected = client.post(url, slim_correct_payload, content_type="application/json")
+    assert corrected.status_code == 200, corrected.content
+    assert corrected.json()["regime"]["revision"] == 3
+    rev3_row = corrected.json()["regime"]["rows"][0]
+    assert rev3_row == {**rev2_row, "first_day": day1_fixed}
+
+    # Exact retry after an uncertain save is idempotent at the old revision.
+    retried = client.post(url, slim_correct_payload, content_type="application/json")
+    assert retried.status_code == 200, retried.content
+    assert retried.json()["regime"]["revision"] == 3
+    assert retried.json()["regime"]["rows"][0] == rev3_row
+
+    # A new dated slim add inherits omitted fields from the row in force on its first day.
+    slim_add_payload = {
+        "operation": "add",
+        "revision": 3,
+        "first_day": day2,
+        "licence_kind": "licensed",
+        "seller": "aggregator",
+        "grid_level": "distribution",
+    }
+    added = client.post(url, slim_add_payload, content_type="application/json")
+    assert added.status_code == 200, added.content
+    assert added.json()["regime"]["revision"] == 4
+    added_row = added.json()["regime"]["rows"][0]
+    assert added_row["first_day"] == day2
+    assert added_row["grid_level"] == "distribution"
+    for field in (
+        "licence_power_mwe",
+        "licence_power_mwm",
+        "connection_power_mw",
+        "aggregator_name",
+        "aggregator_code",
+        "imbalance_cost_share_pct",
+        "seller_fee_per_mwh",
+        "seller_fee_currency",
+        "scheme",
+        "scheme_version",
+        "has_scheme_addition",
+        "scheme_addition",
+        "scheme_ends_on",
+        "warnings",
+    ):
+        assert added_row[field] == rev3_row[field], field
+
+    # Exact retry of the slim add is idempotent.
+    retried_add = client.post(url, slim_add_payload, content_type="application/json")
+    assert retried_add.status_code == 200, retried_add.content
+    assert retried_add.json()["regime"]["revision"] == 4
+
+    # Explicit null clears named fields (and dependent currency) while keeping other omitted ones.
+    cleared = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 4,
+            "entry": added_row["entry"],
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+            "aggregator_code": None,
+            "seller_fee_per_mwh": None,
+            "grid_level": "distribution",
+        },
+        content_type="application/json",
+    )
+    assert cleared.status_code == 200, cleared.content
+    rev5_row = cleared.json()["regime"]["rows"][0]
+    assert rev5_row["aggregator_code"] is None
+    assert rev5_row["seller_fee_per_mwh"] is None
+    assert rev5_row["seller_fee_currency"] is None
+    assert rev5_row["aggregator_name"] == "Portfolio Co"
+    assert rev5_row["imbalance_cost_share_pct"] == "12.5000"
+
+    # A stale slim correction after a hidden field changed on the server conflicts (409).
+    stale_after_hidden = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 4,
+            "entry": added_row["entry"],
+            "first_day": (today - timedelta(days=9)).isoformat(),
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+            "grid_level": "distribution",
+        },
+        content_type="application/json",
+    )
+    assert stale_after_hidden.status_code == 409, stale_after_hidden.content
+
+    # Changing seller to self clears aggregator and commercial terms while keeping powers & scheme.
+    self_seller = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 5,
+            "entry": added_row["entry"],
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "self",
+            "grid_level": "distribution",
+        },
+        content_type="application/json",
+    )
+    assert self_seller.status_code == 200, self_seller.content
+    rev6_row = self_seller.json()["regime"]["rows"][0]
+    for cleared_field in (
+        "aggregator_name",
+        "aggregator_code",
+        "imbalance_cost_share_pct",
+        "seller_fee_per_mwh",
+        "seller_fee_currency",
+    ):
+        assert rev6_row[cleared_field] is None, cleared_field
+    assert rev6_row["licence_power_mwe"] == 120.0
+    assert rev6_row["licence_power_mwm"] == 140.0
+    assert rev6_row["connection_power_mw"] == 110.0
+    assert rev6_row["scheme"] == "yekdem"
+    assert rev6_row["scheme_version"] == "CB7189"
+    assert rev6_row["has_scheme_addition"] is True
+    assert rev6_row["scheme_addition"] == "Local panels"
+    assert rev6_row["scheme_ends_on"] == "2034-12-31"
+    assert rev6_row["grid_level"] == "distribution"
+
+    # Changing licence_kind to unlicensed clears licensed powers & incompatible scheme,
+    # while keeping connection_power_mw.
+    switched = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 6,
+            "entry": added_row["entry"],
+            "first_day": day2,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+        },
+        content_type="application/json",
+    )
+    assert switched.status_code == 200, switched.content
+    rev7_row = switched.json()["regime"]["rows"][0]
+    for cleared_field in (
+        "licence_power_mwe",
+        "licence_power_mwm",
+        "scheme",
+        "scheme_version",
+        "has_scheme_addition",
+        "scheme_addition",
+        "scheme_ends_on",
+    ):
+        assert rev7_row[cleared_field] is None, cleared_field
+    assert rev7_row["connection_power_mw"] == 110.0
+    assert rev7_row["grid_level"] == "distribution"
+    assert rev7_row["field_sources"]["grid_level"] == "assumed"
+
+
+def test_slim_unlicensed_regime_preserves_sites_and_clears_on_consumer_or_kind_change() -> None:
+    system = make_system()
+    client = _client_for(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    day1_fixed = (today - timedelta(days=28)).isoformat()
+    day2 = (today - timedelta(days=10)).isoformat()
+    plant = _make_undeclared_plant(system, "Slim Unlicensed First")
+    url = _regime_url(system.tenant.pk, system.region.pk, plant.pk)
+
+    # First record with no earlier row keeps defaults.
+    first = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert first.status_code == 200, first.content
+    first_row = first.json()["regime"]["rows"][0]
+    assert first_row["connection_power_mw"] is None
+    assert first_row["consumption_sites"] == []
+    assert first_row["grid_level"] == "distribution"
+    assert first_row["field_sources"]["grid_level"] == "assumed"
+
+    populated = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "connection_power_mw": 5.5,
+            "seller": "incumbent_supplier",
+            "scheme": "unlicensed_purchase",
+            "has_scheme_addition": False,
+            "call_letter_reference": "CM-2025-1",
+            "call_letter_date": "2024-03-01",
+            "connection_agreement_date": "2024-06-01",
+            "acceptance_date": "2024-11-01",
+            "purchase_start": "2024-12-01",
+            "feeds_consumer_at_connection_point": True,
+            "consumption_sites": [
+                {
+                    "name": "Main Factory",
+                    "contract_power_kw": 2500.0,
+                    "same_metering_point": True,
+                    "subscriber_group": "other",
+                    "subscriber_group_other": "Freezone",
+                    "voltage_level": "medium",
+                    "tariff_time_structure": "time_of_use",
+                    "meter_code": "M-1",
+                },
+                {
+                    "name": "Warehouse",
+                    "contract_power_kw": 500.0,
+                    "same_metering_point": False,
+                    "subscriber_group": "industrial",
+                },
+            ],
+        },
+        content_type="application/json",
+    )
+    assert populated.status_code == 200, populated.content
+    rev2_row = populated.json()["regime"]["rows"][0]
+
+    # Single-field slim correction keeps all unlicensed fields and nested consumption sites intact.
+    corrected = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day1_fixed,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert corrected.status_code == 200, corrected.content
+    rev3_row = corrected.json()["regime"]["rows"][0]
+    assert rev3_row == {**rev2_row, "first_day": day1_fixed}
+
+    # New dated slim add inherits nested consumption sites and unlicensed paperwork.
+    added = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 3,
+            "first_day": day2,
+            "licence_kind": "unlicensed",
+            "seller": "other",
+            "seller_other": "Industrial buyer",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert added.status_code == 200, added.content
+    rev4_row = added.json()["regime"]["rows"][0]
+    assert rev4_row["consumption_sites"] == rev3_row["consumption_sites"]
+    assert rev4_row["call_letter_reference"] == "CM-2025-1"
+    assert rev4_row["purchase_start"] == "2024-12-01"
+    assert rev4_row["scheme"] == "unlicensed_purchase"
+
+    # Setting feeds_consumer_at_connection_point to False clears consumption_sites
+    # while keeping other unlicensed fields.
+    no_consumer = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 4,
+            "entry": rev4_row["entry"],
+            "first_day": day2,
+            "licence_kind": "unlicensed",
+            "seller": "other",
+            "seller_other": "Industrial buyer",
+            "feeds_consumer_at_connection_point": False,
+        },
+        content_type="application/json",
+    )
+    assert no_consumer.status_code == 200, no_consumer.content
+    rev5_row = no_consumer.json()["regime"]["rows"][0]
+    assert rev5_row["feeds_consumer_at_connection_point"] is False
+    assert rev5_row["consumption_sites"] == []
+    assert rev5_row["call_letter_reference"] == "CM-2025-1"
+    assert rev5_row["purchase_start"] == "2024-12-01"
+
+    # Switching from unlicensed to licensed clears unlicensed fields and does not promote
+    # assumed unlicensed grid_level.
+    to_licensed = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 5,
+            "entry": rev4_row["entry"],
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert to_licensed.status_code == 200, to_licensed.content
+    rev6_row = to_licensed.json()["regime"]["rows"][0]
+    for cleared_field in (
+        "call_letter_reference",
+        "call_letter_date",
+        "connection_agreement_date",
+        "acceptance_date",
+        "purchase_start",
+        "scheme",
+        "has_scheme_addition",
+        "feeds_consumer_at_connection_point",
+        "seller_other",
+        "grid_level",
+    ):
+        assert rev6_row[cleared_field] is None, cleared_field
+    assert rev6_row["consumption_sites"] == []
+    assert rev6_row["connection_power_mw"] == 5.5
