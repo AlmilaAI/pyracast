@@ -361,10 +361,6 @@ for (const [language, width, role] of [
             : en
               ? "Propose return"
               : "Dönüş öner";
-        const back = region.getByRole("button", {
-            name: backLabel,
-            exact: true,
-        });
         const checkTargetsAndLayout = async (
             scope: ReturnType<typeof group>,
         ) => {
@@ -407,8 +403,8 @@ for (const [language, width, role] of [
             // Answer week 1 on Forecast (previous_answer_id: null).
             await still.click();
             const savedText = en
-                ? "Panel repair: Saved. We will ask again on 21\u00a0Dec."
-                : "Panel repair: Kaydedildi. 21\u00a0Aralık tarihinde yeniden soracağız.";
+                ? "Panel repair: Confirmed as ongoing."
+                : "Panel repair: Sürdüğü onaylandı.";
             await expect(
                 page.getByRole("status").filter({ hasText: savedText }),
             ).toBeFocused();
@@ -440,13 +436,13 @@ for (const [language, width, role] of [
             await page.goto(plantPath + "/outages/");
             const record = card(page, panel.title);
             await expect(region).toHaveCount(0);
-            const restingLine = record.getByText(
-                en
-                    ? "Confirmed as still so. We will ask again on 21\u00a0Dec."
-                    : "Sürdüğü onaylandı. 21\u00a0Aralık tarihinde yeniden soracağız.",
-                { exact: true },
-            );
-            await expect(restingLine).toBeVisible();
+            await expect(
+                record.getByText(
+                    en
+                        ? /Confirmed as|ask again/
+                        : /Sürdüğü onaylandı|soracağız/,
+                ),
+            ).toHaveCount(0);
             const cardReturn = record.getByRole("button", {
                 name: backLabel,
                 exact: true,
@@ -466,24 +462,24 @@ for (const [language, width, role] of [
 
             await page.reload();
             await expect(region).toHaveCount(0);
-            await expect(restingLine).toBeVisible();
 
-            // Day 8 returns with the non-null previous_answer_id (91) and answering submits it.
+            // Day 8 returns with the non-null previous_answer_id (91) inside the outage card and answering submits it.
             await page.clock.setFixedTime(new Date("2026-12-21T12:00:00Z"));
             data.resting = false;
             data.nextAskOn = "2026-12-28";
             await page.reload();
-            await expect(still).toBeVisible();
-            await expect(restingLine).toHaveCount(0);
-            await checkTargetsAndLayout(region);
-            await still.click();
-            const week2Saved = en
-                ? "Panel repair: Saved. We will ask again on 28\u00a0Dec."
-                : "Panel repair: Kaydedildi. 28\u00a0Aralık tarihinde yeniden soracağız.";
-            await expect(
-                page.getByRole("status").filter({ hasText: week2Saved }),
-            ).toBeFocused();
+            const cardStill = record.getByRole("button", {
+                name: en ? "Still so" : "Hâlâ böyle",
+                exact: true,
+            });
             await expect(region).toHaveCount(0);
+            await expect(cardStill).toBeVisible();
+            await checkTargetsAndLayout(record);
+            await cardStill.click();
+            await expect(
+                page.getByRole("status").filter({ hasText: savedText }),
+            ).toBeFocused();
+            await expect(cardStill).toHaveCount(0);
             expect(data.writes).toHaveLength(2);
             expect(data.writes[1]!.body).toEqual({
                 expected_revision: 1,
@@ -492,13 +488,13 @@ for (const [language, width, role] of [
             });
             await expect(cardReturn).toBeVisible();
 
-            // Day 15 wakes the question again to test the return form on Outages.
+            // Day 15 wakes the question again to test the return form inside the card on Outages.
             await page.clock.setFixedTime(new Date("2026-12-28T12:00:00Z"));
             data.resting = false;
             await page.reload();
-            await expect(still).toBeVisible();
-            await back.click();
-            const day = region.getByLabel(
+            await expect(cardStill).toBeVisible();
+            await cardReturn.click();
+            const day = record.getByLabel(
                 en
                     ? "First day back in service"
                     : "Yeniden devrede olduğu ilk gün",
@@ -507,57 +503,66 @@ for (const [language, width, role] of [
             await expect(day).toHaveValue("2026-12-28");
             await expect(day).toHaveAttribute("min", "2026-12-08");
             await expect(day).toHaveAttribute("max", "2026-12-28");
-            await checkTargetsAndLayout(region);
-            await region
+            await checkTargetsAndLayout(record);
+            await record
                 .getByRole("button", {
                     name: en ? "Close" : "Kapat",
                     exact: true,
                 })
                 .click();
-            await expect(back).toBeFocused();
+            await expect(cardReturn).toBeFocused();
             await page.clock.setFixedTime(new Date("2026-12-14T12:00:00Z"));
             await page.reload();
         } else {
-            for (const screen of ["forecast", "outages"]) {
+            for (const screen of ["forecast", "outages"] as const) {
                 if (screen === "outages")
                     await page.goto(plantPath + "/outages/");
-                await expect(still).toBeVisible();
-                const prompt = region.getByText(
+                const container =
+                    screen === "forecast" ? region : card(page, panel.title);
+                if (screen === "outages") await expect(region).toHaveCount(0);
+                const containerStill = container.getByRole("button", {
+                    name: en ? "Still so" : "Hâlâ böyle",
+                });
+                const containerBack = container.getByRole("button", {
+                    name: backLabel,
+                    exact: true,
+                });
+                const prompt = container.getByText(
                     en
                         ? "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?"
                         : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı. Hâlâ böyle mi?",
                     { exact: true },
                 );
-                await expect(prompt).toBeVisible();
-                expect(await prompt.textContent()).toContain(
-                    en ? "7\u00a0Dec\u00a02026" : "7\u00a0Aralık\u00a02026",
-                );
+                if (screen === "forecast") {
+                    await expect(prompt).toBeVisible();
+                    expect(await prompt.textContent()).toContain(
+                        en ? "7\u00a0Dec\u00a02026" : "7\u00a0Aralık\u00a02026",
+                    );
+                } else {
+                    await expect(prompt).toHaveCount(0);
+                    await expect(
+                        container.getByText(
+                            en ? "Still so?" : "Hâlâ böyle mi?",
+                            { exact: true },
+                        ),
+                    ).toHaveCount(0);
+                }
+                await expect(containerStill).toHaveCount(0);
+                await expect(containerBack).toBeVisible();
                 await expect(
-                    region.getByText(cutoff[language], { exact: true }),
+                    container.getByText(cutoff[language], { exact: true }),
                 ).toHaveCount(0);
-                await checkTargetsAndLayout(region);
+                await expect(
+                    page.getByText(
+                        en
+                            ? "Proposals count once a workspace administrator approves them."
+                            : "Öneriler, bir çalışma alanı yöneticisi onayladığında hesaba katılır.",
+                    ),
+                ).toHaveCount(0);
+                await checkTargetsAndLayout(container);
 
-                const reads = data.reads;
-                await still.click();
-                const viewerStatus = region.getByRole("status").filter({
-                    hasText: en
-                        ? "Noted for now. Only a workspace administrator's answer is saved, so we will ask again."
-                        : "Şimdilik not edildi. Yalnızca çalışma alanı yöneticisinin yanıtı kaydedilir; bu yüzden yeniden soracağız.",
-                });
-                await expect(viewerStatus).toBeFocused();
-                expect(data.reads).toBeGreaterThan(reads);
-                expect(data.writes).toEqual([]);
-                await expect(still).toHaveCount(0);
-                // The confirmation sentence takes full width and the return button sits on its own line below.
-                const statusBox = (await viewerStatus.boundingBox())!;
-                const backBox = (await back.boundingBox())!;
-                expect(backBox.y).toBeGreaterThanOrEqual(
-                    statusBox.y + statusBox.height - 1,
-                );
-                await checkTargetsAndLayout(region);
-
-                await back.click();
-                const day = region.getByLabel(
+                await containerBack.click();
+                const day = container.getByLabel(
                     en
                         ? "First day back in service"
                         : "Yeniden devrede olduğu ilk gün",
@@ -566,16 +571,16 @@ for (const [language, width, role] of [
                 await expect(day).toHaveValue("2026-12-14");
                 await expect(day).toHaveAttribute("min", "2026-12-08");
                 await expect(day).toHaveAttribute("max", "2026-12-14");
-                await checkTargetsAndLayout(region);
-                await region
+                await checkTargetsAndLayout(container);
+                await container
                     .getByRole("button", {
                         name: en ? "Close" : "Kapat",
                         exact: true,
                     })
                     .click();
-                await expect(back).toBeFocused();
+                await expect(containerBack).toBeFocused();
             }
-            // Resting card for a viewer shows the resting line and "Propose return" / "Dönüş öner".
+            // Resting card for a viewer omits the resting line and keeps "Propose return" / "Dönüş öner".
             data.resting = true;
             await page.reload();
             const record = card(page, panel.title);
@@ -583,11 +588,10 @@ for (const [language, width, role] of [
             await expect(
                 record.getByText(
                     en
-                        ? "Confirmed as still so. We will ask again on 21\u00a0Dec."
-                        : "Sürdüğü onaylandı. 21\u00a0Aralık tarihinde yeniden soracağız.",
-                    { exact: true },
+                        ? /Confirmed as|ask again/
+                        : /Sürdüğü onaylandı|soracağız/,
                 ),
-            ).toBeVisible();
+            ).toHaveCount(0);
             const cardPropose = record.getByRole("button", {
                 name: backLabel,
                 exact: true,
@@ -607,8 +611,13 @@ for (const [language, width, role] of [
             data.resting = false;
             await page.reload();
         }
-        await back.click();
-        await region
+        const record = card(page, panel.title);
+        const cardBack = record.getByRole("button", {
+            name: backLabel,
+            exact: true,
+        });
+        await cardBack.click();
+        await record
             .getByRole("button", {
                 name: admin
                     ? en
@@ -632,13 +641,8 @@ for (const [language, width, role] of [
                 page.getByText(cutoff[language], { exact: true }),
             ).toHaveCount(0);
         } else {
-            await expect(region.getByRole("link")).toBeVisible();
-            await expect(back).toHaveCount(0);
-            await expect(
-                region.getByRole("status").filter({
-                    hasText: en ? "Noted for now." : "Şimdilik not edildi.",
-                }),
-            ).toHaveCount(0);
+            await expect(record.getByRole("link")).toBeVisible();
+            await expect(cardBack).toHaveCount(0);
         }
         expect(data.writes).toHaveLength(admin ? 3 : 1);
         const { path, body } = data.writes[data.writes.length - 1]!;
@@ -758,12 +762,17 @@ for (const language of ["en", "tr"] as const) {
                     exact: true,
                 });
             await expect(receipt).toBeFocused();
-            for (const view of ["forecast", "outages"]) {
+            for (const view of ["forecast", "outages"] as const) {
                 if (view === "outages")
                     await page.goto(plantPath + "/outages/");
-                const pending = page.getByRole("region").filter({
-                    has: page.getByRole("link", { name: /Panel repair/ }),
-                });
+                const pending =
+                    view === "forecast"
+                        ? page.getByRole("region").filter({
+                              has: page.getByRole("link", {
+                                  name: /Panel repair/,
+                              }),
+                          })
+                        : card(page, panel.title);
                 const link = pending.getByRole("link", {
                     name: /Panel repair/,
                 });
@@ -785,7 +794,7 @@ for (const language of ["en", "tr"] as const) {
     );
 }
 
-test("Outages asks about a loss on the next page in Turkish", async ({
+test("Outages asks about a loss on the next page in Turkish inside its card first", async ({
     page,
 }) => {
     await site(page, "admin", "tr");
@@ -796,6 +805,7 @@ test("Outages asks about a loss on the next page in Turkish", async ({
                     Array.from({ length: 50 }, (_, i) => ({
                         ...panel,
                         id: i + 1,
+                        title: `Kapanan ${i + 1}`,
                         status: "resolved",
                         starts_at: "2026-12-10T21:00:00Z",
                         ends_at: "2026-12-11T21:00:00Z",
@@ -807,11 +817,26 @@ test("Outages asks about a loss on the next page in Turkish", async ({
         }),
     );
     await page.goto(plantPath + "/outages/");
-    const region = group(page, "Açık kayıp kayıtları");
-    await expect(region).toContainText(
+    await expect(group(page, "Açık kayıp kayıtları")).toHaveCount(0);
+    const firstCard = page.locator("article.provenance").first();
+    await expect(
+        firstCard.getByRole("heading", { name: panel.title, exact: true }),
+    ).toBeVisible();
+    await expect(
+        firstCard.getByText("Devrede kalan panel gücü: 122\u00a0MWp", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        firstCard.getByText("Hâlâ böyle mi?", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        firstCard.getByRole("button", { name: "Hâlâ böyle", exact: true }),
+    ).toBeVisible();
+    await expect(firstCard).not.toContainText(
         "devredeki panel gücü 122 MWp olarak kayıtlı",
     );
-    await expect(region).not.toContainText(cutoff.tr);
+    await expect(firstCard).not.toContainText(cutoff.tr);
 });
 
 for (const role of ["admin", "viewer"] as const) {
@@ -821,8 +846,8 @@ for (const role of ["admin", "viewer"] as const) {
         await site(page, role);
         const admin = role === "admin";
         await page.goto(plantPath + "/outages/");
-        const region = group(page);
-        await region
+        const record = card(page, panel.title);
+        await record
             .getByText(admin ? "Back in service" : "Propose return", {
                 exact: true,
             })
@@ -833,11 +858,17 @@ for (const role of ["admin", "viewer"] as const) {
             await route.fallback();
         });
         try {
-            await region
+            await record
                 .getByText(admin ? "Save return" : "Send proposal")
                 .click();
-            if (admin) await expect(region).toHaveCount(0);
-            else await expect(region.getByRole("link")).toBeVisible();
+            if (admin)
+                await expect(
+                    record.getByRole("button", {
+                        name: "Back in service",
+                        exact: true,
+                    }),
+                ).toHaveCount(0);
+            else await expect(record.getByRole("link")).toBeVisible();
             await expect(
                 page.getByText("This record was already updated."),
             ).toHaveCount(0);
@@ -857,34 +888,39 @@ for (const role of ["admin", "viewer"] as const) {
     });
 }
 
-for (const screen of ["forecast", "outages"]) {
+for (const screen of ["forecast", "outages"] as const) {
     test(`a failed Still so check on ${screen} offers one error and a retry`, async ({
         page,
     }) => {
-        const data = await site(page, "viewer");
+        const data = await site(page, "admin");
         await page.goto(plantPath + "/" + screen + "/");
-        const region = group(page);
-        const still = region.getByRole("button", { name: "Still so" });
+        const scope =
+            screen === "forecast" ? group(page) : card(page, panel.title);
+        const still = scope.getByRole("button", { name: "Still so" });
         await expect(still).toBeVisible();
-        await page.route("**/plants/21/outages/**", (route) => route.abort(), {
-            times: 1,
-        });
+        await page.route(
+            "**/plants/21/outages/51/still-open/",
+            (route) => route.abort("internetdisconnected"),
+            { times: 1 },
+        );
         await still.click();
-        const error = page.getByText("Pyracast could not be reached.");
+        const error = scope.getByRole("alert").filter({
+            hasText:
+                "It is not known whether “Still so” was saved. Check before you send it again.",
+        });
         await expect(error).toBeFocused();
         await expect(error).toHaveCount(1);
-        await expect(
-            page.getByRole("button", { name: "Try again" }),
-        ).toHaveCount(0);
         if (screen === "forecast")
             await expect(page.getByText(englishLine)).toBeVisible();
         await expect(still).toBeEnabled();
         await still.click();
-        await expect(region).toContainText(
-            "Noted for now. Only a workspace administrator's answer is saved, so we will ask again.",
-        );
+        await expect(
+            page.getByRole("status").filter({
+                hasText: "Panel repair: Confirmed as ongoing.",
+            }),
+        ).toBeFocused();
         await expect(error).toHaveCount(0);
-        expect(data.writes).toEqual([]);
+        expect(data.writes).toHaveLength(1);
     });
 }
 
@@ -933,9 +969,11 @@ test("forecast state follows the displayed figure, date and plant units", async 
     await expect(group(page)).toContainText(
         "Inverter stations 4, 10 out since 14 Dec 2026. Still out?",
     );
-    await expect(group(page)).toContainText(
-        "Recorded from today. You can report its return from tomorrow.",
-    );
+    await expect(
+        group(page).getByText(
+            "Recorded from today. You can report its return from tomorrow.",
+        ),
+    ).toHaveCount(0);
     await expect(group(page).getByRole("button")).toHaveCount(1);
     await page.goto(forecast + "?date=2026-12-13");
     await expect(page.getByLabel("Forecast date")).toHaveValue("2026-12-13");
@@ -1005,16 +1043,14 @@ test("stale answers and uncertain proposals reconcile with live records", async 
     data.pending = false;
     await page.reload();
     await expect(
-        group(page).getByRole("button", { name: "Still so", exact: true }),
+        group(page).getByRole("button", {
+            name: "Propose return",
+            exact: true,
+        }),
     ).toBeVisible();
-    data.closed = true;
-    await group(page)
-        .getByRole("button", { name: "Still so", exact: true })
-        .click();
     await expect(
-        page.getByText("Panel repair: This record was already updated."),
-    ).toBeFocused();
-    await expect(group(page)).toHaveCount(0);
+        group(page).getByRole("button", { name: "Still so", exact: true }),
+    ).toHaveCount(0);
 });
 
 test("a return checks the current revision and respects support editing", async ({
@@ -1046,8 +1082,7 @@ test("a return checks the current revision and respects support editing", async 
         } else {
             await expect(
                 page.getByRole("status").filter({
-                    hasText:
-                        "Panel repair: Saved. We will ask again on 21\u00a0Dec.",
+                    hasText: "Panel repair: Confirmed as ongoing.",
                 }),
             ).toBeFocused();
             await expect(group(page)).toHaveCount(0);
@@ -1144,13 +1179,14 @@ test("Forecast announces only the matching return when the loss read lands last"
     expect(data.writes).toHaveLength(1);
 });
 
-for (const screen of ["outages", "forecast"]) {
+for (const screen of ["outages", "forecast"] as const) {
     test(`${screen} retires a matched receipt when the return stops waiting`, async ({
         page,
     }) => {
         const data = await site(page, "viewer");
         await page.goto(plantPath + "/" + screen + "/");
-        const row = panelLoss(page);
+        const row =
+            screen === "forecast" ? panelLoss(page) : card(page, panel.title);
         await row.getByText("Propose return").click();
         await row.getByText("Send proposal").click();
         await expect(row.getByRole("link")).toHaveAttribute(
@@ -1175,7 +1211,7 @@ for (const screen of ["outages", "forecast"]) {
     });
 }
 
-test("each partial loss has one named question and one return action across pages", async ({
+test("each partial loss has one named question inside its card and one return action across pages", async ({
     page,
 }) => {
     const data = await site(page);
@@ -1216,30 +1252,37 @@ test("each partial loss has one named question and one return action across page
         }),
     );
     await page.goto(outages);
-    await expect(group(page)).toBeVisible();
+    await expect(group(page)).toHaveCount(0);
     for (const title of [station.title, panel.title]) {
-        const row = loss(page, title);
-        await expect(row.getByRole("heading", { name: title })).toBeVisible();
-        await expect(
-            row.getByRole("button", { name: "Back in service" }),
-        ).toHaveCount(1);
         const record = card(page, title);
+        await expect(
+            record.getByRole("heading", { name: title }),
+        ).toBeVisible();
+        await expect(
+            record.getByRole("button", { name: "Back in service" }),
+        ).toHaveCount(1);
         await expect(record.getByText("Edit outage")).toBeVisible();
         await expect(
             record.getByText("Mark as entered in error"),
         ).toBeVisible();
         await expect(record.getByText("End outage")).toHaveCount(0);
-        await expect(record.getByText("Back in service")).toHaveCount(0);
     }
-    await panelLoss(page).getByText("Still so", { exact: true }).click();
+    await card(page, panel.title)
+        .getByText("Still so", { exact: true })
+        .click();
     await expect(
         page.getByRole("status").filter({
-            hasText: "Panel repair: Saved. We will ask again on 21\u00a0Dec.",
+            hasText: "Panel repair: Confirmed as ongoing.",
         }),
     ).toBeFocused();
-    await expect(panelLoss(page)).toHaveCount(0);
     await expect(
-        loss(page, station.title).getByText("Still so", { exact: true }),
+        card(page, panel.title).getByRole("button", {
+            name: "Still so",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+    await expect(
+        card(page, station.title).getByText("Still so", { exact: true }),
     ).toBeEnabled();
     await expect(
         card(page, panel.title).getByRole("button", {
@@ -1248,14 +1291,14 @@ test("each partial loss has one named question and one return action across page
         }),
     ).toBeVisible();
     await expect(
-        card(page, panel.title).getByText(
-            "Confirmed as still so. We will ask again on 21\u00a0Dec.",
-            { exact: true },
-        ),
-    ).toBeVisible();
-    await expect(
-        card(page, station.title).getByText("Back in service"),
+        card(page, panel.title).getByText(/Confirmed as|ask again/),
     ).toHaveCount(0);
+    await expect(
+        card(page, station.title).getByRole("button", {
+            name: "Back in service",
+            exact: true,
+        }),
+    ).toHaveCount(1);
     await expect(card(page, station.title).getByText("End outage")).toHaveCount(
         0,
     );
@@ -1284,7 +1327,7 @@ for (const effect of ["plant_stopped", "unknown"]) {
     );
 }
 
-for (const screen of ["forecast", "outages"]) {
+for (const screen of ["forecast", "outages"] as const) {
     for (const result of [
         "success",
         "changed",
@@ -1292,24 +1335,29 @@ for (const screen of ["forecast", "outages"]) {
         "failure",
         403,
         404,
-    ]) {
-        test(`${screen} retries Still so in place through ${result}`, async ({
+    ] as const) {
+        test(`${screen} retries administrator Still so in place through ${result}`, async ({
             page,
         }) => {
-            const data = await site(page, "viewer");
+            const data = await site(page, "admin");
             await page.goto(plantPath + "/" + screen + "/");
-            const region = group(page);
-            const still = region.getByRole("button", { name: "Still so" });
+            const scope =
+                screen === "forecast" ? group(page) : card(page, panel.title);
+            const still = scope.getByRole("button", { name: "Still so" });
             await expect(still).toBeVisible();
-            await page.route("**/plants/21/outages/**", (r) => r.abort(), {
-                times: 1,
-            });
+            await page.route(
+                "**/plants/21/outages/51/still-open/",
+                (r) => r.abort("internetdisconnected"),
+                { times: 1 },
+            );
             await still.click();
-            const error = page.getByText("Pyracast could not be reached.");
+            const guidance =
+                "It is not known whether “Still so” was saved. Check before you send it again.";
+            const error = scope
+                .getByRole("alert")
+                .filter({ hasText: guidance });
             await expect(error).toBeFocused();
             await expect(error).toHaveCount(1);
-            const retry = page.getByRole("button", { name: "Try again" });
-            await expect(retry).toHaveCount(0);
             const chart = page.getByRole("img", {
                 name: "Production through the day",
             });
@@ -1319,19 +1367,33 @@ for (const screen of ["forecast", "outages"]) {
             const gate = Promise.withResolvers<void>();
             const started = Promise.withResolvers<void>();
             await page.route(
-                "**/plants/21/outages/**",
+                "**/plants/21/outages/51/still-open/",
                 async (r) => {
                     started.resolve();
                     await gate.promise;
-                    if (result === "failure") return r.abort();
-                    if (result === "changed")
+                    if (result === "failure")
+                        return r.abort("internetdisconnected");
+                    if (result === "changed") {
+                        data.response = "conflict";
+                        return r.fallback();
+                    }
+                    if (result === "closed") {
+                        data.closed = true;
+                        return r.fallback();
+                    }
+                    if (typeof result === "number") {
+                        data.failed = result;
                         return r.fulfill({
+                            status: result,
                             json: {
-                                ...paged([{ ...panel, revision: 2 }]),
+                                code:
+                                    result === 403
+                                        ? "permission_denied"
+                                        : "not_found",
+                                message: "Refused",
                             },
                         });
-                    data.closed = result === "closed";
-                    if (typeof result === "number") data.failed = result;
+                    }
                     return r.fallback();
                 },
                 { times: 1 },
@@ -1340,13 +1402,8 @@ for (const screen of ["forecast", "outages"]) {
                 await still.click();
                 await started.promise;
                 await expect(still).toBeDisabled();
-                const guidance =
-                    "Pyracast could not be reached. Check your connection and press “Still so” again.";
-                await expect(panelLoss(page).getByRole("alert")).toHaveText(
-                    guidance,
-                );
+                await expect(scope.getByRole("alert")).toHaveText(guidance);
                 await expect(still).toHaveAccessibleDescription(guidance);
-                await expect(retry).toHaveCount(0);
                 if (before !== null) expect(await top()).toBe(before);
                 else {
                     await expect(
@@ -1367,15 +1424,16 @@ for (const screen of ["forecast", "outages"]) {
                 gate.resolve();
             }
             if (result === "success")
-                await expect(region).toContainText(
-                    "Noted for now. Only a workspace administrator's answer is saved, so we will ask again.",
-                );
+                await expect(
+                    page.getByRole("status").filter({
+                        hasText: "Panel repair: Confirmed as ongoing.",
+                    }),
+                ).toBeFocused();
             else if (result === "failure") {
                 await expect(error).toBeFocused();
                 await expect(still).toBeEnabled();
-                await expect(retry).toHaveCount(0);
             } else if (typeof result === "number") {
-                await expect(region).toHaveCount(0);
+                await expect(group(page)).toHaveCount(0);
                 await expect(card(page, panel.title)).toHaveCount(0);
                 if (screen === "outages")
                     await expect(
@@ -1384,7 +1442,7 @@ for (const screen of ["forecast", "outages"]) {
                 else await expect(page.getByText(englishLine)).toBeVisible();
             } else if (result === "changed")
                 await expect(
-                    panelLoss(page).getByRole("status").filter({
+                    scope.getByRole("status").filter({
                         hasText:
                             "This record was changed meanwhile. Check it and answer again.",
                     }),
@@ -1396,7 +1454,6 @@ for (const screen of ["forecast", "outages"]) {
                     ),
                 ).toBeFocused();
             if (result !== "failure") await expect(error).toHaveCount(0);
-            expect(data.writes).toEqual([]);
         });
     }
 }
@@ -1406,7 +1463,9 @@ test("ordinary outage refresh failures retain the list retry", async ({
 }) => {
     const data = await site(page);
     await page.goto(outages);
-    await expect(group(page)).toBeVisible();
+    await expect(
+        card(page, panel.title).getByRole("button", { name: "Still so" }),
+    ).toBeVisible();
     data.failed = 500;
     await page.clock.setFixedTime(new Date("2026-12-14T12:10:00Z"));
     await page.evaluate(() =>
@@ -1421,7 +1480,9 @@ test("ordinary outage refresh failures retain the list retry", async ({
     data.failed = 0;
     await banner.getByText("Try again").click();
     await expect(banner).toHaveCount(0);
-    await expect(group(page)).toBeVisible();
+    await expect(
+        card(page, panel.title).getByRole("button", { name: "Still so" }),
+    ).toBeVisible();
 });
 
 for (const role of ["admin", "viewer"] as const) {
@@ -1478,12 +1539,21 @@ for (const role of ["admin", "viewer"] as const) {
                     });
                 });
             await page.goto(outages);
-            const buttons = group(page).getByRole("button", {
-                name: admin ? "Back in service" : "Propose return",
+            const returnName = admin ? "Back in service" : "Propose return";
+            const stationReturn = card(page, station.title).getByRole(
+                "button",
+                {
+                    name: returnName,
+                    exact: true,
+                },
+            );
+            const panelReturn = card(page, panel.title).getByRole("button", {
+                name: returnName,
                 exact: true,
             });
-            await expect(buttons).toHaveCount(2);
-            if (path === "question") await buttons.nth(1).click();
+            await expect(stationReturn).toHaveCount(1);
+            await expect(panelReturn).toHaveCount(1);
+            if (path === "question") await panelReturn.click();
             else {
                 await card(page, panel.title).getByText("Edit outage").click();
                 await page
@@ -1523,7 +1593,7 @@ for (const role of ["admin", "viewer"] as const) {
             const text = admin
                 ? "Panel repair: Return recorded."
                 : "Sent for approval.";
-            const receipt = (admin ? page : panelLoss(page))
+            const receipt = (admin ? page : card(page, panel.title))
                 .getByRole("status")
                 .filter({ hasText: text });
             await expect(receipt).toBeFocused();
@@ -1534,24 +1604,32 @@ for (const role of ["admin", "viewer"] as const) {
             await expect(
                 page.getByText(cutoff.en, { exact: true }),
             ).toHaveCount(0);
-            await expect(
-                loss(page, station.title).getByText("Still so", {
-                    exact: true,
-                }),
-            ).toBeEnabled();
+            if (admin) {
+                await expect(
+                    card(page, station.title).getByText("Still so", {
+                        exact: true,
+                    }),
+                ).toBeEnabled();
+            } else {
+                await expect(
+                    card(page, station.title).getByRole("button", {
+                        name: "Propose return",
+                        exact: true,
+                    }),
+                ).toBeEnabled();
+            }
             expect(data.writes).toHaveLength(1);
             if (!admin) {
-                await expect(panelLoss(page).getByRole("link")).toHaveAttribute(
-                    "href",
-                    "/app/w/1/inbox/?request=9",
-                );
+                await expect(
+                    card(page, panel.title).getByRole("link"),
+                ).toHaveAttribute("href", "/app/w/1/inbox/?request=9");
                 another = true;
                 await page.reload();
                 for (const [title, id] of [
                     [station.title, 8],
                     [panel.title, 9],
                 ] as const) {
-                    const row = loss(page, title);
+                    const row = card(page, title);
                     await expect(row.getByText(text)).toBeVisible();
                     await expect(row.getByText(text)).not.toBeFocused();
                     await expect(row.getByRole("link")).toHaveAttribute(
@@ -1600,7 +1678,9 @@ for (const status of ["pending", "approved", "rejected", "withdrawn"]) {
 
 for (const edit of ["title", "notes", "cancel"]) {
     test(
-        "a pending " + edit + " change keeps Still so on both screens",
+        "a pending " +
+            edit +
+            " change shows its approval link and blocks return on both screens",
         async ({ page }) => {
             const data = await site(page, "viewer");
             await page.route("**/plants/21/outages/**", (r) =>
@@ -1645,27 +1725,20 @@ for (const edit of ["title", "notes", "cancel"]) {
             );
             for (const view of [outages, forecast]) {
                 if (view === forecast) await page.goto(view);
-                await expect(
-                    group(page).getByRole("button", { name: "Still so" }),
-                ).toBeEnabled();
-                await expect(panelLoss(page).getByRole("link")).toHaveAttribute(
+                const target = view === outages ? record : panelLoss(page);
+                await expect(target.getByRole("link")).toHaveAttribute(
                     "href",
                     "/app/w/1/inbox/?request=9",
                 );
                 await expect(page.locator(".pending-approval")).toHaveCount(1);
                 await expect(page.getByText("Propose return")).toHaveCount(0);
-                await expect(record.getByText("Edit outage")).toHaveCount(0);
-                await panelLoss(page)
-                    .getByRole("button", { name: "Still so" })
-                    .click();
-                await expect(panelLoss(page)).toContainText(
-                    "Noted for now. Only a workspace administrator's answer is saved, so we will ask again.",
-                );
                 await expect(
-                    page
-                        .locator("[data-screen-status]")
-                        .getByText("Sent for approval."),
+                    page.getByRole("button", { name: "Still so" }),
                 ).toHaveCount(0);
+                if (view === outages)
+                    await expect(record.getByText("Edit outage")).toHaveCount(
+                        0,
+                    );
             }
             expect(data.writes).toHaveLength(1);
         },
@@ -1702,26 +1775,27 @@ for (const language of ["en", "tr"] as const) {
                 : "Onay bekliyor · Görüntüle";
             const returned = en ? "Return" : "Dönüş";
             const other = en ? "Other change" : "Diğer değişiklik";
-            const row = loss(page, title);
             const record = card(page, title);
             for (const view of [outages, forecast, outages]) {
                 await page.goto(view);
                 const dual = view === outages && general !== 9;
-                const link = row.getByRole("link");
-                await expect(link).toHaveText(visible);
-                await expect(link).toHaveAccessibleName(
-                    visible +
+                const container = view === outages ? record : loss(page, title);
+                const returnLink = container.getByRole("link", {
+                    name:
+                        visible +
                         " (" +
                         (dual ? returned + " · " : "") +
                         title +
                         ")",
-                );
-                await expect(link).toHaveAttribute(
+                    exact: true,
+                });
+                await expect(returnLink).toHaveText(visible);
+                await expect(returnLink).toHaveAttribute(
                     "href",
                     "/app/w/1/inbox/?request=9",
                 );
-                await expect(row.getByRole("button")).toHaveCount(0);
-                await expect(row).toContainText(
+                await expect(container.getByRole("button")).toHaveCount(0);
+                await expect(container).toContainText(
                     en ? "Sent for approval." : "Onaya gönderildi.",
                 );
                 await expect(page.locator(".pending-approval")).toHaveCount(
@@ -1729,16 +1803,16 @@ for (const language of ["en", "tr"] as const) {
                 );
                 if (dual) {
                     await expect(
-                        row.getByText(returned, { exact: true }),
+                        record.getByText(returned, { exact: true }),
                     ).toBeVisible();
                     await expect(
                         record.getByText(other, { exact: true }),
                     ).toBeVisible();
-                    const second = record.getByRole("link");
+                    const second = record.getByRole("link", {
+                        name: visible + " (" + other + " · " + title + ")",
+                        exact: true,
+                    });
                     await expect(second).toHaveText(visible);
-                    await expect(second).toHaveAccessibleName(
-                        visible + " (" + other + " · " + title + ")",
-                    );
                     await expect(second).toHaveAttribute(
                         "href",
                         "/app/w/1/inbox/?request=10",
@@ -1762,7 +1836,7 @@ for (const language of ["en", "tr"] as const) {
     );
 }
 
-test("the partial outage card leaves the return to its question", async ({
+test("the partial outage card shows one return button inside its question", async ({
     page,
 }) => {
     await site(page);
@@ -1770,7 +1844,9 @@ test("the partial outage card leaves the return to its question", async ({
     const record = card(page, panel.title);
     await expect(record.getByText("Edit outage")).toBeVisible();
     await expect(record.getByText("End outage")).toHaveCount(0);
-    await expect(record.getByText("Back in service")).toHaveCount(0);
+    await expect(
+        record.getByRole("button", { name: "Back in service", exact: true }),
+    ).toHaveCount(1);
 });
 
 test("a return in progress prevents opening a card cancellation", async ({
@@ -1778,10 +1854,10 @@ test("a return in progress prevents opening a card cancellation", async ({
 }) => {
     await site(page);
     await page.goto(outages);
-    await group(page)
+    const record = card(page, panel.title);
+    await record
         .getByRole("button", { name: "Back in service", exact: true })
         .click();
-    const record = card(page, panel.title);
     const cancel = record.locator("summary");
     await expect(cancel).toHaveAttribute("aria-disabled", "true");
     await expect(cancel).toHaveCSS("cursor", "not-allowed");
@@ -1789,7 +1865,7 @@ test("a return in progress prevents opening a card cancellation", async ({
     await cancel.dispatchEvent("click");
     await expect(record.locator("details[open]")).toHaveCount(0);
     await expect(
-        group(page).getByRole("button", { name: "Save return" }),
+        record.getByRole("button", { name: "Save return" }),
     ).toBeEnabled();
 });
 
@@ -1843,57 +1919,12 @@ test("a repeated editor save recognises the recorded return and new title", asyn
     ]);
 });
 
-test("a return that arrives during a check takes precedence over confirmation", async ({
-    page,
-}) => {
-    const data = await site(page, "viewer");
-    await page.goto(forecast);
-    const row = panelLoss(page);
-    const still = row.getByRole("button", { name: "Still so" });
-    await expect(still).toBeEnabled();
-    data.pending = true;
-    await still.click();
-    await expect(row.getByRole("link")).toHaveAttribute(
-        "href",
-        "/app/w/1/inbox/?request=9",
-    );
-    await expect(row).toContainText("Sent for approval.");
-    await expect(row.getByRole("status")).toHaveCount(0);
-    await expect(still).toHaveCount(0);
-    expect(data.writes).toEqual([]);
-});
-
-test("a successful background refresh clears the failed check without confirming it", async ({
-    page,
-}) => {
-    const data = await site(page, "viewer");
-    await page.goto(outages);
-    const row = panelLoss(page);
-    const still = row.getByRole("button", { name: "Still so" });
-    await expect(still).toBeEnabled();
-    await page.route("**/plants/21/outages/", (r) => r.abort(), { times: 1 });
-    await still.click();
-    await expect(row.getByRole("alert")).toBeFocused();
-    const report = page.getByRole("button", { name: "Report outage" });
-    await expect(report).toBeDisabled();
-    await page.clock.setFixedTime(new Date("2026-12-14T12:10:00Z"));
-    await page.evaluate(() =>
-        document.dispatchEvent(
-            new Event("visibilitychange", { bubbles: true }),
-        ),
-    );
-    await expect(row.getByRole("alert")).toHaveCount(0);
-    await expect(report).toBeEnabled();
-    await expect(still).toBeEnabled();
-    expect(data.writes).toEqual([]);
-});
-
 test("a failed refresh after proposing a return gives a titled receipt until the link is known", async ({
     page,
 }) => {
     const data = await site(page, "viewer");
     await page.goto(outages);
-    const row = panelLoss(page);
+    const row = card(page, panel.title);
     await row.getByText("Propose return").click();
     data.failed = 500;
     await row.getByText("Send proposal").click();
@@ -1917,7 +1948,7 @@ test("a failed refresh after proposing a return gives a titled receipt until the
     expect(data.writes).toHaveLength(1);
 });
 
-test("an administrator's Still so formats cross-year receipts and keeps focus if refresh fails", async ({
+test("an administrator's Still so shows plain Turkish receipt and keeps focus if refresh fails", async ({
     page,
 }) => {
     const trData = await site(page, "admin", "tr");
@@ -1930,8 +1961,7 @@ test("an administrator's Still so formats cross-year receipts and keeps focus if
     await trStill.click();
     await expect(
         page.getByRole("status").filter({
-            hasText:
-                "Panel repair: Kaydedildi. 4\u00a0Ocak\u00a02027 tarihinde yeniden soracağız.",
+            hasText: "Panel repair: Sürdüğü onaylandı.",
         }),
     ).toBeFocused();
     expect(trData.writes).toHaveLength(1);
@@ -1943,10 +1973,11 @@ test("an administrator's Still so handles 409 conflict, 400 closed and unconfirm
 }) => {
     const data = await site(page, "admin", "en");
     await page.goto(outages);
+    const record = card(page, panel.title);
     data.response = "conflict";
-    await panelLoss(page).getByRole("button", { name: "Still so" }).click();
+    await record.getByRole("button", { name: "Still so" }).click();
     await expect(
-        panelLoss(page).getByRole("status").filter({
+        record.getByRole("status").filter({
             hasText:
                 "This record was changed meanwhile. Check it and answer again.",
         }),
@@ -1956,9 +1987,9 @@ test("an administrator's Still so handles 409 conflict, 400 closed and unconfirm
     ).toHaveCount(0);
 
     data.response = "lost";
-    await panelLoss(page).getByRole("button", { name: "Still so" }).click();
+    await record.getByRole("button", { name: "Still so" }).click();
     await expect(
-        panelLoss(page).getByRole("alert").filter({
+        record.getByRole("alert").filter({
             hasText:
                 "It is not known whether “Still so” was saved. Check before you send it again.",
         }),
@@ -1968,28 +1999,27 @@ test("an administrator's Still so handles 409 conflict, 400 closed and unconfirm
     ).toBeEnabled();
 
     data.closed = true;
-    await panelLoss(page).getByRole("button", { name: "Still so" }).click();
+    await record.getByRole("button", { name: "Still so" }).click();
     await expect(
         page.getByRole("status").filter({
             hasText: "Panel repair: This record was already updated.",
         }),
     ).toBeFocused();
-    await expect(group(page)).toHaveCount(0);
+    await expect(record.getByRole("button", { name: "Still so" })).toHaveCount(
+        0,
+    );
 });
 
-test("a viewer's Still so returns after reload and a pending return stays visible while resting", async ({
+test("a viewer's pending return stays visible while resting", async ({
     page,
 }) => {
     const viewerData = await site(page, "viewer", "en");
     await page.goto(forecast);
-    await panelLoss(page).getByRole("button", { name: "Still so" }).click();
-    await expect(panelLoss(page)).toContainText(
-        "Noted for now. Only a workspace administrator's answer is saved, so we will ask again.",
-    );
-    expect(viewerData.writes).toEqual([]);
-    await page.reload();
     await expect(
         panelLoss(page).getByRole("button", { name: "Still so" }),
+    ).toHaveCount(0);
+    await expect(
+        panelLoss(page).getByRole("button", { name: "Propose return" }),
     ).toBeVisible();
     viewerData.resting = true;
     viewerData.pending = true;
@@ -2010,14 +2040,7 @@ test("a resting partial loss offers its card return action only from the day aft
     await page.goto(outages);
     const record = card(page, panel.title);
     await expect(record).toBeVisible();
-    await expect(
-        record.getByText(
-            "Confirmed as still so. We will ask again on 21\u00a0Dec.",
-            {
-                exact: true,
-            },
-        ),
-    ).toBeVisible();
+    await expect(record.getByText(/Confirmed as|ask again/)).toHaveCount(0);
     await expect(
         record.getByRole("button", { name: "Back in service", exact: true }),
     ).toHaveCount(0);
@@ -2041,7 +2064,8 @@ for (const screen of ["forecast", "outages"] as const) {
     }) => {
         const data = await site(page, "viewer", "en");
         await page.goto(plantPath + "/" + screen + "/");
-        const row = panelLoss(page);
+        const row =
+            screen === "forecast" ? panelLoss(page) : card(page, panel.title);
         await row
             .getByRole("button", { name: "Propose return", exact: true })
             .click();
@@ -2064,9 +2088,7 @@ for (const screen of ["forecast", "outages"] as const) {
                 new Event("visibilitychange", { bubbles: true }),
             ),
         );
-        await expect(
-            row.getByRole("button", { name: "Still so", exact: true }),
-        ).toHaveCount(0);
+        await expect(row.getByText(/Still so\?/)).toHaveCount(0);
         await expect(dayInput).toHaveValue("2026-12-10");
         await expect(reasonInput).toHaveValue(
             "Inverter restarted after inspection",
@@ -2090,7 +2112,8 @@ for (const screen of ["forecast", "outages"] as const) {
     }) => {
         const data = await site(page, "admin", "en");
         await page.goto(plantPath + "/" + screen + "/");
-        const row = panelLoss(page);
+        const row =
+            screen === "forecast" ? panelLoss(page) : card(page, panel.title);
         const still = row.getByRole("button", {
             name: "Still so",
             exact: true,
@@ -2125,8 +2148,7 @@ for (const screen of ["forecast", "outages"] as const) {
         await still.click();
         await expect(
             page.getByRole("status").filter({
-                hasText:
-                    "Panel repair: Saved. We will ask again on 21\u00a0Dec.",
+                hasText: "Panel repair: Confirmed as ongoing.",
             }),
         ).toBeFocused();
     });
@@ -2182,7 +2204,7 @@ test("an administrator receipt survives metadata edits and failed refreshes and 
         .getByRole("button", { name: "Still so", exact: true })
         .click();
     const receipt = page.getByRole("status").filter({
-        hasText: "Panel repair: Saved. We will ask again on 21\u00a0Dec.",
+        hasText: "Panel repair: Confirmed as ongoing.",
     });
     await expect(receipt).toBeFocused();
 
@@ -2252,8 +2274,7 @@ test("an administrator receipt survives metadata edits and failed refreshes and 
         .getByRole("button", { name: "Still so", exact: true })
         .click();
     const secondReceipt = page.getByRole("status").filter({
-        hasText:
-            "Panel repair updated: Saved. We will ask again on 21\u00a0Dec.",
+        hasText: "Panel repair updated: Confirmed as ongoing.",
     });
     await expect(secondReceipt).toBeFocused();
 
@@ -2377,7 +2398,8 @@ for (const [language, width, role] of [
                   : "Dönüş öner",
             exact: true,
         });
-        await expect(notYet).toBeVisible();
+        if (admin) await expect(notYet).toBeVisible();
+        else await expect(notYet).toHaveCount(0);
         await expect(back).toBeVisible();
         expect(
             await page.evaluate(
@@ -2417,8 +2439,8 @@ for (const [language, width, role] of [
         if (admin) {
             await notYet.click();
             const receiptText = en
-                ? "Panel repair: Saved. We will ask again on 23\u00a0Dec."
-                : "Panel repair: Kaydedildi. 23\u00a0Aralık tarihinde yeniden soracağız.";
+                ? "Panel repair: Confirmed as ongoing."
+                : "Panel repair: Sürdüğü onaylandı.";
             await expect(
                 page.getByRole("status").filter({ hasText: receiptText }),
             ).toBeFocused();
@@ -2436,7 +2458,7 @@ for (const [language, width, role] of [
             expect(await accessibilityViolations(page)).toEqual([]);
 
             // On Outages: editor opens with blank expected_return_on; entering a new expected day
-            // keeps the loss resting (does not re-ask Still so?) and shows the card line.
+            // keeps the loss resting (does not re-ask Still so?) and shows the expected return day.
             const putBodies: Record<string, unknown>[] = [];
             await page.route("**/plants/21/outages/51/", async (route) => {
                 if (route.request().method() !== "PUT") return route.fallback();
@@ -2504,20 +2526,11 @@ for (const [language, width, role] of [
             await expect(
                 record.getByText(
                     en
-                        ? "Confirmed as still so. We will ask again on 20\u00a0Dec."
-                        : "Sürdüğü onaylandı. 20\u00a0Aralık tarihinde yeniden soracağız.",
-                    { exact: true },
+                        ? /Confirmed as|ask again/
+                        : /Sürdüğü onaylandı|soracağız/,
                 ),
-            ).toBeVisible();
+            ).toHaveCount(0);
         } else {
-            await notYet.click();
-            const viewerStatus = region.getByRole("status").filter({
-                hasText: en
-                    ? "Noted for now. Only a workspace administrator's answer is saved, so we will ask again."
-                    : "Şimdilik not edildi. Yalnızca çalışma alanı yöneticisinin yanıtı kaydedilir; bu yüzden yeniden soracağız.",
-            });
-            await expect(viewerStatus).toBeFocused();
-            expect(data.writes).toEqual([]);
             await expect(notYet).toHaveCount(0);
             await expect(back).toBeVisible();
             expect(await accessibilityViolations(page)).toEqual([]);
@@ -2530,7 +2543,7 @@ for (const language of ["en", "tr"] as const) {
         page,
     }) => {
         const en = language === "en";
-        const data = await site(page, "viewer", language);
+        const data = await site(page, "admin", language);
         data.question = "expected_return";
         data.expectedReturnOn = "2026-12-16";
         await page.clock.setFixedTime(new Date("2026-12-16T09:00:00Z"));
@@ -2542,13 +2555,15 @@ for (const language of ["en", "tr"] as const) {
             exact: true,
         });
         await expect(notYet).toBeVisible();
-        await page.route("**/plants/21/outages/**", (route) => route.abort(), {
-            times: 1,
-        });
+        await page.route(
+            "**/plants/21/outages/51/still-open/",
+            (route) => route.abort("internetdisconnected"),
+            { times: 1 },
+        );
         await notYet.click();
         const alertText = en
-            ? "Pyracast could not be reached. Check your connection and press “Not yet” again."
-            : "Pyracast'e ulaşılamadı. Bağlantınızı kontrol edip “Henüz değil” düğmesine tekrar basın.";
+            ? "It is not known whether “Not yet” was saved. Check before you send it again."
+            : "“Henüz değil” yanıtının kaydedilip kaydedilmediği bilinmiyor. Yeniden göndermeden önce kontrol edin.";
         await expect(
             region.getByRole("alert").filter({ hasText: alertText }),
         ).toBeFocused();
@@ -2593,8 +2608,8 @@ for (const language of ["en", "tr"] as const) {
         data.failed = 0;
         await notYet.click();
         const receiptText = en
-            ? "Panel repair: Saved. We will ask again on 23\u00a0Dec."
-            : "Panel repair: Kaydedildi. 23\u00a0Aralık tarihinde yeniden soracağız.";
+            ? "Panel repair: Confirmed as ongoing."
+            : "Panel repair: Sürdüğü onaylandı.";
         await expect(
             page.getByRole("status").filter({ hasText: receiptText }),
         ).toBeFocused();
@@ -2620,7 +2635,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(kwpPrompt).toBeVisible();
 
-        // Singular and plural stations out on Outages.
+        // Singular and plural stations out on Forecast (full state sentence) and Outages (short inline question).
         await page.route("**/plants/21/outages/**", async (route) => {
             if (route.request().method() !== "GET") return route.fallback();
             const rows = [
@@ -2656,14 +2671,14 @@ for (const language of ["en", "tr"] as const) {
                 },
             });
         });
-        await page.goto(plantPath + "/outages/");
-        const single = region.getByText(
+        await page.goto(forecast);
+        const single = loss(page, "Station 4 fault").getByText(
             en
                 ? "Inverter station 4 out since 1 Dec 2026. 16 Dec 2026 was given as the expected return. Is it back in service?"
                 : "4 numaralı inverter istasyonu, 1 Aralık 2026 tarihinden beri devre dışı. 16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
             { exact: true },
         );
-        const plural = region.getByText(
+        const plural = loss(page, "Stations 4 and 10 fault").getByText(
             en
                 ? "Inverter stations 4, 10 out since 1 Dec 2026. 16 Dec 2026 was given as the expected return. Is it back in service?"
                 : "4, 10 numaralı inverter istasyonları, 1 Aralık 2026 tarihinden beri devre dışı. 16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
@@ -2677,10 +2692,25 @@ for (const language of ["en", "tr"] as const) {
         expect(await plural.textContent()).toContain(
             en ? "16\u00a0Dec\u00a02026" : "16\u00a0Aralık\u00a02026",
         );
+
+        await page.goto(plantPath + "/outages/");
+        const shortExpected = en
+            ? "Is it back in service?"
+            : "Yeniden devrede mi?";
+        await expect(
+            card(page, "Station 4 fault").getByText(shortExpected, {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            card(page, "Stations 4 and 10 fault").getByText(shortExpected, {
+                exact: true,
+            }),
+        ).toBeVisible();
     });
 }
 
-test("Outages aligns upper question, card action and resting line for unanswered and resting losses with a future expected day", async ({
+test("Outages aligns card question and resting action for unanswered and resting losses with a future expected day", async ({
     page,
 }) => {
     const data = await site(page, "admin", "en");
@@ -2692,40 +2722,58 @@ test("Outages aligns upper question, card action and resting line for unanswered
     const region = group(page);
     const record = card(page, panel.title);
     await expect(record).toBeVisible();
+    await expect(region).toHaveCount(0);
     await expect(
         record.getByRole("button", { name: "Edit outage", exact: true }),
     ).toBeVisible();
-    await expect(
-        region.getByText(
-            "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?",
-            { exact: true },
-        ),
-    ).toBeVisible();
+    await expect(record.getByText("Still so?", { exact: true })).toBeVisible();
     await expect(
         record.getByText("Expected back on: 20 Dec 2026", { exact: true }),
     ).toBeVisible();
     await expect(
         record.getByRole("button", { name: "Back in service", exact: true }),
-    ).toHaveCount(0);
-    await expect(record.getByText(/^Confirmed as still so\./)).toHaveCount(0);
+    ).toHaveCount(1);
+    await expect(record.getByText(/Confirmed as|ask again/)).toHaveCount(0);
 
-    // Switch to resting with the same future expected day -> upper question leaves, card shows
-    // resting line and Back in service action beside Expected back on.
+    // Switch to resting with the same future expected day -> card question leaves,
+    // card keeps Back in service beside Expected back on and shows no resting line.
     data.resting = true;
     data.nextAskOn = "2026-12-20";
     await page.reload();
     await expect(record).toBeVisible();
     await expect(
         record.getByRole("button", { name: "Back in service", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(1);
     await expect(
         record.getByText("Expected back on: 20 Dec 2026", { exact: true }),
     ).toBeVisible();
-    await expect(
-        record.getByText(
-            "Confirmed as still so. We will ask again on 20\u00a0Dec.",
-            { exact: true },
-        ),
-    ).toBeVisible();
+    await expect(record.getByText(/Still so\?/)).toHaveCount(0);
+    await expect(record.getByText(/Confirmed as|ask again/)).toHaveCount(0);
     await expect(region).toHaveCount(0);
+});
+
+test("outages tab keeps the open-loss question inside its card without a separate section or next-ask date", async ({
+    page,
+}) => {
+    await site(page, "admin", "en");
+    await page.goto(plantPath + "/outages/");
+    const record = card(page, panel.title);
+    await expect(record).toBeVisible();
+    await expect(group(page)).toHaveCount(0);
+    await expect(
+        record.getByText("Panel capacity in service: 122\u00a0MWp", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(record.getByText("Still so?", { exact: true })).toBeVisible();
+    await expect(
+        record.getByText(/Panel capacity in service is recorded as/),
+    ).toHaveCount(0);
+    await record.getByRole("button", { name: "Still so", exact: true }).click();
+    await expect(
+        page.getByRole("status").filter({
+            hasText: "Panel repair: Confirmed as ongoing.",
+        }),
+    ).toBeFocused();
+    await expect(record.getByText(/ask again/i)).toHaveCount(0);
 });

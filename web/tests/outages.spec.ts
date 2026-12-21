@@ -148,7 +148,6 @@ async function workspace(
                 ...paged([]),
                 data_status: "available",
                 evaluated_at: null,
-                last_usable_at: null,
                 processed_through: null,
             });
         else if (path.endsWith("/outages/") && method === "GET") {
@@ -501,10 +500,9 @@ test("a failed reload after saving keeps the outages until a retry loads them", 
         .click();
     await expect(notice).toHaveCount(0);
     await expect(
-        page
-            .locator("dl > div")
-            .filter({ hasText: "Panel capacity still in service" })
-            .getByText("2\u00a0MWp", { exact: true }),
+        page.getByText("Panel capacity in service: 2\u00a0MWp", {
+            exact: true,
+        }),
     ).toBeVisible();
 });
 
@@ -583,10 +581,9 @@ test("an edit saved again after its answer was lost closes as saved, shows the o
     );
     await expect(page.locator("h3[data-outage]")).toHaveCount(1);
     await expect(
-        page
-            .locator("dl > div")
-            .filter({ hasText: "Panel capacity still in service" })
-            .getByText("2.5\u00a0MWp", { exact: true }),
+        page.getByText("Panel capacity in service: 2.5\u00a0MWp", {
+            exact: true,
+        }),
     ).toBeVisible();
     await expect(
         page.getByText("Someone changed this outage after you opened it."),
@@ -731,7 +728,7 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
         page.getByText(
             /Technical details changed. Check the capacity in the outage record./,
         ),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     const notice = page.locator("section.panel").getByRole("status");
     await expect(notice).toHaveText(
@@ -762,6 +759,11 @@ test("a record of stations out shows no second figure and no notice on the forec
     const state = await workspace(page, true);
     await reportStations(page, [10, 12]);
     expect(state.incident()).toMatchObject({ effect: "stations_out" });
+    await expect(
+        page.getByText(
+            /Technical details changed. Check the capacity in the outage record./,
+        ),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
         page.locator(".stat").getByText("Daily total", { exact: true }),
@@ -806,9 +808,20 @@ test("a stale edit keeps what was typed, shows what changed and saves only when 
     });
     await page.getByRole("button", { name: "Save" }).click();
     const savedTitle = { name: "Inverter disconnected", exact: true };
-    await expect(page.getByRole("group", savedTitle)).toBeVisible();
+    const savedCard = page
+        .getByRole("article")
+        .filter({ has: page.getByRole("heading", savedTitle) });
+    await expect(savedCard).toBeVisible();
     await expect(
-        page.getByRole("article").getByRole("heading", savedTitle),
+        savedCard.getByText("Panel capacity in service: 2\u00a0MWp", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        savedCard.getByText("Still so?", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        savedCard.getByRole("button", { name: "Still so", exact: true }),
     ).toBeVisible();
     expect(writes).toHaveLength(2);
     expect(state.incident()).toMatchObject({
@@ -891,11 +904,14 @@ test("an outage card and its editor show a capacity still in service with every 
         .getByLabel("Panel capacity still in service (MWp)")
         .fill("2.345678");
     await page.getByRole("button", { name: "Save" }).click();
-    const panels = page
-        .locator("dl > div")
-        .filter({ hasText: "Panel capacity still in service" })
-        .locator("dd");
-    await expect(panels).toHaveJSProperty("textContent", "2.345678\u00a0MWp");
+    const panels = page.getByText(
+        "Panel capacity in service: 2.345678\u00a0MWp",
+        { exact: true },
+    );
+    await expect(panels).toHaveJSProperty(
+        "textContent",
+        "Panel capacity in service: 2.345678\u00a0MWp",
+    );
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
@@ -1082,23 +1098,22 @@ test("the outage form says how to record faults, stations coming back and the pa
     await page.getByLabel("Effect").selectOption("stations_out");
     await expect(
         page.getByText(
-            "Record each fault separately. A station named in two records counts once.",
+            "Also choose a station running at less than half. If the stations differ in size, choose 'Less panel capacity in service'.",
             { exact: true },
         ),
     ).toBeVisible();
     await page.getByLabel("Effect").selectOption("reduced_capacity");
-    await expect(page.getByText(backdate, { exact: true })).toBeVisible();
     await expect(
-        page.getByText(
-            "Enter the total panel capacity still in service, counting every fault on those days. If it changes, end this outage and record the new total from that day.",
-            { exact: true },
-        ),
+        page.getByLabel("First day out", { exact: true }),
+    ).toHaveAccessibleDescription(backdate);
+    await expect(
+        page.getByText("Enter what is left after every fault.", {
+            exact: true,
+        }),
     ).toBeVisible();
     await expect(
         page.getByLabel("Panel capacity still in service (MWp)"),
-    ).toHaveAccessibleDescription(
-        "Enter less than the panel capacity of 5 MWp.",
-    );
+    ).toHaveAccessibleDescription("Installed: 5 MWp");
 });
 
 test("an emptied resolution is refused before it is sent", async ({ page }) => {
@@ -2436,21 +2451,16 @@ test("the station help shows only with the stations effect", async ({
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    const reporting = page.getByText(
-        "Record each fault separately. A station named in two records counts once.",
+    const stationsHelp = page.getByText(
+        "Also choose a station running at less than half. If the stations differ in size, choose 'Less panel capacity in service'.",
         { exact: true },
     );
-    const editing = page.getByText(
-        /^When the stations are back, end this outage/,
-    );
     await expect(page.getByLabel("Start", { exact: true })).toBeVisible();
-    await expect(reporting).toHaveCount(0);
-    await expect(editing).toHaveCount(0);
+    await expect(stationsHelp).toHaveCount(0);
     await page
         .getByLabel("Effect")
         .selectOption({ label: "Inverter stations out" });
-    await expect(reporting).toBeVisible();
-    await expect(editing).toHaveCount(0);
+    await expect(stationsHelp).toBeVisible();
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("First day out", { exact: true }).fill("2026-11-03");
     await page
@@ -2460,12 +2470,13 @@ test("the station help shows only with the stations effect", async ({
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
+    await expect(stationsHelp).toBeVisible();
+    await expect(page.getByText(/^Record each fault separately/)).toHaveCount(
+        0,
+    );
     await expect(
-        page.getByText(
-            "When the stations are back, end this outage on the day they are back in service. If only some are back, end it on that day and record the stations still out from that day.",
-            { exact: true },
-        ),
-    ).toBeVisible();
+        page.getByText(/^When the stations are back, end this outage/),
+    ).toHaveCount(0);
 });
 
 test("changing the effect keeps the period the operator entered", async ({
@@ -2628,8 +2639,8 @@ for (const language of ["en", "tr"] as const) {
         expect(helpBeforeExpected).toBe(true);
         await expect(expectedField).toHaveAccessibleDescription(
             en
-                ? "We ask on this day whether it is back. Forecasts count the loss until the return is recorded."
-                : "Bu gün yeniden devrede olup olmadığını sorarız. Dönüş kaydedilene kadar tahminler kaybı hesaba katar.",
+                ? "We ask on this day whether it is back."
+                : "Bu gün yeniden devrede olup olmadığını sorarız.",
         );
         await expectedField.fill("2026-11-20");
 
@@ -2752,7 +2763,7 @@ test("a viewer proposal carries expected_return_on for an open partial outage", 
         ),
     ).toBe(true);
     await expect(expectedField).toHaveAccessibleDescription(
-        "We ask on this day whether it is back. Forecasts count the loss until the return is recorded.",
+        "We ask on this day whether it is back.",
     );
     await expectedField.fill("2026-11-20");
     await page
@@ -2772,4 +2783,61 @@ test("a viewer proposal carries expected_return_on for an open partial outage", 
             expected_return_on: "2026-11-20",
         },
     });
+});
+
+test("outages tab hides empty CSV download, keeps heading sr-only, merges partial effect, and orders viewer reason last", async ({
+    page,
+}) => {
+    await workspace(page, true, { role: "viewer" });
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await expect(
+        page.getByText("No outages recorded.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("heading", { level: 2, name: "Outages", exact: true }),
+    ).toHaveClass(/\bsr-only\b/);
+    await expect(
+        page.getByRole("button", { name: "Download CSV", exact: true }),
+    ).toHaveCount(0);
+
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    await expect(
+        page.getByRole("button", { name: "Report outage", exact: true }),
+    ).toHaveCount(0);
+    const editor = page.getByRole("region", { name: "Report outage" });
+    await editor.getByLabel("Effect").selectOption("reduced_capacity");
+    await expect(
+        editor.getByLabel("First day out", { exact: true }),
+    ).toHaveAccessibleDescription(
+        "Enter the day the fault began, even if it was weeks ago.",
+    );
+    await expect(
+        editor.getByText("Installed: 5 MWp", { exact: true }),
+    ).toBeVisible();
+    await editor.getByLabel("Panel capacity still in service (MWp)").fill("4");
+    await expect(editor.getByText(/= 4,000\s*kWp/)).toHaveCount(0);
+    await expect(
+        editor.getByText("Enter what is left after every fault.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    const notes = editor.getByLabel("Notes (optional)", { exact: true });
+    const reason = editor.getByLabel("Reason (optional)", { exact: true });
+    expect(
+        await notes.evaluate(
+            (n, r) =>
+                Boolean(
+                    n.compareDocumentPosition(r) &
+                    Node.DOCUMENT_POSITION_FOLLOWING,
+                ),
+            await reason.elementHandle(),
+        ),
+    ).toBe(true);
+    await expect(
+        editor
+            .locator(".form-footer")
+            .getByRole("button", { name: "Close", exact: true }),
+    ).toBeVisible();
 });

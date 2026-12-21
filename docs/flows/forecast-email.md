@@ -3,64 +3,62 @@
 Daily recipients and timing (`src/pyracast/notifications/`).
 
 ## Settings
-- Email can be switched on only for a plant approved at its current location; one back in review sends none.
-- A save is bound to the schedule revision and member set it was read at, so a stale form cannot bring back
-  someone who left. A visible list is saved only if its To and Cc match the preview the administrator saw.
-- Placement follows `src/pyracast/notifications/addressing.py`: any Bcc choice, or a conflict, means Bcc.
-- A changed setting starts a new effective time; no earlier slot is created. At the save, turning email off
-  cancels the plant's open emails and removing a time cancels that time's; one that may already have gone
-  stays uncertain. Other changes are rechecked at claim and transmission.
-- Only plain ASCII addresses are accepted, and only A to Z is lower-cased: no one knows which spellings a mail
-  provider delivers to one mailbox, so each spelling is a separate recipient.
-- The console sets one platform-wide recipient limit ([platform-console](platform-console.md)). Lowering it
-  deletes no one: a plant over it skips its emails, never sent later, until its list fits.
+- Email switches on only for a plant approved at its current location; one back in review sends none.
+- Saves bind to schedule revision and member set, so a stale form cannot restore removed members. Visible
+  lists save only when To and Cc match the preview.
+- Placement follows `src/pyracast/notifications/addressing.py`: any Bcc choice or conflict means Bcc.
+- Setting changes advance effective time without backfilling slots. Turning email off cancels open mails
+  and removing a time cancels that time's; uncertain sends stay uncertain. Other changes recheck at claim
+  and send.
+- Only plain ASCII addresses are accepted, with ASCII lower-casing; each spelling is a separate recipient.
+- The console sets one recipient limit ([platform-console](platform-console.md)); plants over it skip
+  emails until their list fits.
 
 ## Sending
-- Internal workspace recipients must also be active platform administrators with a unique verified
-  primary address; both checks narrow the list before sending without redirection.
+- Internal workspace recipients must be active platform administrators with a unique verified primary
+  address; both checks narrow recipients without redirection.
 - Each slot gets one delivery, retried and sent at most once
-  ([ARCHITECTURE](../ARCHITECTURE.md#background-work)): an attempt that may have gone is never repeated, and
-  reaching an inbox is not promised. It is sent only within the slot's plant-local day
-  (`src/pyracast/notifications/send_window.py`): after midnight a waiting one is skipped and no attempt is
-  retried. Permission, settings and recipients are rechecked at claim and just before transmission.
-- Deliveries held open short of transmission by a restored database, and slots at or before a lifted
-  restore hold's cutoff, may have already left: each is skipped as "Delivery could not be confirmed
-  after recovery" with unknown recipients. Already-transmitting sends end uncertain
+  ([ARCHITECTURE](../ARCHITECTURE.md#background-work)): uncertain attempts never repeat and inbox delivery
+  is not promised. Sends stay within the slot's plant-local day
+  (`src/pyracast/notifications/send_window.py`); after midnight waiting rows skip and attempts stop.
+- Deliveries held open by a restored database, and slots at or before a lifted restore hold's cutoff, skip
+  as "Delivery could not be confirmed after recovery"; transmitting sends end uncertain
   ([backups](host-supervision-and-alerting.md#backups)).
-- An email first handled over one heartbeat lag past its preparation deadline (e.g. after downtime)
-  is late: it gets one fixed, non-renewed wait and notes when it was due. Retries handled late behave
-  identically. History's late flag marks sends after their scheduled time.
-- Email waits for the morning forecast, and after the check grid for an in-flight final check, until
-  its preparation deadline ([forecast-issuance](forecast-issuance.md)). Late emails wait only while
-  that morning job can publish in time and has not yet published. Waits never cross the morning's
-  local day, enter the day's last heartbeat lag, or start weather requests.
-- Each composition selects as of its own moment: issues published by then, the morning making one current,
-  and known full or unknown-effect outages (partial outages are already in the issue). Totals, interval rows,
-  Excel headers and formats follow `display_units` ([plant-details](plant-details.md#display-units)) and round
-  half away from zero from exact decimals. Only that morning's issue is current. Unknown effects are noted as
-  excluded without edit instructions, since external recipients may read the mail. Without a morning forecast
-  it uses the newest issued one or states none is available.
-- Subject and body, including fallback, name plant and workspace. They add the plant number only
-  for duplicate shortened subject names within the workspace, ignoring case and binned plants.
-  Attachment filenames and workbooks retain both numbers to distinguish identically named workspaces.
-- Each day states the assumed state before full outages and the issue's recorded capacity, limit,
-  meter point and history; spreadsheets combine identical notes and split differing history dates.
-  Each active open partial loss whose question is not resting gets one record-true prompt (even
-  without a forecast), without titles, notes or station numbers, and one Outages link; when an
-  optional expected return day arrives, the prompt adds only that day (never changing any forecast).
-  Damaged evidence logs a fault and omits affected text; other non-database open-loss failures on
-  first preparation log `notification_open_loss_prompt_failed` and omit prompts and link.
-  Composition follows `forecast_interval_minutes` (default `60`), freezes it in
-  `prepared_message["report_context"]`, adds `15-minute values` for quarter days with a matching
-  attachment line, and notes incomplete days.
-- Prepared content freezes for retries. Retry refresh only drops questions answered, closed or
-  rescheduled since the freeze, keeping frozen subject, footer, due line and attachment; any
-  non-database failure logs `notification_open_loss_refresh_failed` and sends the frozen mail
-  unchanged. Overdue retries or later mornings discard the freeze and compose again.
-- An attempt is counted and committed before composing, so a worker crash ends failed instead of
-  looping; waiting for the morning forecast spends none.
-- Deletion cancels waiting mail; the sender's delivery lock defers purge. Restore resumes future
-  slots only.
-- Bcc addresses never appear in To or Cc; a mismatch skips the email before sending.
-- `pyracast preview_forecast_email` sends the scheduled composition to the platform administrator's
-  verified primary address and writes nothing.
+- A delivery first handled over one heartbeat lag past its preparation deadline is late: it gets one fixed
+  wait and notes when it was due. After a delivery has waited for a forecast update, lag past its deadline
+  never renews the wait; its deadline moves to `now` so it sends immediately. History's late flag marks
+  sends after scheduled time.
+- Email waits inside its preparation window for the morning forecast (including an in-flight post-grid
+  check) and for due or running forecast updates on its selected days
+  ([forecast-issuance](forecast-issuance.md)). Unprepared deliveries and unsent prepared retries both wait
+  for due updates (excluding plain fallback notices and failed, refused, suspended or exhausted updates).
+  Waits never cross the local day, enter the final heartbeat lag, or start weather requests.
+- Composition uses the same forward figure reader as Forecast at its locked moment: for today and tomorrow
+  it selects the newest live paid issued forecast at the current location and basis issued and labelled by
+  then, with its highest committed version (never promoting an older issue), and overlays every known full
+  stop or unknown-effect outage on that local day, including elapsed full stops. Totals, intervals, headers
+  and formats follow `display_units` ([plant-details](plant-details.md#display-units)), rounding half away
+  from zero. Only that morning's issue is current; unknown effects note exclusion without edit hints.
+  Pending or failed updates add a compact note (`Updating` / `Could not update. Showing the forecast as of
+  ...`) to text, HTML and workbook; update-reader faults log, skip waiting, and degrade only that day's
+  status without dropping figures.
+- Subject and body name plant and workspace, adding the plant number only on duplicate shortened workspace
+  names (ignoring case and binned plants); filenames and workbooks always include both numbers.
+- Each day states its assumed state and recorded capacity, limit, meter point and history; workbooks combine
+  identical notes. Non-resting open partial losses get one record-true prompt (no titles, notes or station
+  numbers) and an Outages link; an arrived expected return day adds only that day. Damaged evidence logs a
+  fault and omits affected text; other non-database prompt errors log `notification_open_loss_prompt_failed`
+  and omit prompts. Composition follows `forecast_interval_minutes` (default `60`), freezes it in
+  `prepared_message["report_context"]`, adds `15-minute values` for quarter days, and notes incomplete days.
+- Prepared deliveries store durable figure identity (`method_issue`, `today_issue`, `*_version`,
+  `*_overlay_revision_ids`, `*_served_minutes`, `*_update_status`) surviving retention trimming; `today_*`
+  stay empty without an attachment. While proven unsent, retries and pre-transmit checks compare live state
+  to these columns: unchanged figures (including cosmetic incident edits) keep frozen bytes and only drop
+  answered, closed or rescheduled prompts (`notification_open_loss_refresh_failed` logs and keeps frozen
+  mail), while figure, version, effective overlay or update-status changes rebuild once (keeping frozen
+  interval and `Message-ID`; pre-transmit rebuild errors roll back before `transmit_started_at`). Overdue
+  retries or later mornings discard the freeze.
+- Attempts commit before composing so worker crashes end failed; waiting spends none.
+- Deletion cancels waiting mail; the delivery lock defers purge. Restore resumes future slots only.
+- Bcc addresses never appear in To or Cc; mismatches skip before sending.
+- `pyracast preview_forecast_email` emails the administrator's verified primary address and writes nothing.

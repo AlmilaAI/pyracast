@@ -8,9 +8,9 @@ from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.models import Language, Membership
-from pyracast.db import TIME_ITEMS, choices_check, json_shape_check, lease_check
+from pyracast.db import TIME_ITEMS, choices_check, json_shape, json_shape_check, lease_check
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.plants.models import MethodIssue
+from pyracast.plants.models import MethodIssue, MethodIssueVersion
 from pyracast.regions.models import Region
 
 MAX_REMINDER_TIMES = 10
@@ -226,6 +226,11 @@ class PreparedMessageKind(models.TextChoices):
     UNAVAILABLE = "unavailable", "Unavailable"
 
 
+class ForecastMailUpdateStatus(models.TextChoices):
+    UPDATING = "updating", "Updating"
+    FAILED = "failed", "Could not update"
+
+
 class NotificationDeliveryStatus(models.TextChoices):
     PENDING = "pending", gettext_lazy("Preparing")
     RETRY = "retry", gettext_lazy("Will retry")
@@ -255,6 +260,24 @@ class NotificationDelivery(models.Model):
     today_issue = models.ForeignKey(
         MethodIssue, on_delete=models.PROTECT, null=True, related_name="+"
     )
+    method_issue_version = models.ForeignKey(
+        MethodIssueVersion, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    today_issue_version = models.ForeignKey(
+        MethodIssueVersion, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    # NULL means unknown or no issue; [] means proven empty overlay for that day.
+    today_overlay_revision_ids = models.JSONField(null=True)
+    tomorrow_overlay_revision_ids = models.JSONField(null=True)
+    today_served_minutes = models.PositiveSmallIntegerField(null=True)
+    tomorrow_served_minutes = models.PositiveSmallIntegerField(null=True)
+    today_update_status = models.CharField(
+        max_length=16, choices=ForecastMailUpdateStatus, blank=True, default=""
+    )
+    tomorrow_update_status = models.CharField(
+        max_length=16, choices=ForecastMailUpdateStatus, blank=True, default=""
+    )
+    forecast_update_waited_at = models.DateTimeField(null=True)
     region_revision = models.PositiveIntegerField(gettext_lazy("Location revision"))
     preparation_deadline = models.DateTimeField()
     # The rendered mail; the retention sweep clears it on ended deliveries, the columns below stay.
@@ -287,6 +310,49 @@ class NotificationDelivery(models.Model):
                 name="notificationdelivery_prepared_format_chk",
             ),
             choices_check("forecast_kind", PreparedMessageKind, blank=True),
+            choices_check("today_update_status", ForecastMailUpdateStatus, blank=True),
+            choices_check("tomorrow_update_status", ForecastMailUpdateStatus, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(method_issue_version__isnull=True)
+                | models.Q(method_issue__isnull=False),
+                name="%(class)s_method_issue_version_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(today_issue_version__isnull=True)
+                | models.Q(today_issue__isnull=False),
+                name="%(class)s_today_issue_version_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(today_overlay_revision_ids__isnull=True)
+                | (
+                    models.Q(today_issue__isnull=False)
+                    & json_shape("today_overlay_revision_ids", "array")
+                ),
+                name="%(class)s_today_overlay_revs_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(tomorrow_overlay_revision_ids__isnull=True)
+                | (
+                    models.Q(method_issue__isnull=False)
+                    & json_shape("tomorrow_overlay_revision_ids", "array")
+                ),
+                name="%(class)s_tomorrow_overlay_revs_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(today_served_minutes__isnull=True)
+                | models.Q(today_issue__isnull=False, today_served_minutes__in=(15, 60)),
+                name="%(class)s_today_served_minutes_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(tomorrow_served_minutes__isnull=True)
+                | models.Q(method_issue__isnull=False, tomorrow_served_minutes__in=(15, 60)),
+                name="%(class)s_tomorrow_served_minutes_chk",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(today_update_status="") | models.Q(today_issue__isnull=False))
+                & (models.Q(tomorrow_update_status="") | models.Q(method_issue__isnull=False)),
+                name="%(class)s_update_status_requires_issue_chk",
+            ),
             models.CheckConstraint(
                 condition=models.Q(snapshot__isnull=True) | models.Q(method_issue__isnull=True),
                 name="%(class)s_one_forecast_source_chk",

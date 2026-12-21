@@ -441,7 +441,10 @@ def test_an_on_time_reminder_deferred_to_its_deadline_keeps_it(site: Site) -> No
 def test_an_outage_recorded_before_a_late_composition_is_in_its_figures(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.support.invariants import stored_again
+
     fresh = todays(site, local("08:50"))
+    fresh = stored_again(fresh, inputs={**fresh.inputs, "meter_known_by": fresh.inputs["as_of"]})
     finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
     revisions = record_outage(site, monkeypatch, local("09:20"))
     delivery_id = reminder(site.schedule, "08:00", local("09:30"))
@@ -454,7 +457,12 @@ def test_an_outage_recorded_before_a_late_composition_is_in_its_figures(
 def test_a_restarted_reminder_waits_for_a_catch_up_issue_and_reports_it_whole(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.support.invariants import stored_again
+
     same_day = issue(site.facts, TODAY, MORNING - DAY, 40)
+    same_day = stored_again(
+        same_day, inputs={**same_day.inputs, "meter_known_by": same_day.inputs["as_of"]}
+    )
     yesterdays(site)
     job = morning_job(site, SlotStatus.PENDING, phase=SlotPhase.CATCH_UP, due=local("10:55"))
     delivery_id = reminder(site.schedule, "10:00", local("10:50"))
@@ -462,6 +470,9 @@ def test_a_restarted_reminder_waits_for_a_catch_up_issue_and_reports_it_whole(
     assert stored(delivery_id).preparation_deadline == local("11:05")
     revisions = record_outage(site, monkeypatch, local("10:54"))
     catch_up = todays(site, local("10:55"), label=local("10:55"))
+    catch_up = stored_again(
+        catch_up, inputs={**catch_up.inputs, "meter_known_by": catch_up.inputs["as_of"]}
+    )
     finish(job, local("10:55"))
     assert process_notification(delivery_id, local("10:56"))
     message = assert_sent(

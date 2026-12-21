@@ -1,8 +1,7 @@
 import logging
 from collections.abc import Callable, Mapping
-from copy import deepcopy
 from datetime import date, datetime, timedelta
-from typing import Any, TypedDict, cast
+from typing import TypedDict, cast
 from zoneinfo import ZoneInfo
 
 from django.db import DatabaseError
@@ -10,33 +9,30 @@ from django.utils import translation
 
 from pyracast.background.failures import log_failure
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
+from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.open_losses import OpenLossPrompt, open_loss_prompts_known_at
+from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import assumed_state_payload
 from pyracast.method_forecasts.issue_basis import forecast_basis_payload
-from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import (
     DisplayUnitsPayload,
     display_units_for,
     plant_display_units,
 )
-from pyracast.plants.incident_forecasts import (
-    MethodDayPower,
-    incident_scenario,
-    issue_power_intervals,
-)
+from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
     plant_forecast_interval,
     require_forecast_interval,
-    select_interval_payload,
 )
+from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued
-from pyracast.plants.models import Plant
-from pyracast.plants.numerics import PowerInterval
+from pyracast.plants.method_outlook import overlay_method_figure
+from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.report_identity import mail_plant_name
-from pyracast.solar import Daylight
 
 logger = logging.getLogger(__name__)
 OPEN_LOSS_PROMPT_FAILED = "notification_open_loss_prompt_failed"
@@ -87,6 +83,11 @@ class ReportDay(TypedDict):
     outage_status: str | None
     incident_revision_ids: list[int]
     issue_id: int | None
+    version_id: int | None
+    served_minutes: int | None
+    overlay_revision_ids: list[int] | None
+    update_status: str
+    update_as_of: str | None
 
 
 class OpenLossPromptData(TypedDict):
@@ -127,7 +128,11 @@ class ReportContext(TypedDict):
 
 def report_plant(delivery: NotificationDelivery) -> Plant | None:
     return (
-        with_latest_regime(with_latest_capacity(Plant.objects.select_related("region__tenant")))
+        with_latest_regime(
+            with_latest_capacity(
+                Plant.objects.select_related("region__tenant", "current_configuration")
+            )
+        )
         .filter(
             region_id=delivery.schedule.region_id,
             region__tenant_id=delivery.schedule.region.tenant_id,
@@ -137,74 +142,63 @@ def report_plant(delivery: NotificationDelivery) -> Plant | None:
 
 
 def _issued_day(
+    plant: Plant | None,
     day: date,
-    issued: Issued | None,
+    selected: Chosen | Issued | None,
     known_at: datetime,
     *,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    update_status: str = "",
+    overlays: tuple[IncidentEvidence, ...],
 ) -> ReportDay:
     require_forecast_interval(resolution_minutes)
-    issue = issued.issue if issued is not None else None
+    issue = selected.issue if selected is not None else None
+    version = selected.version if isinstance(selected, Chosen) else None
+    effective_status = update_status if issue is not None else ""
+    update_as_of: str | None = None
+    if effective_status == ForecastMailUpdateStatus.FAILED and issue is not None:
+        moment = (
+            version.committed_at
+            if version is not None
+            else (issue.issued_at if issue.issued_at is not None else issue.slot_at)
+        )
+        update_as_of = moment.isoformat()
     row = ReportDay(
-        assumed_state=assumed_state_payload(issued) if issued else None,
-        forecast_basis=forecast_basis_payload(issued),
+        assumed_state=assumed_state_payload(selected) if selected and issue is not None else None,
+        forecast_basis=forecast_basis_payload(selected) if selected and issue is not None else None,
         date=day.isoformat(),
         slot_at=issue.slot_at.isoformat() if issue is not None else None,
         normal=None,
         outage=None,
         outage_status=None,
         incident_revision_ids=[],
-        issue_id=issue.pk if issue else None,
+        issue_id=issue.pk if issue is not None else None,
+        version_id=version.pk if version is not None else None,
+        served_minutes=None,
+        overlay_revision_ids=None,
+        update_status=effective_status,
+        update_as_of=update_as_of,
     )
-    if issued is None:
+    if issue is None:
         return row
-    issue = issued.issue
-    served_minutes, raw_normal = select_interval_payload(issue.payloads, resolution_minutes)
-    normal = deepcopy(cast(dict[str, Any], raw_normal))
-    daylight = normal["daylight"]
-    row["normal"] = normal
-    hourly_steps = tuple(
-        PowerInterval(
-            datetime.fromisoformat(step["start"]),
-            datetime.fromisoformat(step["end"]),
-            step["power_mw"],
-        )
-        for step in cast(list[dict[str, Any]], issue.steps)
-    )
-    scenario_steps = issue_power_intervals(normal, served_minutes, hourly_steps=hourly_steps)
-    method_day = MethodDayPower(
-        scenario_steps,
-        Daylight(
-            tuple(
-                (datetime.fromisoformat(window["start"]), datetime.fromisoformat(window["end"]))
-                for window in daylight["windows"]
-            ),
-            datetime.fromisoformat(daylight["sunrise"])
-            if daylight["sunrise"] is not None
-            else None,
-            datetime.fromisoformat(daylight["sunset"]) if daylight["sunset"] is not None else None,
-            daylight["status"],
-        ),
-        issued.capacity,
-        hourly_steps=hourly_steps if served_minutes == 15 else None,
-    )
-    scenario = incident_scenario(
-        {
-            "plant_id": issue.plant_id,
-            "configuration_id": issue.configuration_id,
-            "calibration_id": None,
-            "result": normal,
-        },
-        day,
-        served_minutes,
+    target_plant = plant if plant is not None else issue.plant
+    normal, _public_issue, scenario = overlay_method_figure(
+        target_plant,
+        issue,
+        resolution_minutes,
         known_at,
-        evidence_changed=False,
-        method_day=method_day,
-    ).scenario
+        overlays,
+        version=version,
+    )
+    row["normal"] = cast(dict[str, object], normal)
+    row["served_minutes"] = cast(int, normal["resolution_minutes"])
+    row["overlay_revision_ids"] = []
     if scenario is not None:
+        revisions = cast(list[int], scenario["incident_revision_ids"])
         row["outage"] = cast(dict[str, object], scenario["result"])
         row["outage_status"] = cast(str, scenario["status"])
-        row["incident_revision_ids"] = cast(list[int], scenario["incident_revision_ids"])
+        row["incident_revision_ids"] = revisions
+        row["overlay_revision_ids"] = sorted(dict.fromkeys(revisions))
     return row
 
 
@@ -223,16 +217,18 @@ def needs_plant_id(delivery: NotificationDelivery, name: str) -> bool:
 
 def report_context(
     delivery: NotificationDelivery,
-    days: Mapping[date, Issued],
+    days: Mapping[date, Chosen | Issued],
     *,
     plant: Plant | None,
     known_at: datetime,
     resolution_minutes: int | None = None,
+    update_statuses: Mapping[date, str] | None = None,
 ) -> dict[str, object]:
     requested = plant_forecast_interval(plant, resolution_minutes)
     timezone = delivery.schedule.region.timezone
     today = delivery.scheduled_for.astimezone(ZoneInfo(timezone)).date()
     tomorrow = today + timedelta(days=1)
+    statuses = update_statuses or {}
     units = (
         plant_display_units(plant, today=today)
         if plant is not None
@@ -243,6 +239,25 @@ def report_context(
         if plant is not None
         else []
     )
+    day_bounds: dict[date, tuple[int, datetime, datetime]] = {}
+    for day in (today, tomorrow):
+        selected = days.get(day)
+        if selected is not None and selected.issue is not None:
+            target_plant_id = plant.pk if plant is not None else selected.issue.plant_id
+            configuration = cast(PlantConfiguration, selected.issue.configuration)
+            day_start, day_end = local_day_bounds(day, configuration.timezone)
+            day_bounds[day] = (target_plant_id, day_start, day_end)
+    overlays_by_day: dict[date, tuple[IncidentEvidence, ...]] = {}
+    if day_bounds:
+        plant_id = next(iter(day_bounds.values()))[0]
+        batched = overlay_records(
+            plant_id,
+            min(start for _, start, _ in day_bounds.values()),
+            max(end for _, _, end in day_bounds.values()),
+            known_at,
+        )
+        for day, (_, day_start, day_end) in day_bounds.items():
+            overlays_by_day[day] = tuple(row for row in batched if row.overlaps(day_start, day_end))
     region = plant.region if plant else delivery.schedule.region
     name = plant.name if plant is not None else region.name
     context = ReportContext(
@@ -257,7 +272,15 @@ def report_context(
         resolution_minutes=requested,
         display_units=units.as_dict(),
         days=[
-            _issued_day(day, days.get(day), known_at, resolution_minutes=requested)
+            _issued_day(
+                plant,
+                day,
+                days.get(day),
+                known_at,
+                resolution_minutes=requested,
+                update_status=statuses.get(day, ""),
+                overlays=overlays_by_day.get(day, ()),
+            )
             for day in (today, tomorrow)
         ],
     )

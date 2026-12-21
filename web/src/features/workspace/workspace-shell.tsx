@@ -45,6 +45,7 @@ import {
     useSavedFigures,
     useShownWorkspace,
 } from "@/features/saved/saved-figures";
+import { ReleaseNotice } from "@/features/session/release-notice";
 import { ReplaceDocument } from "@/features/session/replace-document";
 import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
 import { InstallApp } from "./install-app";
@@ -439,6 +440,7 @@ function Shell({
                     </span>
                     <span className="topbar-label">{tenantLabel}</span>
                 </header>
+                <ReleaseNotice />
                 <main
                     id="main"
                     tabIndex={-1}

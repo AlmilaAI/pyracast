@@ -9,6 +9,7 @@ from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatu
 from pyracast.method_forecasts.slots import plant_morning_to_open
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
 from pyracast.notifications.send_window import is_late, may_wait, wait_cutoff
+from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
 from pyracast.update_clock import grid_passed, morning_of
 
@@ -26,10 +27,10 @@ def slot_days(delivery: NotificationDelivery) -> tuple[date, date]:
 
 def published_days(
     delivery: NotificationDelivery, plant_id: int, moment: datetime
-) -> dict[date, Issued]:
+) -> dict[date, Chosen]:
     """What an email composed at `moment` selects: nothing issued or labelled after it."""
     today, tomorrow = slot_days(delivery)
-    return issued_days(plant_id, today, tomorrow, known_by=moment, slot_until=moment)
+    return current_forward_days(plant_id, today, tomorrow, known_by=moment, slot_until=moment)
 
 
 def upcoming_slot_issues(
@@ -75,7 +76,11 @@ def _late_row_waits(
     now: datetime,
 ) -> bool:
     published = published_days(delivery, plant_id, now).get(slot_days(delivery)[1])
-    if published is not None and published.issue.reference_at == reference:
+    if (
+        published is not None
+        and published.issue is not None
+        and published.issue.reference_at == reference
+    ):
         return False
     if job is None:
         return plant_morning_to_open(plant_id, now) == reference

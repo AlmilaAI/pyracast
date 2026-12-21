@@ -2,10 +2,12 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useLayoutEffect } from "react";
 import { whenWritesChange, writesUnanswered } from "./api/writes";
+import { isReleaseReady } from "./release-update";
 
 const entries = new Set<() => boolean>();
 // Set by the first question and never cleared: Next may have left a soft change suspended behind it.
 let asked = false;
+let unloading = false;
 
 function holding() {
     for (const holds of entries) if (holds()) return true;
@@ -14,9 +16,14 @@ function holding() {
 
 // A full load loses a write still on its way; a route change keeps the document that awaits its answer.
 function keep(event: BeforeUnloadEvent) {
-    if (!holding() && !writesUnanswered()) return;
+    if (unloading || (!holding() && !writesUnanswered())) return;
     event.preventDefault();
     asked = true;
+}
+
+export function allowUnload() {
+    unloading = true;
+    window.removeEventListener("beforeunload", keep);
 }
 
 // Input not yet saved or a write still on its way, which leaving the document would lose.
@@ -25,7 +32,7 @@ export function unsavedWork() {
 }
 
 export function reloadGuardedTraversal(event: PopStateEvent) {
-    if (!holding() && !asked) return;
+    if (!holding() && !asked && !isReleaseReady()) return;
     event.stopImmediatePropagation();
     location.reload();
 }
@@ -79,7 +86,7 @@ export function useNavigate() {
     const router = useRouter();
     return useCallback(
         (href: string, mode: Mode = "push") => {
-            if (holding() || asked) {
+            if (holding() || asked || isReleaseReady()) {
                 if (mode === "push") location.assign(href);
                 else location.replace(href);
                 return false;

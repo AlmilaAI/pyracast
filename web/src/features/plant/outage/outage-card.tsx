@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { OutageApproval } from "./outage-approval";
 import type { ApprovalLink } from "./loss-placement";
 import { DisplayError } from "@/lib/api/errors";
@@ -27,6 +27,7 @@ import {
     useHeldFocus,
     type Repeats,
 } from "./outage-editor";
+import styles from "./outage-editor.module.css";
 import { StaleChanges } from "./stale-changes";
 
 type Submit = (change: OutageChange) => Promise<Submitted>;
@@ -51,13 +52,11 @@ function OutagePeriod({
             {partial
                 ? t("firstDayLine", { kind, day: time(outage.starts_at) })
                 : t("started", { kind, time: time(outage.starts_at) })}
-            {outage.status === "cancelled"
-                ? t("cancelledEntry")
-                : outage.ends_at
-                  ? partial
-                      ? t("backInServiceLine", { day: time(outage.ends_at) })
-                      : t("resolved", { time: time(outage.ends_at) })
-                  : t("ongoing")}
+            {outage.status !== "cancelled" && outage.ends_at
+                ? partial
+                    ? t("backInServiceLine", { day: time(outage.ends_at) })
+                    : t("resolved", { time: time(outage.ends_at) })
+                : null}
         </p>
     );
 }
@@ -65,6 +64,7 @@ function OutagePeriod({
 function OutageEffect({ outage }: { outage: Outage }) {
     const t = useTranslations("Outages");
     const format = useFormat();
+    const label = useLabel();
     const units = usePlantUnits();
     if (outage.effect === "stations_out")
         return (
@@ -76,22 +76,17 @@ function OutageEffect({ outage }: { outage: Outage }) {
         );
     if (outage.effect === "reduced_capacity" && outage.available_dc_mw != null)
         return (
-            <dl className="stats">
-                <div>
-                    <dt>{t("availablePanels")}</dt>
-                    <dd>
-                        {t("panelPower", {
-                            value: format.recordedScaled(
-                                outage.available_dc_mw,
-                                units.scale,
-                            ),
-                            unit: units.dc_power,
-                        })}
-                    </dd>
-                </div>
-            </dl>
+            <p>
+                {t("availablePanels", {
+                    value: format.recordedScaled(
+                        outage.available_dc_mw,
+                        units.scale,
+                    ),
+                    unit: units.dc_power,
+                })}
+            </p>
         );
-    return null;
+    return <p>{label("OutageEffect", outage.effect)}</p>;
 }
 
 export function OutageCard({
@@ -99,7 +94,7 @@ export function OutageCard({
     tenantId,
     pendingLink,
     showResolveAction,
-    restingNote,
+    onLossSlot,
     resolveLabel,
     timezone,
     direct,
@@ -122,7 +117,7 @@ export function OutageCard({
     tenantId: number;
     pendingLink: ApprovalLink | null;
     showResolveAction: boolean;
-    restingNote?: string | null;
+    onLossSlot?: (id: number, node: HTMLDivElement | null) => void;
     resolveLabel: string;
     timezone: string;
     direct: boolean;
@@ -146,9 +141,14 @@ export function OutageCard({
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
     const format = useFormat();
-    const label = useLabel();
     const cancellation = useRef<HTMLDetailsElement>(null);
     const summary = useRef<HTMLElement>(null);
+    const lossSlotRef = useCallback(
+        (node: HTMLDivElement | null) => {
+            onLossSlot?.(outage.id, node);
+        },
+        [onLossSlot, outage.id],
+    );
     const resolving = workflow?.kind === "resolve" ? workflow : null;
     const cancelling = workflow?.kind === "cancel" ? workflow : null;
     useHeldFocus(cancelling && hold, cancellation, summary);
@@ -168,7 +168,6 @@ export function OutageCard({
                 </h3>
                 <StatusTag group="IncidentStatus" value={outage.status} />
             </div>
-            <p>{label("OutageEffect", outage.effect)}</p>
             <OutagePeriod outage={outage} timezone={timezone} />
             <OutageEffect outage={outage} />
             {outage.status === "active" &&
@@ -181,10 +180,10 @@ export function OutageCard({
                     </p>
                 )}
             {outage.notes && <p>{outage.notes}</p>}
-            {restingNote && <p className="fine">{restingNote}</p>}
             {configurationChanged && (
                 <Notice>{t("configurationChanged")}</Notice>
             )}
+            {onLossSlot && <div className={styles.loss} ref={lossSlotRef} />}
             {pendingLink && (
                 <OutageApproval
                     tenantId={tenantId}
@@ -330,6 +329,17 @@ function ResolveOutageForm({
             reason: formText(data, "reason"),
         };
     };
+    const closeAction = (
+        <button
+            ref={closeButton}
+            className="button secondary"
+            type="button"
+            disabled={!controls.close}
+            onClick={onClose}
+        >
+            {t("closeForm")}
+        </button>
+    );
     return (
         <div ref={container}>
             {stale && (
@@ -368,8 +378,8 @@ function ResolveOutageForm({
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
                 onEdit={() => onFormEdit?.()}
                 onSubmit={(data) => onSubmit(changeOf(data))}
+                actions={closeAction}
             >
-                {!direct && <ProposalReason />}
                 {partial ? (
                     <OutageDayField
                         label={t("backInService")}
@@ -393,18 +403,11 @@ function ResolveOutageForm({
                         required
                     />
                 )}
+                {!direct && <ProposalReason />}
             </ActionForm>
-            <div className="button-group">
-                <button
-                    ref={closeButton}
-                    className="button secondary"
-                    type="button"
-                    disabled={!controls.close}
-                    onClick={onClose}
-                >
-                    {t("closeForm")}
-                </button>
-            </div>
+            {!controls.editable && (
+                <div className="button-group">{closeAction}</div>
+            )}
         </div>
     );
 }
@@ -472,8 +475,8 @@ function CancelOutageForm({
                 onEdit={() => onFormEdit?.()}
                 onSubmit={(data) => onSubmit(changeOf(data))}
             >
-                {!direct && <ProposalReason />}
                 <CheckboxField label={t("confirmationIncorrect")} required />
+                {!direct && <ProposalReason />}
             </ActionForm>
         </div>
     );
