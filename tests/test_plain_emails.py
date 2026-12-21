@@ -14,8 +14,9 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import Client, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone, translation
 from openpyxl import load_workbook
 
@@ -29,6 +30,8 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.forecasts.validation import validate_binding
+from pyracast.incidents.evidence import IncidentEvidence
+from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.event_messages import compose_event_mail
@@ -417,7 +420,10 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("case", ["normal", "quarter_plant", "versioned", "full_stop_overlay"])
+@pytest.mark.parametrize(
+    "case",
+    ["normal", "quarter_plant", "versioned", "bounded_stop_overlay", "full_stop_overlay"],
+)
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_body_workbook_and_forecast_page_agree_hour_by_hour(
     method_email: tuple[System, Plant, NotificationDelivery, Any],
@@ -461,7 +467,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
         q_payload["end"] = end.isoformat()
         q_payload["resolution_minutes"] = 15
         q_payload["intervals"] = quarters
-        tomorrow_issue = stored_again(tomorrow_issue, payloads={"15": q_payload, "60": hourly})
+        stored_again(tomorrow_issue, payloads={"15": q_payload, "60": hourly})
         set_plant_forecast_interval(
             Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 15
         )
@@ -492,6 +498,55 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             steps=deepcopy(tomorrow_issue.steps),
             stages=deepcopy(tomorrow_issue.stages),
         )
+    elif case == "bounded_stop_overlay":
+        # save_incident rejects future bounds, so record a real past full stop for the PostgreSQL
+        # figure-identity trigger and supply a bounded tomorrow stop (09:30-10:00) at the shared
+        # overlay_records seam so Forecast API, mail body, and workbook run real incident_scenario
+        # with 09:00 reduced (35.000) and 10:00 unaffected (70.000).
+        today_start, _ = local_day_bounds(TODAY, TZ)
+        tomorrow_start, _ = local_day_bounds(TOMORROW, TZ)
+        monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=10))
+        recorded = save_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            kind="inverter",
+            title="Morning breaker maintenance",
+            notes="",
+            starts_at=today_start + timedelta(hours=9),
+            ends_at=today_start + timedelta(hours=9, minutes=30),
+            effect="plant_stopped",
+            stations_out=[],
+            available_dc_mw=None,
+        )
+        revision = recorded.revisions.get()
+        Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+        bounded = IncidentEvidence(
+            incident_id=recorded.pk,
+            revision_id=revision.pk,
+            revision=revision.revision,
+            recorded_at=revision.created_at,
+            kind=recorded.kind,
+            title=recorded.title,
+            notes=recorded.notes,
+            starts_at=tomorrow_start + timedelta(hours=9, minutes=30),
+            ends_at=tomorrow_start + timedelta(hours=10),
+            effect=OutageEffect.PLANT_STOPPED,
+            stations_out=(),
+            available_dc_mw=None,
+            declared_configuration_id=recorded.declared_configuration_id,
+            cancelled_at=None,
+        )
+
+        def bounded_overlays(
+            plant_id: int, start: datetime, end: datetime, _known_at: datetime
+        ) -> tuple[IncidentEvidence, ...]:
+            assert plant_id == plant.pk
+            return (bounded,) if bounded.overlaps(start, end) else ()
+
+        monkeypatch.setattr("pyracast.notifications.report_data.overlay_records", bounded_overlays)
+        monkeypatch.setattr("pyracast.plants.method_outlook.overlay_records", bounded_overlays)
     elif case == "full_stop_overlay":
         monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=10))
         save_incident(
@@ -557,6 +612,30 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
         without = "140.00" if language == "en" else "140,00"
         assert f"{zero} MWh" in str(message.body)
         assert without in str(message.body)
+    elif case == "bounded_stop_overlay":
+        # Independent assertions on the reduced (09:00 -> 35.000) and unaffected (10:00 -> 70.000)
+        # hours across Forecast API, both mail alternatives, and workbook columns.
+        assert page_by_hour["09:00"] == pytest.approx(35.0)
+        assert page_by_hour["10:00"] == pytest.approx(70.0)
+        expected_bounded = (
+            [("09:00", "35.000"), ("10:00", "70.000")]
+            if language == "en"
+            else [("09:00", "35,000"), ("10:00", "70,000")]
+        )
+        assert expected_rows == expected_bounded
+        total_with_stop = "105.00 MWh" if language == "en" else "105,00 MWh"
+        note_without_stop = (
+            "Includes the recorded full outage. Without it: 140.00 MWh."
+            if language == "en"
+            else "Kay\u0131tl\u0131 tam kesinti dahil. Tam kesinti olmasayd\u0131: 140,00 MWh."
+        )
+        body_text = str(message.body)
+        assert total_with_stop in body_text
+        assert note_without_stop in body_text
+        assert body_text.index(total_with_stop) < body_text.index(note_without_stop)
+        sheet = attached_sheet(message)
+        assert (sheet["C7"].value, sheet["D7"].value) == (105.0, 140.0)
+        assert (sheet["C7"].number_format, sheet["D7"].number_format) == ("#,##0.00", "#,##0.00")
     else:
         assert expected_rows
 
@@ -573,6 +652,84 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             if val > 0
         ]
     assert wb_positive == expected_rows
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language: str) -> None:
+    ctx = _forecast_context(
+        whole_plant=True,
+        outage=_hourly_payload(date(2026, 12, 22), [0.0, 25.61725, 84.5674, 0.0]),
+    )
+    with translation.override(language):
+        rendered = render_forecast(
+            prepared_at=datetime(2026, 12, 21, 5, 30, tzinfo=UTC),
+            report_context=ctx,
+            stale=True,
+            mail=ForecastMail(
+                footer="The workspace administrators choose who receives this email."
+                if language == "en"
+                else "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler.",
+                plant_url=f"{ORIGIN}/app/w/3/plants/3/forecast/",
+                outages_url=f"{ORIGIN}/app/w/3/plants/3/outages/",
+                due_line="Sent late (due at 08:00)."
+                if language == "en"
+                else "Geç gönderildi (planlanan saat 08:00).",
+            ),
+        )
+    body = rendered["body"]
+    html = unescape(rendered["html"]).replace("\xa0", " ")
+
+    # Day totals keep 2 decimals (summary_decimals); stop-included figure comes first.
+    with_stop = "110.18 MWh" if language == "en" else "110,18 MWh"
+    without_stop_note = (
+        "Includes the recorded full outage. Without it: 135.80 MWh."
+        if language == "en"
+        else "Kay\u0131tl\u0131 tam kesinti dahil. Tam kesinti olmasayd\u0131: 135,80 MWh."
+    )
+    today_total = "120.55 MWh" if language == "en" else "120,55 MWh"
+    # Hourly rows use hourly_decimals (3 decimals for licensed >= 10 MWp) with in-force stop values.
+    expected_hours = (
+        [("09:00", "25.617"), ("10:00", "84.567")]
+        if language == "en"
+        else [("09:00", "25,617"), ("10:00", "84,567")]
+    )
+    stale_text = (
+        "The forecast could not be updated. Last update: 21 Dec 2026, 08:00"
+        if language == "en"
+        else "Tahmin güncellenemedi. Son güncelleme: 21 Aral\u0131k 2026, 08:00"
+    )
+    late_text = (
+        "Sent late (due at 08:00)."
+        if language == "en"
+        else "Geç gönderildi (planlanan saat 08:00)."
+    )
+    assert with_stop in body
+    assert without_stop_note in body
+    assert body.index(with_stop) < body.index(without_stop_note)
+    assert today_total in body
+    assert _parse_text_hours(body) == expected_hours
+    assert _parse_html_hours(html) == expected_hours
+    assert stale_text in body
+    assert stale_text.replace(". ", ".</strong> ") in html
+    assert late_text in body
+    assert late_text in html
+
+    book = load_workbook(BytesIO(b64decode(rendered["attachment_base64"])))
+    sheet = book.worksheets[0]
+    assert (sheet["C7"].value, sheet["D7"].value) == (110.18, 135.8)
+    assert (sheet["C8"].value, sheet["D8"].value) == (120.55, 120.55)
+    assert (sheet["C7"].number_format, sheet["D7"].number_format) == ("#,##0.00", "#,##0.00")
+    rows = list(sheet.iter_rows(values_only=True))
+    hourly_idx = next(
+        i for i, row in enumerate(rows) if row[0] in ("Hourly values", "Saatlik değerler")
+    )
+    # Tomorrow block: day header (+2), column titles (+3), 08:00 (+4), 09:00 (+5), 10:00 (+6).
+    assert sheet.cell(hourly_idx + 6, 3).value == 25.617
+    assert sheet.cell(hourly_idx + 6, 4).value == 51.235
+    assert sheet.cell(hourly_idx + 6, 3).number_format == "#,##0.000"
+    assert sheet.cell(hourly_idx + 7, 3).value == 84.567
+    assert sheet.cell(hourly_idx + 7, 4).value == 84.567
+    assert sheet.cell(hourly_idx + 7, 3).number_format == "#,##0.000"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -785,3 +942,32 @@ def test_shortened_footer_and_due_line(language: str) -> None:
             if language == "en"
             else "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler."
         )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_compose_invitation_locks_only_invitation_row() -> None:
+    import psycopg
+
+    tenant = Tenant.objects.create(name="Hayat Kimya")
+    inviter = User.objects.create_user(username="inviter", email="ali@hayat.example")
+    Membership.objects.create(tenant=tenant, user=inviter, role=WorkspaceRole.ADMIN)
+    invitation = invite_workspace_member(Member(inviter), tenant.pk, "ayse@hayat.example")
+    with transaction.atomic():
+        with CaptureQueriesContext(connection) as queries:
+            message = compose_invitation(invitation.pk, "en", NOW)
+        assert isinstance(message, EmailMultiAlternatives)
+        lock_sql = [
+            query["sql"]
+            for query in queries
+            if '"accounts_workspaceinvitation"' in query["sql"] and "FOR UPDATE" in query["sql"]
+        ]
+        assert lock_sql
+        assert all('FOR UPDATE OF "accounts_workspaceinvitation"' in sql for sql in lock_sql)
+        # Another transaction can still take FOR KEY SHARE on the workspace row (e.g. FK insert).
+        params = connection.get_connection_params()
+        with psycopg.connect(**params) as other, other.cursor() as cur:
+            cur.execute(
+                'SELECT id FROM "accounts_tenant" WHERE id = %s FOR KEY SHARE NOWAIT',
+                (tenant.pk,),
+            )
+            assert cur.fetchone() == (tenant.pk,)

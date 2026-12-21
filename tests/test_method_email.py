@@ -1654,8 +1654,8 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert str(addition_attempt.body) == frozen_body
     assert str(addition_attempt.alternatives[0][0]) == frozen_html
     assert addition_attempt.attachments == seen[0].attachments
-    assert "110 MWp in service counted." not in str(addition_attempt.body)
-    assert "Expected back on" not in str(addition_attempt.body)
+    assert "110 MWp of panel capacity in service counted." not in str(addition_attempt.body)
+    assert "was given as the expected return" not in str(addition_attempt.body)
 
     # Variant C + Variant D + E1: answer ONE of the two identical station losses, ALSO rename the
     # workspace, add a second daily slot (would change live edition), and move preparation_deadline
@@ -1691,9 +1691,10 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "The workspace administrators choose who receives this email." in sent.body
     assert "Sent late (due at" not in sent.body
     assert "Sent late (due at" not in sent_html
+    assert sent.body == frozen_body.replace(f"{station_line}\n", "", 1)
     assert sent.body.count(station_line) == 1
-    assert "110 MWp in service counted." not in sent.body
-    assert "Expected back on" not in sent.body
+    assert "110 MWp of panel capacity in service counted." not in sent.body
+    assert "was given as the expected return" not in sent.body
     assert "/outages/" in sent.body
     assert delivery.prepared_message is not None
     assert delivery.prepared_message["attachment_name"] == frozen_attachment_name

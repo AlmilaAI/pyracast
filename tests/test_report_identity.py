@@ -39,11 +39,12 @@ def test_report_filenames_distinguish_equal_or_unsafe_names() -> None:
 
 
 def test_display_names_keep_word_boundaries_when_flattened() -> None:
-    from pyracast.plants.report_identity import ReportIdentity, export_stem
+    from pyracast.plants.report_identity import ReportIdentity, export_stem, workbook_heading
 
     report = ReportIdentity(1, "West\tPark", 2, "North\nplant")
     assert report.workspace_label == "West Park (#1)"
     assert report.plant_label == "North plant (#2)"
+    assert workbook_heading(report) == "North plant (#2) · West Park (#1)"
     assert export_stem(report) == "pyracast-w1-west-park-p2-north-plant"
     for space in ("\r\n", "\v", "\f", "\x85", "\u2028", "\u2029"):
         assert ReportIdentity(1, "Site", 2, f"East{space}array").plant_label == "East array (#2)"

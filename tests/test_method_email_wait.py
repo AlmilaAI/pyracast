@@ -151,8 +151,10 @@ def test_email_uses_older_issue_when_an_update_will_not_finish_in_time(
     prepare_without_wait(delivery, now)
     assert delivery.forecast_kind == "saved_complete"
     assert delivery.prepared_message is not None
-    assert "The forecast could not be updated." in delivery.prepared_message["body"]
-    assert "09:00" in delivery.prepared_message["body"]
+    assert (
+        "The forecast could not be updated. Last update: 10 Nov 2026, 09:00"
+        in delivery.prepared_message["body"]
+    )
 
 
 def test_email_between_update_times_does_not_wait_for_an_update(

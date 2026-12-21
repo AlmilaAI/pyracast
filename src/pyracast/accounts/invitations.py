@@ -267,7 +267,7 @@ def compose_invitation(
     """Mints the token while the mailer holds the intent: only its digest is stored, and the
     link exists only in the message. A send that fails before transmission mints a new one."""
     invitation = (
-        WorkspaceInvitation.objects.select_for_update()
+        WorkspaceInvitation.objects.select_for_update(of=("self",))
         .select_related("tenant")
         .filter(pk=invitation_id)
         .pending(now)
