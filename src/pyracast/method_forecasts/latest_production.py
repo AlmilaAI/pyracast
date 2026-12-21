@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -13,6 +13,7 @@ from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.forecast_method.open_blend import in_force_on
 from pyracast.forecast_method.weather_selection import RunSummary, daylight_starts, hours_on
 from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import (
     CoverageIndex,
@@ -20,7 +21,7 @@ from pyracast.method_forecasts.assemble import (
     horizons,
     weather_hours_on,
 )
-from pyracast.method_forecasts.gate import history_candidates, target_candidates
+from pyracast.method_forecasts.gate import cycle_at, history_candidates
 from pyracast.method_forecasts.inputs import (
     RecordedCall,
     has_complete_pre_exclusion_meter_pin,
@@ -28,7 +29,6 @@ from pyracast.method_forecasts.inputs import (
     original_stop_revision_ids,
     read_weather,
     recorded_call,
-    visible_weather_snapshot,
 )
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.layout import dated_layouts_if_computable
@@ -37,11 +37,14 @@ from pyracast.plants.measurements import (
     meter_configurations_at,
     select_configuration_meter,
 )
-from pyracast.plants.models import MethodIssue, MethodIssueVersion
+from pyracast.plants.models import MethodIssue, MethodIssueVersion, PlantConfiguration
 
 _REQUIRED_INPUT_KEYS = frozenset({"site", "as_of", "weather_ids", "meter_snapshot_ids"})
+_INITIAL_WINDOW_DAYS = 3
+_MAX_WINDOW_DAYS = 56
 
-type _MeterCacheKey = tuple[
+type _ConfigurationKey = tuple[int, datetime, int | None]
+type _MeterScopeKey = tuple[
     int,
     datetime,
     datetime,
@@ -54,17 +57,24 @@ type _MeterCacheKey = tuple[
     str,
     str,
 ]
-type _WeatherSummaryKey = tuple[float, float, str, datetime, tuple[int, ...]]
+type _WeatherScopeKey = tuple[float, float, str, datetime, datetime, tuple[int, ...], tuple[Member, ...]]
+
+
+@dataclass
+class _WeatherWindowCache:
+    coverage: CoverageIndex = field(default_factory=lambda: CoverageIndex(()))
+    loaded_hours: set[datetime] = field(default_factory=set)
 
 
 @dataclass
 class LatestProductionCache:
     """Per-request memoization shared across days of one plant read (for example PlantDaysView)."""
 
-    meter_by_day: dict[_MeterCacheKey, dict[date, frozenset[datetime]]] = field(
+    configurations: dict[_ConfigurationKey, list[PlantConfiguration]] = field(default_factory=dict)
+    meter_by_day: dict[_MeterScopeKey, dict[date, frozenset[datetime]]] = field(
         default_factory=dict
     )
-    weather_coverage: dict[_WeatherSummaryKey, CoverageIndex] = field(default_factory=dict)
+    weather_coverage: dict[_WeatherScopeKey, _WeatherWindowCache] = field(default_factory=dict)
     weather_runs: dict[int, StoredWeather] = field(default_factory=dict)
 
 
@@ -90,30 +100,52 @@ def _meter_incident_revision_ids(
 ) -> list[int] | None:
     if version is None:
         return call.incident_revision_ids
-    revisions = (
-        call.incident_revision_ids
-        if call.incident_revision_ids is not None
-        else list(version.incident_revision_ids)
-    )
+    revisions = list(version.incident_revision_ids)
     if not has_complete_pre_exclusion_meter_pin(issue):
         return sorted({*revisions, *original_stop_revision_ids(issue, recorded_call(issue))})
     return revisions
 
 
-def _meter_hours_by_day(
+def _day_windows(first_day: date, cutoff_day: date) -> Iterator[tuple[date, date]]:
+    win_last = cutoff_day
+    span = _INITIAL_WINDOW_DAYS
+    while win_last >= first_day:
+        win_first = max(first_day, win_last - timedelta(days=span - 1))
+        yield win_first, win_last
+        win_last = win_first - timedelta(days=1)
+        span = min(span * 2, _MAX_WINDOW_DAYS)
+
+
+def _configurations(
+    issue: MethodIssue,
+    cutoff: datetime,
+    evidence_id_cutoff: int | None,
+    cache: LatestProductionCache,
+) -> list[PlantConfiguration]:
+    key: _ConfigurationKey = (issue.plant_id, cutoff, evidence_id_cutoff)
+    if key not in cache.configurations:
+        cache.configurations[key] = meter_configurations_at(
+            issue.plant, cutoff, evidence_id_cutoff=evidence_id_cutoff
+        )
+    return cache.configurations[key]
+
+
+def _meter_hours_in_window(
     issue: MethodIssue,
     call: RecordedCall,
-    start: datetime,
-    end: datetime,
+    window_start: datetime,
+    window_end: datetime,
     cutoff: datetime,
     meter_revision_ids: list[int] | None,
     zone: str,
+    win_first: date,
+    win_last: date,
     cache: LatestProductionCache,
 ) -> dict[date, frozenset[datetime]]:
-    key: _MeterCacheKey = (
+    key: _MeterScopeKey = (
         issue.plant_id,
-        start,
-        end,
+        window_start,
+        window_end,
         cutoff,
         call.site.measurement_basis,
         tuple(call.snapshot_ids),
@@ -123,49 +155,91 @@ def _meter_hours_by_day(
         call.meter_policy.value,
         call.measurement_selection_policy,
     )
-    if key in cache.meter_by_day:
-        return cache.meter_by_day[key]
-    configurations = meter_configurations_at(
-        issue.plant, cutoff, evidence_id_cutoff=call.meter_evidence_id_cutoff
-    )
-    rows: list[Measurement]
-    rows, _ = select_configuration_meter(
-        configurations,
-        start,
-        end,
-        cutoff,
-        measurement_basis=call.site.measurement_basis,
-        snapshot_ids=call.snapshot_ids,
-        evidence_id_cutoff=call.meter_evidence_id_cutoff,
-        meter_withdrawal_ids=call.meter_withdrawal_ids,
-        incident_revision_ids=meter_revision_ids,
-        meter_policy=call.meter_policy,
-        policy=call.measurement_selection_policy,
-    )
-    grouped: defaultdict[date, set[datetime]] = defaultdict(set)
-    for row in rows:
-        utc_start = row.starts_at.astimezone(UTC)
-        grouped[local_day(utc_start, zone)].add(utc_start)
-    result = {day: frozenset(hours) for day, hours in grouped.items()}
-    cache.meter_by_day[key] = result
-    return result
+    day_cache = cache.meter_by_day.setdefault(key, {})
+    span_days = (win_last - win_first).days + 1
+    window_days = [win_first + timedelta(days=offset) for offset in range(span_days)]
+    uncached = [day for day in window_days if day not in day_cache]
+    if uncached:
+        lo_day, hi_day = uncached[0], uncached[-1]
+        chunk_start = max(window_start, local_day_bounds(lo_day, zone)[0])
+        chunk_end = min(window_end, local_day_bounds(hi_day, zone)[1])
+        configurations = _configurations(issue, cutoff, call.meter_evidence_id_cutoff, cache)
+        rows: list[Measurement]
+        rows, _ = select_configuration_meter(
+            configurations,
+            chunk_start,
+            chunk_end,
+            cutoff,
+            measurement_basis=call.site.measurement_basis,
+            snapshot_ids=call.snapshot_ids,
+            evidence_id_cutoff=call.meter_evidence_id_cutoff,
+            meter_withdrawal_ids=call.meter_withdrawal_ids,
+            incident_revision_ids=meter_revision_ids,
+            meter_policy=call.meter_policy,
+            policy=call.measurement_selection_policy,
+        )
+        grouped: defaultdict[date, set[datetime]] = defaultdict(set)
+        for row in rows:
+            utc_start = row.starts_at.astimezone(UTC)
+            grouped[local_day(utc_start, zone)].add(utc_start)
+        fill_days = (hi_day - lo_day).days + 1
+        for offset in range(fill_days):
+            day = lo_day + timedelta(days=offset)
+            day_cache[day] = frozenset(grouped.get(day, ()))
+    return day_cache
 
 
-def _weather_coverage(call: RecordedCall, cache: LatestProductionCache) -> CoverageIndex:
+def _needed_weather_hours(
+    days: Sequence[tuple[date, tuple[datetime, ...], frozenset[datetime], frozenset[datetime]]],
+    used: tuple[Member, ...],
+    slot: datetime,
+    lead_day: date,
+) -> frozenset[datetime]:
+    hours: set[datetime] = set()
+    for day, starts, _, _ in days:
+        for member in used:
+            hours.update(history_candidates(member, slot, day, lead_day))
+        hours.update(cycle_at(start.date(), 0) for start in starts)
+    return frozenset(hours)
+
+
+def _weather_coverage_for_hours(
+    call: RecordedCall,
+    used: tuple[Member, ...],
+    needed_hours: frozenset[datetime],
+    cache: LatestProductionCache,
+) -> CoverageIndex:
     point = call.site.point
-    key: _WeatherSummaryKey = (
+    key: _WeatherScopeKey = (
         point.latitude,
         point.longitude,
         call.site.mode.value,
         call.as_of,
+        call.site.slot,
         tuple(call.weather_ids),
+        used,
     )
-    if key in cache.weather_coverage:
-        return cache.weather_coverage[key]
-    snapshot = visible_weather_snapshot(call.site, as_of=call.as_of, weather_ids=call.weather_ids)
-    coverage = CoverageIndex(row for row in snapshot if row.available_at <= call.as_of)
-    cache.weather_coverage[key] = coverage
-    return coverage
+    entry = cache.weather_coverage.setdefault(key, _WeatherWindowCache())
+    missing_hours = needed_hours - entry.loaded_hours
+    if missing_hours:
+        rows = at_point(
+            admissible_runs(call.site.mode, call.as_of),
+            point,
+        ).filter(
+            kind__in=("single_run", "fixed_24h"),
+            model__in=[member.value for member in used],
+            first_hour__in=sorted(missing_hours),
+            first_hour__lte=call.site.slot,
+            pk__in=call.weather_ids,
+        )
+        for row in summaries(rows.order_by("pk")):
+            item = summary(row)
+            if item.kind == "single_run":
+                entry.coverage.named[item.member, item.first_hour].append(item)
+            else:
+                entry.coverage.fixed[item.member, item.first_hour] = item
+        entry.loaded_hours.update(missing_hours)
+    return entry.coverage
 
 
 def _stored_runs(ids: Sequence[int], cache: LatestProductionCache) -> dict[int, StoredWeather]:
@@ -177,7 +251,7 @@ def _stored_runs(ids: Sequence[int], cache: LatestProductionCache) -> dict[int, 
         for row in queryset:
             stored = read_weather(row)
             cache.weather_runs[stored.id] = stored
-    return {pk: cache.weather_runs[pk] for pk in ids if pk in cache.weather_runs}
+    return {pk: cache.weather_runs[pk] for pk in ids}
 
 
 def _member_day_runs(
@@ -186,19 +260,14 @@ def _member_day_runs(
     day: date,
     slot: datetime,
     lead_day: date,
-    history_end: date,
     starts: tuple[datetime, ...],
     daylight: frozenset[datetime],
 ) -> tuple[str, tuple[RunSummary, ...]]:
-    if day < history_end:
-        candidates = history_candidates(member, slot, day, lead_day)
-        named = next(coverage.complete(member, candidates, daylight), None)
-        if named is not None:
-            return "single_run", (named,)
-        return "fixed_24h", tuple(coverage.overlapping(member, starts))
-    candidates = target_candidates(member, slot, day).ordered
+    candidates = history_candidates(member, slot, day, lead_day)
     named = next(coverage.complete(member, candidates, daylight), None)
-    return ("single_run", (named,)) if named is not None else ("single_run", ())
+    if named is not None:
+        return "single_run", (named,)
+    return "fixed_24h", tuple(coverage.overlapping(member, starts))
 
 
 def _day_weather_hours(
@@ -210,8 +279,8 @@ def _day_weather_hours(
     if kind == "single_run":
         return weather_hours_on(runs[selected[0].id], starts)
     held: dict[datetime, WeatherHour] = {}
-    for summary in selected:
-        held.update((hour.start, hour) for hour in runs[summary.id].hours)
+    for summary_row in selected:
+        held.update((hour.start, hour) for hour in runs[summary_row.id].hours)
     return tuple(
         held.get(start) or WeatherHour(start, None, None, None, None, None) for start in starts
     )
@@ -306,82 +375,80 @@ def latest_usable_production_day(
         window = replace(window, end=min(window.end, max_meter_end))
     if window.end <= window.start:
         return None
+    history_end = min(target_days[0], live_days[0])
     first_day = local_day(window.start, zone)
     cutoff_day = min(
         issue.target_date - timedelta(days=METER_LAG_DAYS),
         local_day(window.end - timedelta(seconds=1), zone),
+        history_end - timedelta(days=1),
     )
     if cutoff_day < first_day:
         return None
-    _, cutoff_end = local_day_bounds(cutoff_day, zone)
-    effective_end = min(window.end, cutoff_end)
     memo = LatestProductionCache() if cache is None else cache
     meter_revisions = _meter_incident_revision_ids(issue, version, call)
-    meter_by_day = _meter_hours_by_day(
-        issue,
-        call,
-        window.start,
-        effective_end,
-        window.cutoff,
-        meter_revisions,
-        zone,
-        memo,
-    )
-    history_end = min(target_days[0], live_days[0])
-    target_set = frozenset(target_days)
-    candidate_days = sorted(
-        (
-            day
-            for day, hours in meter_by_day.items()
-            if first_day <= day <= cutoff_day
-            and len(hours) >= MIN_DAY_HOURS
-            and (day < history_end or day in target_set)
-        ),
-        reverse=True,
-    )
-    if not candidate_days:
-        return None
-    coverage = _weather_coverage(call, memo)
     site = call.site.plant.site
-    for day in candidate_days:
-        starts = hours_on(day, zone)
-        daylight = daylight_starts(site, starts)
-        measured_daylight = daylight & meter_by_day[day]
-        if len(measured_daylight) < MIN_DAY_HOURS:
-            continue
-        measured_indices = tuple(
-            index for index, start in enumerate(starts) if start in measured_daylight
+    for win_first, win_last in _day_windows(first_day, cutoff_day):
+        day_cache = _meter_hours_in_window(
+            issue,
+            call,
+            window.start,
+            window.end,
+            window.cutoff,
+            meter_revisions,
+            zone,
+            win_first,
+            win_last,
+            memo,
         )
-        # Filter members by RunSummary bitmasks first, then load HostedRun rows only for survivors.
-        survivors: list[tuple[str, tuple[RunSummary, ...]]] = []
-        run_ids: list[int] = []
-        for member in used:
-            kind, selected = _member_day_runs(
-                coverage,
-                member,
-                day,
-                call.site.slot,
-                live_days[0],
-                history_end,
-                starts,
-                daylight,
-            )
-            if not selected:
+        eligible_days: list[
+            tuple[date, tuple[datetime, ...], frozenset[datetime], frozenset[datetime]]
+        ] = []
+        span_days = (win_last - win_first).days + 1
+        for offset in range(span_days):
+            day = win_last - timedelta(days=offset)
+            hours = day_cache[day]
+            if len(hours) < MIN_DAY_HOURS:
                 continue
-            usable_count = sum(
-                1 for start in measured_daylight if any(run.usable(start) for run in selected)
-            )
-            if usable_count < MIN_DAY_HOURS:
-                continue
-            survivors.append((kind, selected))
-            run_ids.extend(run.id for run in selected)
-        if not survivors:
+            starts = hours_on(day, zone)
+            daylight = daylight_starts(site, starts)
+            measured_daylight = daylight & hours
+            if len(measured_daylight) >= MIN_DAY_HOURS:
+                eligible_days.append((day, starts, daylight, measured_daylight))
+        if not eligible_days:
             continue
-        runs = _stored_runs(run_ids, memo)
-        for kind, selected in survivors:
-            if not all(run.id in runs for run in selected):
+        needed_hours = _needed_weather_hours(eligible_days, used, call.site.slot, live_days[0])
+        coverage = _weather_coverage_for_hours(call, used, needed_hours, memo)
+        for day, starts, daylight, measured_daylight in eligible_days:
+            measured_indices = tuple(
+                index for index, start in enumerate(starts) if start in measured_daylight
+            )
+            # Filter members by RunSummary bitmasks first, then load HostedRun rows only for survivors.
+            survivors: list[tuple[str, tuple[RunSummary, ...]]] = []
+            run_ids: list[int] = []
+            for member in used:
+                kind, selected = _member_day_runs(
+                    coverage,
+                    member,
+                    day,
+                    call.site.slot,
+                    live_days[0],
+                    starts,
+                    daylight,
+                )
+                if not selected:
+                    continue
+                usable_count = sum(
+                    1 for start in measured_daylight if any(run.usable(start) for run in selected)
+                )
+                if usable_count < MIN_DAY_HOURS:
+                    continue
+                survivors.append((kind, selected))
+                run_ids.extend(run.id for run in selected)
+            if not survivors:
                 continue
-            weather_hours = _day_weather_hours(kind, selected, starts, runs)
-            if _member_day_is_usable(call, rows, day, starts, measured_indices, weather_hours):
-                return day
+            runs = _stored_runs(run_ids, memo)
+            for kind, selected in survivors:
+                weather_hours = _day_weather_hours(kind, selected, starts, runs)
+                if _member_day_is_usable(call, rows, day, starts, measured_indices, weather_hours):
+                    return day
     return None
