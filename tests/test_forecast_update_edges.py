@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -124,7 +125,15 @@ from pyracast.plants.production import NativeProductionDay, NativeSlot
 from pyracast.platform_admin.read_models import operations_context
 from pyracast.platform_admin.records import MethodIssueVersionAdmin
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.forecast_replay import FIRST, HOUR, ReplayPlant, replay_plant, rewrite, without
+from tests.support.forecast_replay import (
+    FIRST,
+    HOUR,
+    ReplayPlant,
+    replay_plant,
+    rewrite,
+    without,
+    without_reconcile_time_budget,
+)
 from tests.support.method_issues import (
     HISTORY_FROM,
     LIVE_SLOT,
@@ -141,6 +150,12 @@ HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 ZONE = "Europe/Istanbul"
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 def _dc_scaled_method(inputs: MethodInput) -> MethodOutput:

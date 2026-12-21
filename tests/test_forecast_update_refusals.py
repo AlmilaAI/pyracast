@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import date, timedelta
 
 import pytest
@@ -17,12 +18,18 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
 from pyracast.regions.models import Region
-from tests.support.forecast_replay import FIRST, replay_plant
+from tests.support.forecast_replay import FIRST, replay_plant, without_reconcile_time_budget
 from tests.support.method_issues import LIVE_SLOT
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 def test_weather_withdrawal_records_refusal_keeps_previous_figure_and_shows_failed_on_ahead_only(

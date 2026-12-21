@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from io import StringIO
 from typing import Any
@@ -21,11 +22,25 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.notifications.preparation import compose
-from tests.support.forecast_replay import CANDIDATE, FIRST, READ_AT, ReplayPlant, replay_plant
+from tests.support.forecast_replay import (
+    CANDIDATE,
+    FIRST,
+    READ_AT,
+    ReplayPlant,
+    replay_plant,
+    without_reconcile_time_budget,
+)
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import LIVE_SLOT
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
+
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 

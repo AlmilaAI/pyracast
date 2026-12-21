@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from io import StringIO
 from typing import Any
@@ -38,6 +39,7 @@ from tests.support.forecast_replay import (
     history_hours,
     replay_plant,
     rewrite,
+    without_reconcile_time_budget,
 )
 from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT, TRACKING_ARRAYS
 from tests.support.provisional_measurements import acquisition
@@ -46,6 +48,12 @@ HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 ZONE = "Europe/Istanbul"
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 def _run_replay_json(rp: ReplayPlant, day: date, records_known_at: datetime) -> dict[str, Any]:
