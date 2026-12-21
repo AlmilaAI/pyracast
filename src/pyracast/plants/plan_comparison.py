@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, TypeIs, get_ar
 
 from pyracast.energy import ENERGY_ROUNDING
 from pyracast.epias import TIMEZONE as _MARKET_ZONE
+from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import (
     as_decimal,
@@ -16,7 +17,7 @@ from pyracast.plants.compared_hours import (
     rounded_mwh,
     rounded_sum,
 )
-from pyracast.plants.comparison_figure import in_force_hourly_forecast
+from pyracast.plants.comparison_figure import Figure, comparison_figure, usable_hourly_figure
 from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
@@ -28,6 +29,7 @@ from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
+    MethodIssueVersion,
     Plant,
     PlantProductionPlanHour,
 )
@@ -382,6 +384,31 @@ def _hours(
     )
 
 
+def _paired_plan_figure(
+    issue: MethodIssue,
+    *,
+    version: MethodIssueVersion | None,
+    plant: Plant,
+    now: datetime,
+    overlays: tuple[IncidentEvidence, ...],
+) -> tuple[Figure, dict[tuple[datetime, datetime], float]]:
+    figure = comparison_figure(
+        issue,
+        context="plan_comparison",
+        resolution_minutes=60,
+        version=version,
+        plant=plant,
+        now=now,
+        overlays=overlays,
+    )
+    try:
+        hourly = usable_hourly_figure(figure.intervals) if figure.intervals else {}
+    except CALCULATION_FAULTS as error:
+        log_fault("plant", issue.plant_id, issue.target_date, "plan_comparison", error)
+        return figure, {}
+    return figure, hourly
+
+
 def _day_report(
     plan: _Plan,
     issue: MethodIssue | None,
@@ -392,6 +419,7 @@ def _day_report(
     *,
     configuration_assumed: bool | None,
     version_id: int | None = None,
+    paired_energy_mwh: float | None = None,
     has_outage: bool = False,
     quantum: Decimal = _DEFAULT_QUANTUM,
 ) -> tuple[PlanComparisonDay, tuple[Decimal | None, Decimal | None]]:
@@ -424,7 +452,12 @@ def _day_report(
             if raw_total is None or not plan.basis_matches or production.total_mwh is None
             else raw_total - as_decimal(production.total_mwh)
         )
-        raw_h2h = (None, raw_plan_error)
+        raw_forecast_error = (
+            None
+            if paired_energy_mwh is None or production.total_mwh is None
+            else as_decimal(paired_energy_mwh) - as_decimal(production.total_mwh)
+        )
+        raw_h2h = (raw_forecast_error, raw_plan_error)
     day_errors = _absolute_errors(matched)
     live = issue is not None and issue.origin == MethodIssueOrigin.LIVE
     return (
@@ -572,17 +605,33 @@ def _company_plans(plant: Plant, first: date, last: date, now: datetime) -> tupl
     )
 
 
+def load_official_plan_hours(
+    plant: Plant,
+    production: NativeProduction,
+    now: datetime,
+    read_hours: OfficialPlanHours,
+) -> tuple[OfficialPlanHour, ...]:
+    start, _ = local_day_bounds(production.days[0].date, _MARKET_ZONE.key)
+    _, end = local_day_bounds(production.days[-1].date, _MARKET_ZONE.key)
+    return tuple(read_hours(plant, start, end, known_by=now))
+
+
 def _official_plans(
     plant: Plant,
     production: NativeProduction,
     now: datetime,
     read_hours: OfficialPlanHours,
     automatic: AutomaticPlanForecasts | None,
+    *,
+    official_hours: Sequence[OfficialPlanHour] | None = None,
 ) -> tuple[_Plan, ...]:
-    start, _ = local_day_bounds(production.days[0].date, _MARKET_ZONE.key)
-    _, end = local_day_bounds(production.days[-1].date, _MARKET_ZONE.key)
+    loaded = (
+        official_hours
+        if official_hours is not None
+        else load_official_plan_hours(plant, production, now, read_hours)
+    )
     rows: defaultdict[date, list[OfficialPlanHour]] = defaultdict(list)
-    for hour in read_hours(plant, start, end, known_by=now):
+    for hour in loaded:
         rows[hour.interval_start.astimezone(_MARKET_ZONE).date()].append(hour)
     if not rows:
         return ()
@@ -627,6 +676,8 @@ def _selected_plans(
     source: PlanSource | None,
     official_read: OfficialPlanRead | None,
     automatic: AutomaticPlanForecasts | None,
+    *,
+    official_hours: Sequence[OfficialPlanHour] | None = None,
 ) -> tuple[PlanSource, PlanAvailability, tuple[_Plan, ...]]:
     if automatic is not None and plant.region.timezone != _MARKET_ZONE.key:
         return "epias_first_kgup", "not_applicable", ()
@@ -634,9 +685,16 @@ def _selected_plans(
     if (
         source != "company"
         and official_read is not None
-        and official_read.configured(plant, known_by=now)
+        and (official_hours is not None or official_read.configured(plant, known_by=now))
     ):
-        official = _official_plans(plant, production, now, official_read.hours, automatic)
+        official = _official_plans(
+            plant,
+            production,
+            now,
+            official_read.hours,
+            automatic,
+            official_hours=official_hours,
+        )
         if official:
             return "epias_first_kgup", "available", official
         availability = "missing_plan"
@@ -658,6 +716,7 @@ def plan_comparison(
     include_costs: bool,
     official_read: OfficialPlanRead | None,
     automatic_forecasts: AutomaticPlanForecasts | None,
+    official_hours: Sequence[OfficialPlanHour] | None = None,
     overlays_by_day: Mapping[date, tuple[IncidentEvidence, ...]] | None = None,
     quantum: Decimal = _DEFAULT_QUANTUM,
     hourly_quantum: Decimal | None = None,
@@ -671,7 +730,13 @@ def plan_comparison(
     if mode == "automatic":
         source = "epias_first_kgup"
     source, availability, plans = _selected_plans(
-        plant, production, now, source, official_read, automatic_forecasts
+        plant,
+        production,
+        now,
+        source,
+        official_read,
+        automatic_forecasts,
+        official_hours=official_hours,
     )
     verified = verify_plan_replays(
         plant.pk, {pk for plan in plans for pk in plan.historical_issue_ids}
@@ -721,19 +786,22 @@ def plan_comparison(
         day = production_by_day[plan.target_date]
         day_overlays = day_overlays_map.get(plan.target_date, ())
         excluded_spans = tuple((row.starts_at, row.ends_at) for row in day_overlays)
-        hours = _hours(
-            plan.amounts,
-            day,
-            in_force_hourly_forecast(
+        if issue is not None:
+            paired_figure, paired_hourly = _paired_plan_figure(
                 issue,
-                context="plan_comparison",
                 version=version,
                 plant=plant,
                 now=now,
                 overlays=day_overlays,
             )
-            if issue is not None
-            else {},
+            paired_energy_mwh = paired_figure.energy_mwh
+        else:
+            paired_hourly = {}
+            paired_energy_mwh = None
+        hours = _hours(
+            plan.amounts,
+            day,
+            paired_hourly,
             include_actual=plan.basis_matches or source == "epias_first_kgup",
             daylight_only=mode == "automatic",
             excluded_spans=excluded_spans,
@@ -777,6 +845,7 @@ def plan_comparison(
             _MARKET_ZONE.key if source == "epias_first_kgup" else production.timezone,
             configuration_assumed=assumed,
             version_id=version_id,
+            paired_energy_mwh=paired_energy_mwh,
             has_outage=bool(day_overlays),
             quantum=quantum,
         )

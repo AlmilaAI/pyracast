@@ -385,9 +385,7 @@ def production_comparison(
         raw_daily_errors.append(raw_error)
         plan = plan_days.get(row.date)
         raw_h2h_f, raw_h2h_p = raw_h2h_errors.get(row.date, (None, None))
-        has_outage = row.date in overlays_by_day
-        h2h_forecast_error = raw_h2h_f if has_outage else raw_error
-        row_head_to_head = (h2h_forecast_error, raw_h2h_p, plan)
+        row_head_to_head = (raw_h2h_f, raw_h2h_p, plan)
         if daily_head_to_head_eligible(row_head_to_head, plan_mode=plan_mode):
             day_forecast_error, day_plan_error, day_plan = row_head_to_head
             day_plan["daily_verdict"] = paired_verdict(
