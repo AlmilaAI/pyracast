@@ -40,18 +40,12 @@ class ForecastBasis:
     meter_days: int | None
     simulated: bool
     configuration_assumed: bool | None
-    latest_usable_production_day: date | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
             **asdict(self),
             "history_from": self.history_from.isoformat() if self.history_from else None,
             "history_through": self.history_through.isoformat() if self.history_through else None,
-            "latest_usable_production_day": (
-                self.latest_usable_production_day.isoformat()
-                if self.latest_usable_production_day
-                else None
-            ),
         }
 
 
@@ -93,13 +87,9 @@ def _limit_kind(row: Row, basis: MeasurementBasis, limit: float | None) -> Limit
     return "export_limit"
 
 
-def _basis(
-    issue: MethodIssue,
-    *,
-    version: MethodIssueVersion | None = None,
-    include_latest_production: bool = False,
-    latest_production_cache: LatestProductionCache | None = None,
-) -> ForecastBasis:
+def _basis_with_rows(
+    issue: MethodIssue, *, version: MethodIssueVersion | None = None
+) -> tuple[ForecastBasis, tuple[Row, ...]]:
     configuration = issue.configuration
     capacity_obj = version.capacity if version is not None else issue.capacity
     if configuration is None or any(
@@ -126,68 +116,46 @@ def _basis(
     days = method.get("meter_days") if isinstance(method, dict) else None
     simulated = issue.origin == MethodIssueOrigin.RETROSPECTIVE
     assumed = diagnostics.get("configuration_assumed")
-    latest_production = (
-        latest_usable_production_day(
-            issue,
-            version=version,
-            rows=rows,
-            cache=latest_production_cache,
-        )
-        if include_latest_production
-        else None
-    )
-    return ForecastBasis(
-        capacity,
-        limit,
-        _limit_kind(row, basis, limit),
-        basis,
-        first,
-        last,
-        days if isinstance(days, int) and not isinstance(days, bool) and days >= 0 else None,
-        simulated,
-        assumed if simulated and isinstance(assumed, bool) else None,
-        latest_production,
+    return (
+        ForecastBasis(
+            capacity,
+            limit,
+            _limit_kind(row, basis, limit),
+            basis,
+            first,
+            last,
+            days if isinstance(days, int) and not isinstance(days, bool) and days >= 0 else None,
+            simulated,
+            assumed if simulated and isinstance(assumed, bool) else None,
+        ),
+        rows,
     )
 
 
-def safe_forecast_basis(
-    issue: MethodIssue,
-    *,
-    version: MethodIssueVersion | None = None,
-    include_latest_production: bool = False,
-    latest_production_cache: LatestProductionCache | None = None,
-) -> ForecastBasis | None:
+def _safe_basis_with_rows(
+    issue: MethodIssue, *, version: MethodIssueVersion | None = None
+) -> tuple[ForecastBasis, tuple[Row, ...]] | None:
     try:
         with decoding("method_issue", issue.pk):
-            return _basis(
-                issue,
-                version=version,
-                include_latest_production=include_latest_production,
-                latest_production_cache=latest_production_cache,
-            )
+            return _basis_with_rows(issue, version=version)
     except DamagedStoredDataError as damage:
         log_fault("plant", issue.plant_id, issue.target_date, "forecast_basis", damage)
         return None
 
 
+def safe_forecast_basis(
+    issue: MethodIssue, *, version: MethodIssueVersion | None = None
+) -> ForecastBasis | None:
+    resolved = _safe_basis_with_rows(issue, version=version)
+    return None if resolved is None else resolved[0]
+
+
 def forecast_basis_payload(
     source: Chosen | Issued | MethodIssue | None,
-    *,
-    include_latest_production: bool = False,
-    latest_production_cache: LatestProductionCache | None = None,
 ) -> dict[str, object] | None:
     issue = source.issue if isinstance(source, (Chosen, Issued)) else source
     version = source.version if isinstance(source, Chosen) else None
-    basis = (
-        safe_forecast_basis(
-            issue,
-            version=version,
-            include_latest_production=include_latest_production,
-            latest_production_cache=latest_production_cache,
-        )
-        if issue
-        else None
-    )
+    basis = safe_forecast_basis(issue, version=version) if issue else None
     return basis.as_dict() if basis else None
 
 
@@ -197,11 +165,21 @@ def forecast_basis_with_latest_production() -> Callable[
     cache = LatestProductionCache()
 
     def read(source: Chosen | Issued | MethodIssue | None) -> dict[str, object] | None:
-        return forecast_basis_payload(
-            source,
-            include_latest_production=True,
-            latest_production_cache=cache,
-        )
+        issue = source.issue if isinstance(source, (Chosen, Issued)) else source
+        if issue is None:
+            return None
+        version = source.version if isinstance(source, Chosen) else None
+        resolved = _safe_basis_with_rows(issue, version=version)
+        if resolved is None:
+            return None
+        basis, rows = resolved
+        latest_day = latest_usable_production_day(issue, version=version, rows=rows, cache=cache)
+        return {
+            **basis.as_dict(),
+            "latest_usable_production_day": (
+                latest_day.isoformat() if latest_day is not None else None
+            ),
+        }
 
     return read
 

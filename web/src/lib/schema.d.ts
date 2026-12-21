@@ -1924,6 +1924,26 @@ export interface components {
             meter_days: number | null;
             simulated: boolean;
             configuration_assumed: boolean | null;
+        };
+        ForecastDayBasisOutput: {
+            /** Format: double */
+            panel_capacity_mwp: number;
+            /** Format: double */
+            limit_mw: number | null;
+            limit_kind:
+                | (
+                      | components["schemas"]["LimitKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            measurement_basis: components["schemas"]["MeasurementBasisEnum"];
+            /** Format: date */
+            history_from: string | null;
+            /** Format: date */
+            history_through: string | null;
+            meter_days: number | null;
+            simulated: boolean;
+            configuration_assumed: boolean | null;
             /** Format: date */
             latest_usable_production_day?: string | null;
         };
@@ -1945,7 +1965,8 @@ export interface components {
                   )
                 | null;
             assumed_state: components["schemas"]["AssumedStateOutput"] | null;
-            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
+            forecast_basis:
+                components["schemas"]["ForecastDayBasisOutput"] | null;
             /** Format: date-time */
             updated_at: string | null;
             daylight_windows?:
@@ -3311,7 +3332,8 @@ export interface components {
             workspace_name: string;
             region_id: number;
             plant_name: string;
-            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
+            forecast_basis:
+                components["schemas"]["ForecastDayBasisOutput"] | null;
             assumed_state?: components["schemas"]["AssumedStateOutput"] | null;
             forecast_update: components["schemas"]["ForecastUpdateOutput"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
@@ -4277,7 +4299,8 @@ export interface components {
             daylight?: components["schemas"]["DaylightOutput"];
             intervals?: components["schemas"]["RetrospectiveIntervalOutput"][];
             assumed_state: components["schemas"]["AssumedStateOutput"] | null;
-            forecast_basis: components["schemas"]["ForecastBasisOutput"] | null;
+            forecast_basis:
+                components["schemas"]["ForecastDayBasisOutput"] | null;
         };
         RevertIntervalOutput: {
             /** Format: date-time */
