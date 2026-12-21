@@ -34,8 +34,9 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind quiet and `live_work_open`) runs
   band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days); superseded
   post-cutoff issues skip updates. `update_forecast_background` runs band 2 (past days and superseded
-  day-ahead comparison issues, direct before training-only `[e+1..e+31]`, newest first). Replays commit
-  under `lock_plant_for_forecast`, discarding stale work without spending attempts.
+  day-ahead issues, direct before training-only, newest first). The 31-day training tail admits whole
+  calls, so the last call can also update day 32. Replays commit under `lock_plant_for_forecast`,
+  discarding stale work without spending attempts.
 - Earlier weather runs at tier 3 after ordinary work and before internal tasks, rotating by last turn. Workers
   recheck priority at claim, reservation and send; new priority cancels unsent calls and refunds debits
   ([earlier weather](weather-extensions.md)).

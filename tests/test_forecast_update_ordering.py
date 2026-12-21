@@ -426,3 +426,33 @@ def test_forward_lane_rotates_fairly_across_plants_in_same_band_and_focus_date(
         (rp_b.plant.pk, "today"),
         (rp_a.plant.pk, "today"),
     ]
+
+
+def test_training_tail_admits_the_call_at_day_31_with_its_day_32_sibling(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.forecast_update_scope import assess_plant_due_calls
+
+    rp = _seed_plant(monkeypatch, settings, label="tail")
+    rp.morning()
+    next_slot = LIVE_SLOT + timedelta(days=1)
+    rp.named_runs(
+        FIRST + timedelta(days=2), (Member.ICON_GLOBAL, Member.GFS), next_slot - timedelta(hours=1)
+    )
+    rp.morning(next_slot)
+    last = FIRST - timedelta(days=31)
+    start, end = local_day_bounds(last, ZONE)
+    now = LIVE_SLOT + timedelta(days=5)
+    rp.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    ahead = [
+        call
+        for call in assess_plant_due_calls(rp.plant, now)
+        if call.call_key.call_scope == "ahead"
+    ]
+    assert [item.call_key.slot_at for item in ahead] == [LIVE_SLOT]
+    assert ahead[0].target_days == (last + timedelta(days=31), last + timedelta(days=32))
+    assert not ahead[0].directly_covered
+    reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    deliver_forecast_update(state.pk, bypass_admission=True)
+    assert rp.issue_on(last + timedelta(days=32)).versions.count() == 1
