@@ -109,8 +109,7 @@ for (const role of ["admin", "viewer"] as const) {
             name: "Actual production values",
         });
         const fullDay = page.getByRole("checkbox", { name: "Show full day" });
-        await expect(fullDay).not.toBeChecked();
-        await fullDay.check();
+        await expect(fullDay).toHaveCount(0);
         const labels = [
             "02:00 (UTC+2)–02:00 (UTC+1)",
             "02:00 (UTC+1)–03:00 (UTC+1)",
@@ -134,6 +133,8 @@ for (const role of ["admin", "viewer"] as const) {
                 await expect(editor).toHaveCount(0);
                 await expect.poll(() => writes.length).toBe(index + 1);
             }
+            await expect(fullDay).not.toBeChecked();
+            await fullDay.check();
         } else {
             await expect(
                 table.getByRole("button", { name: /^Edit / }),

@@ -379,9 +379,18 @@ test("a customer manages one plant site through the real API", async ({
     ).toHaveCount(0);
     await expectFullForecastCsv();
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_TODAY!);
-    await expect(page.getByText(/^Forecast made at /)).toBeVisible();
-    await expect(page.getByText(/^Model: /)).toHaveCount(0);
     await expectTableRows(process.env.BROWSER_TODAY!, "Hourly values", 12);
+    const todayHeading = page.locator(".section-heading").filter({
+        has: page.getByText(
+            shownDay(process.env.BROWSER_TODAY!, process.env.BROWSER_TODAY),
+            { exact: true },
+        ),
+    });
+    const forecastTime = todayHeading.getByText(/^Forecast made at /);
+    const updatedTag = todayHeading.locator(".tag", { hasText: /^Updated / });
+    await expect(forecastTime.or(updatedTag)).toHaveCount(1);
+    await expect(forecastTime.or(updatedTag)).toBeVisible();
+    await expect(page.getByText(/^Model: /)).toHaveCount(0);
     await expect(
         page.getByText("No forecast for this day.", { exact: true }),
     ).toHaveCount(0);

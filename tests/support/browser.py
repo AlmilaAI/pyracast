@@ -254,6 +254,17 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
                 }
                 for row in steps
             ],
+            inputs={
+                "site": {
+                    "latitude": float(plant.region.latitude),
+                    "longitude": float(plant.region.longitude),
+                    "timezone": configuration.timezone,
+                },
+                "weather_ids": [],
+                "meter_snapshot_ids": [],
+                "incident_revision_ids": [],
+                "as_of": now.isoformat(),
+            },
         )
 
 

@@ -278,12 +278,16 @@ test("saving a changed value leaves the uploaded file ready to review", async ({
     await page
         .locator("#production-import input")
         .setInputFiles(meter("meter.csv"));
-    await expect(page.getByText("File ready for review.")).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Review file", exact: true }),
+    ).toBeVisible();
     expect(await asks(page)).toBe(true);
     await saveValue(page);
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     expect(server.applied()).toBe(1);
-    await expect(page.getByText("File ready for review.")).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Review file", exact: true }),
+    ).toBeVisible();
     expect(await asks(page)).toBe(false);
 });
 

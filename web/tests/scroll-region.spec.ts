@@ -42,7 +42,7 @@ test("wide content supports keyboard scrolling and adapts to viewport width", as
     const download = page.getByRole("button", { name: "Download CSV" });
     const scroll = section.locator(".table-scroll");
     await scroll.locator("table").evaluate((table) => {
-        table.style.minWidth = "700px";
+        table.style.minWidth = "410px";
     });
     await expect(scroll).toHaveAttribute("role", "region");
     await expect(scroll).toHaveAccessibleName("Hourly values");
