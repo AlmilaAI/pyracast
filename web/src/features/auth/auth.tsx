@@ -270,7 +270,12 @@ export function Auth({
                             </button>
                         </nav>
                     )}
-                    <h1 id="auth-title" ref={headingRef} tabIndex={-1}>
+                    <h1
+                        id="auth-title"
+                        ref={headingRef}
+                        tabIndex={-1}
+                        className={mode === "register" ? "sr-only" : undefined}
+                    >
                         {pending && refusal
                             ? t(`${refusal}.title`)
                             : titles[mode]}

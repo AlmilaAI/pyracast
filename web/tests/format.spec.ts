@@ -23,9 +23,12 @@ import {
     formatDay,
     formatPlantClock,
     formatPlantTime,
+    formatRestoreDeadline,
     formatShortDate,
     formatShortDay,
+    formatShortPlantTime,
     formatShortTime,
+    formatShortZonedTime,
     formatTime,
     formatZonedClock,
     formatZonedTime,
@@ -557,7 +560,7 @@ test("short dates and times omit the year in the current year and keep it in ano
             "Europe/Istanbul",
             "2026-12-15",
         ),
-    ).toBe("22 December");
+    ).toBe("22 Dec");
     expect(
         formatShortDate(
             "en",
@@ -565,7 +568,7 @@ test("short dates and times omit the year in the current year and keep it in ano
             "Europe/Istanbul",
             "2026-12-15",
         ),
-    ).toBe("5 January 2027");
+    ).toBe("5 Jan 2027");
     expect(
         formatShortTime(
             "tr",
@@ -581,7 +584,113 @@ test("short dates and times omit the year in the current year and keep it in ano
             "Europe/Istanbul",
             "2026-12-21",
         ),
-    ).toBe("15 December, 12:30");
+    ).toBe("15 Dec, 12:30");
+    expect(
+        formatShortZonedTime(
+            "en",
+            "2026-12-15T09:30:00Z",
+            "Europe/Istanbul",
+            "2026-12-21",
+        ),
+    ).toBe("15 Dec, 12:30 (UTC+3)");
+    expect(
+        formatShortPlantTime(
+            "en",
+            "2026-12-15T09:30:00Z",
+            "Europe/Istanbul",
+            "Europe/Istanbul",
+            "2026-12-21",
+        ),
+    ).toBe("15 Dec, 12:30");
+    expect(
+        formatShortPlantTime(
+            "en",
+            "2026-12-15T09:30:00Z",
+            "Europe/Istanbul",
+            "UTC",
+            "2026-12-21",
+        ),
+    ).toBe("15 Dec, 12:30 (UTC+3)");
     expect(formatShortDate("en", null, "UTC", "2026-12-15")).toBe(MISSING);
     expect(formatShortTime("en", null, "UTC", "2026-12-15")).toBe(MISSING);
+    expect(formatShortZonedTime("en", null, "UTC", "2026-12-15")).toBe(MISSING);
+    expect(
+        formatShortPlantTime(
+            "en",
+            null,
+            "Europe/Istanbul",
+            "UTC",
+            "2026-12-15",
+        ),
+    ).toBe(MISSING);
+});
+
+test("restoration deadlines include date and minute in reader zone with Turkish dative suffixes", () => {
+    expect(
+        formatRestoreDeadline(
+            "tr",
+            "2026-12-10T11:30:00Z",
+            "Europe/Istanbul",
+            "2026-12-01",
+        ),
+    ).toBe("10 Aralık 14:30'a");
+    expect(
+        formatRestoreDeadline(
+            "en",
+            "2026-12-10T11:30:00Z",
+            "Europe/Istanbul",
+            "2026-12-01",
+        ),
+    ).toBe("10 Dec, 14:30");
+    expect(
+        formatRestoreDeadline(
+            "tr",
+            "2027-01-05T12:00:00Z",
+            "Europe/Istanbul",
+            "2026-12-01",
+        ),
+    ).toBe("5 Ocak 2027 15:00'e");
+    expect(
+        formatRestoreDeadline(
+            "tr",
+            "2026-12-10T21:00:00Z",
+            "Europe/Istanbul",
+            "2026-12-01",
+        ),
+    ).toBe("11 Aralık 00:00'a");
+    expect(
+        formatRestoreDeadline(
+            "tr",
+            "2026-12-10T11:20:00Z",
+            "Europe/Istanbul",
+            "2026-12-01",
+        ),
+    ).toBe("10 Aralık 14:20'ye");
+    expect(
+        formatRestoreDeadline(
+            "tr",
+            "2026-12-10T11:06:00Z",
+            "Europe/Istanbul",
+            "2026-12-01",
+        ),
+    ).toBe("10 Aralık 14:06'ya");
+    expect(
+        formatRestoreDeadline(
+            "tr",
+            "2026-12-10T11:09:00Z",
+            "Europe/Istanbul",
+            "2026-12-01",
+        ),
+    ).toBe("10 Aralık 14:09'a");
+    expect(
+        formatRestoreDeadline(
+            "tr",
+            "2026-12-10T11:02:00Z",
+            "Europe/Istanbul",
+            "2026-12-01",
+        ),
+    ).toBe("10 Aralık 14:02'ye");
+    expect(formatRestoreDeadline("tr", null, "UTC", "2026-12-01")).toBe(
+        MISSING,
+    );
 });

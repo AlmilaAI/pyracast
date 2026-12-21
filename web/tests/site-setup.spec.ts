@@ -1215,7 +1215,7 @@ test("the bin offer names the most recently deleted plant at the place and says 
         name: "Newer plant deleted.",
     });
     await expect(offer).toContainText(
-        "1 more plant from this location is in the recycle bin.",
+        "Other plants at this location were deleted.",
     );
     await expect(
         offer.getByRole("button", { name: "Restore Newer plant" }),

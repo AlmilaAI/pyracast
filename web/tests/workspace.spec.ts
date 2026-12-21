@@ -1014,127 +1014,134 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     ).toBeVisible();
 });
 
-test("recycle bin confirms deletion and restores a plant site with associated data", async ({
-    page,
-}) => {
-    await mockApi(page);
-    let deleted = false;
-    const entity = region;
-    const entityPath = "/api/tenants/1/regions/11/";
-    await page.route("**/api/tenants/1/**", async (route) => {
-        const path = new URL(route.request().url()).pathname;
-        if (path === entityPath && route.request().method() === "DELETE") {
-            expect(route.request().headers()["x-csrftoken"]).toBe(
-                "signed-token",
-            );
-            deleted = true;
-            await route.fulfill({ status: 204 });
-        } else if (path === `${entityPath}restore/`) {
-            expect(route.request().method()).toBe("POST");
-            expect(route.request().headers()["x-csrftoken"]).toBe(
-                "signed-token",
-            );
-            expect(route.request().postDataJSON()).toEqual({});
-            deleted = false;
-            await route.fulfill({ json: entity });
-        } else if (
-            path === "/api/tenants/1/sites/" &&
-            route.request().method() === "GET"
-        ) {
-            await route.fulfill({
-                json: paged(deleted ? [] : [{ ...region, plant }]),
-            });
-        } else if (path.includes("/trash/")) {
-            const ownList = path.endsWith("/trash/regions/");
-            await route.fulfill({
-                json: paged(
-                    deleted && ownList
-                        ? [
-                              {
-                                  id: entity.id,
-                                  name: entity.name,
-                                  plant_name: entity.name,
-                                  latitude: entity.latitude,
-                                  longitude: entity.longitude,
-                                  deleted_at: "2026-11-10T12:00:00Z",
-                                  purge_after: "2026-12-10T12:00:00Z",
-                                  restore_blocker: null,
-                              },
-                          ]
-                        : [],
-                ),
-            });
-        } else await route.fallback();
+test.describe("recycle bin restore in Europe/Istanbul", () => {
+    test.use({ timezoneId: "Europe/Istanbul" });
+
+    test("recycle bin confirms deletion and restores a plant site with associated data", async ({
+        page,
+    }) => {
+        await page.clock.install({ time: new Date("2026-11-15T12:00:00Z") });
+        await mockApi(page);
+        let deleted = false;
+        const entity = region;
+        const entityPath = "/api/tenants/1/regions/11/";
+        await page.route("**/api/tenants/1/**", async (route) => {
+            const path = new URL(route.request().url()).pathname;
+            if (path === entityPath && route.request().method() === "DELETE") {
+                expect(route.request().headers()["x-csrftoken"]).toBe(
+                    "signed-token",
+                );
+                deleted = true;
+                await route.fulfill({ status: 204 });
+            } else if (path === `${entityPath}restore/`) {
+                expect(route.request().method()).toBe("POST");
+                expect(route.request().headers()["x-csrftoken"]).toBe(
+                    "signed-token",
+                );
+                expect(route.request().postDataJSON()).toEqual({});
+                deleted = false;
+                await route.fulfill({ json: entity });
+            } else if (
+                path === "/api/tenants/1/sites/" &&
+                route.request().method() === "GET"
+            ) {
+                await route.fulfill({
+                    json: paged(deleted ? [] : [{ ...region, plant }]),
+                });
+            } else if (path.includes("/trash/")) {
+                const ownList = path.endsWith("/trash/regions/");
+                await route.fulfill({
+                    json: paged(
+                        deleted && ownList
+                            ? [
+                                  {
+                                      id: entity.id,
+                                      name: entity.name,
+                                      plant_name: entity.name,
+                                      latitude: entity.latitude,
+                                      longitude: entity.longitude,
+                                      deleted_at: "2026-11-10T12:00:00Z",
+                                      purge_after: "2026-12-10T12:00:00Z",
+                                      restore_blocker: null,
+                                  },
+                              ]
+                            : [],
+                    ),
+                });
+            } else await route.fallback();
+        });
+        await page.goto("/app/");
+        await page
+            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .click();
+        await page
+            .getByRole("button", { name: "Settings", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: "Delete plant", exact: true })
+            .click();
+        const confirmation = page.getByRole("region", {
+            name: "Delete East array?",
+        });
+        await expect(confirmation).toContainText("30 days");
+        await expect(confirmation).toContainText("deleted for good");
+        await confirmation
+            .getByRole("button", { name: "Cancel", exact: true })
+            .click();
+        expect(deleted).toBe(false);
+        await page
+            .getByRole("button", { name: "Delete plant", exact: true })
+            .click();
+        await page
+            .getByRole("button", {
+                name: "Delete",
+                exact: true,
+            })
+            .click();
+        await expect(
+            page.getByRole("button", { name: new RegExp(entity.name) }),
+        ).toHaveCount(0);
+        await page
+            .getByRole("button", { name: "Deleted plants", exact: true })
+            .click();
+        await expect(
+            page.getByRole("heading", { name: "Deleted plants", exact: true }),
+        ).toBeVisible();
+        const row = page.getByRole("listitem").filter({
+            has: page.getByRole("button", {
+                name: `Restore ${entity.name}`,
+                exact: true,
+            }),
+        });
+        await expect(row).toContainText("Can be restored until 10 Dec, 15:00");
+        await row
+            .getByRole("button", {
+                name: `Restore ${entity.name}`,
+                exact: true,
+            })
+            .click();
+        await expect(
+            page.getByText(`${entity.name} restored.`, {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", {
+                name: `Restore ${entity.name}`,
+                exact: true,
+            }),
+        ).toHaveCount(0);
+        await page
+            .getByRole("navigation", { name: "Main navigation" })
+            .getByRole("button", { name: "Plants", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .click();
+        await expect(
+            page.getByRole("heading", { name: plant.name, exact: true }),
+        ).toBeVisible();
     });
-    await page.goto("/app/");
-    await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Delete plant", exact: true })
-        .click();
-    const confirmation = page.getByRole("region", {
-        name: "Delete East array?",
-    });
-    await expect(confirmation).toContainText("30 days");
-    await expect(confirmation).toContainText("deleted for good");
-    await confirmation
-        .getByRole("button", { name: "Cancel", exact: true })
-        .click();
-    expect(deleted).toBe(false);
-    await page
-        .getByRole("button", { name: "Delete plant", exact: true })
-        .click();
-    await page
-        .getByRole("button", {
-            name: "Delete",
-            exact: true,
-        })
-        .click();
-    await expect(
-        page.getByRole("button", { name: new RegExp(entity.name) }),
-    ).toHaveCount(0);
-    await page
-        .getByRole("button", { name: "Deleted plants", exact: true })
-        .click();
-    await expect(
-        page.getByRole("heading", { name: "Deleted plants", exact: true }),
-    ).toBeVisible();
-    const row = page.getByRole("listitem").filter({
-        has: page.getByRole("button", {
-            name: `Restore ${entity.name}`,
-            exact: true,
-        }),
-    });
-    await expect(row).toContainText(/Can be restored until.*2026/);
-    await row
-        .getByRole("button", {
-            name: `Restore ${entity.name}`,
-            exact: true,
-        })
-        .click();
-    await expect(
-        page.getByText(`${entity.name} restored.`, {
-            exact: true,
-        }),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("button", {
-            name: `Restore ${entity.name}`,
-            exact: true,
-        }),
-    ).toHaveCount(0);
-    await page
-        .getByRole("navigation", { name: "Main navigation" })
-        .getByRole("button", { name: "Plants", exact: true })
-        .click();
-    await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
-        .click();
-    await expect(
-        page.getByRole("heading", { name: plant.name, exact: true }),
-    ).toBeVisible();
 });
 
 test("recycle bin disables expired records", async ({ page }) => {

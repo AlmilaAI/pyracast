@@ -17,7 +17,7 @@
         "submitPlantForApproval": "Onaya gönder",
         "continue": "Devam et",
         "resubmitAfterSave": "Kaydettikten sonra santral sayfasındaki Yeniden onaya gönder düğmesini seçin.",
-        "inBinMore": "Bu konumdan {count, number} santral daha geri dönüşüm kutusunda.",
+        "inBinMore": "Bu konumda silinmiş başka santraller de var.",
         "addNewPlant": "Buraya yeni santral ekle",
         "unableToRestore": "Santral geri yüklenemedi.",
         "openExisting": "Mevcut santrali aç",
@@ -586,7 +586,7 @@
         "moving": "Siliniyor…",
         "movePlantToRecycleBin": "Sil",
         "loadingDeletedPlants": "Silinen santraller yükleniyor…",
-        "restoreUntil": "{date} tarihine kadar geri yüklenebilir",
+        "restoreUntil": "{when} kadar geri alınabilir",
         "permanentDeletion": "Kalıcı silinme",
         "restoring": "Geri yükleniyor…",
         "noDeletedPlants": "Silinmiş santral yok.",
@@ -980,7 +980,8 @@
         "dampingValue": "Sönümleme %{value}",
         "aggregatorOverlapWarning": "Bu dönemde çalışma alanındaki bir santral elektriğini toplayıcı üzerinden satıyor. O santralin dengesizliğini bu dengeden sorumlu grup değil, toplayıcı üstlenir. Santralin Lisans ve satış bilgilerini kontrol edin.",
         "invalidOrganizationId": "Pozitif bir tam sayı girin.",
-        "invalidDamping": "0 ile 100 arasında bir sayı girin."
+        "invalidDamping": "0 ile 100 arasında bir sayı girin.",
+        "lastDayBeforeStart": "Son gün başlangıç tarihiyle aynı veya daha sonra olmalıdır."
     },
     "Support": {
         "label": "Destek ziyareti",

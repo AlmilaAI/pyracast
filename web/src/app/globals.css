@@ -2703,18 +2703,22 @@ details details {
     .sidebar nav {
         grid-column: 1/-1;
         grid-row: 2;
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(65px, 1fr));
+        display: flex;
+        flex-wrap: wrap;
         gap: var(--space-1);
         margin: 0;
     }
     .sidebar nav button,
     .sidebar nav a {
+        flex: 1 0 auto;
         justify-content: center;
         text-align: center;
-        padding: var(--space-1-75) var(--space-1-25);
-        font-size: 14px;
+        padding: var(--space-1-5) var(--space-1-75);
+        font-size: 13px;
+        line-height: 1.2;
         min-height: 44px;
+        min-width: 44px;
+        white-space: nowrap;
     }
     .sidebar nav button span {
         display: none;
@@ -2839,6 +2843,13 @@ details details {
     .auth-card {
         padding: var(--space-7) var(--space-6);
     }
+    .inbox-filters {
+        gap: var(--space-1-5);
+    }
+    .inbox-filters .button {
+        padding: var(--space-2) var(--space-2-5);
+        font-size: 13px;
+    }
     .auth-layout {
         grid-template-columns: minmax(0, 1fr);
         max-width: 620px;
@@ -2933,6 +2944,13 @@ details details {
     }
     .subnav button {
         flex: 1 1 calc(50% - 8px);
+    }
+    .inbox-filters {
+        gap: var(--space-1-5);
+    }
+    .inbox-filters .button {
+        padding: var(--space-2) var(--space-2-5);
+        font-size: 13px;
     }
     .auth-layout {
         border-radius: 18px;
@@ -3344,7 +3362,8 @@ details details {
 }
 .inbox-card,
 .inbox-detail,
-.proposal-comparison {
+.proposal-comparison,
+.incident-proposal {
     min-width: 0;
     overflow-wrap: anywhere;
 }
@@ -3395,9 +3414,19 @@ details details {
     font-weight: 650;
     margin: var(--space-2) 0;
 }
+.incident-proposal-values {
+    margin: 0;
+}
 .incident-proposal-values > div {
     border-bottom: 1px solid var(--line);
-    padding: var(--space-2-5) 0;
+    padding: var(--space-2) 0;
+}
+.incident-proposal-values > div:first-child {
+    padding-top: 0;
+}
+.incident-proposal-values > div:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
 }
 .incident-proposal-values dt {
     font-weight: 650;
@@ -3405,10 +3434,13 @@ details details {
 .incident-proposal-values dd {
     margin: var(--space-1) 0 0;
 }
+.inbox-detail > .button {
+    margin-top: var(--space-4);
+}
 .inbox-decisions {
     display: grid;
     gap: var(--space-4);
-    margin-top: var(--space-5);
+    margin-top: var(--space-4);
 }
 .inbox-decisions > button {
     justify-self: start;

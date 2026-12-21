@@ -1,7 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
 import type { Tenant } from "@/lib/api";
-import { useSessionState } from "@/lib/session-client";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { usePageTitle } from "@/ui/page-title";
 import { InviteMember } from "./members/invite-member";
@@ -20,13 +19,11 @@ export function WorkspaceMembers({
 }) {
     const t = useTranslations("WorkspaceMembers");
     const manage = useCanManageWorkspace();
-    const { supportVisit } = useSessionState();
     usePageTitle(`${t("title")} · ${tenantLabel}`);
     return (
         <>
             <div className="page-heading">
                 <div>
-                    {supportVisit && <p className="eyebrow">{tenant.name}</p>}
                     <h1>{t("title")}</h1>
                 </div>
             </div>

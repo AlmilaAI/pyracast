@@ -39,7 +39,13 @@ type ReminderSummary = components["schemas"]["ReminderSummaryOutput"];
 type SiteStatus = components["schemas"]["RegionStatusEnum"];
 
 const unsent = new Set(["failed", "skipped", "cancelled"]);
-const SEARCH_THRESHOLD = 8;
+const FILTER_THRESHOLD = 8;
+const SITE_STATUSES: readonly SiteStatus[] = [
+    "pending",
+    "approved",
+    "rejected",
+    "suspended",
+];
 
 function ForecastEmailLine({
     reminder,
@@ -86,7 +92,7 @@ export function Portfolio() {
     const { tenant, tenantLabel } = useWorkspace();
     usePageTitle(`${t("plants")} · ${tenantLabel}`);
     const { manage: canManage, keep } = useWorkspaceCapabilities();
-    const { session, supportVisit } = useSessionState();
+    const { session } = useSessionState();
     const keptPref = useKeptFiguresPreference();
     const [creating, setCreating] = useState(false);
     const [draftVersion, setDraftVersion] = useState(0);
@@ -129,10 +135,18 @@ export function Portfolio() {
         };
     }, []);
     const open = (site: number) => navigate(routes.plant(tenant.id, site));
-    const showSearch = rows.length > SEARCH_THRESHOLD;
-    const showStatusFilter = new Set(rows.map((site) => site.status)).size > 1;
+    const presentStatuses = SITE_STATUSES.filter((value) =>
+        rows.some((site) => site.status === value),
+    );
+    const showSearch = rows.length >= FILTER_THRESHOLD;
+    const showStatusFilter =
+        rows.length >= FILTER_THRESHOLD && presentStatuses.length > 1;
     const activeSearch = showSearch ? search : "";
-    const activeStatus = showStatusFilter ? status : "all";
+    const activeStatus =
+        showStatusFilter &&
+        (status === "all" || presentStatuses.includes(status as SiteStatus))
+            ? status
+            : "all";
     const filtered = rows.filter(
         (site) =>
             (activeStatus === "all" || site.status === activeStatus) &&
@@ -143,10 +157,9 @@ export function Portfolio() {
         <>
             <div className="page-heading">
                 <div>
-                    {supportVisit && <p className="eyebrow">{tenant.name}</p>}
                     <h1>
                         {t("plants")}{" "}
-                        {sites.data && (
+                        {sites.data && rows.length > 0 && (
                             <span className="count" aria-hidden="true">
                                 {format.recorded(rows.length)}
                             </span>
@@ -275,7 +288,7 @@ export function Portfolio() {
                             {showStatusFilter && (
                                 <Select
                                     label={t("approvalStatus")}
-                                    value={status}
+                                    value={activeStatus}
                                     onChange={(event) =>
                                         setStatus(event.target.value)
                                     }
@@ -283,14 +296,7 @@ export function Portfolio() {
                                     <option value="all">
                                         {t("allStatuses")}
                                     </option>
-                                    {(
-                                        [
-                                            "pending",
-                                            "approved",
-                                            "rejected",
-                                            "suspended",
-                                        ] as const
-                                    ).map((value) => (
+                                    {presentStatuses.map((value) => (
                                         <option key={value} value={value}>
                                             {label("RegionStatus", value)}
                                         </option>

@@ -2,6 +2,8 @@ import { test, expect, type Page } from "./support/test";
 import { errorBody } from "./support/errors";
 import { mockApi, paged, plant, region, tenantRow } from "./support/workspace";
 
+test.use({ timezoneId: "Europe/Istanbul" });
+
 const binRow = {
     id: region.id,
     name: region.name,
@@ -36,13 +38,14 @@ async function bin(page: Page, state: { deleted: boolean }) {
 test("bin rows are titled with the plant name and a restored plant opens from the notice", async ({
     page,
 }) => {
+    await page.clock.install({ time: new Date("2026-11-15T12:00:00Z") });
     await mockApi(page);
     await bin(page, { deleted: true });
     await page.goto("/app/w/1/trash/");
     const row = page.getByRole("listitem").filter({ hasText: plant.name });
     await expect(row.getByRole("heading", { name: plant.name })).toBeVisible();
     await expect(row).not.toContainText(region.name);
-    await expect(row).toContainText("Can be restored until");
+    await expect(row).toContainText("Can be restored until 10 Dec, 15:00");
     await expect(
         row.getByRole("button", { name: `Restore ${plant.name}` }),
     ).toBeVisible();
@@ -408,6 +411,7 @@ test("undo still restores the deleted plant when the bin cannot load", async ({
 test("equally named plants are distinguished by id and show until when they can be restored", async ({
     page,
 }) => {
+    await page.clock.install({ time: new Date("2026-11-15T12:00:00Z") });
     await mockApi(page);
     await page.route("**/trash/regions/", (route) =>
         route.fulfill({
@@ -420,5 +424,5 @@ test("equally named plants are distinguished by id and show until when they can 
     await page.goto("/app/w/1/trash/");
     await expect(
         page.getByRole("button", { name: "Restore East array (#12)" }),
-    ).toHaveAccessibleDescription(/Can be restored until.*2026/);
+    ).toHaveAccessibleDescription("Can be restored until 10 Dec, 15:00");
 });

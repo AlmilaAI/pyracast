@@ -1,13 +1,21 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { Tenant } from "@/lib/api";
 import { api, buildUrl } from "@/lib/api/client";
 import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import { cadence, useApiQuery, useRefresh } from "@/lib/api/query";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
 import { MISSING } from "@/lib/format/number";
-import { deviceZone, zoneDiffersFrom, zoneLabel } from "@/lib/format/time";
+import {
+    deviceZone,
+    formatShortPlantTime,
+    formatShortTime,
+    formatShortZonedTime,
+    plantDay,
+    zoneDiffersFrom,
+    zoneLabel,
+} from "@/lib/format/time";
 import { isPartial, type Effect } from "@/lib/outages";
 import { useFormat } from "@/lib/format/use-format";
 import { routes } from "@/lib/routes";
@@ -252,7 +260,7 @@ function InboxPage({
     onPage: (page: number) => void;
 }) {
     const t = useTranslations("ChangeRequests");
-    const format = useFormat();
+    const locale = useLocale();
     const label = useLabel();
     const member = useWorkspaceMembership();
     const path = { tenant_id: tenantId };
@@ -265,16 +273,35 @@ function InboxPage({
         { poll: cadence.live },
     );
     const [selection, setSelection] = useState<
-        { kind: "auto" } | { kind: "manual"; id: number | null }
-    >({ kind: "auto" });
-    const autoId =
+        | { kind: "initial" }
+        | { kind: "open"; id: number; manual: boolean }
+        | { kind: "closed" }
+    >({ kind: "initial" });
+    const results = items.data?.results;
+    const singleWaitingId =
         scope === "pending" &&
         !hasLinked &&
         items.data?.count === 1 &&
-        items.data.results.length === 1
-            ? items.data.results[0]!.id
+        results?.length === 1
+            ? results[0]!.id
             : null;
-    const opened = selection.kind === "manual" ? selection.id : autoId;
+    let activeSelection = selection;
+    if (results) {
+        if (
+            selection.kind === "initial" ||
+            (selection.kind === "open" &&
+                !results.some((item) => item.id === selection.id))
+        ) {
+            activeSelection =
+                singleWaitingId !== null
+                    ? { kind: "open", id: singleWaitingId, manual: false }
+                    : { kind: "closed" };
+        }
+    }
+    if (activeSelection !== selection) setSelection(activeSelection);
+    const opened = activeSelection.kind === "open" ? activeSelection.id : null;
+    const focusDetail =
+        activeSelection.kind === "open" && activeSelection.manual;
     const cardTitle = (item: Summary) =>
         item.incident_action
             ? item.incident_title
@@ -335,19 +362,30 @@ function InboxPage({
                                         <h2>{cardTitle(item)}</h2>
                                     </div>
                                 </div>
-                                <StatusTag
-                                    group="ChangeRequestStatus"
-                                    value={item.status}
-                                />
+                                {(scope === "history" ||
+                                    item.status !== "pending") && (
+                                    <StatusTag
+                                        group="ChangeRequestStatus"
+                                        value={item.status}
+                                    />
+                                )}
                             </div>
                             <p className="fine">
-                                {item.proposed_by.name}
-                                {item.former_member
-                                    ? ` · ${t("formerMember")}`
-                                    : ""}
-                                {" · "}
+                                {scope !== "mine" && (
+                                    <>
+                                        {item.proposed_by.name}
+                                        {item.former_member
+                                            ? ` · ${t("formerMember")}`
+                                            : ""}
+                                        {" · "}
+                                    </>
+                                )}
                                 <time dateTime={item.created_at}>
-                                    {format.deviceShortTime(item.created_at)}
+                                    {formatShortTime(
+                                        locale,
+                                        item.created_at,
+                                        deviceZone(),
+                                    )}
                                 </time>
                             </p>
                             <Triage item={item} />
@@ -356,10 +394,15 @@ function InboxPage({
                                 aria-expanded={isOpen}
                                 aria-controls={`request-${item.id}`}
                                 onClick={() =>
-                                    setSelection({
-                                        kind: "manual",
-                                        id: isOpen ? null : item.id,
-                                    })
+                                    setSelection(
+                                        isOpen
+                                            ? { kind: "closed" }
+                                            : {
+                                                  kind: "open",
+                                                  id: item.id,
+                                                  manual: true,
+                                              },
+                                    )
                                 }
                             >
                                 {isOpen ? t("close") : t("details")}
@@ -370,7 +413,7 @@ function InboxPage({
                                     id={item.id}
                                     tenantId={tenantId}
                                     heading="h3"
-                                    focusHeading={selection.kind === "manual"}
+                                    focusHeading={focusDetail}
                                     onChanged={onChanged}
                                 />
                             )}
@@ -406,9 +449,12 @@ function InboxPage({
 
 function Triage({ item }: { item: Summary }) {
     const t = useTranslations("ChangeRequests");
+    const locale = useLocale();
     const format = useFormat();
-    const time = (value: string) => format.time(value, item.timezone);
-    const plantTime = (value: string) => format.plantTime(value, item.timezone);
+    const time = (value: string) =>
+        formatShortTime(locale, value, item.timezone);
+    const plantTime = (value: string) =>
+        formatShortPlantTime(locale, value, item.timezone);
     const renderPeriod = () => {
         if (item.kind !== "production" || !item.period_end) {
             return (
@@ -451,7 +497,11 @@ function Triage({ item }: { item: Summary }) {
             return (
                 <>
                     <time dateTime={item.period_start}>
-                        {format.zonedTime(item.period_start, item.timezone)}
+                        {formatShortZonedTime(
+                            locale,
+                            item.period_start,
+                            item.timezone,
+                        )}
                     </time>{" "}
                     –{" "}
                     <time dateTime={item.period_end}>
@@ -477,11 +527,19 @@ function Triage({ item }: { item: Summary }) {
         return (
             <>
                 <time dateTime={item.period_start}>
-                    {format.zonedTime(item.period_start, item.timezone)}
+                    {formatShortZonedTime(
+                        locale,
+                        item.period_start,
+                        item.timezone,
+                    )}
                 </time>{" "}
                 –{" "}
                 <time dateTime={item.period_end}>
-                    {format.zonedTime(item.period_end, item.timezone)}
+                    {formatShortZonedTime(
+                        locale,
+                        item.period_end,
+                        item.timezone,
+                    )}
                 </time>
             </>
         );
@@ -513,6 +571,7 @@ function RequestDetail({
 }) {
     const t = useTranslations("ChangeRequests");
     const forecastUpdatesT = useTranslations("ForecastUpdates");
+    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const member = useWorkspaceMembership();
@@ -642,17 +701,29 @@ function RequestDetail({
                             <p className="eyebrow">{item.plant_name}</p>
                             {linkedTitle && <h3>{linkedTitle}</h3>}
                         </div>
-                        <StatusTag
-                            group="ChangeRequestStatus"
-                            value={item.status}
-                        />
+                        {item.status !== "pending" && (
+                            <StatusTag
+                                group="ChangeRequestStatus"
+                                value={item.status}
+                            />
+                        )}
                     </div>
                     <p className="fine">
-                        {item.proposed_by.name}
-                        {item.former_member ? ` · ${t("formerMember")}` : ""}
-                        {" · "}
+                        {manage && (
+                            <>
+                                {item.proposed_by.name}
+                                {item.former_member
+                                    ? ` · ${t("formerMember")}`
+                                    : ""}
+                                {" · "}
+                            </>
+                        )}
                         <time dateTime={item.created_at}>
-                            {format.deviceShortTime(item.created_at)}
+                            {formatShortTime(
+                                locale,
+                                item.created_at,
+                                deviceZone(),
+                            )}
                         </time>
                     </p>
                     <Triage item={item} />
@@ -910,6 +981,7 @@ function QuarterProductionReview({
 }) {
     const t = useTranslations("ChangeRequests");
     const words = useTranslations("CsvFile.words");
+    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const revertText = useRevertOutcomeText(units);
@@ -1024,11 +1096,13 @@ function QuarterProductionReview({
                                         key={`${warning.code}:${warning.starts_at}`}
                                     >
                                         {t("providerHourIncomplete", {
-                                            start: format.plantTime(
+                                            start: formatShortPlantTime(
+                                                locale,
                                                 warning.starts_at,
                                                 timezone,
                                             ),
-                                            end: format.plantTime(
+                                            end: formatShortPlantTime(
+                                                locale,
                                                 warning.ends_at,
                                                 timezone,
                                             ),
@@ -1253,11 +1327,13 @@ function QuarterProductionReview({
                                                             {t(
                                                                 "providerHourIncomplete",
                                                                 {
-                                                                    start: format.plantTime(
+                                                                    start: formatShortPlantTime(
+                                                                        locale,
                                                                         warning.starts_at,
                                                                         timezone,
                                                                     ),
-                                                                    end: format.plantTime(
+                                                                    end: formatShortPlantTime(
+                                                                        locale,
                                                                         warning.ends_at,
                                                                         timezone,
                                                                     ),
@@ -1322,10 +1398,12 @@ function ProductionProposal({
     closed: boolean;
 }) {
     const t = useTranslations("ChangeRequests");
+    const locale = useLocale();
     const format = useFormat();
     const revertText = useRevertOutcomeText(units);
     const ValueHeading = Heading === "h3" ? "h4" : "h5";
-    const evidenceTime = (value: string) => format.plantTime(value, timezone);
+    const evidenceTime = (value: string) =>
+        formatShortPlantTime(locale, value, timezone);
     const dstShift =
         zoneLabel(timezone, new Date(row.starts_at)) !==
         zoneLabel(timezone, new Date(row.ends_at));
@@ -1356,7 +1434,7 @@ function ProductionProposal({
         <section className="proposal-comparison">
             <Heading>
                 {dstShift
-                    ? `${format.zonedTime(row.starts_at, timezone)} – ${format.zonedClock(row.ends_at, timezone)}`
+                    ? `${formatShortZonedTime(locale, row.starts_at, timezone)} – ${format.zonedClock(row.ends_at, timezone)}`
                     : `${evidenceTime(row.starts_at)} – ${format.plantClock(row.ends_at, timezone)}`}
             </Heading>
             {row.action === "revert" && (
@@ -1604,6 +1682,7 @@ function IncidentProposal({
     timezone: string;
 }) {
     const t = useTranslations("ChangeRequests");
+    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const before = incident.before;
@@ -1643,8 +1722,9 @@ function IncidentProposal({
         if (typeof value !== "string") return value.join(", ") || MISSING;
         if (name === "effect") return label("OutageEffect", value as Effect);
         if (name === "starts_at" || name === "ends_at")
-            return format.plantTime(value, timezone);
-        if (name === "expected_return_on") return format.day(value);
+            return formatShortPlantTime(locale, value, timezone);
+        if (name === "expected_return_on")
+            return format.shortDay(value, plantDay(timezone));
         if (name === "kind")
             return label("IncidentKind", value as IncidentKind);
         return value || MISSING;
@@ -1660,7 +1740,7 @@ function IncidentProposal({
             (incident.action === "update" &&
                 changesForecast(before, proposed)));
     return (
-        <section className="proposal-comparison">
+        <div className="incident-proposal">
             {showsImpact &&
                 !suppressImpactNotice &&
                 (isPartial(proposed?.effect) ? (
@@ -1699,6 +1779,6 @@ function IncidentProposal({
                     </dl>
                 )
             )}
-        </section>
+        </div>
     );
 }

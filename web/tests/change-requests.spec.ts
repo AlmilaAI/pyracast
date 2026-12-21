@@ -713,144 +713,167 @@ test("member outage reports remain proposals and use explicit action envelopes",
     );
 });
 
-test("mobile admin reviews current context, refreshes a conflict and approves explicitly", async ({
-    page,
-}, testInfo) => {
-    await mockApi(page);
-    await page.setViewportSize({ width: 320, height: 844 });
-    let item = {
-        ...proposal(),
-        former_member: true,
-        production_items: [
-            {
-                ...proposal().production_items[0],
-                current: null,
-                provider_intervals: [
-                    {
-                        starts_at: "2026-11-09T08:00:00+03:00",
-                        ends_at: "2026-11-09T09:00:00+03:00",
-                        energy_mwh: 1,
-                        quality: "valid",
-                        source_kind: "settlement_injection",
-                    },
-                ],
-                warnings: [
-                    {
-                        code: "provider_hour_incomplete",
-                        starts_at: "2026-11-09T08:00:00+03:00",
-                        ends_at: "2026-11-09T09:00:00+03:00",
-                    },
-                ],
-            },
-        ],
-    };
-    let failed = false;
-    let count = 1;
-    await page.route("**/api/tenants/", (route) =>
-        route.fulfill({
-            json: paged([
+test.describe("mobile admin review in UTC", () => {
+    test.use({ timezoneId: "UTC" });
+
+    test("mobile admin reviews current context, refreshes a conflict and approves explicitly", async ({
+        page,
+    }, testInfo) => {
+        await page.clock.install({ time: new Date("2026-11-15T12:00:00Z") });
+        await mockApi(page);
+        await page.setViewportSize({ width: 320, height: 844 });
+        let item = {
+            ...proposal(),
+            former_member: true,
+            production_items: [
                 {
-                    id: 1,
-                    name: "Workspace",
-                    role: "admin",
-                    pending_review_count: count,
-                    unread_outcome_count: 0,
+                    ...proposal().production_items[0],
+                    current: null,
+                    provider_intervals: [
+                        {
+                            starts_at: "2026-11-09T08:00:00+03:00",
+                            ends_at: "2026-11-09T09:00:00+03:00",
+                            energy_mwh: 1,
+                            quality: "valid",
+                            source_kind: "settlement_injection",
+                        },
+                    ],
+                    warnings: [
+                        {
+                            code: "provider_hour_incomplete",
+                            starts_at: "2026-11-09T08:00:00+03:00",
+                            ends_at: "2026-11-09T09:00:00+03:00",
+                        },
+                    ],
                 },
-            ]),
-        }),
-    );
-    await page.route("**/change-requests/?*", (route) => {
-        const scope = new URL(route.request().url()).searchParams.get("scope");
-        return route.fulfill({
-            json: paged(
-                scope === "pending" && item.status !== "pending" ? [] : [item],
-            ),
-        });
-    });
-    await page.route("**/change-requests/1/", (route) =>
-        route.fulfill({ json: item }),
-    );
-    await page.route("**/change-requests/1/approve/", (route) => {
-        expect(route.request().postDataJSON()).toEqual({
-            review_fingerprint: failed ? "context-2" : "context-1",
-        });
-        if (!failed) {
-            failed = true;
-            item = { ...item, review_fingerprint: "context-2" };
+            ],
+        };
+        let failed = false;
+        let count = 1;
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        id: 1,
+                        name: "Workspace",
+                        role: "admin",
+                        pending_review_count: count,
+                        unread_outcome_count: 0,
+                    },
+                ]),
+            }),
+        );
+        await page.route("**/change-requests/?*", (route) => {
+            const scope = new URL(route.request().url()).searchParams.get(
+                "scope",
+            );
             return route.fulfill({
-                status: 409,
-                json: errorBody(
-                    "review_context_changed",
-                    "Review context changed.",
+                json: paged(
+                    scope === "pending" && item.status !== "pending"
+                        ? []
+                        : [item],
                 ),
             });
-        }
-        item = { ...item, status: "approved", can_review: false };
-        count = 0;
-        return route.fulfill({ json: item });
+        });
+        await page.route("**/change-requests/1/", (route) =>
+            route.fulfill({ json: item }),
+        );
+        await page.route("**/change-requests/1/approve/", (route) => {
+            expect(route.request().postDataJSON()).toEqual({
+                review_fingerprint: failed ? "context-2" : "context-1",
+            });
+            if (!failed) {
+                failed = true;
+                item = { ...item, review_fingerprint: "context-2" };
+                return route.fulfill({
+                    status: 409,
+                    json: errorBody(
+                        "review_context_changed",
+                        "Review context changed.",
+                    ),
+                });
+            }
+            item = { ...item, status: "approved", can_review: false };
+            count = 0;
+            return route.fulfill({ json: item });
+        });
+        await page.goto("/app/");
+        const inbox = page.getByRole("button", {
+            name: "Inbox 1",
+            exact: true,
+        });
+        await expect(inbox).toHaveAccessibleDescription("1 to review");
+        await inbox.click();
+        await expect(page.getByText(/Former member/)).toBeVisible();
+        await expect(page.getByText("Configuration 31")).toHaveCount(0);
+        await expect(
+            page.locator(".proposal-energy").filter({ hasText: "0.750 MWh" }),
+        ).toBeVisible();
+        const detail = page.locator(".inbox-detail");
+        await expect(
+            detail.getByText(/The rest of the hour will have no value/),
+        ).toBeVisible();
+        await detail.getByText("Meter readings", { exact: true }).click();
+        await expect(detail.locator("details li")).toHaveText(
+            "9 Nov, 08:00 (UTC+3) – 9 Nov, 09:00 (UTC+3): 1.000\xa0MWh",
+        );
+        await expect(detail.getByText("0.5 MWh", { exact: true })).toHaveCount(
+            0,
+        );
+        await expect(
+            detail.getByRole("button", { name: "Reject", exact: true }),
+        ).toBeVisible();
+        await expect(
+            detail.getByRole("button", {
+                name: "Refresh details",
+                exact: true,
+            }),
+        ).toHaveCount(0);
+        await detail
+            .getByRole("button", { name: "Approve", exact: true })
+            .click();
+        await expect(
+            detail.getByRole("button", { name: "Approve" }),
+        ).toBeDisabled();
+        await detail
+            .getByRole("button", { name: "Refresh details", exact: true })
+            .click();
+        await expect(
+            detail.getByRole("button", { name: "Approve" }),
+        ).toBeEnabled();
+        await expect(inbox).toBeVisible();
+        await expect(inbox).toHaveAccessibleDescription("1 to review");
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({
+            path: testInfo.outputPath("inbox-admin-320.png"),
+            fullPage: true,
+        });
+        expect(await accessibilityViolations(page, "main")).toEqual([]);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(320);
+        await detail.getByRole("button", { name: "Approve" }).click();
+        await expect(
+            page.getByRole("button", { name: "Inbox", exact: true }),
+        ).toBeVisible();
+        await expect(page.getByText("Approved", { exact: true })).toBeVisible();
+        await expect(page.locator(".inbox-card")).toHaveCount(0);
+        await expect(
+            page.getByText("Approved", { exact: true }).locator(".."),
+        ).toBeFocused();
+        await page
+            .getByRole("button", { name: "History", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: "Review details", exact: true })
+            .click();
+        await expect(
+            page.getByRole("heading", {
+                name: "Value at decision",
+                exact: true,
+            }),
+        ).toBeVisible();
     });
-    await page.goto("/app/");
-    const inbox = page.getByRole("button", {
-        name: "Inbox 1",
-        exact: true,
-    });
-    await expect(inbox).toHaveAccessibleDescription("1 to review");
-    await inbox.click();
-    await expect(page.getByText(/Former member/)).toBeVisible();
-    await expect(page.getByText("Configuration 31")).toHaveCount(0);
-    await expect(
-        page.locator(".proposal-energy").filter({ hasText: "0.750 MWh" }),
-    ).toBeVisible();
-    const detail = page.locator(".inbox-detail");
-    await expect(
-        detail.getByText(/The rest of the hour will have no value/),
-    ).toBeVisible();
-    await detail.getByText("Meter readings", { exact: true }).click();
-    await expect(detail.locator("details li")).toHaveText(
-        /^9 Nov 2026, 08:00(?: \(UTC\+3\))? – 9 Nov 2026, 09:00(?: \(UTC\+3\))?: 1\.000\xa0MWh$/,
-    );
-    await expect(detail.getByText("0.5 MWh", { exact: true })).toHaveCount(0);
-    await expect(
-        detail.getByRole("button", { name: "Reject", exact: true }),
-    ).toBeVisible();
-    await expect(
-        detail.getByRole("button", { name: "Refresh details", exact: true }),
-    ).toHaveCount(0);
-    await detail.getByRole("button", { name: "Approve", exact: true }).click();
-    await expect(
-        detail.getByRole("button", { name: "Approve" }),
-    ).toBeDisabled();
-    await detail
-        .getByRole("button", { name: "Refresh details", exact: true })
-        .click();
-    await expect(detail.getByRole("button", { name: "Approve" })).toBeEnabled();
-    await expect(inbox).toBeVisible();
-    await expect(inbox).toHaveAccessibleDescription("1 to review");
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({
-        path: testInfo.outputPath("inbox-admin-320.png"),
-        fullPage: true,
-    });
-    expect(await accessibilityViolations(page, "main")).toEqual([]);
-    expect(
-        await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(320);
-    await detail.getByRole("button", { name: "Approve" }).click();
-    await expect(
-        page.getByRole("button", { name: "Inbox", exact: true }),
-    ).toBeVisible();
-    await expect(page.getByText("Approved", { exact: true })).toBeVisible();
-    await expect(page.locator(".inbox-card")).toHaveCount(0);
-    await expect(
-        page.getByText("Approved", { exact: true }).locator(".."),
-    ).toBeFocused();
-    await page.getByRole("button", { name: "History", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Review details", exact: true })
-        .click();
-    await expect(
-        page.getByRole("heading", { name: "Value at decision", exact: true }),
-    ).toBeVisible();
 });
 
 for (const [
@@ -4731,53 +4754,91 @@ test.describe("quarter request review in UTC", () => {
     });
 });
 
-test("production change review cards start with plant name, proposer, and zoned period when opened by link or from the list at 390px", async ({
-    page,
-}) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await mockApi(page);
-    const hourlyItem = {
-        ...proposal(301),
-        plant_name: "North solar",
-        proposed_by: { name: "Aylin" },
-        period_start: "2026-11-09T08:00:00+03:00",
-        period_end: "2026-11-09T09:00:00+03:00",
-        item_count: 1,
-        production_items: [
-            {
-                ...proposal(301).production_items[0]!,
-                starts_at: "2026-11-09T08:00:00+03:00",
-                ends_at: "2026-11-09T09:00:00+03:00",
-            },
-        ],
-    };
-    await page.route("**/change-requests/?*", (route) =>
-        route.fulfill({ json: paged([hourlyItem]) }),
-    );
-    await page.route("**/change-requests/301/", (route) =>
-        route.fulfill({ json: hourlyItem }),
-    );
+for (const { timezoneId, expectOffset } of [
+    { timezoneId: "UTC", expectOffset: true },
+    { timezoneId: "Europe/Istanbul", expectOffset: false },
+] as const) {
+    test.describe(`production change review cards in ${timezoneId}`, () => {
+        test.use({ timezoneId });
 
-    await page.goto("/app/w/1/inbox/?request=301");
-    const linked = page.getByRole("region", { name: "Change request" });
-    await expect(linked).toContainText("North solar");
-    await expect(linked).toContainText("Aylin");
-    await expect(linked).toContainText(
-        /9 Nov 2026, 08:00–09:00(?: \(UTC\+3\))?/,
-    );
-    // Hourly plant keeps today's per-interval comparison card.
-    await expect(linked.locator(".proposal-comparison")).toHaveCount(1);
-    expect(
-        await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(390);
+        test(`production change review cards start with plant name, proposer, and ${expectOffset ? "zoned" : "local"} period and meter evidence when opened by link or from the list at 390px`, async ({
+            page,
+        }) => {
+            await page.clock.install({
+                time: new Date("2026-11-15T12:00:00Z"),
+            });
+            await page.setViewportSize({ width: 390, height: 844 });
+            await mockApi(page);
+            const hourlyItem = {
+                ...proposal(301),
+                plant_name: "North solar",
+                proposed_by: { name: "Aylin" },
+                period_start: "2026-11-09T08:00:00+03:00",
+                period_end: "2026-11-09T09:00:00+03:00",
+                item_count: 1,
+                production_items: [
+                    {
+                        ...proposal(301).production_items[0]!,
+                        starts_at: "2026-11-09T08:00:00+03:00",
+                        ends_at: "2026-11-09T09:00:00+03:00",
+                        provider_intervals: [
+                            {
+                                starts_at: "2026-11-09T08:00:00+03:00",
+                                ends_at: "2026-11-09T09:00:00+03:00",
+                                energy_mwh: 1,
+                                quality: "valid",
+                                source_kind: "settlement_injection",
+                            },
+                        ],
+                    },
+                ],
+            };
+            await page.route("**/change-requests/?*", (route) =>
+                route.fulfill({ json: paged([hourlyItem]) }),
+            );
+            await page.route("**/change-requests/301/", (route) =>
+                route.fulfill({ json: hourlyItem }),
+            );
 
-    // Opened from the list shows the same facts at the top of the card.
-    await page.goto("/app/w/1/inbox/");
-    const card = page.locator("article.inbox-card").first();
-    await expect(card).toContainText("North solar");
-    await expect(card).toContainText("Aylin");
-    await expect(card).toContainText(/9 Nov 2026, 08:00–09:00(?: \(UTC\+3\))?/);
-});
+            const expectedPeriod = expectOffset
+                ? "9 Nov, 08:00–09:00 (UTC+3)"
+                : "9 Nov, 08:00–09:00";
+            const expectedMeter = expectOffset
+                ? "9 Nov, 08:00 (UTC+3) – 9 Nov, 09:00 (UTC+3): 1.000\xa0MWh"
+                : "9 Nov, 08:00 – 9 Nov, 09:00: 1.000\xa0MWh";
+
+            await page.goto("/app/w/1/inbox/?request=301");
+            const linked = page.getByRole("region", { name: "Change request" });
+            await expect(linked).toContainText("North solar");
+            await expect(linked).toContainText("Aylin");
+            await expect(linked).toContainText(expectedPeriod);
+            if (!expectOffset) {
+                await expect(linked).not.toContainText("UTC+3");
+            }
+            await linked.getByText("Meter readings", { exact: true }).click();
+            await expect(linked.locator("details li")).toHaveText(
+                expectedMeter,
+            );
+            // Hourly plant keeps today's per-interval comparison card.
+            await expect(linked.locator(".proposal-comparison")).toHaveCount(1);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(390);
+
+            // Opened from the list shows the same facts at the top of the card.
+            await page.goto("/app/w/1/inbox/");
+            const card = page.locator("article.inbox-card").first();
+            await expect(card).toContainText("North solar");
+            await expect(card).toContainText("Aylin");
+            await expect(card).toContainText(expectedPeriod);
+            if (!expectOffset) {
+                await expect(card).not.toContainText("UTC+3");
+            }
+            await card.getByText("Meter readings", { exact: true }).click();
+            await expect(card.locator("details li")).toHaveText(expectedMeter);
+        });
+    });
+}
 
 test("staged quarter hours act as one unit with a single Take out of request control at 390px", async ({
     page,
@@ -5188,11 +5249,12 @@ for (const language of ["en", "tr"] as const) {
     test(`the inbox shows Expected back on for partial outage proposals and clears it on resolve in ${language}`, async ({
         page,
     }) => {
+        await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
         const en = language === "en";
         const words = partialWords[language];
         const expectedLabel = en ? "Expected back on" : "Beklenen dönüş günü";
-        const dayBefore = en ? "16 Dec 2026" : "16 Aralık 2026";
-        const dayAfter = en ? "20 Dec 2026" : "20 Aralık 2026";
+        const dayBefore = en ? "16 Dec" : "16 Aralık";
+        const dayAfter = en ? "20 Dec" : "20 Aralık";
         const account = await mockApi(page);
         await page.route("**/api/session/", (route) =>
             route.fulfill({

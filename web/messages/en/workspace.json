@@ -17,7 +17,7 @@
         "submitPlantForApproval": "Send for approval",
         "continue": "Continue",
         "resubmitAfterSave": "After saving, choose Send for approval again on the plant page.",
-        "inBinMore": "{count, plural, one {# more plant from this location is} other {# more plants from this location are}} in the recycle bin.",
+        "inBinMore": "Other plants at this location were deleted.",
         "addNewPlant": "Add a new plant here",
         "unableToRestore": "The plant could not be restored.",
         "openExisting": "Open existing plant",
@@ -586,7 +586,7 @@
         "moving": "Deleting…",
         "movePlantToRecycleBin": "Delete",
         "loadingDeletedPlants": "Loading deleted plants…",
-        "restoreUntil": "Can be restored until {date}",
+        "restoreUntil": "Can be restored until {when}",
         "permanentDeletion": "Permanent deletion",
         "restoring": "Restoring…",
         "noDeletedPlants": "No deleted plants.",
@@ -980,7 +980,8 @@
         "dampingValue": "Damping {value}%",
         "aggregatorOverlapWarning": "During this period a plant in this workspace sells through an aggregator. That plant's imbalance is carried by the aggregator, not by this balance group. Check the plant's Licence and sales.",
         "invalidOrganizationId": "Enter a positive whole number.",
-        "invalidDamping": "Enter a number between 0 and 100."
+        "invalidDamping": "Enter a number between 0 and 100.",
+        "lastDayBeforeStart": "Last day must be the start date or later."
     },
     "Support": {
         "label": "Support visit",

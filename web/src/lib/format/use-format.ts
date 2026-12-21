@@ -31,9 +31,7 @@ import {
     formatDay,
     formatPlantClock,
     formatPlantTime,
-    formatShortDate,
     formatShortDay,
-    formatShortTime,
     formatTime,
     formatUpdateTime,
     formatZonedClock,
@@ -111,12 +109,6 @@ export function useFormat() {
             // Workspace and account events are read in the device's own clock without repeating its offset.
             deviceTime: (value: Instant) =>
                 formatTime(locale, value, deviceZone()),
-            deviceDate: (value: Instant) =>
-                formatDate(locale, value, deviceZone(), "long"),
-            deviceShortDate: (value: Instant) =>
-                formatShortDate(locale, value, deviceZone()),
-            deviceShortTime: (value: Instant) =>
-                formatShortTime(locale, value, deviceZone()),
             zone: (timeZone: string, days?: PlantDays) =>
                 days ? daysZoneLabel(timeZone, days) : zoneLabel(timeZone),
             zoneDiffers: (timeZone: string, days?: PlantDays) =>

@@ -362,6 +362,21 @@ function ParticipantBody({
         if (!periodDraft || savingPeriod) return;
         setPeriodAlert(null);
         setPeriodNotice("");
+        const startsOn = periodDraft.starts_on.trim();
+        const lastDay = periodDraft.last_day.trim();
+        if (
+            /^\d{4}-\d{2}-\d{2}$/.test(startsOn) &&
+            /^\d{4}-\d{2}-\d{2}$/.test(lastDay) &&
+            lastDay < startsOn
+        ) {
+            const message = t("lastDayBeforeStart");
+            setPeriodAlert(
+                makeAlert(periodFormRef.current, new DisplayError(message), {
+                    ends_before: message,
+                }),
+            );
+            return;
+        }
         const rawDamping = periodDraft.damping_pct.trim().replace(",", ".");
         let damping: string | null = null;
         if (rawDamping !== "") {

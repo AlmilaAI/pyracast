@@ -495,12 +495,6 @@ test("a count in a sentence is grouped as the language groups numbers", () => {
         ],
         ["ProductionImport.rows", count, "1,284 values", "1.284 değer"],
         [
-            "PlantOnboarding.inBinMore",
-            count,
-            "1,284 more plants from this location are in the recycle bin.",
-            "Bu konumdan 1.284 santral daha geri dönüşüm kutusunda.",
-        ],
-        [
             "WorkspaceMembers.reminderLimitWarning",
             count,
             "The forecast email of 1,284 plants is at its recipient limit. Adding a member stops it.",

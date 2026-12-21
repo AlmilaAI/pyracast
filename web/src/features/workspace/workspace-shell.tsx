@@ -431,6 +431,9 @@ function Shell({
                     {screen !== "account" && <LanguageUnavailableNotice />}
                     {changed && <Notice>{errors("sessionChanged")}</Notice>}
                     <RefreshFailed resource={tenants} />
+                    {visit && workspace && (
+                        <p className="eyebrow">{workspace.tenant.name}</p>
+                    )}
                     <WorkspaceCapabilities
                         value={capabilities(
                             screen === "account" ? "admin" : tenant?.role,

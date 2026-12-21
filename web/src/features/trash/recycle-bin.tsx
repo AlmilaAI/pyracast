@@ -1,9 +1,9 @@
 ﻿"use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 import { useTrash } from "./bin";
 import { api } from "@/lib/api/client";
-import { useFormat } from "@/lib/format/use-format";
+import { deviceZone, formatRestoreDeadline } from "@/lib/format/time";
 import { useNavigate } from "@/lib/leave-guard";
 import type { components } from "@/lib/schema";
 import { useRefresh } from "@/lib/api/query";
@@ -28,7 +28,7 @@ export function RecycleBin({ tenant }: { tenant: number }) {
     const { regions, plantLabel: label } = useTrash(tenant);
     const manage = useCanManageWorkspace();
     usePageTitle(dashboard("recycleBin"));
-    const format = useFormat();
+    const locale = useLocale();
     const errorMessage = useErrorMessage();
     const navigate = useNavigate();
     const refresh = useRefresh();
@@ -112,8 +112,10 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                                                 id={`bin-${row.id}`}
                                             >
                                                 {t("restoreUntil", {
-                                                    date: format.deviceDate(
+                                                    when: formatRestoreDeadline(
+                                                        locale,
                                                         row.purge_after,
+                                                        deviceZone(),
                                                     ),
                                                 })}
                                             </p>
