@@ -292,6 +292,8 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
     assess_entered = threading.Event()
     release_assess = threading.Event()
 
+    assess_released: list[bool] = []
+
     def paused_assess(
         plant: Plant,
         now: datetime,
@@ -310,15 +312,15 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
             checkpoint=checkpoint,
         )
         assess_entered.set()
-        assert release_assess.wait(timeout=10), "Timed out waiting to release sweep assessment"
+        assess_released.append(release_assess.wait(timeout=10))
         return result
 
-    sweep_errors: list[BaseException] = []
+    sweep_errors: list[Exception] = []
 
     def run_sweep() -> None:
         try:
             reconcile_forecast_updates(sweep_at)
-        except BaseException as exc:
+        except Exception as exc:
             sweep_errors.append(exc)
         finally:
             connections.close_all()
@@ -338,6 +340,7 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
             release_assess.set()
             sweep_thread.join(timeout=15)
         assert not sweep_thread.is_alive()
+    assert assess_released == [True], "Timed out waiting to release sweep assessment"
     assert not sweep_errors
 
     # Part B: morning slot 2 publication does NOT wait while update fit runs.
@@ -360,19 +363,21 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
     real_forecast = issue_mod.forecast
     update_thread: threading.Thread
 
+    fit_released: list[bool] = []
+
     def paused_forecast(version: str, inputs: MethodInput) -> MethodOutput:
         result = real_forecast(version, inputs)
         if threading.current_thread() is update_thread:
             fit_entered.set()
-            assert release_fit.wait(timeout=10), "Timed out waiting to release update fit"
+            fit_released.append(release_fit.wait(timeout=10))
         return result
 
-    update_errors: list[BaseException] = []
+    update_errors: list[Exception] = []
 
     def run_update() -> None:
         try:
             deliver_forecast_update(state.pk, bypass_admission=True)
-        except BaseException as exc:
+        except Exception as exc:
             update_errors.append(exc)
         finally:
             connections.close_all()
@@ -392,6 +397,7 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
             release_fit.set()
             update_thread.join(timeout=15)
         assert not update_thread.is_alive()
+    assert fit_released == [True], "Timed out waiting to release update fit"
     assert not update_errors
     prev_day0 = MethodIssue.objects.get(
         plant=rp.plant, slot_at=slot_prev, target_date=LIVE_SLOT.date()

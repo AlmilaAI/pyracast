@@ -147,13 +147,15 @@ def test_capacity_correction_preserves_issued_figures_and_recorded_input_digests
     for before_raw, after_raw in zip(before[:2], after[:2], strict=True):
         before_body = json.loads(before_raw)
         after_body = json.loads(after_raw)
-        assert before_body.pop("forecast_update") == {
+        before_update = before_body.pop("forecast_update")
+        after_update = after_body.pop("forecast_update")
+        assert before_update == {
             "state": "none",
             "updated_at": None,
             "as_issued_available": False,
             "showing_as_issued": False,
         }
-        assert after_body.pop("forecast_update") == {
+        assert after_update == {
             "state": "updating",
             "updated_at": None,
             "as_issued_available": False,

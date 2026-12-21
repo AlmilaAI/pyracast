@@ -1,24 +1,30 @@
+import importlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
 import pytest
+from django.apps import apps as django_apps
 from django.conf import LazySettings
-from django.db import connections, transaction
+from django.db import connections
 from django.db.migrations.executor import MigrationExecutor
 from psycopg import sql
 
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts import forecast_update_reconcile as reconcile_mod
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
-from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion, Plant
+from pyracast.plants.models import ForecastUpdateState, MethodIssue, MethodIssueVersion, Plant
 from tests.support.forecast_replay import FIRST, HOUR, replay_plant
 from tests.support.method_issues import LIVE_SLOT
 
 pytestmark = pytest.mark.django_db(transaction=True)
 LEAF = ("plants", "0039_forecast_updates")
+RELEASE_MIGRATION = importlib.import_module("pyracast.plants.migrations.0039_forecast_updates")
 
 
 @contextmanager
@@ -45,7 +51,7 @@ def test_release_stamps_only_approved_active_plants_once() -> None:
         db = connections[alias]
         before = [
             ("plants", "0038_plant_forecast_interval"),
-            ("incidents", "0012_open_loss_answer"),
+            ("incidents", "0013_expected_return_on"),
         ]
         executor = MigrationExecutor(db)
         executor.migrate(before)
@@ -109,7 +115,7 @@ def test_release_stamps_only_approved_active_plants_once() -> None:
         assert not ForecastUpdateState.objects.using(alias).exists()
 
 
-def test_release_reconciles_a_saved_return_without_another_edit(
+def test_release_reconciles_a_saved_return_and_settles_after_mid_year_interruption(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     changed = replay_plant(monkeypatch, settings, label="returned")
@@ -121,17 +127,73 @@ def test_release_reconciles_a_saved_return_without_another_edit(
     )
     changed.morning()
     unchanged.morning()
+    template = changed.issue_on(FIRST)
+    MethodIssue.objects.bulk_create(
+        [
+            MethodIssue(
+                plant=changed.plant,
+                configuration=template.configuration,
+                capacity=template.capacity,
+                facts=template.facts,
+                version=template.version,
+                slot_at=LIVE_SLOT - timedelta(days=offset + 1),
+                reference_at=LIVE_SLOT - timedelta(days=offset + 1),
+                target_date=LIVE_SLOT.date() - timedelta(days=offset),
+                cutoff_at=LIVE_SLOT - timedelta(days=offset + 1) + timedelta(hours=6),
+                issued_at=LIVE_SLOT - timedelta(days=offset + 1),
+                mode="paid",
+                origin=template.origin,
+                status=template.status,
+                inputs={
+                    **template.inputs,
+                    "target_days": [(LIVE_SLOT.date() - timedelta(days=offset)).isoformat()],
+                    "incident_revision_ids": [],
+                },
+                diagnostics=template.diagnostics,
+                payloads=template.payloads,
+                outage_scenarios=template.outage_scenarios,
+                steps=template.steps,
+                stages=template.stages,
+            )
+            for offset in range(1, 366)
+        ]
+    )
     now = LIVE_SLOT + 2 * HOUR
     changed.cancel(loss, now)
-    db = connections["default"]
-    with transaction.atomic():
-        MigrationExecutor(db).migrate([("plants", "0038_plant_forecast_interval")])
-        MigrationExecutor(db).migrate([LEAF])
+    Plant.objects.update(forecast_updates_dirty_since=None, forecast_update_progress=None)
+    with connections["default"].schema_editor() as editor:
+        RELEASE_MIGRATION.mark_existing_forecasts(django_apps, editor)
     assert Plant.objects.filter(forecast_updates_dirty_since=now).count() == 2
-    reconcile_forecast_updates(now)
-    assert not Plant.objects.filter(forecast_updates_dirty_since__isnull=False).exists()
+    assert not ForecastUpdateState.objects.exists()
+
+    for _ in range(6):
+        assert reconcile_forecast_updates(now)
+    unchanged.plant.refresh_from_db()
+    changed.plant.refresh_from_db()
+    assert unchanged.plant.forecast_updates_dirty_since is None
     assert not ForecastUpdateState.objects.filter(plant=unchanged.plant).exists()
-    states = ForecastUpdateState.objects.order_by("priority_band", "-focus_date")
+    assert changed.plant.forecast_updates_dirty_since == now
+    assert changed.plant.forecast_update_progress is not None
+    mid_progress = dict(changed.plant.forecast_update_progress)
+
+    # Interruption half-way through the year: dropped connection and spent budget keep progress.
+    connections["default"].close()
+    clock = iter((0.0, 2.0))
+    with patch.object(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: next(clock))):
+        assert not reconcile_forecast_updates(now)
+    changed.plant.refresh_from_db()
+    assert changed.plant.forecast_updates_dirty_since == now
+    assert changed.plant.forecast_update_progress == mid_progress
+
+    for _ in range(10):
+        if not reconcile_forecast_updates(now):
+            break
+    assert not Plant.objects.filter(forecast_updates_dirty_since__isnull=False).exists()
+    changed.plant.refresh_from_db()
+    assert changed.plant.forecast_update_progress is None
+    assert not ForecastUpdateState.objects.filter(plant=unchanged.plant).exists()
+    states = list(ForecastUpdateState.objects.order_by("priority_band", "-focus_date"))
+    assert states
     assert states[0].priority_band == 0
     for state in states:
         deliver_forecast_update(state.pk, bypass_admission=True)
