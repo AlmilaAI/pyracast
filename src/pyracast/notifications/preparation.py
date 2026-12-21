@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from django.db import DatabaseError
+from django.db import DatabaseError, close_old_connections
 from django.db.models import Q
 from django.utils import translation
 from django.utils.translation import pgettext
@@ -403,7 +403,18 @@ def precompute_production(delivery: NotificationDelivery, now: datetime) -> Prod
         )
         return {key: stored}
     pinned = pinned_days(plant_id, [key])[key]
-    latest = safe_latest_usable_production_day(pinned.issue, pinned.version)
+    try:
+        latest = safe_latest_usable_production_day(pinned.issue, pinned.version)
+    except DatabaseError as error:
+        log_failure(
+            logger,
+            "notification_production_read_failed",
+            error,
+            delivery_id=delivery.pk,
+            issue_id=pinned.issue.pk,
+        )
+        close_old_connections()
+        latest = None
     return {key: latest.isoformat() if latest else None}
 
 

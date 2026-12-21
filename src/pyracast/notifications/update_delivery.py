@@ -1,7 +1,8 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from typing import cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import Q
+from django.db.models import F, Q, Subquery
 
 from pyracast.background.lease import release
 from pyracast.background.retry_policy import MAIL
@@ -125,7 +126,41 @@ def skip_update(row: NotificationDelivery, reason: str, error: str = "") -> None
     row.save()
 
 
-def close_update(row: NotificationDelivery) -> None:
+def _regular_coverage_outcome(row: NotificationDelivery, cutoff: datetime, now: datetime) -> str:
+    predecessor_id = cast(int, row.predecessor_id)
+    target_date = cast(date, row.target_date)
+    predecessor_marker = Subquery(
+        NotificationDelivery.objects.filter(pk=predecessor_id).values("transmit_started_at")[:1]
+    )
+    statuses = set(
+        NotificationDelivery.objects.filter(
+            schedule_id=row.schedule_id,
+            region_revision=row.region_revision,
+            gate="",
+            snapshot_id__isnull=True,
+            method_issue__target_date=target_date,
+            forecast_complete=True,
+            prepared_at__gt=row.source_changed_at,
+            transmit_started_at__lte=cutoff,
+        )
+        .filter(Q(status=Status.SENT) | Q(status=Status.SENDING, lease_expires_at__gt=now))
+        .exclude(pk=predecessor_id)
+        .annotate(predecessor_marker=predecessor_marker)
+        .filter(
+            Q(predecessor_marker__isnull=True)
+            | Q(transmit_started_at__gt=F("predecessor_marker"))
+            | Q(transmit_started_at=F("predecessor_marker"), pk__gt=predecessor_id)
+        )
+        .values_list("status", flat=True)
+    )
+    if Status.SENT in statuses:
+        return "sent"
+    if Status.SENDING in statuses:
+        return "sending"
+    return ""
+
+
+def close_update(row: NotificationDelivery, now: datetime) -> None:
     if row.update_decision_reason in PARKED:
         skip_update(row, row.update_decision_reason)
         return
@@ -141,6 +176,12 @@ def close_update(row: NotificationDelivery) -> None:
         return
     if not row.schedule.enabled:
         skip_update(row, "", Error.CANCELLED_BY_SETTINGS_CHANGE)
+        return
+    outcome = _regular_coverage_outcome(row, cutoff, now)
+    if outcome == "sent":
+        skip_update(row, Reason.COVERED_BY_REGULAR_SLOT)
+        return
+    if outcome == "sending":
         return
     skip_update(row, Reason.CUTOFF_PASSED, Error.MISSED_SCHEDULE)
 
@@ -231,15 +272,12 @@ def reconcile_delivery(
         and now < row.available_at <= window.cutoff_at
     )
     changed = assessment.changed_at
-    if not new and delivery_closed(row, now):
-        close_update(row)
-        return False
     if changed is None and not new:
         if not backoff:
             _park(row, anchor, assessment.reason, window, limit)
         return False
 
-    source = changed or window.cutoff_at
+    source = changed or now
     due = update_due_at(window, source)
     safe = last_safe_dispatch_at(window)
     if advanced or row.scheduled_for != due:
@@ -247,19 +285,17 @@ def reconcile_delivery(
     row.scheduled_for = due
     row.preparation_deadline = min(due + PREPARATION_GRACE, safe)
     row.source_changed_at = source
-    row.predecessor = anchor
     if restored:
+        row.predecessor = anchor
         skip_update(row, Reason.RESTORED)
         return False
     if assessment.reason:
-        skip_update(row, assessment.reason)
+        _park(row, anchor, assessment.reason, window, limit)
         return False
+    row.predecessor = anchor
     if (new or advanced or parked) and not can_open_gate_send(window, source, now):
         row.available_at = now
-        if source > safe:
-            skip_update(row, Reason.AFTER_LAST_SAFE_DISPATCH)
-        else:
-            close_update(row)
+        skip_update(row, Reason.AFTER_LAST_SAFE_DISPATCH)
         return False
     coverage = regular_slot_coverage(row.schedule, rows, window, now)
     row.update_decision_reason, available = coverage or ("", due)

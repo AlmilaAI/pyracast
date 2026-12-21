@@ -780,6 +780,8 @@ def test_downtime_classifies_a_missed_edit_and_ignores_changes_in_the_gap(mornin
     m.publish(NINE - HOUR)
     m.sent()
     m.publish(SLOT, 45)
+    opened = m.update(SLOT)
+    assert opened.source_changed_at == SLOT
     m.publish(SALE + MINUTE, 40)
     row = m.update(SALE + 5 * MINUTE)
     assert row.last_error == "missed_schedule"
@@ -787,6 +789,16 @@ def test_downtime_classifies_a_missed_edit_and_ignores_changes_in_the_gap(mornin
     plan = m.update(SALE + 5 * MINUTE, "plan")
     assert plan.scheduled_for == SALE + 16 * MINUTE
     assert process_notification(plan.pk, plan.scheduled_for)
+
+    unopened = _plant(m.patch, label="unopened")
+    unopened.publish(NINE - HOUR)
+    unopened.sent()
+    unopened.publish(SLOT, 45)
+    unopened.publish(SALE + MINUTE, 40)
+    plan_only = unopened.update(SALE + 5 * MINUTE, "plan")
+    assert not Delivery.objects.filter(schedule=unopened.schedule, gate="sale").exists()
+    assert plan_only.scheduled_for == SALE + 16 * MINUTE
+    assert process_notification(plan_only.pk, plan_only.scheduled_for)
 
 
 def test_recovery_on_either_side_of_the_marker_and_a_late_confirmation(transport: Morning) -> None:
@@ -881,6 +893,12 @@ def test_unknown_legacy_evidence_blocks_and_empty_lists_never_receive_updates(
         tomorrow_overlay_revision_ids=None, tomorrow_served_minutes=None
     )
     m.publish(SLOT, 45)
+    parked = m.update(SLOT)
+    assert (parked.status, parked.update_decision_reason) == (
+        "pending",
+        "uncomparable_predecessor",
+    )
+    assert parked.available_at > SALE
     skipped = m.update(SALE + SECOND)
     assert (skipped.status, skipped.update_decision_reason) == (
         "skipped",

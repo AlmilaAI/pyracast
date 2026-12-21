@@ -401,25 +401,19 @@ def test_overlapping_dispatchers_close_the_same_missed_update_once(
     assert row.attempts == 0
 
 
-def test_a_dispatcher_after_cutoff_closes_a_row_created_during_its_read(
-    site: tuple[System, PlantMethodFacts], monkeypatch: pytest.MonkeyPatch
+def test_a_dispatcher_after_cutoff_skips_unopened_gate_and_closes_later_open_row(
+    site: tuple[System, PlantMethodFacts],
 ) -> None:
     _, facts = site
     (pk,) = enqueue_due(SLOT)
     assert process_notification(pk, SLOT)
     issue(facts, TOMORROW, EDIT, 40)
     late = gate_cutoff(MarketGate.SALE, TOMORROW) + MINUTE
+    assert enqueue_due(late) == [pk]
+    assert not Delivery.objects.filter(gate="sale").exists()
 
-    def compete() -> None:
-        enqueue_due(EDIT)
-
-    _race_before_region_lock(
-        monkeypatch,
-        "get",
-        lambda: enqueue_due(late),
-        compete,
-        lock_model=Tenant,
-    )
+    enqueue_due(EDIT)
+    enqueue_due(late + MINUTE)
     row = Delivery.objects.get(gate="sale")
     assert (row.status, row.last_error) == ("skipped", "missed_schedule")
     assert row.attempts == 0
@@ -623,7 +617,15 @@ def test_unknown_predecessor_evidence_blocks_even_before_the_deadline(
     Delivery.objects.filter(pk=pk).update(tomorrow_served_minutes=None)
     issue(facts, TOMORROW, EDIT, 30)
     assert enqueue_due(DUE) == [pk]
-    assert not Delivery.objects.exclude(gate="").exists()
+    row = Delivery.objects.get(gate="sale")
+    assert (row.status, row.update_decision_reason, row.last_error) == (
+        "pending",
+        "uncomparable_predecessor",
+        "",
+    )
+    assert row.available_at > gate_cutoff(MarketGate.SALE, TOMORROW)
+    assert not process_notification(row.pk, DUE)
+    assert len(mail.outbox) == 1
 
 
 def test_a_stop_across_the_repeated_hour_shows_both_offsets_in_each_body(
@@ -1572,3 +1574,29 @@ def test_update_sweep_bounds_both_sent_branches_and_skips_closed_gates(
     assert '"plants_methodissue"' not in after_delivery_sql[0]
     assert not any('FROM "plants_plant"' in q["sql"] for q in after_queries)
     assert not any('FROM "incidents_incidentrevision"' in q["sql"] for q in after_queries)
+
+
+def test_non_contention_database_error_in_update_sweep_re_raises_and_backs_off(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, facts = site
+    (pk,) = enqueue_due(SLOT)
+    assert process_notification(pk, SLOT)
+    cutoff = gate_cutoff(MarketGate.SALE, TOMORROW)
+    at_1224 = cutoff - MINUTE
+    issue(facts, TOMORROW, at_1224 - 5 * MINUTE, 40)
+    monkeypatch.setattr(timezone, "now", lambda: at_1224)
+
+    def db_drop(*args: Any, **kwargs: Any) -> bool:
+        raise OperationalError("connection closed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(update_schedule, "reconcile_delivery", db_drop)
+        with pytest.raises(ItemsFailedError):
+            enqueue_due(at_1224)
+
+    # Past last_safe_dispatch_at - RECHECK, normal 15-minute backoff applies (not retried at +30s).
+    monkeypatch.setattr(timezone, "now", lambda: at_1224 + timedelta(seconds=30))
+    assert enqueue_due(at_1224 + timedelta(seconds=30)) == [pk]
+    assert not Delivery.objects.filter(gate="sale").exists()

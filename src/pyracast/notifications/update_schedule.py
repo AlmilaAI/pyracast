@@ -1,8 +1,10 @@
 import logging
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import F, Q
+from psycopg.errors import DeadlockDetected, LockNotAvailable
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
@@ -24,7 +26,7 @@ from .models import (
     ReminderSchedule,
 )
 from .operations import recipient_limit
-from .send_window import delivery_closed
+from .send_window import RECHECK, delivery_closed, last_safe_dispatch_at
 from .update_assessment import (
     Assessment,
     UpdateAssessmentKey,
@@ -44,6 +46,33 @@ _update_deferrals = Deferrals(BACK_OFF)
 _not_material_memo: dict[tuple[int, date, str], UpdateAssessmentKey] = {}
 
 
+def _run_unless_contended[T](
+    action: Callable[[], T],
+    *,
+    event: str,
+    **fields: object,
+) -> T | None:
+    try:
+        return action()
+    except DatabaseError as error:
+        if not isinstance(error.__cause__, LockNotAvailable | DeadlockDetected):
+            raise
+        names = "".join(f" {name}=%s" for name in fields)
+        logger.warning(
+            f"{event}{names} error_type=%s",
+            *fields.values(),
+            type(error.__cause__).__name__,
+        )
+        return None
+
+
+def _back_off_until(windows: list[GateWindow], now: datetime) -> datetime:
+    targets = [
+        target for window in windows if (target := last_safe_dispatch_at(window) - RECHECK) > now
+    ]
+    return min([now + BACK_OFF, *targets])
+
+
 def _plan_assessment(
     schedule: ReminderSchedule,
     window: GateWindow,
@@ -59,12 +88,9 @@ def _plan_assessment(
     if existing is None and (evidence.unchanged() or _not_material_memo.get(key) == evidence.key):
         return None
     assessment = update_assessment.compare_tomorrow_figure(evidence)
-    if existing is None and assessment.changed_at is None:
-        if not assessment.reason:
-            _not_material_memo[key] = assessment.key
-            return None
-        if now <= window.cutoff_at:
-            return None
+    if existing is None and assessment.changed_at is None and not assessment.reason:
+        _not_material_memo[key] = assessment.key
+        return None
     return assessment
 
 
@@ -80,77 +106,92 @@ def _reconcile_gate(
     assessment = _plan_assessment(schedule, window, existing, now)
     if assessment is None and not stale_open:
         return None
-    with transaction.atomic():
-        Tenant.objects.select_for_update().get(pk=schedule.region.tenant_id)
-        limit = recipient_limit(lock=True)
-        region = (
-            Region.objects.active()
-            .filter(approved_at_current_revision(), pk=schedule.region_id)
-            .select_for_update()
-            .first()
-        )
-        current = ReminderSchedule.objects.filter(pk=schedule.pk, enabled=True).first()
-        if not current or not region:
-            return None
-        current.region = region
-        rows = locked_deliveries(day_deliveries(current, window.target_date))
-        for stale in rows:
-            if (
-                stale.gate == window.gate
-                and stale.status in WAITING
-                and stale.region_revision != region.approved_revision
-            ):
-                skip_update(stale, "", Error.SCHEDULE_OR_AUTHORITY_CHANGED)
-        if assessment is None:
-            return None
-        row = next(
-            (
-                r
-                for r in rows
-                if r.gate == window.gate and r.region_revision == region.approved_revision
-            ),
-            None,
-        )
-        if row and (
-            row.status not in WAITING or (row.source_changed_at and row.source_changed_at > now)
-        ):
-            return None
-        live = current_assessment_key(current, window, now)
-        if live is None or live.key != assessment.key:
-            return None
-        if row is None:
-            row = Delivery(
-                schedule=current,
-                region_revision=assessment.key.region_revision,
-                language=current.language,
-                gate=window.gate,
-                target_date=window.target_date,
-                cutoff_at=window.cutoff_at,
-                available_at=now,
+
+    def apply() -> int | None:
+        with transaction.atomic():
+            Tenant.objects.select_for_update().get(pk=schedule.region.tenant_id)
+            limit = recipient_limit(lock=True)
+            region = (
+                Region.objects.active()
+                .filter(approved_at_current_revision(), pk=schedule.region_id)
+                .select_for_update()
+                .first()
             )
-        restored = cutoff is not None and window.window_start <= cutoff
-        ready = reconcile_delivery(row, rows, assessment, now, limit, restored=restored)
-        return row.pk if ready else None
+            current = ReminderSchedule.objects.filter(pk=schedule.pk, enabled=True).first()
+            if not current or not region:
+                return None
+            current.region = region
+            rows = locked_deliveries(day_deliveries(current, window.target_date))
+            for stale in rows:
+                if (
+                    stale.gate == window.gate
+                    and stale.status in WAITING
+                    and stale.region_revision != region.approved_revision
+                ):
+                    skip_update(stale, "", Error.SCHEDULE_OR_AUTHORITY_CHANGED)
+            if assessment is None:
+                return None
+            row = next(
+                (
+                    r
+                    for r in rows
+                    if r.gate == window.gate and r.region_revision == region.approved_revision
+                ),
+                None,
+            )
+            if row and (
+                row.status not in WAITING or (row.source_changed_at and row.source_changed_at > now)
+            ):
+                return None
+            live = current_assessment_key(current, window, now)
+            if live is None or live.key != assessment.key:
+                return None
+            if row is None:
+                row = Delivery(
+                    schedule=current,
+                    region_revision=assessment.key.region_revision,
+                    language=current.language,
+                    gate=window.gate,
+                    target_date=window.target_date,
+                    cutoff_at=window.cutoff_at,
+                    available_at=now,
+                )
+            restored = cutoff is not None and window.window_start <= cutoff
+            ready = reconcile_delivery(row, rows, assessment, now, limit, restored=restored)
+            return row.pk if ready else None
+
+    return _run_unless_contended(
+        apply,
+        event="notification_update_schedule_contended",
+        schedule_id=schedule.pk,
+        gate=window.gate,
+    )
 
 
 def _close_expired_rows(candidates: list[Delivery], now: datetime) -> None:
     for candidate in candidates:
         if not delivery_closed(candidate, now):
             continue
-        with transaction.atomic():
-            region = candidate.schedule.region
-            Tenant.objects.select_for_update().filter(pk=region.tenant_id).first()
-            recipient_limit(lock=True)
-            Region.objects.select_for_update().filter(pk=region.pk).first()
-            row = (
-                Delivery.objects.filter(pk=candidate.pk, status__in=WAITING)
-                .select_related("schedule__region")
-                .defer("prepared_message")
-                .select_for_update(of=("self",))
-                .first()
-            )
-            if row and delivery_closed(row, now):
-                close_update(row)
+
+        def close(target: Delivery = candidate) -> None:
+            with transaction.atomic():
+                region = target.schedule.region
+                Tenant.objects.select_for_update().filter(pk=region.tenant_id).first()
+                recipient_limit(lock=True)
+                Region.objects.select_for_update().filter(pk=region.pk).first()
+                row = (
+                    Delivery.objects.filter(pk=target.pk, status__in=WAITING)
+                    .select_related("schedule__region")
+                    .defer("prepared_message")
+                    .select_for_update(of=("self",))
+                    .first()
+                )
+                if row and delivery_closed(row, now):
+                    close_update(row, now)
+
+        _run_unless_contended(
+            close, event="notification_update_close_contended", delivery_id=candidate.pk
+        )
 
 
 def enqueue_updates(
@@ -166,23 +207,23 @@ def enqueue_updates(
         for s in schedules
         if s.pk not in excluded and s.region.approved_revision is not None
     }
+    windows = [gate_window(gate, day) for gate in MarketGate]
+    active_windows = [w for w in windows if w.window_start <= now <= w.cutoff_at]
     expired = Q(status__in=WAITING, cutoff_at__isnull=False) & (
         Q(cutoff_at__lt=now)
         | (~Q(schedule__region__timezone=MARKET_ZONE.key) & Q(target_date__lte=day))
     )
     query = expired
-    if candidates:
+    if candidates and active_windows:
         query |= (
             approved_at_current_revision("schedule__region__")
-            & (
-                Q(method_issue__target_date=day)
-                | Q(method_issue__isnull=True, scheduled_for__gte=now - timedelta(days=2))
-            )
+            & (Q(method_issue__target_date=day) | Q(method_issue__isnull=True))
             & Q(
                 schedule_id__in=candidates,
                 gate="",
                 snapshot_id__isnull=True,
                 status=Status.SENT,
+                scheduled_for__gte=now - timedelta(days=2),
                 region_revision=F("schedule__region__approved_revision"),
                 schedule__region_id__in=Plant.objects.active().values("region_id"),
             )
@@ -218,23 +259,21 @@ def enqueue_updates(
             existing[(r.schedule_id, r.gate)] = r
         elif r.status in WAITING:
             stale_open.add((r.schedule_id, r.gate))
-    windows = [gate_window(gate, day) for gate in MarketGate]
 
     def reconcile(schedule: ReminderSchedule) -> list[int]:
         due = []
-        for window in windows:
-            if now >= window.window_start:
-                gate_key = (schedule.pk, window.gate)
-                pk = _reconcile_gate(
-                    schedule,
-                    window,
-                    existing.get(gate_key),
-                    now,
-                    cutoff,
-                    stale_open=gate_key in stale_open,
-                )
-                if pk is not None:
-                    due.append(pk)
+        for window in active_windows:
+            gate_key = (schedule.pk, window.gate)
+            pk = _reconcile_gate(
+                schedule,
+                window,
+                existing.get(gate_key),
+                now,
+                cutoff,
+                stale_open=gate_key in stale_open,
+            )
+            if pk is not None:
+                due.append(pk)
         return due
 
     groups = isolate(
@@ -243,6 +282,8 @@ def enqueue_updates(
         logger=logger,
         event="notification_update_schedule_failed",
         name=lambda s: f"schedule:{s.pk}",
-        back_off=lambda s: _update_deferrals.defer(s.pk, now),
+        back_off=lambda s: _update_deferrals.defer(
+            s.pk, now, until=_back_off_until(active_windows, now)
+        ),
     )
     return [pk for group in groups for pk in group]

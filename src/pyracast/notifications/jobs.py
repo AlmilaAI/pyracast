@@ -428,7 +428,7 @@ def _claim_assessed(
                 _recover_interrupted(delivery, now)
             return None
         if delivery.is_update and delivery.status in WAITING and delivery_closed(delivery, now):
-            close_update(delivery)
+            close_update(delivery, now)
             return None
         if delivery.status not in WAITING or delivery.available_at > now:
             return None

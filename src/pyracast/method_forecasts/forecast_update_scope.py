@@ -752,12 +752,15 @@ def change_introducing_time(
     history_start, _ = local_day_bounds(first, zone)
     last_start, target_end = local_day_bounds(max(days), zone)
     meter_end = recorded_meter_window_end(issue.reference_at, issue.inputs, days, zone)
-    all_revisions = plant_incident_revisions(issue.plant_id, max(cutoff, version.committed_at))
+    effective_cutoff = min(cutoff, version.committed_at)
+    all_revisions = plant_incident_revisions(issue.plant_id, version.committed_at)
     revisions_by_pk = {rev.pk: rev for revs in all_revisions.values() for rev in revs}
     revisions: dict[int, IncidentEvidence] = {}
     inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]] = {
         inc_id: [
-            (rev.revision, rev.created_at, _snapshot_forecast_fields(rev.snapshot)) for rev in revs
+            (rev.revision, rev.created_at, _snapshot_forecast_fields(rev.snapshot))
+            for rev in revs
+            if rev.created_at <= effective_cutoff
         ]
         for inc_id, revs in all_revisions.items()
     }
@@ -776,7 +779,7 @@ def change_introducing_time(
 
     return _target_due_since(
         issue.plant_id,
-        cutoff=min(cutoff, version.committed_at),
+        cutoff=effective_cutoff,
         baseline_cap_rev=(baseline or issue).capacity.revision,
         current_cap_rev=version.capacity.revision,
         baseline_incidents=incidents(baseline),

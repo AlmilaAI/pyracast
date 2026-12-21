@@ -139,8 +139,8 @@ class Deferrals:
         self._until = {key: until for key, until in self._until.items() if until > now}
         return list(self._until)
 
-    def defer(self, key: int, now: datetime) -> None:
-        self._until[key] = now + self._delay
+    def defer(self, key: int, now: datetime, *, until: datetime | None = None) -> None:
+        self._until[key] = now + self._delay if until is None else until
 
 
 def broker_read[T](broker: RabbitmqBroker, read: Callable[[RabbitmqBroker], T]) -> T:

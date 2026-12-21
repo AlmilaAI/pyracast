@@ -185,12 +185,12 @@ def _hourly_rows(
         hours = hours[positive[0] : positive[-1] + 1]
     for item in hours:
         value = interval_value(item, shown)
-        if value is None:
-            continue
         entries.append(
             (
                 item.start.astimezone(zone),
-                energy_number(value, scale=units.scale, decimals=units.hourly_decimals),
+                "—"
+                if value is None
+                else energy_number(value, scale=units.scale, decimals=units.hourly_decimals),
             )
         )
     clocks = [local.strftime("%H:%M") for local, _ in entries]

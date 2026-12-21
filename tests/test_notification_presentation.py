@@ -872,12 +872,12 @@ def test_incomplete_hour_between_positive_hours_shows_dash_in_text_and_html(
 ) -> None:
     middle = interval(1, None, 0.5 if partial_middle else 0)
     if partial_middle:
-        middle["partial_energy_mwh"] = 1.25
+        middle["partial_energy_mwh"] = 0.75
     tomorrow: dict[str, object] = {
         "intervals": [interval(0, 2.5), middle, interval(2, 1.5)],
         "daylight": {
             "energy_mwh": None,
-            "partial_energy_mwh": 5.25 if partial_middle else 4.0,
+            "partial_energy_mwh": 4.75 if partial_middle else 4.0,
             "energy_kwh_m2": None,
             "partial_energy_kwh_m2": 4.0,
             "coverage_fraction": 2 / 3,
@@ -891,7 +891,7 @@ def test_incomplete_hour_between_positive_hours_shows_dash_in_text_and_html(
     last_val = "1,500" if language == "tr" else "1.500"
     assert f"11:00  {first_val}\n12:00  —\n13:00  {last_val}" in message["body"]
     assert re.search(r">12:00</td>\s*<td[^>]*>—</td>", message["html"]) is not None
-    assert "1.25" not in message["body"]
-    assert "1,25" not in message["body"]
-    assert "1.25" not in message["html"]
-    assert "1,25" not in message["html"]
+    assert "0.75" not in message["body"]
+    assert "0,75" not in message["body"]
+    assert "0.75" not in message["html"]
+    assert "0,75" not in message["html"]
