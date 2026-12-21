@@ -2853,3 +2853,61 @@ test("outages tab hides empty CSV download, keeps heading sr-only, merges partia
             .getByRole("button", { name: "Close", exact: true }),
     ).toBeVisible();
 });
+
+test("outage card toggles cancel disclosure closed and validates resolution end time", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const createForm = page.getByRole("region", { name: "Report outage" });
+    await createForm.getByLabel("Title").fill("Inverter trip");
+    await createForm
+        .getByLabel("Start", { exact: true })
+        .fill("2026-11-11T11:00");
+    await createForm.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Inverter trip", exact: true }),
+    ).toBeVisible();
+
+    const card = page.locator(`#outage-${state.incident()!.id}`);
+    const cancelSummary = card.locator("details > summary");
+    await cancelSummary.click();
+    await expect(
+        card.getByRole("button", {
+            name: "Mark as entered in error",
+            exact: true,
+        }),
+    ).toBeVisible();
+    await cancelSummary.click();
+    await expect(
+        card.getByRole("button", {
+            name: "Mark as entered in error",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+
+    await card.getByRole("button", { name: "End outage", exact: true }).click();
+    const resolveForm = card.locator("form");
+    const endedInput = resolveForm.getByLabel("End", { exact: true });
+    await resolveForm.evaluate((form: HTMLFormElement) => {
+        form.noValidate = true;
+    });
+    await endedInput.fill("");
+    await resolveForm
+        .getByRole("button", { name: "End outage", exact: true })
+        .click();
+    await expect(card.locator(".notice.error")).toContainText(
+        "Choose the end time.",
+    );
+
+    await endedInput.fill("2026-11-11T09:00");
+    await resolveForm
+        .getByRole("button", { name: "End outage", exact: true })
+        .click();
+    await expect(card.locator(".notice.error")).toContainText(
+        "Choose an end after the start.",
+    );
+});

@@ -738,3 +738,74 @@ test("quarter forecast handles all-zero days without explicit bounds and estimat
         section.getByText("— means no value.", { exact: true }),
     ).toBeVisible();
 });
+
+test("a quarter-hour forecast hour missing a 15-minute slot fills the gap as missing", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
+            json: answer("PlantForecastOutput", {
+                date: "2026-11-11",
+                timezone: "Europe/Istanbul",
+                freshness: "fresh",
+                issue: {
+                    slot_at: "2026-11-11T05:00:00Z",
+                    issued_at: "2026-11-11T05:00:00Z",
+                },
+                result: {
+                    start: "2026-11-10T21:00:00.000Z",
+                    end: "2026-11-11T21:00:00.000Z",
+                    complete: false,
+                    resolution_minutes: 15,
+                    energy_mwh: null,
+                    coverage_fraction: 0.75,
+                    quality_flags: [],
+                    daylight: {
+                        status: "normal",
+                        complete: false,
+                        energy_mwh: null,
+                        coverage_fraction: 0.75,
+                        windows: [],
+                    },
+                    intervals: [
+                        {
+                            start: "2026-11-11T05:00:00.000Z",
+                            end: "2026-11-11T05:15:00.000Z",
+                            energy_mwh: 0.5,
+                            mean_power_mw: 2,
+                            quality_flags: [],
+                        },
+                        {
+                            start: "2026-11-11T05:15:00.000Z",
+                            end: "2026-11-11T05:30:00.000Z",
+                            energy_mwh: 0.5,
+                            mean_power_mw: 2,
+                            quality_flags: [],
+                        },
+                        {
+                            start: "2026-11-11T05:45:00.000Z",
+                            end: "2026-11-11T06:00:00.000Z",
+                            energy_mwh: 0.5,
+                            mean_power_mw: 2,
+                            quality_flags: [],
+                        },
+                    ],
+                },
+                retrospective: null,
+                outage_scenario: null,
+            }),
+        }),
+    );
+
+    await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-11");
+    const section = page.locator(".interval-section");
+    const hourRow = section.locator("tr.forecast-hour-row", {
+        hasText: /08:00.09:00/,
+    });
+    await expect(hourRow.locator(".interval-value")).toHaveText("—");
+    const missingQuarter = section.locator("tr.forecast-quarter-row", {
+        hasText: /08:30.08:45/,
+    });
+    await expect(missingQuarter.locator(".interval-value")).toHaveText("—");
+});

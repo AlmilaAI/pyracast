@@ -923,3 +923,73 @@ test("upload validation, conflict reporting and terminal import statuses render 
         await expect(statusLine).toContainText(expected);
     }
 });
+
+test("refused rows CSV download recovers from errors and works when browser storage is blocked", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        Object.defineProperty(Storage.prototype, "getItem", {
+            configurable: true,
+            value: () => {
+                throw new Error("storage blocked");
+            },
+        });
+    });
+    await signIn(page, { language: "en" });
+    await serveProduction(page, [{ can_edit: true }]);
+
+    let downloadAttempts = 0;
+    const csvContent =
+        "sheet,row,timestamp,raw_value,reason_code,reason\r\nCSV,2,2026-11-10T08:00,?,unreadable_value,unreadable value\r\n";
+    await page.route("**/production/imports/**", (route) => {
+        if (route.request().url().endsWith("/refused.csv")) {
+            downloadAttempts += 1;
+            if (downloadAttempts === 1)
+                return route.fulfill({
+                    status: 500,
+                    json: { code: "server_error", message: "Download failed." },
+                });
+            return route.fulfill({
+                status: 200,
+                contentType: "text/csv; charset=utf-8",
+                body: csvContent,
+            });
+        }
+        return route.fulfill({
+            json: {
+                active: null,
+                latest: {
+                    id: 77,
+                    status: "succeeded",
+                    file_name: "history.csv",
+                    display_units: licensed100MwUnits,
+                    has_refused_csv: true,
+                    review: {},
+                    progress: {
+                        written: 120,
+                        unchanged: 0,
+                        refused: 1,
+                        refused_by_reason: { unreadable_value: 1 },
+                    },
+                },
+            },
+        });
+    });
+
+    await openPlant(page, "Production");
+    const panel = page.locator("#production-import");
+    const downloadButton = panel.getByRole("button", {
+        name: "Download refused rows (CSV)",
+        exact: true,
+    });
+    await expect(downloadButton).toBeVisible();
+
+    await downloadButton.click();
+    await expect(panel.locator(".notice.error")).toContainText(
+        "Download failed.",
+    );
+
+    const download = page.waitForEvent("download");
+    await downloadButton.click();
+    expect((await download).suggestedFilename()).toBe("refused.csv");
+});

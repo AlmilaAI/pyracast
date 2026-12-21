@@ -5423,3 +5423,478 @@ test("quarter-hour production table renders outage, curtailed, provisional, inco
         .click();
     await expect(h08Row).toContainText("1 staged");
 });
+
+test("direct grouped removal handles preview error, commit refusal, unconfirmed network drop, orphaned poll failure and confirmation", async ({
+    page,
+}) => {
+    await mockApi(page);
+    const date = "2026-11-09";
+    const at = (clock: string) => `${date}T${clock}:00+03:00`;
+    const slots = [
+        ["08:00", "08:15", 301],
+        ["08:15", "08:30", 302],
+        ["08:30", "08:45", 303],
+        ["08:45", "09:00", 304],
+    ] as const;
+
+    let restored = false;
+    let lockedByOther = false;
+    let historyReads = 0;
+    await page.route("**/api/**/production/?*", (route) => {
+        historyReads += 1;
+        return route.fulfill({
+            json: {
+                plant_id: 11,
+                configuration_id: 31,
+                timezone: "Europe/Istanbul",
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                days: [
+                    {
+                        date,
+                        available_count: restored ? 1 : 4,
+                        recorded_count: restored ? 1 : 4,
+                        missing_count: 0,
+                        complete: true,
+                        total_mwh: restored ? 1.8 : 1.0,
+                        daylight_windows: [
+                            { starts_at: at("08:00"), ends_at: at("09:00") },
+                        ],
+                    },
+                ],
+                intervals: restored
+                    ? [
+                          {
+                              starts_at: at("08:00"),
+                              ends_at: at("09:00"),
+                              effective: {
+                                  energy_mwh: 1.8,
+                                  quality: "valid",
+                                  source: "meter",
+                                  source_kind: "settlement_injection",
+                                  provisional: false,
+                                  aggregated: false,
+                              },
+                              observation: null,
+                              revision_id: null,
+                              provider_originals: [
+                                  {
+                                      starts_at: at("08:00"),
+                                      ends_at: at("09:00"),
+                                      energy_mwh: 1.8,
+                                      quality: "valid",
+                                      source_kind: "settlement_injection",
+                                      provisional: false,
+                                  },
+                              ],
+                              other_basis_observations: [],
+                              can_edit: true,
+                              can_revert: false,
+                              can_propose: false,
+                              can_propose_revert: false,
+                              edit_unavailable_reason: null,
+                              proposal_unavailable_reason: null,
+                              pending_request_id: null,
+                              revert_effective: null,
+                          },
+                      ]
+                    : slots.map(([start, end, id]) => ({
+                          starts_at: at(start),
+                          ends_at: at(end),
+                          effective: {
+                              energy_mwh: 0.25,
+                              quality: "valid",
+                              source: "operator",
+                              source_kind: "manual",
+                              provisional: false,
+                              aggregated: false,
+                          },
+                          observation: {
+                              id,
+                              energy_mwh: 0.25,
+                              quality: "valid",
+                              source: "operator",
+                          },
+                          revision_id: id,
+                          provider_originals: [
+                              {
+                                  starts_at: at("08:00"),
+                                  ends_at: at("09:00"),
+                                  energy_mwh: 1.8,
+                                  quality: "valid",
+                                  source_kind: "settlement_injection",
+                                  provisional: false,
+                              },
+                          ],
+                          other_basis_observations: [],
+                          can_edit: !lockedByOther,
+                          can_revert: !lockedByOther,
+                          can_propose: false,
+                          can_propose_revert: false,
+                          edit_unavailable_reason: lockedByOther
+                              ? "workspace_readonly"
+                              : null,
+                          proposal_unavailable_reason: null,
+                          pending_request_id: null,
+                          revert_effective: {
+                              intervals: [],
+                              token: `v1:${id}`,
+                          },
+                      })),
+            },
+        });
+    });
+
+    let previewAttempt = 0;
+    await page.route("**/production/changes/preview/", (route) => {
+        previewAttempt += 1;
+        if (previewAttempt === 1)
+            return route.fulfill({
+                status: 500,
+                json: errorBody("server_error", "Preview unavailable."),
+            });
+        const body = route.request().postDataJSON() as {
+            changes: {
+                starts_at: string;
+                ends_at: string;
+                expected_revision_id: number;
+            }[];
+        };
+        return route.fulfill({
+            json: {
+                changes: body.changes.map((c) => ({
+                    starts_at: c.starts_at,
+                    ends_at: c.ends_at,
+                    revert_effective: {
+                        intervals: [
+                            {
+                                starts_at: at("08:00"),
+                                ends_at: at("09:00"),
+                                energy_mwh: 1.8,
+                                quality: "valid",
+                                source_kind: "meter",
+                                provisional: false,
+                            },
+                        ],
+                        token: `v1:grp-${c.expected_revision_id}`,
+                    },
+                })),
+            },
+        });
+    });
+
+    let commitAttempt = 0;
+    let releaseOrphanedCommit!: () => void;
+    let reachedOrphanedCommit!: () => void;
+    const orphanCommitHeld = new Promise<void>((resolve) => {
+        releaseOrphanedCommit = resolve;
+    });
+    const orphanCommitReached = new Promise<void>((resolve) => {
+        reachedOrphanedCommit = resolve;
+    });
+    await page.route("**/production/changes/", async (route) => {
+        commitAttempt += 1;
+        if (commitAttempt === 1)
+            return route.fulfill({
+                status: 409,
+                json: errorBody("conflict", "Group values changed meanwhile."),
+            });
+        if (commitAttempt === 2) return route.abort("failed");
+        if (commitAttempt === 3) {
+            reachedOrphanedCommit();
+            await orphanCommitHeld;
+            return route.fulfill({
+                status: 409,
+                json: errorBody("conflict", "Orphaned group write refused."),
+            });
+        }
+        restored = true;
+        return route.fulfill({
+            json: { created: 4, existing: 0, ids: [901, 902, 903, 904] },
+        });
+    });
+
+    await page.goto(`/app/w/1/plants/11/production/?date=${date}`);
+    await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
+    await page.getByRole("button", { name: /Edit 08:00.08:15/ }).click();
+
+    const editor = page.locator(".production-row-editor");
+    const previewButton = editor.getByRole("button", {
+        name: /^Remove all 4 entered values for 08:00.09:00$/,
+    });
+    const confirmButton = editor.getByRole("button", {
+        name: "Remove 4 values for 08:00–09:00",
+        exact: true,
+    });
+
+    // 1. Preview failure shows server error; reloading current values restores editing.
+    await previewButton.click();
+    await expect(editor).toContainText("Preview unavailable.");
+    await editor
+        .getByRole("button", { name: "Reload current values", exact: true })
+        .click();
+
+    // 2. Preview succeeds; first commit refused with 409.
+    await previewButton.click();
+    await expect(confirmButton).toBeVisible();
+    await confirmButton.click();
+    await expect(editor).toContainText("Group values changed meanwhile.");
+    await editor
+        .getByRole("button", { name: "Reload current values", exact: true })
+        .click();
+
+    // 3. Second commit drops (UnconfirmedError) and triggers a background reload.
+    const readsBeforeDrop = historyReads;
+    await previewButton.click();
+    await expect(confirmButton).toBeVisible();
+    await confirmButton.click();
+    await expect.poll(() => historyReads).toBeGreaterThan(readsBeforeDrop);
+    await editor
+        .getByRole("button", { name: "Reload current values", exact: true })
+        .click();
+
+    // 4. Third commit is orphaned by a background visibility refetch revoking access, then fails.
+    await previewButton.click();
+    await expect(confirmButton).toBeVisible();
+    await confirmButton.click();
+    await orphanCommitReached;
+    lockedByOther = true;
+    await page.clock.fastForward(5_000);
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await expect(editor).toContainText(
+        "This interval changed and can no longer be edited.",
+    );
+    releaseOrphanedCommit();
+    await expect(editor).toContainText("Orphaned group write refused.");
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // 5. Access returns; fourth commit succeeds and restores the meter reading.
+    lockedByOther = false;
+    await page.clock.fastForward(5_000);
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await page.getByRole("button", { name: /Edit 08:00.08:15/ }).click();
+    await previewButton.click();
+    await expect(confirmButton).toBeVisible();
+    await confirmButton.click();
+    await expect(editor).toHaveCount(0);
+    await expect(
+        page.locator("tr", { hasText: /08:00.09:00/ }).first(),
+    ).toContainText("1.800");
+});
+
+test("production editor validates invalid energy, confirms decimal comma and refuses configuration mismatch on stale reload", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    await mockApi(page);
+    const date = "2026-11-09";
+    let configId = 31;
+    let saves = 0;
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: {
+                plant_id: 11,
+                configuration_id: configId,
+                timezone: "Europe/Istanbul",
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                days: [
+                    {
+                        date,
+                        available_count: 1,
+                        recorded_count: 1,
+                        missing_count: 0,
+                        complete: true,
+                        total_mwh: 1.0,
+                        daylight_windows: [
+                            {
+                                starts_at: `${date}T08:00:00+03:00`,
+                                ends_at: `${date}T09:00:00+03:00`,
+                            },
+                        ],
+                    },
+                ],
+                intervals: [
+                    {
+                        starts_at: `${date}T08:00:00+03:00`,
+                        ends_at: `${date}T09:00:00+03:00`,
+                        effective: {
+                            energy_mwh: 1.0,
+                            quality: "valid",
+                            source: "meter",
+                            source_kind: "settlement_injection",
+                            provisional: false,
+                            aggregated: false,
+                        },
+                        observation: null,
+                        revision_id: 10,
+                        provider_originals: [],
+                        other_basis_observations: [],
+                        can_edit: true,
+                        can_revert: false,
+                        can_propose: false,
+                        can_propose_revert: false,
+                        edit_unavailable_reason: null,
+                        proposal_unavailable_reason: null,
+                        pending_request_id: null,
+                        revert_effective: null,
+                    },
+                ],
+            },
+        }),
+    );
+    await page.route("**/production/changes/", (route) => {
+        saves += 1;
+        return route.fulfill({
+            status: 409,
+            json: errorBody("conflict", "Value changed elsewhere."),
+        });
+    });
+
+    await page.goto(`/app/w/1/plants/11/production/?date=${date}`);
+    await page.getByRole("button", { name: /Edit 08:00.09:00/ }).click();
+    const editor = page.locator(".production-row-editor");
+    const input = editor.getByLabel(/Actual production/);
+    const saveButton = editor.getByRole("button", {
+        name: "Save",
+        exact: true,
+    });
+
+    // 1. Invalid energy text shows client validation error without posting.
+    await input.fill("not-a-number");
+    await saveButton.click();
+    await expect(editor).toContainText(
+        "Enter zero or a positive value in MWh.",
+    );
+    expect(saves).toBe(0);
+
+    // 2. Ambiguous thousands comma in English requires confirmation, then posts and hits 409 conflict.
+    await input.fill("1,234");
+    await saveButton.click();
+    await editor
+        .getByRole("button", { name: "Use 1.234 MWh", exact: true })
+        .click();
+    await saveButton.click();
+    await expect.poll(() => saves).toBe(1);
+    await expect(editor).toContainText("Value changed elsewhere.");
+
+    // 3. Reloading current values when the plant configuration changed shows update_failed.
+    configId = 99;
+    await editor
+        .getByRole("button", { name: "Reload current values", exact: true })
+        .click();
+    await expect(page.locator("main .notice.error")).toContainText(
+        "Production readings couldn't be updated.",
+    );
+});
+
+test("viewer staging validates ambiguous comma, invalid energy and excess decimals before adding to change request", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    await signIn(page, { language: "en", role: "viewer" });
+    const date = "2026-11-09";
+    await page.route("**/production-source/", (route) =>
+        route.fulfill({ json: { update_failed: false } }),
+    );
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: {
+                plant_id: 11,
+                configuration_id: 31,
+                timezone: "Europe/Istanbul",
+                start_date: date,
+                end_date: date,
+                resolution_minutes: 60,
+                days: [
+                    {
+                        date,
+                        available_count: 1,
+                        recorded_count: 1,
+                        missing_count: 0,
+                        complete: true,
+                        total_mwh: 1.0,
+                        daylight_windows: [
+                            {
+                                starts_at: `${date}T08:00:00+03:00`,
+                                ends_at: `${date}T09:00:00+03:00`,
+                            },
+                        ],
+                    },
+                ],
+                intervals: [
+                    {
+                        starts_at: `${date}T08:00:00+03:00`,
+                        ends_at: `${date}T09:00:00+03:00`,
+                        effective: {
+                            energy_mwh: 1.0,
+                            quality: "valid",
+                            source: "meter",
+                            source_kind: "settlement_injection",
+                            provisional: false,
+                            aggregated: false,
+                        },
+                        observation: null,
+                        revision_id: 10,
+                        provider_originals: [],
+                        other_basis_observations: [],
+                        can_edit: false,
+                        can_revert: false,
+                        can_propose: true,
+                        can_propose_revert: false,
+                        edit_unavailable_reason: "workspace_readonly",
+                        proposal_unavailable_reason: null,
+                        pending_request_id: null,
+                        revert_effective: null,
+                    },
+                ],
+            },
+        }),
+    );
+
+    await page.goto(`/app/w/1/plants/11/production/?date=${date}`);
+    await page.getByRole("button", { name: /Edit 08:00.09:00/ }).click();
+    const editor = page.locator(".production-row-editor");
+    const input = editor.getByLabel(/Actual production/);
+    const stageButton = editor.getByRole("button", {
+        name: "Add to change request",
+        exact: true,
+    });
+
+    // 1. Ambiguous comma triggers confirmation warning.
+    await input.fill("1,234");
+    await stageButton.click();
+    await expect(
+        editor.getByRole("button", { name: "Use 1.234 MWh", exact: true }),
+    ).toBeVisible();
+
+    // 2. Invalid text triggers invalid_energy.
+    await input.fill("abc");
+    await stageButton.click();
+    await expect(editor).toContainText(
+        "Enter zero or a positive value in MWh.",
+    );
+
+    // 3. Too many decimals triggers too_many_decimals.
+    await input.fill("1.23456");
+    await stageButton.click();
+    await expect(editor).toContainText("Enter up to 3 decimal places.");
+
+    // 4. Valid value stages cleanly.
+    await input.fill("1.25");
+    await stageButton.click();
+    await expect(editor).toHaveCount(0);
+    await expect(
+        page.getByRole("region", { name: "Change request", exact: true }),
+    ).toContainText("1.25");
+});

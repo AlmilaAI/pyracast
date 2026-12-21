@@ -1558,3 +1558,94 @@ test("a stopped whole plant shows capacity once and the earlier plan has its own
         "Without full outage",
     ]);
 });
+
+test("comparison day renders forecast basis details, assumed settings, history-from fallback and plan basis differences", async ({
+    page,
+}) => {
+    const fullBasis = {
+        panel_capacity_mwp: 90,
+        limit_mw: 70,
+        limit_kind: "export_limit" as const,
+        measurement_basis: "net_export" as const,
+        history_from: "2025-01-01",
+        history_through: "2026-10-31",
+        meter_days: 28,
+        simulated: false,
+        configuration_assumed: true,
+    };
+    const historyFromOnlyBasis = {
+        panel_capacity_mwp: 90,
+        limit_mw: null,
+        limit_kind: null,
+        measurement_basis: "ac_generation" as const,
+        history_from: "2025-01-01",
+        history_through: null,
+        meter_days: null,
+        simulated: false,
+        configuration_assumed: null,
+    };
+    const differingPlanBasis = {
+        panel_capacity_mwp: 80,
+        limit_mw: 65,
+        limit_kind: "inverter_capacity" as const,
+        measurement_basis: "net_export" as const,
+        history_from: "2025-02-01",
+        history_through: "2026-10-31",
+        meter_days: null,
+        simulated: false,
+        configuration_assumed: true,
+    };
+    const data = comparisonWithPlan(7);
+    const latestDay = data.days.at(-1)!;
+    const previousDay = data.days.at(-2)!;
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...data,
+        days: data.days.map((day) => {
+            if (day.date === latestDay.date)
+                return {
+                    ...day,
+                    forecast_basis: fullBasis,
+                    plan_comparison: day.plan_comparison && {
+                        ...day.plan_comparison,
+                        forecast_basis: fullBasis,
+                    },
+                };
+            if (day.date === previousDay.date)
+                return {
+                    ...latestDay,
+                    date: previousDay.date,
+                    forecast_basis: historyFromOnlyBasis,
+                    plan_comparison: latestDay.plan_comparison && {
+                        ...latestDay.plan_comparison,
+                        forecast_basis: differingPlanBasis,
+                    },
+                };
+            return day;
+        }),
+    }));
+
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=${data.start_date}&end=${data.end_date}&day=${latestDay.date}`,
+    );
+    const daySection = page.locator("section.comparison-day");
+    await expect(daySection).toContainText("Panel capacity: 90\u00a0MWp");
+    await expect(daySection).toContainText("Grid export limit: 70\u00a0MW");
+    await expect(daySection).toContainText(
+        "Meter point: Energy delivered to the grid",
+    );
+    await expect(daySection).toContainText(
+        "History used: 1 Jan 2025 – 31 Oct 2026 (28 measured days)",
+    );
+    await expect(daySection).toContainText(
+        "Uses plant settings approved later.",
+    );
+    await expect(daySection).not.toContainText(
+        "Pyracast forecast compared with the plan",
+    );
+
+    await daySection.getByRole("button", { name: "Previous day" }).click();
+    await expect(daySection).toContainText("History from: 1 Jan 2025");
+    await expect(daySection).toContainText(
+        "Pyracast forecast compared with the plan — Panel capacity: 80\u00a0MWp · Inverter capacity: 65\u00a0MW · Meter point: Energy delivered to the grid · History used: 1 Feb 2025 – 31 Oct 2026. Uses plant settings approved later.",
+    );
+});

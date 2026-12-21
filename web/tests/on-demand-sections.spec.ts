@@ -843,3 +843,17 @@ test("the open-loss prompt loads on demand on Forecast while Outages stays separ
         page.getByText("This page could not be displayed"),
     ).toHaveCount(0);
 });
+
+test("a failed on-demand section stays on the error screen until the reader reloads", async ({
+    page,
+}) => {
+    await openForecast(page);
+    await page.route(chunks, (route) => route.abort("internetdisconnected"));
+    await tab(page, "Outages").click();
+    await expect(
+        page.getByRole("heading", { name: "This page could not be displayed" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Reload page", exact: true }),
+    ).toBeVisible();
+});

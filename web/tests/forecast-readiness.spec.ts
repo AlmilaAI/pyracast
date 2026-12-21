@@ -436,3 +436,65 @@ for (const language of ["en", "tr"])
             ).toBeVisible();
             await expect(page.locator(".pending-plant-summary")).toHaveCount(0);
         });
+
+test("forecast tab renders measured progress, either-source, connecting and unsupported-mounting notices together", async ({
+    page,
+}) => {
+    await workspace(page, "en", false);
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const date = new URL(route.request().url()).searchParams.get("date");
+        return route.fulfill({
+            json: {
+                date,
+                timezone: region.timezone,
+                freshness: "missing",
+                result: null,
+                retrospective: null,
+                configuration_id: 31,
+                unavailable_reason: "forecast_unavailable",
+                forecast_reasons:
+                    date === "2026-12-14"
+                        ? [production("market_code_connecting")]
+                        : [
+                              {
+                                  code: "gathering_history",
+                                  actor: "none",
+                                  progress: meterDays,
+                              },
+                              production("production_file_or_market_code"),
+                              {
+                                  code: "unsupported_mounting",
+                                  mount_kind: "other",
+                                  actor: "platform_admin",
+                              },
+                          ],
+            },
+        });
+    });
+
+    await page.goto(`${forecast}?date=2026-12-15`);
+    const panel = page.locator("section.panel");
+    await expect(
+        panel.getByText(
+            "Gathering history for the first forecast: 6 of 7 days.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        panel.getByText(
+            "No production data yet. Add the market (EIC) code in Settings → Technical details, or upload a production file on the Production screen.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        panel.getByText(
+            "Forecasts are not yet available for this panel mounting.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+
+    await page.getByLabel("Forecast date").fill("2026-12-14");
+    await expect(
+        panel.getByText("Connecting the market (EIC) code.", { exact: true }),
+    ).toBeVisible();
+});
