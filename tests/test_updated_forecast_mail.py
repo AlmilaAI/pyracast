@@ -67,6 +67,8 @@ from pyracast.plants.operations import create_plant, set_plant_forecast_interval
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
 from pyracast.regions.models import Region
+from pyracast.update_clock import morning_of
+from tests.support.admin_setup import setup_url
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System, make_system
 from tests.support.forecast_replay import DAY, FIRST, HOUR, fixed_history, replay_plant
@@ -132,7 +134,7 @@ class Morning:
         partial: bool = False,
         quarters: bool = False,
     ) -> MethodIssue:
-        row = issue(self.facts, TOMORROW, at, power)
+        row = issue(self.facts, TOMORROW, at, power, reference=morning_of(at))
         if hours is None and not partial and not quarters:
             return row
         assert row.payloads
@@ -163,6 +165,8 @@ class Morning:
                             complete=True,
                         )
                     )
+            quarter["start"] = quarter["intervals"][0]["start"]
+            quarter["end"] = quarter["intervals"][-1]["end"]
             row.payloads["15"] = quarter
         return stored_again(row)
 
@@ -426,7 +430,8 @@ def test_cosmetic_edits_and_record_replacements_have_distinct_effects(morning: M
     from pyracast.notifications.preparation import overlay_record_signature
 
     m = morning
-    stop = m.outage(NINE - MINUTE)
+    stop = m.outage(NINE - 2 * HOUR)
+    reconcile_forecast_updates(NINE - HOUR)
     m.publish(NINE - HOUR)
     m.sent()
     calls = []
@@ -1264,7 +1269,7 @@ def test_slow_replay_keeps_the_record_clock_and_waits_spend_no_attempt(
     assert row.source_changed_at == edit
     assert row.scheduled_for == edit + 15 * MINUTE
     rp.outage(
-        local_day_bounds(FIRST, "Europe/Istanbul")[0],
+        local_day_bounds(FIRST - DAY, "Europe/Istanbul")[0],
         None,
         recorded_at=commit + MINUTE,
         effect="reduced_capacity",
@@ -1317,7 +1322,7 @@ def test_console_history_and_health_distinguish_reversions_from_missed_mail(
         reverse("admin:notifications_notificationdelivery_changelist") + "?gate=sale",
         reverse("admin:notifications_notificationdelivery_change", args=(row.pk,)),
         reverse("admin:workspace_operations"),
-        reverse("admin:regions_region_setup", args=(region.pk,)),
+        setup_url(m.system),
     ):
         page = client.get(url, HTTP_ACCEPT_LANGUAGE="en")
         assert page.status_code == 200
