@@ -107,7 +107,13 @@ function useReasons() {
             .join(", ");
 }
 
-function ImportStatus({ job }: { job: Job }) {
+function ImportStatus({
+    job,
+    status,
+}: {
+    job: Job;
+    status: Exclude<Job["status"], "review">;
+}) {
     const t = useTranslations("ProductionImport");
     const format = useFormat();
     const label = useLabel();
@@ -119,20 +125,17 @@ function ImportStatus({ job }: { job: Job }) {
         return t("duplicate", {
             date: format.date(job.finished_at, job.timezone),
         });
-    switch (job.status) {
+    switch (status) {
         case "uploaded":
         case "analysing":
             return job.review_version > 1 ? t("updating") : t("reading");
         case "queued":
         case "writing":
-            if (job.status === "queued" && !progress.days_done)
-                return t("queued");
+            if (status === "queued" && !progress.days_done) return t("queued");
             return t("writing", {
                 done: progress.days_done,
                 total: progress.days_total,
             });
-        case "review":
-            return null;
         case "succeeded":
             return [
                 written && t("success.written", { written }),
@@ -189,9 +192,7 @@ function ImportStatus({ job }: { job: Job }) {
         }
         case "expired":
         case "cancelled":
-            return written
-                ? t(`${job.status}_partial`, { written })
-                : t(job.status);
+            return written ? t(`${status}_partial`, { written }) : t(status);
     }
 }
 
@@ -702,9 +703,9 @@ export function ProductionImport({
             ) : (
                 job && (
                     <div className="import-panel">
-                        {!reviewing && (
+                        {job.status !== "review" && (
                             <div role="status" id="import-status">
-                                <ImportStatus job={job} />
+                                <ImportStatus job={job} status={job.status} />
                             </div>
                         )}
                         {running && progress && (
