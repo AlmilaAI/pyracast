@@ -142,6 +142,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
     selectors = {
         "chosen_days",
         "comparison_issues_by_id",
+        "current_forward_days",
         "issue_options",
         "issues_by_id",
         "issued_days",
@@ -163,6 +164,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         },
         "plants/issue_choice.py": {
             "MethodIssue",
+            "current_forward_days",
             "issued_forecasts",
             "issue_options",
             "issues_by_id",
@@ -194,9 +196,15 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         }
         | selectors,
         "notifications/models.py": {"MethodIssue"},
-        "notifications/preparation.py": {"MethodIssue"},
-        "notifications/reminder_slot.py": {"issued_days", "issued_forecasts"},
-        "notifications/report_data.py": {"issued_forecasts"},
+        "notifications/preparation.py": {"MethodIssue", "issue_choice"},
+        "notifications/forecast_updates.py": {"issue_choice", "issued_forecasts"},
+        "notifications/reminder_slot.py": {
+            "current_forward_days",
+            "issue_choice",
+            "issued_days",
+            "issued_forecasts",
+        },
+        "notifications/report_data.py": {"issue_choice", "issued_forecasts"},
         "platform_admin/read_models.py": {"issued_forecasts", "latest_current_issue_at"},
         "platform_admin/records.py": {"MethodIssue", "plants_methodissue"},
         "schema_objects.py": tables,
@@ -354,6 +362,7 @@ def test_the_day_forecast_read_can_use_the_shared_estimate_selector() -> None:
 
 FORECAST_EMAIL_COMPOSITION = {
     "preparation.py",
+    "forecast_updates.py",
     "report_data.py",
     "presentation.py",
     "rendering.py",
@@ -477,16 +486,24 @@ def test_forecast_email_composition_detects_forbidden_imports_and_model_referenc
 
 def test_notifications_do_not_use_the_customer_forecast_choice() -> None:
     notifications = Path(__file__).resolve().parents[1] / "src" / "pyracast" / "notifications"
-    forbidden = {"plants.issue_choice", "forecasts.selection"}
+    choice_module = "plants.issue_choice"
+    allowed_choice = {f"{choice_module}.Chosen", f"{choice_module}.current_forward_days"}
     for source in notifications.rglob("*.py"):
-        imports: set[str] = set()
-        for node in ast.walk(ast.parse(source.read_bytes(), filename=str(source))):
+        tree = ast.parse(source.read_bytes(), filename=str(source))
+        for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                imports.update(alias.name for alias in node.names)
-            if isinstance(node, ast.ImportFrom) and node.module is not None:
-                imports.add(node.module)
-                imports.update(f"{node.module}.{alias.name}" for alias in node.names)
-        assert not {name.removeprefix("pyracast.") for name in imports} & forbidden, source
+                names = {alias.name.removeprefix("pyracast.") for alias in node.names}
+                assert not (names & {choice_module, "forecasts.selection"}), (source, names)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                module = node.module.removeprefix("pyracast.")
+                assert module != "forecasts.selection", source
+                if module == choice_module:
+                    imported = {f"{module}.{alias.name}" for alias in node.names}
+                    assert imported <= allowed_choice, (source, imported)
+                else:
+                    assert choice_module not in {
+                        f"{module}.{alias.name}" for alias in node.names
+                    }, source
 
 
 def test_only_the_day_forecast_read_uses_the_past_estimate_selector() -> None:

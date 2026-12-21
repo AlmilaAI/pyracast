@@ -19,7 +19,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.formats import day_text, utc_offset
 from pyracast.notifications.presentation import Figure, figure, interval_value
-from pyracast.notifications.report_notes import day_notes
+from pyracast.notifications.report_notes import day_notes, update_status_line
 from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.report_identity import workbook_heading
 
@@ -134,6 +134,19 @@ def _notes(report: ForecastReport, figures: list[Figure], outage: bool) -> list[
             for day, line in zip(report.days, details, strict=True)
             if line
         )
+    today = report.days[0].day
+    updates = [
+        update_status_line(day, timezone=report.timezone, today=today) for day in report.days
+    ]
+    if any(updates):
+        if len(set(updates)) == 1:
+            notes.append(updates[0])
+        else:
+            notes.extend(
+                f"{day_text(day.day)}: {line}"
+                for day, line in zip(report.days, updates, strict=True)
+                if line
+            )
     return notes
 
 

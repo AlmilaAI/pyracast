@@ -277,8 +277,7 @@ def method_outlook(
     if as_issued:
         stored, public_issue, scenario = past_method_issue(issue, resolution_minutes)
         result = deepcopy(stored)
-        if extra_flags:
-            result["quality_flags"].extend(extra_flags)
+        result["quality_flags"].extend(extra_flags)
     else:
         result, public_issue, scenario = overlay_method_figure(
             plant,

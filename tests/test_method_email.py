@@ -44,9 +44,9 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     system, plant, delivery, facts = method_email
     _, calibration = meter_and_calibration(system, plant)
     assert calibration.factor == 0.5
+    count_stations(plant, system.admin, SLOT - timedelta(hours=2))
     today = issue(facts, TODAY, SLOT - timedelta(hours=24), 80)
     tomorrow = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70)
-    count_stations(plant, system.admin, SLOT - timedelta(minutes=6))
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=5))
     partial = effect == "stations_out"
     save_incident(
@@ -65,6 +65,8 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
         stations_out=[3, 7] if partial else [],
         available_dc_mw=None,
     )
+    # This test checks outage overlay handling at SLOT without waiting for a forecast update.
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
 
     with CaptureQueriesContext(connection) as queries:
         delivered = process_notification(delivery.pk, SLOT)
@@ -761,7 +763,7 @@ def test_rendered_mail_matrix_en_and_tr(
             )
 
 
-def _pin_issue_with_losses(row: Any, zone: str, *records: Any) -> Any:
+def _pin_issue_with_losses(row: Any, zone: str, *records: Any, keep_inputs: bool = False) -> Any:
     from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
     from pyracast.incidents.evidence import pinned_incidents
     from pyracast.method_forecasts.assemble import facts_digest
@@ -774,14 +776,25 @@ def _pin_issue_with_losses(row: Any, zone: str, *records: Any) -> Any:
     facts = dated_facts_in_service(
         capacity_rows(row.capacity), partial, zone, row.configuration.measurement_basis
     )
-    return stored_again(
-        row,
-        inputs={
+    if keep_inputs:
+        existing_inputs = dict(row.inputs) if isinstance(row.inputs, dict) else {}
+        existing_site = (
+            dict(existing_inputs["site"]) if isinstance(existing_inputs.get("site"), dict) else {}
+        )
+        existing_site["timezone"] = zone
+        inputs = {
+            **existing_inputs,
+            "site": existing_site,
+            "incident_revision_ids": ids,
+            "facts_sha256": facts_digest(facts),
+        }
+    else:
+        inputs = {
             "site": {"timezone": zone},
             "incident_revision_ids": ids,
             "facts_sha256": facts_digest(facts),
-        },
-    )
+        }
+    return stored_again(row, inputs=inputs)
 
 
 @pytest.mark.django_db(transaction=True, reset_sequences=True)
@@ -842,6 +855,8 @@ def test_mail_without_asked_open_losses_matches_base_golden_bytes(
         records.append(record)
     _pin_issue_with_losses(issue(facts, TODAY, earliest_issue_at, 55), zone, *records)
     _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone, *records)
+    # Loss was recorded before the morning issue, so the plant has no pending forecast update.
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
     if with_loss:
         monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=5))
         client = Client()
@@ -1327,8 +1342,8 @@ def test_loss_recorded_after_morning_issue_follows_decision_while_assumes_follow
         (Row(1, HISTORY_FROM, 100, 130.48, 28),),
     )
     # Morning issues are issued before the loss is recorded, so they assume the whole plant.
-    _pin_issue_with_losses(issue(facts, TODAY, earliest_issue_at, 55), zone)
-    _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone)
+    _pin_issue_with_losses(issue(facts, TODAY, earliest_issue_at, 55), zone, keep_inputs=True)
+    _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone, keep_inputs=True)
 
     # Loss is recorded after the morning issue (08:40) and before the 10:00 mail.
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
@@ -1347,7 +1362,8 @@ def test_loss_recorded_after_morning_issue_follows_decision_while_assumes_follow
 
     decision_before = open_loss_states_for_incidents(plant, [late_loss], SLOT)[late_loss.pk]
     assert decision_before.kind == OpenLossQuestionKind.STILL_SO
-    assert process_notification(delivery.pk, SLOT)
+    # Send at the preparation deadline once the late-loss update wait window closes.
+    assert process_notification(delivery.pk, delivery.preparation_deadline)
     (asked_msg,) = mail.outbox
     whole_assumes = (
         "Assumes: whole plant in service (28 inverter stations, 130.48 MWp of panel capacity) "
@@ -1375,7 +1391,7 @@ def test_loss_recorded_after_morning_issue_follows_decision_while_assumes_follow
     assert decision_after.kind is None
     mail.outbox.clear()
     resting_delivery = queue_forecast_slot(delivery.schedule, 0)
-    assert process_notification(resting_delivery.pk, SLOT)
+    assert process_notification(resting_delivery.pk, resting_delivery.preparation_deadline)
     (resting_msg,) = mail.outbox
     assert str(resting_msg.body).count(whole_assumes) == 2
     assert expected_question not in str(resting_msg.body)
@@ -1573,8 +1589,42 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
         stations_out=[18],
         available_dc_mw=None,
     )
-    _pin_issue_with_losses(issue(facts, TODAY, MORNING - timedelta(days=1), 55), zone)
-    _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone)
+    deferred_loss = save_incident(
+        *scope,
+        kind="inverter",
+        title="Return day later",
+        notes="",
+        starts_at=local_day_bounds(TODAY - timedelta(days=1), zone)[0],
+        ends_at=None,
+        expected_return_on=TOMORROW,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=110.0,
+    )
+    record_open_loss_answer(
+        *scope,
+        incident_id=deferred_loss.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    _pin_issue_with_losses(
+        issue(facts, TODAY, MORNING - timedelta(days=1), 55),
+        zone,
+        first_station,
+        second_station,
+        deferred_loss,
+        keep_inputs=True,
+    )
+    _pin_issue_with_losses(
+        issue(facts, TOMORROW, MORNING, 70),
+        zone,
+        first_station,
+        second_station,
+        deferred_loss,
+        keep_inputs=True,
+    )
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
 
     # Attempt 1 fails transiently after freezing at SLOT; Attempt 2 fails transiently after
     # reaching the addition-only refresh through a real retry claim that clears transmit_started_at.
@@ -1605,17 +1655,20 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     station_line = "1 inverter station out since 8 Nov 2026. Still out?"
     assert frozen_body.count(station_line) == 2
 
-    # Variant D (removal-only): adding a new open loss after freeze reaches _refresh_open_losses
-    # through a real retry claim (which clears transmit_started_at) and leaves both transmitted
-    # bodies and stored payload byte-identical to the freeze before any answer.
+    # Variant D (removal-only): making an already-pinned loss newly askable after freeze
+    # (without altering effective plant capacity or overlay) reaches _refresh_open_losses
+    # through a real retry claim and leaves transmitted bodies and payload byte-identical.
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=2))
-    added_after_freeze = save_incident(
+    save_incident(
         *scope,
+        incident_id=deferred_loss.pk,
+        expected_revision=deferred_loss.revision,
         kind="inverter",
-        title="Added after freeze",
+        title="Return day later",
         notes="",
         starts_at=local_day_bounds(TODAY - timedelta(days=1), zone)[0],
         ends_at=None,
+        expected_return_on=TODAY,
         effect="reduced_capacity",
         stations_out=[],
         available_dc_mw=110.0,
@@ -1637,7 +1690,8 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert str(addition_attempt.body) == frozen_body
     assert str(addition_attempt.alternatives[0][0]) == frozen_html
     assert addition_attempt.attachments == seen[0].attachments
-    assert "110 MWp" not in str(addition_attempt.body)
+    assert "Panel capacity in service is recorded as 110 MWp" not in str(addition_attempt.body)
+    assert "expected return" not in str(addition_attempt.body)
 
     # Variant C + Variant D + E1: answer ONE of the two identical station losses, ALSO rename the
     # workspace, add a second daily slot (would change live edition), and move preparation_deadline
@@ -1674,7 +1728,8 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "This email was due at" not in sent.body
     assert "This email was due at" not in sent_html
     assert sent.body.count(station_line) == 1
-    assert "110 MWp" not in sent.body
+    assert "Panel capacity in service is recorded as 110 MWp" not in sent.body
+    assert "expected return" not in sent.body
     assert "/outages/" in sent.body
     assert delivery.prepared_message is not None
     assert delivery.prepared_message["attachment_name"] == frozen_attachment_name
@@ -1714,8 +1769,8 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     monkeypatch.setattr(timezone, "now", lambda: next_slot + timedelta(minutes=2))
     finish_incident(
         *scope,
-        incident_id=added_after_freeze.pk,
-        expected_revision=1,
+        incident_id=deferred_loss.pk,
+        expected_revision=2,
         ends_at=local_day_bounds(TODAY, zone)[0],
     )
     assert process_notification(next_delivery.pk, next_slot + timedelta(minutes=3))

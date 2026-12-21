@@ -33,7 +33,11 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
     ):
         if row.target_date in slot_days(delivery):
             selected = published_days(delivery, row.plant_id, now).get(row.target_date)
-            if selected and selected.issue.pk == row.recorded_issue_id:
+            if (
+                selected
+                and selected.issue is not None
+                and selected.issue.pk == row.recorded_issue_id
+            ):
                 return True
     if schedule.enabled:
         for day in (row.target_date - DAY, row.target_date):
@@ -46,8 +50,8 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
                     or deliveries.filter(scheduled_for=slot).exists()
                 ):
                     continue
-                selected = upcoming_slot_issues(row.plant_id, day, slot, now).get(row.target_date)
-                if selected and selected.issue.pk == row.recorded_issue_id:
+                upcoming = upcoming_slot_issues(row.plant_id, day, slot, now).get(row.target_date)
+                if upcoming and upcoming.issue.pk == row.recorded_issue_id:
                     return True
     return False
 

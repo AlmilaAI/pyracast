@@ -2199,6 +2199,224 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         """,
         ("notifications", "0024_no_shadow_delivery_issue"),
     ),
+    RowTrigger(
+        "notificationdelivery_figure_identity_guard",
+        "notifications_notificationdelivery",
+        "BEFORE INSERT OR UPDATE",
+        "guard_notificationdelivery_figure_identity",
+        """
+        DECLARE
+            expected_plant_id bigint;
+            issue_row record;
+            elem jsonb;
+            matched_count integer;
+        BEGIN
+            IF TG_OP = 'UPDATE'
+                AND NEW.method_issue_id IS NOT DISTINCT FROM OLD.method_issue_id
+                AND NEW.today_issue_id IS NOT DISTINCT FROM OLD.today_issue_id
+                AND NEW.method_issue_version_id IS NOT DISTINCT FROM OLD.method_issue_version_id
+                AND NEW.today_issue_version_id IS NOT DISTINCT FROM OLD.today_issue_version_id
+                AND NEW.today_overlay_revision_ids
+                    IS NOT DISTINCT FROM OLD.today_overlay_revision_ids
+                AND NEW.tomorrow_overlay_revision_ids
+                    IS NOT DISTINCT FROM OLD.tomorrow_overlay_revision_ids
+            THEN
+                RETURN NEW;
+            END IF;
+
+            IF NEW.method_issue_id IS NULL
+                AND NEW.today_issue_id IS NULL
+                AND NEW.method_issue_version_id IS NULL
+                AND NEW.today_issue_version_id IS NULL
+                AND NEW.today_overlay_revision_ids IS NULL
+                AND NEW.tomorrow_overlay_revision_ids IS NULL
+            THEN
+                RETURN NEW;
+            END IF;
+
+            SELECT plant.id INTO expected_plant_id
+            FROM notifications_reminderschedule AS schedule
+            JOIN plants_plant AS plant ON plant.region_id = schedule.region_id
+            WHERE schedule.id = NEW.schedule_id;
+
+            IF expected_plant_id IS NULL THEN
+                RAISE EXCEPTION 'Delivery forecast identity requires a plant on the schedule region'
+                    USING ERRCODE = '23514';
+            END IF;
+
+            IF NEW.method_issue_id IS NOT NULL THEN
+                SELECT issue.plant_id, issue.origin, issue.status, issue.mode, issue.target_date,
+                       cfg.timezone
+                INTO issue_row
+                FROM plants_methodissue AS issue
+                JOIN plants_plantconfiguration AS cfg ON cfg.id = issue.configuration_id
+                WHERE issue.id = NEW.method_issue_id;
+
+                IF NOT FOUND
+                    OR issue_row.plant_id <> expected_plant_id
+                    OR issue_row.status <> 'issued'
+                    OR issue_row.mode <> 'paid'
+                    OR issue_row.origin NOT IN ('live', 'retrospective')
+                THEN
+                    RAISE EXCEPTION
+                        'Delivery tomorrow issue must be a paid issued issue of this plant'
+                        USING ERRCODE = '23514';
+                END IF;
+
+                IF issue_row.origin = 'retrospective' THEN
+                    IF NEW.prepared_at IS NOT NULL
+                        OR NEW.forecast_kind <> ''
+                        OR NEW.method_issue_version_id IS NOT NULL
+                        OR NEW.tomorrow_overlay_revision_ids IS NOT NULL
+                        OR NEW.tomorrow_served_minutes IS NOT NULL
+                        OR NEW.tomorrow_update_status <> ''
+                    THEN
+                        RAISE EXCEPTION
+                            'Retrospective forecast issues cannot be sent in customer email'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSIF issue_row.target_date
+                    <> (NEW.scheduled_for AT TIME ZONE issue_row.timezone)::date + 1
+                THEN
+                    RAISE EXCEPTION
+                        'Delivery tomorrow issue target date must match local tomorrow'
+                        USING ERRCODE = '23514';
+                END IF;
+            END IF;
+
+            IF NEW.today_issue_id IS NOT NULL THEN
+                SELECT issue.plant_id, issue.origin, issue.status, issue.mode, issue.target_date,
+                       cfg.timezone
+                INTO issue_row
+                FROM plants_methodissue AS issue
+                JOIN plants_plantconfiguration AS cfg ON cfg.id = issue.configuration_id
+                WHERE issue.id = NEW.today_issue_id;
+
+                IF NOT FOUND
+                    OR issue_row.plant_id <> expected_plant_id
+                    OR issue_row.status <> 'issued'
+                    OR issue_row.mode <> 'paid'
+                    OR issue_row.origin NOT IN ('live', 'retrospective')
+                THEN
+                    RAISE EXCEPTION
+                        'Delivery today issue must be a paid issued issue of this plant'
+                        USING ERRCODE = '23514';
+                END IF;
+
+                IF issue_row.origin = 'retrospective' THEN
+                    IF NEW.prepared_at IS NOT NULL
+                        OR NEW.forecast_kind <> ''
+                        OR NEW.today_issue_version_id IS NOT NULL
+                        OR NEW.today_overlay_revision_ids IS NOT NULL
+                        OR NEW.today_served_minutes IS NOT NULL
+                        OR NEW.today_update_status <> ''
+                    THEN
+                        RAISE EXCEPTION
+                            'Retrospective forecast issues cannot be sent in customer email'
+                            USING ERRCODE = '23514';
+                    END IF;
+                ELSIF issue_row.target_date
+                    <> (NEW.scheduled_for AT TIME ZONE issue_row.timezone)::date
+                THEN
+                    RAISE EXCEPTION
+                        'Delivery today issue target date must match the scheduled local today'
+                        USING ERRCODE = '23514';
+                END IF;
+            END IF;
+
+            IF NEW.method_issue_version_id IS NOT NULL THEN
+                IF NEW.method_issue_id IS NULL OR NOT EXISTS (
+                    SELECT 1
+                    FROM plants_methodissueversion AS ver
+                    WHERE ver.id = NEW.method_issue_version_id
+                      AND ver.issue_id = NEW.method_issue_id
+                      AND ver.plant_id = expected_plant_id
+                ) THEN
+                    RAISE EXCEPTION
+                        'Delivery tomorrow issue version must match tomorrow issue and plant'
+                        USING ERRCODE = '23514';
+                END IF;
+            END IF;
+
+            IF NEW.today_issue_version_id IS NOT NULL THEN
+                IF NEW.today_issue_id IS NULL OR NOT EXISTS (
+                    SELECT 1
+                    FROM plants_methodissueversion AS ver
+                    WHERE ver.id = NEW.today_issue_version_id
+                      AND ver.issue_id = NEW.today_issue_id
+                      AND ver.plant_id = expected_plant_id
+                ) THEN
+                    RAISE EXCEPTION
+                        'Delivery today issue version must belong to the today issue and plant'
+                        USING ERRCODE = '23514';
+                END IF;
+            END IF;
+
+            IF NEW.today_overlay_revision_ids IS NOT NULL THEN
+                IF jsonb_typeof(NEW.today_overlay_revision_ids) <> 'array' THEN
+                    RAISE EXCEPTION 'Delivery today overlay revisions must be a JSON array'
+                        USING ERRCODE = '23514';
+                END IF;
+                FOR elem IN
+                    SELECT value
+                    FROM jsonb_array_elements(NEW.today_overlay_revision_ids) AS t(value)
+                LOOP
+                    IF jsonb_typeof(elem) <> 'number'
+                        OR elem::text !~ '^[1-9][0-9]*$'
+                        OR elem::numeric > 9223372036854775807
+                    THEN
+                        RAISE EXCEPTION
+                            'Delivery today overlay revision ids must be positive integers'
+                            USING ERRCODE = '23514';
+                    END IF;
+                END LOOP;
+                SELECT COUNT(DISTINCT rev.id) INTO matched_count
+                FROM jsonb_array_elements_text(NEW.today_overlay_revision_ids) AS elem_text(val)
+                JOIN incidents_incidentrevision AS rev ON rev.id = elem_text.val::bigint
+                JOIN incidents_plantincident AS inc ON inc.id = rev.incident_id
+                WHERE inc.plant_id = expected_plant_id;
+                IF matched_count <> jsonb_array_length(NEW.today_overlay_revision_ids) THEN
+                    RAISE EXCEPTION
+                        'Delivery today overlay revisions must be distinct revisions of this plant'
+                        USING ERRCODE = '23514';
+                END IF;
+            END IF;
+
+            IF NEW.tomorrow_overlay_revision_ids IS NOT NULL THEN
+                IF jsonb_typeof(NEW.tomorrow_overlay_revision_ids) <> 'array' THEN
+                    RAISE EXCEPTION 'Delivery tomorrow overlay revisions must be a JSON array'
+                        USING ERRCODE = '23514';
+                END IF;
+                FOR elem IN
+                    SELECT value
+                    FROM jsonb_array_elements(NEW.tomorrow_overlay_revision_ids) AS t(value)
+                LOOP
+                    IF jsonb_typeof(elem) <> 'number'
+                        OR elem::text !~ '^[1-9][0-9]*$'
+                        OR elem::numeric > 9223372036854775807
+                    THEN
+                        RAISE EXCEPTION
+                            'Delivery tomorrow overlay revision ids must be positive integers'
+                            USING ERRCODE = '23514';
+                    END IF;
+                END LOOP;
+                SELECT COUNT(DISTINCT rev.id) INTO matched_count
+                FROM jsonb_array_elements_text(NEW.tomorrow_overlay_revision_ids) AS elem_text(val)
+                JOIN incidents_incidentrevision AS rev ON rev.id = elem_text.val::bigint
+                JOIN incidents_plantincident AS inc ON inc.id = rev.incident_id
+                WHERE inc.plant_id = expected_plant_id;
+                IF matched_count <> jsonb_array_length(NEW.tomorrow_overlay_revision_ids) THEN
+                    RAISE EXCEPTION
+                        'Delivery tomorrow overlay revisions must be distinct for this plant'
+                        USING ERRCODE = '23514';
+                END IF;
+            END IF;
+
+            RETURN NEW;
+        END;
+        """,
+        ("notifications", "0025_delivery_figure_identity"),
+    ),
     CompositeForeignKey(
         "plantregimerow_regime_plant_fk",
         "plants_plantregimerow",
