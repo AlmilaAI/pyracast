@@ -1115,7 +1115,7 @@ test("technical details revise the declaration and keep typed dates and mounting
         }),
     });
     const date = details.getByLabel("Production start date");
-    const fixed = details.getByLabel("Fixed", { exact: true });
+    const fixed = details.getByLabel("On land, fixed", { exact: true });
     await expect(date).toHaveAttribute("max", "2026-12-11");
     await expect(details.getByLabel("Panel capacity (MWp)")).toHaveCount(0);
     await expect(details.getByLabel(/^Grid export limit/)).toHaveCount(0);
@@ -1182,7 +1182,7 @@ test("a location change sends coordinates and shows the server's latitude refusa
     await expect
         .soft(
             page.getByText(
-                "Forecasts stop until Pyracast approves the new location.",
+                "Forecasts continue here while the request waits; once the move is approved, the plant returns to review at the new location.",
             ),
         )
         .toBeVisible();
