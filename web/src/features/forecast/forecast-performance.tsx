@@ -308,7 +308,7 @@ function ComparisonResults({
     const reasons = Map.groupBy(missing, (day) => reason(day.reason));
     const soleReason =
         missing.length === days.length && reasons.size === 1
-            ? reason(missing[0]?.reason ?? null)
+            ? reason(missing[0]?.reason ?? null, true)
             : undefined;
     const pendingOnly =
         soleReason &&

@@ -17,10 +17,15 @@ type DayNavigation = {
 
 export function useComparisonReason() {
     const t = useTranslations("ForecastPerformance");
+    const forecastT = useTranslations("Forecast");
     const reasonLabel = useCodeLabel("ForecastPerformance.reasons");
-    return (reason: ComparisonDayData["reason"]) => {
+    const { manage } = useWorkspaceCapabilities();
+    return (reason: ComparisonDayData["reason"], help = false) => {
         const fallback = t("production_or_reference_data_is_unavailable");
-        return reason ? reasonLabel(reason, fallback) : fallback;
+        const label = reason ? reasonLabel(reason, fallback) : fallback;
+        return help && reason === "outage_impact_unknown" && manage
+            ? `${label}. ${forecastT("outageHelp")}`
+            : label;
     };
 }
 
@@ -46,9 +51,7 @@ export function ComparisonDay({
     showReason: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
-    const forecastT = useTranslations("Forecast");
     const format = useFormat();
-    const { manage } = useWorkspaceCapabilities();
     const reason = useComparisonReason();
     const slot = day.forecast_slot_at ?? day.issue?.slot_at;
     const showScores =
@@ -124,11 +127,7 @@ export function ComparisonDay({
                 day.reason &&
                 (day.matched_intervals === 0 ||
                     day.reason === "outage_impact_unknown") && (
-                    <p className="fine">
-                        {day.reason === "outage_impact_unknown" && manage
-                            ? `${reason(day.reason)}. ${forecastT("outageHelp")}`
-                            : reason(day.reason)}
-                    </p>
+                    <p className="fine">{reason(day.reason, true)}</p>
                 )}
             {(showScores ||
                 (day.reason !== "production_not_in_yet" &&

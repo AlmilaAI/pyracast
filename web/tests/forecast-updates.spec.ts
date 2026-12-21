@@ -413,7 +413,7 @@ test.describe("Forecast update copy and offline contracts", () => {
     test("comparison explains unscored full outage hours under the table and gives admin outage help for unknown effect", async ({
         page,
     }) => {
-        let mode: "full" | "unknown" = "full";
+        let mode: "full" | "unknown" | "unknown-full-day" = "full";
         await mockHourlyComparison(page, "en", "admin", () => {
             const base = hourlyComparison();
             const day = base.days.find((row) => row.date === methodDate)!;
@@ -431,27 +431,30 @@ test.describe("Forecast update copy and offline contracts", () => {
                             mode === "full" ? null : "outage_impact_unknown",
                         predicted_energy_mwh: mode === "full" ? 11.0 : null,
                         error_mwh: mode === "full" ? 1.0 : null,
-                        matched_intervals: 1,
-                        hours: [
-                            {
-                                start: `${methodDate}T08:00:00Z`,
-                                end: `${methodDate}T09:00:00Z`,
-                                measured_energy_mwh: 0.0,
-                                predicted_energy_mwh: 0,
-                                error_mwh: null,
-                                provisional_production: false,
-                                scored: false,
-                            },
-                            {
-                                start: `${methodDate}T09:00:00Z`,
-                                end: `${methodDate}T10:00:00Z`,
-                                measured_energy_mwh: 10.0,
-                                predicted_energy_mwh: 11.0,
-                                error_mwh: 1.0,
-                                provisional_production: false,
-                                scored: true,
-                            },
-                        ],
+                        matched_intervals: mode === "unknown-full-day" ? 0 : 1,
+                        hours:
+                            mode === "unknown-full-day"
+                                ? []
+                                : [
+                                      {
+                                          start: `${methodDate}T08:00:00Z`,
+                                          end: `${methodDate}T09:00:00Z`,
+                                          measured_energy_mwh: 0.0,
+                                          predicted_energy_mwh: 0,
+                                          error_mwh: null,
+                                          provisional_production: false,
+                                          scored: false,
+                                      },
+                                      {
+                                          start: `${methodDate}T09:00:00Z`,
+                                          end: `${methodDate}T10:00:00Z`,
+                                          measured_energy_mwh: 10.0,
+                                          predicted_energy_mwh: 11.0,
+                                          error_mwh: 1.0,
+                                          provisional_production: false,
+                                          scored: true,
+                                      },
+                                  ],
                     },
                 ],
             };
@@ -466,17 +469,22 @@ test.describe("Forecast update copy and offline contracts", () => {
             }),
         ).toBeVisible();
 
+        const adminUnknownHelp =
+            "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.";
         mode = "unknown";
         await page.reload();
         await expect(
-            page.getByText(
-                "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
-                { exact: true },
-            ),
+            page.getByText(adminUnknownHelp, { exact: true }),
         ).toBeVisible();
         await expect(
             page.getByText("Hours of a recorded full outage are not scored."),
         ).toHaveCount(0);
+
+        mode = "unknown-full-day";
+        await page.reload();
+        await expect(
+            page.getByText(adminUnknownHelp, { exact: true }),
+        ).toBeVisible();
     });
 
     for (const role of ["admin", "viewer"] as const) {
