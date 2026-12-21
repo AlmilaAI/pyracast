@@ -758,8 +758,29 @@ details + .toolbar {
 }
 
 .outage-candidate + .fine,
-.outage-candidate .button-group + form {
+.outage-candidate .button-group + form,
+.outage-loss .button-group + form {
     margin-top: var(--space-3);
+}
+
+.outage-loss:empty {
+    display: none;
+}
+
+.outage-loss {
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--line);
+}
+
+.outage-loss:not(:last-child) {
+    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--line);
+}
+
+.outage-loss > p:first-child {
+    margin-top: 0;
 }
 
 .candidate-facts {
@@ -780,7 +801,6 @@ details + .toolbar {
     overflow-wrap: anywhere;
 }
 
-.evidence-facts,
 .candidate-review {
     margin-top: var(--space-4);
 }

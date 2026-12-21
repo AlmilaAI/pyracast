@@ -1382,7 +1382,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         card: {
             showResolveAction: false,
             link: { requestId: 10, purpose: "other" },
-            restingUntil: null,
         },
     });
     expect(forRole(true, false).upper).toEqual({
@@ -1396,7 +1395,7 @@ test("a newer edit keeps the pending return beside its loss", () => {
             returnHeld: false,
             link: null,
         },
-        card: { showResolveAction: false, link: null, restingUntil: null },
+        card: { showResolveAction: false, link: null },
     });
     const resting = outage(4, {
         ...row,
@@ -1418,7 +1417,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         card: {
             showResolveAction: true,
             link: null,
-            restingUntil: "2026-11-16",
         },
     });
     expect(
@@ -1433,7 +1431,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         card: {
             showResolveAction: true,
             link: { requestId: 10, purpose: "single" },
-            restingUntil: "2026-11-16",
         },
     });
     const restingPendingReturn = outage(4, {
@@ -1457,7 +1454,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         card: {
             showResolveAction: false,
             link: { requestId: 10, purpose: "other" },
-            restingUntil: "2026-11-16",
         },
     });
     const closed = outage(4, {
@@ -1478,7 +1474,6 @@ test("a newer edit keeps the pending return beside its loss", () => {
         card: {
             showResolveAction: false,
             link: { requestId: 10, purpose: "single" },
-            restingUntil: null,
         },
     });
 });
@@ -1515,7 +1510,6 @@ test("partialReturnOpen and resting card placement pin both sides of plant-local
     ).toEqual({
         showResolveAction: false,
         link: null,
-        restingUntil: "2026-12-21",
     });
     expect(
         openLossPlacement(restingToday, {
@@ -1527,7 +1521,6 @@ test("partialReturnOpen and resting card placement pin both sides of plant-local
     ).toEqual({
         showResolveAction: true,
         link: null,
-        restingUntil: "2026-12-21",
     });
 });
 
@@ -1626,7 +1619,7 @@ test("expected return day changes appear in stale diffs and expected_return plac
             returnHeld: false,
             link: null,
         },
-        card: { showResolveAction: false, link: null, restingUntil: null },
+        card: { showResolveAction: false, link: null },
     });
     expect(
         openLossPlacement(
@@ -1643,6 +1636,6 @@ test("expected return day changes appear in stale diffs and expected_return plac
             kind: "waiting_return",
             link: { requestId: 9, purpose: "single" },
         },
-        card: { showResolveAction: false, link: null, restingUntil: null },
+        card: { showResolveAction: false, link: null },
     });
 });

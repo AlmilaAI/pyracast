@@ -6,6 +6,7 @@ import { sectionUnavailable } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { LossProps } from "./open-loss-check";
+import { partialReturnOpen } from "@/lib/outage-days";
 import { openLossPlacement } from "./outage/loss-placement";
 
 const ForecastCheck = dynamic(
@@ -31,17 +32,28 @@ export function LossQuestions({
 }: Omit<LossProps, "items" | "resource"> & {
     resource: Loaded<components["schemas"]["IncidentPage"]>;
 }) {
-    const { propose } = useWorkspaceCapabilities();
+    const { manage: direct, propose } = useWorkspaceCapabilities();
     const hasCard = props.surface === "outages";
+    const limit =
+        propose &&
+        resource.data?.proposal_unavailable_reason === "pending_request_limit";
     const items =
-        resource.data?.results.filter(
-            (row) =>
-                openLossPlacement(row, {
-                    propose,
-                    hasCard,
-                    timezone: props.timezone,
-                }).upper !== null,
-        ) ?? [];
+        resource.data?.results.filter((row) => {
+            const { upper } = openLossPlacement(row, {
+                propose,
+                hasCard,
+                timezone: props.timezone,
+            });
+            if (!upper) return false;
+            if (upper.kind === "waiting_return" || direct || upper.link)
+                return true;
+            if (!hasCard && limit) return true;
+            return (
+                propose &&
+                !limit &&
+                partialReturnOpen(row.starts_at, props.timezone)
+            );
+        }) ?? [];
     // Keep the announcement mounted when the last answer removes its record.
     const [opened, setOpened] = useState(false);
     if (!opened) {

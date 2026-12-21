@@ -1,13 +1,12 @@
 "use client";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Plant, PlantScope } from "@/lib/api";
 import { DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import { useApiList } from "@/lib/api/query";
 import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
-import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { isPartial } from "@/lib/outages";
@@ -101,7 +100,6 @@ export function Outages({
     const t = useTranslations("Outages");
     const losses = useTranslations("OpenLosses");
     const csvFile = useTranslations("CsvFile");
-    const format = useFormat();
     const reason = useCodeLabel("Outages.proposalReasons");
     const label = useLabel();
     const proposals = useTranslations("ChangeRequests");
@@ -112,10 +110,29 @@ export function Outages({
     const [reconciled, setReconciled] = useState<Live>();
     const [reloads, setReloads] = useState(0);
     const [reviewId, setReviewId] = useState<number | null>(null);
-    const [lossActivity, setLossActivity] = useState({
+    const [lossActivity, setLossActivity] = useState<{
+        busy: boolean;
+        editingId: number | null;
+    }>({
         busy: false,
-        ownsReadError: false,
+        editingId: null,
     });
+    const [lossSlots, setLossSlots] = useState<Record<number, HTMLDivElement>>(
+        {},
+    );
+    const registerLossSlot = useCallback(
+        (id: number, node: HTMLDivElement | null) => {
+            setLossSlots((current) => {
+                if (node ? current[id] === node : !(id in current))
+                    return current;
+                const next = { ...current };
+                if (node) next[id] = node;
+                else delete next[id];
+                return next;
+            });
+        },
+        [],
+    );
     const [returnOutcome, setReturnOutcome] = useState<ReturnOutcome | null>(
         null,
     );
@@ -127,7 +144,7 @@ export function Outages({
     const [confirmError, setConfirmError] = useState<unknown>(null);
     const [updateReceipt, setUpdateReceipt] =
         useState<ForecastUpdateReceipt | null>(null);
-    const locked = lossActivity.busy || lossActivity.ownsReadError;
+    const locked = lossActivity.busy;
     const resource = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
         { path: scope },
@@ -339,18 +356,13 @@ export function Outages({
             today,
         });
         const cardWorkflow = carded?.outage.id === outage.id ? carded : null;
-        const restingNote = placement.card.restingUntil
-            ? t("restingUntil", {
-                  day: format
-                      .shortDay(placement.card.restingUntil, today)
-                      .replaceAll(" ", "\u00a0"),
-              })
-            : null;
         const resolveLabel = isPartial(outage.effect)
             ? losses(direct ? "backInService" : "proposeReturn")
             : direct
               ? t("resolveOutage")
               : proposals("proposeResolution");
+        const activePartial =
+            outage.status === "active" && isPartial(outage.effect);
         return (
             <OutageCard
                 key={outage.id}
@@ -358,7 +370,7 @@ export function Outages({
                 tenantId={scope.tenant_id}
                 pendingLink={placement.card.link}
                 showResolveAction={placement.card.showResolveAction}
-                restingNote={restingNote}
+                onLossSlot={activePartial ? registerLossSlot : undefined}
                 resolveLabel={resolveLabel}
                 timezone={timezone}
                 direct={direct}
@@ -366,7 +378,7 @@ export function Outages({
                 controls={derived}
                 hold={hold}
                 configurationChanged={
-                    outage.status === "active" &&
+                    activePartial &&
                     !!configuration &&
                     outage.declared_configuration_id !== configuration.id
                 }
@@ -390,11 +402,11 @@ export function Outages({
     };
     return (
         <section className="panel" ref={section}>
-            <div className="section-heading">
-                <div>
-                    <h2 tabIndex={-1}>{t("plantOutages")}</h2>
-                </div>
-                {(direct || propose) && derived.create && (
+            <h2 className="sr-only" tabIndex={-1}>
+                {t("plantOutages")}
+            </h2>
+            {(direct || propose) && derived.create && (
+                <div className="toolbar">
                     <button
                         className="button"
                         data-opens="create"
@@ -406,8 +418,8 @@ export function Outages({
                             ? t("reportOutage")
                             : proposals("proposeOutage")}
                     </button>
-                )}
-            </div>
+                </div>
+            )}
             <div data-screen-status tabIndex={-1}>
                 {screen.receipt && <Notice>{receipt(screen.receipt)}</Notice>}
                 {updateReceipt && (
@@ -459,6 +471,7 @@ export function Outages({
                 locked={!!workflow || !!lost || reviewId !== null}
                 onChanged={reload}
                 onActivity={setLossActivity}
+                slots={lossSlots}
                 returnOutcome={returnOutcome}
                 onReturnOutcome={setReturnOutcome}
                 onStart={() => {
@@ -470,7 +483,6 @@ export function Outages({
                 scope={scope}
                 timezone={timezone}
                 direct={direct}
-                propose={propose}
                 locked={!!workflow || !!lost || locked}
                 outages={resource.data?.results}
                 ceilings={ceilings}
@@ -479,11 +491,7 @@ export function Outages({
                 onChanged={onChanged}
                 onOutagesReload={resource.reload}
             />
-            <Resource
-                resource={resource}
-                loading={t("loadingOutages")}
-                showRefreshError={!lossActivity.ownsReadError}
-            >
+            <Resource resource={resource} loading={t("loadingOutages")}>
                 {(list) => {
                     // The card of the open resolution or cancellation stays among the listed outages while the
                     // workflow is open: also once its outage was cancelled, and from the workflow once it left the list.
@@ -492,10 +500,22 @@ export function Outages({
                         (outage) =>
                             outage.status === "cancelled" && outage.id !== open,
                     );
-                    const listed = list.results.filter(
+                    const activeRows = list.results.filter(
                         (outage) =>
                             outage.status !== "cancelled" || outage.id === open,
                     );
+                    const hasOpenPrompt = (outage: OutageRow) =>
+                        outage.id === lossActivity.editingId ||
+                        openLossPlacement(outage, {
+                            propose,
+                            hasCard: true,
+                            timezone,
+                            today,
+                        }).upper !== null;
+                    const listed = [
+                        ...activeRows.filter(hasOpenPrompt),
+                        ...activeRows.filter((row) => !hasOpenPrompt(row)),
+                    ];
                     const gone =
                         carded &&
                         !list.results.some((outage) => outage.id === open)
@@ -512,19 +532,6 @@ export function Outages({
                             : [];
                     return (
                         <>
-                            <div className="toolbar">
-                                <CsvDownload
-                                    label={t("downloadOutagesCSV")}
-                                    pending={reloads > 0}
-                                    build={() =>
-                                        outagesExport(
-                                            plant,
-                                            list.results,
-                                            csvFile("files.outages"),
-                                        )
-                                    }
-                                />
-                            </div>
                             {!list.results.length && (
                                 <p>{t("noOutagesRecorded")}</p>
                             )}
@@ -538,6 +545,21 @@ export function Outages({
                                     </summary>
                                     {cancelled.map(card)}
                                 </details>
+                            )}
+                            {list.results.length > 0 && (
+                                <div className="toolbar">
+                                    <CsvDownload
+                                        label={t("downloadOutagesCSV")}
+                                        pending={reloads > 0}
+                                        build={() =>
+                                            outagesExport(
+                                                plant,
+                                                list.results,
+                                                csvFile("files.outages"),
+                                            )
+                                        }
+                                    />
+                                </div>
                             )}
                         </>
                     );

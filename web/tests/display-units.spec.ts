@@ -1063,7 +1063,12 @@ for (const { language, width, height } of MATRIX) {
 
         await page.goto("/app/w/1/plants/11/outages/");
         await expect(
-            page.getByText("400\u00a0kWp", { exact: true }),
+            page.getByText(
+                tr
+                    ? "Devrede kalan panel gücü: 400\u00a0kWp"
+                    : "Panel capacity in service: 400\u00a0kWp",
+                { exact: true },
+            ),
         ).toBeVisible();
         await expect(page.getByText("100\u00a0kWh")).toBeVisible();
         await expect(
@@ -1081,11 +1086,9 @@ for (const { language, width, height } of MATRIX) {
             .getByLabel(tr ? "Etki" : "Effect")
             .selectOption("reduced_capacity");
         await expect(
-            page.getByText(
-                tr
-                    ? "800 kWp panel gücünden az bir değer girin."
-                    : "Enter less than the panel capacity of 800 kWp.",
-            ),
+            page.getByText(tr ? "Kurulu: 800 kWp" : "Installed: 800 kWp", {
+                exact: true,
+            }),
         ).toBeVisible();
         const panelsInput = page.getByLabel(
             tr
@@ -1120,7 +1123,12 @@ for (const { language, width, height } of MATRIX) {
             saved.getByText("String trip", { exact: true }),
         ).toBeVisible();
         await expect(
-            saved.getByText("350\u00a0kWp", { exact: true }),
+            saved.getByText(
+                tr
+                    ? "Devrede kalan panel gücü: 350\u00a0kWp"
+                    : "Panel capacity in service: 350\u00a0kWp",
+                { exact: true },
+            ),
         ).toBeVisible();
         expect(outagePayloads).toEqual([
             expect.objectContaining({ available_dc_mw: 0.35 }),

@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
@@ -17,7 +17,7 @@ import {
     TextAreaField,
     type Submitted,
 } from "@/ui/form";
-import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
+import { usePlantUnits } from "@/ui/plant-units";
 import { thousandsDotText } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import type { OutageRow } from "./model";
@@ -29,7 +29,7 @@ import {
 } from "./outage-editor";
 
 type Candidate = components["schemas"]["OutageCandidate"];
-type Decision = "confirm" | "link" | "reject";
+export type CandidateDecision = "confirm" | "link" | "reject";
 type Change =
     | { decision: "confirm"; values: components["schemas"]["IncidentInput"] }
     | { decision: "link"; incident_id: number }
@@ -87,7 +87,7 @@ function currentCandidate(error: unknown, id: number): Candidate | null {
     return current as Candidate;
 }
 
-function linkable(candidate: Candidate, outages: readonly OutageRow[]) {
+export function linkable(candidate: Candidate, outages: readonly OutageRow[]) {
     const start = Date.parse(candidate.starts_at);
     const through = Date.parse(candidate.observed_through);
     return outages.filter(
@@ -100,6 +100,7 @@ function linkable(candidate: Candidate, outages: readonly OutageRow[]) {
 
 export function CandidateReview({
     candidate,
+    decision,
     scope,
     timezone,
     outages,
@@ -111,6 +112,7 @@ export function CandidateReview({
     onSaved,
 }: {
     candidate: Candidate;
+    decision: CandidateDecision;
     scope: PlantScope;
     timezone: string;
     outages?: readonly OutageRow[];
@@ -129,39 +131,32 @@ export function CandidateReview({
     const liveUnits = usePlantUnits();
     const headingId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
-    const close = useRef<HTMLButtonElement>(null);
     const decisionForm = useRef<HTMLDivElement>(null);
     const back = useRef<HTMLButtonElement>(null);
     const options = linkable(candidate, outages ?? []);
-    const actions = (["confirm", "link", "reject"] as const).filter(
-        (action) => action !== "link" || options.length > 0,
-    );
-    const restoreLinkFocus = useCallback((button: HTMLButtonElement | null) => {
-        if (!button) return;
-        return () => {
-            if (document.activeElement === button) heading.current?.focus();
-        };
-    }, []);
-    const [entry, setEntry] = useState<{
-        decision: Decision;
-        candidate: Candidate;
-        inputUnits: DisplayUnits;
-    }>();
+    const [snapshot] = useState(() => ({
+        candidate,
+        inputUnits: liveUnits,
+    }));
     const [confirmedDecimal, setConfirmedDecimal] = useState<string | null>(
         null,
     );
     const [dotIssue, setDotIssue] = useState<ThousandsDotIssue | null>(null);
     const [revision, setRevision] = useState(candidate.revision);
     const [busy, setBusy] = useState(false);
-    const decision = entry?.decision;
     const settled = candidate.review_status !== "pending";
     const changed = revision !== candidate.revision;
     const usable = permitted && !settled;
     const emptyLink = decision === "link" && options.length === 0;
     const outageNotice =
-        usable && (emptyLink || (!entry && !outages))
+        usable && emptyLink
             ? t(outages ? "noMatchingOutages" : "outagesUnavailable")
             : null;
+    const formPermitted =
+        usable &&
+        !changed &&
+        (decision !== "confirm" || !!ceilings) &&
+        !emptyLink;
     useHeldFocus(emptyLink && !busy ? outageNotice : null, decisionForm, back);
     useEffect(() => {
         heading.current?.focus();
@@ -169,18 +164,18 @@ export function CandidateReview({
     useEffect(() => {
         const active = document.activeElement;
         if (!usable && (active === document.body || active === heading.current))
-            close.current?.focus();
+            back.current?.focus();
     }, [usable]);
 
     async function submit(data: FormData): Promise<Submitted> {
-        if (!decision || !usable || changed) return;
+        if (!usable || changed) return;
         let change: Change;
         switch (decision) {
             case "confirm": {
                 if (data.get("effect") === "reduced_capacity") {
                     const dot = ambiguousThousandsDot(
                         formText(data, "available_dc_mw"),
-                        entry.inputUnits.scale,
+                        snapshot.inputUnits.scale,
                         "",
                         confirmedDecimal,
                         locale,
@@ -190,7 +185,7 @@ export function CandidateReview({
                         throw new DisplayError(
                             thousandsDotText(
                                 dot,
-                                entry.inputUnits.dc_power,
+                                snapshot.inputUnits.dc_power,
                                 format,
                                 configText,
                             ),
@@ -204,7 +199,7 @@ export function CandidateReview({
                         data,
                         timezone,
                         outagesText,
-                        entry.inputUnits.scale,
+                        snapshot.inputUnits.scale,
                     ),
                 };
                 break;
@@ -241,10 +236,22 @@ export function CandidateReview({
         }
     }
 
+    const backAction = (
+        <button
+            ref={back}
+            className="button secondary"
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+        >
+            {t("backToChoices")}
+        </button>
+    );
+
     return (
         <section className="candidate-review" aria-labelledby={headingId}>
             <h5 id={headingId} ref={heading} tabIndex={-1}>
-                {decision ? t(`actions.${decision}`) : t("reviewCandidate")}
+                {t(`actions.${decision}`)}
             </h5>
             {settled ? (
                 <Notice>{t(`decisions.${candidate.review_status}`)}</Notice>
@@ -263,150 +270,84 @@ export function CandidateReview({
                     </button>
                 </div>
             ) : null}
-            {!entry && usable && (
-                <div className="button-group">
-                    {actions.map((action) => (
-                        <button
-                            className="button secondary"
-                            type="button"
-                            key={action}
-                            ref={
-                                action === "link" ? restoreLinkFocus : undefined
-                            }
-                            disabled={
-                                changed || (action === "confirm" && !ceilings)
-                            }
-                            onClick={() => {
-                                setConfirmedDecimal(null);
-                                setDotIssue(null);
-                                setEntry({
-                                    decision: action,
-                                    candidate,
-                                    inputUnits: liveUnits,
-                                });
-                            }}
-                        >
-                            {t(`actions.${action}`)}
-                        </button>
-                    ))}
-                </div>
-            )}
-            {usable && !ceilings && (!entry || decision === "confirm") && (
+            {usable && !ceilings && decision === "confirm" && (
                 <p className="fine">{outagesText("configurationRequired")}</p>
             )}
             {outageNotice && <p className="fine">{outageNotice}</p>}
-            {entry && (
-                <div ref={decisionForm}>
-                    <ActionForm
-                        permitted={
-                            usable &&
-                            !changed &&
-                            (decision !== "confirm" || !!ceilings) &&
-                            !emptyLink
-                        }
-                        success={null}
-                        submit={t(`submit.${entry.decision}`)}
-                        variant={
-                            decision === "reject" ? "secondary" : "primary"
-                        }
-                        onSubmit={submit}
-                    >
-                        {entry.decision === "confirm" ? (
-                            <>
-                                {liveUnits.scale !== entry.inputUnits.scale && (
-                                    <Notice>
-                                        {configText("unitChangedDuringEdit", {
-                                            current: liveUnits.dc_power,
-                                            form: entry.inputUnits.dc_power,
-                                        })}
-                                    </Notice>
-                                )}
-                                <p className="fine">{t("confirmHelp")}</p>
-                                <OutageFields
-                                    candidate={{
-                                        starts_at: entry.candidate.starts_at,
-                                        ends_at: entry.candidate.ends_at,
-                                        title: t(
-                                            `recordTitles.${entry.candidate.kind}`,
-                                        ),
-                                    }}
-                                    timezone={timezone}
-                                    ceilings={ceilings}
-                                    inputUnits={entry.inputUnits}
-                                    confirmedDecimal={confirmedDecimal}
-                                    dotIssue={dotIssue}
-                                    onPanelsChange={() => {
-                                        setConfirmedDecimal(null);
-                                        setDotIssue(null);
-                                    }}
-                                    onConfirmDecimal={(typed) => {
-                                        setConfirmedDecimal(typed);
-                                        setDotIssue(null);
-                                    }}
-                                />
-                            </>
-                        ) : entry.decision === "link" ? (
-                            !emptyLink && (
-                                <Select
-                                    label={t("recordedOutage")}
-                                    name="incident_id"
-                                    defaultValue=""
-                                    required
-                                >
-                                    <option value="">
-                                        {t("chooseOutage")}
-                                    </option>
-                                    {options.map((outage) => (
-                                        <option
-                                            key={outage.id}
-                                            value={outage.id}
-                                        >
-                                            {t("outageOption", {
-                                                title: outage.title,
-                                                time: format.time(
-                                                    outage.starts_at,
-                                                    timezone,
-                                                ),
-                                            })}
-                                        </option>
-                                    ))}
-                                </Select>
-                            )
-                        ) : (
-                            <>
-                                <p className="fine">{t("rejectHelp")}</p>
-                                <TextAreaField
-                                    label={t("reasonOptional")}
-                                    name="reason"
-                                    maxLength={2000}
-                                />
-                            </>
-                        )}
-                    </ActionForm>
-                </div>
-            )}
-            <div className="button-group">
-                {entry && usable && (
-                    <button
-                        ref={back}
-                        className="button secondary"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setEntry(undefined)}
-                    >
-                        {t("backToChoices")}
-                    </button>
-                )}
-                <button
-                    ref={close}
-                    className="button secondary"
-                    type="button"
-                    disabled={busy}
-                    onClick={onClose}
+            <div ref={decisionForm}>
+                <ActionForm
+                    permitted={formPermitted}
+                    success={null}
+                    submit={t(`submit.${decision}`)}
+                    variant={decision === "reject" ? "secondary" : "primary"}
+                    onSubmit={submit}
+                    actions={backAction}
                 >
-                    {outagesText("closeEditor")}
-                </button>
+                    {decision === "confirm" ? (
+                        <>
+                            {liveUnits.scale !== snapshot.inputUnits.scale && (
+                                <Notice>
+                                    {configText("unitChangedDuringEdit", {
+                                        current: liveUnits.dc_power,
+                                        form: snapshot.inputUnits.dc_power,
+                                    })}
+                                </Notice>
+                            )}
+                            <OutageFields
+                                candidate={{
+                                    starts_at: snapshot.candidate.starts_at,
+                                    ends_at: snapshot.candidate.ends_at,
+                                    title: t(
+                                        `recordTitles.${snapshot.candidate.kind}`,
+                                    ),
+                                }}
+                                timezone={timezone}
+                                ceilings={ceilings}
+                                inputUnits={snapshot.inputUnits}
+                                confirmedDecimal={confirmedDecimal}
+                                dotIssue={dotIssue}
+                                onPanelsChange={() => {
+                                    setConfirmedDecimal(null);
+                                    setDotIssue(null);
+                                }}
+                                onConfirmDecimal={(typed) => {
+                                    setConfirmedDecimal(typed);
+                                    setDotIssue(null);
+                                }}
+                            />
+                        </>
+                    ) : decision === "link" ? (
+                        !emptyLink && (
+                            <Select
+                                label={t("recordedOutage")}
+                                name="incident_id"
+                                defaultValue=""
+                                required
+                            >
+                                <option value="">{t("chooseOutage")}</option>
+                                {options.map((outage) => (
+                                    <option key={outage.id} value={outage.id}>
+                                        {t("outageOption", {
+                                            title: outage.title,
+                                            time: format.time(
+                                                outage.starts_at,
+                                                timezone,
+                                            ),
+                                        })}
+                                    </option>
+                                ))}
+                            </Select>
+                        )
+                    ) : (
+                        <TextAreaField
+                            label={t("reasonOptional")}
+                            name="reason"
+                            maxLength={2000}
+                        />
+                    )}
+                </ActionForm>
             </div>
+            {!formPermitted && <div className="button-group">{backAction}</div>}
         </section>
     );
 }

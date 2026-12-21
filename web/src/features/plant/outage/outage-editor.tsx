@@ -538,15 +538,15 @@ export function OutageFields({
                                       })
                                     : panelsEquivalent
                             }
+                            secondaryHint={
+                                capacity ? panelsEquivalent : undefined
+                            }
                             value={panelsText}
                             onChange={(event) => {
                                 setPanelsText(event.currentTarget.value);
                                 onPanelsChange?.();
                             }}
                         />
-                        {capacity && panelsEquivalent && (
-                            <p className="field-hint">{panelsEquivalent}</p>
-                        )}
                         {dotIssue && onConfirmDecimal && (
                             <ThousandsDotWarning
                                 issue={dotIssue}
@@ -560,12 +560,6 @@ export function OutageFields({
                         )}
                     </div>
                     <p className="fine">{t("panelsHelp")}</p>
-                </>
-            )}
-            {!candidate && effect === "stations_out" && (
-                <>
-                    <p className="fine">{t("reportingHelp")}</p>
-                    {outage && <p className="fine">{t("editingHelp")}</p>}
                 </>
             )}
             <TextAreaField
@@ -641,8 +635,19 @@ export function OutageEditor({
             ? { action: "update", outage, values, reason }
             : { action: "create", values, reason };
     };
+    const closeAction = (
+        <button
+            ref={closeButton}
+            className="button secondary"
+            type="button"
+            disabled={!controls.close}
+            onClick={onClose}
+        >
+            {t("closeEditor")}
+        </button>
+    );
     return (
-        <section aria-label={heading} ref={section}>
+        <section className={styles.editor} aria-label={heading} ref={section}>
             <h3>{heading}</h3>
             {liveUnits.scale !== inputUnits.scale && (
                 <Notice>
@@ -687,6 +692,7 @@ export function OutageEditor({
                 submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
                 onEdit={() => onFormEdit?.()}
+                actions={closeAction}
                 onSubmit={(data) => {
                     if (data.get("effect") === "reduced_capacity") {
                         const dot = ambiguousThousandsDot(
@@ -714,7 +720,6 @@ export function OutageEditor({
                     return onSubmit(changeOf(data));
                 }}
             >
-                {!direct && <ProposalReason />}
                 <OutageFields
                     outage={outage}
                     timezone={timezone}
@@ -732,18 +737,11 @@ export function OutageEditor({
                         setDotIssue(null);
                     }}
                 />
+                {!direct && <ProposalReason />}
             </ActionForm>
-            <div className="button-group">
-                <button
-                    ref={closeButton}
-                    className="button secondary"
-                    type="button"
-                    disabled={!controls.close}
-                    onClick={onClose}
-                >
-                    {t("closeEditor")}
-                </button>
-            </div>
+            {!controls.editable && (
+                <div className="button-group">{closeAction}</div>
+            )}
         </section>
     );
 }
