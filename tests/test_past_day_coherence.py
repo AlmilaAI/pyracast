@@ -320,7 +320,7 @@ def test_exhausted_tail_sibling_leaves_the_unaffected_original_as_the_only_candi
     assert [option.forecast_id for option in options] == [y.pk]
 
 
-def test_dirty_read_before_sweep_excludes_refused_candidate_without_versions_or_states(
+def test_past_day_keeps_as_issued_until_refusal_settles_then_excludes_refused_candidate(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
@@ -352,6 +352,7 @@ def test_dirty_read_before_sweep_excludes_refused_candidate_without_versions_or_
         slot_b - timedelta(minutes=30),
     )
     rp.morning(slot_b)
+    x = MethodIssue.objects.get(plant=rp.plant, target_date=target, slot_at=slot_a)
     y = MethodIssue.objects.get(plant=rp.plant, target_date=target, slot_at=slot_b)
 
     now = LIVE_SLOT + timedelta(days=5)
@@ -366,8 +367,19 @@ def test_dirty_read_before_sweep_excludes_refused_candidate_without_versions_or_
         today=now.date(),
         extra_pending_calls=lambda: due_call_keys(rp.plant, now, target_dates=(target,)),
     )[target]
-    assert [option.forecast_id for option in before_sweep] == [y.pk]
+    assert {option.forecast_id for option in before_sweep} == {x.pk, y.pk}
 
     reconcile_forecast_updates(now)
     after_sweep = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[target]
     assert [option.forecast_id for option in after_sweep] == [y.pk]
+
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=now)
+    rp.plant.refresh_from_db()
+    dirty_after_settle = issue_options(
+        rp.plant.pk,
+        [target],
+        known_by=now,
+        today=now.date(),
+        extra_pending_calls=lambda: due_call_keys(rp.plant, now, target_dates=(target,)),
+    )[target]
+    assert [option.forecast_id for option in dirty_after_settle] == [y.pk]
