@@ -579,11 +579,28 @@ for (const language of ["en", "tr"] as const) {
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(`${comparison}&start=${first}&end=${methodDate}`);
         const list = page.locator(".comparison-list-table tbody tr");
-        await page
-            .getByRole("button", {
-                name: tr ? "Sonraki sayfa" : "Next page",
-            })
-            .click();
+        const previousPage = page.getByRole("button", {
+            name: tr ? "Önceki sayfa" : "Previous page",
+            exact: true,
+        });
+        const nextPage = page.getByRole("button", {
+            name: tr ? "Sonraki sayfa" : "Next page",
+            exact: true,
+        });
+        await expect(list).toHaveCount(30);
+        await expect(previousPage).toHaveAttribute("aria-disabled", "true");
+        await previousPage.focus();
+        await page.keyboard.press("Enter");
+        await expect(list).toHaveCount(30);
+        await nextPage.click();
+        await expect(list).toHaveCount(1);
+        await expect(nextPage).toHaveAttribute("aria-disabled", "true");
+        await nextPage.focus();
+        await page.keyboard.press("Enter");
+        await expect(list).toHaveCount(1);
+        await previousPage.click();
+        await expect(list).toHaveCount(30);
+        await nextPage.click();
         await expect(list).toHaveCount(1);
         // Open day on page 2 then go back -> returns to page 2 and restores focus to that row button.
         const page2Row = list.first().getByRole("button");

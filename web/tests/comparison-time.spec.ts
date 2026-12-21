@@ -317,30 +317,49 @@ test("invalid drafts stay in the form and a refused address restores the default
     const start = page.getByLabel("Start date", { exact: true });
     const show = page.getByRole("button", { name: "Show", exact: true });
     const end = page.getByLabel("End date", { exact: true });
-    for (const [first, last, message] of [
+    for (const [first, last, field, message] of [
+        ["", "2026-11-11", "start", "Enter a start date."],
+        ["2026-11-10", "", "end", "Enter an end date."],
+        [
+            "2026-11-12",
+            "2026-11-11",
+            "start",
+            "Choose yesterday or an earlier date.",
+        ],
         [
             "2025-11-11",
             "2026-11-11",
+            "end",
             "Choose an end date that keeps the range within one year.",
         ],
-        ["2026-11-10", "2026-11-12", "Choose yesterday or an earlier date."],
+        [
+            "2026-11-10",
+            "2026-11-12",
+            "end",
+            "Choose yesterday or an earlier date.",
+        ],
         [
             "2026-11-10",
             "2026-11-09",
+            "end",
             "Choose an end date on or after the start date.",
         ],
     ] as const) {
+        const target = field === "start" ? start : end;
         await end.fill(last);
         await start.fill(first);
         await show.click();
-        await expect(end).toHaveAttribute("aria-invalid", "true");
-        await expect(end).toHaveAccessibleDescription(message);
-        await expect(end).toBeFocused();
+        await expect(target).toHaveAttribute("aria-invalid", "true");
+        await expect(target).toHaveAccessibleDescription(message);
+        await expect(target).toBeFocused();
         expect(page.url()).toBe(initial);
         expect(await table.textContent()).toBe(displayed);
         expect(requests).toHaveLength(1);
         expect(requests[0]?.has("date")).toBe(false);
     }
+    await rangeSelect.selectOption("applied_custom");
+    await expect(start).toBeHidden();
+    await expect(rangeSelect).toBeFocused();
     await page.goto(
         address + "&date=2026-11-09&start=2026-08-13&end=2026-11-11" + chosen,
     );
@@ -515,3 +534,28 @@ for (const language of ["en", "tr"] as const) {
         }
     });
 }
+
+test("a chosen forecast time absent from the range's offered times stays in the picker", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await mockApi(page);
+    await page.route("**/plants/21/performance/**", (route) =>
+        route.fulfill({
+            json: {
+                ...methodComparison(),
+                forecast_times: ["09:50", "08:50"],
+                forecast_time: "07:50",
+            },
+        }),
+    );
+    await page.goto(`${address}${range}&time=07%3A50`);
+    const select = page.getByLabel("Forecast time", { exact: true });
+    await expect(select).toHaveValue("07:50");
+    await expect(select.locator("option")).toHaveText([
+        "Automatic",
+        "09:50",
+        "08:50",
+        "07:50",
+    ]);
+});

@@ -670,6 +670,7 @@ test("Excel uses the shown range and chosen update time and can retry without mo
     await expect(error).toBeEmpty();
     await expect(button).toBeEnabled();
     await expect(button).toBeFocused();
+    await page.clock.runFor(1_000);
 });
 
 test("available forecast days and inline reasons appear in one table without days-not-compared", async ({

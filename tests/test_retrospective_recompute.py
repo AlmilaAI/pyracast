@@ -17,7 +17,7 @@ from psycopg.errors import CheckViolation, LockNotAvailable
 from pyracast.accounts.authorization import Member as Operator
 from pyracast.background.deadlines import LEASE
 from pyracast.db import violated_constraint
-from pyracast.errors import ConflictError, DomainError
+from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.models import IncidentRevision, PlantIncident
@@ -487,11 +487,14 @@ def test_late_delivery_waits_for_the_locked_estimate_and_cannot_commit(site: Mor
 @pytest.mark.parametrize(
     "reason", ["too_few_members", "invalid_evidence", "attempts_exhausted", "method_error"]
 )
-def test_refusals_retain_the_estimate_until_inputs_change(site: Morning, reason: str) -> None:
+def test_refusals_retain_the_estimate_until_inputs_change(
+    site: Morning, reason: str, caplog: pytest.LogCaptureFixture
+) -> None:
     stale(site)
+    damaged_revision: IncidentRevision | None = None
     if reason == "invalid_evidence":
         row = outage(site, JULY, [1])
-        IncidentRevision.objects.create(
+        damaged_revision = IncidentRevision.objects.create(
             incident=row, revision=2, actor=site.system.member, snapshot={}
         )
     elif reason == "too_few_members":
@@ -514,8 +517,26 @@ def test_refusals_retain_the_estimate_until_inputs_change(site: Morning, reason:
         unit.refresh_from_db()
     assert (unit.status, unit.outcome, unit.reason) == ("done", "not_computed", reason)
     assert stored(MethodIssue.objects.all()) == before
-    assert comparison(site).days[0].forecast_slot_at is not None
-    assert any(h.forecast_energy_mwh is not None for h in comparison(site).days[0].hours)
+    if reason == "invalid_evidence":
+        assert damaged_revision is not None
+        caplog.clear()
+        with (
+            caplog.at_level("WARNING", logger="pyracast.forecasts.faults"),
+            pytest.raises(DomainError) as exc_info,
+        ):
+            comparison(site)
+        assert exc_info.value.code == ErrorCode.CALCULATION_OUT_OF_RANGE
+        assert any(
+            "forecast_read_fault" in record.getMessage()
+            and "step=comparison" in record.getMessage()
+            and f"record=incident_revision:{damaged_revision.pk}" in record.getMessage()
+            for record in caplog.records
+        )
+        assert stored(MethodIssue.objects.all()) == before
+    else:
+        compared = comparison(site).days[0]
+        assert compared.forecast_slot_at is not None
+        assert any(h.forecast_energy_mwh is not None for h in compared.hours)
     reconcile(site.now)
     assert RetrospectiveRequest.objects.count() == 1
     selection = read_selection(site.plant, site.now)

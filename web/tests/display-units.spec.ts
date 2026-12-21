@@ -1983,6 +1983,113 @@ test("R3/V2 comparison bounds mismatch recovery when /sites/ lags behind /perfor
     await expect(page.getByText("452").first()).toBeVisible();
 });
 
+test("comparison mismatch recovery surfaces performance read failures before recovering on retry", async ({
+    page,
+}) => {
+    let livePlant: Mock<Schemas["PlantOutput"]> = {
+        ...ROOF_800_PLANT,
+        display_units: licensed100MwUnits,
+    };
+    await setupPlantApi(page, { language: "en", getPlant: () => livePlant });
+    let perfRequests = 0;
+    const mismatchPayload = answer("PerformanceOutput", {
+        plant_id: 21,
+        configuration_id: 31,
+        timezone: "Europe/Istanbul",
+        start_date: "2026-11-09",
+        end_date: "2026-11-09",
+        evaluated_at: "2026-11-10T10:00:00Z",
+        forecast_times: [],
+        forecast_time: null,
+        comparison_interval_minutes: 60,
+        requested_days: 1,
+        compared_days: 1,
+        compared_intervals: 1,
+        plan_state: "none",
+        all_provisional: false,
+        display_units: unlicensed800KwUnits,
+        forecast_error_total_mwh: 0.004,
+        forecast_error_average_mwh: 0.004,
+        plan_error_total_mwh: null,
+        plan_error_average_mwh: null,
+        lower_error: null,
+        days: [
+            {
+                date: "2026-11-09",
+                reason: null,
+                forecast_slot_at: forecastIssue.slot_at,
+                provisional_production: "none",
+                plan_state: "none",
+                compared_intervals: 1,
+                forecast_error_total_mwh: 0.004,
+                forecast_error_average_mwh: 0.004,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
+                hours: [
+                    {
+                        start: "2026-11-09T08:00:00Z",
+                        end: "2026-11-09T09:00:00Z",
+                        actual_energy_mwh: 0.456,
+                        forecast_energy_mwh: 0.452,
+                        planned_energy_mwh: null,
+                        forecast_error_mwh: -0.004,
+                        plan_error_mwh: null,
+                        lower_error: null,
+                        provisional_production: false,
+                        outage: false,
+                        scored: true,
+                    },
+                ],
+            },
+        ],
+    });
+    await page.route("**/performance/**", (route) => {
+        perfRequests += 1;
+        if (perfRequests === 2) {
+            return route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Comparison service is busy."),
+            });
+        }
+        return route.fulfill({ json: mismatchPayload });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?view=comparison");
+    const comparisonPanel = page.locator("section.panel").filter({
+        has: page.getByRole("heading", { name: "Comparison", exact: true }),
+    });
+    await expect(
+        comparisonPanel.getByText("Comparison service is busy.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        comparisonPanel.getByRole("button", { name: "Download Excel" }),
+    ).toHaveCount(0);
+
+    // Retrying the failed read returns to the mismatch notice until /sites/ catches up.
+    livePlant = {
+        ...ROOF_800_PLANT,
+        display_units: unlicensed800KwUnits,
+        regime: { ...ROOF_800_PLANT.regime!, revision: 2 },
+    };
+    await comparisonPanel
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+    await expect(
+        comparisonPanel.getByText(
+            "This plant's display unit changed while loading. Try again.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await comparisonPanel
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+    await expect(comparisonPanel.getByText("456").first()).toBeVisible();
+    await expect(comparisonPanel.getByText("452").first()).toBeVisible();
+});
+
 test("P11b staged member production proposal stays bound to MWh across a mid-edit regime switch", async ({
     page,
 }) => {

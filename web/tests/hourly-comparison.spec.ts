@@ -140,6 +140,16 @@ for (const language of ["en", "tr"] as const) {
             expect(requests).toHaveLength(before);
             await expect(earlier).toHaveAttribute("aria-current", "true");
             await expect(page.locator(".comparison-day-nav")).toHaveCount(0);
+            const download = page.getByRole("button", {
+                name: words.excel,
+                exact: true,
+            });
+            await download.focus();
+            await earlier.click();
+            await expect(
+                page.locator(".comparison-day-heading h3"),
+            ).toBeFocused();
+            expect(requests).toHaveLength(before);
             expect(await accessibilityViolations(page)).toEqual([]);
         });
     }
@@ -451,5 +461,65 @@ for (const language of ["en", "tr"] as const) {
             secondCells.nth(1).locator(".comparison-hour-difference"),
         ).not.toContainText("−");
         await expect(rows.nth(1).locator("strong")).toHaveCount(0);
+    });
+
+    test(`non-plan hourly comparison marks outage hours in the difference column in ${language}`, async ({
+        page,
+    }) => {
+        const words = labels[language];
+        const date = "2026-11-11";
+        await mockHourlyComparison(page, language, "viewer", () => {
+            const data = hourlyComparison();
+            const base = data.days.find((day) => day.date === date)!;
+            return {
+                ...data,
+                start_date: date,
+                end_date: date,
+                requested_days: 1,
+                compared_days: 1,
+                compared_intervals: 1,
+                plan_state: "none" as const,
+                forecast_error_total_mwh: 1,
+                forecast_error_average_mwh: 1,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
+                days: [
+                    {
+                        ...base,
+                        plan_state: "none" as const,
+                        compared_intervals: 1,
+                        forecast_error_total_mwh: 1,
+                        forecast_error_average_mwh: 1,
+                        plan_error_total_mwh: null,
+                        plan_error_average_mwh: null,
+                        lower_error: null,
+                        hours: [
+                            comparisonHour(date, 10, 11, 10),
+                            comparisonHour(date, 11, 0, 0, {
+                                outage: true,
+                                scored: false,
+                            }),
+                            comparisonHour(date, 12, 9, null, {
+                                scored: false,
+                            }),
+                        ],
+                    },
+                ],
+            };
+        });
+        await page.goto(
+            `${plantPath}/production/?view=comparison&start=${date}&end=${date}`,
+        );
+        const rows = page.locator(".comparison-hours tbody tr");
+        await expect(rows).toHaveCount(3);
+        await expect(rows.nth(0).locator("td").nth(2)).toHaveText(
+            language === "en" ? "+1.000" : "+1,000",
+        );
+        await expect(rows.nth(1).locator("td").nth(2)).toHaveText(words.outage);
+        await expect(rows.nth(2).locator("td").nth(2)).toContainText(
+            words.missing,
+        );
+        expect(await accessibilityViolations(page)).toEqual([]);
     });
 }
