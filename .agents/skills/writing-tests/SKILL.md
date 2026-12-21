@@ -51,6 +51,12 @@ changed, not one that already held. Assert exact public outcomes, not private ca
 counts. Environment skips name the required resource; configured but
 unreachable dependencies should fail rather than silently skip.
 
+Browser tests name the single element they assert on (never a bare `alert` or
+`status` role, and no page-wide count), and helpers that open a view wait until
+that view is on screen before returning. Every new or changed browser test passes
+five times in a row without retries (`--repeat-each 5 --retries 0`) before it is
+pushed.
+
 Write migration tests only for a migration that transforms, refuses or locks existing
 rows, only while it is the leaf, forward-only (empty to predecessor to leaf on
 disposable PostgreSQL, no reversal tests). Once production has applied it, retire its
