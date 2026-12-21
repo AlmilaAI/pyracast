@@ -12,7 +12,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.forecasts.models import RestoreHold
 from pyracast.local_time import local_slot
-from pyracast.notifications.eligibility import revision_can_notify
+from pyracast.notifications.eligibility import region_can_notify, revision_can_notify
 from pyracast.notifications.models import (
     NotificationDelivery,
     NotificationDeliveryError,
@@ -23,7 +23,7 @@ from pyracast.notifications.operations import recipient_limit, recipient_refusal
 from pyracast.notifications.recipients import effective_recipients, freeze_recipients
 from pyracast.notifications.send_window import PREPARATION_GRACE, slot_closed
 from pyracast.notifications.update_schedule import enqueue_updates
-from pyracast.regions.models import Region, active_region
+from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 logger = logging.getLogger(__name__)
 _deferrals = Deferrals(BACK_OFF)
@@ -34,7 +34,11 @@ def enqueue_due(now: datetime) -> list[int]:
         raise ValidationError("An aware timestamp is required.")
     cutoff = restored_cutoff()
     schedules = list(
-        ReminderSchedule.objects.filter(active_region("region__"), enabled=True)
+        ReminderSchedule.objects.filter(
+            active_region("region__"),
+            approved_at_current_revision("region__"),
+            enabled=True,
+        )
         .exclude(pk__in=_deferrals.active(now))
         .select_related("region")
         .order_by("pk")
@@ -69,7 +73,7 @@ def due_slots(schedule: ReminderSchedule, now: datetime) -> list[tuple[str, date
     region = schedule.region
     revision = region.approved_revision
     approved_at = region.approved_at
-    if revision is None or approved_at is None or not revision_can_notify(region.pk, revision):
+    if revision is None or approved_at is None or not region_can_notify(region, revision):
         return []
     zone = ZoneInfo(region.timezone)
     today = now.astimezone(zone).date()

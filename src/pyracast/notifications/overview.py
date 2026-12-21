@@ -304,6 +304,7 @@ def reminder_overview(
             "scheduled_for",
             "status",
             "last_error",
+            "update_decision_reason",
             "forecast_kind",
             "forecast_complete",
             "prepared_at",

@@ -22,7 +22,7 @@ Daily recipients and timing (`src/pyracast/notifications/`).
   a full stop or unknown effect within tomorrow independently qualifies, even at night. Ignore
   cosmetic edits and stop when the change reverts. Suspended updates do not count as overdue
   during dispatcher downtime.
-- Allow one replacement before bids and one from 12:30 before plan submission. Use Turkish market
+- Allow one replacement per location revision before bids and one from 12:30 before plan submission. Use Turkish market
   time in `src/pyracast/plants/plan_source.py`. Transmission must start by 12:25 or 15:25 inclusive.
   Wait 15 minutes from the last relevant record change, independent of replay speed. Clamp dispatch
   to one minute before cutoff. A change later than that, even 30 seconds before cutoff, cannot

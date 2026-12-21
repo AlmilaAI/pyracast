@@ -87,7 +87,7 @@ class Migration(migrations.Migration):
             model_name="notificationdelivery",
             constraint=models.UniqueConstraint(
                 condition=models.Q(("gate", ""), _negated=True),
-                fields=("schedule", "target_date", "gate"),
+                fields=("schedule", "region_revision", "target_date", "gate"),
                 name="notificationdelivery_update_gate_uniq",
             ),
         ),

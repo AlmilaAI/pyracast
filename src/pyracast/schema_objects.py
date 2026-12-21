@@ -2430,6 +2430,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 OR NEW.cutoff_at IS DISTINCT FROM OLD.cutoff_at
                 OR (OLD.gate <> '' AND (
                     NEW.schedule_id IS DISTINCT FROM OLD.schedule_id
+                    OR NEW.region_revision IS DISTINCT FROM OLD.region_revision
                     OR (OLD.transmit_started_at IS NOT NULL AND (
                         NEW.predecessor_id IS DISTINCT FROM OLD.predecessor_id
                         OR NEW.scheduled_for IS DISTINCT FROM OLD.scheduled_for

@@ -10,6 +10,7 @@ from pyracast.local_time import local_slot
 from pyracast.plants.plan_source import GateWindow, MarketGate, gate_window
 
 from . import update_assessment
+from .eligibility import region_can_notify
 from .models import (
     ForecastUpdateMailReason as Reason,
 )
@@ -29,6 +30,7 @@ from .preparation import discard_freeze
 from .recipients import (
     delivery_addresses,
     freeze_recipients,
+    narrow_recipients,
     recipient_key,
     recipient_keys,
     resolve,
@@ -126,8 +128,21 @@ def skip_update(row: NotificationDelivery, reason: str, error: str = "") -> None
 def close_update(row: NotificationDelivery) -> None:
     if row.update_decision_reason in PARKED:
         skip_update(row, row.update_decision_reason)
-    else:
-        skip_update(row, Reason.CUTOFF_PASSED, Error.MISSED_SCHEDULE)
+        return
+    region = row.schedule.region
+    approved_at = region.approved_at
+    cutoff = row.cutoff_at or row.scheduled_for
+    if (
+        approved_at is None
+        or cutoff < approved_at
+        or not region_can_notify(region, row.region_revision)
+    ):
+        skip_update(row, "", Error.SCHEDULE_OR_AUTHORITY_CHANGED)
+        return
+    if not row.schedule.enabled:
+        skip_update(row, "", Error.CANCELLED_BY_SETTINGS_CHANGE)
+        return
+    skip_update(row, Reason.CUTOFF_PASSED, Error.MISSED_SCHEDULE)
 
 
 def defer_before_marker(row: NotificationDelivery, available_at: datetime) -> None:
@@ -141,14 +156,42 @@ def defer_before_marker(row: NotificationDelivery, available_at: datetime) -> No
     row.save()
 
 
+def _intersect(row: NotificationDelivery, anchor: NotificationDelivery, limit: int) -> None:
+    current = resolve(row.schedule)
+    keys = recipient_keys(current.addresses)
+    revoked = set(row.recipient_rows.filter(revoked=True).values_list("key", flat=True))
+    addresses = [
+        a
+        for a in delivery_addresses(anchor)
+        if recipient_key(a) in keys and recipient_key(a) not in revoked
+    ]
+    row.recipient_rows.filter(revoked=False).delete()
+    if refusal := list_refusal(current, limit) or ("" if addresses else Error.NO_RECIPIENTS):
+        skip_update(row, "", refusal)
+    else:
+        freeze_recipients(row, addresses)
+
+
+def _narrow(row: NotificationDelivery, limit: int) -> None:
+    current = resolve(row.schedule)
+    addresses = narrow_recipients(row, current.addresses)
+    if refusal := list_refusal(current, limit) or ("" if addresses else Error.NO_RECIPIENTS):
+        skip_update(row, "", refusal)
+
+
 def _park(
-    row: NotificationDelivery, anchor: NotificationDelivery, reason: str, window: GateWindow
+    row: NotificationDelivery,
+    anchor: NotificationDelivery,
+    reason: str,
+    window: GateWindow,
+    limit: int,
 ) -> None:
     discard_freeze(row)
+    advanced = row.predecessor_id != anchor.pk
     if not reason:
         reason = (
             Reason.COVERED_BY_REGULAR_SLOT
-            if (row.predecessor_id != anchor.pk and not anchor.is_update)
+            if (advanced and not anchor.is_update)
             or row.update_decision_reason == Reason.COVERED_BY_REGULAR_SLOT
             else Reason.NO_LONGER_MATERIAL
         )
@@ -156,26 +199,15 @@ def _park(
         skip_update(row, reason)
         return
     row.update_decision_reason = reason
-    if row.predecessor_id != anchor.pk:
+    if advanced:
         row.predecessor = anchor
-        row.recipient_rows.all().delete()
-        freeze_recipients(row, delivery_addresses(anchor))
     row.available_at = window.cutoff_at + timedelta(seconds=1)
     if row.status == Status.SENDING:
         release(row)
         row.status = Status.RETRY
     row.save()
-
-
-def _intersect(row: NotificationDelivery, anchor: NotificationDelivery, limit: int) -> None:
-    current = resolve(row.schedule)
-    keys = recipient_keys(current.addresses)
-    addresses = [a for a in delivery_addresses(anchor) if recipient_key(a) in keys]
-    row.recipient_rows.all().delete()
-    if refusal := list_refusal(current, limit) or ("" if addresses else Error.NO_RECIPIENTS):
-        skip_update(row, "", refusal)
-    else:
-        freeze_recipients(row, addresses)
+    if advanced:
+        _intersect(row, anchor, limit)
 
 
 def reconcile_delivery(
@@ -204,7 +236,7 @@ def reconcile_delivery(
         return False
     if changed is None and not new:
         if not backoff:
-            _park(row, anchor, assessment.reason, window)
+            _park(row, anchor, assessment.reason, window, limit)
         return False
 
     source = changed or window.cutoff_at
@@ -238,8 +270,10 @@ def reconcile_delivery(
     row.save()
     if advanced:
         _intersect(row, anchor, limit)
-        if row.status == Status.SKIPPED:
-            return False
+    elif parked:
+        _narrow(row, limit)
+    if row.status == Status.SKIPPED:
+        return False
     if sending and not ready:
         defer_before_marker(row, available)
     return ready

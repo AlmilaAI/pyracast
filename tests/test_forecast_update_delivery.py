@@ -1101,7 +1101,7 @@ def test_idle_update_sweep_filters_expired_rows_in_sql_and_closes_past_cutoff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, facts = site
-    _configure(system, ["alerts@example.com"], times=("10:00",), now=SLOT + timedelta(days=1))
+    _configure(system, ["alerts@example.com"], times=("16:00",), now=SLOT + timedelta(days=1))
     with CaptureQueriesContext(connection) as idle_queries:
         assert enqueue_due(DUE) == []
     delivery_selects = [
@@ -1177,13 +1177,66 @@ def test_restored_update_delivery_shows_unknown_recipients_and_overview_loads_re
         assert page.status_code == 200
         assert b"Recipients not known" in page.content
         assert b"No recipients" not in page.content
-    _configure(system, [], times=("10:00", "11:00"), now=at + MINUTE)
+    _configure(
+        system,
+        ["one@example.com", "two@example.com"],
+        times=("10:00", "11:00"),
+        now=at + MINUTE,
+    )
+    NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 1})
     enqueue_due(SLOT + HOUR)
     with CaptureQueriesContext(connection) as overview_queries:
         overview = reminder_overview(row.schedule, SLOT + HOUR, administrator=True)
     assert len(overview.deliveries) == 2
+    assert any(d.recipient_count == 0 for d in overview.deliveries)
     assert not any(
         '"update_decision_reason"' in q["sql"]
         and 'WHERE "notifications_notificationdelivery"."id"' in q["sql"]
         for q in overview_queries
     )
+
+
+def test_cutoff_close_records_authority_loss_after_suspension(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, facts = site
+    (pk,) = enqueue_due(SLOT)
+    assert process_notification(pk, SLOT)
+    issue(facts, TOMORROW, EDIT, 40)
+    monkeypatch.setattr(timezone, "now", lambda: EDIT + MINUTE)
+    enqueue_due(EDIT + MINUTE)
+    row = Delivery.objects.get(gate="sale")
+    assert row.status == "pending"
+
+    decide_review(system.admin, system.region.pk, ReviewDecision.SUSPEND, reason="Paused")
+    after_cutoff = gate_cutoff(MarketGate.SALE, TOMORROW) + timedelta(seconds=1)
+    monkeypatch.setattr(timezone, "now", lambda: after_cutoff)
+    enqueue_due(after_cutoff)
+    row.refresh_from_db()
+    assert (row.status, row.last_error, row.update_decision_reason) == (
+        "skipped",
+        "schedule_or_authority_changed",
+        "",
+    )
+
+
+def test_non_market_zone_update_stays_open_before_local_midnight(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, facts = site
+    (pk,) = enqueue_due(SLOT)
+    assert process_notification(pk, SLOT)
+    issue(facts, TOMORROW, EDIT, 40)
+    monkeypatch.setattr(timezone, "now", lambda: EDIT + MINUTE)
+    enqueue_due(EDIT + MINUTE)
+    row = Delivery.objects.get(gate="sale")
+    assert row.status == "pending"
+
+    Region.objects.filter(pk=system.region.pk).update(timezone="Pacific/Auckland")
+    before_midnight = EDIT + 5 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: before_midnight)
+    enqueue_due(before_midnight)
+    row.refresh_from_db()
+    assert row.status == "pending"

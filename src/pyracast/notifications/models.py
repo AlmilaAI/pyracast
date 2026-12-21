@@ -348,7 +348,7 @@ class NotificationDelivery(models.Model):
                 name="%(class)s_schedule_scheduled_for_uniq",
             ),
             models.UniqueConstraint(
-                fields=("schedule", "target_date", "gate"),
+                fields=("schedule", "region_revision", "target_date", "gate"),
                 condition=~models.Q(gate=""),
                 name="%(class)s_update_gate_uniq",
             ),
