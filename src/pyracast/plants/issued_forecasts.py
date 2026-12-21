@@ -441,7 +441,9 @@ def issue_options(
     pending_calls: set[tuple[datetime, datetime, str]] = set()
     excluded: set[int] = set()
     has_past = any(row.target_date < today for row in issues)
-    if has_past and (versions_by_issue or getattr(issues[0], "has_settled_update", False)):
+    if has_past and (
+        versions_by_issue or getattr(issues[0], "has_settled_update", False) or extra_pending_calls
+    ):
         resolved_extra = (
             extra_pending_calls() if callable(extra_pending_calls) else extra_pending_calls
         )

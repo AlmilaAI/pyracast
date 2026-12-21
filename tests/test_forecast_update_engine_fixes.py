@@ -1220,3 +1220,37 @@ def test_unreadable_current_capacity_preserves_the_claim_and_other_plant_progres
     other.plant.refresh_from_db()
     assert other.plant.forecast_updates_dirty_since is None
     assert ForecastUpdateState.objects.filter(plant=other.plant, call_scope="ahead").exists()
+
+
+def test_location_change_hiding_later_sibling_keeps_recorded_horizon_in_fingerprint_and_incidents(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.incidents.models import IncidentRevision
+    from pyracast.method_forecasts.forecast_update_scope import (
+        assess_single_call,
+        call_key_for_issue,
+    )
+    from pyracast.regions.models import Region
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    second = FIRST + timedelta(days=1)
+    now = LIVE_SLOT + timedelta(days=2) + HOUR
+    day1_start, day1_end = local_day_bounds(FIRST, ZONE)
+    day2_start, _ = local_day_bounds(second, ZONE)
+    rp.outage(day1_start, day1_end, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    day2_loss = rp.outage(
+        day2_start, None, recorded_at=now, effect="reduced_capacity", panels_mw=55
+    )
+    day2_rev_id = IncidentRevision.objects.get(incident=day2_loss).pk
+    Region.objects.filter(pk=rp.system.region.pk).update(latitude=rp.system.region.latitude + 0.5)
+    rp.plant.refresh_from_db()
+
+    key = call_key_for_issue(rp.issue_on(FIRST), ZONE)
+    when_second_hidden = assess_single_call(rp.plant, key, now, today_date=second)
+    when_both_past = assess_single_call(rp.plant, key, now, today_date=second + timedelta(days=1))
+    assert when_second_hidden is not None
+    assert when_both_past is not None
+    assert day2_rev_id in when_second_hidden.incident_revision_ids
+    assert when_second_hidden.incident_revision_ids == when_both_past.incident_revision_ids
+    assert when_second_hidden.target_call_fingerprint == when_both_past.target_call_fingerprint

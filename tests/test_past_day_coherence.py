@@ -318,3 +318,56 @@ def test_exhausted_tail_sibling_leaves_the_unaffected_original_as_the_only_candi
     assert not MethodIssueVersion.objects.exists()
     options = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[target]
     assert [option.forecast_id for option in options] == [y.pk]
+
+
+def test_dirty_read_before_sweep_excludes_refused_candidate_without_versions_or_states(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+    from pyracast.method_forecasts.forecast_update_scope import due_call_keys
+    from pyracast.plants.capacity import Row
+    from pyracast.plants.models import MethodIssueVersion, Plant
+    from tests.support.method_issues import TRACKING_ARRAYS
+
+    rp = replay_plant(monkeypatch, settings)
+    rp.register()
+    target = FIRST + timedelta(days=1)
+    slot_a = LIVE_SLOT
+    slot_b = LIVE_SLOT + timedelta(days=1)
+    for day in (*HISTORY_DAYS, date(2026, 11, 28)):
+        rp.meters(
+            day, kind="realtime_generation", value="20", collected_at=slot_a - timedelta(hours=1)
+        )
+    rp.named_runs(FIRST, (Member.ICON_GLOBAL, Member.GFS), slot_a - timedelta(hours=1))
+    rp.named_runs(target, (Member.ICON_GLOBAL, Member.GFS), slot_a - timedelta(hours=1))
+    rp.named_runs(
+        target + timedelta(days=1), (Member.ICON_GLOBAL, Member.GFS), slot_b - timedelta(hours=1)
+    )
+    rp.morning(slot_a)
+    rp.capacity(
+        (
+            Row(1, date(2026, 11, 26), 70, 92, arrays=TRACKING_ARRAYS),
+            Row(2, date(2026, 11, 30), 76, 100, arrays=TRACKING_ARRAYS),
+        ),
+        slot_b - timedelta(minutes=30),
+    )
+    rp.morning(slot_b)
+    y = MethodIssue.objects.get(plant=rp.plant, target_date=target, slot_at=slot_b)
+
+    now = LIVE_SLOT + timedelta(days=5)
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=now)
+    rp.plant.refresh_from_db()
+    assert not MethodIssueVersion.objects.exists()
+
+    before_sweep = issue_options(
+        rp.plant.pk,
+        [target],
+        known_by=now,
+        today=now.date(),
+        extra_pending_calls=lambda: due_call_keys(rp.plant, now, target_dates=(target,)),
+    )[target]
+    assert [option.forecast_id for option in before_sweep] == [y.pk]
+
+    reconcile_forecast_updates(now)
+    after_sweep = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[target]
+    assert [option.forecast_id for option in after_sweep] == [y.pk]

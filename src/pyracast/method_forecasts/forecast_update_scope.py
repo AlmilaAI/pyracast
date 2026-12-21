@@ -847,7 +847,6 @@ def _evaluate_call(
     current_cap_rows: tuple[Row, ...],
     current_incidents: tuple[IncidentEvidence, ...],
     current_layouts: LayoutSeries,
-    current_facts: EffectiveSeries,
     latest_version_by_issue: Mapping[int, MethodIssueVersion],
     refusals_by_issue: Mapping[int, set[tuple[str, str]]],
     cap_rows_cache: dict[int, tuple[Row, ...]],
@@ -871,13 +870,21 @@ def _evaluate_call(
             key.slot_at.isoformat(),
             type(exc).__name__,
         )
+        malformed_facts = call_facts(
+            current_cap_rows,
+            current_incidents,
+            zone,
+            measurement_basis,
+            rep.facts.history_from,
+            max(row.target_date for row in call_issues),
+        )
         malformed_ref = _safe_refused_call(
             key,
             call_issues,
             current_cap_rows=current_cap_rows,
             current_incidents=current_incidents,
             current_layouts=current_layouts,
-            current_facts=current_facts,
+            current_facts=malformed_facts,
             measurement_basis=measurement_basis,
             zone=zone,
             today=today,
@@ -894,6 +901,15 @@ def _evaluate_call(
         ):
             return None, None, malformed_ref.target_call_fingerprint
         return None, malformed_ref, None
+
+    current_facts = call_facts(
+        current_cap_rows,
+        current_incidents,
+        zone,
+        measurement_basis,
+        rep.facts.history_from,
+        max(target_days),
+    )
 
     if rep.capacity_id not in cap_rows_cache:
         cap_rows_cache[rep.capacity_id] = capacity_rows(rep.capacity)
@@ -1294,7 +1310,9 @@ def assess_plant_calls(
     earliest_history = min(
         min(row.facts.history_from, current_cap_rows[0].first_day) for row in issues
     )
-    latest_target = max(row.target_date for row in issues)
+    latest_target = max(
+        max(row.target_date, slot_day(row.reference_at, zone) + timedelta(days=2)) for row in issues
+    )
     global_start, _ = local_day_bounds(earliest_history, zone)
     _, global_end = local_day_bounds(max(latest_target, earliest_history), zone)
     current_incidents = select_incidents(plant.pk, global_start, global_end, now)
@@ -1314,14 +1332,6 @@ def assess_plant_calls(
         if checkpoint is not None:
             checkpoint()
         try:
-            current_facts = call_facts(
-                current_cap_rows,
-                current_incidents,
-                zone,
-                measurement_basis,
-                call_issues[0].facts.history_from,
-                max(row.target_date for row in call_issues),
-            )
             due_item, refused_item, retained_fp = _evaluate_call(
                 plant,
                 key,
@@ -1334,7 +1344,6 @@ def assess_plant_calls(
                 current_cap_rows=current_cap_rows,
                 current_incidents=current_incidents,
                 current_layouts=current_layouts,
-                current_facts=current_facts,
                 latest_version_by_issue=latest_version_by_issue,
                 refusals_by_issue=refusals_by_issue,
                 cap_rows_cache=cap_rows_cache,
