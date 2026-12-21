@@ -522,6 +522,11 @@
             "transmission": "Transmission (TEİAŞ)",
             "distribution": "Distribution"
         },
+        "ValueSource": {
+            "declared": "Declared",
+            "derived": "Derived",
+            "assumed": "Assumed"
+        },
         "MeasurementBasis": {
             "net_export": "Energy delivered to the grid",
             "ac_generation": "Inverter output"

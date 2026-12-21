@@ -155,16 +155,15 @@
     "PendingPlant": {
         "submittedRecord": "Gönderilen kayıt",
         "directionSupportAction": "Panellerinizin baktığı yönü Pyracast'e yazın: {contact}",
-        "missingExportLimit": "Şebekeye veriş sınırı bilinmiyor",
-        "notKnownYet": "Henüz bilinmiyor"
+        "missingExportLimit": "Şebekeye veriş sınırı bilinmiyor"
     },
     "PlantConfiguration": {
         "plantName": "Santral adı",
         "measurementPoint": "Ölçüm noktası",
         "netExport": "Şebekeye verilen enerji",
         "mountingType": "Panel montajı",
-        "fixed": "Sabit",
-        "tracking": "Güneşi izleyen",
+        "fixed": "Arazide, sabit",
+        "tracking": "Arazide, güneşi izleyen",
         "dcCapacityLabel": "Panel kurulu gücü ({unit})",
         "inverterCapacityLabel": "İnverter gücü ({unit}, isteğe bağlı)",
         "exportLimitLabel": "Şebekeye veriş sınırı ({unit})",
@@ -307,6 +306,7 @@
         "editKept": "(girdiğiniz {value} değeri korunuyor)"
     },
     "RegionSettings": {
+        "plantLocation": "Konum",
         "requestLocationChange": "Değiştir",
         "loadingRequests": "Konum değişikliği talepleri yükleniyor…",
         "submitLocationRequest": "Onaya gönder",
@@ -314,8 +314,8 @@
         "longitude": "Boylam (°)",
         "reasonOptional": "Gerekçe (isteğe bağlı)",
         "currentLocation": "Konum {latitude}°; {longitude}°",
-        "requestedLocation": "İstenen konum: {latitude}°, {longitude}°",
-        "approvalHelp": "Pyracast yeni konumu onaylayana kadar tahminler durur.",
+        "requestedLocation": "İstenen konum: {latitude}°; {longitude}°",
+        "approvalHelp": "Talep beklerken tahminler mevcut konumda sürer; onaylanınca santral yeni konumda yeniden incelemeye alınır.",
         "forecastsStopped": "Pyracast santrali yeni konumunda onaylayana kadar tahminler durur.",
         "latestRejected": "Konum değişikliği {date} tarihinde reddedildi.",
         "decisionNote": "Not: {reason}",
@@ -882,6 +882,12 @@
         "sellerLabel": "Satıcı",
         "sellerOther": "Elektriği satan (diğer)",
         "sellerOtherRequired": "Elektriği kimin sattığını açıklayın.",
+        "gridLevel": "Şebeke bağlantı seviyesi",
+        "gridLevelUnlicensedNote": "Lisanssız santraller için dağıtım varsayılır. Santral iletime bağlıysa Pyracast ile iletişime geçin.",
+        "beforeTenYears": "10 yıllık alım dönemi öncesi ({date} tarihinde başlar)",
+        "withinTenYears": "10 yıllık alım dönemi içinde ({date} tarihine kadar)",
+        "afterTenYears": "10 yıllık alım dönemi sonrası ({date} tarihinde bitti)",
+        "purchasePeriod": "10 yıllık alım dönemi",
         "feedsConsumer": "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?",
         "feedsConsumerLabel": "Bağlantı noktasında tüketici",
         "yes": "Evet",

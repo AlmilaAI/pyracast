@@ -25,6 +25,7 @@ export const vocabulary = {
     LicenceKind: "LicenceKindEnum",
     SellerKind: "SellerKindEnum",
     GridLevel: "GridLevelEnum",
+    ValueSource: "ValueSourceEnum",
     RegimeWarning: "RegimeWarningEnum",
 } as const satisfies Record<string, keyof Schemas>;
 

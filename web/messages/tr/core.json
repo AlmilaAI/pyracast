@@ -522,6 +522,11 @@
             "transmission": "İletim (TEİAŞ)",
             "distribution": "Dağıtım"
         },
+        "ValueSource": {
+            "declared": "Beyan edildi",
+            "derived": "Türetildi",
+            "assumed": "Varsayılan"
+        },
         "MeasurementBasis": {
             "net_export": "Şebekeye verilen enerji",
             "ac_generation": "İnverter çıkışındaki üretim"

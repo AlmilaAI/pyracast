@@ -555,12 +555,14 @@ test("unlicensed plant shows product-read fields and read-only viewer state", as
     await expect(
         page.getByText("Incumbent supplier", { exact: true }),
     ).toBeVisible();
+    await expect(page.getByText("Assumed", { exact: true })).toBeVisible();
+    await expect(
+        page.getByText("Within 10-year purchase period"),
+    ).toBeVisible();
+    await expect(page.getByText("Derived", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Yes", { exact: true })).toBeVisible();
     // Hidden fields stay absent from the card.
     await expect(page.getByText("Unlicensed surplus purchase")).toHaveCount(0);
-    await expect(page.getByText("Within 10-year purchase period")).toHaveCount(
-        0,
-    );
     await expect(page.getByText("Main Factory")).toHaveCount(0);
     // Unlicensed plant omits the workspace participant card and viewer sees no edit buttons.
     await expect(page.getByText("Factory Solar Co")).toHaveCount(0);
@@ -575,13 +577,54 @@ test("unlicensed plant shows product-read fields and read-only viewer state", as
     ).toHaveCount(0);
 });
 
-test("licensed Turkish plant links participant card Edit button to #market-participant", async ({
+test("unlicensed plant after 10-year purchase period displays Turkish post-period label without Derived badge", async ({
+    page,
+}) => {
+    const postTenRow: MockRegimeRow = {
+        ...unlicensedRow,
+        purchase_start: "2014-06-01",
+    };
+    await setupWorkspace(page, {
+        language: "tr",
+        role: "admin",
+        regime: { revision: 1, rows: [postTenRow] },
+    });
+    await page.goto(SALES_URL);
+    await expect(page.getByText("10 yıllık alım dönemi sonrası")).toBeVisible();
+    await expect(page.getByText("Türetildi", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Varsayılan", { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("link", { name: "Düzenle", exact: true }),
+    ).toHaveCount(0);
+});
+
+test("licensed Turkish plant hides unset participant card and links Edit button when populated", async ({
     page,
 }) => {
     await setupWorkspace(page, {
         language: "tr",
         role: "admin",
         regime: { revision: 1, rows: [licensedRow] },
+    });
+    await page.goto(SALES_URL);
+    await expect(
+        page.getByRole("heading", { name: "Lisans ve satış" }),
+    ).toBeAttached();
+    await expect(
+        page.getByRole("link", { name: "Düzenle", exact: true }),
+    ).toHaveCount(0);
+
+    await setupWorkspace(page, {
+        language: "tr",
+        role: "admin",
+        regime: { revision: 1, rows: [licensedRow] },
+        participant: {
+            revision: 1,
+            organization_id: "1234",
+            name: "Sunfield Enerji AS",
+            field_sources: { organization_id: "declared", name: "declared" },
+            balance_groups: [],
+        },
     });
     await page.goto(SALES_URL);
     await expect(
@@ -1089,6 +1132,13 @@ test("admin on licensed plant shows non-underlined Edit link and amber warnings 
         language: "en",
         role: "admin",
         regime: { revision: 1, rows: [licensedRow] },
+        participant: {
+            revision: 1,
+            organization_id: "1234",
+            name: "Sunfield Energy AS",
+            field_sources: { organization_id: "declared", name: "declared" },
+            balance_groups: [],
+        },
     });
     await page.goto(SALES_URL);
     const editLink = page.getByRole("link", { name: "Edit", exact: true });
@@ -1153,9 +1203,10 @@ test("unlicensed admin defaults set consumer presence when seller is none and om
         seller: "none",
         feeds_consumer_at_connection_point: true,
     });
-    await expect(page.getByText("Within 10-year purchase period")).toHaveCount(
-        0,
-    );
+    await expect(
+        page.getByText("Within 10-year purchase period"),
+    ).toBeVisible();
+    await expect(page.getByText("Derived", { exact: true })).toHaveCount(0);
 });
 
 test("market participant rejects non-positive organization ID, carries 64-bit IDs as text, formats damping and closes replaced period on 409", async ({
@@ -2537,6 +2588,257 @@ test("members page preserves dirty company draft across membership saves and fla
     expect(putReqs[1]).toMatchObject({ expected_revision: 3 });
     await page.getByRole("button", { name: "Discard changes" }).click();
     await expect(nameInput).toHaveValue("Remote Co");
+});
+
+test("dated editor previews effective-date unlicensed grid level on backdated add", async ({
+    page,
+}) => {
+    const janDist: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2026-01-01",
+        state: "past",
+        grid_level: "distribution",
+        field_sources: {
+            ...unlicensedRow.field_sources,
+            grid_level: "assumed",
+        },
+    };
+    const julTrans: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 2,
+        first_day: "2026-07-01",
+        state: "current",
+        grid_level: "transmission",
+        field_sources: {
+            ...unlicensedRow.field_sources,
+            grid_level: "declared",
+        },
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 2, rows: [julTrans, janDist] },
+    });
+    const posted: Record<string, unknown>[] = [];
+    await page.route("**/plants/21/regime/", (route) => {
+        posted.push(route.request().postDataJSON() as Record<string, unknown>);
+        const saved: MockRegimeRow = {
+            ...unlicensedRow,
+            entry: 3,
+            first_day: "2026-03-01",
+            state: "past",
+            grid_level: "distribution",
+            field_sources: {
+                ...unlicensedRow.field_sources,
+                grid_level: "assumed",
+            },
+        };
+        const next = {
+            ...state.getPlant(),
+            regime: { revision: 3, rows: [julTrans, saved, janDist] },
+        };
+        state.setPlant(next);
+        return route.fulfill({ json: next });
+    });
+
+    await page.goto(SALES_URL);
+    await page.getByRole("button", { name: "Add dated change" }).click();
+    await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
+
+    await page.getByLabel("Applies from").fill("2026-03-01");
+    await expect(page.locator(".field-static")).toContainText("Distribution");
+    await expect(page.locator(".field-static")).toContainText("Assumed");
+
+    await page.getByLabel("Applies from").fill("2026-08-01");
+    await expect(page.locator(".field-static")).toContainText("Transmission");
+    await expect(page.locator(".field-static")).not.toContainText("Assumed");
+
+    await page.getByLabel("Applies from").fill("2026-03-01");
+    await expect(page.locator(".field-static")).toContainText("Distribution");
+    await page
+        .getByRole("radio", { name: "Incumbent supplier", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).not.toHaveProperty("grid_level");
+    const marchCard = page
+        .locator("article.capacity-layout")
+        .filter({ hasText: "1 March 2026" });
+    await expect(marchCard).toContainText("Distribution");
+    await expect(marchCard).toContainText("Assumed");
+});
+
+test("dated editor previews inherited unlicensed grid level when correcting licensed row to unlicensed", async ({
+    page,
+}) => {
+    const janUnlicensed: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2026-01-01",
+        state: "past",
+        grid_level: "transmission",
+        field_sources: {
+            ...unlicensedRow.field_sources,
+            grid_level: "declared",
+        },
+    };
+    const marLicensed: MockRegimeRow = {
+        ...licensedRow,
+        entry: 2,
+        first_day: "2026-03-01",
+        state: "current",
+        grid_level: "distribution",
+        field_sources: {
+            ...licensedRow.field_sources,
+            grid_level: "declared",
+        },
+        warnings: [],
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 2, rows: [marLicensed, janUnlicensed] },
+    });
+    const posted: Record<string, unknown>[] = [];
+    await page.route("**/plants/21/regime/", (route) => {
+        posted.push(route.request().postDataJSON() as Record<string, unknown>);
+        const saved: MockRegimeRow = {
+            ...unlicensedRow,
+            entry: 2,
+            first_day: "2026-03-01",
+            state: "current",
+            grid_level: "transmission",
+            field_sources: {
+                ...unlicensedRow.field_sources,
+                grid_level: "declared",
+            },
+        };
+        const next = {
+            ...state.getPlant(),
+            regime: { revision: 3, rows: [saved, janUnlicensed] },
+        };
+        state.setPlant(next);
+        return route.fulfill({ json: next });
+    });
+
+    await page.goto(SALES_URL);
+    await page
+        .locator("article.capacity-layout")
+        .first()
+        .getByRole("button", { name: "Fix this entry" })
+        .click();
+    await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
+    await expect(page.locator(".field-static")).toContainText("Transmission");
+    await expect(page.locator(".field-static")).not.toContainText("Assumed");
+    await page
+        .getByRole("radio", { name: "Incumbent supplier", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).not.toHaveProperty("grid_level");
+    const savedCard = page.locator("article.capacity-layout").first();
+    await expect(savedCard).toContainText("Transmission");
+    await expect(savedCard).not.toContainText("Assumed");
+});
+
+test("settings distinguishes before, within and after 10-year purchase period boundaries without Derived badge", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
+    const upcomingRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 3,
+        first_day: "2026-06-02",
+        state: "planned",
+        purchase_start: "2026-06-02",
+    };
+    const startDayRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 2,
+        first_day: "2026-06-01",
+        state: "current",
+        purchase_start: "2026-06-01",
+    };
+    const anniversaryRow: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2016-06-01",
+        state: "past",
+        purchase_start: "2016-06-01",
+    };
+    await setupWorkspace(page, {
+        language: "en",
+        role: "viewer",
+        regime: {
+            revision: 3,
+            rows: [upcomingRow, startDayRow, anniversaryRow],
+        },
+    });
+    await page.goto(SALES_URL);
+    await expect(
+        page.getByText("Before 10-year purchase period (starts 2 June 2026)"),
+    ).toBeVisible();
+    await expect(
+        page.getByText("Within 10-year purchase period (until 1 June 2036)"),
+    ).toBeVisible();
+    await expect(
+        page.getByText("After 10-year purchase period (ended 1 June 2026)"),
+    ).toBeVisible();
+    await expect(page.getByText("Derived", { exact: true })).toHaveCount(0);
+});
+
+test("slim save omits hidden licence facts so the server preserves them", async ({
+    page,
+}) => {
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 2, rows: [licensedRow] },
+    });
+    const posted: Record<string, unknown>[] = [];
+    await page.route("**/plants/21/regime/", (route) => {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        posted.push(body);
+        const saved: MockRegimeRow = {
+            ...licensedRow,
+            first_day: String(body.first_day),
+            grid_level:
+                (body.grid_level as MockRegimeRow["grid_level"]) ?? null,
+        };
+        const next = {
+            ...state.getPlant(),
+            regime: { revision: 3, rows: [saved] },
+        };
+        state.setPlant(next);
+        return route.fulfill({ json: next });
+    });
+
+    await page.goto(SALES_URL);
+    await page.getByRole("button", { name: "Fix this entry" }).click();
+    await page.getByLabel("Applies from").fill("2026-01-02");
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText(
+        "Saved. Review the warnings below.",
+    );
+    expect(posted).toEqual([
+        {
+            operation: "correct",
+            revision: 2,
+            entry: licensedRow.entry,
+            first_day: "2026-01-02",
+            licence_kind: "licensed",
+            seller: "aggregator",
+            grid_level: "transmission",
+        },
+    ]);
+    expect(state.getPlant().regime?.rows[0]).toMatchObject({
+        aggregator_name: licensedRow.aggregator_name,
+        licence_power_mwe: licensedRow.licence_power_mwe,
+        scheme: licensedRow.scheme,
+    });
 });
 
 test("delete confirmation sends captured revision across background poll and closes on 409", async ({

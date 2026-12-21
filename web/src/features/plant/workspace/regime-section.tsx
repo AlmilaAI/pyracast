@@ -27,6 +27,7 @@ import {
     Field,
     FieldErrors,
     FormAlert,
+    Select,
     WriteFailure,
     fieldEntries,
     useErrorTitle,
@@ -35,6 +36,7 @@ import {
     type FieldEntry,
 } from "@/ui/form";
 import { Resource } from "@/ui/resource";
+import { resourceState } from "@/ui/resource-state";
 import { Notice, Tag } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
@@ -44,6 +46,7 @@ type Schemas = components["schemas"];
 type RegimeRow = Schemas["RegimeRowOutput"];
 type LicenceKind = Schemas["LicenceKindEnum"];
 type SellerKind = Schemas["SellerKindEnum"];
+type GridLevel = Schemas["GridLevelEnum"];
 type MarketParticipant = Schemas["MarketParticipantOutput"];
 
 const regimePath =
@@ -54,6 +57,7 @@ const sellersByLicence: Record<LicenceKind, readonly SellerKind[]> = {
     licensed: ["self", "aggregator", "other"],
     unlicensed: ["incumbent_supplier", "aggregator", "none", "other"],
 };
+const gridLevels: readonly GridLevel[] = ["transmission", "distribution"];
 
 type TriState = "" | "yes" | "no";
 
@@ -64,6 +68,7 @@ type RegimeDraft = {
     licence_kind: LicenceKind | "";
     seller: SellerKind | "";
     seller_other: string;
+    grid_level: GridLevel | "";
     feeds_consumer_at_connection_point: TriState;
 };
 
@@ -74,6 +79,73 @@ type EditorAlert = {
     changes: FieldChange[];
     seq: number;
 };
+
+function tenYearsAfter(day: string): string {
+    const [year = 0, month = 1, date = 1] = day.split("-").map(Number);
+    const y = year + 10;
+    const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    const d = month === 2 && date === 29 && !leap ? 28 : date;
+    return `${String(y).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+function purchasePhase(
+    row: RegimeRow,
+    today: string,
+): {
+    key: "beforeTenYears" | "withinTenYears" | "afterTenYears";
+    date: string;
+} | null {
+    if (
+        row.licence_kind !== "unlicensed" ||
+        row.scheme !== "unlicensed_purchase" ||
+        !row.purchase_start
+    )
+        return null;
+    if (today < row.purchase_start) {
+        return { key: "beforeTenYears", date: row.purchase_start };
+    }
+    const endsOn = tenYearsAfter(row.purchase_start);
+    return {
+        key: today < endsOn ? "withinTenYears" : "afterTenYears",
+        date: endsOn,
+    };
+}
+
+function inheritUnlicensedGridLevel(
+    rows: readonly RegimeRow[],
+    firstDay: string,
+    currentRow: RegimeRow | null,
+): { gridLevel: GridLevel; assumed: boolean } {
+    if (
+        currentRow &&
+        currentRow.licence_kind === "unlicensed" &&
+        currentRow.grid_level
+    ) {
+        return {
+            gridLevel: currentRow.grid_level,
+            assumed:
+                (currentRow.field_sources.grid_level ?? "assumed") ===
+                "assumed",
+        };
+    }
+    const unlicensed = rows
+        .filter((row) => row.licence_kind === "unlicensed")
+        .sort((a, b) => a.first_day.localeCompare(b.first_day));
+    if (unlicensed.length === 0) {
+        return { gridLevel: "distribution", assumed: true };
+    }
+    let source: RegimeRow | undefined;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(firstDay)) {
+        for (const row of unlicensed) {
+            if (row.first_day <= firstDay) source = row;
+        }
+    }
+    source ??= unlicensed[0]!;
+    return {
+        gridLevel: source.grid_level ?? "distribution",
+        assumed: (source.field_sources.grid_level ?? "assumed") === "assumed",
+    };
+}
 
 function canDeleteRegimeRow(
     rows: readonly RegimeRow[],
@@ -107,6 +179,7 @@ function newDraft(plant: Plant, timezone: string): RegimeDraft {
         licence_kind: "",
         seller: "",
         seller_other: "",
+        grid_level: "",
         feeds_consumer_at_connection_point: "",
     };
 }
@@ -119,6 +192,7 @@ function draftFromRow(row: RegimeRow): RegimeDraft {
         licence_kind: row.licence_kind,
         seller: row.seller,
         seller_other: row.seller_other ?? "",
+        grid_level: row.grid_level ?? "",
         feeds_consumer_at_connection_point: toTri(
             row.feeds_consumer_at_connection_point,
         ),
@@ -286,6 +360,7 @@ export function RegimeSection({
                         initial={activeEdit.draft}
                         initialRow={activeEdit.row}
                         initialRevision={plant.regime?.revision ?? null}
+                        rows={rows}
                         plantId={plant.id}
                         scope={scope}
                         onCancel={() =>
@@ -337,6 +412,7 @@ export function RegimeSection({
                             <RegimeRowCard
                                 key={row.entry}
                                 row={row}
+                                today={today}
                                 editable={editable}
                                 canDelete={canDeleteRegimeRow(rows, row, today)}
                                 confirmingDelete={
@@ -393,6 +469,38 @@ function Fact({
     );
 }
 
+function ChoiceSelect<T extends string>({
+    label,
+    name,
+    value,
+    empty,
+    options,
+    onChange,
+}: {
+    label: string;
+    name: string;
+    value: T | "";
+    empty?: string;
+    options: readonly (readonly [T, string])[];
+    onChange: (next: T | "") => void;
+}) {
+    return (
+        <Select
+            label={label}
+            name={name}
+            value={value}
+            onChange={(e) => onChange(e.currentTarget.value as T | "")}
+        >
+            {empty !== undefined && <option value="">{empty}</option>}
+            {options.map(([val, text]) => (
+                <option key={val} value={val}>
+                    {text}
+                </option>
+            ))}
+        </Select>
+    );
+}
+
 function RadioGroup<T extends string>({
     name,
     legend,
@@ -441,6 +549,7 @@ function RadioGroup<T extends string>({
 
 function RegimeRowCard({
     row,
+    today,
     editable,
     canDelete,
     confirmingDelete,
@@ -451,6 +560,7 @@ function RegimeRowCard({
     onConfirmDelete,
 }: {
     row: RegimeRow;
+    today: string;
     editable: boolean;
     canDelete: boolean;
     confirmingDelete: boolean;
@@ -464,6 +574,7 @@ function RegimeRowCard({
     const format = useFormat();
     const label = useLabel();
     const canManage = useCanManageWorkspace();
+    const phase = purchasePhase(row, today);
 
     return (
         <article className="capacity-layout">
@@ -527,17 +638,38 @@ function RegimeRowCard({
                     {label("SellerKind", row.seller)}
                     {row.seller_other ? ` — ${row.seller_other}` : ""}
                 </Fact>
+                <Fact label={t("gridLevel")} className="capacity-period">
+                    <span>
+                        {row.grid_level
+                            ? label("GridLevel", row.grid_level)
+                            : t("notSet")}
+                    </span>
+                    {row.field_sources.grid_level === "assumed" && (
+                        <Tag tone="neutral">
+                            {label("ValueSource", "assumed")}
+                        </Tag>
+                    )}
+                </Fact>
                 {row.licence_kind === "unlicensed" && (
-                    <Fact label={t("feedsConsumerLabel")}>
-                        {t(
-                            row.feeds_consumer_at_connection_point === true
-                                ? "yes"
-                                : row.feeds_consumer_at_connection_point ===
-                                    false
-                                  ? "no"
-                                  : "notKnown",
+                    <>
+                        {phase && (
+                            <Fact label={t("purchasePeriod")}>
+                                {t(phase.key, {
+                                    date: format.longDay(phase.date),
+                                })}
+                            </Fact>
                         )}
-                    </Fact>
+                        <Fact label={t("feedsConsumerLabel")}>
+                            {t(
+                                row.feeds_consumer_at_connection_point === true
+                                    ? "yes"
+                                    : row.feeds_consumer_at_connection_point ===
+                                        false
+                                      ? "no"
+                                      : "notKnown",
+                            )}
+                        </Fact>
+                    </>
                 )}
             </dl>
         </article>
@@ -548,6 +680,7 @@ function RegimeEditor({
     initial,
     initialRow,
     initialRevision,
+    rows,
     plantId,
     scope,
     onCancel,
@@ -557,6 +690,7 @@ function RegimeEditor({
     initial: RegimeDraft;
     initialRow: RegimeRow | null;
     initialRevision: number | null;
+    rows: readonly RegimeRow[];
     plantId: number;
     scope: PlantScope;
     onCancel: () => void;
@@ -630,7 +764,7 @@ function RegimeEditor({
                 ...(seller !== "other" ? { seller_other: "" } : {}),
                 ...(next === "licensed"
                     ? { feeds_consumer_at_connection_point: "" }
-                    : {}),
+                    : { grid_level: "" }),
             };
         });
     }
@@ -666,6 +800,12 @@ function RegimeEditor({
             ],
             ["seller", t("sellerLabel"), (r) => label("SellerKind", r.seller)],
             ["seller_other", t("sellerOther"), (r) => r.seller_other ?? unset],
+            [
+                "grid_level",
+                t("gridLevel"),
+                (r) =>
+                    r.grid_level ? label("GridLevel", r.grid_level) : unset,
+            ],
             [
                 "feeds_consumer_at_connection_point",
                 t("feedsConsumerLabel"),
@@ -712,13 +852,19 @@ function RegimeEditor({
             first_day: form.first_day,
             ...(form.licence_kind ? { licence_kind: form.licence_kind } : {}),
             ...(form.seller ? { seller: form.seller } : {}),
-            seller_other:
-                form.seller === "other"
-                    ? optionalText(form.seller_other)
-                    : null,
-            feeds_consumer_at_connection_point: unlicensed
-                ? fromTri(form.feeds_consumer_at_connection_point)
-                : null,
+            ...(form.seller === "other"
+                ? { seller_other: optionalText(form.seller_other) }
+                : {}),
+            ...(form.licence_kind === "licensed"
+                ? { grid_level: form.grid_level || null }
+                : {}),
+            ...(unlicensed
+                ? {
+                      feeds_consumer_at_connection_point: fromTri(
+                          form.feeds_consumer_at_connection_point,
+                      ),
+                  }
+                : {}),
         };
 
         const own = submission();
@@ -764,6 +910,11 @@ function RegimeEditor({
     const allowedSellers = form.licence_kind
         ? sellersByLicence[form.licence_kind]
         : [];
+    const unlicensedGrid = inheritUnlicensedGridLevel(
+        rows,
+        form.first_day,
+        baseRow,
+    );
     const yesNo = [
         ["yes", t("yes")],
         ["no", t("no")],
@@ -844,21 +995,63 @@ function RegimeEditor({
                                     }
                                 />
                             )}
-                            {form.licence_kind === "unlicensed" && (
-                                <RadioGroup
-                                    name="feeds_consumer_at_connection_point"
-                                    legend={t("feedsConsumer")}
-                                    value={
-                                        form.feeds_consumer_at_connection_point
-                                    }
-                                    options={[["", t("notKnown")], ...yesNo]}
-                                    onChange={(next) =>
-                                        update(
-                                            "feeds_consumer_at_connection_point",
-                                            next,
-                                        )
-                                    }
+                            {form.licence_kind === "licensed" && (
+                                <ChoiceSelect
+                                    label={t("gridLevel")}
+                                    name="grid_level"
+                                    value={form.grid_level}
+                                    empty={t("notSet")}
+                                    options={gridLevels.map(
+                                        (v) =>
+                                            [v, label("GridLevel", v)] as const,
+                                    )}
+                                    onChange={(v) => update("grid_level", v)}
                                 />
+                            )}
+                            {form.licence_kind === "unlicensed" && (
+                                <>
+                                    <div className="field">
+                                        <span className="capacity-layout-heading">
+                                            {t("gridLevel")}
+                                        </span>
+                                        <p className="field-static capacity-period">
+                                            <span>
+                                                {label(
+                                                    "GridLevel",
+                                                    unlicensedGrid.gridLevel,
+                                                )}
+                                            </span>
+                                            {unlicensedGrid.assumed && (
+                                                <Tag tone="neutral">
+                                                    {label(
+                                                        "ValueSource",
+                                                        "assumed",
+                                                    )}
+                                                </Tag>
+                                            )}
+                                        </p>
+                                        <span className="field-hint">
+                                            {t("gridLevelUnlicensedNote")}
+                                        </span>
+                                    </div>
+                                    <RadioGroup
+                                        name="feeds_consumer_at_connection_point"
+                                        legend={t("feedsConsumer")}
+                                        value={
+                                            form.feeds_consumer_at_connection_point
+                                        }
+                                        options={[
+                                            ["", t("notKnown")],
+                                            ...yesNo,
+                                        ]}
+                                        onChange={(next) =>
+                                            update(
+                                                "feeds_consumer_at_connection_point",
+                                                next,
+                                            )
+                                        }
+                                    />
+                                </>
                             )}
                         </div>
                         <div className="form-footer">
@@ -898,6 +1091,16 @@ function ParticipantSummaryPanel({
         "/api/tenants/{tenant_id}/market-participant/",
         { path: { tenant_id: tenantId } },
     );
+    const state = resourceState(participant);
+    if (state.status === "loading") return null;
+    if (
+        state.status === "ready" &&
+        state.data.organization_id === null &&
+        state.data.name === null &&
+        state.data.balance_groups.length === 0
+    ) {
+        return null;
+    }
 
     return (
         <section className="panel">
