@@ -1,6 +1,9 @@
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
+from math import isfinite
+from typing import NoReturn
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -600,3 +603,66 @@ def test_load_official_plan_hours_returns_empty_without_reader_or_outside_market
         )
         == {}
     )
+
+
+def test_paired_overflow_keeps_average_finite_and_handles_unrepresentable_total(
+    series_reads: SeriesReads,
+) -> None:
+    from tests.support.invariants import stored_again
+
+    def _forbid_non_finite(token: str) -> NoReturn:
+        raise ValueError(f"Non-finite JSON constant: {token}")
+
+    q_hour = Decimal("0.001")
+    q_sum = Decimal("0.01")
+    assert rounded_decimal(Decimal("1e308"), quantum=q_sum) == Decimal("1e308")
+    assert rounded_decimal(Decimal("2e308"), quantum=q_sum) == Decimal("2e308")
+    assert lower_error_hour(Decimal("1e308"), Decimal("10"), quantum=q_hour) == "plan"
+    assert (
+        lower_error_summary(
+            Decimal("2e308"), Decimal("1e308"), Decimal("20"), Decimal("1"), quantum=q_sum
+        )
+        == "plan"
+    )
+    assert (
+        lower_error_summary(
+            Decimal("2e308"),
+            Decimal("1e308"),
+            Decimal("2e308"),
+            Decimal("1e308"),
+            quantum=q_sum,
+        )
+        is None
+    )
+
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-2, -1):
+        slot = datetime.combine(local_day(offset - 1), time(9, 50), MARKET_ZONE)
+        issue = read.issue(offset, issued_at=slot, power_mw=0)
+        assert issue.payloads is not None
+        issue.payloads["60"]["intervals"][12]["energy_mwh"] = 1e308
+        issue.payloads["60"]["daylight"]["energy_mwh"] = 1e308
+        issue.payloads["60"]["energy_mwh"] = 1e308
+        stored_again(issue)
+        read.meter(offset, energy_mwh=0)
+        official_day(read, mapping, offset, energy={12: Decimal("10")})
+    read.client.raise_request_exception = False
+
+    response = read.client.get(
+        read.path("performance"),
+        {"start_date": local_day(-2).isoformat(), "end_date": local_day(-1).isoformat()},
+    )
+
+    assert response.status_code == 200, response.content[:200]
+    answer = json.loads(response.content, parse_constant=_forbid_non_finite)
+    assert answer["plan_state"] == "paired"
+    assert answer["compared_days"] == 2
+    assert answer["forecast_error_total_mwh"] is None
+    assert isfinite(answer["forecast_error_average_mwh"])
+    expected_avg = 1e308 / answer["days"][0]["compared_intervals"]
+    assert answer["forecast_error_average_mwh"] == pytest.approx(expected_avg)
+    assert answer["plan_error_total_mwh"] == 20.0
+    assert answer["lower_error"] == "plan"
+    assert [day["forecast_error_total_mwh"] for day in answer["days"]] == [1e308, 1e308]
+    assert all(day["lower_error"] == "plan" for day in answer["days"])

@@ -287,7 +287,7 @@ def test_comparison_fetches_issued_options_and_picks_once_per_range(
         )
         == 2
     )
-    assert len(comparison_queries) <= 10
+    assert len(comparison_queries) <= 8
     assert compared_intervals > 0
 
 

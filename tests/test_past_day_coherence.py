@@ -232,6 +232,7 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
         reconcile_forecast_updates,
     )
     from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
+    from pyracast.plants.compared_hours import rounded_mwh
     from pyracast.plants.models import ForecastUpdateState, MethodIssueRefusal, MethodIssueVersion
     from tests.support.forecast_replay import hourly_method
     from tests.support.method_issues import VERSION
@@ -254,8 +255,8 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
         rp.issue_with(hourly_method(VERSION, None, status_on={target: "short_meter_history"}))
     else:
         rp.issue_with(hourly_method(VERSION, None, share=0.25))
-    deliver_forecast_update(rows.get(slot_at=x.slot_at).pk, bypass_admission=True)
-    second = rows.get(slot_at=y.slot_at)
+    deliver_forecast_update(rows.get(slot_at=y.slot_at).pk, bypass_admission=True)
+    second = rows.get(slot_at=x.slot_at)
     if both:
         deliver_forecast_update(second.pk, bypass_admission=True)
         assert MethodIssueRefusal.objects.filter(issue__in=[x, y]).count() == 2
@@ -286,11 +287,12 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
         assert {opt.forecast_id for opt in options} == {x.pk, y.pk}
         assert all(opt.version_id is None for opt in options)
     else:
-        assert [opt.forecast_id for opt in options] == [x.pk]
-        assert options[0].version_id == MethodIssueVersion.objects.get(issue=x, version_number=2).pk
-        previous = MethodIssueVersion.objects.get(issue=x, version_number=1)
-        assert options[0].intervals is not None
-        expected = float(sum(options[0].intervals.values()))
+        assert [opt.forecast_id for opt in options] == [y.pk]
+        assert options[0].version_id == MethodIssueVersion.objects.get(issue=y, version_number=2).pk
+        previous = MethodIssueVersion.objects.get(issue=y, version_number=1)
+        selected_intervals = options[0].intervals
+        assert selected_intervals is not None
+        expected = float(sum(selected_intervals.values()))
         assert expected != pytest.approx(previous.payloads["60"]["energy_mwh"])
         client = Client()
         client.force_login(rp.system.member)
@@ -301,23 +303,40 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
         assert forecast["result"]["energy_mwh"] == pytest.approx(expected)
         query = {"start_date": target.isoformat(), "end_date": target.isoformat()}
         comparison = client.get(f"{base}/performance/", query).json()
-        assert sum(
-            h["forecast_energy_mwh"]
-            for h in comparison["days"][0]["hours"]
-            if h["forecast_energy_mwh"] is not None
-        ) == pytest.approx(expected, abs=0.05)
+        decimals = comparison["display_units"]["hourly_decimals"]
+        unit_scale = Decimal(1000) if comparison["display_units"]["energy"] == "kWh" else Decimal(1)
+        hourly_quantum = (Decimal(10) ** -decimals) / unit_scale
+        daylight_keys: list[tuple[datetime, datetime]] = []
+        for hour in comparison["days"][0]["hours"]:
+            key = (
+                datetime.fromisoformat(hour["start"]).astimezone(UTC),
+                datetime.fromisoformat(hour["end"]).astimezone(UTC),
+            )
+            daylight_keys.append(key)
+            assert hour["forecast_energy_mwh"] == rounded_mwh(
+                selected_intervals[key], quantum=hourly_quantum
+            )
+        expected_daylight = sum((selected_intervals[key] for key in daylight_keys), Decimal(0))
+        assert float(expected_daylight) == pytest.approx(expected)
         rp.outage(start, start + timedelta(hours=1), recorded_at=now, effect="unknown")
         dirty = client.get(f"{base}/forecast/", {"date": target.isoformat()}).json()
         assert dirty["result"]["energy_mwh"] == pytest.approx(expected)
         export = client.get(f"{base}/performance/export/", query)
         assert export.status_code == 200
         workbook = load_workbook(BytesIO(export.content))
-        hours_sheet = workbook["Hours"]
-        assert sum(
-            float(val)
-            for row in hours_sheet.iter_rows(min_row=2, values_only=True)
-            if isinstance(val := row[3], int | float | Decimal)
-        ) == pytest.approx(expected, abs=0.05)
+        try:
+            hours_sheet = workbook["Hours"]
+            workbook_values = [
+                Decimal(str(val)) / unit_scale
+                for row in hours_sheet.iter_rows(min_row=2, values_only=True)
+                if isinstance(val := row[3], int | float | Decimal)
+            ]
+        finally:
+            workbook.close()
+        assert len(workbook_values) == len(daylight_keys)
+        for cell_val, key in zip(workbook_values, daylight_keys, strict=True):
+            assert float(cell_val) == pytest.approx(float(selected_intervals[key]))
+        assert float(sum(workbook_values, Decimal(0))) == pytest.approx(float(expected_daylight))
 
 
 def test_exhausted_tail_sibling_leaves_the_unaffected_original_as_the_only_candidate(

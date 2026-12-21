@@ -1,9 +1,11 @@
+from collections.abc import Callable
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.conf import LazySettings
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from openpyxl import load_workbook
@@ -16,7 +18,6 @@ from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssueVersion,
-    Plant,
     ProductionObservation,
 )
 from tests.support.domain import NOW
@@ -274,10 +275,12 @@ def test_outage_day_candidate_and_version_scoring_stays_batched_as_days_grow(
                 stages=issue.stages,
             )
         _save_stop(read, start + 10 * HOUR, start + 12 * HOUR, effect="plant_stopped")
-    # Versions above represent settled outage updates; clear the dirty flag set by _save_stop
-    # and warm up the test client session so api_q2/api_q6 measure PerformanceView queries only.
-    Plant.objects.filter(pk=read.plant.pk).update(forecast_updates_dirty_since=None)
-    read.plant.forecast_updates_dirty_since = None
+    # Keep the real dirty flag set by _save_stop and warm up the test client session so
+    # chosen_q2/q6 and api_q2/q6 verify O(1) batching across the real dirty assessment path too.
+    read.plant.refresh_from_db()
+    assert read.plant.forecast_updates_dirty_since is not None
+    assert read.plant.region is not None
+    assert read.plant.current_configuration is not None
 
     with CaptureQueriesContext(connection) as chosen_q2:
         picked_2 = chosen_days(read.plant, local_day(-2), local_day(-1), now=NOW)
@@ -307,6 +310,233 @@ def test_outage_day_candidate_and_version_scoring_stays_batched_as_days_grow(
         f"performance API queries grew from {len(api_q2)} (2 outage days) "
         f"to {len(api_q6)} (6 outage days)"
     )
+
+
+def test_settled_outage_updates_stay_batched_as_days_grow(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from datetime import date
+
+    from django.test import Client
+
+    from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+    from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
+    from pyracast.plants.models import ForecastUpdateState, MethodIssue
+    from tests.support.forecast_replay import (
+        FIRST,
+        replay_plant,
+        without_reconcile_time_budget,
+    )
+    from tests.support.method_issues import LIVE_SLOT
+
+    with without_reconcile_time_budget():
+        rp = replay_plant(monkeypatch, settings)
+        rp.register()
+        for day in (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27)):
+            rp.meters(
+                day,
+                kind="realtime_generation",
+                value="20",
+                collected_at=LIVE_SLOT - timedelta(hours=1),
+            )
+        target_days = [FIRST + timedelta(days=offset) for offset in range(6)]
+        for offset in range(7):
+            day = FIRST + timedelta(days=offset)
+            slot = LIVE_SLOT + timedelta(days=offset)
+            rp.named_runs(day, (Member.ICON_GLOBAL, Member.GFS), slot - timedelta(hours=1))
+            if offset < 6:
+                rp.meters(
+                    day,
+                    kind="realtime_generation",
+                    value="20",
+                    collected_at=slot + timedelta(days=1),
+                )
+        for offset in range(6):
+            rp.morning(LIVE_SLOT + timedelta(days=offset))
+        settled_at = LIVE_SLOT + timedelta(days=9)
+        rp.at(settled_at)
+        for day in target_days:
+            day_start, day_end = local_day_bounds(day, rp.system.region.timezone)
+            rp.outage(
+                day_start,
+                day_end,
+                recorded_at=settled_at,
+                effect="reduced_capacity",
+                panels_mw=60,
+            )
+        reconcile_forecast_updates(settled_at)
+        pending_states = list(ForecastUpdateState.objects.filter(plant=rp.plant).order_by("pk"))
+        assert pending_states
+        for state in pending_states:
+            deliver_forecast_update(state.pk, bypass_admission=True)
+        rp.plant.refresh_from_db()
+        assert rp.plant.forecast_updates_dirty_since is None
+        assert rp.plant.region is not None
+        assert rp.plant.current_configuration is not None
+        assert MethodIssueVersion.objects.filter(
+            plant=rp.plant, issue__target_date__in=target_days
+        ).count() >= len(target_days)
+
+        with CaptureQueriesContext(connection) as chosen_q2:
+            picked_2 = chosen_days(rp.plant, target_days[-2], target_days[-1], now=settled_at)
+        with CaptureQueriesContext(connection) as chosen_q6:
+            picked_6 = chosen_days(rp.plant, target_days[0], target_days[-1], now=settled_at)
+        assert len(picked_2) == 2
+        assert all(
+            picked_6[day].issue is not None and picked_6[day].version is not None
+            for day in target_days
+        )
+        assert len(chosen_q6) == len(chosen_q2), (
+            f"settled chosen_days queries grew from {len(chosen_q2)} (2 days) "
+            f"to {len(chosen_q6)} (6 days)"
+        )
+
+        client = Client()
+        client.force_login(rp.system.member)
+        client.get("/api/session/")
+        url = (
+            f"/api/tenants/{rp.system.tenant.pk}/regions/{rp.system.region.pk}"
+            f"/plants/{rp.plant.pk}/performance/"
+        )
+        with CaptureQueriesContext(connection) as api_q2:
+            resp_2 = client.get(
+                url,
+                {
+                    "start_date": target_days[-2].isoformat(),
+                    "end_date": target_days[-1].isoformat(),
+                },
+            )
+        with CaptureQueriesContext(connection) as api_q6:
+            resp_6 = client.get(
+                url,
+                {
+                    "start_date": target_days[0].isoformat(),
+                    "end_date": target_days[-1].isoformat(),
+                },
+            )
+        assert resp_2.status_code == 200
+        assert resp_6.status_code == 200
+        assert resp_2.json()["compared_days"] == 2
+        assert resp_6.json()["compared_days"] == 6
+        assert MethodIssue.objects.filter(plant=rp.plant, target_date__in=target_days).exists()
+        assert len(api_q6) == len(api_q2), (
+            f"settled performance API queries grew from {len(api_q2)} (2 days) "
+            f"to {len(api_q6)} (6 days)"
+        )
+
+
+def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_workbook(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    zone = ZoneInfo(read.system.region.timezone)
+    retro_day = local_day(-2)
+    retro_start, _ = local_day_bounds(retro_day, read.system.region.timezone)
+
+    # Meter only 10:00 (0 MWh, stopped) and 11:00 (10 MWh, normal) on day -2.
+    read.meter(-2, 0.0, by_hour={11: 10.0})
+    ProductionObservation.objects.filter(
+        plant=read.plant, starts_at__gte=retro_start, starts_at__lt=retro_start + 24 * HOUR
+    ).exclude(starts_at__in=[retro_start + 10 * HOUR, retro_start + 11 * HOUR]).delete()
+
+    # Forecast A (08:50): 10:00=0, 11:00=12 -> if stop ignored err=2; if stop excluded err=2.
+    # Forecast B (09:50): 10:00=5, 11:00=10 -> if stop ignored err=5; if stop excluded err=0 (wins).
+    def _set_hours(values: dict[int, float]) -> Callable[[dict[str, object]], None]:
+        def _edit(result: dict[str, object]) -> None:
+            intervals = result["intervals"]
+            assert isinstance(intervals, list)
+            for row in intervals:
+                hour = datetime.fromisoformat(row["start"]).astimezone(zone).hour
+                energy = values.get(hour, 0.0)
+                row["energy_mwh"] = energy
+                row["mean_power_mw"] = energy
+            total = sum(values.values())
+            result["energy_mwh"] = total
+            daylight = result["daylight"]
+            assert isinstance(daylight, dict)
+            daylight["energy_mwh"] = total
+
+        return _edit
+
+    read.retrospective(
+        -2, time(8, 50), power_mw=0.0, edit_hourly_result=_set_hours({10: 0.0, 11: 12.0})
+    )
+    retro_b = read.retrospective(
+        -2, time(9, 50), power_mw=0.0, edit_hourly_result=_set_hours({10: 5.0, 11: 10.0})
+    )
+    _save_stop(read, retro_start + 10 * HOUR, retro_start + 11 * HOUR, effect="plant_stopped")
+
+    # Solo retrospective range excludes the stop, picks B (err 0), and keeps stored value 5.
+    [solo] = read.compare(-2, -2)
+    assert datetime.fromisoformat(solo["forecast_slot_at"]) == retro_b.slot_at
+    assert solo["compared_intervals"] == 1
+    assert solo["forecast_error_total_mwh"] == pytest.approx(0.0)
+    solo_by_hour = {
+        datetime.fromisoformat(h["start"]).astimezone(zone).hour: h for h in solo["hours"]
+    }
+    assert solo_by_hour[10]["outage"] is True
+    assert solo_by_hour[10]["scored"] is False
+    assert solo_by_hour[10]["forecast_energy_mwh"] == pytest.approx(5.0)
+    assert solo_by_hour[10]["forecast_error_mwh"] is None
+    assert solo_by_hour[11]["scored"] is True
+    assert solo_by_hour[11]["forecast_error_mwh"] == pytest.approx(0.0)
+
+    # Forecast online picks the same retrospective forecast B.
+    online = read.forecast(-2)
+    assert online["retrospective"] is not None
+    assert online["retrospective"]["energy_mwh"] == pytest.approx(15.0)
+
+    # Excel workbook for the solo retrospective range keeps stored 5 MWh on the stopped hour.
+    solo_export = read.client.get(
+        read.path("performance/export"),
+        {"start_date": retro_day.isoformat(), "end_date": retro_day.isoformat()},
+        headers={"Accept-Language": "en"},
+    )
+    assert solo_export.status_code == 200
+    wb = load_workbook(BytesIO(solo_export.content))
+    try:
+        hours_sheet = wb["Hours"]
+        headers = [str(cell.value or "") for cell in hours_sheet[1]]
+        fc_col = headers.index("Pyracast (MWh)")
+        diff_col = headers.index("Pyracast \u2212 actual (MWh)")
+        outage_col = headers.index("Outage")
+        outage_rows = [
+            row
+            for row in hours_sheet.iter_rows(min_row=2, values_only=True)
+            if row[outage_col] == "Yes"
+        ]
+        assert len(outage_rows) == 1
+        assert outage_rows[0][fc_col] == pytest.approx(5.0)
+        assert outage_rows[0][diff_col] is None
+    finally:
+        wb.close()
+
+    # Extending the range to include a live day (-1) produces identical scoring for day -2.
+    read.meter(-1, 20.0)
+    read.issue(-1, issued_at=datetime.combine(local_day(-2), time(9, 50), zone), power_mw=20.0)
+    mixed_retro, _mixed_live = read.compare(-2, -1)
+    assert mixed_retro == solo
+
+    # Unknown-effect outage on a retrospective-only day also excludes the affected hour.
+    unk_day = local_day(-3)
+    unk_start, _ = local_day_bounds(unk_day, read.system.region.timezone)
+    read.meter(-3, 0.0, by_hour={11: 10.0})
+    ProductionObservation.objects.filter(
+        plant=read.plant, starts_at__gte=unk_start, starts_at__lt=unk_start + 24 * HOUR
+    ).exclude(starts_at__in=[unk_start + 10 * HOUR, unk_start + 11 * HOUR]).delete()
+    read.retrospective(
+        -3, time(8, 50), power_mw=0.0, edit_hourly_result=_set_hours({10: 0.0, 11: 12.0})
+    )
+    unk_b = read.retrospective(
+        -3, time(9, 50), power_mw=0.0, edit_hourly_result=_set_hours({10: 5.0, 11: 10.0})
+    )
+    _save_stop(read, unk_start + 10 * HOUR, unk_start + 11 * HOUR, effect="unknown")
+    [unk_solo] = read.compare(-3, -3)
+    assert datetime.fromisoformat(unk_solo["forecast_slot_at"]) == unk_b.slot_at
+    assert unk_solo["compared_intervals"] == 1
+    assert unk_solo["forecast_error_total_mwh"] == pytest.approx(0.0)
 
 
 def test_outage_hour_and_missing_value_day_agreement_and_full_outage_reason(

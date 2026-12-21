@@ -57,10 +57,17 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
     day = local_day(-1)
     zone = ZoneInfo("Europe/Istanbul")
     oldest_slot = datetime.combine(day - timedelta(days=2), time(9, 50), zone)
+    delayed_d2_slot = datetime.combine(day - timedelta(days=2), time(23, 50), zone)
     older_slot = datetime.combine(day - timedelta(days=1), time(8, 50), zone)
     newer_slot = older_slot + timedelta(hours=1)
     cutoff = datetime.combine(day, time(6), zone)
     earliest = read.issue(-1, issued_at=oldest_slot, power_mw=20)
+    delayed_d2 = read.issue(
+        -1,
+        slot_at=delayed_d2_slot,
+        issued_at=datetime.combine(day - timedelta(days=1), time(8, 20), zone),
+        power_mw=25,
+    )
     older = read.issue(
         -1, slot_at=older_slot, issued_at=newer_slot + timedelta(minutes=10), power_mw=30
     )
@@ -114,7 +121,7 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
         options = issue_options(read.plant.pk, target_dates, known_by=NOW, today=local_day(0))
     expected = {
         local_day(-2): [polar_night],
-        day: [newest, older, earliest],
+        day: [newest, older, delayed_d2, earliest],
         local_day(0): [live],
         local_day(1): [future],
     }
@@ -129,9 +136,11 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
             assert all(option.intervals is not None for option in options[target])
         else:
             assert all(option.intervals is None for option in options[target])
-    assert [option.day_ahead for option in options[day]] == [True, True, False]
+    assert [option.day_ahead for option in options[day]] == [True, True, False, False]
     assert polar_night.payloads is not None
     assert polar_night.payloads["60"]["daylight"]["status"] == "polar_night"
+    with django_assert_num_queries(0):
+        assert issue_options(read.plant.pk, [], known_by=NOW, today=local_day(0)) == {}
     with django_assert_num_queries(1):
         issues = issues_by_id(read.plant.pk, {newest.pk, live.pk, foreign.pk})
         assert issues == {

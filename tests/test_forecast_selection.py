@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -128,7 +128,7 @@ def test_only_selections_with_competing_complete_options_show_closeness() -> Non
     best = best_selection(options, {H10: Decimal("0")})
 
     assert (automatic.forecast_id, automatic.rule) == (2, "latest")
-    assert (best.forecast_id, best.rule) == (1, "closest_to_production")
+    assert (best.forecast_id, best.rule) == (2, "latest")
 
 
 def test_best_with_one_usable_option_keeps_the_complete_forecast_without_a_closeness_tag() -> None:
@@ -144,15 +144,20 @@ def test_zero_is_a_competing_day_ahead_interval_value() -> None:
     assert (selection.forecast_id, selection.rule) == (1, "closest_to_production")
 
 
-def test_without_a_day_ahead_forecast_fallback_depends_on_plan_day_policy() -> None:
+def test_without_a_day_ahead_forecast_automatic_and_best_return_no_pick() -> None:
     options = (_option(1, 6, 500, day_ahead=False), _option(2, -3, 400, day_ahead=False))
 
-    selection = automatic_selection(options, {H10: Decimal("500")})
-    strict = automatic_selection(options, {H10: Decimal("500")}, allow_non_day_ahead_fallback=False)
+    auto_scored = automatic_selection(options, {H10: Decimal("500")})
+    auto_unmeasured = automatic_selection(options, None)
+    best_scored = best_selection(options, {H10: Decimal("500")})
+    best_unmeasured = best_selection(options, None)
 
-    assert (selection.rule, selection.forecast_id) == ("latest", 1)
-    assert (strict.rule, strict.forecast_id) == ("latest", None)
+    assert (auto_scored.rule, auto_scored.forecast_id) == ("latest", None)
+    assert (auto_unmeasured.rule, auto_unmeasured.forecast_id) == ("latest", None)
+    assert (best_scored.rule, best_scored.forecast_id) == ("latest", None)
+    assert (best_unmeasured.rule, best_unmeasured.forecast_id) == ("latest", None)
     assert automatic_selection((), {H10: Decimal("500")}).forecast_id is None
+    assert best_selection((), {H10: Decimal("500")}).forecast_id is None
 
 
 def test_a_live_answer_names_the_newest_supplying_fetch_only_when_it_is_an_option() -> None:
@@ -214,6 +219,10 @@ def test_a_chosen_update_time_names_the_first_matching_day_ahead_option() -> Non
 
 
 def test_the_approval_fetch_and_fetches_before_the_previous_sunrise_are_not_day_ahead() -> None:
-    assert is_day_ahead(SUNRISE, SUNRISE, by_approval=False)
-    assert not is_day_ahead(SUNRISE - timedelta(seconds=1), SUNRISE, by_approval=False)
-    assert not is_day_ahead(SUNRISE + timedelta(hours=6), SUNRISE, by_approval=True)
+    zone = ZoneInfo("Europe/Istanbul")
+    target = date(2026, 11, 8)
+    assert not is_day_ahead(None, target, zone)
+    assert not is_day_ahead(datetime(2026, 11, 6, 23, 50, tzinfo=zone), target, zone)
+    assert is_day_ahead(datetime(2026, 11, 7, 5, 0, tzinfo=zone), target, zone)
+    assert is_day_ahead(datetime(2026, 11, 7, 17, 50, tzinfo=zone), target, zone)
+    assert is_day_ahead(datetime(2026, 11, 8, 5, 0, tzinfo=zone), target, zone)

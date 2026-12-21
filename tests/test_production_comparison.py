@@ -1,7 +1,8 @@
+import json
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from math import isfinite
-from typing import Any
+from typing import Any, NoReturn
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -254,8 +255,9 @@ def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: in
     )
     span_lookups = [sql for sql in statements if 'FROM "metering_schedulestate"' in sql]
     assert len(span_lookups) == 1
+    assert not any('FROM "metering_officialschedulemapping"' in sql for sql in statements)
     assert not any('FROM "metering_officialschedulehour"' in sql for sql in statements)
-    assert len(queries) <= 12
+    assert len(queries) - len(span_lookups) <= 8
     assert answer.requested_days == days
     assert answer.compared_days == 10
 
@@ -361,13 +363,16 @@ def test_daily_accuracy_uses_only_matched_days_with_signed_errors(
 def test_daily_accuracy_stays_finite_for_two_large_forecast_days(series_reads: SeriesReads) -> None:
     from tests.support.invariants import stored_again
 
+    def _forbid_non_finite(token: str) -> NoReturn:
+        raise ValueError(f"Non-finite JSON constant: {token}")
+
     read = series_reads
     for offset in (-2, -1):
         issue = read.issue(offset, power_mw=0)
         assert issue.payloads is not None
-        issue.payloads["60"]["intervals"][12]["energy_mwh"] = 1e307
-        issue.payloads["60"]["daylight"]["energy_mwh"] = 1e307
-        issue.payloads["60"]["energy_mwh"] = 1e307
+        issue.payloads["60"]["intervals"][12]["energy_mwh"] = 1e308
+        issue.payloads["60"]["daylight"]["energy_mwh"] = 1e308
+        issue.payloads["60"]["energy_mwh"] = 1e308
         stored_again(issue)
         read.meter(offset, energy_mwh=0)
     read.client.raise_request_exception = False
@@ -378,11 +383,14 @@ def test_daily_accuracy_stays_finite_for_two_large_forecast_days(series_reads: S
     )
 
     assert response.status_code == 200, response.content[:200]
-    answer = response.json()
+    answer = json.loads(response.content, parse_constant=_forbid_non_finite)
     assert answer["compared_days"] == 2
-    assert isfinite(answer["forecast_error_total_mwh"])
+    assert [day["forecast_error_total_mwh"] for day in answer["days"]] == [1e308, 1e308]
+    assert all(isfinite(day["forecast_error_average_mwh"]) for day in answer["days"])
+    assert answer["forecast_error_total_mwh"] is None
     assert isfinite(answer["forecast_error_average_mwh"])
-    assert answer["forecast_error_total_mwh"] == pytest.approx(2e307)
+    expected_avg = 1e308 / answer["days"][0]["compared_intervals"]
+    assert answer["forecast_error_average_mwh"] == pytest.approx(expected_avg)
 
 
 def test_comparison_keeps_a_measured_total_that_rounds_to_zero(
@@ -428,6 +436,30 @@ def test_plan_replay_refuses_an_unqualified_recorded_zone(series_reads: SeriesRe
     stored_again(row)
     replays = verified_plan_replays(row.plant_id, {row.pk})
     assert replays == {}
+
+
+@pytest.mark.parametrize("defect", ["future_cycle", "wrong_hash", "missing_manifest"])
+def test_plan_replay_requires_retained_weather_with_a_cycle_before_the_decision(
+    series_reads: SeriesReads, defect: str
+) -> None:
+    from pyracast.forecast_method.contract import Member
+    from tests.support.invariants import stored_again
+    from tests.support.series_reads import retrospective_plan_issue
+
+    read = series_reads
+    if defect == "missing_manifest":
+        row = read.retrospective(-1, time(8, 0), power_mw=3)
+    else:
+        row = retrospective_plan_issue(read, -1, time(8, 0), power_mw=3)
+        assert verified_plan_replays(row.plant_id, {row.pk}) == {row.pk: True}
+        run = row.inputs["target_runs"][Member.ICON_GLOBAL.value]
+        if defect == "future_cycle":
+            run["initialised_at"] = (row.slot_at + timedelta(days=1)).isoformat()
+        else:
+            run["sha256"] = "e" * 64
+        stored_again(row)
+
+    assert verified_plan_replays(row.plant_id, {row.pk}) == {}
 
 
 def test_removed_plan_mode_and_plan_source_query_params_are_rejected(

@@ -97,7 +97,7 @@ def test_forecast_choices_follow_issued_options_for_every_plant(
     automatic = read.forecast(-1)
     selection(automatic, "auto", "closest_to_production", older, *options)
     selection(
-        read.forecast(-1, selection_mode="best"), "best", "closest_to_production", early, *options
+        read.forecast(-1, selection_mode="best"), "best", "closest_to_production", older, *options
     )
     manual = read.forecast(-1, forecast_id=newer.pk)
     selection(manual, "manual", None, newer, *options)
@@ -215,8 +215,125 @@ def test_automatic_uses_the_latest_option_without_day_ahead_forecasts(
     read = series_reads
     read.meter(-1, 20)
     close = read.issue(-1, issued_at=local_time(-3, 8, 50), power_mw=20)
+    # A D-2 update slot delayed onto D-1 still belongs to D-2 and is ineligible.
+    delayed_d2 = read.issue(
+        -1, slot_at=local_time(-3, 23, 50), issued_at=local_time(-2, 8, 50), power_mw=20
+    )
     newest = read.issue(-1, issued_at=local_time(-3, 9, 50), power_mw=40)
-    selection(read.forecast(-1), "auto", "latest", newest, newest, close)
+
+    auto = read.forecast(-1)
+    assert auto["issue"] is None
+    assert auto["result"] is None
+    assert auto["unavailable_reason"] == "forecast_unavailable"
+    assert auto["selection"]["forecast_id"] is None
+    assert [opt["forecast_id"] for opt in auto["selection"]["options"]] == [
+        delayed_d2.pk,
+        newest.pk,
+        close.pk,
+    ]
+    best = read.forecast(-1, selection_mode="best")
+    assert best["issue"] is None
+    assert best["selection"]["forecast_id"] is None
+    saved = days_by_date(read)[local_day(-1).isoformat()]
+    assert saved["freshness"] == "missing"
+    assert saved["issue"] is None
+    [comp] = read.compare(-1, -1)
+    assert comp["forecast_slot_at"] is None
+    assert comp["compared_intervals"] == 0
+    assert comp["reason"] == "forecast_not_available"
+    # Explicit manual reads still serve any offered option including D-2.
+    selection(
+        read.forecast(-1, forecast_id=newest.pk), "manual", None, newest, delayed_d2, newest, close
+    )
+
+    # A D-1 slot even before D-1 sunrise is eligible and wins across all three readers.
+    early_d1 = read.issue(-1, issued_at=local_time(-2, 5, 0), power_mw=21)
+    assert read.forecast(-1)["selection"]["forecast_id"] == early_d1.pk
+    assert read.forecast(-1, selection_mode="best")["selection"]["forecast_id"] == early_d1.pk
+    assert datetime.fromisoformat(read.compare(-1, -1)[0]["forecast_slot_at"]) == early_d1.slot_at
+    assert datetime.fromisoformat(
+        days_by_date(read)[local_day(-1).isoformat()]["issue"]["slot_at"]
+    ) == (early_d1.slot_at)
+
+
+def test_quarter_plant_uses_eligible_day_ahead_candidates_for_selection_resolution(
+    series_reads: SeriesReads,
+) -> None:
+    from copy import deepcopy
+    from decimal import Decimal
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.plants.models import ProductionObservation
+
+    read = series_reads
+    read.plant.forecast_interval_minutes = 15
+    read.plant.save(update_fields=("forecast_interval_minutes",))
+    config = read.plant.current_configuration
+    assert config is not None
+    day = local_day(-1)
+    day_start, _ = local_day_bounds(day, config.timezone)
+    quarter = timedelta(minutes=15)
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=read.plant,
+            configuration=config,
+            measurement_basis=config.measurement_basis,
+            code_run=config.code_run,
+            starts_at=day_start + idx * quarter,
+            ends_at=day_start + (idx + 1) * quarter,
+            energy_mwh=Decimal("5.000000") if 7 <= (idx // 4) < 18 else Decimal("0.000000"),
+            quality="valid",
+            source="meter",
+            recorded_by=read.system.member,
+        )
+        for idx in range(96)
+    )
+
+    # Older D-2 issue carries a "15" payload; eligible D-1 issue carries ONLY a "60" payload.
+    d2_quarter = read.issue(-1, issued_at=local_time(-3, 9, 50), power_mw=20.0)
+    assert d2_quarter.payloads is not None
+    hourly_d2 = deepcopy(d2_quarter.payloads["60"])
+    q_payload = deepcopy(hourly_d2)
+    q_payload["resolution_minutes"] = 15
+    q_payload["intervals"] = [
+        {
+            "start": (day_start + idx * quarter).isoformat(),
+            "end": (day_start + (idx + 1) * quarter).isoformat(),
+            "mean_power_mw": 20.0 if 7 <= (idx // 4) < 18 else 0.0,
+            "energy_mwh": 5.0 if 7 <= (idx // 4) < 18 else 0.0,
+            "partial_energy_mwh": 5.0 if 7 <= (idx // 4) < 18 else 0.0,
+            "coverage_fraction": 1.0,
+            "complete": True,
+            "quality_flags": [],
+        }
+        for idx in range(96)
+    ]
+    stored_again(
+        d2_quarter,
+        payloads={"15": q_payload, "60": hourly_d2},
+        outage_scenarios={"15": None, "60": None},
+    )
+
+    d1_hourly = read.issue(-1, issued_at=local_time(-2, 9, 50), power_mw=21.0)
+    assert d1_hourly.payloads is not None
+    stored_again(
+        d1_hourly,
+        payloads={"60": deepcopy(d1_hourly.payloads["60"])},
+        outage_scenarios={"60": None},
+    )
+
+    # Resolution must inspect only the eligible D-1 pool -> 60m, picking d1_hourly everywhere.
+    comp = read.read("performance", start_date=day.isoformat(), end_date=day.isoformat())
+    assert comp["comparison_interval_minutes"] == 60
+    [comp_day] = comp["days"]
+    assert comp_day["reason"] is None
+    assert comp_day["compared_intervals"] == 11
+    assert datetime.fromisoformat(comp_day["forecast_slot_at"]) == d1_hourly.slot_at
+
+    online = read.forecast(-1, resolution=15)
+    assert online["selection"]["forecast_id"] == d1_hourly.pk
+    saved = days_by_date(read)[day.isoformat()]
+    assert datetime.fromisoformat(saved["issue"]["slot_at"]) == d1_hourly.slot_at
 
 
 def test_best_uses_the_newest_eligible_issue_without_a_meter_total(

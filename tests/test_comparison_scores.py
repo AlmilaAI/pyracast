@@ -351,9 +351,13 @@ def test_rounding_uses_half_away_from_zero_and_preserves_large_values() -> None:
     assert rounded_mwh(0.605) == 0.61
     assert rounded_mwh(-2.675) == -2.68
     assert rounded_mwh(1e308) == 1e308
+    assert rounded_mwh(Decimal("2e308")) is None
+    assert rounded_mwh(float("inf")) is None
+    assert rounded_mwh(Decimal("NaN")) is None
     assert rounded_mwh(None) is None
     zero = rounded_mwh(-0.001)
     assert zero == 0.0
+    assert isinstance(zero, float)
     assert copysign(1, zero) == 1
 
 
@@ -765,6 +769,13 @@ def test_mixed_range_scores_at_hours_while_all_quarter_and_default_behind_pendin
     mixed = production_comparison(
         read.plant, start_date=local_day(-3), end_date=local_day(-2), resolution_minutes=15
     )
+    day_m3, day_m2 = mixed.days
+    assert [(row.start.astimezone(UTC), row.end.astimezone(UTC)) for row in day_m3.hours] == (
+        expected_h1
+    )
+    assert [(row.start.astimezone(UTC), row.end.astimezone(UTC)) for row in day_m2.hours] == (
+        expected_h2
+    )
     assert mixed.comparison_interval_minutes == 60
     h1, h2 = len(expected_h1), len(expected_h2)
     assert mixed.compared_intervals == h1 + h2
@@ -774,7 +785,18 @@ def test_mixed_range_scores_at_hours_while_all_quarter_and_default_behind_pendin
     )
     http_mixed = read.read("performance", **_range_query(-3, -2))
     assert http_mixed["comparison_interval_minutes"] == 60
+    assert http_mixed["compared_intervals"] == h1 + h2
     assert http_mixed["forecast_error_average_mwh"] == expected_avg
+    for expected_bounds, day_json in zip(
+        (expected_h1, expected_h2), http_mixed["days"], strict=True
+    ):
+        assert [
+            (
+                datetime.fromisoformat(row["start"]).astimezone(UTC),
+                datetime.fromisoformat(row["end"]).astimezone(UTC),
+            )
+            for row in day_json["hours"]
+        ] == expected_bounds
     wb_resp = read.client.get(
         read.path("performance/export"),
         _range_query(-3, -2),
@@ -805,13 +827,43 @@ def test_mixed_range_scores_at_hours_while_all_quarter_and_default_behind_pendin
     default_range = read.read("performance")
     assert default_range["start_date"] == default_range["end_date"] == local_day(-2).isoformat()
     assert default_range["comparison_interval_minutes"] == 15
+    assert default_range["compared_intervals"] == len(expected_q2)
     assert default_range["forecast_error_average_mwh"] == expected_q2_avg
+    assert [
+        (
+            datetime.fromisoformat(row["start"]).astimezone(UTC),
+            datetime.fromisoformat(row["end"]).astimezone(UTC),
+        )
+        for row in default_range["days"][0]["hours"]
+    ] == expected_q2
 
     pending_range = read.read("performance", **_range_query(-2, -1))
     assert pending_range["comparison_interval_minutes"] == 60
     assert pending_range["days"][1]["reason"] == "production_not_in_yet"
+    assert [
+        (
+            datetime.fromisoformat(row["start"]).astimezone(UTC),
+            datetime.fromisoformat(row["end"]).astimezone(UTC),
+        )
+        for row in pending_range["days"][0]["hours"]
+    ] == expected_h2
 
-    # Adding quarter production on -1 makes (-2..-1) an all-quarter 15m range (exact energy avg)
+    # Quarter day (-2) beside a day without a forecast (-4) falls back to 60m with exact UTC bounds.
+    _quarter_meter(read, -4, by_quarter=by_q_meter)
+    no_forecast_range = read.read("performance", **_range_query(-4, -2))
+    assert no_forecast_range["comparison_interval_minutes"] == 60
+    no_fc_by_date = {d["date"]: d for d in no_forecast_range["days"]}
+    assert no_fc_by_date[local_day(-4).isoformat()]["reason"] == "forecast_not_available"
+    assert no_fc_by_date[local_day(-4).isoformat()]["compared_intervals"] == 0
+    assert [
+        (
+            datetime.fromisoformat(row["start"]).astimezone(UTC),
+            datetime.fromisoformat(row["end"]).astimezone(UTC),
+        )
+        for row in no_fc_by_date[local_day(-2).isoformat()]["hours"]
+    ] == expected_h2
+
+    # Adding quarter production on -1 makes (-2..-1) an all-quarter 15m range (exact bounds & avg)
     _quarter_meter(read, -1, by_quarter=by_q_meter)
     expected_q1 = _expected_daylight_bounds(
         local_day(-1), config.timezone, config.latitude, config.longitude, 15
@@ -827,7 +879,17 @@ def test_mixed_range_scores_at_hours_while_all_quarter_and_default_behind_pendin
     )
     all_q = read.read("performance", **_range_query(-2, -1))
     assert all_q["comparison_interval_minutes"] == 15
+    assert all_q["compared_intervals"] == len(expected_q2) + len(expected_q1)
     assert all_q["forecast_error_average_mwh"] == expected_all_q_avg
+    for expected_q_bounds, day_json in zip((expected_q2, expected_q1), all_q["days"], strict=True):
+        assert [
+            (
+                datetime.fromisoformat(row["start"]).astimezone(UTC),
+                datetime.fromisoformat(row["end"]).astimezone(UTC),
+            )
+            for row in day_json["hours"]
+        ] == expected_q_bounds
+        assert day_json["compared_intervals"] == len(expected_q_bounds)
 
 
 def test_five_kw_sub_wh_quarter_forecast_agrees_with_hourly_plan_over_http(
@@ -914,6 +976,71 @@ def test_berlin_dst_23h_and_25h_days_score_exact_utc_keys(series_reads: SeriesRe
         assert len(set(returned_bounds)) == len(expected_bounds)
         assert dst_out["compared_intervals"] == len(expected_bounds)
         assert dst_out["forecast_error_average_mwh"] == 2.0
+
+
+def test_berlin_quarter_plant_api_matches_independent_daylight_bounds(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    berlin_tz = "Europe/Berlin"
+    berlin_lat = 52.52
+    berlin_lon = 13.405
+    stored_again(read.system.region, timezone=berlin_tz, latitude=berlin_lat, longitude=berlin_lon)
+    config = read.plant.current_configuration
+    assert config is not None
+    stored_again(config, timezone=berlin_tz, latitude=berlin_lat, longitude=berlin_lon)
+    read.plant.refresh_from_db()
+    _set_interval(read, 15)
+
+    today = local_day(0)
+    for target_day in (local_day(-1), date(2026, 3, 29), date(2026, 10, 25)):
+        offset = (target_day - today).days
+        day_start, day_end = local_day_bounds(target_day, berlin_tz)
+        q_count = int((day_end - day_start) // timedelta(minutes=15))
+        by_q_meter = {
+            q: (Decimal("1.000000") if q % 2 == 0 else Decimal("0.500000")) for q in range(q_count)
+        }
+        _quarter_meter(read, offset, by_quarter=by_q_meter)
+        issue = read.issue(offset, issued_at=day_start - timedelta(hours=13), power_mw=5.0)
+        _attach_quarter_payload(issue, day_start, default_quarter_mwh=1.25, quarter_count=q_count)
+
+        expected_bounds = _expected_daylight_bounds(
+            target_day, berlin_tz, berlin_lat, berlin_lon, 15
+        )
+        assert expected_bounds
+        expected_errors = [
+            Decimal("0.25")
+            if int((start - day_start.astimezone(UTC)) // timedelta(minutes=15)) % 2 == 0
+            else Decimal("0.75")
+            for start, _ in expected_bounds
+        ]
+        expected_total = rounded_mwh(sum(expected_errors, Decimal(0)), quantum=Decimal("0.01"))
+        expected_avg = rounded_mwh(
+            sum(expected_errors, Decimal(0)) / Decimal(len(expected_errors)),
+            quantum=Decimal("0.01"),
+        )
+
+        answer = read.read(
+            "performance", start_date=target_day.isoformat(), end_date=target_day.isoformat()
+        )
+        assert answer["timezone"] == berlin_tz
+        assert answer["comparison_interval_minutes"] == 15
+        [berlin_day] = answer["days"]
+        returned_bounds = [
+            (
+                datetime.fromisoformat(row["start"]).astimezone(UTC),
+                datetime.fromisoformat(row["end"]).astimezone(UTC),
+            )
+            for row in berlin_day["hours"]
+        ]
+        assert returned_bounds == expected_bounds
+        assert len(set(returned_bounds)) == len(expected_bounds)
+        assert berlin_day["compared_intervals"] == len(expected_bounds)
+        assert answer["compared_intervals"] == len(expected_bounds)
+        assert berlin_day["forecast_error_total_mwh"] == expected_total
+        assert answer["forecast_error_total_mwh"] == expected_total
+        assert berlin_day["forecast_error_average_mwh"] == expected_avg
+        assert answer["forecast_error_average_mwh"] == expected_avg
 
 
 def test_hourly_plant_with_quarter_production_stays_at_hours(series_reads: SeriesReads) -> None:

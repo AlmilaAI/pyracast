@@ -283,7 +283,7 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         wb.close()
 
 
-def test_plan_day_cutoff_excludes_after_1530_and_pairs_1250_and_ranks_common_kgup_hours(
+def test_plan_day_cutoff_excludes_after_1530_and_pairs_1250(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -299,9 +299,15 @@ def test_plan_day_cutoff_excludes_after_1530_and_pairs_1250_and_ranks_common_kgu
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
     daylight = dict.fromkeys(range(7, 18), 20.0)
 
-    # (a) 09:50 (err 3) beats 12:50 (err 5) and excludes 17:50 (err 0.5).
+    # (a) 09:50 (err 3) beats 12:50 (err 5), excludes D-2 (err 0) and excludes 17:50 (err 0.5).
     read.meter(-1, 0.0, by_hour=daylight)
     official_day(read, mapping, -1, energy={h: Decimal("25") for h in range(7, 18)})
+    read.issue(
+        -1,
+        issued_at=datetime.combine(local_day(-3), time(9, 50), zone),
+        power_mw=0.0,
+        by_hour=daylight,
+    )
     slot_0950 = datetime.combine(local_day(-2), time(9, 50), zone)
     issue_0950 = read.issue(
         -1, issued_at=slot_0950, power_mw=0.0, by_hour=dict.fromkeys(range(7, 18), 23.0)
@@ -342,7 +348,24 @@ def test_plan_day_cutoff_excludes_after_1530_and_pairs_1250_and_ranks_common_kgu
     assert day_b["plan_error_average_mwh"] == pytest.approx(5.0)
     assert day_b["lower_error"] == "forecast"
 
-    # (c) Partial KGÜP day: all daylight hours metered at 20 (night=0), KGÜP covers only 10:00.
+
+def test_plan_day_partial_kgup_ranks_common_hours_over_day_total(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    zone = ZoneInfo(read.system.region.timezone)
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF),
+        local_day(-10),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    daylight = dict.fromkeys(range(7, 18), 20.0)
+
+    # Partial KGÜP day: all daylight hours metered at 20 (night=0), KGÜP covers only 10:00.
     # Older B (09:50) has [24, 17] on 10:00/11:00 (common-hour err 4, day-total diff +1);
     # Newer A (12:50) has [21, 30] (common-hour err 1, day-total diff +11) -> A wins (1 < 4).
     read.meter(-3, 0.0, by_hour=daylight)
