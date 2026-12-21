@@ -115,13 +115,15 @@ for (const language of ["en", "tr"] as const) {
             await openPlant(page, tr ? "Üretim" : "Production");
             const button = (name: string) =>
                 page.getByRole("button", { name, exact: true });
-            const choose = button(tr ? "Dosya içe aktar" : "Import a file");
+            const choose = button(
+                tr ? "Üretim dosyası yükle" : "Upload production file",
+            );
             await expect(choose).toBeVisible();
             await expect(
                 page.getByText(
                     tr
-                        ? "Dosyada bir zaman sütunu ve bir üretim sütunu olmalı; aralık 15, 30 veya 60 dakika."
-                        : "The file needs a time column and a production column at one interval: 15, 30 or 60 minutes.",
+                        ? "CSV veya Excel (.xlsx), en fazla 7 MB."
+                        : "CSV or Excel (.xlsx), up to 7 MB.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -177,13 +179,22 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     tr
-                        ? "Değişecek sayaç okumaları"
-                        : "Meter readings to replace",
+                        ? "Değişecek kayıtlı değerler"
+                        : "Saved values to replace",
                 ),
             ).toBeVisible();
             const review = page.getByRole("region", {
                 name: tr ? "İçe aktarmayı incele" : "Review import",
             });
+            await expect(
+                review.getByText("Europe/Istanbul", { exact: true }),
+            ).toHaveCount(0);
+            await expect(
+                page.getByText(
+                    tr ? "Dosya incelemeye hazır." : "File ready for review.",
+                    { exact: true },
+                ),
+            ).toHaveCount(0);
             await expect(
                 review.getByText(
                     tr
@@ -277,7 +288,7 @@ test("a partial stop after worker retries keeps the saved count without blaming 
     );
     await openPlant(page, "Production");
     await expect(page.locator("#production-import")).toContainText(
-        "Import stopped after 96 values. Saved days remain. Upload the same file again to finish.",
+        "Import stopped after 96 values. Upload the same file again to finish.",
     );
 });
 

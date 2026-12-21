@@ -23,7 +23,6 @@ export function ProviderOriginal({
     showInterval: boolean;
 }) {
     const t = useTranslations("ProductionHistory");
-    const comparison = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
     return (
@@ -35,16 +34,13 @@ export function ProviderOriginal({
                         : "provider_original",
                     {
                         interval: `${time(original.starts_at)}–${time(original.ends_at)}`,
-                        value: format.hourlyQuantity(
-                            original.energy_mwh,
-                            units,
-                        ),
+                        value: format.hourly(original.energy_mwh, units),
                     },
                 )}
             </span>
             {" · "}
             {original.provisional ? (
-                `${t("provisional")} · ${comparison("provisional_production")}`
+                t("provisional")
             ) : (
                 <abbr title={t("settlement_title")}>{t("settlement")}</abbr>
             )}
@@ -89,20 +85,25 @@ export function ProductionReading({
             <div className="production-value">
                 {effective == null
                     ? t("missing")
-                    : format.hourly(effective.energy_mwh, units)}{" "}
-                {effective && (
-                    <span className="fine">
-                        {source === "settlement" ? settlement : t(source)}
-                    </span>
-                )}
-                {corrected && (
-                    <>
-                        {" "}
-                        <span className="production-correction">
-                            {t("corrected")}
-                        </span>
-                    </>
-                )}
+                    : format.hourly(effective.energy_mwh, units)}
+                {effective &&
+                    (corrected ? (
+                        <>
+                            {" "}
+                            <span className="production-correction">
+                                {t("corrected")}
+                            </span>
+                        </>
+                    ) : (
+                        <>
+                            {" "}
+                            <span className="fine">
+                                {source === "settlement"
+                                    ? settlement
+                                    : t(source)}
+                            </span>
+                        </>
+                    ))}
             </div>
             {other.length > 0 && basis && (
                 <div className="fine">{basisName(basis)}</div>

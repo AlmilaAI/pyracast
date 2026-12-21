@@ -5,29 +5,29 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 
 ## Which issue a day shows
 - Each forecast reports capacity, limit, meter point and history window from the displayed issue or
-  version's inputs; Forecast and saved days also carry `latest_usable_production_day` (plain line, or warning
-  notice with the Production import link when the reader can write to a file-upload plant and the day is older
-  than `METER_LAG_DAYS + 3` days), while Comparison and mail keep the existing basis fields unchanged.
-  Retrospective estimates flag later settings. Comparison workbooks name workspace and plant, show capacity
-  and limit in plant units unrounded, and add a row when the plan used another issue or version. Comparison
-  calls out differing settings.
+  version's inputs; Forecast and saved days carry `latest_usable_production_day`, shown only in the
+  stale warning (> `METER_LAG_DAYS + 3` days, with the upload link on Forecast for writers on file-upload
+  plants). Comparison and mail keep basis details; retrospective estimates flag later settings. Comparison
+  workbooks name workspace and plant, show unrounded plant-unit capacity and limit, add a row when the plan
+  used another issue/version, and call out differing settings.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location) in one read-only snapshot without provider calls.
-- Missing current or future forecasts show ordered prerequisites; layout reasons name the row's start date.
-  Customers see measured history counts with the local check date or that history is being gathered. Missing
-  past days keep their ordinary message.
+- Missing current or future forecasts show ordered prerequisites; layout reasons name the row's start date,
+  and history notices show measured day progress. Missing past days keep their ordinary message.
 - For past days Automatic picks the day-ahead issue closest to production (newest wins ties; outage days
   compare scored-hour sums, else newest). Committed `MethodIssueVersion` rows apply once a day's candidates
   are coherent; full and unknown-effect outages overlay at read time on every horizon, while `as_issued=true`
   returns the immutable `MethodIssue` and frozen scenario. Today and later show update state (`Updating`,
-  `Updated`, or failure text); past days show only an as-of toggle when displayed precision changes. Labels
-  name full outages when only full outages apply.
+  `Updated`, or failure text); past days show an as-of toggle only when displayed precision changes.
+  Unknown-effect outages keep one on-screen figure with their notice; full-outage pairs lead with the
+  stop-included figure.
 - Past days retain the last coherent figures during updates. Once settled, refused or exhausted
   candidates leave the competition. If all leave, the original issues compete. On forward days,
   failures carry the displayed forecast time. Only scheduled retries include a `Retry-After` header.
-- Pinned capacity and outage revisions show in-service stations and panel capacity before full outages, with
-  the uninterrupted start date when within coverage (with losses only if every open loss began that day).
-  Unpinned, damaged or mismatched issues omit the line (logging damage). Capacity math preserves digests.
+- Pinned capacity and outage revisions record in-service stations and panel capacity before full outages, with
+  the uninterrupted start date when within coverage (with losses only if every open loss began that day);
+  Forecast shows that line only during a loss and omits the basis line. Unpinned, damaged or mismatched issues
+  omit the line (logging damage). Capacity math preserves digests.
 - Today and later, [open loss questions](outage-management.md) follow current records; failed checks keep the
   forecast visible.
 - Past days before the first current-basis live issue show estimates ([retrospective-values.md](retrospective-values.md));

@@ -32,22 +32,22 @@ async function openForecast(page: Page, width: number) {
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    return page.locator("details.interval-details");
+    return page.locator(".interval-section");
 }
 
 test("wide content supports keyboard scrolling and adapts to viewport width", async ({
     page,
 }) => {
-    const details = await openForecast(page, 390);
-    const summary = details.locator("summary");
-    const scroll = details.locator(".table-scroll");
+    const section = await openForecast(page, 390);
+    const download = page.getByRole("button", { name: "Download CSV" });
+    const scroll = section.locator(".table-scroll");
     await scroll.locator("table").evaluate((table) => {
         table.style.minWidth = "700px";
     });
     await expect(scroll).toHaveAttribute("role", "region");
     await expect(scroll).toHaveAccessibleName("Hourly values");
     await expect(scroll).toHaveAttribute("tabindex", "0");
-    await summary.focus();
+    await download.focus();
     await page.keyboard.press("Tab");
     await expect(scroll).toBeFocused();
     await page.keyboard.press("ArrowRight");
@@ -59,7 +59,7 @@ test("wide content supports keyboard scrolling and adapts to viewport width", as
     await expect(scroll).not.toHaveAttribute("tabindex");
     await expect(scroll).not.toHaveAttribute("role");
     await expect(scroll).not.toHaveAttribute("aria-label");
-    await expect(details.getByRole("table")).toHaveAccessibleName(
+    await expect(section.getByRole("table")).toHaveAccessibleName(
         "Hourly values",
     );
 
@@ -68,12 +68,9 @@ test("wide content supports keyboard scrolling and adapts to viewport width", as
     await expect(scroll).toHaveAccessibleName("Hourly values");
 });
 
-test("scroll regions follow table content width and closed details reopening", async ({
-    page,
-}) => {
-    const details = await openForecast(page, 1440);
-    const summary = details.locator("summary");
-    const scroll = details.locator(".table-scroll");
+test("scroll regions follow table content width", async ({ page }) => {
+    const section = await openForecast(page, 1440);
+    const scroll = section.locator(".table-scroll");
     await expect(scroll).toBeVisible();
     await expect(scroll).not.toHaveAttribute("tabindex");
     const width = await scroll.evaluate((element) => element.clientWidth);
@@ -84,14 +81,6 @@ test("scroll regions follow table content width and closed details reopening", a
     await expect(scroll).toHaveAccessibleName("Hourly values");
     expect(await scroll.evaluate((element) => element.clientWidth)).toBe(width);
 
-    await summary.click();
-    await expect(scroll).toBeHidden();
-    await expect(
-        page.getByRole("region", { name: "Hourly values" }),
-    ).toHaveCount(0);
-    await summary.click();
-    await expect(scroll).toHaveAttribute("tabindex", "0");
-    await expect(scroll).toHaveAccessibleName("Hourly values");
     await scroll.locator("table").evaluate((table) => {
         table.style.removeProperty("min-width");
     });
@@ -107,7 +96,7 @@ test("a fitting hourly table is never announced as a scroll region, not even on 
         const seen = new Set<string>();
         new MutationObserver(() => {
             for (const wrapper of document.querySelectorAll(
-                "details.interval-details > .table-scroll",
+                ".interval-section > .table-scroll",
             ))
                 seen.add(wrapper.getAttribute("role") ?? "none");
             document.documentElement.dataset.scrollRoles = [...seen].join();
@@ -118,8 +107,8 @@ test("a fitting hourly table is never announced as a scroll region, not even on 
             attributeFilter: ["role"],
         });
     });
-    const details = await openForecast(page, 390);
-    const scroll = details.locator(".table-scroll");
+    const section = await openForecast(page, 390);
+    const scroll = section.locator(".table-scroll");
     await expect(scroll).toBeVisible();
     expect(
         await scroll.evaluate(
@@ -135,10 +124,10 @@ test("a fitting hourly table is never announced as a scroll region, not even on 
 test("simplified forecast intervals fit mobile without an extra scroll tab stop", async ({
     page,
 }) => {
-    const details = await openForecast(page, 390);
-    const summary = details.locator("summary");
-    const scroll = details.locator(".table-scroll");
-    await expect(details.getByRole("columnheader")).toHaveText([
+    const section = await openForecast(page, 390);
+    const download = page.getByRole("button", { name: "Download CSV" });
+    const scroll = section.locator(".table-scroll");
+    await expect(section.getByRole("columnheader")).toHaveText([
         "Time",
         "Forecast (MWh)",
     ]);
@@ -150,7 +139,7 @@ test("simplified forecast intervals fit mobile without an extra scroll tab stop"
     await expect(scroll).not.toHaveAttribute("tabindex");
     await expect(scroll).not.toHaveAttribute("role");
     await expect(scroll).not.toHaveAttribute("aria-label");
-    await summary.focus();
+    await download.focus();
     await page.keyboard.press("Tab");
     await expect(scroll).not.toBeFocused();
 });

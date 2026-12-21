@@ -33,8 +33,8 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   mark or a session's "ended" mark refuses the copy, and a copy no signed-in start confirmed within its lifetime
   is emptied. The worker repeats both rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js`
   together.
-- Forecast pages retain the assumed state, issue basis (including `latest_usable_production_day`, shown as a
-  plain line or as a stale-production notice when older than `METER_LAG_DAYS + 3` days) and committed
+- Forecast pages retain the assumed state, issue basis (including `latest_usable_production_day`, shown inside
+  a stale-production notice when older than `METER_LAG_DAYS + 3` days) and committed
   `updated_at` delivered with each saved day (showing “Updated {when}” on today and later only, never on past
   days and never “Updating”). The saved list
   and plant heading isolate each name so its writing direction cannot reorder the identifiers.

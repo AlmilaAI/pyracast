@@ -654,117 +654,26 @@ export function ProductionHistory({
             : undefined;
     const retryRead = () =>
         mismatched ? setAttempt((n) => n + 1) : reading.retry();
-    const refreshButton = (
-        <button
-            className="button secondary production-refresh"
-            type="button"
-            aria-label={t("refresh")}
-            disabled={!derived.refresh || resyncing}
-            onClick={retryRead}
-        >
-            <span aria-hidden="true">↻</span>
-        </button>
-    );
-    return (
-        <section className="panel production-workspace">
-            <h2 className="sr-only">{t("actuals")}</h2>
-            <div className="production-controls">
-                <ProductionDayNav
-                    date={date}
-                    stepFrom={stepFrom}
-                    yesterday={yesterday}
-                    disabled={!derived.dayNav}
-                    onSelect={selectDate}
-                />
-                <CheckboxField
-                    label={t("show_full_day")}
-                    checked={screen.fullDay}
-                    disabled={!derived.fullDay}
-                    onChange={(on) => apply({ type: "fullDay", on })}
-                />
-                {!history && refreshButton}
-            </div>
-            {message.text && (
-                <Notice>
-                    <span key={message.count}>{message.text}</span>
-                </Notice>
-            )}
-            {editor.status === "editing" && editor.reloaded && (
-                <Notice>{t("reloaded_draft_preserved")}</Notice>
-            )}
-            {history && reading.error && (
-                <Notice error>
-                    {t("refresh_failed", { error: reading.error })}
-                </Notice>
-            )}
-            {editor.status === "orphaned" && (
-                <div className="production-row-editor">
-                    {editor.attempt ? (
-                        <UnconfirmedNotice
-                            lead={orphanNotice(editor)}
-                            repeatable={orphanRepeats && repeatsAttempt(editor)}
-                        />
-                    ) : (
-                        orphanAnswer === undefined && (
-                            <Notice error>{orphanNotice(editor)}</Notice>
-                        )
-                    )}
-                    {orphanAnswer !== undefined && (
-                        <WriteFailure
-                            error={orphanAnswer}
-                            lead={
-                                editor.attempt
-                                    ? undefined
-                                    : orphanNotice(editor)
-                            }
-                        />
-                    )}
-                    <ControlField
-                        label={t("attempted_energy", {
-                            interval: datedInterval(editor.key),
-                            unit: editor.unit,
-                        })}
-                    >
-                        <input value={editor.energy} readOnly />
-                    </ControlField>
-                    <div className="button-group">
-                        {editor.attempt &&
-                            (orphanRepeats ||
-                                (editor.pendingWrite &&
-                                    editor.error !== undefined)) && (
-                                <button
-                                    className="button"
-                                    type="button"
-                                    disabled={saving}
-                                    onClick={repeatOrphan}
-                                >
-                                    {saving
-                                        ? t("saving")
-                                        : retained(editor.attempt)}
-                                </button>
-                            )}
-                        <button
-                            ref={orphanCancel}
-                            className="button secondary"
-                            type="button"
-                            disabled={saving}
-                            onClick={() => cancel(editor.key)}
-                        >
-                            {t("cancel")}
-                        </button>
-                    </div>
-                </div>
-            )}
-            {canManage && (
-                <ProductionImport
-                    key={scope.plant_id}
-                    scope={scope}
-                    current={Boolean(configuration)}
-                    onChanged={() => void reloadAfterSave()}
-                />
-            )}
+    const historyLoading = reading.loading || resyncing;
+    const csvDownload =
+        history && rows.length > 0 ? (
+            <CsvDownload
+                label={t("download_csv")}
+                pending={saving || reloads > 0}
+                build={() =>
+                    productionExport(
+                        { ...plant, timezone: history.timezone },
+                        date,
+                        rows,
+                        t("file"),
+                    )
+                }
+            />
+        ) : null;
+    const historyBody = (
+        <>
             <ProductionSourceDetails scope={scope} />
-            {reading.loading || resyncing ? (
+            {historyLoading ? (
                 <p role="status">{t("loading_production_history")}</p>
             ) : !history ? (
                 <>
@@ -802,7 +711,6 @@ export function ProductionHistory({
                                         unit: units.energy,
                                     })}
                         </strong>
-                        {refreshButton}
                         {missing > 0 && (
                             <span>
                                 {t("missing_intervals", { count: missing })}
@@ -821,9 +729,7 @@ export function ProductionHistory({
                             {reason("unsupported_interval", t("unavailable"))}
                         </p>
                     )}
-                    {!rows.length ? (
-                        <p>{t("no_intervals")}</p>
-                    ) : (
+                    {rows.length > 0 && (
                         <ProductionTable
                             tenantId={scope.tenant_id}
                             visibleGroups={visibleGroups}
@@ -941,18 +847,119 @@ export function ProductionHistory({
                             }}
                         />
                     )}
-                    <CsvDownload
-                        label={t("download_csv")}
-                        pending={saving || reloads > 0}
-                        build={() =>
-                            productionExport(
-                                { ...plant, timezone: history.timezone },
-                                date,
-                                rows,
-                                t("file"),
-                            )
-                        }
+                </>
+            )}
+        </>
+    );
+    return (
+        <section className="panel production-workspace">
+            <h2 className="sr-only">{t("actuals")}</h2>
+            <div className="production-controls">
+                <ProductionDayNav
+                    date={date}
+                    stepFrom={stepFrom}
+                    yesterday={yesterday}
+                    disabled={!derived.dayNav}
+                    onSelect={selectDate}
+                />
+                {rows.length > 0 && (
+                    <CheckboxField
+                        label={t("show_full_day")}
+                        checked={screen.fullDay}
+                        disabled={!derived.fullDay}
+                        onChange={(on) => apply({ type: "fullDay", on })}
                     />
+                )}
+            </div>
+            {message.text && (
+                <Notice>
+                    <span key={message.count}>{message.text}</span>
+                </Notice>
+            )}
+            {editor.status === "editing" && editor.reloaded && (
+                <Notice>{t("reloaded_draft_preserved")}</Notice>
+            )}
+            {history && reading.error && (
+                <Notice error>
+                    {t("refresh_failed", { error: reading.error })}
+                </Notice>
+            )}
+            {editor.status === "orphaned" && (
+                <div className="production-row-editor">
+                    {editor.attempt ? (
+                        <UnconfirmedNotice
+                            lead={orphanNotice(editor)}
+                            repeatable={orphanRepeats && repeatsAttempt(editor)}
+                        />
+                    ) : (
+                        orphanAnswer === undefined && (
+                            <Notice error>{orphanNotice(editor)}</Notice>
+                        )
+                    )}
+                    {orphanAnswer !== undefined && (
+                        <WriteFailure
+                            error={orphanAnswer}
+                            lead={
+                                editor.attempt
+                                    ? undefined
+                                    : orphanNotice(editor)
+                            }
+                        />
+                    )}
+                    <ControlField
+                        label={t("attempted_energy", {
+                            interval: datedInterval(editor.key),
+                            unit: editor.unit,
+                        })}
+                    >
+                        <input value={editor.energy} readOnly />
+                    </ControlField>
+                    <div className="button-group">
+                        {editor.attempt &&
+                            (orphanRepeats ||
+                                (editor.pendingWrite &&
+                                    editor.error !== undefined)) && (
+                                <button
+                                    className="button"
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={repeatOrphan}
+                                >
+                                    {saving
+                                        ? t("saving")
+                                        : retained(editor.attempt)}
+                                </button>
+                            )}
+                        <button
+                            ref={orphanCancel}
+                            className="button secondary"
+                            type="button"
+                            disabled={saving}
+                            onClick={() => cancel(editor.key)}
+                        >
+                            {t("cancel")}
+                        </button>
+                    </div>
+                </div>
+            )}
+            {canManage ? (
+                <ProductionImport
+                    key={scope.plant_id}
+                    scope={scope}
+                    current={Boolean(configuration)}
+                    onChanged={() => void reloadAfterSave()}
+                    footerAction={csvDownload}
+                    primaryUpload={Boolean(history && !rows.length)}
+                    historyLoading={historyLoading}
+                >
+                    {historyBody}
+                </ProductionImport>
+            ) : (
+                <>
+                    {historyBody}
+                    {csvDownload && (
+                        <div className="production-footer">{csvDownload}</div>
+                    )}
                 </>
             )}
             {configuration && draft && (

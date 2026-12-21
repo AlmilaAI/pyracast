@@ -1500,10 +1500,6 @@ function forecastDay(text, plant, day, format, language) {
         : null;
     const latestStale =
         latestDay !== null && isLatestProductionStale(day.date, latestDay);
-    const latestLine =
-        latestDay !== null && !latestStale
-            ? text.latestUsableProduction(format.day(latestDay))
-            : "";
     const notes = [
         day.stale_reason !== null ? text.forecastOverdue : "",
         latestStale
@@ -1520,7 +1516,7 @@ function forecastDay(text, plant, day, format, language) {
         language,
         plant.displayUnits,
     ).join(" · ");
-    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${updatedLine ? `<p>${escape(updatedLine)}</p>` : ""}${latestLine ? `<p>${escape(latestLine)}</p>` : ""}${basis ? `<p>${escape(basis)}</p>` : ""}</div>
+    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${updatedLine ? `<p>${escape(updatedLine)}</p>` : ""}${basis ? `<p>${escape(basis)}</p>` : ""}</div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
     const affected = day.affected;
     const scenario = affected

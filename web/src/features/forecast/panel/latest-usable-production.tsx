@@ -38,29 +38,6 @@ export function isLatestUsableProductionStale(
     return (target - latest) / DAY_MS > LATEST_USABLE_PRODUCTION_WARNING_DAYS;
 }
 
-export function LatestUsableProductionLine({
-    forecastDate,
-    latestUsableDay,
-}: {
-    forecastDate: string;
-    latestUsableDay: string | null | undefined;
-}) {
-    const t = useTranslations("Forecast");
-    const format = useFormat();
-    if (
-        !latestUsableDay ||
-        isLatestUsableProductionStale(forecastDate, latestUsableDay)
-    )
-        return null;
-    return (
-        <p className="fine" data-latest-usable-production="current">
-            {t("latestUsableProduction", {
-                day: format.day(latestUsableDay),
-            })}
-        </p>
-    );
-}
-
 export function LatestUsableProductionNotice({
     forecastDate,
     latestUsableDay,

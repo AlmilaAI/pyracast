@@ -6,7 +6,13 @@ import { useFormat } from "@/lib/format/use-format";
 import type { Vocabulary } from "@/lib/vocabulary";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
-import { intervalKey, type Interval, type ProductionGroup } from "./model";
+import { useLabel } from "@/ui/vocabulary";
+import {
+    intervalKey,
+    sameInterval,
+    type Interval,
+    type ProductionGroup,
+} from "./model";
 import {
     ProductionReading,
     ProviderOriginal,
@@ -57,6 +63,7 @@ export function ProductionTable({
     const t = useTranslations("ProductionHistory");
     const format = useFormat();
     const units = usePlantUnits();
+    const label = useLabel();
     const tableId = useId();
     const allRows = visibleGroups.flatMap((group) =>
         group.kind === "interval" ? [group.row] : group.rows,
@@ -160,12 +167,18 @@ export function ProductionTable({
     return (
         <ScrollRegion label={t("production_intervals")}>
             <table className="production-table">
-                <caption>{t("production_intervals")}</caption>
+                <caption className="sr-only">
+                    {t("production_intervals")}
+                </caption>
                 <thead>
                     <tr>
                         <th>{t("local_interval")}</th>
                         <th>{t("production_mwh", { unit: units.energy })}</th>
-                        {actions && <th>{t("actions")}</th>}
+                        {actions && (
+                            <th>
+                                <span className="sr-only">{t("actions")}</span>
+                            </th>
+                        )}
                     </tr>
                 </thead>
                 <tbody>
@@ -207,8 +220,9 @@ export function ProductionTable({
                             (!group.complete || group.hasInvalid) &&
                                 t("incomplete_hour"),
                             group.hasOutage && t("hour_outage"),
-                            group.hasCurtailed && t("hour_curtailed"),
-                            group.hasProvisional && t("hour_provisional"),
+                            group.hasCurtailed &&
+                                label("ObservationQuality", "curtailed"),
+                            group.hasProvisional && t("provisional"),
                         ].filter((tag): tag is string => Boolean(tag));
                         return (
                             <Fragment key={group.key}>
@@ -237,7 +251,7 @@ export function ProductionTable({
                                     <td>
                                         <div className="production-value">
                                             {group.totalMwh != null
-                                                ? format.hourlyQuantity(
+                                                ? format.hourly(
                                                       group.totalMwh,
                                                       units,
                                                   )
@@ -251,7 +265,12 @@ export function ProductionTable({
                                                     )}
                                                     original={original}
                                                     time={time}
-                                                    showInterval
+                                                    showInterval={
+                                                        !sameInterval(
+                                                            original,
+                                                            group,
+                                                        )
+                                                    }
                                                 />
                                             ),
                                         )}

@@ -48,16 +48,10 @@ test("partial generation explains hidden missing hours", async ({ page }) => {
     await expect(page.getByRole("main").getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await page
-        .getByRole("checkbox", {
-            name: "Show full day",
-        })
-        .check();
-    const missing = page.getByRole("row").filter({ hasText: "00:00–03:30" });
+    await expect(page.locator("section.panel .stat")).toHaveCount(0);
     await expect(
-        missing.getByRole("cell", { name: "00:00–03:30", exact: true }),
-    ).toBeVisible();
-    await expect(missing.locator(".interval-value")).toHaveText(["—"]);
+        page.getByRole("checkbox", { name: "Show full day" }),
+    ).toHaveCount(0);
     await expect(page.locator(".interval-notes")).toHaveCount(0);
     const downloadPromise = page.waitForEvent("download");
     await page
@@ -72,6 +66,7 @@ for (const width of [320, 390]) {
     test(`an issued day with separate intervals shows one data line at ${width}px`, async ({
         page,
     }) => {
+        await page.clock.setFixedTime(new Date("2026-11-15T12:00:00Z"));
         await page.setViewportSize({ width, height: 800 });
         await mockApi(page);
         await page.route("**/plants/21/forecast/**", (route) =>
@@ -109,7 +104,7 @@ for (const width of [320, 390]) {
             .getByRole("button", { name: /East array|Antalya solar park/ })
             .click();
         await expect(
-            page.getByText("Forecast data: 11 Nov 2026, 08:00", {
+            page.getByText("Forecast of 11 Nov, 08:00", {
                 exact: true,
             }),
         ).toBeVisible();
@@ -212,7 +207,10 @@ test("the forecast shows its figure without a production shortfall notice on a p
         .click();
 
     await expect(
-        page.getByRole("img", { name: "Average power (MW)", exact: true }),
+        page.getByRole("img", {
+            name: "Production through the day",
+            exact: true,
+        }),
     ).toBeVisible();
     await expect(page.getByText(/Production was .*below expected/)).toHaveCount(
         0,

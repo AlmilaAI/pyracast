@@ -31,6 +31,7 @@ import {
     formatShortDay,
     formatTime,
     formatUpdateTime,
+    formatWeekdayDay,
     formatZonedClock,
     formatZonedTime,
     intervalClock,
@@ -85,6 +86,7 @@ export function useFormat() {
                 formatPercent(locale, fraction, digits),
             day: (day: string) => formatDay(locale, day),
             longDay: (day: string) => formatDay(locale, day, "long"),
+            weekdayDay: (day: string) => formatWeekdayDay(locale, day),
             shortDay: (day: string, referenceDay: string) =>
                 formatShortDay(locale, day, referenceDay),
             date: (value: Instant, timeZone: string) =>

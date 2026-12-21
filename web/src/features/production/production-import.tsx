@@ -42,12 +42,8 @@ const counts = [
     "writable",
     "unchanged",
     "displaced_typed",
-    "displaced_imported",
-    "displaced_earlier_entered",
-    "displaced_meter",
+    "displaced_saved",
     "frozen_invalid",
-    "night_zeroed",
-    "daylight_rest_zeroed",
     "refused",
     "gap_intervals",
 ] as const;
@@ -61,13 +57,20 @@ type Progress = {
     gap_intervals: number;
     refused_by_reason?: Refusals;
 };
-type Review = Partial<Record<(typeof counts)[number], number>> & {
+type Review = {
+    writable?: number;
+    unchanged?: number;
+    displaced_typed?: number;
+    displaced_imported?: number;
+    displaced_earlier_entered?: number;
+    displaced_meter?: number;
+    frozen_invalid?: number;
+    refused?: number;
+    gap_intervals?: number;
     column_options: Column[];
     period?: { first_day: string; last_day: string; days: number };
     questions: string[];
     column?: string;
-    capacity_min_mw?: number;
-    capacity_max_mw?: number;
     samples?: { raw: string; start: string; end: string; energy_mwh: number }[];
     refused_by_reason?: Refusals;
     warnings: (
@@ -127,7 +130,7 @@ function ImportStatus({ job }: { job: Job }) {
                 total: progress.days_total,
             });
         case "review":
-            return t("ready");
+            return null;
         case "succeeded":
             return [
                 written && t("success.written", { written }),
@@ -204,13 +207,11 @@ function ReviewImport({
     const describe = useReasons();
     const review = job.review as Review;
     const locale = useLocale();
-    const {
-        questions,
-        column_options: columns,
-        period,
-        capacity_min_mw: min,
-        capacity_max_mw: max,
-    } = review;
+    const { questions, column_options: columns, period } = review;
+    const displacedSaved =
+        (review.displaced_imported ?? 0) +
+        (review.displaced_earlier_entered ?? 0) +
+        (review.displaced_meter ?? 0);
     const pick = questions.includes("column");
     const [answers, setAnswers] = useState<Answers>(() => {
         const initial: Answers = { review_version: job.review_version };
@@ -247,10 +248,6 @@ function ReviewImport({
                 </div>
             )}
             <dl className="import-facts">
-                <div>
-                    <dt>{t("facts.timezone")}</dt>
-                    <dd>{job.timezone}</dd>
-                </div>
                 {job.interval_minutes && (
                     <div>
                         <dt>{t("facts.interval")}</dt>
@@ -269,18 +266,6 @@ function ReviewImport({
                         <dd>{unit}</dd>
                     </div>
                 )}
-                {min != null && (
-                    <div>
-                        <dt>{t("facts.capacity")}</dt>
-                        <dd>
-                            {format.recordedScaled(min, units.scale)}
-                            {max != null &&
-                                min !== max &&
-                                `–${format.recordedScaled(max, units.scale)}`}{" "}
-                            {units.power}
-                        </dd>
-                    </div>
-                )}
             </dl>
             {review.samples?.map((sample) => (
                 <div key={sample.start} className="import-sample">
@@ -295,20 +280,29 @@ function ReviewImport({
                     </strong>
                 </div>
             ))}
-            {review.warnings.map((key) => (
-                <p className="notice" key={key}>
-                    {t(key, { minutes: Math.abs(review.offset_minutes ?? 0) })}
-                </p>
-            ))}
+            {review.warnings.map((key) =>
+                key === "sun_offset_warning" ||
+                key === "timestamp_edge_sun_mismatch" ? (
+                    <p className="notice" key={key}>
+                        {t(key, {
+                            minutes: Math.abs(review.offset_minutes ?? 0),
+                        })}
+                    </p>
+                ) : null,
+            )}
             <dl className="import-counts">
-                {counts.map((key) =>
-                    review[key] ? (
+                {counts.map((key) => {
+                    const value =
+                        key === "displaced_saved"
+                            ? displacedSaved
+                            : review[key];
+                    return value ? (
                         <div key={key}>
                             <dt>{t(`counts.${key}`)}</dt>
-                            <dd>{review[key]?.toLocaleString(locale)}</dd>
+                            <dd>{value.toLocaleString(locale)}</dd>
                         </div>
-                    ) : null,
-                )}
+                    ) : null;
+                })}
             </dl>
             {review.refused_by_reason && (
                 <div className="fine">{describe(review.refused_by_reason)}</div>
@@ -494,10 +488,18 @@ export function ProductionImport({
     scope,
     current,
     onChanged,
+    children,
+    footerAction,
+    primaryUpload = false,
+    historyLoading = false,
 }: {
     scope: PlantScope;
     current: boolean;
     onChanged: () => void;
+    children?: ReactNode;
+    footerAction?: ReactNode;
+    primaryUpload?: boolean;
+    historyLoading?: boolean;
 }) {
     const t = useTranslations("ProductionImport");
     const language = useLocale();
@@ -517,8 +519,9 @@ export function ProductionImport({
     );
     const polling = Boolean(active && active.status !== "review" && !working);
     useEffect(() => {
-        if (!reading.loading) focusFragmentTarget("production-import");
-    }, [reading.loading]);
+        if (!reading.loading && !historyLoading)
+            focusFragmentTarget("production-import");
+    }, [reading.loading, historyLoading]);
     useEffect(() => {
         if (!polling) return;
         const timer = setInterval(() => {
@@ -650,9 +653,28 @@ export function ProductionImport({
             )}
         </>
     );
-    return (
-        <div tabIndex={-1} className="production-import" id="production-import">
-            {reading.loading && <p role="status">{t("loading")}</p>}
+    const topActive = action.kind === "uploading" || Boolean(active);
+    const showUpload = Boolean(
+        write &&
+        current &&
+        !active &&
+        reading.data &&
+        !working &&
+        !historyLoading,
+    );
+    const hasBottomCard = Boolean(
+        !topActive && (reading.error || action.kind === "error" || job),
+    );
+    const importBlock = (
+        <div
+            tabIndex={-1}
+            className={
+                hasBottomCard
+                    ? "production-import production-import-full"
+                    : "production-import"
+            }
+            id="production-import"
+        >
             {reading.error && (
                 <div role="alert">
                     {reading.error}{" "}
@@ -676,9 +698,11 @@ export function ProductionImport({
             ) : (
                 job && (
                     <div className="import-panel">
-                        <div role="status" id="import-status">
-                            <ImportStatus job={job} />
-                        </div>
+                        {job.status !== "review" && (
+                            <div role="status" id="import-status">
+                                <ImportStatus job={job} />
+                            </div>
+                        )}
                         {running && progress && (
                             <>
                                 <progress
@@ -723,21 +747,21 @@ export function ProductionImport({
             {(job?.status === "review" || running) && (
                 <div className="notice">{t("editWarning")}</div>
             )}
-            {write && current && !active && reading.data && !working && (
+            {showUpload && (
                 <>
                     <button
                         type="button"
-                        className="button"
-                        aria-describedby="import-hint import-requirements"
+                        className={
+                            primaryUpload ? "button" : "button secondary"
+                        }
+                        data-fragment-target=""
+                        aria-describedby="import-hint"
                         onClick={() => picker.current?.click()}
                     >
                         {t("choose")}
                     </button>
                     <span id="import-hint" className="fine">
                         {t("hint")}
-                    </span>
-                    <span id="import-requirements" className="fine">
-                        {t("requirements")}
                     </span>
                     <input
                         ref={picker}
@@ -753,5 +777,17 @@ export function ProductionImport({
                 </>
             )}
         </div>
+    );
+    return (
+        <>
+            {topActive && importBlock}
+            {children}
+            {(footerAction || !topActive) && (
+                <div className="production-footer">
+                    {footerAction}
+                    {!topActive && importBlock}
+                </div>
+            )}
+        </>
     );
 }

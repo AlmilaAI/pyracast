@@ -5,23 +5,24 @@ import { usePlantUnits } from "@/ui/plant-units";
 
 type Basis = NonNullable<Forecast["forecast_basis"]>;
 
-function AssumedPlantState({
+export function AssumedPlantState({
     state,
-    stopped,
+    forecastDate,
 }: {
     state: NonNullable<Forecast["assumed_state"]>;
-    stopped: boolean;
+    forecastDate: string;
 }) {
     const format = useFormat();
     const t = useTranslations("Forecast");
-    const panels = format.panelPower(state.panels_mwp, usePlantUnits());
+    const units = usePlantUnits();
+    if (state.whole_plant) return null;
+    const panels = format.panelPower(state.panels_mwp, units);
     const count = state.station_count;
     const working = state.stations_in_service;
-    const whole = state.whole_plant && !stopped;
     const detail =
         count == null || working == null
-            ? t(whole ? "wholePanels" : "panelsInService", { panels })
-            : t(whole ? "wholeWithStations" : "inServiceWithStations", {
+            ? panels
+            : t("inServiceWithStations", {
                   count,
                   working,
                   panels,
@@ -29,23 +30,19 @@ function AssumedPlantState({
     const description = state.since
         ? t("stateSince", {
               state: detail,
-              day: format.day(state.since).replaceAll(" ", "\u00a0"),
+              day: format
+                  .shortDay(state.since, forecastDate)
+                  .replaceAll(" ", "\u00a0"),
           })
         : detail;
-    return (
-        <p className="fine">
-            {t(stopped ? "apartFromOutage" : "assumes", { state: description })}
-        </p>
-    );
+    return <p className="fine">{t("inService", { state: description })}</p>;
 }
 
 function BasisDetail({
     basis,
-    omitCapacity,
     comparedWith,
 }: {
     basis: Basis;
-    omitCapacity: boolean;
     comparedWith?: Basis | null;
 }) {
     const t = useTranslations("Forecast.basis");
@@ -54,10 +51,7 @@ function BasisDetail({
     const format = useFormat();
     const units = usePlantUnits();
     const parts = [];
-    if (
-        !omitCapacity &&
-        basis.panel_capacity_mwp !== comparedWith?.panel_capacity_mwp
-    )
+    if (basis.panel_capacity_mwp !== comparedWith?.panel_capacity_mwp)
         parts.push(
             t("panelCapacity", {
                 panels: format.panelPower(basis.panel_capacity_mwp, units),
@@ -113,31 +107,15 @@ function BasisDetail({
 
 export function ForecastBasisLine({
     basis,
-    state,
-    stopped = false,
     plan,
 }: {
     basis: Basis | null;
-    state?: Forecast["assumed_state"];
-    stopped?: boolean;
     plan?: Basis | null;
 }) {
     return (
         <>
-            {state && <AssumedPlantState state={state} stopped={stopped} />}
-            {basis && (
-                <BasisDetail
-                    basis={basis}
-                    omitCapacity={!!state?.whole_plant}
-                />
-            )}
-            {plan && (
-                <BasisDetail
-                    basis={plan}
-                    comparedWith={basis ?? null}
-                    omitCapacity={false}
-                />
-            )}
+            {basis && <BasisDetail basis={basis} />}
+            {plan && <BasisDetail basis={plan} comparedWith={basis ?? null} />}
         </>
     );
 }

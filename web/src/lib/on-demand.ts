@@ -31,8 +31,9 @@ export function focusFragmentTarget(id: string): boolean {
     const section = document.getElementById(id);
     if (!section) return false;
     const element =
-        section.querySelector<HTMLElement>("button.button:not(.secondary)") ??
-        section;
+        section.querySelector<HTMLElement>(
+            "[data-fragment-target], button.button:not(.secondary)",
+        ) ?? section;
     element.scrollIntoView({ block: "center" });
     element.focus({ preventScroll: true });
     return true;

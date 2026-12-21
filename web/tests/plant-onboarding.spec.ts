@@ -390,7 +390,7 @@ for (const section of ["Forecast", "Settings"] as const) {
             ),
         ).toBeVisible();
         await expect(
-            page.getByText("No forecast data for this day.", { exact: true }),
+            page.getByText("No forecast for this day.", { exact: true }),
         ).toHaveCount(0);
         if (section === "Settings") {
             await page

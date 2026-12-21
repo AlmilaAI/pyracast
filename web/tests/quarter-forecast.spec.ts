@@ -52,6 +52,7 @@ async function openQuarterForecast(
         outage = false,
         retrospective = false,
         skipFirst = false,
+        allDay = false,
         daylightOverride,
     }: {
         date?: string;
@@ -63,6 +64,7 @@ async function openQuarterForecast(
         outage?: boolean;
         retrospective?: boolean;
         skipFirst?: boolean;
+        allDay?: boolean;
         daylightOverride?: { start: string; end: string }[];
     } = {},
 ) {
@@ -90,7 +92,7 @@ async function openQuarterForecast(
         Date.parse(dayStartIso) + hourCount * HOUR_MS,
     ).toISOString();
     const powerAt = (h: number, q: number) =>
-        h === 9 || h === 10 ? 1 + q * 0.5 : 0;
+        allDay || h === 9 || h === 10 ? 1 + q * 0.5 : 0;
     const intervals =
         resolution === 15
             ? makeQuarterRows(dayStartIso, hourCount, powerAt, { skipFirst })
@@ -200,7 +202,7 @@ test("15-minute forecast renders gapless quarter chart, open-by-default hour tab
 
     await expect(page.locator(".chart.quarter")).toBeVisible();
     await expect(page.locator(".chart-legend")).toHaveText(
-        "Without full outageWith full outage",
+        "With full outageWithout full outage",
     );
     // Default view shows only the 2 producing hours (09:00-11:00 = 8 quarters), not 06:00-17:00 daylight.
     await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(8);
@@ -232,15 +234,15 @@ test("15-minute forecast renders gapless quarter chart, open-by-default hour tab
     }
 
     // Table heading is "15-minute values" with 2 hour rows open by default over 8 quarter rows.
-    const details = page.locator("details.interval-details");
-    await expect(details.locator("summary")).toHaveText("15-minute values");
-    await expect(details.locator("tr.forecast-hour-row")).toHaveCount(2);
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(8);
+    const section = page.locator(".interval-section");
+    await expect(section.locator("h3")).toHaveText("15-minute values");
+    await expect(section.locator("tr.forecast-hour-row")).toHaveCount(2);
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(8);
     // Never nest <details> inside <table>.
-    await expect(details.locator("table details")).toHaveCount(0);
+    await expect(section.locator("table details")).toHaveCount(0);
 
     // Table has no sideways scroll of its own at 390 px.
-    const tableOverflow = await details.evaluate((el) => {
+    const tableOverflow = await section.evaluate((el) => {
         const scroll = el.querySelector<HTMLElement>(".table-scroll")!;
         const tbl = el.querySelector<HTMLElement>("table")!;
         return {
@@ -251,48 +253,29 @@ test("15-minute forecast renders gapless quarter chart, open-by-default hour tab
     });
     expect(tableOverflow).toEqual({ scroll: false, table: false, role: null });
 
-    // Hour row total sums unrounded floats (0.25 + 0.375 + 0.5 + 0.625 = 1.750 MWh; outage = 0.875 MWh).
+    // Hour row total sums unrounded floats (outage first: 0.875 MWh; without outage: 1.750 MWh).
     // Open button carries aria-controls referencing its 4 mounted quarter rows.
-    const firstHour = details.locator("tr.forecast-hour-row").first();
+    const firstHour = section.locator("tr.forecast-hour-row").first();
     const firstToggle = firstHour.locator("button[aria-expanded]");
     await expect(firstToggle).toHaveAttribute("aria-expanded", "true");
     const openControls = await firstToggle.getAttribute("aria-controls");
     expect(openControls?.split(" ")).toHaveLength(4);
     for (const rowId of openControls!.split(" ")) {
-        await expect(details.locator(`[id="${rowId}"]`)).toHaveCount(1);
+        await expect(section.locator(`[id="${rowId}"]`)).toHaveCount(1);
     }
     await expect(firstHour.locator(".interval-value")).toHaveText([
-        "1.750",
         "0.875",
+        "1.750",
     ]);
 
     // Collapsing the first hour hides its 4 quarters and omits aria-controls while keeping the second hour open.
     await firstToggle.click();
     await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
     expect(await firstToggle.getAttribute("aria-controls")).toBeNull();
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(4);
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(4);
 
-    // Full day renders 96 gapless quarter bars at 390 px, keeps the 22 hours without production closed by default,
-    // and produces zero page or table horizontal overflow.
-    await page.getByLabel("Show full day").check();
-    await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(96);
-    await expect(details.locator("tr.forecast-hour-row")).toHaveCount(24);
-    // First producing hour was left collapsed by user (1 producing hour still open = 4 quarters);
-    // night hours without production stay closed with aria-expanded="false" and no aria-controls.
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(4);
-    const midnightToggle = details
-        .locator("tr.forecast-hour-row")
-        .first()
-        .locator("button[aria-expanded]");
-    await expect(midnightToggle).toHaveAttribute("aria-expanded", "false");
-    expect(await midnightToggle.getAttribute("aria-controls")).toBeNull();
-    // Clicking a closed night hour opens its 4 quarters and attaches aria-controls.
-    await midnightToggle.click();
-    await expect(midnightToggle).toHaveAttribute("aria-expanded", "true");
-    expect(
-        (await midnightToggle.getAttribute("aria-controls"))?.split(" "),
-    ).toHaveLength(4);
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(8);
+    // No "Show full day" checkbox on the Forecast tab.
+    await expect(page.getByLabel("Show full day")).toHaveCount(0);
 
     const overflow = await page.evaluate(
         () =>
@@ -317,17 +300,16 @@ test("15-minute forecast renders gapless quarter chart, open-by-default hour tab
     });
 
     // Leaving a producing hour collapsed and changing the date resets the replacement day so producing hours open again.
-    await page.getByLabel("Show full day").uncheck();
     await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
     await page.getByLabel("Forecast date").fill("2026-11-15");
-    await expect(details.locator("tr.forecast-hour-row")).toHaveCount(2);
+    await expect(section.locator("tr.forecast-hour-row")).toHaveCount(2);
     await expect(
-        details
+        section
             .locator("tr.forecast-hour-row")
             .first()
             .locator("button[aria-expanded]"),
     ).toHaveAttribute("aria-expanded", "true");
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(8);
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(8);
 
     // Browser omitted resolution_minutes on /forecast/.
     expect(requests.every((q) => q.get("resolution_minutes") === null)).toBe(
@@ -344,7 +326,7 @@ test("retrospective quarter forecast renders 1px outlined bars and fallback 60-m
         language: "tr",
     });
     await expect(page.locator(".chart.outlined.quarter")).toBeVisible();
-    await expect(page.locator("details.interval-details > summary")).toHaveText(
+    await expect(page.locator(".interval-section > h3")).toHaveText(
         "15 dakikalık değerler",
     );
     const borderWidth = await page
@@ -356,7 +338,7 @@ test("retrospective quarter forecast renders 1px outlined bars and fallback 60-m
     // Fallback day whose issue holds only "60" stays hourly with no notice.
     await openQuarterForecast(page, { resolution: 60, language: "en" });
     await expect(page.locator(".chart.quarter")).toHaveCount(0);
-    await expect(page.locator("details.interval-details > summary")).toHaveText(
+    await expect(page.locator(".interval-section > h3")).toHaveText(
         "Hourly values",
     );
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(0);
@@ -372,8 +354,8 @@ test("quarter forecast handles Europe/Berlin DST 92/100 quarters and missing fir
         dayStartIso: "2026-03-28T23:00:00.000Z",
         hourCount: 23,
         skipFirst: true,
+        allDay: true,
     });
-    await page.getByLabel("Show full day").check();
     await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(92);
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(23);
     const firstHour = page.locator("tr.forecast-hour-row").first();
@@ -386,8 +368,8 @@ test("quarter forecast handles Europe/Berlin DST 92/100 quarters and missing fir
         timezone: "Europe/Berlin",
         dayStartIso: "2026-10-24T22:00:00.000Z",
         hourCount: 25,
+        allDay: true,
     });
-    await page.getByLabel("Show full day").check();
     await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(100);
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(25);
     const tableText = await page

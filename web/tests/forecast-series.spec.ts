@@ -9,19 +9,19 @@ import {
 
 const labels = {
     en: {
-        day: "11 Nov 2026",
-        data: "Forecast data: 10 Nov 2026, 09:00",
+        day: "Tomorrow, Wednesday 11 November",
+        data: "Forecast of 09:00",
         total: "12.00 MWh",
-        chart: "Average power (MW)",
+        chart: "Production through the day",
         interval: "Interval",
         time: "Forecast time",
         hourly: "Hourly values",
     },
     tr: {
-        day: "11 Kasım 2026",
-        data: "Tahmin verisi: 10 Kasım 2026, 09:00",
+        day: "Yarın, 11 Kasım Çarşamba",
+        data: "09:00 tahmini",
         total: "12,00 MWh",
-        chart: "Ortalama güç (MW)",
+        chart: "Gün içi üretim",
         interval: "Aralık",
         time: "Tahmin saati",
         hourly: "Saatlik değerler",
@@ -101,8 +101,8 @@ for (const language of ["en", "tr"] as const) {
                     .locator(".panel")
                     .getByText(
                         language === "tr"
-                            ? "Bu gün için tahmin verisi yok."
-                            : "No forecast data for this day.",
+                            ? "Bu gün için tahmin yok."
+                            : "No forecast for this day.",
                         { exact: true },
                     ),
             ).toBeVisible();
@@ -149,8 +149,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     language === "tr"
-                        ? "Daha yeni tahmin verisi alınamadı."
-                        : "Newer forecast data was not available.",
+                        ? "Yeni tahmin alınamadı; gösterilen tahmin eski."
+                        : "No newer forecast could be made; the one shown is older.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -161,8 +161,8 @@ for (const language of ["en", "tr"] as const) {
                 await expect(
                     page.locator(".forecast-stats .stat strong"),
                 ).toHaveText([
-                    words.total,
                     language === "tr" ? "6,00 MWh" : "6.00 MWh",
+                    words.total,
                 ]);
             } else {
                 await expect(

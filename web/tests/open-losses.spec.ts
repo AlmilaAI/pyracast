@@ -48,8 +48,7 @@ const panel = {
     created_at: "2026-12-14T04:00:00Z",
     updated_at: "2026-12-14T04:00:00Z",
 };
-const englishLine =
-    "Assumes: 28 of 28 inverter stations and 122 MWp of panel capacity in service";
+const englishLine = "In service: 28/28 stations, 122 MWp";
 const question = "Open loss records";
 const cutoff = {
     en: "Changes recorded by 08:40 count in that morning's forecast. Later changes count the next morning.",
@@ -348,9 +347,7 @@ for (const [language, width, role] of [
         const data = await site(page, role, language);
         const en = language === "en";
         const admin = role === "admin";
-        const line = en
-            ? englishLine
-            : "Varsayım: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü devrede";
+        const line = en ? englishLine : "Devrede: 28/28 istasyon, 122 MWp";
         await page.goto(forecast);
         await expect(page.getByText(line, { exact: true })).toBeVisible();
         const region = group(page, en ? question : "Açık kayıp kayıtları");
@@ -682,16 +679,7 @@ for (const language of ["en", "tr"] as const) {
                 since: "2026-12-14",
             };
             await page.goto(forecast);
-            const whole = page.getByText(
-                en
-                    ? "Assumes: whole plant in service (28 inverter stations, 130.48 MWp of panel capacity) since 14 Dec 2026"
-                    : "Varsayım: 14 Aralık 2026 tarihinden beri santralin tamamı devrede (28 inverter istasyonu, 130,48 MWp panel gücü)",
-                { exact: true },
-            );
-            await expect(whole).toBeVisible();
-            expect(await whole.textContent()).toContain(
-                en ? "14\u00a0Dec\u00a02026" : "14\u00a0Aralık\u00a02026",
-            );
+            await expect(page.getByText(/In service:|Devrede:/)).toHaveCount(0);
             await page.clock.setFixedTime(new Date("2027-01-04T12:00:00Z"));
             data.state = {
                 ...assumed,
@@ -702,24 +690,17 @@ for (const language of ["en", "tr"] as const) {
             await page.goto(forecast + "?date=2027-01-05");
             const partial = page.getByText(
                 en
-                    ? "Assumes: 27 of 28 inverter stations and 125.82 MWp of panel capacity in service since 3 Jan 2027"
-                    : "Varsayım: 3 Ocak 2027 tarihinden beri 28 inverter istasyonundan 27 tanesi ve 125,82 MWp panel gücü devrede",
+                    ? "In service: 27/28 stations, 125.82 MWp (since 3 Jan)"
+                    : "Devrede: 27/28 istasyon, 125,82 MWp (3 Ocak tarihinden beri)",
                 { exact: true },
             );
             await expect(partial).toBeVisible();
             expect(await partial.textContent()).toContain(
-                en ? "3\u00a0Jan\u00a02027" : "3\u00a0Ocak\u00a02027",
+                en ? "3\u00a0Jan" : "3\u00a0Ocak",
             );
             data.stopped = true;
             await page.reload();
-            await expect(
-                page.getByText(
-                    en
-                        ? "Apart from the recorded full outage: 27 of 28 inverter stations and 125.82 MWp of panel capacity in service since 3 Jan 2027"
-                        : "Kayıtlı tam kesinti dışında: 3 Ocak 2027 tarihinden beri 28 inverter istasyonundan 27 tanesi ve 125,82 MWp panel gücü devrede",
-                    { exact: true },
-                ),
-            ).toBeVisible();
+            await expect(partial).toBeVisible();
         },
     );
 
@@ -920,19 +901,14 @@ test("forecast state follows the displayed figure, date and plant units", async 
     };
     await page.goto(forecast);
     await expect(
-        page.getByText("Assumes: 450.5 kWp of panel capacity in service", {
+        page.getByText("In service: 450.5 kWp", {
             exact: true,
         }),
     ).toBeVisible();
     await expect(group(page)).toContainText("450.5 kWp");
     data.state = { ...data.state, panels_mwp: 0.5, whole_plant: true };
     await page.reload();
-    await expect(
-        page.getByText(
-            "Assumes: whole plant in service (500 kWp of panel capacity)",
-            { exact: true },
-        ),
-    ).toBeVisible();
+    await expect(page.getByText(/In service:|Assumes:/)).toHaveCount(0);
     data.state = {
         ...data.state,
         station_count: 1,
@@ -940,26 +916,17 @@ test("forecast state follows the displayed figure, date and plant units", async 
         since: "2026-12-14",
     };
     await page.reload();
-    await expect(
-        page.getByText(
-            "Assumes: whole plant in service (1 inverter station, 500 kWp of panel capacity) since 14 Dec 2026",
-        ),
-    ).toBeVisible();
+    await expect(page.getByText(/In service:|Assumes:/)).toHaveCount(0);
     data.stopped = true;
     await page.reload();
-    await expect(
-        page.getByText(
-            "Apart from the recorded full outage: 1 of 1 inverter station and 500 kWp of panel capacity in service since 14 Dec 2026",
-        ),
-    ).toBeVisible();
-    await expect(page.getByText(/whole plant in service/)).toHaveCount(0);
+    await expect(page.getByText(/In service:|Assumes:/)).toHaveCount(0);
     data.stopped = false;
     data.state = null;
     await page.reload();
     await expect(group(page)).toBeVisible();
-    await expect(page.getByText(/Assumes:|unavailable assumption/)).toHaveCount(
-        0,
-    );
+    await expect(
+        page.getByText(/In service:|Assumes:|unavailable assumption/),
+    ).toHaveCount(0);
     data.today = true;
     data.missing = true;
     await page.goto(forecast + "?date=2026-12-14");
@@ -994,7 +961,9 @@ test("the forecast stays visible while the open record loads or is refused", asy
     const top = (await group(page).boundingBox())!.y;
     expect(top).toBeGreaterThan(position!.y);
     expect(top).toBeLessThan(
-        (await page.getByText("Show full day").boundingBox())!.y,
+        (await page
+            .getByRole("img", { name: "Production through the day" })
+            .boundingBox())!.y,
     );
     for (const status of [500, 403]) {
         data.failed = status;
@@ -1341,7 +1310,9 @@ for (const screen of ["forecast", "outages"]) {
             await expect(error).toHaveCount(1);
             const retry = page.getByRole("button", { name: "Try again" });
             await expect(retry).toHaveCount(0);
-            const chart = page.getByText("Show full day");
+            const chart = page.getByRole("img", {
+                name: "Production through the day",
+            });
             const top = () =>
                 chart.evaluate((n) => n.getBoundingClientRect().top + scrollY);
             const before = screen === "forecast" ? await top() : null;

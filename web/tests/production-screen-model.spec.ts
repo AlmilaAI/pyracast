@@ -663,13 +663,6 @@ test("no event reaches an editor open while sending, a sendable draft with a hel
                     rows?.some((row) => intervalKey(row) === editor.key),
                     cell,
                 ).toBe(true);
-            // A day whose read failed can always be read again, unless a write still runs.
-            if (!rows && !locked(editor))
-                expect(
-                    derived.refresh ||
-                        (editor.status === "orphaned" && !editor.pendingWrite),
-                    cell,
-                ).toBe(true);
         }
 });
 
@@ -678,7 +671,6 @@ function enabled({ screen, rows }: Step) {
     return {
         dayNav: derived.dayNav,
         fullDay: derived.fullDay,
-        refresh: derived.refresh,
         rowActions: derived.rowActions,
         editable: [...derived.editable],
         held: [...derived.held],
@@ -692,7 +684,6 @@ function enabled({ screen, rows }: Step) {
 const quiet = {
     dayNav: true,
     fullDay: true,
-    refresh: true,
     rowActions: true,
     editable: [] as string[],
     held: [] as string[],
@@ -701,7 +692,7 @@ const quiet = {
     reason: false,
     send: false,
 };
-const editing = { ...quiet, fullDay: false, refresh: false, rowActions: false };
+const editing = { ...quiet, fullDay: false, rowActions: false };
 const drafted = {
     ...quiet,
     dayNav: false,
@@ -714,7 +705,6 @@ const drafted = {
 const draftOpen = {
     ...drafted,
     fullDay: false,
-    refresh: false,
     rowActions: false,
     editable: [],
     send: false,
@@ -737,15 +727,14 @@ test("every state enables only the controls whose event it accepts", () => {
         "none/editing": editing,
         "none/failed": editing,
         "none/reloading": { ...editing, dayNav: false },
-        "none/orphaned:held": { ...editing, refresh: true },
+        "none/orphaned:held": editing,
         "idle/closed": drafted,
         "idle/staged+full": draftOpen,
         "idle/editing": draftOpen,
         "idle/reloading": { ...draftOpen, discard: false },
-        "idle/orphaned:unavailable": { ...draftOpen, refresh: true },
+        "idle/orphaned:unavailable": draftOpen,
         "idle/orphaned:held+held": {
             ...draftOpen,
-            refresh: true,
             held: [EIGHT],
         },
         "missing/closed": drafted,
@@ -772,7 +761,7 @@ test("every state enables only the controls whose event it accepts", () => {
         "direct:none/editing": editing,
         "direct:none/saving": { ...editing, dayNav: false },
         "direct:none/orphaned:day_left*": { ...editing, dayNav: false },
-        "direct:none/orphaned:day_left!": { ...editing, refresh: true },
+        "direct:none/orphaned:day_left!": editing,
     };
     expect(
         Object.fromEntries(
@@ -976,7 +965,7 @@ test("an administrator's write ends its editor, also once it was orphaned", () =
         },
     });
     const left = events.back(saving);
-    expect(controls(left.screen, left.rows).refresh).toBe(false);
+    expect(controls(left.screen, left.rows).dayNav).toBe(false);
     const ended = apply(left, {
         type: "saveFailed",
         error: new ApiError("Offline."),

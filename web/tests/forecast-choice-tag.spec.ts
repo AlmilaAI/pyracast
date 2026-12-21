@@ -19,7 +19,7 @@ const labels = {
         closest: "Closest to actual of recent forecasts",
         best: "Closest to actual of all forecasts",
         time: "Forecast time",
-        data: "Forecast data:",
+        data: /^Forecast of /,
         download: "Download CSV",
         file: "generation.csv",
         comparison: "Comparison",
@@ -28,7 +28,7 @@ const labels = {
         closest: "Son tahminlerden gerçeğe en yakın",
         best: "Tüm tahminlerden gerçeğe en yakın",
         time: "Tahmin saati",
-        data: "Tahmin verisi:",
+        data: / tahmini$/,
         download: "CSV indir",
         file: "uretim.csv",
         comparison: "Karşılaştırma",
@@ -112,7 +112,7 @@ for (const language of ["en", "tr"] as const) {
             await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
             const panel = page.locator("section.panel");
             await expect(
-                panel.getByText(new RegExp(`^${words.data}`)),
+                panel.locator("p").getByText(words.data),
             ).toBeVisible();
             await expect(
                 panel.getByText(words.closest, { exact: true }),
@@ -208,7 +208,7 @@ for (const language of ["en", "tr"] as const) {
                     expect((await response).ok()).toBe(true);
                 }
                 await expect(
-                    panel.getByText(new RegExp(`^${words.data}`)),
+                    panel.locator("p").getByText(words.data),
                 ).toBeVisible();
                 await expect(
                     panel.getByText(words.closest, { exact: true }),

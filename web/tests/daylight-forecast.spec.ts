@@ -72,8 +72,8 @@ test("an outage with no usable intervals does not present unknown energy as zero
     await openForecast(page, forecastResult(), {
         outage_scenario: { status: "unknown_impact", result: affected },
     });
-    await expect(stat(page, /^Without outage/)).toContainText("30.00 MWh");
-    await expect(stat(page, /^With outage/)).toContainText("— MWh");
+    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+    await expect(stat(page, /^With/)).toHaveCount(0);
 });
 
 test("generation preserves a complete zero energy estimate", async ({
@@ -163,7 +163,7 @@ test("generation gives no total for missing daylight hours", async ({
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await expect(stat(page, /^Daily total/)).toContainText("— MWh");
+    await expect(page.locator(".stat")).toHaveCount(0);
     await expect(stat(page, /^Partial estimate/)).toHaveCount(0);
 });
 
@@ -184,7 +184,7 @@ test("a missing boundary interval gives no total despite full daylight coverage"
         valid_coverage_seconds: 34200,
     });
     await openForecast(page, result);
-    await expect(stat(page, /^Daily total/)).toContainText("— MWh");
+    await expect(page.locator(".stat")).toHaveCount(0);
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
@@ -208,7 +208,7 @@ test("polar night shows no daylight without a complete zero total", async ({
     await expect(
         page.getByText("No daylight on this date.", { exact: true }),
     ).toBeVisible();
-    await expect(stat(page, /^Daily total/)).toContainText("—");
+    await expect(page.locator(".stat")).toHaveCount(0);
     await expect(page.getByRole("status")).toHaveCount(0);
 });
 
@@ -249,8 +249,8 @@ for (const member of [false, true]) {
             { outage_scenario: { status: "unknown_impact", result: affected } },
             { member },
         );
-        await expect(stat(page, /^Without outage/)).toContainText("30.00 MWh");
-        await expect(stat(page, /^With outage/)).toContainText("— MWh");
+        await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+        await expect(stat(page, /^With/)).toHaveCount(0);
         await expect(page.getByRole("status")).toHaveText(
             member
                 ? "Outage impact is unknown."
@@ -261,21 +261,21 @@ for (const member of [false, true]) {
 
 const rounded = {
     en: {
-        totals: [/^237\.77\u00a0MWh$/, /^120\.46\u00a0MWh$/],
+        totals: [/^120\.46\u00a0MWh$/, /^237\.77\u00a0MWh$/],
         tooltip:
-            /· Without full outage: 3\.14\u00a0MW · With full outage: 1\.23\u00a0MW$/,
+            /· With full outage: 1\.23\u00a0MW · Without full outage: 3\.14\u00a0MW$/,
         described: [
-            /Average power: 3\.14\u00a0MW\.$/,
             /Average power: 1\.23\u00a0MW\.$/,
+            /Average power: 3\.14\u00a0MW\.$/,
         ],
     },
     tr: {
-        totals: [/^237,77\u00a0MWh$/, /^120,46\u00a0MWh$/],
+        totals: [/^120,46\u00a0MWh$/, /^237,77\u00a0MWh$/],
         tooltip:
-            /· Tam kesinti olmadan: 3,14\u00a0MW · Tam kesinti dahil: 1,23\u00a0MW$/,
+            /· Tam kesinti dahil: 1,23\u00a0MW · Tam kesinti olmadan: 3,14\u00a0MW$/,
         described: [
-            /Ortalama güç: 3,14\u00a0MW\.$/,
             /Ortalama güç: 1,23\u00a0MW\.$/,
+            /Ortalama güç: 3,14\u00a0MW\.$/,
         ],
     },
 } as const;
@@ -337,7 +337,7 @@ test("an open forecast stays readable while the device is offline", async ({
 }) => {
     await openForecast(page, forecastResult());
     const plant = page.getByRole("heading", { name: "East array", level: 1 });
-    const chart = page.getByRole("img", { name: "Average power (MW)" });
+    const chart = page.getByRole("img", { name: "Production through the day" });
     const offlineStatus = page
         .getByRole("status")
         .filter({ hasText: "This device is offline." });

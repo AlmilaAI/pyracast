@@ -1035,9 +1035,9 @@ for (const role of ["admin", "viewer"] as const)
                 "You can still change the technical details and the location.",
             ),
         ).toHaveCount(role === "admin" ? 1 : 0);
-        await expect(
-            page.getByText("No forecast data for this day."),
-        ).toHaveCount(0);
+        await expect(page.getByText("No forecast for this day.")).toHaveCount(
+            0,
+        );
     });
 
 async function fillDeclaration(root: Page | Locator) {

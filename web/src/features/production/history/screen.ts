@@ -138,7 +138,6 @@ export type ScreenEvent =
 export type Controls = {
     dayNav: boolean;
     fullDay: boolean;
-    refresh: boolean;
     rowActions: boolean;
     away: boolean;
     held: ReadonlySet<string>;
@@ -1224,9 +1223,6 @@ export function controls(
     return {
         dayNav: !locked(editor) && !draft,
         fullDay: closed,
-        // An orphaned editor without a running write holds nothing a reload could lose.
-        refresh:
-            closed || (editor.status === "orphaned" && !editor.pendingWrite),
         rowActions: closed && !busy && !isAway,
         away: isAway,
         held,

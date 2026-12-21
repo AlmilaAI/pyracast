@@ -203,8 +203,8 @@ for (const language of ["en", "tr"] as const)
                 ],
                 [
                     "production_file",
-                    "No production data yet. After approval, import a production file on the Production screen.",
-                    "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından bir üretim dosyası aktarın.",
+                    "No production data yet. After approval, upload a production file on the Production screen.",
+                    "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin.",
                 ],
             ] as const) {
                 await show(
@@ -333,21 +333,21 @@ for (const language of ["en", "tr"] as const)
             await show(
                 [history],
                 tr
-                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 7/7 gün, 212/400 gündüz saati."
-                    : "Gathering history: 7 of 7 days, 212 of 400 daylight hours, as of 14 December.",
+                    ? "İlk tahmin için geçmiş veriler toplanıyor: 7/7 gün."
+                    : "Gathering history for the first forecast: 7 of 7 days.",
             );
             expect(await accessibilityViolations(page, "main")).toEqual([]);
             await show(
                 [{ ...history, progress: meterHours }],
                 tr
-                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 7/7 gün, 24/40 saat."
-                    : "Gathering history: 7 of 7 days, 24 of 40 hours, as of 14 December.",
+                    ? "İlk tahmin için geçmiş veriler toplanıyor: 7/7 gün."
+                    : "Gathering history for the first forecast: 7 of 7 days.",
             );
             await show(
                 [{ ...history, progress: meterDays }],
                 tr
-                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 6/7 gün."
-                    : "Gathering history: 6 of 7 days, as of 14 December.",
+                    ? "İlk tahmin için geçmiş veriler toplanıyor: 6/7 gün."
+                    : "Gathering history for the first forecast: 6 of 7 days.",
             );
             await show(
                 [
@@ -355,8 +355,8 @@ for (const language of ["en", "tr"] as const)
                     { code: "waiting_for_weather_data" },
                 ],
                 tr
-                    ? "Henüz üretim verisi yok. Üretim ekranından bir üretim dosyası aktarın."
-                    : "No production data yet. Import a production file on the Production screen.",
+                    ? "Henüz üretim verisi yok. Üretim ekranından üretim dosyası yükleyin."
+                    : "No production data yet. Upload a production file on the Production screen.",
             );
             await expect(
                 page.getByText(
@@ -397,9 +397,7 @@ for (const language of ["en", "tr"] as const)
             );
             await show(
                 [],
-                tr
-                    ? "Bu gün için tahmin verisi yok."
-                    : "No forecast data for this day.",
+                tr ? "Bu gün için tahmin yok." : "No forecast for this day.",
             );
         });
     }
@@ -416,7 +414,7 @@ test("viewers see who can supply the missing production data", async ({
     const forecastForViewer = await workspace(page, "en", false, "viewer");
     await forecastForViewer(
         [production("production_file")],
-        "No production data yet. The workspace administrator needs to import a production file on the Production screen.",
+        "No production data yet. The workspace administrator needs to upload a production file on the Production screen.",
     );
 });
 

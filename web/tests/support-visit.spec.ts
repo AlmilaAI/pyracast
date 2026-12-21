@@ -607,10 +607,10 @@ for (const language of ["en", "tr"] as const) {
             page,
             context,
         }) => {
-            const { choose, hint, requirements } = (
+            const { choose, hint } = (
                 language === "en" ? enForecast : trForecast
             ).ProductionImport;
-            const description = `${hint} ${requirements}`;
+            const description = hint;
             const picker = (view: Page) =>
                 view.getByRole("button", { name: choose, exact: true });
             const owned = await administratorView(
@@ -640,9 +640,6 @@ for (const language of ["en", "tr"] as const) {
                 await expect(page.getByText(hint, { exact: true })).toHaveCount(
                     0,
                 );
-                await expect(
-                    page.getByText(requirements, { exact: true }),
-                ).toHaveCount(0);
                 const readOnly = shared
                     .split("\n")
                     .filter(
@@ -1882,17 +1879,7 @@ for (const language of ["en", "tr"] as const) {
         });
 
         await page.goto(`${site}production/?date=2026-11-09`);
-        const source = page.locator(".production-source");
-        await source
-            .getByText(ProductionHistory.source_details, {
-                exact: true,
-            })
-            .click();
-        await expect(
-            source.getByText(ProductionHistory.connected, {
-                exact: true,
-            }),
-        ).toBeVisible();
+        await expect(page.locator(".production-source")).toHaveCount(0);
         await expect(
             page.getByRole("button", {
                 name: ProductionHistory.download_csv,

@@ -404,8 +404,8 @@
         },
         "Freshness": {
             "fresh": "Newest forecast data",
-            "stale": "Newer forecast data was not available.",
-            "missing": "No forecast data for this day.",
+            "stale": "No newer forecast could be made; the one shown is older.",
+            "missing": "No forecast for this day.",
             "archived": "Saved forecast"
         },
         "ChangeRequestKind": {
@@ -428,7 +428,7 @@
         "ObservationQuality": {
             "valid": "Normal",
             "outage": "Outage",
-            "curtailed": "Production curtailed",
+            "curtailed": "Curtailed",
             "invalid": "Invalid value"
         },
         "NotificationDeliveryStatus": {

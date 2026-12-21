@@ -32,6 +32,7 @@ async function openForecast(
     } = {},
 ) {
     const { scenario, missing, flagged } = options;
+    await page.clock.setFixedTime(new Date("2026-11-15T12:00:00Z"));
     const account = await mockApi(page);
     if (options.language === "tr") {
         account.current = accountWith({ language_preference: "tr" });
@@ -132,11 +133,10 @@ for (const language of ["en", "tr"] as const) {
         });
         await expect(table).toBeVisible();
         await expect(table.locator("tbody tr")).toHaveCount(2);
-        await expect(page.locator(".interval-details > summary")).toHaveText(
+        await expect(page.locator(".interval-section > h3")).toHaveText(
             language === "tr" ? "Saatlik değerler" : "Hourly values",
         );
-        await page.locator(".interval-details > summary").click();
-        await expect(table).toBeHidden();
+        await expect(page.locator("details.interval-details")).toHaveCount(0);
     });
 
     test(`a day without a forecast has no interval table in ${language}`, async ({
@@ -147,12 +147,12 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel(page).getByText(
                 language === "tr"
-                    ? "Bu gün için tahmin verisi yok."
-                    : "No forecast data for this day.",
+                    ? "Bu gün için tahmin yok."
+                    : "No forecast for this day.",
                 { exact: true },
             ),
         ).toBeVisible();
-        await expect(page.locator(".interval-details")).toHaveCount(0);
+        await expect(page.locator(".interval-section")).toHaveCount(0);
     });
 }
 
@@ -164,7 +164,11 @@ test("an issued forecast in Turkish stays readable on mobile with only the time 
     await expect(
         panel(page).getByRole("heading", { name: "Üretim tahmini" }),
     ).toBeVisible();
-    await expect(panel(page).getByText(/^Tahmin verisi: /)).toBeVisible();
+    await expect(
+        panel(page)
+            .locator("p")
+            .getByText(/ tahmini$/),
+    ).toBeVisible();
     await expect(panel(page).locator(".tag")).toHaveCount(0);
     const table = page.getByRole("table", { name: "Saatlik değerler" });
     await expect(table.getByRole("columnheader")).toHaveText([
@@ -222,8 +226,8 @@ test("an issued forecast uses its update time in the CSV filename", async ({
             name: "Generation forecast",
         }),
     ).toBeVisible();
-    await expect(panel(page).getByText(/^Forecast data: /)).toHaveText(
-        "Forecast data: 13 Nov 2026, 21:00",
+    await expect(panel(page).getByText(/^Forecast of /)).toHaveText(
+        "Forecast of 13 Nov, 21:00",
     );
     await expect(panel(page).getByText(/^Satellite data: /)).toHaveCount(0);
     await expect(panel(page).locator(".tag")).toHaveCount(0);
@@ -281,7 +285,7 @@ test("generation intervals show energy without redundant visible power columns",
     await expect(page.getByText(/CSV includes all/)).toHaveCount(0);
     await expect(
         page.getByRole("checkbox", { name: "Show full day", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     const table = page.getByRole("table", { name: "Hourly values" });
     await expect(table.getByRole("columnheader")).toHaveText([
         "Time",
@@ -302,7 +306,10 @@ test("generation intervals show energy without redundant visible power columns",
         page.getByText("— means no value.", { exact: true }),
     ).toHaveCount(0);
     await expect(
-        page.getByRole("img", { name: "Average power (MW)", exact: true }),
+        page.getByRole("img", {
+            name: "Production through the day",
+            exact: true,
+        }),
     ).toBeVisible();
     const download = page.waitForEvent("download");
     await page
@@ -332,22 +339,25 @@ for (const scenario of ["outage"] as const) {
         await openForecast(page, { scenario, flagged: true });
         await expect(page.getByText(/Green: normal capacity/)).toHaveCount(0);
         await expect(
-            page.getByRole("img", { name: "Average power (MW)", exact: true }),
+            page.getByRole("img", {
+                name: "Production through the day",
+                exact: true,
+            }),
         ).toBeVisible();
         await expect(page.locator(".chart-legend")).toHaveText(
-            "Without full outageWith full outage",
+            "With full outageWithout full outage",
         );
         const table = page.getByRole("table");
         await expect(table.getByRole("columnheader")).toHaveText([
             "Time",
-            "Without full outage (MWh)",
             "With full outage (MWh)",
+            "Without full outage (MWh)",
         ]);
         await expect(table.locator(".interval-value")).toHaveText([
-            "2.000",
             "1.000",
             "2.000",
             "1.000",
+            "2.000",
         ]);
         await expect(table).not.toContainText("test flag");
         await expect(page.locator(".interval-notes")).toHaveCount(0);
@@ -427,9 +437,7 @@ test("generation distinguishes zero from unavailable interval values and gives n
     await expect(
         page.getByText("Data is missing for some hours.", { exact: true }),
     ).toBeVisible();
-    await expect(
-        page.locator(".stat", { hasText: "Daily total" }).locator("strong"),
-    ).toHaveText("— MWh");
+    await expect(page.locator("section.panel .stat")).toHaveCount(0);
     const table = page.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText([
         "Time",
@@ -446,19 +454,6 @@ test("generation distinguishes zero from unavailable interval values and gives n
     await expect(
         page.getByText("— means no value.", { exact: true }),
     ).toBeVisible();
-    await page
-        .getByRole("checkbox", {
-            name: "Show full day",
-        })
-        .check();
-    await expect(table.getByRole("row")).toHaveCount(6);
-    await expect(table.locator(".interval-value")).toHaveText([
-        "—",
-        "0.000",
-        "—",
-        "0.000",
-        "—",
-    ]);
     await expect(page.locator(".interval-notes")).toHaveCount(0);
 });
 

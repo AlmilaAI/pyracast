@@ -25,11 +25,17 @@ const savedAt = "2026-11-14T03:00:00Z";
 const laterAt = "2026-11-14T09:00:00Z";
 const methodAt = "2026-11-14T07:00:00Z";
 const PLANT_TIMES = new Map([
-    ["2026-11-14T03:00:00Z", "14 Nov 2026, 06:00"],
-    ["2026-11-14T09:00:00Z", "14 Nov 2026, 12:00"],
-    [methodAt, "14 Nov 2026, 10:00"],
+    ["2026-11-14T03:00:00Z", "06:00"],
+    ["2026-11-14T09:00:00Z", "12:00"],
+    [methodAt, "10:00"],
+]);
+const NEXT_DAY_TIMES = new Map([
+    ["2026-11-14T03:00:00Z", "14 Nov, 06:00"],
+    ["2026-11-14T09:00:00Z", "14 Nov, 12:00"],
+    [methodAt, "14 Nov, 10:00"],
 ]);
 const plantTime = (value: string) => PLANT_TIMES.get(value) ?? value;
+const nextDayTime = (value: string) => NEXT_DAY_TIMES.get(value) ?? value;
 
 async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
     await page.clock.install({ time: new Date(start) });
@@ -116,7 +122,7 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
         generation: page.locator(".stat", { hasText: "Daily total" }),
         controls: page.locator(".forecast-controls"),
         times: page.getByLabel("Forecast time"),
-        dataLine: panel.getByText(/^Forecast data: /),
+        dataLine: panel.getByText(/^Forecast of /),
     };
 }
 
@@ -139,10 +145,10 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
         plantTime(savedAt),
     ]);
     await expect(controls.locator(".tag")).toHaveCount(0);
-    await expect(dataLine).toHaveText(`Forecast data: ${plantTime(laterAt)}`);
+    await expect(dataLine).toHaveText(`Forecast of ${plantTime(laterAt)}`);
 
     await endTheDay(page, day);
-    await expect(dataLine).toHaveText(`Forecast data: ${plantTime(savedAt)}`);
+    await expect(dataLine).toHaveText(`Forecast of ${nextDayTime(savedAt)}`);
     await expect(times).toHaveCount(0);
     await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-14");
     await expect(generation).toContainText("230");
@@ -171,9 +177,9 @@ test("a publication that reuses the chosen id at another time returns to Automat
     await expect(times.locator("option:checked")).toHaveText(
         plantTime(laterAt),
     );
-    await expect(dataLine).toHaveText(`Forecast data: ${plantTime(laterAt)}`);
+    await expect(dataLine).toHaveText(`Forecast of ${plantTime(laterAt)}`);
 
-    const methodDataLine = `Forecast data: ${plantTime(methodAt)}`;
+    const methodDataLine = `Forecast of ${plantTime(methodAt)}`;
     const display = await page.evaluateHandle((line) => {
         const observed = { showedOtherTimeForChoice: false };
         const observer = new MutationObserver(() => {
@@ -234,7 +240,7 @@ test("a time chosen today that is refused after midnight shows the automatic for
 
     await endTheDay(page, day);
     await expect(generation).toContainText("230");
-    await expect(dataLine).toHaveText(`Forecast data: ${plantTime(savedAt)}`);
+    await expect(dataLine).toHaveText(`Forecast of ${nextDayTime(savedAt)}`);
     await expect(times).toHaveCount(0);
     await expect
         .poll(() => new URL(page.url()).searchParams.has("forecast"))

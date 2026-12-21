@@ -59,37 +59,6 @@ export function shownForecastTime(
     );
 }
 
-export function fullDayIntervals(
-    rows: Interval[],
-    start: unknown,
-    end: unknown,
-): Interval[] {
-    if (typeof start !== "string" || typeof end !== "string") return rows;
-    let cursor = Date.parse(start);
-    const stop = Date.parse(end);
-    if (!Number.isFinite(cursor) || !Number.isFinite(stop) || stop <= cursor)
-        return rows;
-    const result: Interval[] = [];
-    for (const row of rows) {
-        const begin = Date.parse(row.start);
-        if (begin > cursor)
-            result.push({
-                start: new Date(cursor).toISOString(),
-                end: row.start,
-                quality_flags: ["missing_source_interval"],
-            });
-        result.push(row);
-        cursor = Math.max(cursor, Date.parse(row.end));
-    }
-    if (cursor < stop)
-        result.push({
-            start: new Date(cursor).toISOString(),
-            end,
-            quality_flags: ["missing_source_interval"],
-        });
-    return result;
-}
-
 const QUARTER_MS = 15 * 60_000;
 
 function intervalInstantKey(row: Pick<Interval, "start" | "end">): string {
@@ -199,7 +168,6 @@ function fillQuarterHourSlots(
 
 export function quarterHourGroups(
     rows: Interval[],
-    showFullDay: boolean,
     day: {
         date: string;
         timezone: string;
@@ -257,7 +225,6 @@ export function quarterHourGroups(
             defaultOpen: hourHasProduction(filled, hasPositiveForecast),
         };
     });
-    if (showFullDay) return groups;
     const positive = dataIntervalRange(groups, (group) => group.defaultOpen);
     return positive.length
         ? positive
@@ -266,12 +233,7 @@ export function quarterHourGroups(
           );
 }
 
-export function chartIntervals(
-    rows: Interval[],
-    showFullDay: boolean,
-    day: Pick<RetrospectiveValue, "start" | "end">,
-): Interval[] {
-    if (showFullDay) return fullDayIntervals(rows, day.start, day.end);
+export function chartIntervals(rows: Interval[]): Interval[] {
     const positive = dataIntervalRange(
         rows,
         (row) => typeof row.mean_power_mw === "number" && row.mean_power_mw > 0,

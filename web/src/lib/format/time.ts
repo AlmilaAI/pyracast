@@ -60,6 +60,18 @@ const calendarFormat = (
             }),
     );
 
+const weekdayCalendarFormat = (locale: string) =>
+    formatter(
+        `weekday-calendar ${locale}`,
+        () =>
+            new Intl.DateTimeFormat(locale, {
+                timeZone: "UTC",
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+            }),
+    );
+
 function wallClock(at: Date, timeZone: string) {
     const parts = wallClockFormat(timeZone).formatToParts(at);
     const part = (type: Intl.DateTimeFormatPartTypes) =>
@@ -102,9 +114,15 @@ function zoned(text: string, at: Date, timeZone: string): string {
     return `${text} (${zoneLabel(timeZone, at)})`;
 }
 
-export function formatDayMonth(locale: string, day: string): string {
-    const date = instant(`${day}T00:00:00Z`);
-    return date ? calendarDate(locale, date, "UTC", "long", false) : MISSING;
+export function formatWeekdayDay(locale: string, day: string): string {
+    const date = isoDay(day);
+    if (!date) return MISSING;
+    const parts = weekdayCalendarFormat(locale).formatToParts(date);
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+        parts.find((item) => item.type === type)?.value;
+    return LONG_MONTH_LANGUAGES.has(new Intl.Locale(locale).language)
+        ? `${part("day")} ${part("month")} ${part("weekday")}`
+        : `${part("weekday")} ${part("day")} ${part("month")}`;
 }
 
 function isoDay(day: string): Date | null {

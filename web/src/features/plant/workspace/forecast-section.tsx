@@ -155,7 +155,7 @@ export function ForecastSection({
         ...(offersBest ? [{ value: "best", label: choice("best") }] : []),
         ...times.map((option) => ({
             value: String(option.forecast_id),
-            label: format.time(optionTime(option), timezone),
+            label: format.updateTime(optionTime(option), timezone, today),
         })),
     ];
     function chooseTime(value: string) {

@@ -404,8 +404,8 @@
         },
         "Freshness": {
             "fresh": "En yeni tahmin verisi",
-            "stale": "Daha yeni tahmin verisi alınamadı.",
-            "missing": "Bu gün için tahmin verisi yok.",
+            "stale": "Yeni tahmin alınamadı; gösterilen tahmin eski.",
+            "missing": "Bu gün için tahmin yok.",
             "archived": "Kayıtlı tahmin"
         },
         "ChangeRequestKind": {
@@ -428,7 +428,7 @@
         "ObservationQuality": {
             "valid": "Normal",
             "outage": "Kesinti",
-            "curtailed": "Üretim kısıldı",
+            "curtailed": "Kısıldı",
             "invalid": "Geçersiz değer"
         },
         "NotificationDeliveryStatus": {

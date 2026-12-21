@@ -22,6 +22,7 @@ import {
     formatDay,
     formatShortDay,
     formatTime,
+    formatWeekdayDay,
     formatZonedClock,
     formatZonedTime,
     fromPlantInput,
@@ -177,6 +178,12 @@ test("a short day omits the year in the same year and keeps it across a year bou
     );
     expect(formatShortDay("en", "26.11.2026", "2026-12-14")).toBe(MISSING);
     expect(formatShortDay("en", "2026-12-21", "bad")).toBe(MISSING);
+});
+
+test("a weekday day pairs the weekday, day and full month for each language", () => {
+    expect(formatWeekdayDay("tr", "2026-12-22")).toBe("22 Aralık Salı");
+    expect(formatWeekdayDay("en", "2026-12-22")).toBe("Tuesday 22 December");
+    expect(formatWeekdayDay("en", "bad")).toBe(MISSING);
 });
 
 test("the date of an instant is the calendar date in the given zone", () => {

@@ -143,10 +143,10 @@ test.describe("Forecast update copy and offline contracts", () => {
         expect(enForecast.Forecast.updating).toBe("Updating");
         expect(trForecast.Forecast.updating).toBe("Güncelleniyor");
         expect(enForecast.Forecast.updateRetrying).toBe(
-            "Could not update yet. We will try again. Showing the forecast as of {when}.",
+            "Not updated yet; showing the {when} forecast.",
         );
         expect(trForecast.Forecast.updateRetrying).toBe(
-            "Henüz güncellenemedi. Yeniden deneyeceğiz. {when} tahmini gösteriliyor.",
+            "Henüz güncellenemedi; {when} tahmini gösteriliyor.",
         );
         expect(enForecast.Forecast.updateFailed).toBe(
             "Could not update. Showing the forecast as of {when}.",
@@ -245,7 +245,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(
             page.locator(".tag", { hasText: /Updated|Updating/ }),
         ).toHaveCount(0);
-        await expect(page.getByText(/^Forecast data:/)).toHaveCount(0);
+        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
         const toggle = page.getByRole("button", {
             name: "Show the forecast as of 9 Nov, 08:40",
         });
@@ -256,7 +256,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(
             page.getByText("Forecast as of 9 Nov, 08:40", { exact: true }),
         ).toBeVisible();
-        await expect(page.getByText(/^Forecast data:/)).toHaveCount(0);
+        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
         await expect(
             page.getByRole("button", { name: "Show current forecast" }),
         ).toBeVisible();
@@ -319,7 +319,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(
             page.locator(".tag", { hasText: "Updated 13:30" }),
         ).toBeVisible();
-        await expect(page.getByText(/^Forecast data:/)).toHaveCount(0);
+        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
         await expect(
             page.getByRole("button", {
                 name: "Show the forecast as of 08:40",
@@ -329,10 +329,10 @@ test.describe("Forecast update copy and offline contracts", () => {
         currentState = "retrying";
         await page.reload();
         const retryNotice = page.locator(".notice.warning").filter({
-            hasText:
-                "Could not update yet. We will try again. Showing the forecast as of 10:15.",
+            hasText: "Not updated yet; showing the 10:15 forecast.",
         });
         await expect(retryNotice).toBeVisible();
+        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
         await expect(page.locator(".tag", { hasText: "Updating" })).toHaveCount(
             0,
         );
@@ -344,6 +344,7 @@ test.describe("Forecast update copy and offline contracts", () => {
                 "Could not update. Showing the forecast as of 10 Nov, 08:45.",
         });
         await expect(failedNotice).toBeVisible();
+        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
     });
 
     test("comparison hides errors for unscored full-stop hours and renders unknown-effect reason", async ({
