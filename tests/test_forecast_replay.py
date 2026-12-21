@@ -621,7 +621,8 @@ def test_incomplete_recorded_pins_keep_original_stop_exclusions_via_union_fallba
     for target in (FIRST, SECOND):
         legacy = replay.issue_on(target)
         updated = dict(legacy.inputs)
-        assert updated.pop("pre_exclusion_snapshot_ids") == [stopped_snap_id]
+        pre_exclusion_snapshot_ids = updated.pop("pre_exclusion_snapshot_ids")
+        assert pre_exclusion_snapshot_ids == [stopped_snap_id]
         updated["meter_snapshot_ids"] = [
             sid for sid in updated["meter_snapshot_ids"] if sid != stopped_snap_id
         ]
