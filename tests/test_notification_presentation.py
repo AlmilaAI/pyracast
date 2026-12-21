@@ -862,3 +862,36 @@ def test_render_forecast_bodies_and_footer_helpers_preserve_rendering(
             reminder_footer()
             == "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler."
         )
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("partial_middle", [False, True])
+def test_incomplete_hour_between_positive_hours_shows_dash_in_text_and_html(
+    language: str,
+    partial_middle: bool,
+) -> None:
+    middle = interval(1, None, 0.5 if partial_middle else 0)
+    if partial_middle:
+        middle["partial_energy_mwh"] = 1.25
+    tomorrow: dict[str, object] = {
+        "intervals": [interval(0, 2.5), middle, interval(2, 1.5)],
+        "daylight": {
+            "energy_mwh": None,
+            "partial_energy_mwh": 5.25 if partial_middle else 4.0,
+            "energy_kwh_m2": None,
+            "partial_energy_kwh_m2": 4.0,
+            "coverage_fraction": 2 / 3,
+            "windows": [
+                {"start": START.isoformat(), "end": (START + timedelta(hours=3)).isoformat()}
+            ],
+        },
+    }
+    message = rendered(context(tomorrow), language)
+    first_val = "2,500" if language == "tr" else "2.500"
+    last_val = "1,500" if language == "tr" else "1.500"
+    assert f"11:00  {first_val}\n12:00  —\n13:00  {last_val}" in message["body"]
+    assert re.search(r">12:00</td>\s*<td[^>]*>—</td>", message["html"]) is not None
+    assert "1.25" not in message["body"]
+    assert "1,25" not in message["body"]
+    assert "1.25" not in message["html"]
+    assert "1,25" not in message["html"]

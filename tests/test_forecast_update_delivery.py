@@ -8,19 +8,26 @@ import pytest
 from django.contrib import admin
 from django.core import mail
 from django.core.mail import EmailMessage
-from django.db import DatabaseError, connection, connections
+from django.db import DatabaseError, OperationalError, connection, connections
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone, translation
+from psycopg.errors import DeadlockDetected, QueryCanceled
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.background.clock import Clock
-from pyracast.mail.errors import NotSentError
+from pyracast.background.failures import ItemsFailedError
+from pyracast.mail.errors import NotSentError, PermanentlyNotSentError
 from pyracast.method_forecasts import issue_basis
 from pyracast.method_forecasts.issued_days import pinned_days
-from pyracast.notifications import jobs, update_assessment
+from pyracast.notifications import (
+    jobs,
+    preparation,
+    update_assessment,
+    update_schedule,
+)
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import (
     NotificationDelivery as Delivery,
@@ -61,6 +68,7 @@ from pyracast.regions import operations as region_operations
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
+from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
 from tests.support.method_email import HOUR, TOMORROW, enroll_reminder, issue
@@ -1240,3 +1248,327 @@ def test_non_market_zone_update_stays_open_before_local_midnight(
     enqueue_due(before_midnight)
     row.refresh_from_db()
     assert row.status == "pending"
+
+
+@pytest.mark.parametrize("cause", ["lock_wait", "deadlock"])
+def test_lock_contention_during_update_sweep_retries_next_cycle_and_sends_before_cutoff(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    cause: str,
+) -> None:
+    system, facts = site
+    (pk,) = enqueue_due(SLOT)
+    assert process_notification(pk, SLOT)
+    cutoff = gate_cutoff(MarketGate.SALE, TOMORROW)
+    at_1212 = cutoff - 13 * MINUTE
+    issue(facts, TOMORROW, at_1212, 40)
+    monkeypatch.setattr(timezone, "now", lambda: at_1212)
+
+    if cause == "lock_wait":
+        with row_locked_elsewhere(Tenant, system.tenant.pk), short_lock_timeout():
+            assert enqueue_due(at_1212) == [pk]
+    else:
+
+        def deadlock(*args: Any, **kwargs: Any) -> bool:
+            error = OperationalError("deadlock detected")
+            error.__cause__ = DeadlockDetected("deadlock detected")
+            raise error
+
+        with monkeypatch.context() as patch:
+            patch.setattr(update_schedule, "reconcile_delivery", deadlock)
+            assert enqueue_due(at_1212) == [pk]
+
+    assert not Delivery.objects.filter(gate="sale").exists()
+
+    next_cycle = at_1212 + timedelta(seconds=30)
+    monkeypatch.setattr(timezone, "now", lambda: next_cycle)
+    enqueue_due(next_cycle)
+    row = Delivery.objects.get(gate="sale")
+    assert row.status == "pending"
+    assert row.scheduled_for == cutoff - MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: row.scheduled_for)
+    assert process_notification(row.pk, row.scheduled_for)
+    row.refresh_from_db()
+    assert row.status == "sent"
+    assert row.transmit_started_at is not None
+    assert row.transmit_started_at < cutoff
+    assert "80.00 MWh" in str(mail.outbox[-1].body)
+
+
+def test_non_contention_update_sweep_failure_backs_off_before_last_safe_dispatch(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, facts = site
+    (pk,) = enqueue_due(SLOT)
+    assert process_notification(pk, SLOT)
+    cutoff = gate_cutoff(MarketGate.SALE, TOMORROW)
+    at_1212 = cutoff - 13 * MINUTE
+    issue(facts, TOMORROW, at_1212, 40)
+    monkeypatch.setattr(timezone, "now", lambda: at_1212)
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("transient assessment failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(update_assessment, "compare_tomorrow_figure", fail)
+        with pytest.raises(ItemsFailedError):
+            enqueue_due(at_1212)
+
+    # Still backed off one minute later so a broken schedule does not spin every cycle.
+    monkeypatch.setattr(timezone, "now", lambda: at_1212 + MINUTE)
+    assert enqueue_due(at_1212 + MINUTE) == [pk]
+    assert not Delivery.objects.filter(gate="sale").exists()
+
+    # Next try falls strictly before the last safe dispatch (12:24) and sends before 12:25.
+    before_safe = cutoff - MINUTE - timedelta(seconds=30)
+    monkeypatch.setattr(timezone, "now", lambda: before_safe)
+    enqueue_due(before_safe)
+    row = Delivery.objects.get(gate="sale")
+    assert row.status == "pending"
+    assert row.scheduled_for == cutoff - MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: row.scheduled_for)
+    assert process_notification(row.pk, row.scheduled_for)
+    row.refresh_from_db()
+    assert row.status == "sent"
+    assert "80.00 MWh" in str(mail.outbox[-1].body)
+
+
+def test_lock_contention_closing_expired_update_does_not_abort_sweep(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, facts = site
+    row = _pending(facts)
+    after_cutoff = gate_cutoff(MarketGate.SALE, TOMORROW) + MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: after_cutoff)
+
+    with row_locked_elsewhere(Tenant, system.tenant.pk), short_lock_timeout():
+        enqueue_due(after_cutoff)
+    row.refresh_from_db()
+    assert row.status == "pending"
+
+    enqueue_due(after_cutoff + timedelta(seconds=30))
+    row.refresh_from_db()
+    assert (row.status, row.last_error) == ("skipped", "missed_schedule")
+
+
+@pytest.mark.parametrize("sweep_during_flight", [False, True])
+def test_regular_mail_confirmed_after_cutoff_closes_update_as_covered_without_alarm(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    sweep_during_flight: bool,
+) -> None:
+    system, facts = site
+    _configure(system, ["alerts@example.com"], times=("10:00", "12:20"), now=NOW)
+    update = _pending(facts)
+    assert update.update_decision_reason == "deferred_for_regular_slot"
+    cutoff = gate_cutoff(MarketGate.SALE, TOMORROW)
+    second_slot = cutoff - 5 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: second_slot)
+    regular_ids = [
+        pk for pk in enqueue_due(second_slot) if Delivery.objects.filter(pk=pk, gate="").exists()
+    ]
+    regular_id = max(regular_ids)
+
+    marked, finish = Event(), Event()
+    send_at = cutoff - timedelta(seconds=10)
+    confirm_at = cutoff + timedelta(seconds=5)
+    clock_now = [send_at]
+    monkeypatch.setattr(timezone, "now", lambda: clock_now[0])
+
+    def pause(message: EmailMessage) -> None:
+        marked.set()
+        assert finish.wait(10)
+
+    def send_regular() -> bool:
+        try:
+            return process_notification(regular_id, send_at)
+        finally:
+            connections.close_all()
+
+    with replying(pause), ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(send_regular)
+        try:
+            assert marked.wait(10)
+            if sweep_during_flight:
+                in_flight = cutoff + timedelta(seconds=2)
+                clock_now[0] = in_flight
+                enqueue_due(in_flight)
+                update.refresh_from_db()
+                assert update.status == "pending"
+            clock_now[0] = confirm_at
+        finally:
+            finish.set()
+        assert worker.result(10)
+
+    regular = Delivery.objects.get(pk=regular_id)
+    assert regular.status == "sent"
+    assert regular.prepared_at is not None
+    assert update.source_changed_at is not None
+    assert regular.prepared_at > update.source_changed_at
+    assert regular.transmit_started_at is not None
+    assert regular.transmit_started_at <= cutoff
+    assert regular.sent_at is not None
+    assert regular.sent_at > cutoff
+
+    after = cutoff + timedelta(seconds=30)
+    clock_now[0] = after
+    enqueue_due(after)
+    update.refresh_from_db()
+    assert (update.status, update.update_decision_reason, update.last_error) == (
+        "skipped",
+        "covered_by_regular_slot",
+        "",
+    )
+    assert delivery_health(after).counts["missed_notifications"] == 0
+
+
+@pytest.mark.parametrize("outcome", ["failed", "unavailable", "late_transmit", "stale_prepare"])
+def test_unserved_customer_past_cutoff_still_raises_missed_alarm(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+) -> None:
+    system, facts = site
+    cutoff = gate_cutoff(MarketGate.SALE, TOMORROW)
+    if outcome == "stale_prepare":
+        (first_id,) = enqueue_due(SLOT)
+        assert process_notification(first_id, SLOT)
+        issue(facts, TOMORROW, EDIT, 40)
+        enqueue_due(EDIT)
+        update = Delivery.objects.get(gate="sale")
+        # Backdate source_changed_at before the predecessor's prepared_at so the predecessor
+        # itself would match if predecessor exclusion were missing.
+        Delivery.objects.filter(pk=update.pk).update(source_changed_at=SLOT - 5 * MINUTE)
+    else:
+        _configure(system, ["alerts@example.com"], times=("10:00", "12:20"), now=NOW)
+        update = _pending(facts)
+        second_slot = cutoff - 5 * MINUTE
+        monkeypatch.setattr(timezone, "now", lambda: second_slot)
+        regular_ids = [
+            pk
+            for pk in enqueue_due(second_slot)
+            if Delivery.objects.filter(pk=pk, gate="").exists()
+        ]
+        regular_id = max(regular_ids)
+        if outcome == "failed":
+
+            def fail_permanently(message: EmailMessage) -> None:
+                raise PermanentlyNotSentError
+
+            with replying(fail_permanently):
+                assert not process_notification(regular_id, second_slot)
+        elif outcome == "unavailable":
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    jobs, "prepare_delivery", lambda *a, **kw: (_ for _ in ()).throw(ValueError())
+                )
+                assert process_notification(regular_id, second_slot)
+            assert Delivery.objects.get(pk=regular_id).method_issue_id is None
+        else:
+            after_cutoff_send = cutoff + timedelta(seconds=5)
+            monkeypatch.setattr(timezone, "now", lambda: after_cutoff_send)
+            assert process_notification(regular_id, after_cutoff_send)
+
+    after = cutoff + timedelta(seconds=30)
+    monkeypatch.setattr(timezone, "now", lambda: after)
+    enqueue_due(after)
+    update.refresh_from_db()
+    assert (update.status, update.update_decision_reason, update.last_error) == (
+        "skipped",
+        "cutoff_passed",
+        "missed_schedule",
+    )
+    assert delivery_health(after).counts["missed_notifications"] == 1
+
+
+def test_production_read_database_error_sends_regular_mail_without_lag_line(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _, facts = site
+    (pk,) = enqueue_due(SLOT)
+
+    def statement_timeout(*args: Any, **kwargs: Any) -> Any:
+        error = OperationalError("canceling statement due to statement timeout")
+        error.__cause__ = QueryCanceled("canceling statement due to statement timeout")
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(issue_basis, "latest_usable_production_day", statement_timeout)
+        assert process_notification(pk, SLOT)
+
+    row = Delivery.objects.get(pk=pk)
+    assert (row.status, row.attempts, row.last_error) == ("sent", 1, "")
+    assert len(mail.outbox) == 1
+    assert "100.00 MWh" in str(mail.outbox[-1].body)
+    assert "Latest usable production" not in str(mail.outbox[-1].body)
+    assert "notification_production_read_failed" in caplog.text
+
+    # Only the optional latest-production read is guarded; other DB reads still propagate.
+    issue(facts, TOMORROW, EDIT, 40)
+    enqueue_due(EDIT)
+    update = Delivery.objects.get(gate="sale")
+    with monkeypatch.context() as patch:
+        patch.setattr(preparation, "pinned_days", statement_timeout)
+        with pytest.raises(OperationalError):
+            precompute_production(update, DUE)
+
+
+def test_update_sweep_bounds_both_sent_branches_and_skips_closed_gates(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ = site
+    (pk,) = enqueue_due(SLOT)
+    assert process_notification(pk, SLOT)
+    update_schedule._not_material_memo.clear()
+
+    # During an open gate, scheduled_for >= bounds both method_issue__target_date and NULL branches.
+    with CaptureQueriesContext(connection) as open_queries:
+        enqueue_due(DUE)
+    sweep_sql = [
+        q["sql"]
+        for q in open_queries
+        if 'FROM "notifications_notificationdelivery"' in q["sql"] and '"cutoff_at" <' in q["sql"]
+    ]
+    assert len(sweep_sql) == 1
+    assert '"scheduled_for" >=' in sweep_sql[0]
+    assert sweep_sql[0].count('"scheduled_for" >=') == 1
+    assert '("plants_methodissue"."target_date" =' in sweep_sql[0]
+    assert 'OR "notifications_notificationdelivery"."method_issue_id" IS NULL)' in sweep_sql[0]
+
+    # After SALE cutoff (13:00 TRT) with no open sale row, sale is never evaluated.
+    at_1300 = gate_window(MarketGate.PLAN, TOMORROW).window_start + 30 * MINUTE
+    seen_gates: list[str] = []
+    real_reconcile = update_schedule._reconcile_gate
+
+    def spy_reconcile(
+        schedule: ReminderSchedule, window: Any, *args: Any, **kwargs: Any
+    ) -> int | None:
+        seen_gates.append(window.gate)
+        return real_reconcile(schedule, window, *args, **kwargs)
+
+    monkeypatch.setattr(timezone, "now", lambda: at_1300)
+    with monkeypatch.context() as patch:
+        patch.setattr(update_schedule, "_reconcile_gate", spy_reconcile)
+        enqueue_due(at_1300)
+    assert seen_gates == [MarketGate.PLAN]
+
+    # At 16:00 TRT (after both cutoffs), a sent morning mail triggers no gate evaluation at all.
+    at_1600 = gate_cutoff(MarketGate.PLAN, TOMORROW) + 35 * MINUTE
+    update_schedule._not_material_memo.clear()
+    monkeypatch.setattr(timezone, "now", lambda: at_1600)
+    with CaptureQueriesContext(connection) as after_queries:
+        assert enqueue_due(at_1600) == [pk]
+    after_delivery_sql = [
+        q["sql"]
+        for q in after_queries
+        if 'FROM "notifications_notificationdelivery"' in q["sql"] and '"cutoff_at" <' in q["sql"]
+    ]
+    assert len(after_delivery_sql) == 1
+    assert '"plants_methodissue"' not in after_delivery_sql[0]
+    assert not any('FROM "plants_plant"' in q["sql"] for q in after_queries)
+    assert not any('FROM "incidents_incidentrevision"' in q["sql"] for q in after_queries)

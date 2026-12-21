@@ -18,7 +18,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts import login_limits
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import (
@@ -42,13 +42,13 @@ from pyracast.notifications.transmitting import TransmittingMail, transmitting_m
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import decide_review
 from pyracast.regions.models import Region
-from pyracast.regions.operations import submit_region
+from pyracast.regions.operations import correct_location, submit_region
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import PASSWORD, Clock, submit
 from tests.support.delivery_health import answering_broker
-from tests.support.domain import System
+from tests.support.domain import System, make_system
 from tests.support.notifications import LOCAL_MAIL, configured, member_set
 from tests.support.restore_hold import (
     MAIL,
@@ -625,3 +625,51 @@ def test_a_lift_gives_every_trashed_plant_its_warning_time_again(
     shown = {row["id"]: (row["purge_after"], row["restore_blocker"]) for row in bin_rows}
     assert shown[due.pk] == (kept_until.isoformat().replace("+00:00", "Z"), None)
     assert shown[later.pk][0] == later_due.isoformat().replace("+00:00", "Z")
+
+
+def test_restore_preview_omits_slots_for_suspended_and_pending_location_plants(
+    now: Now,
+) -> None:
+    def make_plant_with_slot(label: str) -> Plant:
+        system = make_system(approved=True, label=label)
+        email = f"{label}@example.com"
+        system.member.email = email
+        system.member.save(update_fields=("email",))
+        EmailAddress.objects.create(user=system.member, email=email, verified=True, primary=True)
+        schedule = configure_reminders(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            expected_member_set=member_set(system.tenant.pk),
+            language="en",
+            enabled=True,
+            recipients=[email],
+            times=["10:00"],
+            now=now.at,
+        )
+        return Plant(system, schedule)
+
+    approved = make_plant_with_slot("approved")
+    suspended = make_plant_with_slot("suspended")
+    pending_edit = make_plant_with_slot("pending-edit")
+
+    now.at = local("10:15")
+    decide_review(
+        suspended.system.admin, suspended.system.region.pk, "suspend", reason="Meter check"
+    )
+    correct_location(
+        Platform(pending_edit.system.admin),
+        pending_edit.system.region.pk,
+        expected_revision=pending_edit.system.region.revision,
+        latitude=41.25,
+        longitude=29.25,
+        reason="Moved",
+    )
+
+    now.at = local("10:40")
+    hold()
+    previewed = preview(approved.operator)
+
+    assert f"  {approved.system.region.pk} {local('10:00').isoformat()}" in previewed
+    assert f"  {suspended.system.region.pk} " not in previewed
+    assert f"  {pending_edit.system.region.pk} " not in previewed

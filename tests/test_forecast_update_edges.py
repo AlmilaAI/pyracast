@@ -74,6 +74,7 @@ from pyracast.method_forecasts.forecast_update_scope import (
     assess_single_call,
     call_facts,
     call_key_for_issue,
+    change_introducing_time,
     clipped_series,
     due_call_keys,
     effective_facts_series,
@@ -1571,3 +1572,86 @@ def test_morning_issue_publishing_behind_capacity_revision_wakes_reconciliation(
     )
     rp.plant.refresh_from_db()
     assert rp.plant.forecast_updates_dirty_since is None
+
+
+def test_change_introducing_time_ignores_incident_revisions_after_version_commit_or_cutoff(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    rp = _seed_plant(monkeypatch, settings, label="intro_cutoff")
+    rp.morning(LIVE_SLOT)
+    issue = rp.issue_on(FIRST)
+    day_start, _ = local_day_bounds(FIRST - timedelta(days=1), ZONE)
+
+    t1 = LIVE_SLOT + timedelta(minutes=10)
+    rp.at(t1)
+    incident = save_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        kind="grid",
+        title="Derate",
+        notes="",
+        starts_at=day_start,
+        ends_at=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=60.0,
+    )
+
+    t_mid = LIVE_SLOT + timedelta(minutes=15)
+    rp.at(t_mid)
+    incident = save_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        kind="grid",
+        title="Derate adjusted",
+        notes="",
+        starts_at=day_start,
+        ends_at=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=55.0,
+        incident_id=incident.pk,
+        expected_revision=incident.revision,
+    )
+
+    t_commit = LIVE_SLOT + timedelta(minutes=20)
+    rp.at(t_commit)
+    reconcile_forecast_updates(t_commit)
+    for state in ForecastUpdateState.objects.filter(plant=rp.plant):
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    version = MethodIssueVersion.objects.filter(issue=issue).order_by("-version_number").first()
+    assert version is not None
+
+    # A later edit without a new version must not move change_introducing_time forward past commit.
+    t2 = LIVE_SLOT + timedelta(minutes=30)
+    rp.at(t2)
+    save_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        kind="grid",
+        title="Later derate",
+        notes="",
+        starts_at=day_start,
+        ends_at=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=50.0,
+        incident_id=incident.pk,
+        expected_revision=incident.revision,
+    )
+
+    assert (
+        change_introducing_time(issue, None, version, cutoff=LIVE_SLOT + timedelta(minutes=40))
+        == t_mid
+    )
+    assert (
+        change_introducing_time(issue, None, version, cutoff=LIVE_SLOT + timedelta(minutes=12))
+        == t1
+    )
