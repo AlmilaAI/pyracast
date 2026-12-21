@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import cast
+from zoneinfo import ZoneInfo
 
 from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
@@ -29,6 +30,15 @@ def long_day(day: date) -> str:
 
 def moment_text(moment: datetime) -> str:
     return date_format(moment, pgettext("forecast mail time", "j M Y, H:i"))
+
+
+def update_moment_text(moment: datetime, *, timezone: str, today: date) -> str:
+    local = moment.astimezone(ZoneInfo(timezone))
+    if local.date() == today:
+        return date_format(local, "H:i")
+    if local.year == today.year:
+        return date_format(local, pgettext("forecast mail update short time", "j M, H:i"))
+    return moment_text(local)
 
 
 def utc_offset(moment: datetime) -> str:

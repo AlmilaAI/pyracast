@@ -186,7 +186,7 @@ def test_a_calculation_defect_is_not_left_out_as_an_unavailable_day(
     def defect(*args: object, **kwargs: object) -> None:
         raise KeyError("energy_mwh")
 
-    monkeypatch.setattr("pyracast.notifications.report_data.incident_scenario", defect)
+    monkeypatch.setattr("pyracast.plants.method_outlook.incident_scenario", defect)
     with pytest.raises(KeyError, match="energy_mwh"):
         compose(delivery, SLOT)
 
@@ -211,19 +211,27 @@ def test_frozen_report_survives_later_input_changes_and_retry(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
     system, plant, delivery, facts = method_email
-    issue(facts, TOMORROW, SLOT - timedelta(hours=2), 50)
+    first = issue(facts, TOMORROW, SLOT - timedelta(hours=2), 50)
     prepare_without_wait(delivery, SLOT)
     assert delivery.prepared_message is not None
     original = delivery.prepared_message["report_context"]
     Plant.objects.filter(pk=plant.pk).update(name="Later name")
     assert plant.current_configuration_id is not None
     set_plant_inverter(plant, 260)
-    issue(facts, TOMORROW, SLOT, 75)
     prepared = delivery.prepared_message
     prepare_without_wait(delivery, SLOT + timedelta(minutes=3))
     assert delivery.prepared_message == prepared
+    assert delivery.method_issue_id == first.pk
     assert cast(dict[str, Any], original)["plant_name"] == "Electrical plant"
     assert system.region.revision == delivery.region_revision
+
+    # A newer live MethodIssue replaces an unsent freeze with the current figure.
+    newer = issue(facts, TOMORROW, SLOT, 75)
+    prepare_without_wait(delivery, SLOT + timedelta(minutes=4))
+    assert delivery.method_issue_id == newer.pk
+    assert delivery.prepared_message is not None
+    rebuilt_days = cast(list[dict[str, Any]], delivery.prepared_message["report_context"]["days"])
+    assert rebuilt_days[1]["normal"]["energy_mwh"] == 150.0
 
 
 def empty(values: list[Any]) -> bool:
@@ -296,6 +304,8 @@ def test_mail_composition_falls_back_from_15_to_60_and_freezes_interval(
     stored_again(selected, payloads={"60": selected.payloads["60"]})
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=1))
     incident(system, plant, SLOT - timedelta(hours=2), None)
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    plant.refresh_from_db()
 
     prepared_60 = compose(delivery, SLOT, resolution_minutes=60)
     prepared_15 = compose(delivery, SLOT, resolution_minutes=15)

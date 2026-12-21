@@ -275,6 +275,7 @@ def test_open_loss_refresh_non_database_failure_keeps_frozen_forecast_and_logs(
     from pyracast.incidents.open_losses import OpenLossQuestionKind
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
     from pyracast.irradiance import local_day_bounds
+    from pyracast.plants.models import Plant
     from tests.support.invariants import stored_again
     from tests.support.method_issues import count_stations
 
@@ -300,6 +301,7 @@ def test_open_loss_refresh_non_database_failure_keeps_frozen_forecast_and_logs(
     )
     issue(facts, TODAY, SLOT - timedelta(days=1), 40)
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     prepare_without_wait(delivery, SLOT)
@@ -413,6 +415,9 @@ def test_open_loss_refresh_database_failure_aborts_preparation_and_retries_after
     )
     issue(facts, TODAY, SLOT - timedelta(days=1), 40)
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    from pyracast.plants.models import Plant
+
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     prepare_without_wait(delivery, SLOT)

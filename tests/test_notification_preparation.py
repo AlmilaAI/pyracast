@@ -104,17 +104,27 @@ def test_shared_recipients_and_retries_keep_the_same_prepared_content(
     assert original is not None
     assert "second@example.com" not in str(original)
     assert attempted[0].bcc == ["default@example.com", "second@example.com"]
-    issue(facts, TOMORROW, SLOT - timedelta(minutes=1), 75)
+    # An unrelated region rename keeps the frozen message byte-identical on retry.
     Region.objects.filter(pk=system.region.pk).update(name="Changed after preparation")
-    delivered = process_notification(delivery.pk, delivery.available_at)
-    assert delivered
+    with replying(fail):
+        delivered = process_notification(delivery.pk, delivery.available_at)
+        assert not delivered
     delivery.refresh_from_db()
     assert delivery.method_issue_id == old.pk
     assert delivery.prepared_message == original
     assert delivery.attempts == 2
+    assert attempted[1].body == attempted[0].body
+    assert attempted[1].attachments == attempted[0].attachments
+    assert attempted[1].bcc == attempted[0].bcc
+    # A newer live issue replaces the unsent freeze while keeping shared recipients.
+    newer = issue(facts, TOMORROW, SLOT - timedelta(minutes=1), 75)
+    delivered = process_notification(delivery.pk, delivery.available_at)
+    assert delivered
+    delivery.refresh_from_db()
+    assert delivery.method_issue_id == newer.pk
+    assert delivery.attempts == 3
     assert len(mail.outbox) == 1
-    assert mail.outbox[0].body == attempted[0].body
-    assert mail.outbox[0].attachments == attempted[0].attachments
+    assert "150.00 MWh" in str(mail.outbox[0].body)
     assert mail.outbox[0].bcc == attempted[0].bcc
 
 

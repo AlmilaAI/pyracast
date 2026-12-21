@@ -45,6 +45,8 @@ class ReportDay:
     assumed_state: AssumedState | None = None
     forecast_basis: ForecastBasis | None = None
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
+    update_status: str = ""
+    update_as_of: datetime | None = None
 
 
 def quarter_days(report: ForecastReport) -> tuple[ReportDay, ...]:
@@ -263,6 +265,8 @@ def _day(
     basis: dict[str, Any] | None,
     report_interval: int,
     timezone: str,
+    update_status: str = "",
+    update_as_of: str | None = None,
 ) -> ReportDay:
     summary, alternative = report_summary(normal), report_summary(outage)
     day_interval = _day_interval(normal, report_interval)
@@ -302,6 +306,8 @@ def _day(
         quarter_intervals=quarter_intervals,
         outage_status=outage_status,
         resolution_minutes=day_interval,
+        update_status=update_status,
+        update_as_of=datetime.fromisoformat(update_as_of) if update_as_of else None,
     )
 
 
@@ -342,6 +348,8 @@ def present_report(
             basis=cast(dict[str, Any] | None, row["forecast_basis"]),
             report_interval=report_interval,
             timezone=timezone,
+            update_status=cast(str, row.get("update_status") or ""),
+            update_as_of=cast(str | None, row.get("update_as_of")),
         )
         for row in cast(list[dict[str, object]], context["days"])
     ]

@@ -13,6 +13,7 @@ from pyracast.accounts.models import Language
 from pyracast.mail.errors import SendCancelledError
 from pyracast.mail.send import send
 from pyracast.notifications.eligibility import revision_can_notify
+from pyracast.notifications.forecast_updates import safe_forecast_update_waiting
 from pyracast.notifications.mail import render_message
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -68,7 +69,12 @@ class Command(BaseCommand):
         actor_id = _authorize(options["username"], address)
         now = timezone.now()
         slot = _send_slot(options["at"], now)
-        plant = Plant.objects.active().filter(pk=options["plant_id"]).first()
+        plant = (
+            Plant.objects.active()
+            .select_related("region__tenant", "current_configuration")
+            .filter(pk=options["plant_id"])
+            .first()
+        )
         if plant is None:
             raise CommandError("Plant not found.")
         schedule = (
@@ -89,7 +95,9 @@ class Command(BaseCommand):
             available_at=slot,
             preparation_deadline=slot + PREPARATION_GRACE,
         )
-        if method_waiting(delivery, plant.pk, now):
+        if method_waiting(delivery, plant.pk, now) or safe_forecast_update_waiting(
+            delivery, plant, None, now
+        ):
             self.stdout.write("The scheduled forecast update is still pending.")
         prepared_at = min(now, delivery.preparation_deadline)
         forecast = compose(delivery, prepared_at, plant=plant)
