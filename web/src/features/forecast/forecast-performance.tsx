@@ -15,15 +15,14 @@ import {
 import { Resource } from "@/ui/resource";
 import { Notice, ReadFailed } from "@/ui/ui";
 import { useShownDays } from "@/features/plant/shown-days";
-import { ComparisonPeriod } from "./comparison-period";
-import { ComparisonExport } from "./comparison-export";
-import { DailyComparison } from "./daily-comparison";
-import { ForecastTimeControl } from "./forecast-time";
-import { shiftDay } from "./date-bounds";
-
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
-import { hasComparisonValues, type Performance } from "./comparison-figures";
-import { RangeScores } from "./comparison-scores";
+import { ComparisonExport } from "./comparison-export";
+import type { Performance } from "./comparison-figures";
+import { ComparisonPeriod } from "./comparison-period";
+import { ErrorCard } from "./comparison-scores";
+import { DailyComparison } from "./daily-comparison";
+import { shiftDay } from "./date-bounds";
+import { ForecastTimeControl } from "./forecast-time";
 
 export function ForecastPerformance({
     scope,
@@ -67,7 +66,6 @@ export function ForecastPerformance({
                 start_date: first,
                 end_date: last,
                 forecast_time: time,
-                plan_mode: "automatic",
             },
         },
         { cacheKey: [forecastInterval] },
@@ -158,11 +156,15 @@ export function ForecastPerformance({
                 />
             </div>
         );
+    const canExport =
+        !!data &&
+        policyMatches &&
+        data.days.some(
+            (day) => day.compared_intervals > 0 || day.hours.length > 0,
+        );
     return (
         <section className="panel">
-            <div className="section-heading">
-                <h2>{t("production_comparison")}</h2>
-            </div>
+            <h2 className="sr-only">{t("production_comparison")}</h2>
             <ComparisonPeriod
                 period={period}
                 defaultDay={data?.end_date ?? latest}
@@ -178,16 +180,14 @@ export function ForecastPerformance({
                 }
             >
                 {timeControl}
-                {data &&
-                    policyMatches &&
-                    data.days.some(hasComparisonValues) && (
-                        <ComparisonExport
-                            key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`}
-                            scope={scope}
-                            data={data}
-                            unavailable={navigationPending}
-                        />
-                    )}
+                {canExport && (
+                    <ComparisonExport
+                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`}
+                        scope={scope}
+                        data={data}
+                        unavailable={navigationPending}
+                    />
+                )}
             </ComparisonPeriod>
             <PerformanceResults
                 resource={resource}
@@ -202,6 +202,7 @@ export function ForecastPerformance({
                 }
                 selectedDay={address.day}
                 onChooseDay={(day) => keep({ day })}
+                onCloseDay={() => keep({ day: undefined })}
             />
         </section>
     );
@@ -215,6 +216,7 @@ function PerformanceResults({
     onRetryMismatch,
     selectedDay,
     onChooseDay,
+    onCloseDay,
 }: {
     resource: Loaded<Performance>;
     forecastInterval: number;
@@ -223,6 +225,7 @@ function PerformanceResults({
     onRetryMismatch: () => void;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
+    onCloseDay: () => void;
 }) {
     const t = useTranslations("ForecastPerformance");
     const common = useTranslations("Common");
@@ -251,9 +254,9 @@ function PerformanceResults({
                     <ComparisonResults
                         key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`}
                         data={data}
-                        forecastInterval={forecastInterval}
                         selectedDay={selectedDay}
                         onChooseDay={onChooseDay}
+                        onCloseDay={onCloseDay}
                     />
                 </PlantUnits>
             )}
@@ -263,146 +266,117 @@ function PerformanceResults({
 
 function ComparisonResults({
     data,
-    forecastInterval,
     selectedDay,
     onChooseDay,
+    onCloseDay,
 }: {
     data: Performance;
-    forecastInterval: number;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
+    onCloseDay: () => void;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const reason = useComparisonReason();
     const { days, timezone } = data;
     const single = days.length === 1 ? days[0] : undefined;
-    const availability = data.plan_comparison?.availability;
-    const hasPlan = availability === "available";
-    const actualDays = days.filter(
-        (day) =>
-            day.measured_energy_mwh != null ||
-            day.hours.some((hour) => hour.measured_energy_mwh != null) ||
-            day.plan_comparison?.hours.some(
-                (hour) => hour.actual_energy_mwh != null,
-            ),
-    );
-    const allProvisional =
-        actualDays.length > 0 &&
-        actualDays.every((day) => day.provisional_production === "all");
-    const mixedProvisional =
-        !allProvisional &&
-        actualDays.some(
-            (day) =>
-                day.provisional_production === "some" ||
-                day.provisional_production === "all",
+
+    if (single) {
+        return (
+            <div className="comparison-results">
+                <ComparisonDay
+                    day={single}
+                    intervalMinutes={data.comparison_interval_minutes}
+                    timezone={timezone}
+                    single
+                />
+            </div>
         );
-    const productionNotice = allProvisional
-        ? t("all_provisional")
-        : mixedProvisional
-          ? t("_includes_provisional_reported_production_meter_boundary")
-          : undefined;
-    const missing = days.filter(
-        (day) => day.status !== "matched" && !(day.matched_intervals > 0),
-    );
-    const reasons = Map.groupBy(missing, (day) => reason(day.reason));
+    }
+
+    const dates = t("date_range", {
+        start: format.day(data.start_date),
+        end: format.day(data.end_date),
+    });
+    const firstDay = days[0];
     const soleReason =
-        missing.length === days.length && reasons.size === 1
-            ? reason(missing[0]?.reason ?? null, true)
+        firstDay != null &&
+        firstDay.reason != null &&
+        days.every(
+            (day) =>
+                day.compared_intervals === 0 && day.reason === firstDay.reason,
+        )
+            ? reason(firstDay.reason)
             : undefined;
-    const pendingOnly =
-        soleReason &&
-        days.every((day) => day.reason === "production_not_in_yet");
-    const canOpen =
-        !pendingOnly &&
-        days.some(hasComparisonValues) &&
-        (!soleReason ||
-            hasPlan ||
-            days.some((day) => day.hours.length > 0) ||
-            missing.some(
-                (day) =>
-                    day.reason !== "forecast_not_available" &&
-                    day.measured_energy_mwh != null,
-            ));
-    const dates = single
-        ? format.day(single.date)
-        : t("date_range", {
-              start: format.day(data.start_date),
-              end: format.day(data.end_date),
-          });
-    return (
-        <div className="comparison-results">
-            {(!single || !canOpen) && (
+    if (soleReason) {
+        return (
+            <div className="comparison-results">
                 <p className="fine comparison-result-bar" role="status">
                     {dates}
                 </p>
-            )}
-            {!pendingOnly && (!single || !canOpen) && productionNotice && (
-                <p className="fine">{productionNotice}</p>
-            )}
-            {!pendingOnly && availability === "missing_plan" && (
-                <p className="fine">
-                    {t("official_plan_missing", { count: days.length })}
-                </p>
-            )}
-            {!single &&
-                !soleReason &&
-                forecastInterval === 15 &&
-                data.comparison_interval_minutes === 60 && (
-                    <p className="fine">{t("hourly_fallback_range")}</p>
-                )}
-            {!single && !soleReason && <RangeScores data={data} />}
-            {soleReason ? (
                 <Notice>{soleReason}</Notice>
-            ) : (
-                !single &&
-                missing.length > 0 && (
-                    <details open={missing.length === days.length}>
-                        <summary>
-                            {t("unavailable_dates", { count: missing.length })}
-                        </summary>
-                        <ul>
-                            {[...reasons].map(([label, entries]) => (
-                                <li key={label}>
-                                    {t("reason_dates", {
-                                        reason: label,
-                                        dates: entries
-                                            .map((day) => format.day(day.date))
-                                            .join(", "),
-                                    })}
-                                </li>
-                            ))}
-                        </ul>
-                    </details>
-                )
-            )}
-            {canOpen &&
-                (single ? (
-                    <ComparisonDay
-                        day={single}
-                        hasPlan={hasPlan}
-                        timezone={timezone}
-                        productionNotice={productionNotice}
-                        hourlyFallbackNotice={
-                            forecastInterval === 15 &&
-                            single.comparison_interval_minutes === 60 &&
-                            !soleReason
-                                ? t("hourly_fallback_day")
-                                : undefined
-                        }
-                        showReason={!soleReason}
-                    />
-                ) : (
-                    <DailyComparison
-                        data={data}
-                        hasPlan={hasPlan}
-                        caption={dates}
-                        mixedProvisional={mixedProvisional}
-                        showDayReason={!soleReason}
-                        selectedDay={selectedDay}
-                        onChooseDay={onChooseDay}
-                    />
-                ))}
+            </div>
+        );
+    }
+
+    const dayOpen =
+        selectedDay != null &&
+        days.some((day) => day.date === selectedDay && day.hours.length > 0);
+    const coverageKind =
+        data.compared_days < data.requested_days ? "partial" : "all";
+    const baseCoverage =
+        data.comparison_interval_minutes === 15
+            ? t("coverage_quarters", {
+                  coverage: coverageKind,
+                  days: data.compared_days,
+                  requested: data.requested_days,
+                  count: data.compared_intervals,
+              })
+            : t("coverage_hours", {
+                  coverage: coverageKind,
+                  days: data.compared_days,
+                  requested: data.requested_days,
+                  hours: data.compared_intervals,
+              });
+    const coverageText = data.all_provisional
+        ? t("coverage_provisional", { coverage: baseCoverage })
+        : baseCoverage;
+
+    return (
+        <div
+            className="comparison-results"
+            data-range=""
+            data-day-open={dayOpen ? "" : undefined}
+        >
+            <div className="comparison-range-overview">
+                <p className="fine comparison-result-bar" role="status">
+                    {dates}
+                </p>
+                {data.compared_days > 0 && (
+                    <>
+                        <ErrorCard
+                            headingLevel="h3"
+                            intervalMinutes={data.comparison_interval_minutes}
+                            planState={data.plan_state}
+                            forecastTotal={data.forecast_error_total_mwh}
+                            forecastAverage={data.forecast_error_average_mwh}
+                            planTotal={data.plan_error_total_mwh}
+                            planAverage={data.plan_error_average_mwh}
+                            lowerError={data.lower_error}
+                        />
+                        <p className="fine comparison-coverage">
+                            {coverageText}
+                        </p>
+                    </>
+                )}
+            </div>
+            <DailyComparison
+                data={data}
+                caption={dates}
+                selectedDay={selectedDay}
+                onChooseDay={onChooseDay}
+                onCloseDay={onCloseDay}
+            />
         </div>
     );
 }

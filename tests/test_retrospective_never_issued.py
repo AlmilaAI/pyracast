@@ -28,7 +28,7 @@ def _api_answer(read: SeriesReads, endpoint: str, *, issue_queries: int, **query
     assert b'"retrospective"' not in response.content
     statements = [row["sql"] for row in queries.captured_queries]
     plan_queries = [sql for sql in statements if 'FROM "plants_plantproductionplan"' in sql]
-    assert len(plan_queries) == int(endpoint == "performance")
+    assert not plan_queries
     assert (
         sum('FROM "plants_methodissue"' in sql for sql in statements if sql not in plan_queries)
         == issue_queries
@@ -75,7 +75,7 @@ def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_e
             answer = _api_answer(
                 read,
                 "performance",
-                issue_queries=3,
+                issue_queries=2,
                 start_date=local_day(-period).isoformat(),
                 end_date=local_day(-1).isoformat(),
                 **({"forecast_time": chosen} if chosen else {}),

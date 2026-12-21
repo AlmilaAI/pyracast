@@ -512,33 +512,9 @@
             "none": "Nobody — all used on site",
             "other": "Other"
         },
-        "SchemeKind": {
-            "market": "Free market",
-            "yekdem": "YEKDEM",
-            "yeka": "YEKA",
-            "unlicensed_purchase": "Unlicensed surplus purchase",
-            "other": "Other"
-        },
         "GridLevel": {
             "transmission": "Transmission (TEİAŞ)",
             "distribution": "Distribution"
-        },
-        "SubscriberGroup": {
-            "industrial": "Industrial",
-            "public_private_services": "Public & private services (commercial)",
-            "agricultural": "Agricultural",
-            "residential": "Residential",
-            "lighting": "Lighting",
-            "other": "Other"
-        },
-        "VoltageLevel": {
-            "low": "Low voltage (LV)",
-            "medium": "Medium voltage (MV)",
-            "high": "High voltage (HV)"
-        },
-        "TariffTimeStructure": {
-            "single_rate": "Single-rate",
-            "time_of_use": "Three-rate (time-of-use)"
         },
         "ValueSource": {
             "declared": "Declared",

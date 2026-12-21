@@ -108,9 +108,9 @@ test("the saved count follows the saved workspace members and typed addresses, o
         exact: true,
     });
     const count = page.locator("p.recipient-count");
-    await expect(count).toHaveText("1 / 5");
+    await expect(count).toHaveText("1 recipient (at most 5)");
     await toggle.check();
-    await expect(count).toHaveText("1 / 5");
+    await expect(count).toHaveText("1 recipient (at most 5)");
     await page.getByText("Members (2)", { exact: true }).click();
     await expect(
         page.getByRole("listitem").filter({ hasText: "second@example.test" }),
@@ -130,12 +130,12 @@ test("the saved count follows the saved workspace members and typed addresses, o
         include_workspace_members: true,
         recipients: ["MEMBER@example.test", "extra@example.test"],
     });
-    await expect(count).toHaveText("3 / 5");
+    await expect(count).toHaveText("3 recipients (at most 5)");
     await expect(toggle).toBeChecked();
     await toggle.uncheck();
-    await expect(count).toHaveText("3 / 5");
+    await expect(count).toHaveText("3 recipients (at most 5)");
     await page.getByRole("button", { name: "Save" }).click();
-    await expect(count).toHaveText("2 / 5");
+    await expect(count).toHaveText("2 recipients (at most 5)");
     expect(
         await page.evaluate(
             () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -183,15 +183,20 @@ test("automatic-only recipients persist without capturing the saving administrat
         recipients: [],
     });
     await expect(address).toHaveValue("");
-    await expect(page.getByText("1 / 5", { exact: true })).toBeVisible();
+    await expect(
+        page.getByText("1 recipient (at most 5)", { exact: true }),
+    ).toBeVisible();
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();
+    await page.locator("ul li details summary").first().click();
+    const deliveryList = page.locator("ul li details");
     await expect(
-        page.getByRole("cell", { name: "member@example.test To", exact: true }),
+        deliveryList.getByText("member@example.test", { exact: true }),
     ).toBeVisible();
+    await expect(deliveryList.getByText("To", { exact: true })).toBeVisible();
     await expect(
-        page.getByRole("cell").getByText(user.email, { exact: true }),
+        deliveryList.getByText(user.email, { exact: true }),
     ).toHaveCount(0);
 });
 
@@ -231,8 +236,9 @@ test("viewers read the recipient count but no address", async ({ page }) => {
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();
+    await page.locator("ul li details summary").first().click();
     await expect(
-        page.getByRole("cell", { name: "1 recipient", exact: true }),
+        page.locator("ul li details").getByText("1 recipient", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(personal)).toHaveCount(0);
     await expect(page.getByText(sharedMailbox)).toHaveCount(0);
@@ -264,7 +270,9 @@ test("an oversized automatic group preserves every member and can be turned off"
         includeMembers: true,
     });
     await openReminders(page);
-    await expect(page.getByText("7 / 5", { exact: true })).toBeVisible();
+    await expect(
+        page.getByText("7 recipients (at most 5)", { exact: true }),
+    ).toBeVisible();
     await expect(
         page.getByText("Sending is paused", { exact: false }),
     ).toBeVisible();
@@ -299,7 +307,9 @@ for (const state of ["over_recipient_limit", "waiting_for_approval"] as const)
             state,
         });
         await openReminders(page);
-        await expect(page.getByText("6 / 5", { exact: true })).toBeVisible();
+        await expect(
+            page.getByText("6 recipients (at most 5)", { exact: true }),
+        ).toBeVisible();
         await expect(
             page.getByText(
                 "Sending is paused: more than 5 recipients. Remove addresses or turn off All members.",
@@ -422,7 +432,7 @@ for (const [kind, label] of [
             .locator("summary", { hasText: "Forecast email history" })
             .click();
         await expect(
-            page.getByRole("cell").getByText("Sent", { exact: true }),
+            page.locator("li summary").getByText("Sent", { exact: true }),
         ).toBeVisible();
         await expect(page.getByText(label, { exact: true })).toBeVisible();
     });
@@ -534,8 +544,9 @@ test("five recipients can be added, removed, saved and reloaded at 320px", async
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();
+    await page.locator("ul li details summary").first().click();
     await expect(
-        page.getByRole("cell").getByText(user.email, { exact: true }),
+        page.locator("ul li details").getByText(user.email, { exact: true }),
     ).toBeVisible();
     expect(
         await page.evaluate(
@@ -722,7 +733,9 @@ test("a read that fails after a refused save leaves the reader's one Try again a
     const retry = panel.getByRole("button", { name: "Try again", exact: true });
     await expect(retry).toHaveCount(1);
     await retry.click();
-    await expect(page.locator("p.recipient-count")).toHaveText("1 / 5");
+    await expect(page.locator("p.recipient-count")).toHaveText(
+        "1 recipient (at most 5)",
+    );
     await expect(retry).toHaveCount(0);
     expect(errors).toEqual([]);
 });
@@ -808,8 +821,8 @@ for (const width of [320, 390]) {
             .focus();
         await page.keyboard.press("Enter");
         const time = page.getByLabel("Send time 2", { exact: true });
-        await time.pressSequentially("7:30");
-        await expect(time).toHaveValue("7:30");
+        await time.fill("07:30");
+        await expect(time).toHaveValue("07:30");
         expect(
             await page.evaluate(
                 () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -892,17 +905,6 @@ test("enabled forecast email requires at least one send time", async ({
         if (isSave(request)) saves.push(request);
     });
     await enabled.check();
-    await first.fill("24:00");
-    await save.click();
-    await expect(first).toBeFocused();
-    await expect(first).toHaveValue("24:00");
-    await expect(
-        page.getByText("Enter a time from 0:00 to 23:59, for example 9:15.", {
-            exact: true,
-        }),
-    ).toBeVisible();
-    expect(saves).toHaveLength(0);
-
     await first.fill("");
     await save.click();
     await expect(page.locator(".notice[role=alert]")).toContainText(
@@ -932,17 +934,23 @@ test("send time controls show and stop at the current daily limit", async ({
     await openReminders(page);
     await expect(
         page.getByText("At most 10 a day.", { exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await page.getByRole("button", { name: "Add time", exact: true }).click();
     await expect(
         page.getByRole("button", { name: "Add time", exact: true }),
     ).toHaveCount(0);
+    await expect(
+        page.getByText("At most 10 a day.", { exact: true }),
+    ).toBeVisible();
     await page
         .getByRole("button", { name: "Remove send time 10", exact: true })
         .click();
     await expect(
         page.getByRole("button", { name: "Add time", exact: true }),
     ).toBeEnabled();
+    await expect(
+        page.getByText("At most 10 a day.", { exact: true }),
+    ).toHaveCount(0);
 });
 
 test("a reduced limit preserves all saved addresses until repaired", async ({

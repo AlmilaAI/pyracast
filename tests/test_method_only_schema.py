@@ -96,9 +96,11 @@ def test_comparison_days_expose_the_issue_time_instead_of_a_saved_forecast_id(
     schemas = customer_schema["components"]["schemas"]
     properties = schemas["PerformanceDay"]["properties"]
     assert "forecast_id" not in properties
-    [reference] = properties["issue"]["allOf"]
-    issue = schemas[reference["$ref"].removeprefix("#/components/schemas/")]
-    assert issue["properties"].keys() == {"slot_at", "issued_at"}
+    assert "issue" not in properties
+    slot = properties["forecast_slot_at"]
+    assert slot["type"] == "string"
+    assert slot["format"] == "date-time"
+    assert slot["nullable"] is True
 
 
 @pytest.mark.django_db(transaction=True)

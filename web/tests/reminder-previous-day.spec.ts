@@ -14,12 +14,7 @@ const labels = {
     en: {
         line: "Sends the forecast made yesterday",
         email: "Forecast email",
-        views: [
-            "Technical details",
-            "Licence and sales",
-            "Location",
-            "Forecast email",
-        ],
+        views: ["Forecast email", "Technical details", "Licence and sales"],
         times: "Send times",
         enabled: "Send forecast email for this plant",
         time: "Send time ",
@@ -28,8 +23,6 @@ const labels = {
         recipients: "Recipients",
         count: "2 recipients",
         on: "On",
-        example: "24-hour time, for example 09:15",
-        correction: "Enter a time from 0:00 to 23:59, for example 9:15.",
         save: "Save",
         review: "Show these addresses to every recipient?",
         confirm: "Save and show addresses",
@@ -37,12 +30,7 @@ const labels = {
     tr: {
         line: "Dün hazırlanan tahmin gönderilir",
         email: "Tahmin e-postası",
-        views: [
-            "Teknik bilgiler",
-            "Lisans ve satış",
-            "Konum",
-            "Tahmin e-postası",
-        ],
+        views: ["Tahmin e-postası", "Teknik bilgiler", "Lisans ve satış"],
         times: "Gönderim saatleri",
         enabled: "Bu santral için tahmin e-postası gönder",
         time: "Gönderim saati ",
@@ -51,8 +39,6 @@ const labels = {
         recipients: "Alıcılar",
         count: "2 alıcı",
         on: "Açık",
-        example: "24 saat biçimi, örneğin 09:15",
-        correction: "0:00 ile 23:59 arasında bir saat girin, örneğin 9:15.",
         save: "Kaydet",
         review: "Bu adresler her alıcıya gösterilsin mi?",
         confirm: "Kaydet ve adresleri göster",
@@ -120,7 +106,7 @@ for (const language of ["en", "tr"] as const) {
                     name: words.views[0],
                     exact: true,
                 }),
-            ).toBeVisible();
+            ).toHaveClass(/sr-only/);
             expect(updateRequests).toEqual([]);
             await noOverflow(page);
         });
@@ -148,10 +134,8 @@ for (const language of ["en", "tr"] as const) {
             exact: true,
         });
         await expect(line).toHaveCount(1);
-        await expect(first).toHaveAccessibleDescription(
-            `${words.example} ${words.line}`,
-        );
-        await expect(second).toHaveAccessibleDescription(words.example);
+        await expect(first).toHaveAccessibleDescription(words.line);
+        await expect(second).toHaveAccessibleDescription("");
         const inputBox = (await first.boundingBox())!;
         const removeBox = (await remove.boundingBox())!;
         const lineBox = (await line.boundingBox())!;
@@ -166,10 +150,8 @@ for (const language of ["en", "tr"] as const) {
             await first.fill(value);
             await expect(line).toHaveCount(0);
         }
-        await first.fill("");
-        await first.pressSequentially("7:30");
-        await expect(first).toHaveValue("7:30");
-        await expect(first).toBeFocused();
+        await first.fill("07:30");
+        await expect(first).toHaveValue("07:30");
         await expect(line).toHaveCount(1);
         await second.fill("08:00");
         await expect(line).toHaveCount(2);
@@ -182,15 +164,13 @@ for (const language of ["en", "tr"] as const) {
         await noOverflow(page);
         expect(await accessibilityViolations(page)).toEqual([]);
         await page.setViewportSize({ width: 1440, height: 900 });
-        await expect(first).toHaveAccessibleDescription(
-            `${words.example} ${words.line}`,
-        );
+        await expect(first).toHaveAccessibleDescription(words.line);
         await page.getByLabel(words.enabled).uncheck();
         await expect(line).toHaveCount(0);
-        await expect(first).toHaveAccessibleDescription(words.example);
+        await expect(first).toHaveAccessibleDescription("");
     });
 
-    test(`typed and pasted local send times are padded on blur and Enter in ${language}`, async ({
+    test(`native time inputs store and send 24-hour HH:MM values in ${language}`, async ({
         page,
     }) => {
         const { account } = await reminderApi(page, {
@@ -211,7 +191,7 @@ for (const language of ["en", "tr"] as const) {
                 response.request().method() === "GET" &&
                 response.url().endsWith("/reminders/"),
         );
-        await page.goto(`${plantPath}/settings/?view=reminders`);
+        await page.goto(`${plantPath}/settings/`);
         const original = await (await loaded).json();
         const group = page.getByRole("group", {
             name: words.times,
@@ -220,43 +200,27 @@ for (const language of ["en", "tr"] as const) {
         const time = (index: number) =>
             group.getByLabel(words.time + index, { exact: true });
         const first = time(1);
-        await expect(first).toHaveAttribute("type", "text");
-        await expect(first).toHaveAttribute("autocomplete", "off");
-        await expect(
-            group.getByText(words.example, { exact: true }),
-        ).toHaveCount(1);
-        await first.fill("");
-        await first.pressSequentially(" 9:15 ");
-        await expect(first).toHaveValue(" 9:15 ");
-        await expect(first).toHaveAccessibleDescription(
-            `${words.example} ${words.line}`,
-        );
-        await first.press("Tab");
+        await expect(first).toHaveAttribute("type", "time");
+        await first.fill("09:15");
         await expect(first).toHaveValue("09:15");
+        await expect(first).toHaveAccessibleDescription(words.line);
 
         await time(2).fill("00:00");
         await time(3).fill("13:05");
         await time(4).fill("23:59");
-        await time(5).fill("   ");
+        await time(5).fill("");
         await expect(group.getByText(words.line, { exact: true })).toHaveCount(
             2,
         );
 
         await page
-            .context()
-            .grantPermissions(["clipboard-read", "clipboard-write"]);
-        await page.evaluate(() => navigator.clipboard.writeText("9:15"));
-        await first.fill("");
-        await first.press("ControlOrMeta+v");
-        await expect(first).toBeFocused();
-        await expect(first).toHaveValue("9:15");
-        await first.press("Enter");
+            .getByRole("button", { name: words.save, exact: true })
+            .click();
         const dialog = page.getByRole("dialog", {
             name: words.review,
             exact: true,
         });
         await expect(dialog).toBeVisible();
-        await expect(first).toHaveValue("09:15");
         expect(previews).toEqual([
             expect.objectContaining({
                 times: ["09:15", "00:00", "13:05", "23:59"],
@@ -274,100 +238,6 @@ for (const language of ["en", "tr"] as const) {
         ]);
         await expect(first).toHaveValue("00:00");
         await expect(time(2)).toHaveValue("09:15");
-        await expect(
-            group.getByText(words.example, { exact: true }),
-        ).toBeVisible();
-    });
-
-    test(`invalid local send times keep the draft and use the ${language} app correction`, async ({
-        page,
-    }) => {
-        const hidden = language === "tr";
-        const { account } = await reminderApi(page, {
-            enabled: true,
-            hidden,
-            times: ["08:00", "09:00"],
-        });
-        await page.route("**/api/session/", (route) =>
-            route.fulfill({
-                json: { ...sessionIdentity(account.current), language },
-            }),
-        );
-        const { previews, saves } = scheduleRequests(page);
-        await page.setViewportSize({ width: 390, height: 844 });
-        await page.goto(`${plantPath}/settings/?view=reminders`);
-        const first = page.getByRole("textbox", {
-            name: words.time + "1",
-            exact: true,
-        });
-        const second = page.getByRole("textbox", {
-            name: words.time + "2",
-            exact: true,
-        });
-        const save = page.getByRole("button", {
-            name: words.save,
-            exact: true,
-        });
-        await first.fill("24:00");
-        await second.fill("9:60");
-        await save.click();
-        await expect(first).toBeFocused();
-        await expect(first).toHaveValue("24:00");
-        await expect(first).toHaveAccessibleDescription(
-            `${words.example} ${words.correction}`,
-        );
-        await expect(
-            page.getByText(words.correction, { exact: true }).first(),
-        ).toBeVisible();
-        expect(previews).toEqual([]);
-        expect(saves).toEqual([]);
-        await first.clear();
-        await expect(first).toHaveAccessibleDescription(words.example);
-        await save.click();
-        await expect(second).toBeFocused();
-        await expect(second).toHaveValue("9:60");
-        await expect(second).toHaveAccessibleDescription(
-            `${words.example} ${words.correction}`,
-        );
-        await second.fill("9:");
-        await second.press("Enter");
-        await expect(second).toBeFocused();
-        await expect(second).toHaveValue("9:");
-        await expect(second).toHaveAccessibleDescription(
-            `${words.example} ${words.correction}`,
-        );
-        expect(previews).toEqual([]);
-        expect(saves).toEqual([]);
-
-        await second.fill("9:15");
-        await expect(
-            page.getByText(words.correction, { exact: true }),
-        ).toHaveCount(0);
-        await second.press("Enter");
-        if (!hidden) {
-            const dialog = page.getByRole("dialog", {
-                name: words.review,
-                exact: true,
-            });
-            await expect(dialog).toBeVisible();
-            expect(previews).toEqual([
-                expect.objectContaining({
-                    times: ["09:15"],
-                    expected_revision: 0,
-                }),
-            ]);
-            await dialog
-                .getByRole("button", { name: words.confirm, exact: true })
-                .click();
-        } else expect(previews).toEqual([]);
-        await expect
-            .poll(() => saves)
-            .toEqual([
-                expect.objectContaining({
-                    times: ["09:15"],
-                    expected_revision: 0,
-                }),
-            ]);
     });
 
     test(`a member reads the enabled email schedule as text in ${language}`, async ({
@@ -436,45 +306,6 @@ for (const language of ["en", "tr"] as const) {
         await expect(panel.getByText(words.line)).toBeVisible();
     });
 }
-
-test("a new send time shows its correction only after submission", async ({
-    page,
-}) => {
-    await reminderApi(page, { enabled: true, times: ["09:00"] });
-    await page.goto(`${plantPath}/settings/?view=reminders`);
-    const first = page.getByLabel("Send time 1", { exact: true });
-    const save = page.getByRole("button", { name: "Save", exact: true });
-    const add = page.getByRole("button", { name: "Add time", exact: true });
-    const correction = page.getByText(labels.en.correction, { exact: true });
-    await first.fill("24:00");
-    await save.click();
-    await expect(correction).toHaveCount(1);
-
-    await add.click();
-    const second = page.getByLabel("Send time 2", { exact: true });
-    await expect(second).toBeFocused();
-    await second.pressSequentially("1");
-    await expect(correction).toHaveCount(1);
-    await second.press("Tab");
-    await expect(correction).toHaveCount(1);
-    await save.click();
-    await expect(first).toBeFocused();
-    await expect(correction).toHaveCount(2);
-
-    await second.fill("13:05");
-    await expect(correction).toHaveCount(1);
-    await second.fill("1");
-    await expect(correction).toHaveCount(1);
-
-    await second.press("Enter");
-    await expect(correction).toHaveCount(2);
-    await page
-        .getByRole("button", { name: "Remove send time 2", exact: true })
-        .click();
-    await add.click();
-    await second.pressSequentially("1");
-    await expect(correction).toHaveCount(1);
-});
 
 test("an administrator starts with one 09:00 send time and email off", async ({
     page,

@@ -1,10 +1,11 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 export function ViewNav<K extends string>({
     label,
     views,
     current,
     onSelect,
+    activeRef,
     tabs = false,
     busy = false,
 }: {
@@ -12,6 +13,7 @@ export function ViewNav<K extends string>({
     views: readonly (readonly [K, string])[];
     current: K;
     onSelect: (view: K) => void;
+    activeRef?: RefObject<HTMLButtonElement | null>;
     tabs?: boolean;
     busy?: boolean;
 }) {
@@ -24,6 +26,7 @@ export function ViewNav<K extends string>({
             {views.map(([key, text]) => (
                 <button
                     key={key}
+                    ref={current === key ? activeRef : undefined}
                     type="button"
                     className={current === key ? "active" : ""}
                     aria-current={current === key ? "page" : undefined}

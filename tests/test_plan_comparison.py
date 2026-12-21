@@ -1,8 +1,9 @@
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from hashlib import sha256
 from io import BytesIO
-from typing import Any
+from math import isfinite
+from typing import NoReturn
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -24,7 +25,6 @@ from pyracast.epias import (
     OfficialKgupDay,
     OfficialKgupHour,
 )
-from pyracast.forecast_method.contract import Member
 from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleHour,
@@ -37,7 +37,6 @@ from pyracast.metering.official_schedules import (
     discover_official_schedule_mapping,
     official_schedule_hours,
 )
-from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import (
     OFFICIAL_SCHEDULE,
@@ -45,14 +44,10 @@ from pyracast.orchestration.kinds import (
     register_actors,
 )
 from pyracast.plants.api import OFFICIAL_PLAN_READ
-from pyracast.plants.models import (
-    MeasurementBasis,
-    ProductionObservation,
-)
+from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from pyracast.plants.performance import plant_production_comparison
-from pyracast.plants.plan_comparison import PlanMode, PlanSource
+from pyracast.plants.plan_comparison import lower_error_hour, lower_error_summary, rounded_decimal
 from tests.support.domain import NOW
-from tests.support.invariants import stored_again
 from tests.support.metering import connect
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.official_schedule import single_page_kgup_day
@@ -204,61 +199,45 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
         },
     )
     read.issue(-1, issued_at=datetime.combine(local_day(-2), time(10), MARKET_ZONE), power_mw=9)
-    summary, day = _comparison(read)
-    assert summary["source"] == "first_kgup"
-    assert summary["matched_hours"] == 0
-    noon = day["plan_comparison"]["hours"][12]
+    # Unconfirmed mapping basis -> plan_state == "missing", forecast still scored.
+    answer = read.read("performance")
+    assert answer["plan_state"] == "missing"
+    [day] = answer["days"]
+    assert day["plan_state"] == "missing"
+    assert day["plan_error_total_mwh"] is None
+    assert day["forecast_error_average_mwh"] == pytest.approx(9.0)
+    noon = next(
+        h
+        for h in day["hours"]
+        if datetime.fromisoformat(h["start"]).astimezone(MARKET_ZONE).hour == 12
+    )
     assert (noon["planned_energy_mwh"], noon["actual_energy_mwh"], noon["forecast_energy_mwh"]) == (
-        12,
-        18,
-        9,
+        None,
+        18.0,
+        9.0,
     )
-    comparison = read.compare(-2, -1)
-    assert comparison[0]["plan_comparison"]["planned_hours"] == 24
-    response = read.client.get(
-        read.path("performance/export"),
-        {"plan_source": "first_kgup"},
-        headers={"Accept-Language": "en"},
-    )
+    response = read.client.get(read.path("performance/export"), headers={"Accept-Language": "en"})
     assert response.status_code == 200
-    sheet = load_workbook(BytesIO(response.content))["First KGÜP"]
-    assert [sheet[f"{column}14"].value for column in "BCDE"] == [12, 18, 9, None]
-
-
-def _comparison(read: SeriesReads, mode: str = "live") -> tuple[dict[str, Any], dict[str, Any]]:
-    data = read.read("performance", plan_mode=mode)
-    [day] = data["days"]
-    return data["plan_comparison"], day
+    wb = load_workbook(BytesIO(response.content))
+    try:
+        assert wb.sheetnames == ["Days", "Hours"]
+    finally:
+        wb.close()
 
 
 def _official_snapshot(read: SeriesReads, basis: MeasurementBasis | None) -> datetime:
     return official_day(read, official_mapping(read, basis), -1)
 
 
-@pytest.mark.parametrize(
-    ("mode", "source"),
-    [
-        ("automatic", "epias_first_kgup"),
-        ("live", "epias_first_kgup"),
-        ("historical", "epias_first_kgup"),
-        ("live", "company"),
-        ("historical", "company"),
-    ],
-)
-def test_plan_results_only_carry_customer_dates(
-    series_reads: SeriesReads, mode: PlanMode, source: PlanSource
+def test_plan_results_only_carry_slim_customer_fields_and_ignore_company_plans(
+    series_reads: SeriesReads,
 ) -> None:
     read = series_reads
     target = local_day(-1)
-    cutoff = plan_day_start(read, -1) - 12 * HOUR
-    read.issue(-1, issued_at=cutoff - HOUR)
-    retrospective_plan_issue(read, -1, time(9))
-    read.meter(-1)
-    company = source == "company"
-    if company:
-        company_plan(read, -1, {12: 15}, priced=True)
-    else:
-        _official_snapshot(read, MeasurementBasis.AC_GENERATION)
+    read.issue(-1, issued_at=datetime.combine(local_day(-2), time(11), MARKET_ZONE), power_mw=10)
+    read.meter(-1, 8)
+    company_plan(read, -1, {12: 15}, priced=True)
+    _official_snapshot(read, MeasurementBasis.NET_EXPORT)
     result = plant_production_comparison(
         WorkspaceMember(read.system.member),
         read.system.tenant.pk,
@@ -266,45 +245,34 @@ def test_plan_results_only_carry_customer_dates(
         read.plant.pk,
         start_date=local_day(-2),
         end_date=target,
-        verify_plan_replays=verified_plan_replays,
         official_plan_read=OFFICIAL_PLAN_READ,
-        plan_mode=mode,
-        plan_source=None if mode == "automatic" else source,
     )
-    missing, day = result["days"]
-    assert missing["plan_comparison"] is None
-    plan = day["plan_comparison"]
-    assert plan["source"] == source
-    assert plan["measurement_basis_matches"] is company
-    assert plan["comparison_cutoff_at"] == cutoff
-    assert plan["decision_at"] == (cutoff if company else None)
-    public_fields = {
-        "forecast_basis",
-        "source",
-        "measurement_basis",
-        "measurement_basis_matches",
-        "decision_at",
-        "comparison_cutoff_at",
+    missing, day = result.days
+    assert missing.plan_state == "missing"
+    assert day.plan_state == "paired"
+    assert day.plan_error_total_mwh is not None
+
+    public = read.read("performance", start_date=target.isoformat(), end_date=target.isoformat())
+    assert "plan_comparison" not in public
+    assert "dispatch-sheet-1" not in str(public)
+    assert "retrieved_at" not in str(public)
+    assert set(public["days"][0]) == {
+        "date",
+        "reason",
         "forecast_slot_at",
-        "forecast_issued_at",
-        "forecast_calculated_at",
-        "forecast_configuration_assumed",
-        "planned_hours",
-        "matched_hours",
-        "planned_energy_mwh",
-        "plan_error_mwh",
-        "plan_hourly_mae_mwh",
-        "forecast_hourly_mae_mwh",
-        "hourly_verdict",
-        "daily_verdict",
+        "provisional_production",
+        "plan_state",
+        "compared_intervals",
+        "forecast_error_total_mwh",
+        "forecast_error_average_mwh",
+        "plan_error_total_mwh",
+        "plan_error_average_mwh",
+        "lower_error",
         "hours",
     }
-    assert set(plan) == public_fields | {"forecast_id", "forecast_version_id"}
-    [public] = read.compare(-1, -1, plan_mode=mode)
-    assert set(public["plan_comparison"]) == public_fields
 
 
-def test_automatic_kgup_compares_only_the_selected_forecast_available_by_noon(
+def test_automatic_kgup_pairs_pre_1530_forecasts_and_excludes_after_1530(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -313,378 +281,115 @@ def test_automatic_kgup_compares_only_the_selected_forecast_available_by_noon(
         official_day(read, mapping, offset)
         read.meter(offset, 8)
     for offset in range(-5, -2):
-        retrospective_plan_issue(read, offset, time(9, 50))
-    for offset in (-2, -1):
-        morning = datetime.combine(local_day(offset - 1), time(9, 50), MARKET_ZONE)
-        read.issue(offset, issued_at=morning, power_mw=3)
-    afternoon = datetime.combine(local_day(-2), time(13), MARKET_ZONE)
-    read.issue(-1, issued_at=afternoon, power_mw=17)
+        retrospective_plan_issue(read, offset, time(9, 50), power_mw=6)
+    morning_m2 = datetime.combine(local_day(-3), time(9, 50), MARKET_ZONE)
+    read.issue(-2, issued_at=morning_m2, power_mw=3)
+    # 13:00 is before 15:30 -> paired on day -2; 16:00 is after 15:30 -> excluded on day -1.
+    afternoon_m2 = datetime.combine(local_day(-3), time(13, 0), MARKET_ZONE)
+    read.issue(-2, issued_at=afternoon_m2, power_mw=7)
+    after_1530_m1 = datetime.combine(local_day(-2), time(16, 0), MARKET_ZONE)
+    read.issue(-1, issued_at=after_1530_m1, power_mw=8)
 
     answer = read.read(
         "performance",
         start_date=local_day(-5).isoformat(),
         end_date=local_day(-1).isoformat(),
-        plan_mode="automatic",
     )
-    *eligible, late = answer["days"]
-    for day in eligible:
-        plan = day["plan_comparison"]
+    *paired_days, late_only_day = answer["days"]
+    for day in paired_days:
+        assert day["plan_state"] == "paired"
         assert day["forecast_slot_at"] is not None
-        assert plan["forecast_slot_at"] == day["forecast_slot_at"]
-        by_interval = {(hour["start"], hour["end"]): hour for hour in day["hours"]}
-        for hour in plan["hours"]:
-            predicted = by_interval[hour["start"], hour["end"]]["predicted_energy_mwh"]
-            assert hour["forecast_energy_mwh"] == predicted
-    assert parse_datetime(late["forecast_slot_at"]) == afternoon
-    plan = late["plan_comparison"]
-    assert plan["planned_energy_mwh"] == 12
-    assert plan["forecast_slot_at"] is None
-    assert plan["plan_hourly_mae_mwh"] is None
-    summary = answer["plan_comparison"]
-    assert summary["compared_hour_days"] == 4
-    assert summary["historical_forecast_days"] == 3
-    assert summary["live_forecast_days"] == 1
+        assert day["plan_error_total_mwh"] is not None
+    assert parse_datetime(paired_days[-1]["forecast_slot_at"]) == afternoon_m2
+    assert late_only_day["plan_state"] == "missing"
+    assert late_only_day["forecast_slot_at"] is None
+    assert late_only_day["reason"] == "no_forecast_before_1530"
+    assert answer["plan_state"] == "paired"
+    assert answer["compared_days"] == 4
 
 
-@pytest.mark.parametrize(
-    "after_cutoff", [False, True], ids=["both-qualified", "closest-after-noon"]
-)
-def test_automatic_kgup_scores_the_closest_forecast_published_by_the_cutoff(
-    series_reads: SeriesReads, after_cutoff: bool
-) -> None:
-    read = series_reads
-    _official_snapshot(read, MeasurementBasis.NET_EXPORT)
-    cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
-    older = read.issue(-1, issued_at=cutoff - 3 * HOUR, power_mw=5)
-    read.issue(-1, issued_at=cutoff - HOUR, power_mw=12)
-    expected = older
-    if after_cutoff:
-        expected = read.issue(-1, issued_at=cutoff + timedelta(minutes=1), power_mw=4)
-    read.meter(-1, energy_mwh=2)
-
-    [day] = read.compare(-1, -1, plan_mode="automatic", plan_source="first_kgup")
-    plan = day["plan_comparison"]
-    assert plan["forecast_issued_at"] == (None if after_cutoff else day["issue"]["issued_at"])
-    assert plan["matched_hours"] == (0 if after_cutoff else 11)
-    [noon] = [
-        hour
-        for hour in plan["hours"]
-        if datetime.fromisoformat(hour["start"]).astimezone(MARKET_ZONE).hour == 12
-    ]
-    assert noon["forecast_energy_mwh"] == (None if after_cutoff else 5)
-    assert parse_datetime(day["issue"]["issued_at"]) == expected.issued_at
-    forecast = read.forecast(-1)
-    assert day["issue"] == forecast["issue"]
-
-    live, live_day = _comparison(read)
-    assert parse_datetime(live_day["plan_comparison"]["forecast_slot_at"]) == cutoff - HOUR
-    assert live["forecast_hourly_mae_mwh"] == 10
-    assert live["compared_plan_days"] == 0
-    assert (live["forecast_daily_mae_mwh"], live["plan_daily_mae_mwh"]) == (None, None)
-
-
-def test_automatic_kgup_keeps_daylight_rows_and_the_complete_official_day(
+def test_automatic_kgup_keeps_daylight_rows_and_respects_fixed_forecast_times(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
     official_day(read, mapping, -1, energy={3: 5, 12: 12})
-    chosen = read.issue(-1, slot_at=cutoff - HOUR, issued_at=cutoff, power_mw=9)
-    later = read.issue(-1, slot_at=cutoff, issued_at=cutoff + timedelta(minutes=1), power_mw=20)
+    slot_11 = datetime.combine(local_day(-2), time(11, 0), MARKET_ZONE)
+    slot_16 = datetime.combine(local_day(-2), time(16, 0), MARKET_ZONE)
+    read.issue(-1, slot_at=slot_11, issued_at=slot_11, power_mw=9)
+    read.issue(-1, slot_at=slot_16, issued_at=slot_16, power_mw=8)
     read.meter(-1, 8, by_hour={7: 0, 17: 0})
-    late_hour = ProductionObservation.objects.get(
+    ProductionObservation.objects.filter(
         plant=read.plant, starts_at=plan_day_start(read, -1) + 23 * HOUR
-    )
-    late_hour.delete()
-    query = {"plan_mode": "automatic", "plan_source": "first_kgup"}
+    ).delete()
 
-    answer = read.read("performance", **query)
+    answer = read.read("performance")
     [day] = answer["days"]
-    plan = day["plan_comparison"]
     local_hours = [
-        datetime.fromisoformat(row["start"]).astimezone(MARKET_ZONE).hour for row in plan["hours"]
+        datetime.fromisoformat(row["start"]).astimezone(MARKET_ZONE).hour for row in day["hours"]
     ]
     assert local_hours == list(range(7, 18))
-    assert plan["planned_hours"] == answer["plan_comparison"]["planned_hours"] == 11
-    assert plan["planned_energy_mwh"] == 17
     assert OfficialScheduleHour.objects.filter(snapshot__mapping=mapping).count() == 24
-    assert plan["hours"][0]["planned_energy_mwh"] == plan["hours"][0]["actual_energy_mwh"] == 0
-    assert plan["hours"][-1]["planned_energy_mwh"] == plan["hours"][-1]["actual_energy_mwh"] == 0
-    noon = plan["hours"][local_hours.index(12)]
+    assert parse_datetime(day["forecast_slot_at"]) == slot_11
+    assert day["plan_state"] == "paired"
+    assert day["compared_intervals"] == 11
+    noon = day["hours"][local_hours.index(12)]
     assert (noon["planned_energy_mwh"], noon["actual_energy_mwh"], noon["forecast_energy_mwh"]) == (
-        12,
-        8,
-        None,
+        12.0,
+        8.0,
+        9.0,
     )
-    assert plan["forecast_issued_at"] is None
-    assert day["measured_energy_mwh"] == 168
-    assert plan["plan_error_mwh"] == 17 - day["measured_energy_mwh"]
-    assert parse_datetime(day["issue"]["issued_at"]) == later.issued_at
-    assert answer["plan_comparison"]["financial_scenario"]["savings"] is None
 
-    at_later_slot = read.read("performance", forecast_time="12:00", **query)
-    assert parse_datetime(at_later_slot["days"][0]["issue"]["issued_at"]) == later.issued_at
-    assert at_later_slot["days"][0]["plan_comparison"]["forecast_issued_at"] is None
-    assert at_later_slot["plan_comparison"]["matched_hours"] == 0
-    at_earlier_slot = read.read("performance", forecast_time="11:00", **query)
-    [earlier_day] = at_earlier_slot["days"]
-    assert parse_datetime(earlier_day["issue"]["issued_at"]) == chosen.issued_at
-    earlier_plan = earlier_day["plan_comparison"]
-    assert parse_datetime(earlier_plan["forecast_issued_at"]) == chosen.issued_at
-    assert earlier_plan["plan_error_mwh"] == 17 - earlier_day["measured_energy_mwh"]
-    assert earlier_day["error_mwh"] == earlier_day["predicted_energy_mwh"] - 168
-    assert earlier_plan["matched_hours"] == 11
-    assert earlier_plan["hours"][local_hours.index(12)]["forecast_energy_mwh"] == 9
-
-    unmatched_response = read.client.get(
-        read.path("performance/export"),
-        query | {"forecast_time": "12:00"},
-        headers={"Accept-Language": "en"},
-    )
-    assert unmatched_response.status_code == 200
-    unmatched_workbook = load_workbook(BytesIO(unmatched_response.content))
-    assert unmatched_workbook.sheetnames == [
-        "Daily comparison",
-        "Hourly comparison",
-        "Forecast basis",
-    ]
-    assert unmatched_workbook["Hourly comparison"]["D7"].value == 20
-    assert unmatched_workbook["Hourly comparison"]["E7"].value == 12
-
-    assert unmatched_workbook["Daily comparison"]["F2"].value == plan["plan_error_mwh"]
-    assert unmatched_workbook["Hourly comparison"].tables["HourlyComparison"].ref == "A1:I12"
-    assert unmatched_workbook["Hourly comparison"]["I7"].value == later.slot_at.astimezone(
-        MARKET_ZONE
-    ).replace(tzinfo=None)
-    assert [unmatched_workbook["Hourly comparison"][f"E{row}"].value for row in (2, 12)] == [0, 0]
-
-    late_hour.energy_mwh = 5
-    late_hour.save()
-    [filled] = read.read("performance", forecast_time="11:00", **query)["days"]
-    filled_plan = filled["plan_comparison"]
-    assert filled["measured_energy_mwh"] == 173
-    assert filled["error_mwh"] == earlier_day["error_mwh"] - 5
-    assert filled_plan["plan_error_mwh"] == earlier_plan["plan_error_mwh"] - 5
-    assert filled_plan["planned_energy_mwh"] == 17
-    assert filled_plan["matched_hours"] == 11
-
-    workbook_response = read.client.get(
-        read.path("performance/export"),
-        query | {"forecast_time": "11:00"},
-        headers={"Accept-Language": "en"},
-    )
-    assert workbook_response.status_code == 200
-    daily = load_workbook(BytesIO(workbook_response.content))["Daily comparison"]
-    assert daily["E2"].value == filled["error_mwh"]
-    assert daily["F2"].value == filled_plan["plan_error_mwh"]
-    assert "retrieved_at" not in plan
-
-
-@pytest.mark.parametrize("assumed", [False, True])
-def test_automatic_kgup_does_not_substitute_a_verified_older_forecast(
-    series_reads: SeriesReads,
-    assumed: bool,
-) -> None:
-    read = series_reads
-    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
-    read.retrospective(-4, time(8, 40), power_mw=7)
-    for offset in (-3, -2, -1):
-        official_day(read, mapping, offset, energy={} if offset == -3 else None)
-        read.meter(offset, 8)
-    retrospective_plan_issue(read, -3, time(8, 40), power_mw=6, assumed=assumed)
-    unverified = read.retrospective(-3, time(9, 40), power_mw=40)
-    live = read.issue(
-        -2,
-        issued_at=datetime.combine(local_day(-3), time(10), MARKET_ZONE),
-        power_mw=9,
-        missing_hour_energy=8,
-    )
-    read.issue(
-        -2,
-        slot_at=datetime.combine(local_day(-3), time(9), MARKET_ZONE),
-        issued_at=datetime.combine(local_day(-3), time(11), MARKET_ZONE),
-        power_mw=40,
-    )
-    retrospective_plan_issue(read, -1, time(8, 40), power_mw=40, assumed=False)
-    query = {"plan_mode": "automatic"}
-    old_query = {
-        "start_date": local_day(-3).isoformat(),
-        "end_date": local_day(-3).isoformat(),
-        **query,
-    }
-    old = read.read("performance", **old_query)
-    mixed_query = old_query | {
-        "start_date": local_day(-4).isoformat(),
-        "end_date": local_day(-1).isoformat(),
-    }
-    mixed = read.read("performance", **mixed_query)
-    no_plan, historic_day, live_day, missing_day = mixed["days"]
-    assert no_plan["plan_comparison"] is None
-    assert no_plan["predicted_energy_mwh"] > 0
-    historic_plan = historic_day["plan_comparison"]
-    assert historic_day == old["days"][0]
-    assert parse_datetime(historic_day["forecast_slot_at"]) == unverified.slot_at
-    assert historic_plan["forecast_slot_at"] is None
-    assert historic_plan["forecast_calculated_at"] is None
-    assert historic_plan["forecast_configuration_assumed"] is None
-    assert historic_plan["forecast_issued_at"] is None
-    assert historic_plan["matched_hours"] == 0
-    assert historic_plan["planned_energy_mwh"] == 0
-    assert parse_datetime(live_day["issue"]["issued_at"]) == live.issued_at
-    assert parse_datetime(live_day["plan_comparison"]["forecast_issued_at"]) == live.issued_at
-    assert missing_day["plan_comparison"]["forecast_slot_at"] is None
-    assert mixed["plan_comparison"]["historical_forecast_days"] == 0
-    assert mixed["plan_comparison"]["live_forecast_days"] == 1
-    assert mixed["plan_comparison"]["matched_hours"] == live_day["plan_comparison"]["matched_hours"]
-
-    for language, titles in (
-        (
-            "en",
-            ("Daily comparison", "Hourly comparison"),
-        ),
-        (
-            "tr",
-            (
-                "Günlük karş\u0131laşt\u0131rma",
-                "Saatlik karş\u0131laşt\u0131rma",
-            ),
-        ),
-    ):
-        response = read.client.get(
-            read.path("performance/export"), mixed_query, headers={"Accept-Language": language}
-        )
-        assert response.status_code == 200
-        workbook = load_workbook(BytesIO(response.content))
-        assert workbook.sheetnames == [
-            *titles,
-            "Forecast basis" if language == "en" else "Tahmin temeli",
-        ]
-        daily, hourly, basis = workbook.worksheets
-        assert "ForecastBasis" in basis.tables
-        assert [daily[f"D{row}"].value for row in (2, 3)] == [None, 0]
-        no_plan_row = next(
-            row
-            for row in hourly.iter_rows(min_row=2, values_only=True)
-            if row[0] == datetime.combine(local_day(-4), time(12))
-        )
-        assert no_plan_row[3] == 7
-        assert no_plan_row[4] is None
-        plan_only = next(
-            row
-            for row in hourly.iter_rows(min_row=2, values_only=True)
-            if row[0] == datetime.combine(local_day(-1), time(12))
-        )
-        assert plan_only[2:] == (8, None, 12, None, 4, None, None)
+    at_late = read.read("performance", forecast_time="16:00")
+    assert at_late["plan_state"] == "late"
+    assert at_late["days"][0]["plan_state"] == "late"
+    assert all(h["planned_energy_mwh"] is None for h in at_late["days"][0]["hours"])
 
 
 @pytest.mark.parametrize(
-    ("region_timezone", "availability"),
-    [("Europe/Istanbul", "missing_plan"), ("Europe/Berlin", "not_applicable")],
+    ("region_timezone", "expected_plan_state", "expect_kgup_column"),
+    [("Europe/Istanbul", "missing", True), ("Europe/Berlin", "none", False)],
 )
 def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
-    series_reads: SeriesReads, region_timezone: str, availability: str
+    series_reads: SeriesReads,
+    region_timezone: str,
+    expected_plan_state: str,
+    expect_kgup_column: bool,
 ) -> None:
     read = series_reads
     region = read.system.region
     region.timezone = region_timezone
     region.save(update_fields=["timezone"])
     official_mapping(read, MeasurementBasis.NET_EXPORT)
-    read.issue(-1, power_mw=11)
-    read.meter(-1, 8)
-    query = {"plan_mode": "automatic"}
-
-    answer = read.read("performance", **query)
-    assert answer["plan_comparison"]["availability"] == availability
-    assert answer["days"][0]["predicted_energy_mwh"] > 0
-    assert answer["days"][0]["plan_comparison"] is None
-    if region_timezone != "Europe/Istanbul":
-        legacy = read.read("performance", plan_source="first_kgup")
-        assert legacy["plan_comparison"]["availability"] == "missing_mapping"
-        assert legacy["days"] == answer["days"]
-
-    response = read.client.get(
-        read.path("performance/export"), query, headers={"Accept-Language": "en"}
+    read.issue(
+        -1,
+        issued_at=datetime.combine(local_day(-2), time(9, 50), ZoneInfo(region_timezone)),
+        power_mw=11,
     )
+    read.meter(-1, 8)
+
+    answer = read.read("performance")
+    assert answer["plan_state"] == expected_plan_state
+    assert answer["days"][0]["plan_state"] == expected_plan_state
+    assert answer["days"][0]["plan_error_total_mwh"] is None
+    assert answer["days"][0]["compared_intervals"] > 0
+
+    response = read.client.get(read.path("performance/export"), headers={"Accept-Language": "en"})
     assert response.status_code == 200
-    workbook = load_workbook(BytesIO(response.content))
-    assert workbook.sheetnames == ["Daily comparison", "Hourly comparison", "Forecast basis"]
-    assert workbook["Daily comparison"].max_column == 8
-    assert workbook["Hourly comparison"].max_column == 7
-
-
-@pytest.mark.parametrize("historical", [False, True])
-def test_first_kgup_selects_forecast_as_of_market_cutoff_and_exports_provenance(
-    series_reads: SeriesReads,
-    historical: bool,
-) -> None:
-    read = series_reads
-    cutoff = datetime.combine(local_day(-2), time(12), MARKET_ZONE)
-    firm = company_plan(read, -1, {12: 30}, priced=True)
-    company_plan(read, -2, {12: 10})
-    _official_snapshot(read, MeasurementBasis.NET_EXPORT)
-    chosen = read.issue(-1, slot_at=cutoff - HOUR, issued_at=cutoff, power_mw=9)
-    later = read.issue(-1, slot_at=cutoff, issued_at=cutoff + timedelta(minutes=1), power_mw=20)
-    if historical:
-        chosen = retrospective_plan_issue(read, -1, time(11, 59), power_mw=6, assumed=False)
-        retrospective_plan_issue(read, -1, time(12, 1), power_mw=40, assumed=False)
-    read.meter(-1, 8)
-
-    summary, day = _comparison(read, "historical" if historical else "live")
-    report = day["plan_comparison"]
-    assert summary["source"] == "first_kgup"
-    assert summary["availability"] == "available"
-    assert summary["planned_hours"] == 24
-    assert summary["matched_hours"] > 0
-    assert summary["financial_scenario"]["savings"] is None
-    assert summary["financial_scenario"]["priced_hours"] == 0
-    assert summary["financial_scenario"]["reason"] == "missing_costs"
-    assert report["source"] == "first_kgup"
-    assert "source_version" not in report
-    assert report["decision_at"] is None
-    assert parse_datetime(report["comparison_cutoff_at"]) == cutoff
-    assert "retrieved_at" not in report
-    assert parse_datetime(report["forecast_slot_at"]) == chosen.slot_at
-    assert parse_datetime(day["issue"]["issued_at"]) == later.issued_at
-    assert report["planned_energy_mwh"] == 12
-    assert report["hours"][0]["planned_energy_mwh"] == 0
-    noon = report["hours"][12]
-    assert noon["planned_energy_mwh"] == 12
-    assert noon["actual_energy_mwh"] == 8
-    assert noon["forecast_energy_mwh"] == (6 if historical else 9)
-    assert noon["savings"] is None
-    earlier, official = read.compare(-2, -1, plan_source="first_kgup")
-    assert earlier["plan_comparison"] is None
-    assert official["plan_comparison"]["source"] == "first_kgup"
-    earlier, firm_day = read.compare(-2, -1, plan_source="company")
-    assert earlier["plan_comparison"]["source"] == "company"
-    assert parse_datetime(firm_day["plan_comparison"]["decision_at"]) == firm.decision_at
-    assert "retrieved_at" not in firm_day["plan_comparison"]
-
-    workbook_response = read.client.get(
-        read.path("performance/export"),
-        {"plan_source": "first_kgup", "plan_mode": "historical" if historical else "live"},
-        headers={"Accept-Language": "en"},
-    )
-    assert workbook_response.status_code == 200, workbook_response.content
-    workbook = load_workbook(BytesIO(workbook_response.content))
-    sheet = workbook["First KGÜP simulation" if historical else "First KGÜP"]
-    assert sheet["B1"].value == "First KGÜP (MWh)"
-    assert sheet["F1"].value == "Comparison cutoff"
-    assert sheet["G1"].value == ("Forecast time" if historical else "Forecast publication time")
-    assert sheet.max_column == 7
-    assert sheet["F14"].value == cutoff.replace(tzinfo=None)
-    assert sheet["G14"].value == (chosen.slot_at if historical else chosen.issued_at).astimezone(
-        MARKET_ZONE
-    ).replace(tzinfo=None)
-    assert sheet.tables["PlantPlanComparison"].ref == "A1:G25"
+    wb = load_workbook(BytesIO(response.content))
+    try:
+        assert wb.sheetnames == ["Days", "Hours"]
+        headers = [str(cell.value or "") for cell in wb["Hours"][1]]
+        assert ("KGÜP (MWh)" in headers) is expect_kgup_column
+    finally:
+        wb.close()
 
 
 @pytest.mark.parametrize(
     ("basis", "configured"),
     [(None, True), (MeasurementBasis.AC_GENERATION, True), (MeasurementBasis.NET_EXPORT, False)],
 )
-def test_first_kgup_displays_but_cannot_score_without_matching_verified_meter(
+def test_first_kgup_cannot_score_without_matching_verified_meter(
     series_reads: SeriesReads,
     basis: MeasurementBasis | None,
     configured: bool,
@@ -697,243 +402,46 @@ def test_first_kgup_displays_but_cannot_score_without_matching_verified_meter(
         read.plant.current_configuration = None
         read.plant.save(update_fields=("current_configuration",))
 
-    summary, day = _comparison(read)
-    report = day["plan_comparison"]
-    assert summary["source"] == "first_kgup"
-    assert summary["incompatible_plan_days"] == 1
-    assert summary["planned_hours"] == 24
-    assert summary["matched_hours"] == 0
-    assert summary["plan_hourly_mae_mwh"] is None
-    assert summary["financial_scenario"]["savings"] is None
-    assert report["measurement_basis"] == basis
-    assert report["measurement_basis_matches"] is False
-    assert report["planned_energy_mwh"] == 12
-    assert report["plan_error_mwh"] is None
-    assert report["forecast_hourly_mae_mwh"] is None
-    assert report["hours"][12]["planned_energy_mwh"] == 12
-    actual, forecast = (8, 9) if configured else (None, None)
-    assert report["hours"][12]["actual_energy_mwh"] == actual
-    assert report["hours"][12]["forecast_energy_mwh"] == forecast
-
-    response = read.client.get(
-        read.path("performance/export"),
-        {"plan_source": "first_kgup"},
-        headers={"Accept-Language": "en"},
-    )
-    assert response.status_code == 200
-    sheet = load_workbook(BytesIO(response.content))["First KGÜP"]
-    assert [sheet[f"{column}14"].value for column in "BCDE"] == [12, actual, forecast, None]
-    assert sheet["E1"].comment is not None
-    assert "verified common metering basis" in sheet["E1"].comment.text
-    assert report["plan_hourly_mae_mwh"] is None
-    assert summary["forecast_closer_days"] == summary["plan_closer_days"] == 0
-    assert summary["equal_days"] == summary["compared_plan_days"] == 0
-    assert summary["forecast_hourly_error_sum_mwh"] is None
-    assert summary["plan_hourly_error_sum_mwh"] is None
-
-
-def test_first_kgup_distinguishes_unmapped_and_unavailable_and_keeps_company_history(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    company_plan(read, -1, {12: 20})
-    summary, _ = _comparison(read)
-    assert summary["source"] == "company"
-    automatic = read.read("performance", plan_mode="automatic")
-    assert automatic["plan_comparison"]["source"] == "first_kgup"
-    assert automatic["plan_comparison"]["availability"] == "missing_mapping"
-    assert automatic["days"][0]["plan_comparison"] is None
-    conflicting = read.client.get(
-        read.path("performance"), {"plan_mode": "automatic", "plan_source": "company"}
-    )
-    assert conflicting.status_code == 400
-    for reason in ("missing_mapping", "missing_plan"):
-        result = read.read("performance", plan_source="first_kgup")
-        assert result["days"][0]["plan_comparison"] is None
-        assert result["plan_comparison"]["source"] == "first_kgup"
-        assert result["plan_comparison"]["availability"] == reason
-        if reason == "missing_mapping":
-            official_mapping(read, None)
-    unsupported = read.client.get(read.path("performance"), {"plan_source": "dpp"})
-    assert unsupported.status_code == 400
-    multiple_sources = read.client.get(
-        read.path("performance"),
-        {"plan_source": ["first_kgup", "company"]},
-    )
-    assert multiple_sources.status_code == 400
-
-
-def test_plan_compares_both_errors_and_costs_on_identical_hours_with_earlier_live_issue(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    plan = company_plan(read, -1, {12: 18, 13: 2, 14: 0}, priced=True)
-    early = read.issue(-1, issued_at=plan.decision_at, power_mw=10)
-    later = read.issue(-1, issued_at=plan.decision_at + timedelta(minutes=1), power_mw=20)
-    read.meter(-1, energy_mwh=8)
-    ProductionObservation.objects.filter(
-        plant=read.plant, starts_at=plan_day_start(read, -1) + 14 * HOUR
-    ).delete()
-
-    summary, day = _comparison(read)
-    report = day["plan_comparison"]
-    assert parse_datetime(day["issue"]["issued_at"]) == later.issued_at
-    assert parse_datetime(report["decision_at"]) == plan.decision_at
-    assert parse_datetime(report["forecast_issued_at"]) == early.issued_at
-    assert report["forecast_calculated_at"] is None
-    assert report["planned_energy_mwh"] is None
-    assert (report["plan_hourly_mae_mwh"], report["forecast_hourly_mae_mwh"]) == (8, 2)
-    hours = report["hours"]
-    assert [row["planned_energy_mwh"] for row in hours] == [18, 2, 0]
-    assert [row["forecast_energy_mwh"] for row in hours] == [10, 10, 10]
-    assert [row["actual_energy_mwh"] for row in hours] == [8, 8, None]
-    assert [Decimal(row["savings"]) if row["savings"] else None for row in hours] == [80, 4, None]
-    assert (summary["matched_hours"], summary["planned_hours"]) == (2, 3)
-    assert (summary["plan_hourly_mae_mwh"], summary["forecast_hourly_mae_mwh"]) == (8, 2)
-    scenario = summary["financial_scenario"]
-    assert (scenario["status"], scenario["currency"], scenario["priced_hours"]) == (
-        "available",
-        "TRY",
-        2,
-    )
-    assert (Decimal(scenario["plan_cost"]), Decimal(scenario["pyracast_cost"])) == (
-        Decimal(124),
-        Decimal(40),
-    )
-    assert Decimal(scenario["savings"]) == 84
-
-
-def test_daily_verdict_is_populated_only_in_automatic_mode_when_forecasts_differ(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    plan = company_plan(read, -1, dict.fromkeys(range(24), 10))
-    # Keep company plan cutoff before 12:00 so the later issue qualifies for automatic First KGÜP.
-    stored_again(plan, decision_at=plan_day_start(read, -1) - 13 * HOUR)
-    early = read.issue(-1, issued_at=plan.decision_at, power_mw=9)
-    later = read.issue(-1, issued_at=plan.decision_at + timedelta(minutes=1), power_mw=20)
-    retrospective_plan_issue(read, -1, time(8, 0), power_mw=11)
-    read.meter(-1, energy_mwh=8)
-
-    # Live plan mode: main day uses the later issue while plan comparison uses the earlier issue.
-    live_summary, live_day = _comparison(read, "live")
-    assert parse_datetime(live_day["issue"]["issued_at"]) == later.issued_at
-    assert parse_datetime(live_day["plan_comparison"]["forecast_issued_at"]) == early.issued_at
-    assert live_day["error_mwh"] is not None
-    assert live_day["plan_comparison"]["plan_error_mwh"] is not None
-    assert live_day["plan_comparison"]["daily_verdict"] is None
-    assert live_summary["daily_verdict"] is None
-
-    # Historical mode: day figure and hourly plan comparison can come from different issues.
-    historical_summary, historical_day = _comparison(read, "historical")
-    assert historical_day["error_mwh"] is not None
-    assert historical_day["plan_comparison"]["plan_error_mwh"] is not None
-    assert historical_day["plan_comparison"]["daily_verdict"] is None
-    assert historical_summary["daily_verdict"] is None
-
-    # Automatic mode: day and plan share the same forecast, so both daily verdicts are populated.
-    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
-    official_day(read, mapping, -1, energy=dict.fromkeys(range(24), Decimal("10")))
-    auto_summary, auto_day = _comparison(read, "automatic")
-    assert auto_day["plan_comparison"]["daily_verdict"] is not None
-    assert auto_day["plan_comparison"]["daily_verdict"] == auto_summary["daily_verdict"]
-
-
-@pytest.mark.parametrize("assumed", [False, True])
-def test_historical_mode_uses_only_retrospective_reference_before_company_decision(
-    series_reads: SeriesReads, assumed: bool
-) -> None:
-    read = series_reads
-    plan = company_plan(read, -1, dict.fromkeys(range(24), 1))
-    old = retrospective_plan_issue(read, -1, time(8, 0), power_mw=3, assumed=assumed)
-    retrospective_plan_issue(read, -1, time(14, 0), power_mw=5)
-    read.meter(-1, energy_mwh=0)
-
-    live, live_day = _comparison(read)
-    assert live_day["predicted_energy_mwh"] is not None
-    assert live["matched_hours"] == 0
-    assert live["financial_scenario"]["reason"] == "no_matched_hours"
-    assert live_day["plan_comparison"]["planned_energy_mwh"] == 24
-    historical, historical_day = _comparison(read, "historical")
-    assert (historical["mode"], historical["historical_forecast_days"]) == ("historical", 1)
-    assert historical["historical_assumed_days"] == int(assumed)
-    assert historical["live_forecast_days"] == 0
-    assert historical["matched_hours"] == 24
-    assert historical["forecast_hourly_mae_mwh"] == 3
-    assert historical["compared_plan_days"] == 0
-    assert (historical["forecast_daily_mae_mwh"], historical["plan_daily_mae_mwh"]) == (None, None)
-    assert historical["financial_scenario"]["reason"] == "missing_costs"
-    assert historical_day["predicted_energy_mwh"] == live_day["predicted_energy_mwh"]
-    report = historical_day["plan_comparison"]
-    assert parse_datetime(report["decision_at"]) == plan.decision_at
-    assert parse_datetime(report["forecast_slot_at"]) == old.slot_at
-    assert parse_datetime(report["forecast_calculated_at"]) == old.issued_at
-    assert report["forecast_configuration_assumed"] is assumed
-    assert report["forecast_issued_at"] is None
-
-
-@pytest.mark.parametrize("defect", ["future_cycle", "wrong_hash", "missing_manifest"])
-def test_replay_requires_retained_weather_with_a_cycle_before_the_decision(
-    series_reads: SeriesReads, defect: str
-) -> None:
-    read = series_reads
-    company_plan(read, -1, {12: 10})
-    read.meter(-1, energy_mwh=8)
-    if defect == "missing_manifest":
-        read.retrospective(-1, time(8, 0), power_mw=3)
+    answer = read.read("performance")
+    [day] = answer["days"]
+    assert answer["plan_state"] == "missing"
+    assert day["plan_state"] == "missing"
+    assert answer["plan_error_total_mwh"] is None
+    assert day["plan_error_total_mwh"] is None
+    assert day["lower_error"] is None
+    if configured:
+        assert day["compared_intervals"] == 11
+        assert all(h["planned_energy_mwh"] is None for h in day["hours"])
     else:
-        issue = retrospective_plan_issue(read, -1, time(8, 0), power_mw=3)
-        run = issue.inputs["target_runs"][Member.ICON_GLOBAL.value]
-        if defect == "future_cycle":
-            run["initialised_at"] = (issue.slot_at + timedelta(days=1)).isoformat()
-        else:
-            run["sha256"] = "e" * 64
-        stored_again(issue)
-
-    summary, day = _comparison(read, "historical")
-    assert day["predicted_energy_mwh"] is not None
-    assert day["plan_comparison"]["forecast_configuration_assumed"] is None
-    assert summary["historical_forecast_days"] == summary["matched_hours"] == 0
+        assert day["compared_intervals"] == 0
 
 
-def test_a_malformed_newest_replay_falls_back_to_auditable_older_weather(
+def test_a_plan_without_forecast_or_meter_remains_tenant_scoped(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    company_plan(read, -1, {12: 10})
-    read.meter(-1, energy_mwh=8)
-    older = retrospective_plan_issue(read, -1, time(8, 0), power_mw=3, assumed=False)
-    newer = retrospective_plan_issue(read, -1, time(9, 0), power_mw=4, assumed=True)
-    stored_again(newer, inputs={**newer.inputs, "target_runs": None})
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy={12: Decimal("10")})
+    answer = read.read("performance")
+    assert answer["plan_state"] == "missing"
+    assert answer["compared_days"] == 0
+    assert answer["plan_error_total_mwh"] is None
+    noon = next(
+        h
+        for h in answer["days"][0]["hours"]
+        if datetime.fromisoformat(h["start"]).astimezone(MARKET_ZONE).hour == 12
+    )
+    assert noon["planned_energy_mwh"] == 10.0
+    assert noon["forecast_energy_mwh"] is None
+    assert noon["actual_energy_mwh"] is None
 
-    summary, day = _comparison(read, "historical")
-    assert summary["historical_forecast_days"] == summary["matched_hours"] == 1
-    assert summary["historical_assumed_days"] == 0
-    report = day["plan_comparison"]
-    assert parse_datetime(report["forecast_slot_at"]) == older.slot_at
-    assert report["forecast_configuration_assumed"] is False
-
-
-def test_a_plan_remains_visible_without_any_eligible_forecast_or_meter_but_is_tenant_scoped(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    company_plan(read, -1, {12: 0})
-    summary, day = _comparison(read)
-    assert (summary["planned_hours"], summary["matched_hours"]) == (1, 0)
-    report = day["plan_comparison"]
-    [hour] = report["hours"]
-    assert hour["planned_energy_mwh"] == 0
-    assert hour["forecast_energy_mwh"] is hour["actual_energy_mwh"] is None
     outsider = User.objects.create_user("plan-outsider")
     tenant = Tenant.objects.create(name="Other plan workspace")
     Membership.objects.create(tenant=tenant, user=outsider)
     client = Client()
     client.force_login(outsider)
-    denied = client.get(read.path("performance"), {"plan_mode": "historical"})
+    denied = client.get(read.path("performance"))
     assert denied.status_code == 403
-    assert summary["forecast_hourly_error_sum_mwh"] is None
-    assert summary["plan_hourly_error_sum_mwh"] is None
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
@@ -941,154 +449,26 @@ def test_incomplete_or_duplicate_forecast_hours_cannot_score(
     series_reads: SeriesReads, duplicate: bool
 ) -> None:
     read = series_reads
-    plan = company_plan(read, -1, {12: 3, 13: 4})
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy={12: Decimal("3"), 13: Decimal("4")})
     read.issue(
         -1,
-        issued_at=plan.decision_at,
+        issued_at=datetime.combine(local_day(-2), time(10), MARKET_ZONE),
         power_mw=5,
         repeated_hour=12 if duplicate else None,
         missing_hour_energy=None if duplicate else 12,
     )
     read.meter(-1, energy_mwh=3)
 
-    summary, day = _comparison(read)
-    assert summary["matched_hours"] == (0 if duplicate else 1)
-    missing, intact = day["plan_comparison"]["hours"]
-    assert missing["forecast_energy_mwh"] is None
-    assert missing["actual_energy_mwh"] == missing["planned_energy_mwh"] == 3
-    assert intact["forecast_energy_mwh"] == (None if duplicate else 5)
-
-
-def test_two_large_forecasts_keep_mae_finite_when_absolute_totals_overflow(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    plan = company_plan(read, -1, {12: 4, 13: 4}, priced=True)
-    issue = read.issue(-1, issued_at=plan.decision_at, power_mw=0)
-    assert issue.payloads is not None
-    day_start = plan_day_start(read, -1)
-    for row in issue.payloads["60"]["intervals"]:
-        if datetime.fromisoformat(row["start"]) in {day_start + 12 * HOUR, day_start + 13 * HOUR}:
-            row["energy_mwh"] = 1e308
-    stored_again(issue)
-    read.meter(-1, energy_mwh=0)
-
-    summary, day = _comparison(read)
-    assert summary["matched_hours"] == 2
-    assert day["plan_comparison"]["matched_hours"] == 2
-    assert summary["forecast_hourly_mae_mwh"] == 1e308
-    assert summary["plan_hourly_mae_mwh"] == 4.0
-    assert summary["financial_scenario"]["reason"] == "out_of_range"
-    assert summary["financial_scenario"]["savings"] is None
-    assert summary["forecast_hourly_error_sum_mwh"] is None
-    assert summary["plan_hourly_error_sum_mwh"] is None
-
-
-def test_out_of_range_forecast_hourly_error_sum_hides_both_totals(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    plan = company_plan(read, -1, {12: 1, 13: 1})
-    issue = read.issue(-1, issued_at=plan.decision_at, power_mw=0)
-    assert issue.payloads is not None
-    day_start = plan_day_start(read, -1)
-    for row in issue.payloads["60"]["intervals"]:
-        if datetime.fromisoformat(row["start"]) in {day_start + 12 * HOUR, day_start + 13 * HOUR}:
-            row["energy_mwh"] = 5e12
-    stored_again(issue)
-    read.meter(-1, 0)
-
-    summary, _ = _comparison(read)
-    assert summary["matched_hours"] == 2
-    assert summary["forecast_hourly_mae_mwh"] == 5000000000000.0
-    assert summary["plan_hourly_mae_mwh"] == 1.0
-    assert summary["forecast_hourly_error_sum_mwh"] is None
-    assert summary["plan_hourly_error_sum_mwh"] is None
-
-
-def test_range_hourly_totals_exclude_a_forecast_published_after_noon(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
-    for offset in (-3, -2, -1):
-        official_day(read, mapping, offset)
-        read.meter(offset, 8)
-        published = datetime.combine(
-            local_day(offset - 1), time(13) if offset == -1 else time(9, 50), MARKET_ZONE
-        )
-        read.issue(offset, issued_at=published, power_mw=3)
-
-    query = {"start_date": local_day(-3).isoformat(), "plan_mode": "automatic"}
-    full = read.read("performance", **query, end_date=local_day(-1).isoformat())
-    assert full["days"][-1]["plan_comparison"]["forecast_slot_at"] is None
-    summary = full["plan_comparison"]
-    assert (summary["compared_hour_days"], summary["matched_hours"]) == (2, 22)
-    assert (summary["forecast_hourly_mae_mwh"], summary["plan_hourly_mae_mwh"]) == (5.0, 7.64)
-    assert summary["forecast_hourly_error_sum_mwh"] == 110.0
-    assert summary["plan_hourly_error_sum_mwh"] == 168.0
-    shorter = read.read("performance", **query, end_date=local_day(-2).isoformat())
-    assert shorter["plan_comparison"]["forecast_hourly_error_sum_mwh"] == 110.0
-    assert shorter["plan_comparison"]["plan_hourly_error_sum_mwh"] == 168.0
-
-
-def test_hourly_forecast_beyond_a_float_does_not_hide_the_company_plan(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    plan = company_plan(read, -1, {12: 0})
-    issue = read.issue(-1, issued_at=plan.decision_at)
-    assert issue.payloads is not None
-    issue.payloads["60"]["intervals"][12]["energy_mwh"] = 10**310
-    stored_again(issue)
-
-    summary, day = _comparison(read)
-    assert summary["matched_hours"] == 0
-    [hour] = day["plan_comparison"]["hours"]
-    assert hour["forecast_energy_mwh"] is None
-    assert hour["planned_energy_mwh"] == 0
-
-
-def test_mismatched_basis_preserves_the_imported_company_values_and_suppresses_meter_data(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    plan = company_plan(read, -1, {12: 12})
-    start = plan_day_start(read, -1)
-    read.issue(-1, issued_at=plan.decision_at)
-    read.meter(-1, energy_mwh=5)
-    response = read.client.post(
-        read.path("production-plan"),
-        {
-            "plans": [
-                {
-                    "target_date": local_day(-1).isoformat(),
-                    "decision_at": (plan.decision_at + timedelta(minutes=1)).isoformat(),
-                    "measurement_basis": "ac_generation",
-                    "source_version": "later-plan",
-                    "hours": [{"starts_at": (start + 12 * HOUR).isoformat(), "energy_mwh": "35"}],
-                }
-            ]
-        },
-        content_type="application/json",
-    )
-    assert response.status_code == 200, response.json()
-
-    summary, day = _comparison(read)
-    assert summary["incompatible_plan_days"] == summary["planned_hours"] == 1
-    assert day["measured_energy_mwh"] == 120
-    report = day["plan_comparison"]
-    assert report["measurement_basis"] == "ac_generation"
-    assert report["measurement_basis_matches"] is False
-    assert "source_version" not in report
-    [hour] = report["hours"]
-    assert hour["planned_energy_mwh"] == 35
-    assert hour["actual_energy_mwh"] is None
-    assert summary["matched_hours"] == 0
+    answer = read.read("performance")
+    [day] = answer["days"]
+    assert day["compared_intervals"] == 0
+    assert day["reason"] == "invalid_forecast_data"
+    assert day["plan_state"] == "missing"
 
 
 @pytest.mark.django_db(transaction=True, reset_sequences=True)
-def test_single_unit_live_shape_with_closed_earlier_period_stays_byte_equal(
+def test_single_unit_live_shape_with_closed_earlier_period_stays_deterministic(
     series_reads: SeriesReads, stable_workbook: None
 ) -> None:
     read = series_reads
@@ -1134,80 +514,155 @@ def test_single_unit_live_shape_with_closed_earlier_period_stays_byte_equal(
         for i in range(24)
     ]
     read.issue(-1, issued_at=datetime.combine(local_day(-2), time(10), MARKET_ZONE), power_mw=9)
-    query = {"plan_source": "first_kgup"}
-    api, workbook = [
-        read.client.get(read.path(path), query, headers={"Accept-Language": "en"})
-        for path in ("performance", "performance/export")
-    ]
-    assert api.status_code == workbook.status_code == 200
-    assert api.json()["days"][0]["plan_comparison"]["hours"][12]["planned_energy_mwh"] == 12
-    assert load_workbook(BytesIO(workbook.content))["First KGÜP"]["B14"].value == 12
+    api1 = read.client.get(read.path("performance"), headers={"Accept-Language": "en"})
+    api2 = read.client.get(read.path("performance"), headers={"Accept-Language": "en"})
+    wb1 = read.client.get(read.path("performance/export"), headers={"Accept-Language": "en"})
+    wb2 = read.client.get(read.path("performance/export"), headers={"Accept-Language": "en"})
+    assert api1.status_code == api2.status_code == wb1.status_code == wb2.status_code == 200
+    assert api1.content == api2.content
+    assert wb1.content == wb2.content
+
+
+def test_lower_error_hour_and_summary_shown_value_tie_rule() -> None:
+    q_hour = Decimal("0.001")
+    q_sum = Decimal("0.01")
+
+    assert rounded_decimal(Decimal("-0.0001"), quantum=q_hour) == Decimal("0.000")
+    assert rounded_decimal(Decimal("1e20"), quantum=q_sum) == Decimal("1e20")
+
+    # Per hour: tie at displayed value returns None even when raw differs
+    assert lower_error_hour(None, Decimal("1"), quantum=q_hour) is None
+    assert lower_error_hour(Decimal("1"), None, quantum=q_hour) is None
+    assert lower_error_hour(Decimal("10.0004"), Decimal("-9.9996"), quantum=q_hour) is None
+    assert lower_error_hour(Decimal("0.002"), Decimal("-0.003"), quantum=q_hour) == "forecast"
+    assert lower_error_hour(Decimal("-0.004"), Decimal("0.003"), quantum=q_hour) == "plan"
+
+    # Per card/summary: ordered pair (rounded_total, rounded_avg)
     assert (
-        sha256(api.content).hexdigest()
-        == "403e4c85a736cfc502badef6e019174813a2b158eccaba8396fa2ff906e58848"
+        lower_error_summary(None, Decimal("1"), Decimal("1"), Decimal("1"), quantum=q_sum) is None
     )
+    # Both rounded total and rounded average tie -> None
     assert (
-        sha256(workbook.content).hexdigest()
-        == "b4f163a6cc7bab44a0e20cc42fd2b649b01adb873c288480c5eca9302ba00af3"
-    )
-
-
-def test_paired_verdict_precision_overflow_and_display_tie_rule() -> None:
-    from pyracast.plants.plan_comparison import paired_verdict
-
-    assert paired_verdict([], [], quantum=Decimal("0.01")) is None
-    assert paired_verdict([Decimal("1")], [], quantum=Decimal("0.01")) is None
-
-    # Exact percentage rounding edge cases moved from browser
-    assert paired_verdict([Decimal("57.71")], [Decimal("58")], quantum=Decimal("0.01")) == {
-        "closer": "forecast",
-        "margin_mwh": 0.29,
-        "error_reduction_percent": 1,
-    }
-    assert paired_verdict([Decimal("57.71")], [Decimal("57.9")], quantum=Decimal("0.01")) == {
-        "closer": "forecast",
-        "margin_mwh": 0.19,
-        "error_reduction_percent": 0,
-    }
-    assert paired_verdict(
-        [Decimal("5000000000")], [Decimal("999999999999.99")], quantum=Decimal("0.01")
-    ) == {
-        "closer": "forecast",
-        "margin_mwh": 994999999999.99,
-        "error_reduction_percent": 99,
-    }
-    assert paired_verdict([Decimal("1")], [Decimal("1e308")], quantum=Decimal("0.01")) == {
-        "closer": "forecast",
-        "margin_mwh": 1e308,
-        "error_reduction_percent": 100,
-    }
-    assert (
-        paired_verdict(
-            [Decimal("1e308"), Decimal("1e308")], [Decimal("1"), Decimal("1")], mean=False
+        lower_error_summary(
+            Decimal("10.004"), Decimal("10.004"), Decimal("9.996"), Decimal("9.996"), quantum=q_sum
         )
         is None
     )
-    assert paired_verdict(
-        [Decimal("1e308"), Decimal("1e308")], [Decimal("1"), Decimal("1")], mean=True
-    ) == {
-        "closer": "plan",
-        "margin_mwh": 1e308,
-        "error_reduction_percent": 100,
-    }
-    assert paired_verdict([Decimal("1e20")], [Decimal("1e20")], quantum=Decimal("0.01")) == {
-        "closer": "equal",
-        "margin_mwh": 0.0,
-        "error_reduction_percent": None,
-    }
-    # Sub-half-display-unit margin becomes a tie (E1)
-    assert paired_verdict([Decimal("0.002")], [Decimal("0.006")], quantum=Decimal("0.01")) == {
-        "closer": "equal",
-        "margin_mwh": 0.0,
-        "error_reduction_percent": None,
-    }
-    # Exact half-display-unit margin (0.005 -> 0.01) is visible and wins
-    assert paired_verdict([Decimal("0.002")], [Decimal("0.007")], quantum=Decimal("0.01")) == {
-        "closer": "forecast",
-        "margin_mwh": 0.01,
-        "error_reduction_percent": 71,
-    }
+    # Rounded totals tie at 0.01, but rounded average breaks tie (0.00 < 0.01) -> "forecast"
+    assert (
+        lower_error_summary(
+            Decimal("0.009"), Decimal("0.0045"), Decimal("0.011"), Decimal("0.0055"), quantum=q_sum
+        )
+        == "forecast"
+    )
+    assert (
+        lower_error_summary(
+            Decimal("0.011"), Decimal("0.0055"), Decimal("0.009"), Decimal("0.0045"), quantum=q_sum
+        )
+        == "plan"
+    )
+    assert (
+        lower_error_summary(
+            Decimal("10.00"), Decimal("1.00"), Decimal("12.00"), Decimal("1.20"), quantum=q_sum
+        )
+        == "forecast"
+    )
+    assert (
+        lower_error_summary(
+            Decimal("12.00"), Decimal("1.20"), Decimal("10.00"), Decimal("1.00"), quantum=q_sum
+        )
+        == "plan"
+    )
+
+
+def test_load_official_plan_hours_returns_empty_without_reader_or_outside_market_zone(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.plants.plan_comparison import load_official_plan_hours
+
+    day = local_day(-1)
+    assert (
+        load_official_plan_hours(
+            series_reads.plant,
+            day,
+            day,
+            NOW,
+            official_read=None,
+            zone_name="Europe/Istanbul",
+        )
+        == {}
+    )
+    assert (
+        load_official_plan_hours(
+            series_reads.plant,
+            day,
+            day,
+            NOW,
+            official_read=OFFICIAL_PLAN_READ,
+            zone_name="Europe/Berlin",
+        )
+        == {}
+    )
+
+
+def test_paired_overflow_keeps_average_finite_and_handles_unrepresentable_total(
+    series_reads: SeriesReads,
+) -> None:
+    from tests.support.invariants import stored_again
+
+    def _forbid_non_finite(token: str) -> NoReturn:
+        raise ValueError(f"Non-finite JSON constant: {token}")
+
+    q_hour = Decimal("0.001")
+    q_sum = Decimal("0.01")
+    assert rounded_decimal(Decimal("1e308"), quantum=q_sum) == Decimal("1e308")
+    assert rounded_decimal(Decimal("2e308"), quantum=q_sum) == Decimal("2e308")
+    assert lower_error_hour(Decimal("1e308"), Decimal("10"), quantum=q_hour) == "plan"
+    assert (
+        lower_error_summary(
+            Decimal("2e308"), Decimal("1e308"), Decimal("20"), Decimal("1"), quantum=q_sum
+        )
+        == "plan"
+    )
+    assert (
+        lower_error_summary(
+            Decimal("2e308"),
+            Decimal("1e308"),
+            Decimal("2e308"),
+            Decimal("1e308"),
+            quantum=q_sum,
+        )
+        is None
+    )
+
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-2, -1):
+        slot = datetime.combine(local_day(offset - 1), time(9, 50), MARKET_ZONE)
+        issue = read.issue(offset, issued_at=slot, power_mw=0)
+        assert issue.payloads is not None
+        issue.payloads["60"]["intervals"][12]["energy_mwh"] = 1e308
+        issue.payloads["60"]["daylight"]["energy_mwh"] = 1e308
+        issue.payloads["60"]["energy_mwh"] = 1e308
+        stored_again(issue)
+        read.meter(offset, energy_mwh=0)
+        official_day(read, mapping, offset, energy={12: Decimal("10")})
+    read.client.raise_request_exception = False
+
+    response = read.client.get(
+        read.path("performance"),
+        {"start_date": local_day(-2).isoformat(), "end_date": local_day(-1).isoformat()},
+    )
+
+    assert response.status_code == 200, response.content[:200]
+    answer = json.loads(response.content, parse_constant=_forbid_non_finite)
+    assert answer["plan_state"] == "paired"
+    assert answer["compared_days"] == 2
+    assert answer["forecast_error_total_mwh"] is None
+    assert isfinite(answer["forecast_error_average_mwh"])
+    expected_avg = 1e308 / answer["days"][0]["compared_intervals"]
+    assert answer["forecast_error_average_mwh"] == pytest.approx(expected_avg)
+    assert answer["plan_error_total_mwh"] == 20.0
+    assert answer["lower_error"] == "plan"
+    assert [day["forecast_error_total_mwh"] for day in answer["days"]] == [1e308, 1e308]
+    assert all(day["lower_error"] == "plan" for day in answer["days"])

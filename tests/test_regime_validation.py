@@ -1135,7 +1135,7 @@ def test_seller_other_required_in_settings_without_blocking_initial_registration
     assert refused_correct.status_code == 400, refused_correct.content
     assert "seller_other" in refused_correct.json()["fields"]
 
-    # Adding a new row with seller="other" and missing seller_other is refused.
+    # Adding a new row with seller="other" and explicit null seller_other is refused.
     refused_add = client.post(
         regime_url,
         {
@@ -1144,6 +1144,7 @@ def test_seller_other_required_in_settings_without_blocking_initial_registration
             "first_day": day2,
             "licence_kind": "licensed",
             "seller": "other",
+            "seller_other": None,
         },
         content_type="application/json",
     )
@@ -1163,6 +1164,22 @@ def test_seller_other_required_in_settings_without_blocking_initial_registration
         content_type="application/json",
     )
     assert added_later.status_code == 200, added_later.content
+
+    # Adding a later row switching from seller="self" to seller="other" with omitted
+    # seller_other is refused.
+    refused_omitted = client.post(
+        regime_url,
+        {
+            "operation": "add",
+            "revision": 2,
+            "first_day": (today - timedelta(days=2)).isoformat(),
+            "licence_kind": "licensed",
+            "seller": "other",
+        },
+        content_type="application/json",
+    )
+    assert refused_omitted.status_code == 400, refused_omitted.content
+    assert "seller_other" in refused_omitted.json()["fields"]
 
     # First-declaration add via regime API (revision=None) also requires seller_other.
     undeclared_plant = submitted_plant(system)

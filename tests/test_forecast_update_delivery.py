@@ -19,6 +19,7 @@ from pyracast.accounts.operations import remove_workspace_member
 from pyracast.background.clock import Clock
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue_basis
+from pyracast.method_forecasts.issued_days import pinned_days
 from pyracast.notifications import jobs, update_assessment
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import (
@@ -544,9 +545,11 @@ def test_a_new_version_without_record_evidence_waits_from_commit(
     row.refresh_from_db()
     assert row.method_issue_version_id == updated.pk
     sent = (prior.pk, updated.pk)
-    bases = issue_basis.forecast_basis_by_key(facts.plant_id, [sent, (new.pk, updated.pk)])
-    assert set(bases) == {sent}
-    assert bases[sent]["limit_mw"] == 100
+    pinned = pinned_days(facts.plant_id, [sent, (new.pk, updated.pk), (999_999, None)])
+    assert set(pinned) == {sent}
+    basis = issue_basis.safe_forecast_basis(pinned[sent].issue, version=pinned[sent].version)
+    assert basis is not None
+    assert basis.limit_mw == 100
 
 
 def test_missing_evidence_of_a_complete_prior_day_blocks_automatic_replacement(

@@ -1,5 +1,4 @@
-from datetime import time, timedelta
-from decimal import Decimal
+from datetime import time
 from io import BytesIO
 from typing import Any
 
@@ -9,45 +8,42 @@ from django.test import Client
 from openpyxl import load_workbook
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.plants.models import ProductionObservation
+from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from tests.support.series_reads import (
     HOUR,
     SeriesReads,
     company_plan,
     local_day,
+    official_day,
+    official_mapping,
     plan_day_start,
     retrospective_plan_issue,
 )
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
-COST_FIELDS = {"plan_cost", "pyracast_cost", "savings", "currency"}
+RETIRED_COST_KEYS = {"plan_cost", "pyracast_cost", "savings", "currency", "financial_scenario"}
 
 
 @pytest.fixture
 def priced_plan(series_reads: SeriesReads) -> SeriesReads:
     read = series_reads
-    plan = company_plan(read, -1, {12: 18, 13: 2, 14: 0}, priced=True)
-    read.issue(-1, issued_at=plan.decision_at, power_mw=10)
-    read.issue(-1, issued_at=plan.decision_at + timedelta(minutes=1), power_mw=20)
+    company_plan(read, -1, {12: 18, 13: 2, 14: 0}, priced=True)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy={12: 18, 13: 2, 14: 0})
+    start = plan_day_start(read, -1)
+    read.issue(-1, issued_at=start - 12 * HOUR, power_mw=10)
+    read.issue(-1, issued_at=start - 11 * HOUR, power_mw=20)
     retrospective_plan_issue(read, -1, time(8, 50), power_mw=10)
     read.meter(-1, energy_mwh=8)
-    ProductionObservation.objects.filter(
-        plant=read.plant, starts_at=plan_day_start(read, -1) + 14 * HOUR
-    ).delete()
+    ProductionObservation.objects.filter(plant=read.plant, starts_at=start + 14 * HOUR).delete()
     return read
 
 
-@pytest.fixture(params=[("live", "company"), ("live", None), ("historical", "company")])
-def plan_query(request: pytest.FixtureRequest) -> dict[str, str]:
-    mode, source = request.param
+@pytest.fixture
+def comparison_query() -> dict[str, str]:
     day = local_day(-1).isoformat()
-    return {
-        "plan_mode": mode,
-        "start_date": day,
-        "end_date": day,
-        **({"plan_source": source} if source else {}),
-    }
+    return {"start_date": day, "end_date": day}
 
 
 @pytest.fixture
@@ -68,68 +64,46 @@ def _comparison(client: Client, read: SeriesReads, query: dict[str, str]) -> dic
     return body
 
 
-def _plan_rows(client: Client, read: SeriesReads, query: dict[str, str]) -> list[tuple[Any, ...]]:
+def _workbook_sheets(
+    client: Client, read: SeriesReads, query: dict[str, str]
+) -> dict[str, list[tuple[Any, ...]]]:
     response = client.get(read.path("performance/export"), query, headers={"Accept-Language": "en"})
     assert response.status_code == 200, response.content
     workbook = load_workbook(BytesIO(response.content))
-    sheet = "Plan simulation" if query["plan_mode"] == "historical" else "Submitted plan"
-    return list(workbook[sheet].values)
+    return {name: list(workbook[name].values) for name in workbook.sheetnames}
 
 
-def test_workspace_administrator_sees_modeled_plan_costs(
-    priced_plan: SeriesReads, plan_query: dict[str, str]
+def test_comparison_omits_modeled_costs_for_every_workspace_role(
+    priced_plan: SeriesReads, comparison_query: dict[str, str], viewer_client: Client
 ) -> None:
-    answer = _comparison(priced_plan.client, priced_plan, plan_query)
-    hours = answer["days"][0]["plan_comparison"]["hours"]
-    assert [
-        Decimal(hour["savings"]) if hour["savings"] is not None else None for hour in hours
-    ] == [
-        Decimal(80),
-        Decimal(4),
-        None,
-    ]
-    scenario = answer["plan_comparison"]["financial_scenario"]
-    assert (scenario["status"], scenario["currency"], Decimal(scenario["savings"])) == (
-        "available",
-        "TRY",
-        Decimal(84),
-    )
-    header, first, *_ = _plan_rows(priced_plan.client, priced_plan, plan_query)
-    assert header[-2:] == ("Estimated cost reduction", "Currency")
-    assert first[-2:] == (80, "TRY")
-
-
-def test_viewer_sees_plan_energy_and_errors_without_modeled_costs(
-    priced_plan: SeriesReads, plan_query: dict[str, str], viewer_client: Client
-) -> None:
-    viewer = _comparison(viewer_client, priced_plan, plan_query)
-    administrator = _comparison(priced_plan.client, priced_plan, plan_query)
+    viewer = _comparison(viewer_client, priced_plan, comparison_query)
+    administrator = _comparison(priced_plan.client, priced_plan, comparison_query)
     for answer in (viewer, administrator):
         del answer["evaluated_at"]
-    viewer_hours = viewer["days"][0]["plan_comparison"]["hours"]
-    assert [{key: hour[key] for key in COST_FIELDS} for hour in viewer_hours] == [
-        dict.fromkeys(COST_FIELDS)
-    ] * 3
-    assert viewer["plan_comparison"]["financial_scenario"] is None
-    assert viewer["plan_comparison"]["forecast_hourly_error_sum_mwh"] == 4.0
-    assert viewer["plan_comparison"]["plan_hourly_error_sum_mwh"] == 16.0
-    for answer in (viewer, administrator):
-        del answer["plan_comparison"]["financial_scenario"]
-        for hour in answer["days"][0]["plan_comparison"]["hours"]:
-            for key in COST_FIELDS:
-                del hour[key]
     assert viewer == administrator
+    assert administrator["plan_state"] == "paired"
+    assert administrator["forecast_error_total_mwh"] is not None
+    assert administrator["plan_error_total_mwh"] is not None
+    raw = str(administrator)
+    for retired in RETIRED_COST_KEYS:
+        assert retired not in raw
+    assert "TRY" not in raw
 
 
-def test_viewer_plan_export_omits_modeled_costs(
-    priced_plan: SeriesReads, plan_query: dict[str, str], viewer_client: Client
+def test_comparison_export_is_identical_across_roles_and_omits_costs(
+    priced_plan: SeriesReads, comparison_query: dict[str, str], viewer_client: Client
 ) -> None:
-    viewer = _plan_rows(viewer_client, priced_plan, plan_query)
-    administrator = _plan_rows(priced_plan.client, priced_plan, plan_query)
-    assert "Estimated cost reduction" not in viewer[0]
-    assert "Currency" not in viewer[0]
-    assert all(80 not in row and "TRY" not in row for row in viewer)
-    assert viewer == [row[:-2] for row in administrator]
+    viewer = _workbook_sheets(viewer_client, priced_plan, comparison_query)
+    administrator = _workbook_sheets(priced_plan.client, priced_plan, comparison_query)
+    assert list(administrator) == ["Days", "Hours"]
+    assert viewer == administrator
+    for rows in administrator.values():
+        assert all(
+            "Estimated cost reduction" not in str(row)
+            and "Currency" not in str(row)
+            and "TRY" not in str(row)
+            for row in rows
+        )
 
 
 def test_platform_administrator_needs_membership_for_comparison_and_export(
@@ -138,5 +112,5 @@ def test_platform_administrator_needs_membership_for_comparison_and_export(
     client = Client()
     client.force_login(priced_plan.system.admin)
     for endpoint in ("performance", "performance/export"):
-        response = client.get(priced_plan.path(endpoint), {"plan_source": "company"})
+        response = client.get(priced_plan.path(endpoint))
         assert (response.status_code, response.json()["code"]) == (403, "membership_required")

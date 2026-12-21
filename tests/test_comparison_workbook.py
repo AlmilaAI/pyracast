@@ -23,9 +23,8 @@ from pyracast.metering.models import (
     OfficialScheduleUnit,
 )
 from pyracast.metering.official_schedules import official_schedule_hours, production_plant_code
-from pyracast.plants.compared_hours import DisplayedComparedHour
 from pyracast.plants.comparison_workbook import comparison_workbook
-from pyracast.plants.display_units import display_units_for
+from pyracast.plants.display_units import DisplayUnits, display_units_for
 from pyracast.plants.models import (
     LicenceKind,
     MeasurementBasis,
@@ -33,6 +32,7 @@ from pyracast.plants.models import (
     RegimeOrigin,
     SellerKind,
 )
+from pyracast.plants.performance import ComparedDay, ComparedInterval, ComparisonResult
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
@@ -65,6 +65,84 @@ PRIVATE_MARKERS = (
     "dispatch-sheet-1",
     *(str(i) * 64 for i in (1, 2, 4, 5)),
 )
+
+
+def _synthetic_result(
+    *,
+    day: date,
+    timezone_name: str,
+    plant_name: str = "Hill",
+    interval_minutes: int = 60,
+    hours: tuple[ComparedInterval, ...],
+    forecast_slot_at: datetime | None,
+    units: DisplayUnits | None = None,
+) -> ComparisonResult:
+    display = units or display_units_for(20.0, "licensed")
+    scored = [h for h in hours if h.scored and h.forecast_error_mwh is not None]
+    fc_total = (
+        sum(
+            (abs(h.forecast_error_mwh) for h in scored if h.forecast_error_mwh is not None),
+            Decimal(0),
+        )
+        if scored
+        else None
+    )
+    fc_avg = (fc_total / Decimal(len(scored))) if fc_total is not None else None
+    compared_day = ComparedDay(
+        date=day,
+        reason=None,
+        forecast_slot_at=forecast_slot_at,
+        provisional_production="none",
+        plan_state="none",
+        compared_intervals=len(scored),
+        forecast_error_total_mwh=fc_total,
+        forecast_error_average_mwh=fc_avg,
+        plan_error_total_mwh=None,
+        plan_error_average_mwh=None,
+        lower_error=None,
+        hours=hours,
+    )
+    return ComparisonResult(
+        tenant_id=1,
+        workspace_name="Delta",
+        region_id=11,
+        plant_id=11,
+        plant_name=plant_name,
+        configuration_id=1,
+        timezone=timezone_name,
+        start_date=day,
+        end_date=day,
+        evaluated_at=NOW,
+        forecast_times=(),
+        forecast_time=None,
+        comparison_interval_minutes=interval_minutes,
+        requested_days=1,
+        compared_days=1 if scored else 0,
+        compared_intervals=len(scored),
+        plan_state="none",
+        all_provisional=False,
+        forecast_error_total_mwh=fc_total,
+        forecast_error_average_mwh=fc_avg,
+        plan_error_total_mwh=None,
+        plan_error_average_mwh=None,
+        lower_error=None,
+        display_units=display,
+        days=(compared_day,),
+    )
+
+
+def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
+    return list(sheet.values)
+
+
+def _days_table(sheet: Worksheet) -> tuple[int, tuple[Any, ...], list[tuple[Any, ...]]]:
+    all_rows = _rows(sheet)
+    header_idx = next(
+        idx for idx, row in enumerate(all_rows) if row and row[0] in ("Date", "Tarih")
+    )
+    header = all_rows[header_idx]
+    body = [row for row in all_rows[header_idx + 1 :] if row and row[0] is not None]
+    return header_idx + 1, header, body
 
 
 @pytest.fixture(params=["MWh", "kWh"])
@@ -168,8 +246,8 @@ def test_equal_meter_and_plan_publications_keep_customer_answers(
         results = []
         for user in (read.system.member, User.objects.get(username="plan-reader")):
             read.client.force_login(user)
+            body = _market_read(read, endpoint, language)
             if endpoint == "production":
-                body = _market_read(read, endpoint, language)
                 intervals = json.loads(body)["intervals"]
                 assert len(intervals) == 24
                 for row in intervals:
@@ -183,22 +261,14 @@ def test_equal_meter_and_plan_publications_keep_customer_answers(
                             "provisional": True,
                         }
                     ]
-                results.append(body)
             else:
-                for source in ("first_kgup", "company"):
-                    body = _market_read(
-                        read, endpoint, language, plan_mode="live", plan_source=source
-                    )
-                    result = json.loads(body)
-                    assert result["display_units"]["energy"] == unit
-                    plan = result["days"][0]["plan_comparison"]
-                    assert plan["source"] == source
-                    assert plan["hours"]
-                    assert {"retrieved_at", "source_version"}.isdisjoint(plan)
-                    assert (result["plan_comparison"]["financial_scenario"] is None) == (
-                        user != read.system.member
-                    )
-                    results.append(body)
+                result = json.loads(body)
+                assert result["display_units"]["energy"] == unit
+                assert result["plan_state"] == "paired"
+                assert result["days"][0]["hours"]
+                assert "retrieved_at" not in str(result)
+                assert "financial_scenario" not in str(result)
+            results.append(body)
         answers.append(results)
     assert answers[0] == answers[1]
 
@@ -211,9 +281,7 @@ def _report_contents(
         for row in sheet:
             for cell in row:
                 assert cell.value not in wall_times
-                if cell.comment:
-                    for stamp in wall_times:
-                        assert stamp.strftime("%H:%M") not in cell.comment.text
+                assert cell.comment is None
     with ZipFile(BytesIO(data)) as archive:
         xml = b"\n".join(archive.read(path) for path in archive.namelist()).decode()
         for marker in (
@@ -228,7 +296,7 @@ def _report_contents(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_export_keeps_decision_and_forecast_times_only(
+def test_export_keeps_only_two_sheets_and_never_leaks_private_timestamps(
     market_day: tuple[SeriesReads, str], language: str
 ) -> None:
     read, unit = market_day
@@ -239,171 +307,71 @@ def test_export_keeps_decision_and_forecast_times_only(
         reports = []
         for user in (read.system.member, User.objects.get(username="plan-reader")):
             read.client.force_login(user)
-            for mode, source in (
-                ("live", "first_kgup"),
-                ("historical", "first_kgup"),
-                ("automatic", "first_kgup"),
-                ("live", "company"),
-            ):
-                data = _market_read(
-                    read, "performance/export", language, plan_mode=mode, plan_source=source
+            data = _market_read(read, "performance/export", language)
+            workbook = load_workbook(BytesIO(data))
+            try:
+                reports.append(_report_contents(workbook, data, private_times))
+                expected_sheets = ["Günler", "Saatler"] if language == "tr" else ["Days", "Hours"]
+                assert workbook.sheetnames == expected_sheets
+                days_sheet, hours_sheet = workbook.worksheets
+                assert "ComparisonDays" in days_sheet.tables
+                assert "ComparisonIntervals" in hours_sheet.tables
+                headers = [str(cell.value or "") for cell in hours_sheet[1]]
+                kgup_col = headers.index(f"KGÜP ({unit})")
+                scale = 1000 if unit == "kWh" else 1
+                noon_row = next(
+                    row
+                    for row in hours_sheet.iter_rows(min_row=2, values_only=True)
+                    if row[0] == datetime.combine(local_day(-1), time(12))
                 )
-                workbook = load_workbook(BytesIO(data))
-                try:
-                    reports.append(_report_contents(workbook, data, private_times))
-                    assert "ForecastBasis" in workbook.worksheets[-1].tables
-                    if mode == "automatic":
-                        assert len(workbook.worksheets) == 3
-                        continue
-                    daily, hourly, sheet, _basis = workbook.worksheets
-                    assert daily.max_row > 1
-                    assert hourly.max_row > 1
-                    if source == "company":
-                        assert sheet.max_column == (9 if user == read.system.member else 7)
-                        continue
-                    assert sheet.max_column == 7
-                    assert sheet.tables["PlantPlanComparison"].ref == "A1:G25"
-                    day = local_day(-2)
-                    assert sheet["F14"].value == datetime.combine(day, time(12))
-                    assert sheet["G14"].value == datetime.combine(
-                        day, time(10 if mode == "historical" else 11)
-                    )
-                    if mode == "historical":
-                        assert sheet["G2"].comment is not None
-                    assert f"({unit})" in sheet["B1"].value
-                    scale = 1000 if unit == "kWh" else 1
-                    assert sheet["B14"].value == 12 * scale
-                finally:
-                    workbook.close()
+                assert noon_row[kgup_col] == 12 * scale
+            finally:
+                workbook.close()
         exports.append(reports)
     assert exports[0] == exports[1]
 
 
-def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
-    return list(sheet.values)
-
-
-def test_unlicensed_basis_keeps_fractional_kw_in_numeric_cells() -> None:
+def test_unlicensed_kwh_workbook_scales_full_precision_decimal_cells() -> None:
     day = NOW.date()
-    content = comparison_workbook(
-        {
-            "tenant_id": 1,
-            "workspace_name": "Delta",
-            "region_id": 11,
-            "plant_name": "Hill",
-            "timezone": "UTC",
-            "start_date": day,
-            "end_date": day,
-            "comparison_interval_minutes": 60,
-            "display_units": display_units_for(0.5086, "unlicensed"),
-            "days": [
-                {
-                    "date": day,
-                    "forecast_id": 1,
-                    "forecast_slot_at": NOW,
-                    "forecast_basis": {
-                        "panel_capacity_mwp": 0.5086,
-                        "limit_mw": 0.5005,
-                        "limit_kind": "export_limit",
-                        "measurement_basis": "net_export",
-                        "history_from": None,
-                        "history_through": None,
-                        "meter_days": None,
-                        "simulated": False,
-                    },
-                    "measured_energy_mwh": None,
-                    "predicted_energy_mwh": 0.25,
-                    "error_mwh": None,
-                    "hours": [DisplayedComparedHour(NOW, NOW + HOUR, None, 0.25, None, False)],
-                }
-            ],
-        }
+    start = datetime.combine(day, time(10), tzinfo=UTC)
+    units = display_units_for(0.5086, "unlicensed")
+    result = _synthetic_result(
+        day=day,
+        timezone_name="UTC",
+        units=units,
+        forecast_slot_at=NOW,
+        hours=(
+            ComparedInterval(
+                start=start,
+                end=start + HOUR,
+                actual_energy_mwh=Decimal("0.2004"),
+                forecast_energy_mwh=Decimal("0.2508"),
+                planned_energy_mwh=None,
+                forecast_error_mwh=Decimal("0.0504"),
+                plan_error_mwh=None,
+                lower_error=None,
+                provisional_production=False,
+                outage=False,
+                scored=True,
+            ),
+        ),
     )
-    basis = _rows(load_workbook(BytesIO(content)).worksheets[-1])
-    assert basis[6][4:6] == ("Panel capacity (kWp)", "Power limit (kW)")
-    assert basis[7][4:6] == (508.6, 500.5)
+    wb = load_workbook(BytesIO(comparison_workbook(result)))
+    try:
+        assert wb.sheetnames == ["Days", "Hours"]
+        days_sheet, hours_sheet = wb.worksheets
+        assert days_sheet["B5"].value == "kWh"
+        assert hours_sheet["C2"].value == pytest.approx(200.4)
+        assert hours_sheet["D2"].value == pytest.approx(250.8)
+        assert hours_sheet["E2"].value == pytest.approx(50.4)
+        assert hours_sheet["C2"].number_format == units.excel_hourly_format
+    finally:
+        wb.close()
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_first_kgup_and_company_keep_their_labels_values_and_access_in_comparison_exports(
-    series_reads: SeriesReads, language: str
-) -> None:
-    read = series_reads
-    target = local_day(-1)
-    read.issue(-1, issued_at=plan_day_start(read, -1) - 13 * HOUR, power_mw=9)
-    read.meter(-1, 8)
-    official_day(read, official_mapping(read, MeasurementBasis.NET_EXPORT), -1, energy={12: 12})
-    company_plan(read, -1, {12: 14}, priced=True)
-    viewer = User.objects.create_user("comparison-reader")
-    Membership.objects.create(tenant=read.system.tenant, user=viewer)
-    client = Client()
-    client.force_login(viewer)
-    headers = {"Accept-Language": language}
-    noon = datetime.combine(target, time(12))
-    dates = {"start_date": target.isoformat(), "end_date": target.isoformat()}
-
-    answer = client.get(read.path("performance"), dates, headers=headers)
-    assert answer.status_code == 200, answer.content
-    assert answer.json()["plan_comparison"]["source"] == "first_kgup"
-
-    for source, planned_mwh, title, heading in (
-        (
-            "first_kgup",
-            12,
-            "\u0130lk KGÜP" if language == "tr" else "First KGÜP",
-            "\u0130lk KGÜP (MWh)" if language == "tr" else "First KGÜP (MWh)",
-        ),
-        (
-            "company",
-            14,
-            "Bildirilen plan" if language == "tr" else "Submitted plan",
-            "Santral plan\u0131 (MWh)" if language == "tr" else "Plant plan (MWh)",
-        ),
-    ):
-        query = dates | {"plan_mode": "live", "plan_source": source}
-        answer = client.get(read.path("performance"), query, headers=headers)
-        assert answer.status_code == 200, answer.content
-        comparison = answer.json()
-        [day] = comparison["days"]
-        assert comparison["plan_comparison"]["source"] == day["plan_comparison"]["source"] == source
-        [hour] = [
-            row
-            for row in day["plan_comparison"]["hours"]
-            if datetime.fromisoformat(row["start"]).astimezone(ZONE).hour == noon.hour
-        ]
-        assert (
-            hour["planned_energy_mwh"],
-            hour["actual_energy_mwh"],
-            hour["forecast_energy_mwh"],
-        ) == (
-            planned_mwh,
-            8,
-            9,
-        )
-        assert (hour["plan_cost"], hour["pyracast_cost"], hour["savings"], hour["currency"]) == (
-            None,
-            None,
-            None,
-            None,
-        )
-
-        response = client.get(read.path("performance/export"), query, headers=headers)
-        assert response.status_code == 200, response.content
-        workbook = load_workbook(BytesIO(response.content))
-        try:
-            sheet = workbook[title]
-            assert sheet["B1"].value == heading
-            [row] = [row for row in _rows(sheet)[1:] if row[0] == noon]
-            assert row[1:5] == (planned_mwh, 8, 9, planned_mwh - 9)
-            assert sheet.max_column == 7
-        finally:
-            workbook.close()
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("language", ["en", "tr"])
-def test_automatic_workbook_exports_both_measures_and_hourly_values(
+def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
     series_reads: SeriesReads, language: str
 ) -> None:
     read = series_reads
@@ -411,15 +379,13 @@ def test_automatic_workbook_exports_both_measures_and_hourly_values(
     incomplete_day = local_day(-1)
     slot = datetime.combine(local_day(-4), time(8, 50), ZONE)
     closest_power_mw = 2
-    fallback_power_mw = 5
     meter_hour_mwh = 1
     planned_hour_mwh = Decimal(3)
-    fallback_slot = slot + timedelta(days=2, hours=1)
     read.issue(-3, issued_at=slot, power_mw=closest_power_mw)
     read.issue(-3, issued_at=slot + timedelta(hours=1), power_mw=6)
     read.issue(-2, issued_at=slot + timedelta(days=1), power_mw=4)
     read.issue(-1, issued_at=slot + timedelta(days=2), power_mw=2)
-    read.issue(-1, issued_at=fallback_slot, power_mw=fallback_power_mw)
+    read.issue(-1, issued_at=slot + timedelta(days=2, hours=1), power_mw=5)
     for offset in (-3, -2, -1):
         read.meter(offset, energy_mwh=meter_hour_mwh)
     gap = datetime.combine(incomplete_day, time(12), ZONE)
@@ -441,276 +407,111 @@ def test_automatic_workbook_exports_both_measures_and_hourly_values(
 
     response = read.client.get(
         read.path("performance/export"),
-        {
-            "start_date": target.isoformat(),
-            "end_date": incomplete_day.isoformat(),
-            "plan_mode": "automatic",
-        },
+        {"start_date": target.isoformat(), "end_date": incomplete_day.isoformat()},
         headers={"Accept-Language": language},
     )
     assert response.status_code == 200, response.content
-    daily, hourly, _basis = load_workbook(BytesIO(response.content)).worksheets
-    reference = slot.replace(tzinfo=None)
-    daylight_hours = 11
-    measured_mwh = 24 * meter_hour_mwh
-    closest_mwh = daylight_hours * closest_power_mw
-    daily_rows = _rows(daily)[1:]
-    [incomplete_row] = [row for row in daily_rows if row[0].date() == incomplete_day]
-    target_hours = [row for row in _rows(hourly)[1:] if row[0].date() == target]
-    if language == "tr":
-        date_heading, start, end, actual, plan_heading, difference, reference_heading = (
-            "Tarih",
-            "Başlang\u0131ç",
-            "Bitiş",
-            "Gerçekleşen (MWh)",
-            "Santral plan\u0131 (KGÜP), MWh",
-            "Pyracast \u2212 gerçekleşen (MWh)",
-            "Tahmin saati",
-        )
-    else:
-        date_heading, start, end, actual, plan_heading, difference, reference_heading = (
-            "Date",
-            "Start",
-            "End",
-            "Actual (MWh)",
-            "Plant plan (KGÜP), MWh",
-            "Pyracast \u2212 actual (MWh)",
-            "Forecast time",
-        )
-    columns = (actual, "Pyracast (MWh)", plan_heading)
-    plan_difference, forecast_error, plan_error, hours, provisional = (
-        (
-            "Plan \u2212 gerçekleşen (MWh)",
-            "Pyracast ortalama saatlik hata (MW)",
-            "Santral plan\u0131 ortalama saatlik hata (MW)",
-            "Karş\u0131laşt\u0131r\u0131lan saat",
-            "Geçici",
-        )
-        if language == "tr"
-        else (
-            "Plan \u2212 actual (MWh)",
-            "Pyracast average hourly error (MW)",
-            "Plant plan average hourly error (MW)",
-            "Hours compared",
-            "Provisional",
-        )
-    )
-    assert _rows(daily)[0] == (
-        date_heading,
-        *columns,
-        difference,
-        plan_difference,
-        forecast_error,
-        plan_error,
-        hours,
-        provisional,
-        reference_heading,
-    )
-    assert _rows(hourly)[0] == (
-        start,
-        end,
-        *columns,
-        difference,
-        plan_difference,
-        provisional,
-        reference_heading,
-    )
-    assert daily["B2"].number_format == "#,##0.00"
-    assert hourly["C2"].number_format == "#,##0.000"
-    assert daily_rows[0] == (
-        datetime.combine(target, time.min),
-        measured_mwh,
-        closest_mwh,
-        None,
-        closest_mwh - measured_mwh,
-        None,
-        1,
-        2,
-        1,
-        None,
-        reference,
-    )
-    assert incomplete_row == (
-        datetime.combine(incomplete_day, time.min),
-        None,
-        daylight_hours * fallback_power_mw,
-        None,
-        None,
-        None,
-        4,
-        None,
-        10,
-        None,
-        fallback_slot.replace(tzinfo=None),
-    )
-    assert [row[3] for row in target_hours] == [closest_power_mw] * daylight_hours
-    assert [(row[0], row[4]) for row in target_hours if row[4] is not None] == [
-        (noon, planned_hour_mwh)
-    ]
-    assert [row[-1] for row in target_hours] == [reference] * daylight_hours
-    [noon_row] = [row for row in target_hours if row[0] == noon]
-    assert noon_row[5:8] == (1, 2, None)
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("historical", [False, True])
-def test_imported_schedule_exports_only_its_selected_comparison(
-    series_reads: SeriesReads, historical: bool
-) -> None:
-    read = series_reads
-    day = local_day(-1)
-    decision = datetime.combine(local_day(-2), time(12), ZONE)
-    start = datetime.combine(day, time(12), ZONE)
-    forecast = decision - timedelta(hours=2)
-    read.issue(-1, issued_at=forecast, slot_at=forecast, power_mw=9)
-    if historical:
-        retrospective_plan_issue(read, -1, time(8, 50), power_mw=6)
-    read.meter(-1, 8)
-    response = read.client.post(
-        read.path("production-plan"),
-        {
-            "plans": [
-                {
-                    "target_date": day.isoformat(),
-                    "decision_at": decision.isoformat(),
-                    "measurement_basis": "net_export",
-                    "source_version": "desk-1",
-                    "hours": [
-                        {
-                            "starts_at": start.isoformat(),
-                            "energy_mwh": "12",
-                            "shortfall_cost_per_mwh": "10",
-                            "surplus_cost_per_mwh": "4",
-                            "currency": "TRY",
-                        }
-                    ],
-                }
-            ]
-        },
-        content_type="application/json",
-    )
-    assert response.status_code == 200, response.content
-    response = read.client.get(
-        read.path("performance/export"),
-        {"plan_mode": "historical" if historical else "live"},
-        headers={"Accept-Language": "en"},
-    )
-    assert response.status_code == 200
-    workbook = load_workbook(BytesIO(response.content))
-    sheet = workbook["Plan simulation" if historical else "Submitted plan"]
-    [header, row] = _rows(sheet)
-    assert header[3] == ("Simulated forecast (MWh)" if historical else "Pyracast (MWh)")
-    assert row[:6] == (
-        start.replace(tzinfo=None),
-        12,
-        8,
-        6 if historical else 9,
-        2 if historical else 3,
-        decision.replace(tzinfo=None),
-    )
-    assert row[-2:] == (32 if historical else 30, "TRY")
-    assert sheet["H2"].data_type == "n"
-    assert sheet.tables["PlantPlanComparison"].ref == "A1:I2"
-    if historical:
-        note = sheet["G2"].comment
-        assert note is not None
-        assert "Uses plant settings approved after the forecast time." in note.text
-    else:
-        assert sheet["G2"].comment is None
-
-
-@pytest.mark.django_db(transaction=True)
-def test_unpriced_plan_export_distinguishes_simulated_and_unavailable_forecasts(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    retrospective_plan_issue(read, -2, time(8, 50), power_mw=6, assumed=False)
-    days = (local_day(-2), local_day(-1))
-    plans = [
-        {
-            "target_date": day.isoformat(),
-            "decision_at": datetime.combine(day - timedelta(days=1), time(12), ZONE).isoformat(),
-            "measurement_basis": "net_export",
-            "source_version": "desk-1",
-            "hours": [
-                {"starts_at": datetime.combine(day, time(12), ZONE).isoformat(), "energy_mwh": 10}
-            ],
-        }
-        for day in days
-    ]
-    imported = read.client.post(
-        read.path("production-plan"), {"plans": plans}, content_type="application/json"
-    )
-    assert imported.status_code == 200, imported.content
-    response = read.client.get(
-        read.path("performance/export"),
-        {
-            "plan_mode": "historical",
-            "start_date": days[0].isoformat(),
-            "end_date": days[1].isoformat(),
-        },
-        headers={"Accept-Language": "en"},
-    )
-    assert response.status_code == 200, response.content
-    sheet = load_workbook(BytesIO(response.content))["Plan simulation"]
-    assert sheet.tables["PlantPlanComparison"].ref == "A1:G3"
-    assert sheet["D2"].value == 6
-    assert sheet["G2"].comment is not None
-    assert "Simulation calculated on" in sheet["G2"].comment.text
-    assert "settings approved after" not in sheet["G2"].comment.text
-    assert sheet["D3"].value is None
-    assert sheet["G3"].value is None
-    assert sheet["G3"].comment is None
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(
-    ("language", "titles", "labels", "kind"),
-    [
-        (
-            "en",
-            ("Daily comparison", "Hourly comparison"),
-            (
-                "Date",
-                "Start",
-                "End",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast \u2212 actual (MWh)",
-                "Forecast time",
-            ),
-            "comparison",
-        ),
-        (
-            "tr",
-            ("Günlük karş\u0131laşt\u0131rma", "Saatlik karş\u0131laşt\u0131rma"),
-            (
+    wb = load_workbook(BytesIO(response.content))
+    try:
+        expected_sheets = ["Günler", "Saatler"] if language == "tr" else ["Days", "Hours"]
+        assert wb.sheetnames == expected_sheets
+        daily, hourly = wb.worksheets
+        header_row_num, day_header, daily_rows = _days_table(daily)
+        if language == "tr":
+            expected_day_headers = (
                 "Tarih",
+                "Tahmin saati",
+                "Karş\u0131laşt\u0131r\u0131lan saat",
+                "Pyracast hata (MWh)",
+                "KGÜP hata (MWh)",
+                "Geçici",
+                "Durum",
+            )
+            expected_hour_headers = (
                 "Başlang\u0131ç",
                 "Bitiş",
                 "Gerçekleşen (MWh)",
                 "Pyracast (MWh)",
                 "Pyracast \u2212 gerçekleşen (MWh)",
+                "KGÜP (MWh)",
+                "KGÜP \u2212 gerçekleşen (MWh)",
+                "Kesinti",
+                "Geçici",
                 "Tahmin saati",
-            ),
-            "karsilastirma",
-        ),
+            )
+        else:
+            expected_day_headers = (
+                "Date",
+                "Forecast time",
+                "Compared hours",
+                "Pyracast error (MWh)",
+                "KGÜP error (MWh)",
+                "Provisional",
+                "Status",
+            )
+            expected_hour_headers = (
+                "Start",
+                "End",
+                "Actual (MWh)",
+                "Pyracast (MWh)",
+                "Pyracast \u2212 actual (MWh)",
+                "KGÜP (MWh)",
+                "KGÜP \u2212 actual (MWh)",
+                "Outage",
+                "Provisional",
+                "Forecast time",
+            )
+        assert day_header == expected_day_headers
+        assert _rows(hourly)[0] == expected_hour_headers
+        assert daily.cell(header_row_num + 1, 4).number_format == "#,##0.00"
+        assert hourly["C2"].number_format == "#,##0.000"
+        assert daily.freeze_panes == f"A{header_row_num + 1}"
+        assert hourly.freeze_panes == "A2"
+
+        # Target day (-3) is paired only on noon (1h): fc 2 vs actual 1 => err 1, KGÜP 3 => err 2
+        assert daily_rows[0] == (
+            datetime.combine(target, time.min),
+            slot.replace(tzinfo=None),
+            1,
+            1,
+            2,
+            None,
+            None,
+        )
+        # Day -1 has a meter gap at 12:00 -> 10 compared hours, closest is 08:50 (err 10)
+        assert daily_rows[2][0] == datetime.combine(incomplete_day, time.min)
+        assert daily_rows[2][2] == 10
+        assert daily_rows[2][3] == 10
+        assert daily_rows[2][4] is None
+        assert daily_rows[2][6] is None
+
+        target_hours = [row for row in _rows(hourly)[1:] if row[0].date() == target]
+        [noon_row] = [row for row in target_hours if row[0] == noon]
+        assert noon_row[:7] == (noon, noon + HOUR, 1, 2, 1, 3, 2)
+    finally:
+        wb.close()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("language", "titles", "kind"),
+    [
+        ("en", ["Days", "Hours"], "comparison"),
+        ("tr", ["Günler", "Saatler"], "karsilastirma"),
     ],
 )
 def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     series_reads: SeriesReads,
     language: str,
-    titles: tuple[str, str],
-    labels: tuple[str, str, str, str, str, str, str],
+    titles: list[str],
     kind: str,
     tmp_path: Path,
 ) -> None:
     read = series_reads
-    plant_name = "=1+1 Çam"
-    read.plant.name = plant_name
+    read.plant.name = "=1+1 Çam"
     read.plant.save(update_fields=["name"])
     slot = datetime.combine(local_day(-3), time(8, 50), ZONE)
-    read.issue(-2, slot_at=slot, issued_at=slot, power_mw=8, missing_hour_energy=12)
+    read.issue(-2, slot_at=slot, issued_at=slot, power_mw=8)
     late_slot = slot.replace(hour=9)
     read.issue(-2, slot_at=late_slot, issued_at=late_slot, power_mw=2)
     read.meter(-2, 4, by_hour={12: 0, 13: 10})
@@ -742,61 +543,43 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     file = tmp_path / f"comparison-{language}.xlsx"
     file.write_bytes(response.content)
     workbook = load_workbook(file)
-    assert workbook.sheetnames == [
-        *titles,
-        "Forecast basis" if language == "en" else "Tahmin temeli",
-    ]
-    daily, hourly, _basis = workbook.worksheets
-    assert daily.freeze_panes == hourly.freeze_panes == "A2"
-    assert daily.tables["DailyComparison"].ref == "A1:E4"
-    hour_count = len(day["hours"]) + len(estimated["hours"])
-    assert hourly.tables["HourlyComparison"].ref == f"A1:F{hour_count + 1}"
-    assert daily["A2"].is_date
-    assert daily["E2"].is_date
-    assert daily["E3"].is_date
-    assert hourly["A2"].is_date
-    assert daily["B2"].data_type == daily["C2"].data_type == "n"
-    assert daily["B2"].number_format == "#,##0.00"
-    date_label, start, end, *measures = labels
-    header, first, populated, blank = _rows(daily)
-    assert header == (date_label, *measures)
-    assert populated == (
-        datetime.combine(local_day(-2), time.min),
-        day["measured_energy_mwh"],
-        day["predicted_energy_mwh"],
-        day["error_mwh"],
-        slot.replace(tzinfo=None),
-    )
-    assert estimated["status"] == "matched"
-    assert first == (
-        datetime.combine(local_day(-3), time.min),
-        estimated["measured_energy_mwh"],
-        estimated["predicted_energy_mwh"],
-        estimated["error_mwh"],
-        archived_slot,
-    )
-    assert missing["reason"] == "production_not_in_yet"
-    assert blank[0] == datetime.combine(local_day(-1), time.min)
-    assert blank[1:] == (None,) * 4
-    header, *hours = _rows(hourly)
-    assert header == (start, end, *measures)
-    estimate_hours = hours[: len(estimated["hours"])]
-    issued_hours = hours[len(estimate_hours) :]
-    for row, expected in zip(issued_hours, day["hours"], strict=True):
-        assert row == (
-            datetime.fromisoformat(expected["start"]).astimezone(ZONE).replace(tzinfo=None),
-            datetime.fromisoformat(expected["end"]).astimezone(ZONE).replace(tzinfo=None),
-            expected["measured_energy_mwh"],
-            expected["predicted_energy_mwh"],
-            expected["error_mwh"],
-            slot.replace(tzinfo=None),
+    try:
+        assert workbook.sheetnames == titles
+        daily, hourly = workbook.worksheets
+        header_row_num, _day_header, daily_rows = _days_table(daily)
+        assert daily.freeze_panes == f"A{header_row_num + 1}"
+        assert hourly.freeze_panes == "A2"
+        assert "ComparisonDays" in daily.tables
+        assert "ComparisonIntervals" in hourly.tables
+        assert daily["B2"].data_type == "s"
+        assert daily["B2"].value == f"=1+1 Çam (#{read.plant.region_id})"
+        assert daily["B6"].value == "08:50"
+        assert isinstance(daily.cell(header_row_num + 1, 1).value, datetime)
+        assert isinstance(daily.cell(header_row_num + 1, 2).value, datetime)
+        assert hourly["A2"].is_date
+
+        first_row, second_row, third_row = daily_rows
+        assert first_row[0] == datetime.combine(local_day(-3), time.min)
+        assert first_row[1] == archived_slot
+        assert first_row[2] == estimated["compared_intervals"]
+        assert first_row[3] == pytest.approx(estimated["forecast_error_total_mwh"])
+        assert second_row[0] == datetime.combine(local_day(-2), time.min)
+        assert second_row[1] == slot.replace(tzinfo=None)
+        assert second_row[2] == day["compared_intervals"]
+        assert second_row[3] == pytest.approx(day["forecast_error_total_mwh"])
+        assert missing["reason"] == "production_not_in_yet"
+        assert third_row[0] == datetime.combine(local_day(-1), time.min)
+        assert third_row[2] == 0
+        assert third_row[3] is None
+        assert third_row[-1] == (
+            "Üretim henüz gelmedi" if language == "tr" else "Production not in yet"
         )
-    assert any(row[2:5] == (0, None, None) for row in hours)
-    assert any(row[4] == -2 for row in hours)
-    assert all(row[5] == archived_slot for row in estimate_hours)
-    assert [row[3] for row in estimate_hours] == [
-        hour["predicted_energy_mwh"] for hour in estimated["hours"]
-    ]
+
+        hours = _rows(hourly)[1:]
+        assert len(hours) == len(estimated["hours"]) + len(day["hours"])
+        assert any(row[4] == -2 for row in hours)
+    finally:
+        workbook.close()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -818,12 +601,16 @@ def test_viewer_can_export_the_full_past_year_and_other_tenants_cannot(
     )
     assert response.status_code == 200
     workbook = load_workbook(BytesIO(response.content))
-    daily, hourly, _basis = workbook.worksheets
-    assert daily.max_row == 366
-    assert daily["A2"].value == datetime.combine(local_day(-365), time.min)
-    assert daily["A366"].value == datetime.combine(local_day(-1), time.min)
-    assert not hourly.tables
-    assert hourly.max_row == 1
+    try:
+        daily, hourly = workbook.worksheets
+        _, _, daily_rows = _days_table(daily)
+        assert len(daily_rows) == 365
+        assert daily_rows[0][0] == datetime.combine(local_day(-365), time.min)
+        assert daily_rows[-1][0] == datetime.combine(local_day(-1), time.min)
+        assert not hourly.tables
+        assert hourly.max_row == 1
+    finally:
+        workbook.close()
 
     other_tenant = Tenant.objects.create(name="Other")
     other_region = Region.objects.create(
@@ -854,13 +641,20 @@ def test_workbook_keeps_dates_earlier_than_excels_epoch_readable(series_reads: S
     response = series_reads.client.get(
         series_reads.path("performance/export"),
         {"start_date": "1899-12-31", "end_date": "1900-01-01"},
+        headers={"Accept-Language": "en"},
     )
     assert response.status_code == 200
-    daily, hourly, _basis = load_workbook(BytesIO(response.content)).worksheets
-    assert daily["A2"].value == "1899-12-31"
-    assert daily["A3"].value == datetime(1900, 1, 1)
-    assert daily["E3"].value == hourly["F2"].value == "1899-12-31T08:50:00"
-    assert hourly["A2"].is_date
+    wb = load_workbook(BytesIO(response.content))
+    try:
+        daily, hourly = wb.worksheets
+        _, _, daily_rows = _days_table(daily)
+        assert daily_rows[0][0] == "1899-12-31"
+        assert daily_rows[1][0] == datetime(1900, 1, 1)
+        assert daily_rows[1][1] == "1899-12-31T08:50:00"
+        assert hourly["A2"].is_date
+        assert hourly.cell(2, hourly.max_column).value == "1899-12-31T08:50:00"
+    finally:
+        wb.close()
 
 
 @pytest.mark.parametrize(
@@ -886,104 +680,113 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
     boundaries: tuple[int, ...],
     offsets: tuple[tuple[str | None, str | None], ...],
 ) -> None:
-    hour = timedelta(hours=1)
-    starts = [first_start + index * hour for index in range(3)]
-    content = comparison_workbook(
-        {
-            "tenant_id": 1,
-            "workspace_name": "Delta",
-            "region_id": 11,
-            "plant_name": "Berlin",
-            "timezone": "Europe/Berlin",
-            "start_date": day,
-            "end_date": day,
-            "comparison_interval_minutes": 60,
-            "days": [
-                {
-                    "date": day,
-                    "forecast_basis": None,
-                    "forecast_id": None,
-                    "forecast_slot_at": starts[-1],
-                    "measured_energy_mwh": 3,
-                    "predicted_energy_mwh": 6,
-                    "error_mwh": 3,
-                    "hours": [
-                        DisplayedComparedHour(start, start + hour, 1, 2, 1, False)
-                        for start in starts
-                    ],
-                }
-            ],
-        }
+    starts = [first_start + index * HOUR for index in range(3)]
+    result = _synthetic_result(
+        day=day,
+        timezone_name="Europe/Berlin",
+        plant_name="Berlin",
+        forecast_slot_at=starts[-1],
+        hours=tuple(
+            ComparedInterval(
+                start=s,
+                end=s + HOUR,
+                actual_energy_mwh=Decimal("1"),
+                forecast_energy_mwh=Decimal("2"),
+                planned_energy_mwh=None,
+                forecast_error_mwh=Decimal("1"),
+                plan_error_mwh=None,
+                lower_error=None,
+                provisional_production=False,
+                outage=False,
+                scored=True,
+            )
+            for s in starts
+        ),
     )
-    daily, hourly, _basis = load_workbook(BytesIO(content)).worksheets
-    last_start_hour = boundaries[-2]
-    assert daily["E2"].value == hourly["F2"].value == datetime.combine(day, time(last_start_hour))
-    forecast_offset = offsets[-1][0]
-    forecast_suffix = f'" (UTC{forecast_offset})"' if forecast_offset else ""
-    assert (
-        daily["E2"].number_format
-        == hourly["F2"].number_format
-        == f"yyyy-mm-dd hh:mm{forecast_suffix}"
-    )
-    for row_index, (start_hour, end_hour, offset_pair) in enumerate(
-        zip(boundaries[:-1], boundaries[1:], offsets, strict=True), 2
-    ):
-        for column, wall_hour, offset in zip(
-            ("A", "B"), (start_hour, end_hour), offset_pair, strict=True
+    wb = load_workbook(BytesIO(comparison_workbook(result)))
+    try:
+        daily, hourly = wb.worksheets
+        header_row_num, _, _ = _days_table(daily)
+        slot_cell = daily.cell(header_row_num + 1, 2)
+        hour_slot_cell = hourly.cell(2, hourly.max_column)
+        last_start_hour = boundaries[-2]
+        assert (
+            slot_cell.value == hour_slot_cell.value == datetime.combine(day, time(last_start_hour))
+        )
+        forecast_offset = offsets[-1][0]
+        forecast_suffix = f'" (UTC{forecast_offset})"' if forecast_offset else ""
+        assert (
+            slot_cell.number_format
+            == hour_slot_cell.number_format
+            == f"yyyy-mm-dd hh:mm{forecast_suffix}"
+        )
+        for row_index, (start_hour, end_hour, offset_pair) in enumerate(
+            zip(boundaries[:-1], boundaries[1:], offsets, strict=True), 2
         ):
-            cell = hourly[f"{column}{row_index}"]
-            assert cell.is_date
-            assert cell.value == datetime.combine(day, time(wall_hour))
-            suffix = f'" (UTC{offset})"' if offset else ""
-            assert cell.number_format == f"yyyy-mm-dd hh:mm{suffix}"
+            for column, wall_hour, offset in zip(
+                ("A", "B"), (start_hour, end_hour), offset_pair, strict=True
+            ):
+                cell = hourly[f"{column}{row_index}"]
+                assert cell.is_date
+                assert cell.value == datetime.combine(day, time(wall_hour))
+                suffix = f'" (UTC{offset})"' if offset else ""
+                assert cell.number_format == f"yyyy-mm-dd hh:mm{suffix}"
+    finally:
+        wb.close()
 
 
 def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change() -> None:
     day = date(1883, 11, 18)
     start = datetime(1883, 11, 18, 16, 59, tzinfo=UTC)
-    content = comparison_workbook(
-        {
-            "tenant_id": 1,
-            "workspace_name": "Delta",
-            "region_id": 11,
-            "plant_name": "New York",
-            "timezone": "America/New_York",
-            "start_date": day,
-            "end_date": day,
-            "comparison_interval_minutes": 60,
-            "days": [
-                {
-                    "date": day,
-                    "forecast_basis": None,
-                    "forecast_id": None,
-                    "forecast_slot_at": start,
-                    "measured_energy_mwh": None,
-                    "predicted_energy_mwh": 2,
-                    "error_mwh": None,
-                    "hours": [
-                        DisplayedComparedHour(
-                            start, start + timedelta(hours=1), None, 2, None, False
-                        )
-                    ],
-                }
-            ],
-        }
+    result = _synthetic_result(
+        day=day,
+        timezone_name="America/New_York",
+        plant_name="New York",
+        forecast_slot_at=start,
+        hours=(
+            ComparedInterval(
+                start=start,
+                end=start + HOUR,
+                actual_energy_mwh=None,
+                forecast_energy_mwh=Decimal("2"),
+                planned_energy_mwh=None,
+                forecast_error_mwh=None,
+                plan_error_mwh=None,
+                lower_error=None,
+                provisional_production=False,
+                outage=False,
+                scored=False,
+            ),
+        ),
     )
-    daily, hourly, _basis = load_workbook(BytesIO(content)).worksheets
-    assert (
-        daily["E2"].value
-        == hourly["A2"].value
-        == hourly["F2"].value
-        == "1883-11-18T12:02:58-04:56:02"
-    )
-    assert hourly["B2"].value == "1883-11-18T12:59:00-05:00"
-    assert daily["E2"].data_type == hourly["A2"].data_type == hourly["B2"].data_type == "s"
+    wb = load_workbook(BytesIO(comparison_workbook(result)))
+    try:
+        daily, hourly = wb.worksheets
+        header_row_num, _, _ = _days_table(daily)
+        slot_cell = daily.cell(header_row_num + 1, 2)
+        hour_slot_cell = hourly.cell(2, hourly.max_column)
+        assert (
+            slot_cell.value
+            == hourly["A2"].value
+            == hour_slot_cell.value
+            == "1883-11-18T12:02:58-04:56:02"
+        )
+        assert hourly["B2"].value == "1883-11-18T12:59:00-05:00"
+        assert slot_cell.data_type == hourly["A2"].data_type == hourly["B2"].data_type == "s"
+    finally:
+        wb.close()
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     "query",
-    [{"start_date": "2026-11-06"}, {"forecast_time": "08:50"}, {"kind": "daily"}],
+    [
+        {"start_date": "2026-11-06"},
+        {"forecast_time": "08:50"},
+        {"kind": "daily"},
+        {"plan_mode": "automatic"},
+        {"plan_source": "company"},
+    ],
 )
 def test_workbook_applies_comparison_request_validation(
     series_reads: SeriesReads, query: dict[str, str]
@@ -997,32 +800,9 @@ def test_workbook_applies_comparison_request_validation(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_forecast_basis_sheet_keeps_the_recorded_panel_capacity(series_reads: SeriesReads) -> None:
-    read = series_reads
-    issue = read.issue(-2)
-    assert issue.payloads
-    issue.payloads["60"]["configuration"]["dc_capacity_mw"] = 89.5
-    stored_again(issue)
-    read.meter(-2)
-    day = issue.target_date.isoformat()
-    response = read.client.get(
-        read.path("performance/export"),
-        {"start_date": day, "end_date": day},
-        headers={"Accept-Language": "en"},
-    )
-    assert response.status_code == 200
-    sheet = load_workbook(BytesIO(response.content))["Forecast basis"]
-    assert sheet["A8"].value == datetime.combine(issue.target_date, time.min)
-    assert sheet["E8"].value == 89.5
-
-
-@pytest.mark.django_db(transaction=True)
-def test_comparison_identifies_the_workspace_and_each_selected_issue(
+def test_comparison_identifies_the_workspace_and_sanitizes_formula_text(
     series_reads: SeriesReads,
 ) -> None:
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
-
     read = series_reads
     tenant = read.system.tenant
     tenant.name = "=Delta\u202e"
@@ -1032,32 +812,14 @@ def test_comparison_identifies_the_workspace_and_each_selected_issue(
     first, last = local_day(-2), local_day(-1)
     read.retrospective(-2, time(8, 50))
     read.meter(-2)
-    plan = company_plan(read, -1, {12: 18}, priced=True)
-    read.issue(-1, issued_at=plan.decision_at, power_mw=10)
+    read.issue(-1, issued_at=plan_day_start(read, -1) - 12 * HOUR, power_mw=10)
     read.meter(-1, 8)
-    retrospective_plan_issue(read, -1, time(8, 50))
-    query = dict(
-        start_date=str(first), end_date=str(last), plan_mode="historical", plan_source="company"
-    )
-    with CaptureQueriesContext(connection) as queries:
-        data = read.read("performance", **query)
+    query = {"start_date": str(first), "end_date": str(last)}
+    data = read.read("performance", **query)
     assert data["workspace_name"] == tenant.name
     assert data["tenant_id"] == tenant.pk
     assert data["region_id"] == read.plant.region_id
-    assert (
-        sum(
-            'FROM "plants_methodissue"' in q["sql"] and 'AS "pinned_rows"' in q["sql"]
-            for q in queries
-        )
-        == 1
-    )
-    day = data["days"][1]
-    assert not day["forecast_basis"]["simulated"]
-    assert day["plan_comparison"]["forecast_basis"]["configuration_assumed"]
-    for language, title, kind, model, limit in [
-        ("en", "Forecast basis", "comparison", "Model forecast", "Power limit (MW)"),
-        ("tr", "Tahmin temeli", "karsilastirma", "Model tahmini", "Güç s\u0131n\u0131r\u0131 (MW)"),
-    ]:
+    for language, kind in [("en", "comparison"), ("tr", "karsilastirma")]:
         response = read.client.get(
             read.path("performance/export"), query, headers={"Accept-Language": language}
         )
@@ -1067,18 +829,16 @@ def test_comparison_identifies_the_workspace_and_each_selected_issue(
             == f'attachment; filename="{stem}-{first}-{last}-{kind}.xlsx"'
         )
         book = load_workbook(BytesIO(response.content))
-        sheet = book.worksheets[-1]
-        assert sheet.title == title
-        assert sheet["B1"].value == f"=Delta (#{tenant.pk})"
-        assert sheet["B2"].value == f"=1+1 Çam (#{read.plant.region_id})"
-        assert sheet["B1"].data_type == sheet["B2"].data_type == "s"
-        assert sheet["B1"].value in str(book.properties.title)
-        assert sheet["B2"].value in str(book.properties.title)
-        assert sheet["F7"].value == limit
-        assert sheet.tables["ForecastBasis"].ref == "A7:K10"
-        assert sheet["D8"].value == model
-        assert str(sheet["D10"].value).startswith(model + " (")
-        assert sheet["F10"].value == 76
+        try:
+            assert len(book.worksheets) == 2
+            sheet = book.worksheets[0]
+            assert sheet["B1"].value == f"=Delta (#{tenant.pk})"
+            assert sheet["B2"].value == f"=1+1 Çam (#{read.plant.region_id})"
+            assert sheet["B1"].data_type == sheet["B2"].data_type == "s"
+            assert sheet["B1"].value in str(book.properties.title)
+            assert sheet["B2"].value in str(book.properties.title)
+        finally:
+            book.close()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1086,9 +846,6 @@ def test_comparison_identifies_the_workspace_and_each_selected_issue(
 def test_comparison_exports_keep_a_complete_day_until_its_correction(
     series_reads: SeriesReads, language: str
 ) -> None:
-    from tests.support.production_changes import provider
-    from tests.support.provisional_measurements import acquisition
-
     read = series_reads
     config = read.plant.current_configuration
     assert config is not None
@@ -1116,26 +873,27 @@ def test_comparison_exports_keep_a_complete_day_until_its_correction(
             )
             assert response.status_code == 200
             workbook = load_workbook(BytesIO(response.content))
-            daily, hourly, basis = workbook.worksheets
-            assert "ForecastBasis" in basis.tables
-            assert daily["B2"].value == expected * 24
-            assert [row[2] for row in _rows(hourly)[1:]] == [expected] * 11
-            content = str([_rows(daily), _rows(hourly), _rows(basis)]).lower()
-            assert all(
-                term not in content
-                for term in (
-                    "epias",
-                    "solcast",
-                    "open-blend",
-                    "settlement_injection",
-                    "manual-over",
+            try:
+                assert len(workbook.worksheets) == 2
+                daily, hourly = workbook.worksheets
+                assert [row[2] for row in _rows(hourly)[1:]] == [expected] * 11
+                content = str([_rows(daily), _rows(hourly)]).lower()
+                assert all(
+                    term not in content
+                    for term in (
+                        "epias",
+                        "solcast",
+                        "open-blend",
+                        "settlement_injection",
+                        "manual-over",
+                    )
                 )
-            )
-            workbook.close()
+            finally:
+                workbook.close()
 
 
 @pytest.mark.django_db(transaction=True)
-def test_comparison_workbook_uses_hourly_decimals_on_hourly_and_plan_sheets(
+def test_comparison_workbook_uses_hourly_decimals_and_full_precision(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -1146,46 +904,30 @@ def test_comparison_workbook_uses_hourly_decimals_on_hourly_and_plan_sheets(
     official_day(read, mapping, -1, energy={12: Decimal("1.230")})
     noon = datetime.combine(target, time(12))
 
-    auto_response = read.client.get(
+    response = read.client.get(
         read.path("performance/export"),
-        {
-            "start_date": target.isoformat(),
-            "end_date": target.isoformat(),
-            "plan_mode": "automatic",
-        },
+        {"start_date": target.isoformat(), "end_date": target.isoformat()},
         headers={"Accept-Language": "en"},
     )
-    assert auto_response.status_code == 200, auto_response.content
-    auto_book = load_workbook(BytesIO(auto_response.content))
+    assert response.status_code == 200, response.content
+    book = load_workbook(BytesIO(response.content))
     try:
-        daily, hourly, _basis = auto_book.worksheets
-        assert daily["B2"].number_format == "#,##0.00"
+        assert book.sheetnames == ["Days", "Hours"]
+        daily, hourly = book.worksheets
+        header_row_num, _, _ = _days_table(daily)
+        assert daily.cell(header_row_num + 1, 4).number_format == "#,##0.00"
         hourly_rows = list(hourly.iter_rows(min_row=2))
         [noon_cells] = [cells for cells in hourly_rows if cells[0].value == noon]
-        assert [cell.value for cell in noon_cells[2:7]] == [1.234, 1.24, 1.23, 0.006, -0.004]
+        assert [cell.value for cell in noon_cells[2:7]] == [
+            pytest.approx(1.234),
+            pytest.approx(1.24),
+            pytest.approx(0.006),
+            pytest.approx(1.23),
+            pytest.approx(-0.004),
+        ]
         assert {cell.number_format for cell in noon_cells[2:7]} == {"#,##0.000"}
     finally:
-        auto_book.close()
-
-    live_response = read.client.get(
-        read.path("performance/export"),
-        {
-            "start_date": target.isoformat(),
-            "end_date": target.isoformat(),
-            "plan_mode": "live",
-        },
-        headers={"Accept-Language": "en"},
-    )
-    assert live_response.status_code == 200, live_response.content
-    live_book = load_workbook(BytesIO(live_response.content))
-    try:
-        plan_sheet = live_book["First KGÜP"]
-        plan_rows = list(plan_sheet.iter_rows(min_row=2))
-        [plan_cells] = [cells for cells in plan_rows if cells[0].value == noon]
-        assert [cell.value for cell in plan_cells[1:5]] == [1.23, 1.234, 1.24, -0.002]
-        assert {cell.number_format for cell in plan_cells[1:5]} == {"#,##0.000"}
-    finally:
-        live_book.close()
+        book.close()
 
 
 def _seed_quarter_day_for_workbook(
@@ -1196,7 +938,6 @@ def _seed_quarter_day_for_workbook(
     forecast_quarter_mwh: float = 1.25,
     by_hour_meter: dict[int, Decimal] | None = None,
     by_hour_forecast: dict[int, float] | None = None,
-    retrospective: bool = False,
 ) -> Any:
     from copy import deepcopy
 
@@ -1228,21 +969,10 @@ def _seed_quarter_day_for_workbook(
     )
     if by_hour_forecast is not None:
         issue = read.issue(
-            offset,
-            issued_at=start - 13 * HOUR,
-            power_mw=0,
-            by_hour=by_hour_forecast,
-        )
-    elif retrospective:
-        issue = retrospective_plan_issue(
-            read, offset, time(9, 50), power_mw=forecast_quarter_mwh * 4
+            offset, issued_at=start - 13 * HOUR, power_mw=0, by_hour=by_hour_forecast
         )
     else:
-        issue = read.issue(
-            offset,
-            issued_at=start - 13 * HOUR,
-            power_mw=forecast_quarter_mwh * 4,
-        )
+        issue = read.issue(offset, issued_at=start - 13 * HOUR, power_mw=forecast_quarter_mwh * 4)
     assert issue.payloads is not None
     hourly = deepcopy(issue.payloads["60"])
     quarter_payload = deepcopy(hourly)
@@ -1281,11 +1011,10 @@ def _seed_quarter_day_for_workbook(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_quarter_plant_workbook_matches_screen_and_keeps_plan_table_at_hours(
+def test_quarter_plant_workbook_uses_15_minutes_without_plan_and_hours_with_plan(
     series_reads: SeriesReads,
 ) -> None:
     from pyracast.accounts.authorization import Member
-    from pyracast.plants.compared_hours import DisplayedComparedHour, rounded_mwh
     from pyracast.plants.operations import set_plant_forecast_interval
 
     read = series_reads
@@ -1298,443 +1027,87 @@ def test_quarter_plant_workbook_matches_screen_and_keeps_plan_table_at_hours(
     )
     read.plant.refresh_from_db()
 
-    # Day -1 uses the unrounded 1.234 / 1.236 / 1.227 fixture across daylight hours 7..17
-    # (0.3085 actual vs 0.309 forecast per quarter -> +0.0005 MWh -> rounds half-up to +0.001 MWh).
     daylight_hours = range(7, 18)
     _seed_quarter_day_for_workbook(
         read,
         -1,
         by_hour_meter={h: Decimal("1.234") for h in daylight_hours},
         by_hour_forecast={h: 1.236 for h in daylight_hours},
-        retrospective=False,
     )
 
-    # (0) Export without a plan (automatic mode before official mapping exists)
-    api_no_plan = read.read(
-        "performance",
-        start_date=local_day(-1).isoformat(),
-        end_date=local_day(-1).isoformat(),
-        plan_mode="automatic",
-    )
-    no_plan_resp = read.client.get(
-        read.path("performance/export"),
-        {
-            "start_date": local_day(-1).isoformat(),
-            "end_date": local_day(-1).isoformat(),
-            "plan_mode": "automatic",
-        },
-        headers={"Accept-Language": "en"},
-    )
-    assert no_plan_resp.status_code == 200
-    no_plan_book = load_workbook(BytesIO(no_plan_resp.content))
-    try:
-        assert no_plan_book.sheetnames == [
-            "Daily comparison",
-            "15-minute comparison",
-            "Forecast basis",
-        ]
-        [np_day] = api_no_plan["days"]
-        np_daily_row = next(no_plan_book["Daily comparison"].iter_rows(min_row=2, max_row=2))
-        assert [cell.value for cell in np_daily_row[:6]] == [
-            datetime.combine(local_day(-1), time()),
-            np_day["measured_energy_mwh"],
-            np_day["predicted_energy_mwh"],
-            np_day["error_mwh"],
-            np_day["interval_mae_mw"],
-            np_day["matched_intervals"],
-        ]
-        assert [cell.value for cell in np_daily_row[1:5]] == [13.57, 13.60, 0.02, 0.0]
-        for idx in range(1, 5):
-            assert np_daily_row[idx].number_format == "#,##0.00"
-        assert np_daily_row[5].number_format == "0"
-        np_q_rows = list(no_plan_book["15-minute comparison"].iter_rows(min_row=2))
-        assert len(np_q_rows) == len(np_day["hours"])
-        for wb_row, api_row in zip(np_q_rows, np_day["hours"], strict=True):
-            start_local = datetime.fromisoformat(api_row["start"]).astimezone(ZONE)
-            end_local = datetime.fromisoformat(api_row["end"]).astimezone(ZONE)
-            in_daylight = start_local.hour in daylight_hours
-            expected_actual = 0.309 if in_daylight else 0.0
-            expected_forecast = 0.309 if in_daylight else 0.0
-            expected_error = 0.001 if in_daylight else 0.0
-            assert wb_row[0].value == start_local.replace(tzinfo=None)
-            assert wb_row[1].value == end_local.replace(tzinfo=None)
-            assert [wb_row[2].value, wb_row[3].value, wb_row[4].value] == [
-                api_row["measured_energy_mwh"],
-                api_row["predicted_energy_mwh"],
-                api_row["error_mwh"],
-            ]
-            assert [wb_row[2].value, wb_row[3].value, wb_row[4].value] == [
-                expected_actual,
-                expected_forecast,
-                expected_error,
-            ]
-            for idx in (2, 3, 4):
-                assert wb_row[idx].number_format == "#,##0.000"
-    finally:
-        no_plan_book.close()
+    # Without an official KGÜP link -> 15-minute workbook ("Days", "15 minutes")
+    for lang, expected_sheets in (
+        ("en", ["Days", "15 minutes"]),
+        ("tr", ["Günler", "15 dakika"]),
+    ):
+        resp = read.client.get(
+            read.path("performance/export"),
+            {"start_date": local_day(-1).isoformat(), "end_date": local_day(-1).isoformat()},
+            headers={"Accept-Language": lang},
+        )
+        assert resp.status_code == 200
+        book = load_workbook(BytesIO(resp.content))
+        try:
+            assert book.sheetnames == expected_sheets
+            q_sheet = book.worksheets[1]
+            q_rows = list(q_sheet.iter_rows(min_row=2, values_only=True))
+            assert len(q_rows) == 42
+            assert q_rows[0][4] == pytest.approx(0.0005)
+        finally:
+            book.close()
 
-    # (a) Istanbul automatic with retro day (-2, assumed) and live day (-1, 1.234/1.236/1.227)
+    # With an official KGÜP link -> hourly workbook ("Days", "Hours") with KGÜP columns
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
-    retro_issue = _seed_quarter_day_for_workbook(read, -2, retrospective=True)
-    # Force forecast_configuration_assumed=True by moving configuration effective date after slot
-    config = read.plant.current_configuration
-    assert config is not None
-    assert retro_issue.slot_at is not None
-    stored_again(config, created_at=retro_issue.slot_at + timedelta(hours=2))
-    official_day(read, mapping, -2, energy=dict.fromkeys(range(24), Decimal("4.5")))
     official_day(read, mapping, -1, energy={h: Decimal("1.227") for h in daylight_hours})
-
-    api_auto = read.read(
-        "performance",
-        start_date=local_day(-2).isoformat(),
-        end_date=local_day(-1).isoformat(),
-        plan_mode="automatic",
-    )
-    assert all(
-        datetime.fromisoformat(r["end"]) - datetime.fromisoformat(r["start"])
-        == timedelta(minutes=15)
-        for d in api_auto["days"]
-        for r in d["hours"]
-    )
-    assert api_auto["comparison_interval_minutes"] == 15
-
-    for lang, expected_sheets in (
-        ("en", ["Daily comparison", "15-minute comparison", "First KGÜP", "Forecast basis"]),
-        (
-            "tr",
-            [
-                "G\u00fcnl\u00fck kar\u015f\u0131la\u015ft\u0131rma",
-                "15 dakikal\u0131k kar\u015f\u0131la\u015ft\u0131rma",
-                "\u0130lk KG\u00dcP",
-                "Tahmin temeli",
-            ],
-        ),
-    ):
-        resp = read.client.get(
-            read.path("performance/export"),
-            {
-                "start_date": local_day(-2).isoformat(),
-                "end_date": local_day(-1).isoformat(),
-                "plan_mode": "automatic",
-            },
-            headers={"Accept-Language": lang},
-        )
-        assert resp.status_code == 200
-        book = load_workbook(BytesIO(resp.content))
-        try:
-            assert book.sheetnames == expected_sheets
-            if lang == "en":
-                daily_sheet = book["Daily comparison"]
-                daily_headers = next(daily_sheet.iter_rows(min_row=1, max_row=1, values_only=True))
-                assert daily_headers == (
-                    "Date",
-                    "Actual (MWh)",
-                    "Pyracast (MWh)",
-                    "Plant plan (KGÜP), MWh",
-                    "Pyracast \u2212 actual (MWh)",
-                    "Plan \u2212 actual (MWh)",
-                    "Pyracast average 15-minute error (MW)",
-                    "Quarter hours compared",
-                    "Pyracast average hourly error (MW)",
-                    "Plant plan average hourly error (MW)",
-                    "Hours compared",
-                    "Provisional",
-                    "Forecast time",
-                )
-                daily_rows = list(daily_sheet.iter_rows(min_row=2))
-                assert len(daily_rows) == 2
-                for wb_row, api_day in zip(daily_rows, api_auto["days"], strict=True):
-                    plan_day = api_day["plan_comparison"]
-                    assert [cell.value for cell in wb_row[:11]] == [
-                        datetime.combine(date.fromisoformat(api_day["date"]), time()),
-                        api_day["measured_energy_mwh"],
-                        api_day["predicted_energy_mwh"],
-                        plan_day["planned_energy_mwh"],
-                        api_day["error_mwh"],
-                        plan_day["plan_error_mwh"],
-                        api_day["interval_mae_mw"],
-                        api_day["matched_intervals"],
-                        plan_day["forecast_hourly_mae_mwh"],
-                        plan_day["plan_hourly_mae_mwh"],
-                        plan_day["matched_hours"],
-                    ]
-                    for idx in (1, 2, 3, 4, 5, 6, 8, 9):
-                        assert wb_row[idx].number_format == "#,##0.00"
-                    for idx in (7, 10):
-                        assert wb_row[idx].number_format == "0"
-                # Independent numerical assertions for both days:
-                # Day -2 retro: 96 actual, 55 predicted (11h*5), 108 plan (24h*4.5)
-                # Day -1 live: 11 daylight hours of 1.234/1.236/1.227
-                assert [cell.value for cell in daily_rows[0][1:7]] == [
-                    96.0,
-                    55.0,
-                    108.0,
-                    -41.0,
-                    12.0,
-                    1.0,
-                ]
-                assert [cell.value for cell in daily_rows[0][8:10]] == [1.0, 0.5]
-                assert [cell.value for cell in daily_rows[1][1:7]] == [
-                    13.57,
-                    13.60,
-                    13.50,
-                    0.02,
-                    -0.08,
-                    0.0,
-                ]
-                assert [cell.value for cell in daily_rows[1][8:11]] == [0.0, 0.01, 11]
-
-                q_sheet = book["15-minute comparison"]
-                q_rows = list(q_sheet.iter_rows(min_row=2))
-                api_q_rows = [row for d in api_auto["days"] for row in d["hours"]]
-                assert len(q_rows) == len(api_q_rows)
-                for wb_row, api_row in zip(q_rows, api_q_rows, strict=True):
-                    start_local = datetime.fromisoformat(api_row["start"]).astimezone(ZONE)
-                    end_local = datetime.fromisoformat(api_row["end"]).astimezone(ZONE)
-                    assert isinstance(wb_row[0].value, datetime)
-                    assert isinstance(wb_row[1].value, datetime)
-                    assert wb_row[0].value == start_local.replace(tzinfo=None)
-                    assert wb_row[1].value == end_local.replace(tzinfo=None)
-                    assert wb_row[1].value - wb_row[0].value == timedelta(minutes=15)
-                    assert [wb_row[2].value, wb_row[3].value, wb_row[4].value] == [
-                        api_row["measured_energy_mwh"],
-                        api_row["predicted_energy_mwh"],
-                        api_row["error_mwh"],
-                    ]
-                    if start_local.date() == local_day(-2):
-                        assert [wb_row[2].value, wb_row[3].value, wb_row[4].value] == [
-                            1.0,
-                            1.25,
-                            0.25,
-                        ]
-                    else:
-                        in_dl = start_local.hour in daylight_hours
-                        assert [wb_row[2].value, wb_row[3].value, wb_row[4].value] == (
-                            [0.309, 0.309, 0.001] if in_dl else [0.0, 0.0, 0.0]
-                        )
-                    for idx in (2, 3, 4):
-                        assert wb_row[idx].number_format == "#,##0.000"
-
-                plan_sheet = book["First KGÜP"]
-                plan_headers = next(plan_sheet.iter_rows(min_row=1, max_row=1, values_only=True))
-                assert plan_headers == (
-                    "Hour starting",
-                    "First KGÜP (MWh)",
-                    "Actual (MWh)",
-                    "Pyracast (MWh)",
-                    "Reduction in deviation (MWh)",
-                    "Comparison cutoff",
-                    "Forecast type",
-                    "Forecast publication time",
-                    "Forecast time",
-                    "Calculation time",
-                )
-                plan_rows = list(plan_sheet.iter_rows(min_row=2))
-                api_plan_rows = [
-                    (date.fromisoformat(d["date"]), row)
-                    for d in api_auto["days"]
-                    for row in d["plan_comparison"]["hours"]
-                ]
-                assert len(plan_rows) == len(api_plan_rows)
-                for wb_row, (plan_day_date, api_row) in zip(plan_rows, api_plan_rows, strict=True):
-                    start_local = datetime.fromisoformat(api_row["start"]).astimezone(ZONE)
-                    assert wb_row[0].value == start_local.replace(tzinfo=None)
-                    assert [wb_row[1].value, wb_row[2].value, wb_row[3].value] == [
-                        api_row["planned_energy_mwh"],
-                        api_row["actual_energy_mwh"],
-                        api_row["forecast_energy_mwh"],
-                    ]
-                    if plan_day_date == local_day(-2):
-                        expected_reduction = float(
-                            abs(Decimal("4.5") - Decimal("4.0"))
-                            - abs(Decimal("5.0") - Decimal("4.0"))
-                        )
-                        assert wb_row[4].value == expected_reduction
-                    else:
-                        in_dl = start_local.hour in daylight_hours
-                        expected_reduction = (
-                            rounded_mwh(
-                                abs(Decimal("1.227") - Decimal("1.234"))
-                                - abs(Decimal("1.236") - Decimal("1.234")),
-                                quantum=Decimal("0.001"),
-                            )
-                            if in_dl
-                            else 0.0
-                        )
-                        assert wb_row[4].value == expected_reduction
-                    for idx in (1, 2, 3, 4):
-                        assert wb_row[idx].number_format == "#,##0.000"
-
-                retro_count = len(api_auto["days"][0]["plan_comparison"]["hours"])
-                assert retro_count > 0
-                # Retrospective day (-2): no publication time, has calculation time & comment
-                first_retro = plan_rows[0]
-                assert first_retro[6].value == "Model forecast (settings assumed)"
-                assert first_retro[7].value is None
-                assert first_retro[8].value is not None
-                assert first_retro[9].value is not None
-                assert first_retro[8].comment is not None
-                assert "Uses plant settings approved after the forecast time." in (
-                    first_retro[8].comment.text
-                )
-                # Live day (-1): Issued, has publication time, no calculation time, no comment
-                first_live = plan_rows[retro_count]
-                assert first_live[6].value == "Issued"
-                assert first_live[7].value is not None
-                assert first_live[9].value is None
-                assert first_live[8].comment is None
-        finally:
-            book.close()
-
-    # Automatic quarter day whose plan has no pre-cutoff forecast leaves provenance cells blank
-    late_issue = _seed_quarter_day_for_workbook(read, -3, retrospective=False)
-    stored_again(late_issue, issued_at=plan_day_start(read, -3) - timedelta(hours=1))
-    official_day(read, mapping, -3, energy=dict.fromkeys(range(24), Decimal("4.5")))
-    late_resp = read.client.get(
+    resp = read.client.get(
         read.path("performance/export"),
-        {
-            "start_date": local_day(-3).isoformat(),
-            "end_date": local_day(-3).isoformat(),
-            "plan_mode": "automatic",
-        },
+        {"start_date": local_day(-1).isoformat(), "end_date": local_day(-1).isoformat()},
         headers={"Accept-Language": "en"},
     )
-    assert late_resp.status_code == 200
-    late_book = load_workbook(BytesIO(late_resp.content))
+    assert resp.status_code == 200
+    book = load_workbook(BytesIO(resp.content))
     try:
-        first_unpaired = next(late_book["First KGÜP"].iter_rows(min_row=2, values_only=True))
-        assert first_unpaired[6:10] == (None, None, None, None)
+        assert book.sheetnames == ["Days", "Hours"]
+        hours_sheet = book["Hours"]
+        assert "KGÜP (MWh)" in [str(c.value or "") for c in hours_sheet[1]]
+        assert hours_sheet.max_row == 12
     finally:
-        late_book.close()
+        book.close()
 
-    # (b) Live priced company plan (plan_source=company)
-    company_plan(read, -1, {12: 6}, priced=True)
-    api_live = read.read(
-        "performance",
-        start_date=local_day(-1).isoformat(),
-        end_date=local_day(-1).isoformat(),
-        plan_mode="live",
-        plan_source="company",
-    )
-    for lang, expected_sheets in (
-        ("en", ["Daily comparison", "15-minute comparison", "Submitted plan", "Forecast basis"]),
-        (
-            "tr",
-            [
-                "G\u00fcnl\u00fck kar\u015f\u0131la\u015ft\u0131rma",
-                "15 dakikal\u0131k kar\u015f\u0131la\u015ft\u0131rma",
-                "Bildirilen plan",
-                "Tahmin temeli",
-            ],
-        ),
-    ):
-        resp = read.client.get(
-            read.path("performance/export"),
-            {
-                "start_date": local_day(-1).isoformat(),
-                "end_date": local_day(-1).isoformat(),
-                "plan_mode": "live",
-                "plan_source": "company",
-            },
-            headers={"Accept-Language": lang},
-        )
-        assert resp.status_code == 200
-        book = load_workbook(BytesIO(resp.content))
-        try:
-            assert book.sheetnames == expected_sheets
-            plan_sheet = book[expected_sheets[2]]
-            assert plan_sheet.max_column == 9
-            if lang == "en":
-                [live_day] = api_live["days"]
-                live_daily = next(book["Daily comparison"].iter_rows(min_row=2, max_row=2))
-                assert [cell.value for cell in live_daily[:4]] == [
-                    datetime.combine(local_day(-1), time()),
-                    live_day["measured_energy_mwh"],
-                    live_day["predicted_energy_mwh"],
-                    live_day["error_mwh"],
-                ]
-                assert [cell.value for cell in live_daily[1:4]] == [13.57, 13.60, 0.02]
-                for idx in (1, 2, 3):
-                    assert live_daily[idx].number_format == "#,##0.00"
-                live_q_rows = list(book["15-minute comparison"].iter_rows(min_row=2))
-                assert len(live_q_rows) == len(live_day["hours"])
-                for wb_row, api_row in zip(live_q_rows, live_day["hours"], strict=True):
-                    assert [wb_row[2].value, wb_row[3].value, wb_row[4].value] == [
-                        api_row["measured_energy_mwh"],
-                        api_row["predicted_energy_mwh"],
-                        api_row["error_mwh"],
-                    ]
-                    for idx in (2, 3, 4):
-                        assert wb_row[idx].number_format == "#,##0.000"
-                [live_plan_row] = list(plan_sheet.iter_rows(min_row=2))
-                [api_plan_hour] = live_day["plan_comparison"]["hours"]
-                expected_live_reduction = rounded_mwh(
-                    abs(Decimal("6") - Decimal("1.234")) - abs(Decimal("1.236") - Decimal("1.234")),
-                    quantum=Decimal("0.001"),
-                )
-                assert [cell.value for cell in live_plan_row[:5]] == [
-                    datetime.combine(local_day(-1), time(12)),
-                    api_plan_hour["planned_energy_mwh"],
-                    api_plan_hour["actual_energy_mwh"],
-                    api_plan_hour["forecast_energy_mwh"],
-                    expected_live_reduction,
-                ]
-                assert [cell.value for cell in live_plan_row[1:5]] == [6.0, 1.234, 1.236, 4.764]
-                for idx in (1, 2, 3, 4):
-                    assert live_plan_row[idx].number_format == "#,##0.000"
-                assert Decimal(str(live_plan_row[7].value)) == Decimal(api_plan_hour["savings"])
-                assert live_plan_row[8].value == api_plan_hour["currency"]
-        finally:
-            book.close()
-
-    # (c) Synthetic Berlin DST quarter workbook preserving UTC offset on both Start and End
+    # Synthetic Berlin DST quarter workbook preserving UTC offset on both Start and End
     for dst_day, utc_start in (
         (date(2026, 3, 29), datetime(2026, 3, 29, 0, 45, tzinfo=UTC)),
         (date(2026, 10, 25), datetime(2026, 10, 25, 0, 45, tzinfo=UTC)),
     ):
         step = timedelta(minutes=15)
-        rows = [
-            DisplayedComparedHour(
-                utc_start + idx * step,
-                utc_start + (idx + 1) * step,
-                1.0,
-                1.25,
-                0.25,
-                False,
-            )
-            for idx in range(4)
-        ]
-        wb_bytes = comparison_workbook(
-            {
-                "tenant_id": 1,
-                "workspace_name": "Delta",
-                "region_id": 11,
-                "plant_name": "Berlin",
-                "timezone": "Europe/Berlin",
-                "start_date": dst_day,
-                "end_date": dst_day,
-                "comparison_interval_minutes": 15,
-                "days": [
-                    {
-                        "date": dst_day,
-                        "forecast_basis": None,
-                        "forecast_id": None,
-                        "forecast_slot_at": utc_start,
-                        "measured_energy_mwh": 4.0,
-                        "predicted_energy_mwh": 5.0,
-                        "error_mwh": 1.0,
-                        "hours": rows,
-                    }
-                ],
-            }
+        result = _synthetic_result(
+            day=dst_day,
+            timezone_name="Europe/Berlin",
+            plant_name="Berlin",
+            interval_minutes=15,
+            forecast_slot_at=utc_start,
+            hours=tuple(
+                ComparedInterval(
+                    start=utc_start + idx * step,
+                    end=utc_start + (idx + 1) * step,
+                    actual_energy_mwh=Decimal("1"),
+                    forecast_energy_mwh=Decimal("1.25"),
+                    planned_energy_mwh=None,
+                    forecast_error_mwh=Decimal("0.25"),
+                    plan_error_mwh=None,
+                    lower_error=None,
+                    provisional_production=False,
+                    outage=False,
+                    scored=True,
+                )
+                for idx in range(4)
+            ),
         )
-        dst_book = load_workbook(BytesIO(wb_bytes))
+        dst_book = load_workbook(BytesIO(comparison_workbook(result)))
         try:
-            q_sheet = dst_book["15-minute comparison"]
-            crossing_start = q_sheet["A2"]
-            crossing_end = q_sheet["B2"]
-            assert "UTC" in crossing_start.number_format
-            assert "UTC" in crossing_end.number_format
+            q_sheet = dst_book["15 minutes"]
+            assert "UTC" in q_sheet["A2"].number_format
+            assert "UTC" in q_sheet["B2"].number_format
         finally:
             dst_book.close()
 
@@ -1756,7 +1129,6 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
     )
     read.plant.refresh_from_db()
     _seed_quarter_day_for_workbook(read, -1)
-    company_plan(read, -1, {12: 6}, priced=True)
 
     viewer = User.objects.create_user("quarter-viewer")
     Membership.objects.create(tenant=read.system.tenant, user=viewer)
@@ -1764,53 +1136,26 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
     other_user = User.objects.create_user("foreign-member")
     Membership.objects.create(tenant=other_tenant, user=other_user, role=WorkspaceRole.ADMIN)
 
-    query = {
-        "start_date": local_day(-1).isoformat(),
-        "end_date": local_day(-1).isoformat(),
-        "plan_mode": "live",
-        "plan_source": "company",
-    }
+    query = {"start_date": local_day(-1).isoformat(), "end_date": local_day(-1).isoformat()}
 
-    # Admin sees quarter comparison + costs
     admin_json = read.read("performance", **query)
-    assert all(
-        datetime.fromisoformat(r["end"]) - datetime.fromisoformat(r["start"])
-        == timedelta(minutes=15)
-        for r in admin_json["days"][0]["hours"]
-    )
     assert admin_json["comparison_interval_minutes"] == 15
-    assert admin_json["plan_comparison"]["financial_scenario"] is not None
-    admin_xlsx = read.client.get(
-        read.path("performance/export"), query, headers={"Accept-Language": "en"}
-    )
-    assert admin_xlsx.status_code == 200
-    admin_book = load_workbook(BytesIO(admin_xlsx.content))
-    try:
-        assert "15-minute comparison" in admin_book.sheetnames
-        assert admin_book["Submitted plan"].max_column == 9
-    finally:
-        admin_book.close()
-
-    # Viewer sees quarter comparison without costs
     viewer_client = Client()
     viewer_client.force_login(viewer)
     viewer_resp = viewer_client.get(read.path("performance"), query)
     assert viewer_resp.status_code == 200
     viewer_body = viewer_resp.json()
     assert viewer_body["comparison_interval_minutes"] == 15
-    assert viewer_body["plan_comparison"]["financial_scenario"] is None
     viewer_xlsx = viewer_client.get(
         read.path("performance/export"), query, headers={"Accept-Language": "en"}
     )
     assert viewer_xlsx.status_code == 200
     viewer_book = load_workbook(BytesIO(viewer_xlsx.content))
     try:
-        assert "15-minute comparison" in viewer_book.sheetnames
-        assert viewer_book["Submitted plan"].max_column == 7
+        assert viewer_book.sheetnames == ["Days", "15 minutes"]
     finally:
         viewer_book.close()
 
-    # Confidentiality check: no weather source / model / method names in JSON or XLSX XML
     forbidden = ("solcast", "open-meteo", "open_blend", "icon_eu", "ecmwf", "gfs")
     lower_json = json.dumps(viewer_body).lower()
     for word in forbidden:
@@ -1820,12 +1165,10 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
     for word in forbidden:
         assert word not in lower_xml
 
-    # Unauthenticated => 401
     anon = Client()
     assert anon.get(read.path("performance"), query).status_code == 401
     assert anon.get(read.path("performance/export"), query).status_code == 401
 
-    # Foreign tenant => 403 or 404
     foreign = Client()
     foreign.force_login(other_user)
     assert foreign.get(read.path("performance"), query).status_code in (403, 404)

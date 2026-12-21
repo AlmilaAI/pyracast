@@ -218,7 +218,12 @@ class RegimeOperationInput(InputSerializer):
             feeds_consumer_at_connection_point=data.get("feeds_consumer_at_connection_point"),
             consumption_sites=sites,
         )
-        return AddRegime(row) if data["operation"] == "add" else CorrectRegime(row)
+        provided = frozenset(self.initial_data.keys())
+        return (
+            AddRegime(row, provided=provided)
+            if data["operation"] == "add"
+            else CorrectRegime(row, provided=provided)
+        )
 
 
 class RegimeConsumptionSiteOutput(serializers.Serializer[dict[str, Any]]):

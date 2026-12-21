@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import Literal
@@ -10,7 +10,6 @@ from pyracast.background.failures import log_failure
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.method_forecasts.inputs import meter_window, recorded_call
-from pyracast.method_forecasts.issued_days import pinned_days
 from pyracast.method_forecasts.latest_production import (
     LatestProductionCache,
     latest_usable_production_day,
@@ -21,7 +20,6 @@ from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import (
     Issued,
     capacity_rows_for_source,
-    issues_by_id,
 )
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -216,22 +214,3 @@ def forecast_basis_with_latest_production() -> Callable[
         }
 
     return read
-
-
-def forecast_basis_by_id(plant_id: int, ids: Collection[int]) -> dict[int, dict[str, object]]:
-    return {
-        pk: basis.as_dict()
-        for pk, issue in issues_by_id(plant_id, ids).items()
-        if (basis := safe_forecast_basis(issue)) is not None
-    }
-
-
-def forecast_basis_by_key(
-    plant_id: int, keys: Collection[tuple[int, int | None]]
-) -> dict[tuple[int, int | None], dict[str, object]]:
-    bases: dict[tuple[int, int | None], dict[str, object]] = {}
-    for key, day in pinned_days(plant_id, keys).items():
-        basis = safe_forecast_basis(day.issue, version=day.version)
-        if basis is not None:
-            bases[key] = basis.as_dict()
-    return bases

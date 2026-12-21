@@ -905,13 +905,12 @@ def _market_records(system: System, plant: Plant, label: str, code: str) -> None
 def _market_answers(client: Client, system: System, plant: Plant) -> tuple[bytes, bytes, bytes]:
     url = f"/api/tenants/{system.tenant.pk}/regions/{plant.region_id}/plants/{plant.pk}/"
     dates = {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()}
-    query = dates | {"plan_mode": "live", "plan_source": "first_kgup"}
     history = client.get(url + "production/", dates)
-    comparison = client.get(url + "performance/", query)
-    export = client.get(url + "performance/export/", query)
+    comparison = client.get(url + "performance/", dates)
+    export = client.get(url + "performance/export/", dates)
     assert history.status_code == comparison.status_code == export.status_code == 200
     assert history.json()["intervals"][0]["provider_originals"]
-    assert comparison.json()["days"][0]["plan_comparison"]["planned_hours"] == 24
+    assert any(h["planned_energy_mwh"] is not None for h in comparison.json()["days"][0]["hours"])
     return history.content, comparison.content, export.content
 
 
@@ -1212,7 +1211,13 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         )
         assert b'"retrieved_at"' not in comparison
         assert b'"source_version"' not in comparison
-        assert load_workbook(BytesIO(export)).worksheets[2].max_column == 7
+        book = load_workbook(BytesIO(export))
+        try:
+            assert len(book.worksheets) == 2
+            assert book.worksheets[0].title == "Days"
+            assert book.worksheets[1].title == "Hours"
+        finally:
+            book.close()
 
 
 @pytest.mark.django_db(transaction=True)

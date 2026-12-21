@@ -22,6 +22,9 @@ test("a temporary site refresh failure preserves an open technical draft", async
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await page.getByLabel("Inverter capacity (MW AC, optional)").fill("6.25");
     fail = true;
     await page.clock.fastForward(120_000);
@@ -85,6 +88,9 @@ test("an older pending submission cannot replace a saved technical update", asyn
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
     await capacity.fill("6.250");
     hold = true;
@@ -105,7 +111,9 @@ test("an older pending submission cannot replace a saved technical update", asyn
         release();
     }
     await readsApplied(page, sites);
-    await page.getByRole("button", { name: "Location", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Forecast email", exact: true })
+        .click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
@@ -122,7 +130,9 @@ test("an older pending submission cannot replace a saved technical update", asyn
     const updated = page.waitForResponse("**/sites/");
     await page.clock.fastForward(120_000);
     await (await updated).finished();
-    await page.getByRole("button", { name: "Location", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Forecast email", exact: true })
+        .click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
@@ -168,6 +178,9 @@ test("technical details shown before a reload ends follow the reloaded revision"
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
     await expect(capacity).toHaveValue("4");
     reloaded = true;
@@ -218,6 +231,9 @@ test("saves from older revisions in a row keep every edit and name what changed"
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     const save = page.getByRole("button", { name: "Save technical details" });
     const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
     const name = page.getByLabel("Plant name", { exact: true });
@@ -275,6 +291,9 @@ test("a value both sides changed keeps the typed one beside the server's", async
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     const capacity = page.getByLabel("Inverter capacity (MW AC, optional)");
     await capacity.fill("7");
     await page.getByRole("button", { name: "Save technical details" }).click();
@@ -390,6 +409,9 @@ for (const section of ["Forecast", "Settings"] as const) {
         if (section === "Settings") {
             await page
                 .getByRole("button", { name: "Settings", exact: true })
+                .click();
+            await page
+                .getByRole("button", { name: "Technical details", exact: true })
                 .click();
             await page
                 .getByLabel("Inverter capacity (MW AC, optional)")
@@ -579,6 +601,12 @@ test("portfolio filters span all pages and a plant section survives refresh", as
     await page.locator(".region-card").click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(page).toHaveURL("/app/w/1/plants/11/settings/");
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await expect(page).toHaveURL(
+        "/app/w/1/plants/11/settings/?view=configuration",
+    );
     await page.reload();
     await expect(
         page.getByRole("button", { name: "Settings", exact: true }),
@@ -590,6 +618,9 @@ async function openSettings(page: Parameters<typeof mockApi>[0]) {
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     return {
         save: page.getByRole("button", { name: "Save technical details" }),
     };

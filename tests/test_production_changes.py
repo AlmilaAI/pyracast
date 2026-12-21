@@ -28,7 +28,6 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
 )
-from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.plants import production as production_module
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.measurements import (
@@ -977,9 +976,11 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
         plant2.pk,
         start_date=DAY,
         end_date=DAY,
-        verify_plan_replays=verified_plan_replays,
     )
-    assert comp_before["days"][0]["measured_energy_mwh"] == 6.0
+    assert sum(
+        (h.actual_energy_mwh for h in comp_before.days[0].hours if h.actual_energy_mwh is not None),
+        Decimal(0),
+    ) == Decimal("6")
     meter_before, _ = select_plant_meter(plant2, start, end, NOW)
     before_by_slot = {r.starts_at: r.energy_mwh for r in meter_before}
     assert (before_by_slot[slot10], before_by_slot[slot11]) == (2.0, 4.0)
@@ -1005,9 +1006,15 @@ def test_p21_run0_override_enter_observations_and_earlier_period_exclusion(
         plant2.pk,
         start_date=DAY,
         end_date=DAY,
-        verify_plan_replays=verified_plan_replays,
     )
-    assert comp_override["days"][0]["measured_energy_mwh"] == 11.0
+    assert sum(
+        (
+            h.actual_energy_mwh
+            for h in comp_override.days[0].hours
+            if h.actual_energy_mwh is not None
+        ),
+        Decimal(0),
+    ) == Decimal("11")
     meter_override, _ = select_plant_meter(plant2, start, end, NOW)
     override_by_slot = {r.starts_at: r.energy_mwh for r in meter_override}
     assert (override_by_slot[slot10], override_by_slot[slot11]) == (7.0, 4.0)

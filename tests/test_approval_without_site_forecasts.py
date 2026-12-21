@@ -385,9 +385,7 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
     def assert_current_issue(expected: MethodIssue | None) -> None:
         match reader:
             case "day_selection":
-                choices = chosen_days(
-                    plant, yesterday, tomorrow, now=REMINDER_TICK, production=lambda _: None
-                )
+                choices = chosen_days(plant, yesterday, tomorrow, now=REMINDER_TICK)
                 assert choices[yesterday].issue == old_past
                 assert choices[tomorrow].issue == expected
             case "email":
@@ -511,9 +509,7 @@ def test_site_free_forecast_mail_and_outage_paths_do_not_read_provider_tables(
 
     def read_outlook() -> None:
         plant = Plant.objects.get(pk=site_free.plant.pk)
-        selected = chosen_days(
-            plant, tomorrow, tomorrow, now=REMINDER_TICK, production=lambda _: None
-        )[tomorrow]
+        selected = chosen_days(plant, tomorrow, tomorrow, now=REMINDER_TICK)[tomorrow]
         assert selected.issue == created_issue
         outlook = method_outlook(
             plant,

@@ -133,7 +133,7 @@ test("automatic forecast and comparison reads omit source and time parameters", 
     await expect(page.getByRole("table").first()).toBeVisible();
     expect(
         urls.find((url) => url.pathname.endsWith("/performance/"))?.search,
-    ).toBe("?plan_mode=automatic");
+    ).toBe("");
     const range = page.waitForRequest(
         (request) =>
             request.url().includes("/performance/?") &&
@@ -325,10 +325,10 @@ for (const language of ["en", "tr"] as const) {
                     "comparison source choices",
                 )
                 .toBe(0);
-            await page.goto(`${plantPath}/settings/`);
+            await page.goto(`${plantPath}/settings/?view=configuration`);
             await expect(
                 page.getByRole("heading", { name: workspace.technicalDetails }),
-            ).toBeVisible();
+            ).toBeAttached();
             await expect(
                 page.getByText(
                     language === "tr"

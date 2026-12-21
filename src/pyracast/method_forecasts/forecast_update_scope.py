@@ -12,7 +12,12 @@ from django.db.models import BooleanField, Case, F, OuterRef, Q, QuerySet, Subqu
 
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
-from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
+from pyracast.incidents.evidence import (
+    IncidentEvidence,
+    incident_evidence,
+    plant_incident_revisions,
+    select_incidents_from_revisions,
+)
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import (
@@ -481,8 +486,22 @@ def _is_automatic_candidate(issue: MethodIssue, zone: str) -> bool:
     )
 
 
+def _resolve_pinned_incidents(
+    ids: list[int],
+    *,
+    revision_cache: dict[int, IncidentEvidence],
+    revisions_by_pk: Mapping[int, IncidentRevision],
+) -> tuple[IncidentEvidence, ...]:
+    for rev_id in ids:
+        if rev_id in revision_cache:
+            continue
+        if (preloaded := revisions_by_pk.get(rev_id)) is None:
+            raise ValueError("Incident revision evidence is missing or belongs to another plant.")
+        revision_cache[rev_id] = incident_evidence(preloaded)
+    return tuple(revision_cache[rev_id] for rev_id in ids)
+
+
 def _baseline_incidents_for_call(
-    plant_id: int,
     representative: MethodIssue,
     latest_version: MethodIssueVersion | None,
     *,
@@ -490,25 +509,25 @@ def _baseline_incidents_for_call(
     target_end_at: datetime,
     effective_meter_end: datetime,
     revision_cache: dict[int, IncidentEvidence],
+    revisions_by_incident: Mapping[int, Sequence[IncidentRevision]],
+    revisions_by_pk: Mapping[int, IncidentRevision],
 ) -> tuple[IncidentEvidence, ...]:
     if latest_version is not None:
-        ids = pinned_ids(latest_version.incident_revision_ids)
-        missing = [rev_id for rev_id in ids if rev_id not in revision_cache]
-        if missing:
-            for item in pinned_incidents(plant_id, missing):
-                revision_cache[item.revision_id] = item
-        return tuple(revision_cache[rev_id] for rev_id in ids if rev_id in revision_cache)
+        return _resolve_pinned_incidents(
+            pinned_ids(latest_version.incident_revision_ids),
+            revision_cache=revision_cache,
+            revisions_by_pk=revisions_by_pk,
+        )
     if pins_reads(representative.inputs):
-        ids = pinned_ids(representative.inputs["incident_revision_ids"])
-        missing = [rev_id for rev_id in ids if rev_id not in revision_cache]
-        if missing:
-            for item in pinned_incidents(plant_id, missing):
-                revision_cache[item.revision_id] = item
-        return tuple(revision_cache[rev_id] for rev_id in ids if rev_id in revision_cache)
+        return _resolve_pinned_incidents(
+            pinned_ids(representative.inputs["incident_revision_ids"]),
+            revision_cache=revision_cache,
+            revisions_by_pk=revisions_by_pk,
+        )
     call = recorded_call(representative)
     window = meter_window(call.site, call.meter_known_by)
-    return select_incidents(
-        plant_id,
+    return select_incidents_from_revisions(
+        revisions_by_incident,
         history_start_at,
         max(effective_meter_end, target_end_at),
         window.cutoff,
@@ -733,17 +752,26 @@ def change_introducing_time(
     history_start, _ = local_day_bounds(first, zone)
     last_start, target_end = local_day_bounds(max(days), zone)
     meter_end = recorded_meter_window_end(issue.reference_at, issue.inputs, days, zone)
+    all_revisions = plant_incident_revisions(issue.plant_id, max(cutoff, version.committed_at))
+    revisions_by_pk = {rev.pk: rev for revs in all_revisions.values() for rev in revs}
     revisions: dict[int, IncidentEvidence] = {}
+    inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]] = {
+        inc_id: [
+            (rev.revision, rev.created_at, _snapshot_forecast_fields(rev.snapshot)) for rev in revs
+        ]
+        for inc_id, revs in all_revisions.items()
+    }
 
     def incidents(source: MethodIssueVersion | None) -> tuple[IncidentEvidence, ...]:
         return _baseline_incidents_for_call(
-            issue.plant_id,
             issue,
             source,
             history_start_at=history_start,
             target_end_at=target_end,
             effective_meter_end=meter_end,
             revision_cache=revisions,
+            revisions_by_incident=all_revisions,
+            revisions_by_pk=revisions_by_pk,
         )
 
     return _target_due_since(
@@ -763,7 +791,7 @@ def change_introducing_time(
         cap_history_cache={},
         cap_rows_cache={},
         layouts_cache={},
-        inc_revs_cache={},
+        inc_revs_cache=inc_revs_cache,
     )
 
 
@@ -915,6 +943,8 @@ def _evaluate_call(
     cap_history_cache: dict[int, list[PlantCapacity]],
     inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]],
     revision_cache: dict[int, IncidentEvidence],
+    revisions_by_incident: Mapping[int, Sequence[IncidentRevision]],
+    revisions_by_pk: Mapping[int, IncidentRevision],
 ) -> tuple[DueCall | None, RefusedCall | None, str | None]:
     rep = call_issues[0]
     try:
@@ -1050,13 +1080,14 @@ def _evaluate_call(
 
     try:
         as_issued_incidents = _baseline_incidents_for_call(
-            plant.pk,
             rep,
             None,
             history_start_at=call_history_start,
             target_end_at=call_target_end,
             effective_meter_end=effective_meter_end,
             revision_cache=revision_cache,
+            revisions_by_incident=revisions_by_incident,
+            revisions_by_pk=revisions_by_pk,
         )
         if rep_version is not None:
             if rep_version.capacity_id not in cap_rows_cache:
@@ -1067,13 +1098,14 @@ def _evaluate_call(
             baseline_cap_rows = cap_rows_cache[rep_version.capacity_id]
             baseline_layouts = layouts_cache[rep_version.capacity_id]
             baseline_incidents = _baseline_incidents_for_call(
-                plant.pk,
                 rep,
                 rep_version,
                 history_start_at=call_history_start,
                 target_end_at=call_target_end,
                 effective_meter_end=effective_meter_end,
                 revision_cache=revision_cache,
+                revisions_by_incident=revisions_by_incident,
+                revisions_by_pk=revisions_by_pk,
             )
         else:
             baseline_cap_rows = issue_cap_rows
@@ -1378,11 +1410,20 @@ def assess_plant_calls(
     )
     global_start, _ = local_day_bounds(earliest_history, zone)
     _, global_end = local_day_bounds(max(latest_target, earliest_history), zone)
-    current_incidents = select_incidents(plant.pk, global_start, global_end, now)
+    all_revisions = plant_incident_revisions(plant.pk, now)
+    current_incidents = select_incidents_from_revisions(
+        all_revisions, global_start, global_end, now
+    )
+    revisions_by_pk = {rev.pk: rev for revs in all_revisions.values() for rev in revs}
     cap_rows_cache: dict[int, tuple[Row, ...]] = {current_cap.pk: current_cap_rows}
     layouts_cache: dict[int, LayoutSeries] = {current_cap.pk: current_layouts}
     cap_history_cache: dict[int, list[PlantCapacity]] = {}
-    inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]] = {}
+    inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]] = {
+        inc_id: [
+            (rev.revision, rev.created_at, _snapshot_forecast_fields(rev.snapshot)) for rev in revs
+        ]
+        for inc_id, revs in all_revisions.items()
+    }
     revision_cache: dict[int, IncidentEvidence] = {
         row.revision_id: row for row in current_incidents
     }
@@ -1414,6 +1455,8 @@ def assess_plant_calls(
                 cap_history_cache=cap_history_cache,
                 inc_revs_cache=inc_revs_cache,
                 revision_cache=revision_cache,
+                revisions_by_incident=all_revisions,
+                revisions_by_pk=revisions_by_pk,
             )
         except ValueError, OverflowError:
             unassessable.add(key)

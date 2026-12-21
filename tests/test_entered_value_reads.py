@@ -888,9 +888,8 @@ def test_ac_generation_configuration_ignores_epias_snapshot_stored_under_it(
         plant,
         start_date=DAY,
         end_date=DAY,
-        verify_plan_replays=lambda *_args, **_kwargs: {},
     )
-    assert comparison["days"][0]["measured_energy_mwh"] is None
+    assert all(h.actual_energy_mwh is None for h in comparison.days[0].hours)
     assert select_provider_measurements(c2, start, end, NOW) == ([], [])
     assert select_provider_measurements(
         c2, start, end, NOW, production_snapshot_ids=[snapshot.pk]

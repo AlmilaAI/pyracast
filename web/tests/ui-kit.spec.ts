@@ -271,6 +271,9 @@ test("a select reports its field error like every other control", async ({
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page
         .getByRole("button", { name: "Save technical details", exact: true })
         .click();
     const basis = page.getByLabel("Meter point", { exact: true });

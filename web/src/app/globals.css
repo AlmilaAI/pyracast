@@ -902,47 +902,22 @@ details + .toolbar {
     min-height: 18px;
     accent-color: var(--teal-753);
 }
-.reminder-recipients {
-    position: relative;
-    margin: var(--space-5) 0;
-}
-.reminder-recipients > legend {
-    font-size: 14px;
-    font-weight: 600;
-}
-.recipient-row {
-    display: flex;
-    align-items: end;
-    gap: var(--space-2);
-    margin-bottom: var(--space-2-5);
-}
-.recipient-row .field {
-    flex: 1;
-    min-width: 0;
-    margin-bottom: 0;
-}
-.recipient-row > button {
-    flex-shrink: 0;
-    width: 44px;
-    padding: 0;
-    font-size: 20px;
-}
-.recipient-row input {
-    font-size: 16px;
-}
-.reminder-send-time {
-    margin-bottom: var(--space-2-5);
-}
-.reminder-send-time > .recipient-row {
-    margin-bottom: 0;
-}
 .reminder-update-line {
     margin: var(--space-1) 0 0;
 }
-.recipient-count {
-    position: absolute;
-    top: -20px;
-    right: 0;
+.location-setting {
+    margin-top: var(--space-4);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--line);
+}
+.location-setting-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-3);
+}
+.location-request-form {
+    margin-top: var(--space-3);
 }
 .reminder-members {
     margin: var(--space-2) 0 var(--space-4);
@@ -953,12 +928,6 @@ details + .toolbar {
 }
 .reminder-members li {
     overflow-wrap: anywhere;
-}
-.recipient-label {
-    margin: var(--space-3) 0 var(--space-2);
-    padding: 0;
-    font-size: 13px;
-    font-weight: 600;
 }
 .form-grid {
     display: grid;
@@ -1313,20 +1282,24 @@ button.capacity-row:hover {
     margin-top: var(--space-4);
 }
 .comparison-results,
+.comparison-range-overview,
 .comparison-day,
 .comparison-daily-layout,
-.comparison-score-grid {
+.comparison-hours-section {
     display: grid;
     gap: var(--space-4);
     min-width: 0;
 }
+.comparison-range-overview,
+.comparison-hours-section {
+    gap: var(--space-2);
+}
 .comparison-results > p,
+.comparison-range-overview > p,
 .comparison-day > p,
+.comparison-hours-section > p,
 .comparison-score p {
     margin: 0;
-}
-.comparison-score-grid:empty {
-    display: none;
 }
 .comparison-day-heading {
     display: flex;
@@ -1340,7 +1313,8 @@ button.capacity-row:hover {
 }
 .comparison-day-heading h3,
 .comparison-list h3,
-.comparison-score :is(h3, h4) {
+.comparison-score :is(h3, h4),
+.comparison-hours-section :is(h3, h4) {
     margin: 0;
 }
 .comparison-day-nav {
@@ -1364,23 +1338,18 @@ button.capacity-row:hover {
     border: 1px solid var(--line);
     border-radius: var(--radius);
 }
-.comparison-score-values {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-2);
-    margin: 0;
+.comparison-lower-error {
+    background: var(--teal-65);
+    font-weight: 700;
 }
-.comparison-score-values dd {
-    margin: 0;
-    text-align: right;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
+.comparison-error-card tbody tr.comparison-lower-error th {
+    font-weight: 700;
+}
+.comparison-error-card tbody tr.comparison-lower-error:hover {
+    background: var(--teal-65);
 }
 .comparison-list-table tr {
     position: relative;
-}
-.comparison-list-table tr:has(.comparison-date-button[aria-current]) {
-    background: var(--neutral-49-a);
 }
 .comparison-date-button {
     min-height: 44px;
@@ -1392,25 +1361,19 @@ button.capacity-row:hover {
     text-align: left;
     cursor: pointer;
 }
+.comparison-date-plain {
+    display: inline-block;
+    padding-inline: var(--space-3) var(--space-1);
+    padding-block: var(--space-2);
+}
 .comparison-date-button::after {
     position: absolute;
     inset: 0;
     content: "";
 }
-.comparison-date-button .fine {
+.comparison-date-button .fine,
+.comparison-date-plain .fine {
     overflow-wrap: normal;
-}
-.comparison-date-button[aria-current] {
-    font-weight: 700;
-}
-.comparison-date-button[aria-current]::before {
-    position: absolute;
-    left: var(--space-0-75);
-    top: 50%;
-    border-block: 0.25rem solid transparent;
-    border-left: 0.35rem solid currentColor;
-    transform: translateY(-50%);
-    content: "";
 }
 .comparison-date-button:focus-visible {
     outline: 0;
@@ -1419,18 +1382,32 @@ button.capacity-row:hover {
     outline: 2px solid currentColor;
     outline-offset: -2px;
 }
+.comparison-error-card thead td {
+    background: var(--surface);
+}
+.comparison-results .comparison-error-card :is(th, td) {
+    padding-inline: var(--space-2);
+}
 .comparison-hours td,
-.comparison-totals td {
+.comparison-error-card td {
     white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.comparison-list-table td {
+    font-variant-numeric: tabular-nums;
 }
 .comparison-hour-difference {
     display: block;
     font-size: 0.85em;
     color: var(--muted);
 }
-@media (width >= 768px) {
-    .comparison-score-grid {
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+@media (width < 1200px) {
+    .comparison-results[data-range]:not([data-day-open]) .comparison-day {
+        display: none;
+    }
+    .comparison-results[data-range][data-day-open] .comparison-range-overview,
+    .comparison-results[data-range][data-day-open] .comparison-list {
+        display: none;
     }
 }
 @media (width >= 1200px) {
@@ -1438,10 +1415,22 @@ button.capacity-row:hover {
         grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
         align-items: start;
     }
-    .comparison-daily-layout .comparison-score-grid {
-        grid-template-columns: minmax(0, 1fr);
+    .comparison-list-table tr:has(.comparison-date-button[aria-current]) {
+        background: var(--neutral-49-a);
     }
-    .comparison-day-nav .comparison-back {
+    .comparison-date-button[aria-current] {
+        font-weight: 700;
+    }
+    .comparison-date-button[aria-current]::before {
+        position: absolute;
+        left: var(--space-0-75);
+        top: 50%;
+        border-block: 0.25rem solid transparent;
+        border-left: 0.35rem solid currentColor;
+        transform: translateY(-50%);
+        content: "";
+    }
+    .comparison-day-nav {
         display: none;
     }
 }
@@ -1623,14 +1612,6 @@ td {
     padding: var(--space-3-25) var(--space-4);
     border-bottom: 1px solid var(--line);
     white-space: nowrap;
-}
-td.delivery-recipients,
-.delivery-recipients > div {
-    max-inline-size: min(16rem, 60vw);
-}
-td.delivery-recipients {
-    white-space: normal;
-    overflow-wrap: anywhere;
 }
 thead th {
     background: var(--surface);
@@ -2022,16 +2003,6 @@ details details {
 .comparison-values .comparison-interval {
     white-space: nowrap;
 }
-.comparison-range-totals,
-.comparison-range-totals th {
-    font-size: inherit;
-}
-.comparison-range-totals td {
-    white-space: nowrap;
-}
-.comparison-totals:not(.comparison-range-totals) thead th:last-child {
-    padding-left: var(--space-3);
-}
 @media (width < 600px) {
     .comparison-values :is(th, td) {
         padding-inline: var(--space-1);
@@ -2039,9 +2010,11 @@ details details {
     .comparison-results .comparison-values :is(th, td) {
         padding-inline: var(--space-0-75);
     }
-    .comparison-totals:not(.comparison-range-totals) thead th:last-child {
-        width: 1%;
-        padding-left: var(--space-3);
+}
+@media (width < 380px) {
+    .comparison-results .comparison-values :is(th, td) {
+        padding-inline: var(--space-0-5);
+        font-size: 12px;
     }
 }
 .production-table th,
@@ -2088,7 +2061,7 @@ details details {
 .sr-only,
 .comparison-period[data-applied-custom]
     ~ .comparison-results
-    > .comparison-result-bar {
+    .comparison-result-bar {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2351,7 +2324,8 @@ details details {
     vertical-align: baseline;
 }
 .review-technical-details {
-    margin-top: var(--space-2);
+    margin-top: 0;
+    border-top: 0;
 }
 .review-technical-body {
     padding-top: var(--space-2);
@@ -2372,6 +2346,9 @@ details details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 var(--space-7);
     margin: 0 0 var(--space-6);
+}
+.review-block > .review-grid {
+    margin-bottom: 0;
 }
 .panel > form + .review-grid {
     margin-top: var(--space-5);

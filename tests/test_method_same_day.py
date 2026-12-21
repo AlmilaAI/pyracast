@@ -232,6 +232,6 @@ def test_a_late_check_keeps_yesterdays_day_ahead_forecast_for_today(
     recovered = morning.rows().filter(reference_at=REFERENCE)
     assert sorted(recovered.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
     for now in (recovered_at, REFERENCE + DAY + timedelta(hours=1)):
-        chosen = chosen_days(morning.plant, TODAY, TODAY, now=now, production=lambda _: None)
+        chosen = chosen_days(morning.plant, TODAY, TODAY, now=now)
         assert chosen[TODAY].issue == yesterday
     assert compose(reminder(recovered_at), recovered_at).today_issue == yesterday

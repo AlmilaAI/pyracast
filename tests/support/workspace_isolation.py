@@ -770,35 +770,35 @@ def listing(of: Callable[[WorkspaceObjects], set[int]], key: str | None = None) 
     return Outcome(200, shows=shown, of=expected)
 
 
-type MeasuredDays = dict[str, tuple[object, set[object]]]
+type MeasuredDays = dict[str, set[object]]
 
 
-def _by_day(
-    totals: Iterable[tuple[str, object]], hours: Iterable[tuple[str, object]]
-) -> MeasuredDays:
-    days: MeasuredDays = {day: (total, set()) for day, total in totals}
+def _by_day(dates: Iterable[str], hours: Iterable[tuple[str, object]]) -> MeasuredDays:
+    days: MeasuredDays = {day: set() for day in dates}
     for day, measured in hours:
-        days.setdefault(day, ("no daily row", set()))[1].add(measured)
+        days.setdefault(day, set()).add(measured)
     return days
 
 
 def _measured_in_report(body: Any) -> MeasuredDays:
     return _by_day(
-        ((day["date"], day["measured_energy_mwh"]) for day in body["days"]),
-        (
-            (day["date"], hour["measured_energy_mwh"])
-            for day in body["days"]
-            for hour in day["hours"]
-        ),
+        (day["date"] for day in body["days"]),
+        ((day["date"], hour["actual_energy_mwh"]) for day in body["days"] for hour in day["hours"]),
     )
 
 
 def _measured_in_workbook(workbook: Any) -> MeasuredDays:
-    daily, hourly, basis = workbook["sheets"]
-    assert basis[0][1]
-    assert basis[1][1]
+    daily, hourly = workbook["sheets"]
+    assert daily[0][1]
+    assert daily[1][1]
+    header_idx = next(idx for idx, row in enumerate(daily) if row and row[0] == "Date")
+    day_dates = [
+        row[0].date().isoformat() if isinstance(row[0], datetime) else row[0].isoformat()
+        for row in daily[header_idx + 1 :]
+        if row and row[0] is not None
+    ]
     return _by_day(
-        ((row[0].date().isoformat(), row[1]) for row in daily[1:]),
+        day_dates,
         ((row[0].date().isoformat(), row[2]) for row in hourly[1:]),
     )
 
@@ -807,8 +807,8 @@ def _metered_days(objects: WorkspaceObjects) -> MeasuredDays:
     hourly = objects.hourly_meter_mwh
     # The meter records every hour of the metered day and nothing on the next.
     return {
-        local_day(METERED_DAY).isoformat(): (24 * hourly, {hourly}),
-        local_day(METERED_DAY + 1).isoformat(): (None, set()),
+        local_day(METERED_DAY).isoformat(): {hourly},
+        local_day(METERED_DAY + 1).isoformat(): set(),
     }
 
 

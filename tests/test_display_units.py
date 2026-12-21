@@ -803,10 +803,10 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
         f"/plants/{plant800.pk}/performance/export/"
     )
 
-    # Single-day check: 0.556 vs 0.552 stays 0.556 / 0.552 / -0.004 / 0.004 (NOT 0.56/0.55/-0.01)
+    # Single-day check: 800 kW unlicensed preserves sub-0.01 MWh (kWh) precision.
     single_resp = client.get(
         perf_url,
-        {"start_date": day1.isoformat(), "end_date": day1.isoformat(), "plan_mode": "automatic"},
+        {"start_date": day1.isoformat(), "end_date": day1.isoformat()},
     )
     assert single_resp.status_code == 200
     single_data = single_resp.json()
@@ -814,59 +814,63 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
     assert single_data["display_units"]["scale"] == 1000
     assert single_data["display_units"]["summary_decimals"] == 0
     [d1] = single_data["days"]
-    assert d1["measured_energy_mwh"] == 0.556
-    assert d1["predicted_energy_mwh"] == 0.552
-    assert d1["error_mwh"] == -0.004
-    assert d1["interval_mae_mw"] == 0.004
+    assert d1["forecast_error_total_mwh"] == 0.044
+    assert d1["forecast_error_average_mwh"] == 0.004
+    assert d1["plan_error_total_mwh"] == 0.204
+    assert d1["plan_error_average_mwh"] == 0.019
+    assert d1["lower_error"] == "forecast"
     noon_hour = next(
         h for h in d1["hours"] if datetime.fromisoformat(h["start"]).astimezone(ZONE).hour == 12
     )
-    assert noon_hour["measured_energy_mwh"] == 0.456
-    assert noon_hour["predicted_energy_mwh"] == 0.452
+    assert noon_hour["actual_energy_mwh"] == 0.456
+    assert noon_hour["forecast_energy_mwh"] == 0.452
+    assert noon_hour["forecast_error_mwh"] == -0.004
 
-    # Two-day automatic head-to-head check: daily MAE preserves sub-0.01 precision.
-    # forecast errors: [0.004, 0.001] -> mean = 0.0025 -> rounded at 0.001 = 0.003
-    # plan errors: [0.004, 0.004] -> mean = 0.004 -> rounded at 0.001 = 0.004
+    # Two-day automatic head-to-head check: preserves sub-0.01 MWh precision across range.
     multi_resp = client.get(
         perf_url,
-        {"start_date": day1.isoformat(), "end_date": day2.isoformat(), "plan_mode": "automatic"},
+        {"start_date": day1.isoformat(), "end_date": day2.isoformat()},
     )
     assert multi_resp.status_code == 200
     multi_data = multi_resp.json()
-    assert multi_data["plan_comparison"]["forecast_daily_mae_mwh"] == 0.003
-    assert multi_data["plan_comparison"]["plan_daily_mae_mwh"] == 0.004
-    assert multi_data["plan_comparison"]["daily_verdict"] == {
-        "closer": "forecast",
-        "margin_mwh": 0.002,
-        "error_reduction_percent": 38,
-    }
+    assert multi_data["forecast_error_total_mwh"] == 0.045
+    assert multi_data["forecast_error_average_mwh"] == 0.002
+    assert multi_data["plan_error_total_mwh"] == 0.208
+    assert multi_data["plan_error_average_mwh"] == 0.009
+    assert multi_data["lower_error"] == "forecast"
 
     # Export in EN & TR for 800 kW unlicensed.
     for lang, actual_h, err_h in (
-        ("en", "Actual (kWh)", "Pyracast average hourly error (kW)"),
-        ("tr", "Gerçekleşen (kWh)", "Pyracast ortalama saatlik hata (kW)"),
+        ("en", "Actual (kWh)", "Pyracast error (kWh)"),
+        ("tr", "Gerçekleşen (kWh)", "Pyracast hata (kWh)"),
     ):
         exp = client.get(
             export_url,
-            {
-                "start_date": day1.isoformat(),
-                "end_date": day1.isoformat(),
-                "plan_mode": "automatic",
-            },
+            {"start_date": day1.isoformat(), "end_date": day1.isoformat()},
             headers={"Accept-Language": lang},
         )
         assert exp.status_code == 200
         book = load_workbook(BytesIO(exp.content))
-        daily_sheet = book.worksheets[0]
-        headers = [daily_sheet.cell(1, c).value for c in range(1, daily_sheet.max_column + 1)]
-        assert actual_h in headers
-        assert err_h in headers
-        actual_col = headers.index(actual_h) + 1
-        err_col = headers.index(err_h) + 1
-        assert daily_sheet.cell(2, actual_col).value == 556.0
-        assert daily_sheet.cell(2, actual_col).number_format == "#,##0"
-        assert daily_sheet.cell(2, err_col).value == 4.0
-        assert daily_sheet.cell(2, err_col).number_format == "#,##0"
+        daily_sheet, hours_sheet = book.worksheets
+        day_rows = list(daily_sheet.iter_rows(values_only=True))
+        header_idx = next(
+            idx for idx, row in enumerate(day_rows) if row and row[0] in ("Date", "Tarih")
+        )
+        day_headers = list(day_rows[header_idx])
+        assert err_h in day_headers
+        err_col = day_headers.index(err_h) + 1
+        assert daily_sheet.cell(header_idx + 2, err_col).value == pytest.approx(44.0)
+        assert daily_sheet.cell(header_idx + 2, err_col).number_format == "#,##0"
+        hour_headers = [hours_sheet.cell(1, c).value for c in range(1, hours_sheet.max_column + 1)]
+        assert actual_h in hour_headers
+        actual_col = hour_headers.index(actual_h) + 1
+        noon_row_idx = next(
+            idx
+            for idx, row in enumerate(hours_sheet.iter_rows(min_row=2, values_only=True), 2)
+            if isinstance(row[0], datetime) and row[0].hour == 12
+        )
+        assert hours_sheet.cell(noon_row_idx, actual_col).value == pytest.approx(456.0)
+        assert hours_sheet.cell(noon_row_idx, actual_col).number_format == "#,##0"
 
     # 30 kW unlicensed & 1 MW licensed precision checks.
     for label, dc_mw, licence_kind, actual_mwh, forecast_mwh, exp_unit, exp_fmt, exp_val in (
@@ -921,8 +925,13 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
         assert r_p.status_code == 200
         d_p = r_p.json()
         assert d_p["display_units"]["energy"] == exp_unit
-        assert d_p["days"][0]["measured_energy_mwh"] == actual_mwh
-        assert d_p["days"][0]["predicted_energy_mwh"] == forecast_mwh
+        noon_p = next(
+            h
+            for h in d_p["days"][0]["hours"]
+            if datetime.fromisoformat(h["start"]).astimezone(ZONE).hour == 12
+        )
+        assert noon_p["actual_energy_mwh"] == actual_mwh
+        assert noon_p["forecast_energy_mwh"] == forecast_mwh
         e_p = c_p.get(
             f"/api/tenants/{sys_p.tenant.pk}/regions/{sys_p.region.pk}/plants/{plant_p.pk}/performance/export/",
             {"start_date": day1.isoformat(), "end_date": day1.isoformat()},
@@ -930,10 +939,15 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
         )
         assert e_p.status_code == 200
         wb_p = load_workbook(BytesIO(e_p.content))
-        sh_p = wb_p.worksheets[0]
-        assert sh_p["B1"].value == f"Actual ({exp_unit})"
-        assert sh_p["B2"].value == pytest.approx(exp_val)
-        assert sh_p["B2"].number_format == exp_fmt
+        sh_p = wb_p["Hours"]
+        assert sh_p["C1"].value == f"Actual ({exp_unit})"
+        noon_row_p = next(
+            idx
+            for idx, row in enumerate(sh_p.iter_rows(min_row=2, values_only=True), 2)
+            if isinstance(row[0], datetime) and row[0].hour == 12
+        )
+        assert sh_p.cell(noon_row_p, 3).value == pytest.approx(exp_val)
+        assert sh_p.cell(noon_row_p, 3).number_format == exp_fmt
 
 
 def test_plant_days_and_change_request_detail_carry_display_units(
