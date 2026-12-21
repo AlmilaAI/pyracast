@@ -677,7 +677,11 @@ def _merge_omitted_fields(
             provided,
             row.grid_level,
             base.grid_level,
-            applicable=licensed and base.licence_kind == LicenceKind.LICENSED,
+            applicable=licensed
+            and (
+                base.licence_kind == LicenceKind.LICENSED
+                or base.field_sources.get("grid_level") == ValueSource.DECLARED
+            ),
         ),
         feeds_consumer_at_connection_point=feeds_consumer,
         consumption_sites=sites,
@@ -1469,9 +1473,10 @@ def save_regime(
                     PlantRegimeRow.objects.filter(plant=plant).aggregate(last=Max("entry"))["last"]
                     or 0
                 ) + 1
+                base_in_force = in_force(base_rows, operation.row.first_day)
                 merged = _merge_omitted_fields(
                     operation.row,
-                    in_force(base_rows, operation.row.first_day),
+                    base_in_force,
                     operation.provided,
                 )
                 resolved = _resolve_workspace_row(merged, latest_rows, entry=next_entry)
@@ -1485,6 +1490,8 @@ def save_regime(
                 existing = next((r for r in latest_rows if r.first_day == resolved.first_day), None)
                 if existing is not None and existing.values == resolved.values:
                     return _hydrated_plant(plant.pk)
+                if in_force(latest_rows, operation.row.first_day) != base_in_force:
+                    raise RegimeConflictError(_hydrated_plant(plant.pk))
                 result = [*latest_rows, resolved]
                 changed_entry = resolved.entry
                 op_name = "add"

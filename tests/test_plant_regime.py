@@ -1917,7 +1917,8 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
     assert stale_prov.status_code == 409, stale_prov.content
     assert stale_prov.json()["code"] == "regime_entry_changed"
 
-    # 3. Unrelated edit on Jan (leaving inherited grid level and provenance unchanged) still passes.
+    # 3. Unrelated edit on a later row (leaving in_force and inherited grid level for March
+    # unchanged) still passes.
     site3 = _create_site(
         admin_client,
         system.tenant.pk,
@@ -1933,30 +1934,11 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
     r3_id = site3["id"]
     p3_id = site3["plant"]["id"]
     url3 = _regime_url(system.tenant.pk, r3_id, p3_id)
-    unrelated = admin_client.post(
-        url3,
-        {
-            "operation": "correct",
-            "revision": 1,
-            "entry": 1,
-            "first_day": jan,
-            "licence_kind": "unlicensed",
-            "seller": "incumbent_supplier",
-            "call_letter_reference": "CL-99",
-        },
-        content_type="application/json",
-    )
-    assert unrelated.status_code == 200, unrelated.content
-    allowed_add = admin_client.post(url3, march_add, content_type="application/json")
-    assert allowed_add.status_code == 200, allowed_add.content
-    assert allowed_add.json()["regime"]["revision"] == 3
-
-    # 4. Correct switching a licensed row to unlicensed also conflicts when inherited level changed.
     licensed_may = admin_client.post(
         url3,
         {
             "operation": "add",
-            "revision": 3,
+            "revision": 1,
             "first_day": may,
             "licence_kind": "licensed",
             "seller": "self",
@@ -1964,17 +1946,22 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
         content_type="application/json",
     )
     assert licensed_may.status_code == 200, licensed_may.content
+    allowed_add = admin_client.post(url3, march_add, content_type="application/json")
+    assert allowed_add.status_code == 200, allowed_add.content
+    assert allowed_add.json()["regime"]["revision"] == 3
+
+    # 4. Correct switching a licensed row to unlicensed also conflicts when inherited level changed.
     may_entry = next(
-        row["entry"] for row in licensed_may.json()["regime"]["rows"] if row["first_day"] == may
+        row["entry"] for row in allowed_add.json()["regime"]["rows"] if row["first_day"] == may
     )
     mar_entry = next(
-        row["entry"] for row in licensed_may.json()["regime"]["rows"] if row["first_day"] == mar
+        row["entry"] for row in allowed_add.json()["regime"]["rows"] if row["first_day"] == mar
     )
     grid_mar = console_client.post(
         f"/admin/plants/{r3_id}/",
         {
             "action": "correct_unlicensed_grid_level",
-            "grid_level-expected_revision": "4",
+            "grid_level-expected_revision": "3",
             "grid_level-entry": str(mar_entry),
             "grid_level-grid_level": "transmission",
         },
@@ -1984,7 +1971,7 @@ def test_unlicensed_inherited_grid_level_change_conflicts_while_unrelated_edit_p
         url3,
         {
             "operation": "correct",
-            "revision": 4,
+            "revision": 3,
             "entry": may_entry,
             "first_day": may,
             "licence_kind": "unlicensed",
@@ -2393,3 +2380,526 @@ def test_slim_unlicensed_regime_preserves_sites_and_clears_on_consumer_or_kind_c
         assert rev6_row[cleared_field] is None, cleared_field
     assert rev6_row["consumption_sites"] == []
     assert rev6_row["connection_power_mw"] == 5.5
+
+
+def test_stale_regime_add_conflicts_when_in_force_row_changed_while_retries_stay_idempotent() -> (
+    None
+):
+    system = make_system()
+    client = _client_for(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    day2 = (today - timedelta(days=15)).isoformat()
+    day3 = (today - timedelta(days=5)).isoformat()
+    site = _create_site(
+        client,
+        system.tenant.pk,
+        name="Stale Add Conflict Plant",
+        latitude=38.9,
+        longitude=30.9,
+        licence_kind="licensed",
+        seller="aggregator",
+        production_start=day1,
+    )
+    url = _regime_url(system.tenant.pk, site["id"], site["plant"]["id"])
+
+    populated = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+            "aggregator_name": "Alpha Agg",
+            "aggregator_code": "A-1",
+            "scheme": "yekdem",
+            "scheme_version": "CB7189",
+            "grid_level": "transmission",
+        },
+        content_type="application/json",
+    )
+    assert populated.status_code == 200, populated.content
+    assert populated.json()["regime"]["revision"] == 2
+
+    # Another edit updates a hidden field on the day1 row in force for day3 (rev 2 -> 3).
+    updated = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+            "aggregator_code": "A-2",
+            "grid_level": "transmission",
+        },
+        content_type="application/json",
+    )
+    assert updated.status_code == 200, updated.content
+    assert updated.json()["regime"]["revision"] == 3
+
+    # A stale slim add at revision 2 must 409 rather than merging old hidden fields from rev 2.
+    stale_add = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 2,
+            "first_day": day3,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+            "grid_level": "distribution",
+        },
+        content_type="application/json",
+    )
+    assert stale_add.status_code == 409, stale_add.content
+    assert stale_add.json()["code"] == "regime_entry_changed"
+    assert stale_add.json()["current"]["regime"]["revision"] == 3
+
+    # Adding an intervening row at day2 (rev 3 -> 4) also makes a rev-3 add at day3 conflict.
+    intervening = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 3,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "self",
+            "grid_level": "transmission",
+        },
+        content_type="application/json",
+    )
+    assert intervening.status_code == 200, intervening.content
+    assert intervening.json()["regime"]["revision"] == 4
+
+    stale_after_insert = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 3,
+            "first_day": day3,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+            "grid_level": "distribution",
+        },
+        content_type="application/json",
+    )
+    assert stale_after_insert.status_code == 409, stale_after_insert.content
+    assert stale_after_insert.json()["code"] == "regime_entry_changed"
+
+    # A fresh add at rev 4 succeeds (rev 4 -> 5), and repeating the exact request is idempotent.
+    fresh_payload = {
+        "operation": "add",
+        "revision": 4,
+        "first_day": day3,
+        "licence_kind": "licensed",
+        "seller": "aggregator",
+        "grid_level": "distribution",
+    }
+    added = client.post(url, fresh_payload, content_type="application/json")
+    assert added.status_code == 200, added.content
+    assert added.json()["regime"]["revision"] == 5
+
+    retried = client.post(url, fresh_payload, content_type="application/json")
+    assert retried.status_code == 200, retried.content
+    assert retried.json()["regime"]["revision"] == 5
+    assert retried.json()["regime"]["rows"] == added.json()["regime"]["rows"]
+
+
+def test_declared_unlicensed_grid_level_survives_switch_to_licensed_when_omitted() -> None:
+    system = make_system()
+    admin_client = _client_for(system.member)
+    console_client, _ = verified_admin()
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    day2 = (today - timedelta(days=10)).isoformat()
+    site = _create_site(
+        admin_client,
+        system.tenant.pk,
+        name="Declared Grid Transition Plant",
+        latitude=38.4,
+        longitude=30.4,
+        licence_kind="unlicensed",
+        seller="incumbent_supplier",
+        production_start=day1,
+    )
+    region_id = site["id"]
+    plant_id = site["plant"]["id"]
+    url = _regime_url(system.tenant.pk, region_id, plant_id)
+
+    # Platform admin declares transmission on the unlicensed row (rev 1 -> 2).
+    declared = console_client.post(
+        f"/admin/plants/{region_id}/",
+        {
+            "action": "correct_unlicensed_grid_level",
+            "grid_level-expected_revision": "1",
+            "grid_level-entry": "1",
+            "grid_level-grid_level": "transmission",
+        },
+    )
+    assert declared.status_code == 302
+
+    # Dated add turning licensed without sending grid_level keeps the declared grid level.
+    added_licensed = admin_client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 2,
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert added_licensed.status_code == 200, added_licensed.content
+    day2_row = next(
+        row for row in added_licensed.json()["regime"]["rows"] if row["first_day"] == day2
+    )
+    assert day2_row["grid_level"] == "transmission"
+    assert day2_row["field_sources"]["grid_level"] == "declared"
+
+    # Correcting the unlicensed row itself to licensed without sending grid_level also keeps it.
+    corrected_licensed = admin_client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 3,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "aggregator",
+        },
+        content_type="application/json",
+    )
+    assert corrected_licensed.status_code == 200, corrected_licensed.content
+    day1_row = next(
+        row for row in corrected_licensed.json()["regime"]["rows"] if row["first_day"] == day1
+    )
+    assert day1_row["grid_level"] == "transmission"
+    assert day1_row["field_sources"]["grid_level"] == "declared"
+
+    # Explicit null still clears grid_level.
+    cleared = admin_client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 4,
+            "entry": day2_row["entry"],
+            "first_day": day2,
+            "licence_kind": "licensed",
+            "seller": "self",
+            "grid_level": None,
+        },
+        content_type="application/json",
+    )
+    assert cleared.status_code == 200, cleared.content
+    cleared_row = next(row for row in cleared.json()["regime"]["rows"] if row["first_day"] == day2)
+    assert cleared_row["grid_level"] is None
+    assert "grid_level" not in cleared_row["field_sources"]
+
+
+def test_single_shown_field_change_preserves_rest_of_row_whole() -> None:
+    system = make_system()
+    client = _client_for(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    site = _create_site(
+        client,
+        system.tenant.pk,
+        name="Single Field Whole Row Plant",
+        latitude=38.3,
+        longitude=30.3,
+        licence_kind="licensed",
+        seller="other",
+        seller_other="Bilateral Buyer A",
+        production_start=day1,
+    )
+    url = _regime_url(system.tenant.pk, site["id"], site["plant"]["id"])
+
+    populated = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "licence_power_mwe": 80.0,
+            "licence_power_mwm": 95.0,
+            "connection_power_mw": 75.0,
+            "seller": "other",
+            "seller_other": "Bilateral Buyer A",
+            "imbalance_cost_share_pct": "15.0",
+            "seller_fee_per_mwh": "3.5",
+            "seller_fee_currency": "USD",
+            "scheme": "other",
+            "scheme_other": "Custom PPA",
+            "scheme_version": "V3",
+            "has_scheme_addition": True,
+            "scheme_addition": "Local inverter",
+            "scheme_ends_on": "2035-12-31",
+            "grid_level": "transmission",
+        },
+        content_type="application/json",
+    )
+    assert populated.status_code == 200, populated.content
+    rev2_row = populated.json()["regime"]["rows"][0]
+
+    # Change only grid_level; every other field on the row stays identical.
+    grid_changed = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "other",
+            "seller_other": "Bilateral Buyer A",
+            "grid_level": "distribution",
+        },
+        content_type="application/json",
+    )
+    assert grid_changed.status_code == 200, grid_changed.content
+    rev3_row = grid_changed.json()["regime"]["rows"][0]
+    assert rev3_row == {**rev2_row, "grid_level": "distribution"}
+
+    # Change only seller_other; every other field on the row stays identical.
+    seller_changed = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 3,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "other",
+            "seller_other": "Bilateral Buyer B",
+            "grid_level": "distribution",
+        },
+        content_type="application/json",
+    )
+    assert seller_changed.status_code == 200, seller_changed.content
+    rev4_row = seller_changed.json()["regime"]["rows"][0]
+    assert rev4_row == {**rev3_row, "seller_other": "Bilateral Buyer B"}
+
+
+def test_scheme_other_and_details_survive_licence_kind_changes() -> None:
+    system = make_system()
+    client = _client_for(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    site = _create_site(
+        client,
+        system.tenant.pk,
+        name="Scheme Other Survival Plant",
+        latitude=38.2,
+        longitude=30.2,
+        licence_kind="licensed",
+        seller="self",
+        production_start=day1,
+    )
+    url = _regime_url(system.tenant.pk, site["id"], site["plant"]["id"])
+
+    populated = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "licence_power_mwe": 50.0,
+            "connection_power_mw": 45.0,
+            "seller": "self",
+            "scheme": "other",
+            "scheme_other": "Special tariff",
+            "scheme_version": "V2",
+            "has_scheme_addition": True,
+            "scheme_addition": "Storage bonus",
+            "scheme_ends_on": "2035-06-30",
+            "grid_level": "transmission",
+        },
+        content_type="application/json",
+    )
+    assert populated.status_code == 200, populated.content
+
+    # Licensed -> unlicensed keeps scheme="other" and all details while clearing licensed powers.
+    to_unlicensed = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 2,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert to_unlicensed.status_code == 200, to_unlicensed.content
+    unlicensed_row = to_unlicensed.json()["regime"]["rows"][0]
+    assert unlicensed_row["licence_power_mwe"] is None
+    assert unlicensed_row["connection_power_mw"] == 45.0
+    assert unlicensed_row["scheme"] == "other"
+    assert unlicensed_row["scheme_other"] == "Special tariff"
+    assert unlicensed_row["scheme_version"] == "V2"
+    assert unlicensed_row["has_scheme_addition"] is True
+    assert unlicensed_row["scheme_addition"] == "Storage bonus"
+    assert unlicensed_row["scheme_ends_on"] == "2035-06-30"
+
+    # Add unlicensed paperwork & site, then switch back to licensed: scheme="other" still survives.
+    with_unlicensed_details = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 3,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "call_letter_reference": "CM-77",
+            "purchase_start": "2024-06-01",
+            "feeds_consumer_at_connection_point": True,
+            "consumption_sites": [{"name": "Mill"}],
+        },
+        content_type="application/json",
+    )
+    assert with_unlicensed_details.status_code == 200, with_unlicensed_details.content
+
+    back_to_licensed = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 4,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "licensed",
+            "seller": "self",
+        },
+        content_type="application/json",
+    )
+    assert back_to_licensed.status_code == 200, back_to_licensed.content
+    licensed_row = back_to_licensed.json()["regime"]["rows"][0]
+    assert licensed_row["call_letter_reference"] is None
+    assert licensed_row["purchase_start"] is None
+    assert licensed_row["feeds_consumer_at_connection_point"] is None
+    assert licensed_row["consumption_sites"] == []
+    assert licensed_row["scheme"] == "other"
+    assert licensed_row["scheme_other"] == "Special tariff"
+    assert licensed_row["scheme_version"] == "V2"
+    assert licensed_row["has_scheme_addition"] is True
+    assert licensed_row["scheme_addition"] == "Storage bonus"
+    assert licensed_row["scheme_ends_on"] == "2035-06-30"
+
+
+def test_explicit_consumption_sites_list_replaces_stored_sites_whole() -> None:
+    system = make_system()
+    client = _client_for(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    day2 = (today - timedelta(days=15)).isoformat()
+    day3 = (today - timedelta(days=5)).isoformat()
+    plant = _make_undeclared_plant(system, "Explicit Sites Plant")
+    url = _regime_url(system.tenant.pk, system.region.pk, plant.pk)
+
+    first = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": None,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "scheme": "unlicensed_purchase",
+            "call_letter_reference": "CM-2025-9",
+            "purchase_start": "2024-06-01",
+            "feeds_consumer_at_connection_point": True,
+            "consumption_sites": [
+                {"name": "Main Factory", "contract_power_kw": 2500.0},
+                {"name": "Warehouse", "contract_power_kw": 500.0},
+            ],
+        },
+        content_type="application/json",
+    )
+    assert first.status_code == 200, first.content
+    assert [s["name"] for s in first.json()["regime"]["rows"][0]["consumption_sites"]] == [
+        "Main Factory",
+        "Warehouse",
+    ]
+
+    # Explicit consumption_sites replaces stored sites whole while keeping omitted fields.
+    replaced = client.post(
+        url,
+        {
+            "operation": "correct",
+            "revision": 1,
+            "entry": 1,
+            "first_day": day1,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "feeds_consumer_at_connection_point": True,
+            "consumption_sites": [
+                {
+                    "name": "Cold Storage",
+                    "contract_power_kw": 750.0,
+                    "subscriber_group": "industrial",
+                }
+            ],
+        },
+        content_type="application/json",
+    )
+    assert replaced.status_code == 200, replaced.content
+    rev2_row = replaced.json()["regime"]["rows"][0]
+    assert len(rev2_row["consumption_sites"]) == 1
+    assert rev2_row["consumption_sites"][0]["position"] == 1
+    assert rev2_row["consumption_sites"][0]["name"] == "Cold Storage"
+    assert rev2_row["consumption_sites"][0]["contract_power_kw"] == 750.0
+    assert rev2_row["consumption_sites"][0]["subscriber_group"] == "industrial"
+    assert rev2_row["call_letter_reference"] == "CM-2025-9"
+    assert rev2_row["purchase_start"] == "2024-06-01"
+    assert rev2_row["scheme"] == "unlicensed_purchase"
+
+    # Adding seller -> aggregator from day2 with feeds_consumer_at_connection_point=True and omitted
+    # consumption_sites preserves both the flag and every stored site.
+    added_agg = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 2,
+            "first_day": day2,
+            "licence_kind": "unlicensed",
+            "seller": "aggregator",
+            "feeds_consumer_at_connection_point": True,
+        },
+        content_type="application/json",
+    )
+    assert added_agg.status_code == 200, added_agg.content
+    day2_row = next(row for row in added_agg.json()["regime"]["rows"] if row["first_day"] == day2)
+    assert day2_row["feeds_consumer_at_connection_point"] is True
+    assert day2_row["consumption_sites"] == rev2_row["consumption_sites"]
+
+    # Explicit empty consumption_sites clears sites while keeping consumer presence True.
+    cleared_sites = client.post(
+        url,
+        {
+            "operation": "add",
+            "revision": 3,
+            "first_day": day3,
+            "licence_kind": "unlicensed",
+            "seller": "incumbent_supplier",
+            "feeds_consumer_at_connection_point": True,
+            "consumption_sites": [],
+        },
+        content_type="application/json",
+    )
+    assert cleared_sites.status_code == 200, cleared_sites.content
+    day3_row = next(
+        row for row in cleared_sites.json()["regime"]["rows"] if row["first_day"] == day3
+    )
+    assert day3_row["feeds_consumer_at_connection_point"] is True
+    assert day3_row["consumption_sites"] == []
+    assert day3_row["call_letter_reference"] == "CM-2025-9"

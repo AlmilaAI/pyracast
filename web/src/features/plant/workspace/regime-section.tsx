@@ -169,18 +169,115 @@ const fromTri = (value: TriState): boolean | null =>
 
 const optionalText = (value: string): string | null => value.trim() || null;
 
+type InheritedField =
+    | "licence_kind"
+    | "seller"
+    | "seller_other"
+    | "grid_level"
+    | "feeds_consumer_at_connection_point";
+
+function rowInForce(
+    rows: readonly RegimeRow[],
+    firstDay: string,
+): RegimeRow | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(firstDay)) return null;
+    let match: RegimeRow | null = null;
+    for (const row of rows) {
+        if (
+            row.first_day <= firstDay &&
+            (!match || row.first_day > match.first_day)
+        ) {
+            match = row;
+        }
+    }
+    return match;
+}
+
+function draftGridLevel(row: RegimeRow): GridLevel | "" {
+    if (
+        row.licence_kind === "licensed" ||
+        row.field_sources.grid_level === "declared"
+    ) {
+        return row.grid_level ?? "";
+    }
+    return "";
+}
+
+function fieldsFromRow(
+    row: RegimeRow | null,
+): Pick<RegimeDraft, InheritedField> {
+    if (!row) {
+        return {
+            licence_kind: "",
+            seller: "",
+            seller_other: "",
+            grid_level: "",
+            feeds_consumer_at_connection_point: "",
+        };
+    }
+    return {
+        licence_kind: row.licence_kind,
+        seller: row.seller,
+        seller_other: row.seller_other ?? "",
+        grid_level: draftGridLevel(row),
+        feeds_consumer_at_connection_point:
+            row.licence_kind === "unlicensed"
+                ? toTri(row.feeds_consumer_at_connection_point)
+                : "",
+    };
+}
+
+function applyInForce(
+    current: RegimeDraft,
+    base: RegimeRow | null,
+    touched: ReadonlySet<InheritedField>,
+): RegimeDraft {
+    const inherited = fieldsFromRow(base);
+    const licence_kind = touched.has("licence_kind")
+        ? current.licence_kind
+        : inherited.licence_kind;
+    let seller = touched.has("seller") ? current.seller : inherited.seller;
+    if (
+        seller &&
+        (!licence_kind || !sellersByLicence[licence_kind].includes(seller))
+    ) {
+        seller = "";
+    }
+    const seller_other =
+        seller !== "other"
+            ? ""
+            : touched.has("seller_other")
+              ? current.seller_other
+              : inherited.seller_other;
+    const grid_level = touched.has("grid_level")
+        ? current.grid_level
+        : inherited.grid_level;
+    const feeds_consumer_at_connection_point = touched.has(
+        "feeds_consumer_at_connection_point",
+    )
+        ? current.feeds_consumer_at_connection_point
+        : inherited.feeds_consumer_at_connection_point;
+    return {
+        ...current,
+        licence_kind,
+        seller,
+        seller_other,
+        grid_level,
+        feeds_consumer_at_connection_point,
+    };
+}
+
 function newDraft(plant: Plant, timezone: string): RegimeDraft {
+    const first_day =
+        plant.regime === null
+            ? (plant.parameters?.production_start ?? plantDay(timezone))
+            : plantDay(timezone);
+    const base =
+        plant.regime === null ? null : rowInForce(plant.regime.rows, first_day);
     return {
         mode: "add",
-        first_day:
-            plant.regime === null
-                ? (plant.parameters?.production_start ?? plantDay(timezone))
-                : plantDay(timezone),
-        licence_kind: "",
-        seller: "",
-        seller_other: "",
-        grid_level: "",
-        feeds_consumer_at_connection_point: "",
+        first_day,
+        ...fieldsFromRow(base),
     };
 }
 
@@ -189,13 +286,7 @@ function draftFromRow(row: RegimeRow): RegimeDraft {
         mode: "correct",
         entry: row.entry,
         first_day: row.first_day,
-        licence_kind: row.licence_kind,
-        seller: row.seller,
-        seller_other: row.seller_other ?? "",
-        grid_level: row.grid_level ?? "",
-        feeds_consumer_at_connection_point: toTri(
-            row.feeds_consumer_at_connection_point,
-        ),
+        ...fieldsFromRow(row),
     };
 }
 
@@ -708,7 +799,11 @@ function RegimeEditor({
     const [shownRevision, setShownRevision] = useState<number | null>(
         initialRevision,
     );
+    const [baseRows, setBaseRows] = useState<readonly RegimeRow[]>(rows);
     const [baseRow, setBaseRow] = useState<RegimeRow | null>(initialRow);
+    const [touched, setTouched] = useState<ReadonlySet<InheritedField>>(
+        () => new Set(),
+    );
     const [dirty, setDirty] = useState(false);
     const [deletedConflict, setDeletedConflict] = useState(false);
     const [savingSub, setSavingSub] = useState<Submission | null>(null);
@@ -742,16 +837,33 @@ function RegimeEditor({
         return () => node.removeEventListener("keydown", onKeyDown);
     }, [saving, onCancel]);
 
-    function update<K extends keyof RegimeDraft>(
+    function updateFirstDay(nextFirstDay: string) {
+        setDirty(true);
+        setForm((c) => {
+            const next = { ...c, first_day: nextFirstDay };
+            if (c.mode === "add" && /^\d{4}-\d{2}-\d{2}$/.test(nextFirstDay)) {
+                return applyInForce(
+                    next,
+                    rowInForce(baseRows, nextFirstDay),
+                    touched,
+                );
+            }
+            return next;
+        });
+    }
+
+    function updateField<K extends InheritedField>(
         key: K,
         value: RegimeDraft[K],
     ) {
         setDirty(true);
+        setTouched((prev) => new Set(prev).add(key));
         setForm((c) => ({ ...c, [key]: value }));
     }
 
     function selectLicence(next: LicenceKind) {
         setDirty(true);
+        setTouched((prev) => new Set(prev).add("licence_kind"));
         setForm((c) => {
             const seller =
                 c.seller && sellersByLicence[next].includes(c.seller)
@@ -762,29 +874,29 @@ function RegimeEditor({
                 licence_kind: next,
                 seller,
                 ...(seller !== "other" ? { seller_other: "" } : {}),
-                ...(next === "licensed"
-                    ? { feeds_consumer_at_connection_point: "" }
-                    : { grid_level: "" }),
             };
         });
     }
 
     function selectSeller(next: SellerKind) {
         setDirty(true);
-        setForm((c) => {
-            const autoFeed =
-                c.licence_kind === "unlicensed" &&
-                next === "none" &&
-                c.feeds_consumer_at_connection_point === "";
-            return {
-                ...c,
-                seller: next,
-                ...(next !== "other" ? { seller_other: "" } : {}),
-                ...(autoFeed
-                    ? { feeds_consumer_at_connection_point: "yes" as const }
-                    : {}),
-            };
+        const autoFeed =
+            form.licence_kind === "unlicensed" &&
+            next === "none" &&
+            form.feeds_consumer_at_connection_point === "";
+        setTouched((prev) => {
+            const updated = new Set(prev).add("seller");
+            if (autoFeed) updated.add("feeds_consumer_at_connection_point");
+            return updated;
         });
+        setForm((c) => ({
+            ...c,
+            seller: next,
+            ...(next !== "other" ? { seller_other: "" } : {}),
+            ...(autoFeed
+                ? { feeds_consumer_at_connection_point: "yes" as const }
+                : {}),
+        }));
     }
 
     function diffRows(prev: RegimeRow, next: RegimeRow): FieldChange[] {
@@ -878,10 +990,12 @@ function RegimeEditor({
             const current = conflictPlant(caught, plantId);
             let changes: FieldChange[] = [];
             if (current) {
+                const serverRows = current.regime?.rows ?? [];
                 onConflict(current);
                 setShownRevision(current.regime?.revision ?? null);
+                setBaseRows(serverRows);
                 if (form.mode === "correct" && form.entry !== undefined) {
-                    const serverRow = current.regime?.rows.find(
+                    const serverRow = serverRows.find(
                         (row) => row.entry === form.entry,
                     );
                     if (!serverRow) {
@@ -892,6 +1006,13 @@ function RegimeEditor({
                         setForm(draftFromRow(serverRow));
                         setDirty(false);
                     }
+                } else if (form.mode === "add") {
+                    const prevInForce = rowInForce(baseRows, form.first_day);
+                    const nextInForce = rowInForce(serverRows, form.first_day);
+                    if (prevInForce && nextInForce) {
+                        changes = diffRows(prevInForce, nextInForce);
+                    }
+                    setForm((c) => applyInForce(c, nextInForce, touched));
                 }
             }
             const fields = caught instanceof ApiError ? caught.fields : {};
@@ -911,7 +1032,7 @@ function RegimeEditor({
         ? sellersByLicence[form.licence_kind]
         : [];
     const unlicensedGrid = inheritUnlicensedGridLevel(
-        rows,
+        baseRows,
         form.first_day,
         baseRow,
     );
@@ -950,7 +1071,7 @@ function RegimeEditor({
                                 value={form.first_day}
                                 required
                                 onChange={(e) =>
-                                    update("first_day", e.currentTarget.value)
+                                    updateFirstDay(e.currentTarget.value)
                                 }
                             />
                             <RadioGroup
@@ -988,7 +1109,7 @@ function RegimeEditor({
                                     maxLength={200}
                                     required
                                     onChange={(e) =>
-                                        update(
+                                        updateField(
                                             "seller_other",
                                             e.currentTarget.value,
                                         )
@@ -1005,7 +1126,9 @@ function RegimeEditor({
                                         (v) =>
                                             [v, label("GridLevel", v)] as const,
                                     )}
-                                    onChange={(v) => update("grid_level", v)}
+                                    onChange={(v) =>
+                                        updateField("grid_level", v)
+                                    }
                                 />
                             )}
                             {form.licence_kind === "unlicensed" && (
@@ -1045,7 +1168,7 @@ function RegimeEditor({
                                             ...yesNo,
                                         ]}
                                         onChange={(next) =>
-                                            update(
+                                            updateField(
                                                 "feeds_consumer_at_connection_point",
                                                 next,
                                             )

@@ -2841,6 +2841,308 @@ test("slim save omits hidden licence facts so the server preserves them", async 
     });
 });
 
+test("add form starts from row in force on chosen first day so untouched consumer presence and grid level survive while explicit clear sends null", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-08-01T09:00:00Z"));
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 1, rows: [unlicensedRow] },
+    });
+    const posted: Record<string, unknown>[] = [];
+    await page.route("**/plants/21/regime/", (route) => {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        posted.push(body);
+        const feeds =
+            (body.feeds_consumer_at_connection_point as boolean | null) ?? null;
+        const saved: MockRegimeRow = {
+            ...unlicensedRow,
+            entry: posted.length + 1,
+            first_day: String(body.first_day),
+            seller: body.seller as MockRegimeRow["seller"],
+            feeds_consumer_at_connection_point: feeds,
+            consumption_sites:
+                feeds === true ? unlicensedRow.consumption_sites : [],
+        };
+        const currentRows = state.getPlant().regime?.rows ?? [];
+        const next = {
+            ...state.getPlant(),
+            regime: {
+                revision: posted.length + 1,
+                rows: [saved, ...currentRows],
+            },
+        };
+        state.setPlant(next);
+        return route.fulfill({ json: next });
+    });
+
+    await page.goto(SALES_URL);
+    await page.getByRole("button", { name: "Add dated change" }).click();
+    await expect(
+        page.getByRole("radio", { name: "Unlicensed", exact: true }),
+    ).toBeChecked();
+    await expect(
+        page.getByRole("radio", { name: "Incumbent supplier", exact: true }),
+    ).toBeChecked();
+    await expect(
+        page.getByRole("radio", { name: "Yes", exact: true }),
+    ).toBeChecked();
+
+    // Change only first_day and seller to Aggregator without touching consumer presence.
+    await page.getByLabel("Applies from").fill("2026-06-15");
+    await page.getByRole("radio", { name: "Aggregator", exact: true }).check();
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toEqual({
+        operation: "add",
+        revision: 1,
+        first_day: "2026-06-15",
+        licence_kind: "unlicensed",
+        seller: "aggregator",
+        feeds_consumer_at_connection_point: true,
+    });
+    expect(state.getPlant().regime?.rows[0]).toMatchObject({
+        first_day: "2026-06-15",
+        seller: "aggregator",
+        feeds_consumer_at_connection_point: true,
+        consumption_sites: unlicensedRow.consumption_sites,
+    });
+
+    // Explicitly clearing consumer presence to "Not known" still sends null.
+    await page.getByRole("button", { name: "Add dated change" }).click();
+    await page.getByLabel("Applies from").fill("2026-07-01");
+    await page.getByRole("radio", { name: "Not known", exact: true }).check();
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    expect(posted).toHaveLength(2);
+    expect(posted[1]).toEqual({
+        operation: "add",
+        revision: 2,
+        first_day: "2026-07-01",
+        licence_kind: "unlicensed",
+        seller: "aggregator",
+        feeds_consumer_at_connection_point: null,
+    });
+    expect(state.getPlant().regime?.rows[0]?.consumption_sites).toEqual([]);
+});
+
+test("add form tracks the row in force as Applies from moves across periods and keeps or clears licensed grid level", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-08-01T09:00:00Z"));
+    const janLicensed: MockRegimeRow = {
+        ...licensedRow,
+        entry: 1,
+        first_day: "2026-01-01",
+        state: "past",
+        seller: "self",
+        aggregator_name: null,
+        aggregator_code: null,
+        grid_level: "transmission",
+        warnings: [],
+    };
+    const julUnlicensed: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 2,
+        first_day: "2026-07-01",
+        state: "current",
+        feeds_consumer_at_connection_point: true,
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 2, rows: [julUnlicensed, janLicensed] },
+    });
+    const posted: Record<string, unknown>[] = [];
+    await page.route("**/plants/21/regime/", (route) => {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        posted.push(body);
+        const saved: MockRegimeRow = {
+            ...janLicensed,
+            entry: posted.length + 2,
+            first_day: String(body.first_day),
+            seller: body.seller as MockRegimeRow["seller"],
+            grid_level:
+                (body.grid_level as MockRegimeRow["grid_level"]) ?? null,
+        };
+        const currentRows = state.getPlant().regime?.rows ?? [];
+        const next = {
+            ...state.getPlant(),
+            regime: {
+                revision: posted.length + 2,
+                rows: [...currentRows, saved],
+            },
+        };
+        state.setPlant(next);
+        return route.fulfill({ json: next });
+    });
+
+    await page.goto(SALES_URL);
+    await page.getByRole("button", { name: "Add dated change" }).click();
+    // Initially 2026-08-01 -> inherits from julUnlicensed.
+    await expect(
+        page.getByRole("radio", { name: "Unlicensed", exact: true }),
+    ).toBeChecked();
+    await expect(
+        page.getByRole("radio", { name: "Yes", exact: true }),
+    ).toBeChecked();
+
+    // Moving Applies from to 2026-03-01 switches untouched fields to janLicensed.
+    await page.getByLabel("Applies from").fill("2026-03-01");
+    await expect(
+        page.getByRole("radio", { name: "Licensed", exact: true }),
+    ).toBeChecked();
+    await expect(
+        page.getByRole("radio", {
+            name: "The plant's own company",
+            exact: true,
+        }),
+    ).toBeChecked();
+    await expect(page.getByLabel("Grid connection level")).toHaveValue(
+        "transmission",
+    );
+
+    // Change only seller to Aggregator without touching Grid level -> transmission survives.
+    await page.getByRole("radio", { name: "Aggregator", exact: true }).check();
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    expect(posted[0]).toEqual({
+        operation: "add",
+        revision: 2,
+        first_day: "2026-03-01",
+        licence_kind: "licensed",
+        seller: "aggregator",
+        grid_level: "transmission",
+    });
+
+    // Explicitly choosing "Not set" for Grid level sends null.
+    await page.getByRole("button", { name: "Add dated change" }).click();
+    await page.getByLabel("Applies from").fill("2026-04-01");
+    await page.getByLabel("Grid connection level").selectOption("");
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    expect(posted[1]).toEqual({
+        operation: "add",
+        revision: 3,
+        first_day: "2026-04-01",
+        licence_kind: "licensed",
+        seller: "aggregator",
+        grid_level: null,
+    });
+});
+
+test("add form handles add-mode 409 diff refresh, declared unlicensed grid level on switch to licensed, and auto-feed from unknown", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-08-01T09:00:00Z"));
+    const declaredUnlicensed: MockRegimeRow = {
+        ...unlicensedRow,
+        entry: 1,
+        first_day: "2026-01-01",
+        grid_level: "transmission",
+        feeds_consumer_at_connection_point: null,
+        consumption_sites: [],
+        field_sources: {
+            ...unlicensedRow.field_sources,
+            grid_level: "declared",
+        },
+    };
+    const state = await setupWorkspace(page, {
+        language: "en",
+        role: "admin",
+        regime: { revision: 1, rows: [declaredUnlicensed] },
+    });
+    const posted: Record<string, unknown>[] = [];
+    await page.route("**/plants/21/regime/", (route) => {
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        posted.push(body);
+        if (posted.length === 1) {
+            const refreshed: MockRegimeRow = {
+                ...declaredUnlicensed,
+                feeds_consumer_at_connection_point: true,
+            };
+            return route.fulfill({
+                status: 409,
+                json: {
+                    code: "regime_entry_changed",
+                    message: "Licence and sales changed elsewhere.",
+                    current: {
+                        ...state.getPlant(),
+                        regime: { revision: 2, rows: [refreshed] },
+                    },
+                },
+            });
+        }
+        const saved: MockRegimeRow = {
+            ...declaredUnlicensed,
+            entry: 2,
+            first_day: String(body.first_day),
+            licence_kind: body.licence_kind as MockRegimeRow["licence_kind"],
+            seller: body.seller as MockRegimeRow["seller"],
+            feeds_consumer_at_connection_point:
+                (body.feeds_consumer_at_connection_point as boolean | null) ??
+                null,
+        };
+        const next = {
+            ...state.getPlant(),
+            regime: { revision: 3, rows: [saved, declaredUnlicensed] },
+        };
+        state.setPlant(next);
+        return route.fulfill({ json: next });
+    });
+
+    await page.goto(SALES_URL);
+    await page.getByRole("button", { name: "Add dated change" }).click();
+
+    // Selecting "Nobody — all used on site" when consumer presence is Not known auto-sets Yes.
+    await expect(
+        page.getByRole("radio", { name: "Not known", exact: true }),
+    ).toBeChecked();
+    await page
+        .getByRole("radio", { name: "Nobody — all used on site", exact: true })
+        .check();
+    await expect(
+        page.getByRole("radio", { name: "Yes", exact: true }),
+    ).toBeChecked();
+
+    // Switching from declared-transmission unlicensed to licensed keeps transmission.
+    await page.getByRole("radio", { name: "Licensed", exact: true }).check();
+    await expect(page.getByLabel("Grid connection level")).toHaveValue(
+        "transmission",
+    );
+
+    // Reopen fresh to verify add-mode 409 shows diff and refreshes untouched consumer presence.
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Add dated change" }).click();
+    await page.getByLabel("Applies from").fill("2026-06-15");
+    await page.getByRole("radio", { name: "Aggregator", exact: true }).check();
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+
+    const alert = page.locator("main").getByRole("alert");
+    await expect(alert).toContainText("Licence and sales changed elsewhere.");
+    await expect(alert).toContainText("Not known → Yes");
+    await expect(
+        page.getByRole("radio", { name: "Yes", exact: true }),
+    ).toBeChecked();
+    await expect(
+        page.getByRole("radio", { name: "Aggregator", exact: true }),
+    ).toBeChecked();
+
+    // Retry submits revision 2 with refreshed consumer presence and preserved seller.
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    expect(posted[1]).toEqual({
+        operation: "add",
+        revision: 2,
+        first_day: "2026-06-15",
+        licence_kind: "unlicensed",
+        seller: "aggregator",
+        feeds_consumer_at_connection_point: true,
+    });
+});
+
 test("delete confirmation sends captured revision across background poll and closes on 409", async ({
     page,
 }) => {
