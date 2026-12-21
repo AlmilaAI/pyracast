@@ -419,11 +419,6 @@ class HistoryProgressOutput(serializers.Serializer[HistoryProgress]):
     basis = serializers.ChoiceField(choices=ProgressBasis.choices)
     meter_days = serializers.IntegerField(min_value=0)
     required_meter_days = serializers.IntegerField(min_value=0)
-    meter_hours = serializers.IntegerField(min_value=0)
-    required_meter_hours = serializers.IntegerField(min_value=0)
-    daylight_hours = serializers.IntegerField(min_value=0, allow_null=True)
-    required_daylight_hours = serializers.IntegerField(min_value=0)
-    as_of = serializers.DateField()
 
 
 class ForecastReasonOutput(serializers.Serializer[ForecastReason]):

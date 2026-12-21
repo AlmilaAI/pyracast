@@ -26,23 +26,14 @@ const progress = {
     basis: "measured",
     meter_days: 25,
     required_meter_days: 7,
-    meter_hours: 250,
-    required_meter_hours: 40,
-    daylight_hours: 212,
-    required_daylight_hours: 400,
-    as_of: "2026-12-14",
 };
 const meterHours = {
     ...progress,
     meter_days: 7,
-    meter_hours: 24,
-    daylight_hours: null,
 };
 const meterDays = {
     ...progress,
     meter_days: 6,
-    meter_hours: 42,
-    daylight_hours: null,
 };
 async function workspace(
     page: Page,

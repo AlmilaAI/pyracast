@@ -2135,12 +2135,6 @@ export interface components {
             basis: components["schemas"]["ProgressBasisEnum"];
             meter_days: number;
             required_meter_days: number;
-            meter_hours: number;
-            required_meter_hours: number;
-            daylight_hours: number | null;
-            required_daylight_hours: number;
-            /** Format: date */
-            as_of: string;
         };
         ImportAnswersInput: {
             review_version: number;
@@ -3792,7 +3786,6 @@ export interface components {
             reason: string;
         };
         ProductionSourceOutput: {
-            connected: boolean;
             update_failed: boolean;
         };
         ProductionValueOutput: {

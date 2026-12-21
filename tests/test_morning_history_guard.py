@@ -435,13 +435,8 @@ def test_short_meter_history_adds_no_weather_requests_across_schedule_reclaim_an
     if meter_days:
         assert reasons[0]["progress"] == {
             "basis": "preliminary",
-            "as_of": TODAY.isoformat(),
             "meter_days": meter_days,
-            "meter_hours": meter_days * 11,
             "required_meter_days": 7,
-            "required_meter_hours": 40,
-            "required_daylight_hours": 400,
-            "daylight_hours": 110 if meter_days == 10 else None,
         }
         console, operator = verified_admin()
         for language, text in (

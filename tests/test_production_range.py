@@ -510,7 +510,7 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
             f"plants/{linked.plant_id}/production-source/"
         )
         assert response.status_code == 200
-        assert response.json() == {"connected": True, "update_failed": False}
+        assert response.json() == {"update_failed": False}
         reconcile_market_directory(night + timedelta(hours=1))
         assert not due_directory_refreshes(next_check - timedelta(microseconds=1)).exists()
         now = next_check
@@ -860,7 +860,6 @@ def test_a_support_start_date_edit_records_the_change_and_collects_the_new_range
         .values_list("source_kind", "target_date")
     ) == [(REALTIME, day) for day in sorted(dates(new_start, MARKET_DAY - timedelta(days=1)))]
     assert client.get(url + "production-source/", headers=headers).json() == {
-        "connected": True,
         "update_failed": False,
     }
 
