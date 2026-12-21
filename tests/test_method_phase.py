@@ -186,7 +186,8 @@ def test_a_shadow_plant_scheduling_failure_still_schedules_later_plants(
 ) -> None:
     from pyracast.forecasts.timing import update_start as original_update_start
     from pyracast.method_forecasts import slots
-    from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
+    from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase
+    from tests.support.method_issues import pending_slot
 
     morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)
     shadow_slot = datetime(2026, 12, 20, 10, 15, tzinfo=UTC)
@@ -195,16 +196,8 @@ def test_a_shadow_plant_scheduling_failure_still_schedules_later_plants(
     system, _ = make_plant(monkeypatch)
     failing = enrolled_plant(system, monkeypatch)
     following = enrolled_plant(system, monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
     for plant in (failing, following):
-        MethodSlotJob.objects.create(
-            plant=plant,
-            slot_at=morning_ref,
-            phase=SlotPhase.WINDOW,
-            available_at=morning_ref,
-            status=SlotStatus.SUCCEEDED,
-            finished_at=morning_ref + timedelta(minutes=5),
-        )
+        pending_slot(plant, morning_ref)
     monkeypatch.setattr(timezone, "now", lambda: shadow_at)
 
     def unavailable_for_first(region: Region) -> datetime | None:
