@@ -391,6 +391,109 @@ def test_withdrawal_preview_and_audit_record_live_issues_and_mail_state(
     assert morning.rows().get(pk=issue.pk).inputs == issue.inputs
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected_a", "expected_b"),
+    [
+        ("retry_xlsx", "none", "pending"),
+        ("retry_plain", "pending", "none"),
+        ("sent", "sent", "none"),
+        ("uncertain", "pending", "none"),
+        ("sending_transmitting", "pending", "none"),
+    ],
+)
+def test_prepared_retry_superseded_by_newer_live_issue_reports_replacement_exposure(
+    morning: Morning,
+    mode: str,
+    expected_a: str,
+    expected_b: str,
+) -> None:
+    from copy import deepcopy
+    from uuid import uuid4
+
+    from pyracast.notifications.models import PreparedMessageFormat, PreparedMessageKind
+    from pyracast.orchestration.weather_withdrawal import (
+        preview_run_withdrawal,
+        withdraw_hosted_run,
+    )
+
+    morning_version(morning)
+    morning.cycle(REFERENCE)
+    issue_a = morning.rows().get(target_date=TOMORROW)
+    run_id = next(iter(issue_a.inputs["target_runs"].values()))["id"]
+    now = REFERENCE + timedelta(minutes=25)
+    # Newer live issue B supersedes A on the same target day and uses the same weather run.
+    issue_b = MethodIssue.objects.create(
+        plant=morning.plant,
+        capacity=issue_a.capacity,
+        facts=issue_a.facts,
+        configuration=issue_a.configuration,
+        version=issue_a.version,
+        target_date=issue_a.target_date,
+        slot_at=issue_a.slot_at + timedelta(minutes=10),
+        reference_at=issue_a.reference_at + timedelta(minutes=10),
+        cutoff_at=issue_a.cutoff_at,
+        issued_at=issue_a.issued_at + timedelta(minutes=10),
+        mode=issue_a.mode,
+        origin=MethodIssueOrigin.LIVE,
+        status=issue_a.status,
+        payloads=deepcopy(issue_a.payloads),
+        outage_scenarios=deepcopy(issue_a.outage_scenarios),
+        steps=deepcopy(issue_a.steps),
+        stages=deepcopy(issue_a.stages),
+        inputs=deepcopy(issue_a.inputs),
+        diagnostics=deepcopy(issue_a.diagnostics),
+    )
+    schedule = ReminderSchedule.objects.get()
+    schedule.enabled = False
+    schedule.save(update_fields=("enabled",))
+
+    is_plain = mode == "retry_plain"
+    status_by_mode = {
+        "retry_xlsx": "retry",
+        "retry_plain": "retry",
+        "sent": "sent",
+        "uncertain": "uncertain",
+        "sending_transmitting": "sending",
+    }
+    NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=now,
+        available_at=now,
+        preparation_deadline=now + HOUR,
+        region_revision=morning.plant.region.revision,
+        status=status_by_mode[mode],
+        lease_token=uuid4() if mode == "sending_transmitting" else None,
+        lease_expires_at=now + HOUR if mode == "sending_transmitting" else None,
+        method_issue=issue_a,
+        prepared_at=now - timedelta(minutes=15),
+        forecast_kind=PreparedMessageKind.UNAVAILABLE if is_plain else PreparedMessageKind.CURRENT,
+        prepared_message={
+            "format": PreparedMessageFormat.PLAIN if is_plain else PreparedMessageFormat.XLSX,
+            "subject": "Forecast",
+            "body": "Body",
+        },
+        transmit_started_at=(
+            now - timedelta(minutes=1)
+            if mode in ("sent", "uncertain", "sending_transmitting")
+            else None
+        ),
+        sent_at=now - timedelta(seconds=30) if mode == "sent" else None,
+    )
+
+    access = Platform(morning.system.admin)
+    preview = preview_run_withdrawal(access, run_id, now=now)
+    preview_map = {row.recorded_issue_id: row.mail_status for row in preview.impacts}
+    assert preview_map[issue_a.pk] == expected_a
+    assert preview_map[issue_b.pk] == expected_b
+
+    withdraw_hosted_run(access, run_id, preview_token=preview.token, reason="Fault", now=now)
+    audit_map = dict(
+        morning.plant.withdrawal_impacts.values_list("recorded_issue_id", "mail_status")
+    )
+    assert audit_map[issue_a.pk] == expected_a
+    assert audit_map[issue_b.pk] == expected_b
+
+
 def test_tomorrow_issue_after_same_morning_withdrawal_excludes_withdrawn_run(
     morning: Morning, monkeypatch: pytest.MonkeyPatch
 ) -> None:

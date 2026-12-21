@@ -215,10 +215,16 @@ def _pin_issue_with_losses(
     facts = dated_facts_in_service(
         capacity_rows(built.capacity), partial, zone, built.configuration.measurement_basis
     )
+    existing_inputs = dict(built.inputs) if isinstance(built.inputs, dict) else {}
+    existing_site = (
+        dict(existing_inputs["site"]) if isinstance(existing_inputs.get("site"), dict) else {}
+    )
+    existing_site["timezone"] = zone
     return stored_again(
         built,
         inputs={
-            "site": {"timezone": zone},
+            **existing_inputs,
+            "site": existing_site,
             "incident_revision_ids": ids,
             "facts_sha256": facts_digest(facts),
         },
@@ -1355,7 +1361,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     )
     seen_corrected: list[EmailMultiAlternatives] = []
     with replying(lambda msg: seen_corrected.append(cast(EmailMultiAlternatives, msg))):
-        assert process_notification(third_delivery.pk, third_slot + timedelta(minutes=3))
+        assert process_notification(third_delivery.pk, third_delivery.preparation_deadline)
     third_delivery.refresh_from_db()
     refreshed_third = third_delivery.prepared_message
     assert refreshed_third is not None
@@ -1419,7 +1425,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
         assert "step=open_losses" in caplog.text
 
     # An expected_return prompt missing expected_return_on hits the first-prep guard cleanly.
-    bad_delivery = queue_forecast_slot(delivery.schedule, 2)
+    bad_delivery = queue_forecast_slot(delivery.schedule, 4)
     bad_ctx = {
         **damaged_ctx,
         "open_losses": [

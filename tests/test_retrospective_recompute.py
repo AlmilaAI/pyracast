@@ -12,7 +12,7 @@ from django.db.models import QuerySet
 from django.test import Client
 from django.utils import timezone
 from openpyxl import load_workbook
-from psycopg.errors import ForeignKeyViolation, LockNotAvailable
+from psycopg.errors import CheckViolation, LockNotAvailable
 
 from pyracast.accounts.authorization import Member as Operator
 from pyracast.background.deadlines import LEASE
@@ -424,18 +424,27 @@ def test_interrupted_insert_rolls_back_and_redelivery_replaces_only_once(site: M
     assert (unit.attempts, unit.outcome, unit.request.status) == (2, "replaced", "finished")
 
 
-def delivery(site: Morning, old: MethodIssue, field: str) -> None:
+def delivery(site: Morning, old: MethodIssue, field: str, *, legacy: bool = False) -> None:
+    from tests.support.meter_periods import legacy_staging
+
     schedule, _ = ReminderSchedule.objects.get_or_create(
         region=site.system.region, defaults={"effective_from": NOW}
     )
-    NotificationDelivery.objects.create(
-        schedule=schedule,
-        scheduled_for=site.now,
-        available_at=site.now,
-        region_revision=site.system.region.revision,
-        preparation_deadline=site.now + HOUR,
-        **{field: old},
-    )
+    kwargs: dict[str, object] = {
+        "schedule": schedule,
+        "scheduled_for": site.now,
+        "available_at": site.now,
+        "region_revision": site.system.region.revision,
+        "preparation_deadline": site.now + HOUR,
+        field: old,
+    }
+    if legacy:
+        with legacy_staging(
+            ("notifications_notificationdelivery", "notificationdelivery_figure_identity_guard")
+        ):
+            NotificationDelivery.objects.create(**kwargs)
+    else:
+        NotificationDelivery.objects.create(**kwargs)
 
 
 @pytest.mark.parametrize("field", ["method_issue", "today_issue"])
@@ -443,7 +452,7 @@ def test_email_references_protect_the_estimate(site: Morning, field: str) -> Non
     old = stale(site)
     before = stored(MethodIssue.objects.all())
     unit = queue(site).units.get()
-    delivery(site, old, field)
+    delivery(site, old, field, legacy=True)
     deliver_retrospective_unit(unit.pk)
     unit.refresh_from_db()
     assert (unit.outcome, unit.reason) == ("not_computed", "delivery_protected")
@@ -462,7 +471,8 @@ def test_late_delivery_waits_for_the_locked_estimate_and_cannot_commit(site: Mor
     def insert() -> None:
         with pytest.raises(IntegrityError) as error, transaction.atomic():
             delivery(site, old, "method_issue")
-        assert isinstance(error.value.__cause__, ForeignKeyViolation)
+        assert isinstance(error.value.__cause__, CheckViolation)
+        assert error.value.__cause__.sqlstate == "23514"
 
     paused_in(
         site.monkeypatch,
