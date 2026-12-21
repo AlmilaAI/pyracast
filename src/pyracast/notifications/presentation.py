@@ -57,6 +57,8 @@ class ForecastReport(MailIdentity):
     days: tuple[ReportDay, ...]
     display_units: DisplayUnits
     stale: bool
+    latest_usable_production_day: date | None = None
+    update_lead: str = ""
     open_losses: tuple[OpenLossPrompt, ...] = ()
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
 
@@ -398,6 +400,10 @@ def present_report(
         show_plant_id=cast(bool, context["show_plant_id"]),
         timezone=timezone,
         prepared_at=prepared_at,
+        latest_usable_production_day=date.fromisoformat(latest)
+        if isinstance(latest := context.get("latest_usable_production_day"), str)
+        else None,
+        update_lead=cast(str, context.get("update_lead", "")),
         days=tuple(days),
         display_units=DisplayUnits.from_payload(
             cast(Mapping[str, Any] | None, context.get("display_units"))

@@ -1,6 +1,7 @@
 import enum
 import logging
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -40,24 +41,30 @@ from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.mail import build_message, build_unavailable_message
 from pyracast.notifications.mail_queue import reminders
 from pyracast.notifications.models import (
+    ForecastUpdateMailReason,
     NotificationDelivery,
     NotificationDeliveryError,
     NotificationDeliveryStatus,
     PreparedMessageKind,
+    RecipientRole,
 )
-from pyracast.notifications.operations import recipient_limit
+from pyracast.notifications.operations import list_refusal, recipient_limit
 from pyracast.notifications.outbox import protected_mail_due
 from pyracast.notifications.preparation import (
     FROZEN_FIELDS,
+    FigureChangedError,
     defer_for_morning_forecast,
     discard_freeze,
     freeze_outdated,
+    precompute_production,
     prepare_delivery,
+    production_days,
     revalidate_before_transmit,
 )
 from pyracast.notifications.recipients import (
     Resolved,
     carries_exactly,
+    delivery_roles,
     headers,
     narrow_recipients,
     placements,
@@ -66,7 +73,6 @@ from pyracast.notifications.recipients import (
     record_roles,
     resolve,
 )
-from pyracast.notifications.scheduler import recipient_refusal
 from pyracast.notifications.send_window import (
     PREPARATION_GRACE,
     delivery_closed,
@@ -74,10 +80,23 @@ from pyracast.notifications.send_window import (
     overdue,
 )
 from pyracast.notifications.transmitting import sender_at_work
+from pyracast.notifications.update_assessment import (
+    Assessment,
+    current_assessment_key,
+    day_deliveries,
+)
+from pyracast.notifications.update_delivery import (
+    WAITING,
+    assess_delivery,
+    close_update,
+    defer_before_marker,
+    locked_deliveries,
+    reconcile_delivery,
+    window_for,
+)
 from pyracast.regions.models import Region
 
 LEASE_DURATION = ACTORS["send_forecast_reminder"].lease
-WAITING = (NotificationDeliveryStatus.PENDING, NotificationDeliveryStatus.RETRY)
 CLAIMED_FIELDS = (
     "status",
     "attempts",
@@ -89,14 +108,6 @@ CLAIMED_FIELDS = (
 logger = logging.getLogger(__name__)
 
 
-def list_refusal(resolved: Resolved, limit: int) -> str:
-    """Why the resolved list is not sent, or `""`; a read of people holding an address that is
-    not plain refuses it first."""
-    if resolved.members.holds_non_plain:
-        return NotificationDeliveryError.INVALID_RECIPIENT
-    return recipient_refusal(resolved.addresses, limit)
-
-
 def _authorize(delivery: NotificationDelivery, limit: int) -> tuple[Resolved | None, str]:
     """What permits the delivery, its addresses narrowed in the database, or the skip reason."""
     schedule = delivery.schedule
@@ -104,13 +115,13 @@ def _authorize(delivery: NotificationDelivery, limit: int) -> tuple[Resolved | N
     approved_at = region.approved_at
     if (
         approved_at is None
-        or delivery.scheduled_for < approved_at
+        or (delivery.cutoff_at or delivery.scheduled_for) < approved_at
         or not revision_can_notify(region.pk, delivery.region_revision)
     ):
         return None, NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
-    if (
-        not schedule.enabled
-        or slot_clock(delivery.scheduled_for, region.timezone) not in schedule.times
+    if not schedule.enabled or (
+        not delivery.is_update
+        and slot_clock(delivery.scheduled_for, region.timezone) not in schedule.times
     ):
         return None, NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE
     resolved = resolve(schedule)
@@ -147,28 +158,27 @@ def _recover_interrupted(delivery: NotificationDelivery, now: datetime) -> None:
     delivery.save()
 
 
-def locked_deliveries(condition: Q) -> list[NotificationDelivery]:
-    return list(
-        NotificationDelivery.objects.select_for_update(of=("self",))
-        .select_related("schedule__region__tenant")
+def _locked_delivery(
+    delivery_id: int, *, peers: list[NotificationDelivery] | None = None
+) -> NotificationDelivery | None:
+    row = (
+        NotificationDelivery.objects.select_related("schedule__region")
         .defer("prepared_message")
-        .filter(condition)
-        .order_by("pk")
-    )
-
-
-def _locked_delivery(delivery_id: int) -> NotificationDelivery | None:
-    region_id = (
-        NotificationDelivery.objects.filter(pk=delivery_id)
-        .values_list("schedule__region_id", flat=True)
+        .filter(pk=delivery_id)
         .first()
     )
-    if region_id is None:
+    if (
+        row is None
+        or Region.objects.select_for_update().filter(pk=row.schedule.region_id).first() is None
+    ):
         return None
-    if Region.objects.select_for_update().filter(pk=region_id).first() is None:
-        return None
-    rows = locked_deliveries(Q(pk=delivery_id))
-    return rows[0] if rows else None
+    condition = Q(pk=delivery_id)
+    if peers is not None and row.target_date is not None:
+        condition |= day_deliveries(row.schedule, row.target_date)
+    rows = locked_deliveries(condition)
+    if peers is not None:
+        peers.extend(rows)
+    return next((item for item in rows if item.pk == delivery_id), None)
 
 
 def _lock_workspace(delivery_id: int) -> None:
@@ -193,6 +203,8 @@ def _stopped(delivery: NotificationDelivery, now: datetime, reason: str = "") ->
         _recover_interrupted(delivery, now)
         return True
     if not reason and delivery_closed(delivery, now):
+        if delivery.is_update:
+            delivery.update_decision_reason = ForecastUpdateMailReason.CUTOFF_PASSED
         reason = NotificationDeliveryError.DELIVERY_DEADLINE_EXCEEDED
     if not reason:
         return False
@@ -208,7 +220,7 @@ def _revalidate_message(
         if not rebuilt:
             return
         fresh = build_message(delivery)
-    except DatabaseError:
+    except DatabaseError, FigureChangedError:
         raise
     except Exception as error:
         log_failure(logger, "notification_revalidation_failed", error, delivery_id=delivery.pk)
@@ -219,6 +231,22 @@ def _revalidate_message(
     message.attachments = list(fresh.attachments)
 
 
+_marker_assessment = ContextVar[Assessment | None]("marker_assessment", default=None)
+
+
+def _verified_update(
+    delivery: NotificationDelivery,
+    peers: list[NotificationDelivery],
+    assessment: Assessment | None,
+    now: datetime,
+    limit: int,
+) -> bool:
+    current = current_assessment_key(delivery.schedule, window_for(delivery), now)
+    if assessment is None or current is None or current.key != assessment.key:
+        raise FigureChangedError
+    return reconcile_delivery(delivery, peers, assessment, now, limit)
+
+
 def _mark_transmit(
     delivery_id: int, token: uuid.UUID, now: datetime, message: EmailMultiAlternatives
 ) -> bool:
@@ -226,19 +254,37 @@ def _mark_transmit(
     with transaction.atomic():
         _lock_workspace(delivery_id)
         limit = recipient_limit(lock=True)
-        delivery = _locked_delivery(delivery_id)
+        peers: list[NotificationDelivery] = []
+        delivery = _locked_delivery(delivery_id, peers=peers)
         if (
             delivery is None
             or not carries(delivery, token, NotificationDeliveryStatus.SENDING)
             or delivery.transmit_started_at is not None
         ):
             return False
-        resolved, reason = _authorize(delivery, limit)
-        if _stopped(delivery, check_now := clock.now(), reason) or resolved is None:
+        check_now = clock.now()
+        if delivery.is_update and _stopped(delivery, check_now):
             return False
-        _revalidate_message(delivery, check_now, message)
+        try:
+            if delivery.is_update and not _verified_update(
+                delivery, peers, _marker_assessment.get(), check_now, limit
+            ):
+                return False
+            resolved, reason = _authorize(delivery, limit)
+            if _stopped(delivery, check_now := clock.now(), reason) or resolved is None:
+                return False
+            _revalidate_message(delivery, check_now, message)
+        except FigureChangedError:
+            defer_before_marker(delivery, check_now)
+            return False
         addresses = resolved.addresses
         placed = placements(delivery.schedule, resolved.members, addresses)
+        if delivery.predecessor is not None:
+            prior = {recipient_key(a): r for a, r in delivery_roles(delivery.predecessor) or ()}
+            placed = [
+                role if prior.get(recipient_key(a)) == role else RecipientRole.BCC
+                for a, role in zip(addresses, placed, strict=True)
+            ]
         message.to, message.cc, message.bcc = sent = headers(addresses, placed)
         if not carries_exactly(message, sent):
             return _skip(delivery, NotificationDeliveryError.INVALID_RECIPIENT)
@@ -302,17 +348,21 @@ def _freeze_unavailable(
 
 def _prepared_message(
     delivery: NotificationDelivery, now: datetime, readiness: Readiness
-) -> EmailMultiAlternatives:
+) -> EmailMultiAlternatives | None:
     frozen = delivery.prepared_message is not None
-    if readiness is Readiness.FAILED and not frozen:
+    if readiness is Readiness.FAILED and not frozen and not delivery.is_update:
         return _freeze_unavailable(delivery, now, frozen=False)
     try:
+        if delivery.is_update and readiness is Readiness.FAILED:
+            raise ValueError("Cannot establish forecast readiness.")
         prepare_delivery(delivery, now)
         return build_message(delivery)
-    except DatabaseError:
+    except DatabaseError, FigureChangedError:
         raise
     except Exception as error:
         log_failure(logger, "notification_preparation_failed", error, delivery_id=delivery.pk)
+        if delivery.is_update:
+            return None
         return _freeze_unavailable(delivery, now, frozen=frozen)
 
 
@@ -320,7 +370,7 @@ def _catch_up(delivery: NotificationDelivery, now: datetime) -> None:
     """On a waiting delivery, known not sent: an overdue one gets its one fixed wait, and an
     outdated freeze is discarded so this attempt composes as of its own moment."""
     changed: tuple[str, ...] = discard_freeze(delivery) if freeze_outdated(delivery, now) else ()
-    if overdue(delivery, now) and not is_late(delivery):
+    if not delivery.is_update and overdue(delivery, now) and not is_late(delivery):
         delivery.preparation_deadline = (
             now if delivery.forecast_update_waited_at is not None else now + PREPARATION_GRACE
         )
@@ -330,11 +380,30 @@ def _catch_up(delivery: NotificationDelivery, now: datetime) -> None:
 
 
 def _claim(delivery_id: int, clock: Clock) -> ReminderClaim | None:
-    """Ends with the attempt counted and committed, before anything is composed."""
+    for _ in range(3):
+        peek = (
+            NotificationDelivery.objects.exclude(gate="")
+            .filter(pk=delivery_id, status__in=WAITING)
+            .select_related("schedule__region")
+            .defer("prepared_message")
+            .first()
+        )
+        assessment = assess_delivery(peek, clock.now()) if peek else None
+        try:
+            return _claim_assessed(delivery_id, clock, assessment)
+        except FigureChangedError:
+            continue
+    return None
+
+
+def _claim_assessed(
+    delivery_id: int, clock: Clock, assessment: Assessment | None
+) -> ReminderClaim | None:
     with transaction.atomic():
         _lock_workspace(delivery_id)
         limit = recipient_limit(lock=True)
-        delivery = _locked_delivery(delivery_id)
+        peers: list[NotificationDelivery] = []
+        delivery = _locked_delivery(delivery_id, peers=peers)
         if delivery is None:
             return None
         now = clock.now()
@@ -342,11 +411,16 @@ def _claim(delivery_id: int, clock: Clock) -> ReminderClaim | None:
             if expired(delivery, now):
                 _recover_interrupted(delivery, now)
             return None
+        if delivery.is_update and delivery.status in WAITING and delivery_closed(delivery, now):
+            close_update(delivery)
+            return None
         if delivery.status not in WAITING or delivery.available_at > now:
             return None
         region = delivery.schedule.region
         internal = region.tenant.is_internal
         if internal and (protected_mail_due(now) or reminders(now, internal=False).exists()):
+            return None
+        if delivery.is_update and not _verified_update(delivery, peers, assessment, now, limit):
             return None
         resolved, reason = _authorize(delivery, limit)
         if resolved is None:
@@ -373,18 +447,32 @@ def _claim(delivery_id: int, clock: Clock) -> ReminderClaim | None:
 
 
 def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | None:
-    """Composes under the claim's lease and the Region lock that every plant rename takes first,
-    so one email names one plant; a failure here is counted when the lease is recovered."""
-    with transaction.atomic():
-        delivery = _locked_delivery(claim.delivery.pk)
-        if delivery is None or not owns(
-            delivery, claim.token, NotificationDeliveryStatus.SENDING, (now := clock.now())
-        ):
-            return None
-        delivery.refresh_from_db(fields=("prepared_message",))
-        message = _prepared_message(delivery, now, claim.readiness)
-    message.bcc = claim.addresses
-    return message
+    for attempt in range(2):
+        production = precompute_production(claim.delivery, clock.now())
+        with production_days.set(production), transaction.atomic():
+            delivery = _locked_delivery(claim.delivery.pk)
+            if delivery is None or not owns(
+                delivery, claim.token, NotificationDeliveryStatus.SENDING, (now := clock.now())
+            ):
+                return None
+            delivery.refresh_from_db(fields=("prepared_message",))
+            try:
+                message = _prepared_message(delivery, now, claim.readiness)
+            except FigureChangedError:
+                if attempt:
+                    defer_before_marker(delivery, now)
+                continue
+            if message is None:
+                delivery.last_error = MailFailure.PREPARATION_FAILED
+                defer_before_marker(delivery, _retry_at(delivery, clock.now()))
+                return None
+            message.bcc = claim.addresses
+            return message
+    return None
+
+
+def _retry_at(delivery: NotificationDelivery, now: datetime) -> datetime:
+    return now + MAIL.delay(delivery.attempts, jitter_seconds=provider_retry.draw_jitter_seconds())
 
 
 def process_notification(delivery_id: int, now: datetime) -> bool:
@@ -403,9 +491,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     transmitting = False
 
     def retry_or_fail() -> tuple[NotificationDeliveryStatus, datetime]:
-        retry_at = clock.now() + MAIL.delay(
-            delivery.attempts, jitter_seconds=provider_retry.draw_jitter_seconds()
-        )
+        retry_at = _retry_at(delivery, clock.now())
         if not MAIL.exhausted(delivery.attempts) and not delivery_closed(delivery, retry_at):
             return NotificationDeliveryStatus.RETRY, retry_at
         return NotificationDeliveryStatus.FAILED, now
@@ -414,7 +500,18 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
 
         def before_send() -> bool:
             nonlocal transmitting
-            with transaction.atomic():
+            frozen = (
+                NotificationDelivery.objects.select_related("schedule__region")
+                .defer("prepared_message")
+                .get(pk=delivery_id)
+            )
+            assessment = assess_delivery(frozen, clock.now()) if frozen.is_update else None
+            production = precompute_production(frozen, clock.now())
+            with (
+                production_days.set(production),
+                _marker_assessment.set(assessment),
+                transaction.atomic(),
+            ):
                 at_work.take()
                 transmitting = _mark_transmit(delivery_id, token, clock.now(), message)
             return transmitting
@@ -472,6 +569,11 @@ def _record_outcome(
         status__in=(NotificationDeliveryStatus.SENDING, NotificationDeliveryStatus.UNCERTAIN),
     ).update(
         status=stored_status,
+        transmit_started_at=Case(
+            When(~Q(gate=""), then=Value(None)), default=F("transmit_started_at")
+        )
+        if status == NotificationDeliveryStatus.RETRY
+        else F("transmit_started_at"),
         last_error=stored_error,
         sent_at=timezone.now() if status == NotificationDeliveryStatus.SENT else None,
         available_at=available_at,
@@ -508,7 +610,14 @@ def settle_archive_deliveries() -> None:
         last_error=NotificationDeliveryError.INTERRUPTED_SEND,
         **RELEASED,
     )
-    deliveries.filter(status__in=(*WAITING, NotificationDeliveryStatus.SENDING)).update(
+    open_rows = deliveries.filter(status__in=(*WAITING, NotificationDeliveryStatus.SENDING))
+    open_rows.exclude(gate="").update(
+        status=NotificationDeliveryStatus.SKIPPED,
+        last_error="",
+        update_decision_reason=ForecastUpdateMailReason.RESTORED,
+        **RELEASED,
+    )
+    open_rows.filter(gate="").update(
         status=NotificationDeliveryStatus.SKIPPED,
         last_error=NotificationDeliveryError.RESTORED,
         **RELEASED,

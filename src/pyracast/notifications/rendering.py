@@ -6,11 +6,13 @@ from zoneinfo import ZoneInfo
 
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
-from django.utils.translation import ngettext
+from django.utils.translation import ngettext, pgettext
 
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind
+from pyracast.method_forecasts.issue_basis import latest_usable_production_is_behind
 from pyracast.notifications.formats import (
+    assumed_day,
     day_text,
     energy_number,
     file_name,
@@ -82,6 +84,14 @@ def _subject(report: ForecastReport, shown: Figure, edition: str | None) -> str:
     if shown.gap == "missing":
         return no_forecast_subject(report, tomorrow.day, edition)
     values = _subject_values(report, tomorrow.day)
+    if report.update_lead:
+        return (
+            pgettext(
+                "forecast mail update subject",
+                "%(plant)s: updated forecast for %(date)s · %(workspace)s",
+            )
+            % values
+        )
     if shown.gap == "incomplete":
         subject = _("%(plant)s: forecast for %(date)s is incomplete · %(workspace)s")
     else:
@@ -169,9 +179,13 @@ def _hourly_rows(
 ) -> list[tuple[str, str]]:
     zone = ZoneInfo(timezone)
     entries: list[tuple[datetime, str]] = []
-    for item in day.intervals:
+    hours = day.intervals
+    positive = [i for i, item in enumerate(hours) if item.energy and item.energy > 0]
+    if positive:
+        hours = hours[positive[0] : positive[-1] + 1]
+    for item in hours:
         value = interval_value(item, shown)
-        if value is None or (units.round_hourly(value) or 0) <= 0:
+        if value is None:
             continue
         entries.append(
             (
@@ -316,8 +330,21 @@ def _render_report_bodies(
         if loss_prompt is None
         else loss_prompt
     )
+    warning = ""
+    latest = report.latest_usable_production_day
+    if latest and latest_usable_production_is_behind(tomorrow.day, latest):
+        line = pgettext("forecast mail latest production", "Latest usable production: %(day)s") % {
+            "day": assumed_day(latest)
+        }
+        explanation = _(
+            "Until new production data arrives, the forecast cannot be corrected "
+            "by the plant's own data."
+        )
+        warning = f"{line}. {explanation}"
     template_context = {
         **resolved_loss_prompt,
+        "update_lead": report.update_lead,
+        "production_warning": warning,
         "subject": resolved_subject,
         "preheader": _preheader(tomorrow_shown, str(days[0]["value"]), report.unit),
         "heading": text_heading(label),

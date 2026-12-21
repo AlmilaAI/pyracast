@@ -242,7 +242,52 @@ class NotificationDeliveryStatus(models.TextChoices):
     CANCELLED = "cancelled", gettext_lazy("Cancelled")
 
 
+class ForecastUpdateGate(models.TextChoices):
+    SALE = "sale", gettext_lazy("Before 12:30 bids")
+    PLAN = "plan", gettext_lazy("Before 15:30 plan")
+
+
+class ForecastUpdateMailReason(models.TextChoices):
+    DEFERRED_FOR_REGULAR_SLOT = (
+        "deferred_for_regular_slot",
+        gettext_lazy("Waiting for scheduled forecast email"),
+    )
+    DEFERRED_FOR_REGULAR_HANDOFF = (
+        "deferred_for_regular_handoff",
+        gettext_lazy("Waiting for in-flight forecast email"),
+    )
+    COVERED_BY_REGULAR_SLOT = (
+        "covered_by_regular_slot",
+        gettext_lazy("Covered by scheduled forecast email"),
+    )
+    NO_LONGER_MATERIAL = "no_longer_material", gettext_lazy("Change no longer material")
+    AFTER_LAST_SAFE_DISPATCH = (
+        "after_last_safe_dispatch",
+        gettext_lazy("Changed past last safe dispatch time"),
+    )
+    CUTOFF_PASSED = "cutoff_passed", gettext_lazy("Gate cutoff passed")
+    AMBIGUOUS_PREDECESSOR = (
+        "ambiguous_predecessor",
+        gettext_lazy("Blocked by uncertain prior email"),
+    )
+    UNCOMPARABLE_PREDECESSOR = (
+        "uncomparable_predecessor",
+        gettext_lazy("Prior email evidence incomplete"),
+    )
+    RESTORED = "restored", gettext_lazy("Suppressed after database recovery")
+
+
 class NotificationDelivery(models.Model):
+    gate = models.CharField(
+        max_length=8, choices=ForecastUpdateGate, blank=True, default="", db_default=""
+    )
+    target_date = models.DateField(null=True)
+    cutoff_at = models.DateTimeField(null=True)
+    predecessor = models.ForeignKey("self", on_delete=models.PROTECT, null=True, related_name="+")
+    source_changed_at = models.DateTimeField(null=True)
+    update_decision_reason = models.CharField(
+        max_length=32, choices=ForecastUpdateMailReason, blank=True, default="", db_default=""
+    )
     schedule = models.ForeignKey(ReminderSchedule, on_delete=models.CASCADE)
     scheduled_for = models.DateTimeField()
     status = models.CharField(
@@ -298,7 +343,39 @@ class NotificationDelivery(models.Model):
     class Meta:
         constraints = (
             models.UniqueConstraint(
-                fields=("schedule", "scheduled_for"), name="%(class)s_schedule_scheduled_for_uniq"
+                fields=("schedule", "scheduled_for"),
+                condition=models.Q(gate=""),
+                name="%(class)s_schedule_scheduled_for_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("schedule", "target_date", "gate"),
+                condition=~models.Q(gate=""),
+                name="%(class)s_update_gate_uniq",
+            ),
+            choices_check("gate", ForecastUpdateGate, blank=True),
+            choices_check("update_decision_reason", ForecastUpdateMailReason, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(
+                    gate="",
+                    target_date__isnull=True,
+                    cutoff_at__isnull=True,
+                    predecessor__isnull=True,
+                    source_changed_at__isnull=True,
+                    update_decision_reason="",
+                )
+                | (
+                    ~models.Q(gate="")
+                    & models.Q(
+                        target_date__isnull=False,
+                        cutoff_at__isnull=False,
+                        predecessor__isnull=False,
+                        source_changed_at__isnull=False,
+                        snapshot__isnull=True,
+                        scheduled_for__lte=models.F("cutoff_at"),
+                        preparation_deadline__lte=models.F("cutoff_at"),
+                    )
+                ),
+                name="%(class)s_update_gate_shape_chk",
             ),
             choices_check("language", Language),
             choices_check("status", NotificationDeliveryStatus),
@@ -389,6 +466,10 @@ class NotificationDelivery(models.Model):
                 name="%(class)s_due_idx",
             ),
         )
+
+    @property
+    def is_update(self) -> bool:
+        return bool(self.gate)
 
     def __str__(self) -> str:
         return f"Forecast email {self.pk} of schedule {self.schedule_id}: {self.status}"

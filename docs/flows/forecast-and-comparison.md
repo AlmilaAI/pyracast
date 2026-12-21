@@ -4,10 +4,9 @@ Customers read the issued forecast per day in Forecast and score it against meas
 Comparison; `src/pyracast/plants/` serves both. They see only the forecast method's issues, never Solcast.
 
 ## Which issue a day shows
-- Each forecast reports capacity, limit, meter point and history window from the displayed issue or
-  version's inputs; Forecast and saved days also carry `latest_usable_production_day` (plain line, or warning
+- Forecast and saved days report the displayed inputs and `latest_usable_production_day` (plain line, or warning
   notice with the Production import link when the reader can write to a file-upload plant and the day is older
-  than `METER_LAG_DAYS + 3` days), while Comparison and mail keep the existing basis fields unchanged.
+  than `METER_LAG_DAYS + 3` days). Both forecast emails show the lag warning without a link. Comparison keeps its basis fields.
   Retrospective estimates flag later settings. Comparison workbooks name workspace and plant, show capacity
   and limit in plant units unrounded, and add a row when the plan used another issue or version. Comparison
   calls out differing settings.

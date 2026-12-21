@@ -232,6 +232,7 @@ FOREIGN_KEYS = {
     ("notifications.DeliveryRecipient", "delivery"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue_version"): ORDERED,
+    ("notifications.NotificationDelivery", "predecessor"): LEAVES_FIRST,
     ("notifications.NotificationDelivery", "schedule"): ORDERED,
     ("notifications.OutboundMail", "plant"): CLEARED,
     ("notifications.OutboundMail", "audit_event"): CLEARED,

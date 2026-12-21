@@ -19,9 +19,10 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
     ReminderSchedule,
 )
-from pyracast.notifications.operations import recipient_limit, validate_recipient
+from pyracast.notifications.operations import recipient_limit, recipient_refusal
 from pyracast.notifications.recipients import effective_recipients, freeze_recipients
 from pyracast.notifications.send_window import PREPARATION_GRACE, slot_closed
+from pyracast.notifications.update_schedule import enqueue_updates
 from pyracast.regions.models import Region, active_region
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,7 @@ def enqueue_due(now: datetime) -> list[int]:
         name=lambda schedule: f"schedule:{schedule.pk}",
         back_off=lambda schedule: _deferrals.defer(schedule.pk, now),
     )
-    return list(chain.from_iterable(batches))
+    return [*chain.from_iterable(batches), *enqueue_updates(schedules, now, cutoff)]
 
 
 def restored_cutoff() -> datetime | None:
@@ -56,19 +57,6 @@ def restored_cutoff() -> datetime | None:
         "cutoff"
     ]
     return cutoff
-
-
-def recipient_refusal(recipients: list[str], limit: int) -> str:
-    try:
-        for address in recipients:
-            validate_recipient(address)
-    except ValidationError:
-        return NotificationDeliveryError.INVALID_RECIPIENT
-    if not recipients:
-        return NotificationDeliveryError.NO_RECIPIENTS
-    if len(recipients) > limit:
-        return NotificationDeliveryError.RECIPIENT_LIMIT_EXCEEDED
-    return ""
 
 
 def slot_recipients(schedule: ReminderSchedule, limit: int) -> tuple[list[str], str]:
@@ -103,7 +91,7 @@ def _enqueue_schedule(
         return []
     existing = dict(
         NotificationDelivery.objects.filter(
-            schedule=schedule, scheduled_for__in=[slot for _, slot in slots]
+            schedule=schedule, gate="", scheduled_for__in=[slot for _, slot in slots]
         ).values_list("scheduled_for", "pk")
     )
     ids: list[int] = []
@@ -141,7 +129,7 @@ def _create_slot(
         ):
             return None
         existing: int | None = (
-            NotificationDelivery.objects.filter(schedule=current, scheduled_for=slot)
+            NotificationDelivery.objects.filter(schedule=current, gate="", scheduled_for=slot)
             .values_list("pk", flat=True)
             .first()
         )

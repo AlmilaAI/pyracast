@@ -1,11 +1,16 @@
+import logging
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import Literal
 
+from django.db import DatabaseError
+
+from pyracast.background.failures import log_failure
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.method_forecasts.inputs import meter_window, recorded_call
+from pyracast.method_forecasts.issued_days import pinned_days
 from pyracast.method_forecasts.latest_production import (
     LatestProductionCache,
     latest_usable_production_day,
@@ -17,7 +22,6 @@ from pyracast.plants.issued_forecasts import (
     Issued,
     capacity_rows_for_source,
     issues_by_id,
-    versions_by_id,
 )
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -159,6 +163,36 @@ def forecast_basis_payload(
     return basis.as_dict() if basis else None
 
 
+LATEST_USABLE_PRODUCTION_WARNING_DAYS = METER_LAG_DAYS + 3
+
+
+def latest_usable_production_is_behind(forecast_date: date, latest_day: date | None) -> bool:
+    return (
+        latest_day is not None
+        and (forecast_date - latest_day).days > LATEST_USABLE_PRODUCTION_WARNING_DAYS
+    )
+
+
+def safe_latest_usable_production_day(
+    issue: MethodIssue, version: MethodIssueVersion | None = None
+) -> date | None:
+    try:
+        rows = capacity_rows_for_source(issue, version)
+        return latest_usable_production_day(issue, version=version, rows=rows)
+    except DatabaseError:
+        raise
+    except DamagedStoredDataError as damage:
+        log_fault("plant", issue.plant_id, issue.target_date, "latest_usable_production", damage)
+    except Exception as error:
+        log_failure(
+            logging.getLogger(__name__),
+            "notification_production_read_failed",
+            error,
+            issue_id=issue.pk,
+        )
+    return None
+
+
 def forecast_basis_with_latest_production() -> Callable[
     [Chosen | Issued | MethodIssue | None], dict[str, object] | None
 ]:
@@ -195,19 +229,9 @@ def forecast_basis_by_id(plant_id: int, ids: Collection[int]) -> dict[int, dict[
 def forecast_basis_by_key(
     plant_id: int, keys: Collection[tuple[int, int | None]]
 ) -> dict[tuple[int, int | None], dict[str, object]]:
-    if not keys:
-        return {}
-    issues = issues_by_id(plant_id, {issue_id for issue_id, _ in keys})
-    versions = versions_by_id(plant_id, {ver_id for _, ver_id in keys if ver_id is not None})
     bases: dict[tuple[int, int | None], dict[str, object]] = {}
-    for issue_id, ver_id in keys:
-        issue = issues.get(issue_id)
-        if issue is None:
-            continue
-        version = versions.get(ver_id) if ver_id is not None else None
-        if ver_id is not None and (version is None or version.issue_id != issue_id):
-            continue
-        basis = safe_forecast_basis(issue, version=version)
+    for key, day in pinned_days(plant_id, keys).items():
+        basis = safe_forecast_basis(day.issue, version=day.version)
         if basis is not None:
-            bases[(issue_id, ver_id)] = basis.as_dict()
+            bases[key] = basis.as_dict()
     return bases
