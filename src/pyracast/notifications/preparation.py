@@ -129,6 +129,24 @@ def _merge_spans(spans: list[tuple[datetime, datetime]]) -> tuple[tuple[datetime
     return tuple(merged)
 
 
+def overlay_record_signature(
+    overlays: Sequence[IncidentEvidence], day_start: datetime, day_end: datetime
+) -> frozenset[tuple[int, str, datetime, datetime]]:
+    start, end = day_start.astimezone(UTC), day_end.astimezone(UTC)
+    return frozenset(
+        (
+            row.incident_id,
+            row.effect,
+            max(start, row.starts_at.astimezone(UTC)),
+            min(end, (row.ends_at or end).astimezone(UTC)),
+        )
+        for row in overlays
+        if row.cancelled_at is None
+        and (row.stops_plant or row.effect_unknown)
+        and row.overlaps(start, end)
+    )
+
+
 def effective_overlay_signature(
     overlays: Sequence[IncidentEvidence], day_start: datetime, day_end: datetime
 ) -> tuple[tuple[str, tuple[tuple[datetime, datetime], ...]], ...]:
@@ -184,6 +202,7 @@ def _overlay_matches(
     stored_revision_ids: list[int],
     now: datetime,
     *,
+    strict_record_identity: bool = False,
     live_overlays: Sequence[IncidentEvidence] | None = None,
 ) -> bool:
     configuration = cast(PlantConfiguration, issue.configuration)
@@ -203,6 +222,10 @@ def _overlay_matches(
         stored_overlays = pinned_incidents(plant_id, stored_sorted)
     except DamagedStoredDataError, ValueError:
         return False
+    if strict_record_identity:
+        return overlay_record_signature(
+            stored_overlays, day_start, day_end
+        ) == overlay_record_signature(overlays, day_start, day_end)
     return effective_overlay_signature(
         stored_overlays, day_start, day_end
     ) == effective_overlay_signature(overlays, day_start, day_end)
@@ -348,6 +371,7 @@ def compose(
     *,
     plant: Plant | None = None,
     resolution_minutes: int | None = None,
+    latest_production: Mapping[tuple[int, int | None], str | None] | None = None,
 ) -> PreparedForecast:
     """Composes as of `now`: the issues, their versions, reference morning and outages."""
     today, tomorrow = slot_days(delivery)
@@ -375,6 +399,9 @@ def compose(
         resolution_minutes=requested,
         update_statuses=update_statuses,
     )
+    if latest_production is not None and issue is not None:
+        key = (issue.pk, issue_version.pk if issue_version else None)
+        context["latest_usable_production_day"] = latest_production[key]
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     return PreparedForecast(
         issue=issue,

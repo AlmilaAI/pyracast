@@ -147,6 +147,16 @@ def _recover_interrupted(delivery: NotificationDelivery, now: datetime) -> None:
     delivery.save()
 
 
+def locked_deliveries(condition: Q) -> list[NotificationDelivery]:
+    return list(
+        NotificationDelivery.objects.select_for_update(of=("self",))
+        .select_related("schedule__region__tenant")
+        .defer("prepared_message")
+        .filter(condition)
+        .order_by("pk")
+    )
+
+
 def _locked_delivery(delivery_id: int) -> NotificationDelivery | None:
     region_id = (
         NotificationDelivery.objects.filter(pk=delivery_id)
@@ -157,13 +167,8 @@ def _locked_delivery(delivery_id: int) -> NotificationDelivery | None:
         return None
     if Region.objects.select_for_update().filter(pk=region_id).first() is None:
         return None
-    return (
-        NotificationDelivery.objects.select_for_update(of=("self",))
-        .select_related("schedule__region__tenant")
-        .defer("prepared_message")
-        .filter(pk=delivery_id)
-        .first()
-    )
+    rows = locked_deliveries(Q(pk=delivery_id))
+    return rows[0] if rows else None
 
 
 def _lock_workspace(delivery_id: int) -> None:
