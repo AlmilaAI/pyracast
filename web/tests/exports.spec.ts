@@ -62,9 +62,7 @@ for (const language of ["en", "tr"] as const) {
                 exact: true,
             });
             const empty = page.getByText(
-                tr
-                    ? "Bu gün için tahmin verisi yok."
-                    : "No forecast data for this day.",
+                tr ? "Bu gün için tahmin yok." : "No forecast for this day.",
                 { exact: true },
             );
             const hourly = page.getByRole("table", {
@@ -75,12 +73,7 @@ for (const language of ["en", "tr"] as const) {
                 await button.count(),
                 "The loaded past day must offer the estimate CSV",
             ).toBe(1);
-            await page
-                .getByRole("checkbox", {
-                    name: tr ? "Tüm günü göster" : "Show full day",
-                })
-                .check();
-            await expect(hourly.getByRole("row")).toHaveCount(6);
+            await expect(hourly.getByRole("row")).toHaveCount(4);
             const [file] = await Promise.all([
                 page.waitForEvent("download"),
                 button.click(),
@@ -441,8 +434,8 @@ test("a row saved as normal reads Normal while a recorded outage covers it, ente
 });
 
 for (const [language, curtailed] of [
-    ["en", "Production curtailed"],
-    ["tr", "Üretim kısıldı"],
+    ["en", "Curtailed"],
+    ["tr", "Kısıldı"],
 ] as const)
     test(`a downloaded production file in ${language} keeps local boundaries when a value and a status are corrected`, () => {
         const file = productionExport(

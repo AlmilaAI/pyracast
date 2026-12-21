@@ -26,9 +26,13 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.mfa import MFAAdapter
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.calculation import calculate
+from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.forecasts.validation import validate_binding
+from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.inputs import WeatherSite, prepare, undated_plant_facts
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row, Values
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.forecasting import forecast_payload, power_intervals
@@ -201,10 +205,35 @@ def seed_forecast_days(system: System) -> ForecastDays:
     return ForecastDays(now, job.target_date, today, history)
 
 
+def seeded_hourly_rows(binding: SiteBinding, day: date) -> int:
+    snapshot = ForecastSnapshot.objects.get(
+        binding=binding, job__target_date=day, source_kind="forecast"
+    )
+    day_start, _ = local_day_bounds(day, binding.timezone)
+    positive_hours = sorted(
+        {
+            int((datetime.fromisoformat(row["start"]) - day_start).total_seconds()) // 3600
+            for row in snapshot.normalized_intervals
+            if (row.get("power_kw") or 0) > 0
+        }
+    )
+    if positive_hours:
+        return positive_hours[-1] - positive_hours[0] + 1
+    return len(
+        {
+            int((datetime.fromisoformat(row["start"]) - day_start).total_seconds()) // 3600
+            for row in snapshot.normalized_intervals
+            if row.get("power_kw") is not None
+        }
+    )
+
+
 def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
     configuration = plant.current_configuration
     assert configuration is not None
     now = timezone.now()
+    _, today_end = local_day_bounds(days.today, configuration.timezone)
+    slot = min(now, today_end - timedelta(seconds=1))
     series = ForecastSeries.OPEN_BLEND_V2
     rows = (Row(1, days.history, 100, 130),)
     capacity = enrol_capacity(plant, actor, now, rows)
@@ -219,6 +248,20 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
         actor=actor,
         reason="Use the declared plant capacity",
     )
+    site = WeatherSite(
+        undated_plant_facts(
+            float(plant.region.latitude),
+            float(plant.region.longitude),
+            configuration.timezone,
+            facts,
+        ),
+        facts,
+        capacity,
+        slot=slot,
+        mode=Mode.PAID,
+        measurement_basis=configuration.measurement_basis,
+    )
+    prepared = prepare(site, now, {}, target_days=(days.today, days.target))
     model = transfer_model(configuration, None, rows)
     for day in (days.today, days.target):
         snapshot = ForecastSnapshot.objects.get(
@@ -237,8 +280,8 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
             facts=facts,
             configuration=configuration,
             version=series,
-            slot_at=now,
-            reference_at=now,
+            slot_at=slot,
+            reference_at=slot,
             issued_at=now,
             target_date=day,
             cutoff_at=forecast_cutoff(day, configuration),
@@ -254,6 +297,10 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
                 }
                 for row in steps
             ],
+            inputs={
+                **prepared.manifest,
+                "target_runs": prepared.target_runs[day.isoformat()],
+            },
         )
 
 

@@ -131,3 +131,78 @@ def test_trash_fences_the_running_reader(monkeypatch: pytest.MonkeyPatch) -> Non
     assert job.fenced_token == token
     assert job.lease_token is None
     assert job.file_bytes is None
+
+
+def test_customer_import_review_hides_internal_fields_while_keeping_audit_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants import production_import_runtime as runtime
+    from pyracast.plants.models import ProductionImportJob
+
+    system, plant = make_plant(monkeypatch)
+    client = Client()
+    client.force_login(system.member)
+    url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/"
+        f"plants/{plant.pk}/production/imports/"
+    )
+    payload = (
+        b"Start,End,MW\n"
+        b"2026-11-01 01:00,2026-11-01 02:00,1\n"
+        b"2026-11-01 09:00,2026-11-01 10:00,99\n"
+        b"2026-11-01 10:00,2026-11-01 11:00,99\n"
+        b"2026-11-01 11:00,2026-11-01 12:00,99\n"
+        b"2026-11-01 12:00,2026-11-01 13:00,99\n"
+        b"2026-11-01 13:00,2026-11-01 14:00,99\n"
+    )
+    response = client.post(url, {"file": SimpleUploadedFile("plateau.csv", payload)})
+    assert response.status_code == 201
+    job = ProductionImportJob.objects.get()
+    runtime.deliver_production_import(
+        job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None
+    )
+    job.refresh_from_db()
+    assert job.status == "review"
+    assert job.review["night_zeroed"] == 1
+    assert "daylight_rest_zeroed" in job.review
+    assert job.review["capacity_min_mw"] is not None
+    assert job.review["capacity_max_mw"] is not None
+    assert set(job.review["warnings"]) >= {"plateau", "sun_check_skipped"}
+
+    body = client.get(f"{url}{job.pk}/").json()
+    assert body["timezone"] == plant.region.timezone
+    review = body["review"]
+    for hidden in (
+        "capacity_min_mw",
+        "capacity_max_mw",
+        "night_zeroed",
+        "daylight_rest_zeroed",
+    ):
+        assert hidden not in review
+    assert review["warnings"] == []
+    assert review["writable"] == 6
+    assert review["samples"]
+
+    # Actionable warnings stay in the customer review while internal ones stay filtered out.
+    from pyracast.plants.production_import_api import _customer_review
+
+    mixed = _customer_review(
+        {
+            "capacity_min_mw": 100.0,
+            "capacity_max_mw": 100.0,
+            "night_zeroed": 2,
+            "daylight_rest_zeroed": 1,
+            "warnings": [
+                "plateau",
+                "sun_offset_warning",
+                "sun_check_skipped",
+                "timestamp_edge_sun_mismatch",
+            ],
+            "writable": 10,
+        }
+    )
+    assert mixed == {
+        "warnings": ["sun_offset_warning", "timestamp_edge_sun_mismatch"],
+        "writable": 10,
+    }
+    assert _customer_review({}) == {}

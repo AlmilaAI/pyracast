@@ -52,6 +52,7 @@ async function openQuarterForecast(
         outage = false,
         retrospective = false,
         skipFirst = false,
+        allDay = false,
         daylightOverride,
     }: {
         date?: string;
@@ -63,6 +64,7 @@ async function openQuarterForecast(
         outage?: boolean;
         retrospective?: boolean;
         skipFirst?: boolean;
+        allDay?: boolean;
         daylightOverride?: { start: string; end: string }[];
     } = {},
 ) {
@@ -90,7 +92,7 @@ async function openQuarterForecast(
         Date.parse(dayStartIso) + hourCount * HOUR_MS,
     ).toISOString();
     const powerAt = (h: number, q: number) =>
-        h === 9 || h === 10 ? 1 + q * 0.5 : 0;
+        allDay || h === 9 || h === 10 ? 1 + q * 0.5 : 0;
     const intervals =
         resolution === 15
             ? makeQuarterRows(dayStartIso, hourCount, powerAt, { skipFirst })
@@ -200,7 +202,7 @@ test("15-minute forecast renders gapless quarter chart, open-by-default hour tab
 
     await expect(page.locator(".chart.quarter")).toBeVisible();
     await expect(page.locator(".chart-legend")).toHaveText(
-        "Without full outageWith full outage",
+        "With full outageWithout full outage",
     );
     // Default view shows only the 2 producing hours (09:00-11:00 = 8 quarters), not 06:00-17:00 daylight.
     await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(8);
@@ -232,15 +234,15 @@ test("15-minute forecast renders gapless quarter chart, open-by-default hour tab
     }
 
     // Table heading is "15-minute values" with 2 hour rows open by default over 8 quarter rows.
-    const details = page.locator("details.interval-details");
-    await expect(details.locator("summary")).toHaveText("15-minute values");
-    await expect(details.locator("tr.forecast-hour-row")).toHaveCount(2);
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(8);
+    const section = page.locator(".interval-section");
+    await expect(section.locator("h3")).toHaveText("15-minute values");
+    await expect(section.locator("tr.forecast-hour-row")).toHaveCount(2);
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(8);
     // Never nest <details> inside <table>.
-    await expect(details.locator("table details")).toHaveCount(0);
+    await expect(section.locator("table details")).toHaveCount(0);
 
     // Table has no sideways scroll of its own at 390 px.
-    const tableOverflow = await details.evaluate((el) => {
+    const tableOverflow = await section.evaluate((el) => {
         const scroll = el.querySelector<HTMLElement>(".table-scroll")!;
         const tbl = el.querySelector<HTMLElement>("table")!;
         return {
@@ -251,48 +253,36 @@ test("15-minute forecast renders gapless quarter chart, open-by-default hour tab
     });
     expect(tableOverflow).toEqual({ scroll: false, table: false, role: null });
 
-    // Hour row total sums unrounded floats (0.25 + 0.375 + 0.5 + 0.625 = 1.750 MWh; outage = 0.875 MWh).
+    // Hour row total sums unrounded floats (outage first: 0.875 MWh; without outage: 1.750 MWh).
     // Open button carries aria-controls referencing its 4 mounted quarter rows.
-    const firstHour = details.locator("tr.forecast-hour-row").first();
+    const firstHour = section.locator("tr.forecast-hour-row").first();
     const firstToggle = firstHour.locator("button[aria-expanded]");
     await expect(firstToggle).toHaveAttribute("aria-expanded", "true");
     const openControls = await firstToggle.getAttribute("aria-controls");
     expect(openControls?.split(" ")).toHaveLength(4);
     for (const rowId of openControls!.split(" ")) {
-        await expect(details.locator(`[id="${rowId}"]`)).toHaveCount(1);
+        await expect(section.locator(`[id="${rowId}"]`)).toHaveCount(1);
     }
     await expect(firstHour.locator(".interval-value")).toHaveText([
-        "1.750",
         "0.875",
+        "1.750",
     ]);
 
     // Collapsing the first hour hides its 4 quarters and omits aria-controls while keeping the second hour open.
     await firstToggle.click();
     await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
     expect(await firstToggle.getAttribute("aria-controls")).toBeNull();
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(4);
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(4);
 
-    // Full day renders 96 gapless quarter bars at 390 px, keeps the 22 hours without production closed by default,
-    // and produces zero page or table horizontal overflow.
-    await page.getByLabel("Show full day").check();
-    await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(96);
-    await expect(details.locator("tr.forecast-hour-row")).toHaveCount(24);
-    // First producing hour was left collapsed by user (1 producing hour still open = 4 quarters);
-    // night hours without production stay closed with aria-expanded="false" and no aria-controls.
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(4);
-    const midnightToggle = details
-        .locator("tr.forecast-hour-row")
-        .first()
-        .locator("button[aria-expanded]");
-    await expect(midnightToggle).toHaveAttribute("aria-expanded", "false");
-    expect(await midnightToggle.getAttribute("aria-controls")).toBeNull();
-    // Clicking a closed night hour opens its 4 quarters and attaches aria-controls.
-    await midnightToggle.click();
-    await expect(midnightToggle).toHaveAttribute("aria-expanded", "true");
-    expect(
-        (await midnightToggle.getAttribute("aria-controls"))?.split(" "),
-    ).toHaveLength(4);
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(8);
+    // Re-expanding the same hour removes its toggle override and restores its 4 quarters; collapsing again prepares the reset check.
+    await firstToggle.click();
+    await expect(firstToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(8);
+    await firstToggle.click();
+    await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
+
+    // No "Show full day" checkbox on the Forecast tab.
+    await expect(page.getByLabel("Show full day")).toHaveCount(0);
 
     const overflow = await page.evaluate(
         () =>
@@ -317,17 +307,19 @@ test("15-minute forecast renders gapless quarter chart, open-by-default hour tab
     });
 
     // Leaving a producing hour collapsed and changing the date resets the replacement day so producing hours open again.
-    await page.getByLabel("Show full day").uncheck();
     await expect(firstToggle).toHaveAttribute("aria-expanded", "false");
     await page.getByLabel("Forecast date").fill("2026-11-15");
-    await expect(details.locator("tr.forecast-hour-row")).toHaveCount(2);
-    await expect(
-        details
-            .locator("tr.forecast-hour-row")
-            .first()
-            .locator("button[aria-expanded]"),
-    ).toHaveAttribute("aria-expanded", "true");
-    await expect(details.locator("tr.forecast-quarter-row")).toHaveCount(8);
+    await expect(section.locator("tr.forecast-hour-row")).toHaveCount(2);
+    const nextFirstToggle = section
+        .locator("tr.forecast-hour-row")
+        .first()
+        .locator("button[aria-expanded]");
+    await expect(nextFirstToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(8);
+    // Toggling on the replacement day starts from the reset state rather than prior day's keys.
+    await nextFirstToggle.click();
+    await expect(nextFirstToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(4);
 
     // Browser omitted resolution_minutes on /forecast/.
     expect(requests.every((q) => q.get("resolution_minutes") === null)).toBe(
@@ -344,7 +336,7 @@ test("retrospective quarter forecast renders 1px outlined bars and fallback 60-m
         language: "tr",
     });
     await expect(page.locator(".chart.outlined.quarter")).toBeVisible();
-    await expect(page.locator("details.interval-details > summary")).toHaveText(
+    await expect(page.locator(".interval-section > h3")).toHaveText(
         "15 dakikalık değerler",
     );
     const borderWidth = await page
@@ -356,7 +348,7 @@ test("retrospective quarter forecast renders 1px outlined bars and fallback 60-m
     // Fallback day whose issue holds only "60" stays hourly with no notice.
     await openQuarterForecast(page, { resolution: 60, language: "en" });
     await expect(page.locator(".chart.quarter")).toHaveCount(0);
-    await expect(page.locator("details.interval-details > summary")).toHaveText(
+    await expect(page.locator(".interval-section > h3")).toHaveText(
         "Hourly values",
     );
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(0);
@@ -372,8 +364,8 @@ test("quarter forecast handles Europe/Berlin DST 92/100 quarters and missing fir
         dayStartIso: "2026-03-28T23:00:00.000Z",
         hourCount: 23,
         skipFirst: true,
+        allDay: true,
     });
-    await page.getByLabel("Show full day").check();
     await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(92);
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(23);
     const firstHour = page.locator("tr.forecast-hour-row").first();
@@ -386,8 +378,8 @@ test("quarter forecast handles Europe/Berlin DST 92/100 quarters and missing fir
         timezone: "Europe/Berlin",
         dayStartIso: "2026-10-24T22:00:00.000Z",
         hourCount: 25,
+        allDay: true,
     });
-    await page.getByLabel("Show full day").check();
     await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(100);
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(25);
     const tableText = await page
@@ -395,4 +387,425 @@ test("quarter forecast handles Europe/Berlin DST 92/100 quarters and missing fir
         .innerText();
     expect(tableText).toContain("02:00 (UTC+2)–02:00 (UTC+1)");
     expect(tableText).toContain("02:00 (UTC+1)–03:00 (UTC+1)");
+});
+
+test("quarter forecast opens an initially closed zero hour between producing hours and exposes its controlled quarter rows", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-14T08:00:00Z"));
+    await mockApi(page);
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    timezone: "Europe/Istanbul",
+                    plant: { ...plant, forecast_interval_minutes: 15 },
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    const dayStartIso = "2026-11-13T21:00:00.000Z";
+    const dayEndIso = "2026-11-14T21:00:00.000Z";
+    // Hours 9 and 11 produce; hour 10 is zero and stays in range but collapsed by default.
+    const intervals = makeQuarterRows(dayStartIso, 24, (h, q) =>
+        h === 9 || h === 11 ? 1 + q * 0.5 : 0,
+    );
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
+            json: answer("PlantForecastOutput", {
+                date: "2026-11-14",
+                timezone: "Europe/Istanbul",
+                freshness: "fresh",
+                issue: {
+                    slot_at: "2026-11-14T05:00:00Z",
+                    issued_at: "2026-11-14T05:00:00Z",
+                },
+                result: {
+                    start: dayStartIso,
+                    end: dayEndIso,
+                    complete: true,
+                    resolution_minutes: 15,
+                    energy_mwh: 3.5,
+                    coverage_fraction: 1,
+                    quality_flags: [],
+                    daylight: {
+                        status: "normal",
+                        complete: true,
+                        energy_mwh: 3.5,
+                        coverage_fraction: 1,
+                        windows: [
+                            {
+                                start: "2026-11-14T03:00:00.000Z",
+                                end: "2026-11-14T14:00:00.000Z",
+                            },
+                        ],
+                    },
+                    intervals,
+                },
+                retrospective: null,
+                outage_scenario: null,
+            }),
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+
+    await expect(page.getByLabel("Show full day")).toHaveCount(0);
+    const section = page.locator(".interval-section");
+    await expect(section.locator("tr.forecast-hour-row")).toHaveCount(3);
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(8);
+
+    const closedToggle = section
+        .locator("tr.forecast-hour-row")
+        .nth(1)
+        .locator("button[aria-expanded]");
+    await expect(closedToggle).toHaveAttribute("aria-expanded", "false");
+    expect(await closedToggle.getAttribute("aria-controls")).toBeNull();
+
+    await closedToggle.click();
+    await expect(closedToggle).toHaveAttribute("aria-expanded", "true");
+    const controlled = (await closedToggle.getAttribute("aria-controls"))
+        ?.split(" ")
+        .filter(Boolean);
+    expect(controlled).toHaveLength(4);
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(12);
+    for (const rowId of controlled!) {
+        const quarterRow = section.locator(`[id="${rowId}"]`);
+        await expect(quarterRow).toHaveCount(1);
+        await expect(quarterRow.locator(".interval-value")).toHaveText("0.000");
+    }
+});
+
+test("quarter forecast with mixed full-stop and unknown-impact outages preserves zeroed stop quarters and omits incomplete total", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-14T08:00:00Z"));
+    await mockApi(page);
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    timezone: "Europe/Istanbul",
+                    plant: { ...plant, forecast_interval_minutes: 15 },
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    const dayStartIso = "2026-11-13T21:00:00.000Z";
+    const dayEndIso = "2026-11-14T21:00:00.000Z";
+    const normalIntervals = makeQuarterRows(dayStartIso, 24, (h) =>
+        h === 9 || h === 10 || h === 11 ? 4 : 0,
+    );
+    // Hour 9: unaffected (1.0 MWh/q = 4.0 MWh), Hour 10: known full stop (0), Hour 11: unknown impact (null).
+    const affectedIntervals = makeQuarterRows(dayStartIso, 24, (h) =>
+        h === 9 ? 4 : h === 10 ? 0 : h === 11 ? null : 0,
+    );
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
+            json: answer("PlantForecastOutput", {
+                date: "2026-11-14",
+                timezone: "Europe/Istanbul",
+                freshness: "fresh",
+                issue: {
+                    slot_at: "2026-11-14T05:00:00Z",
+                    issued_at: "2026-11-14T05:00:00Z",
+                },
+                result: {
+                    start: dayStartIso,
+                    end: dayEndIso,
+                    complete: true,
+                    resolution_minutes: 15,
+                    energy_mwh: 12,
+                    coverage_fraction: 1,
+                    quality_flags: [],
+                    daylight: {
+                        status: "normal",
+                        complete: true,
+                        energy_mwh: 12,
+                        coverage_fraction: 1,
+                        windows: [
+                            {
+                                start: "2026-11-14T03:00:00.000Z",
+                                end: "2026-11-14T14:00:00.000Z",
+                            },
+                        ],
+                    },
+                    intervals: normalIntervals,
+                },
+                retrospective: null,
+                outage_scenario: {
+                    status: "unknown_impact",
+                    incidents: [
+                        { id: 31, effect_unknown: false, stops_plant: true },
+                        { id: 32, effect_unknown: true, stops_plant: false },
+                    ],
+                    result: {
+                        start: dayStartIso,
+                        end: dayEndIso,
+                        complete: false,
+                        resolution_minutes: 15,
+                        energy_mwh: null,
+                        coverage_fraction: 0.9,
+                        quality_flags: [],
+                        daylight: {
+                            status: "normal",
+                            complete: false,
+                            energy_mwh: null,
+                            coverage_fraction: 0.9,
+                            windows: [
+                                {
+                                    start: "2026-11-14T03:00:00.000Z",
+                                    end: "2026-11-14T14:00:00.000Z",
+                                },
+                            ],
+                        },
+                        intervals: affectedIntervals,
+                    },
+                },
+            }),
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+
+    await expect(page.locator(".stat")).toHaveCount(0);
+    await expect(page.locator(".chart-legend")).toHaveCount(0);
+    const section = page.locator(".interval-section");
+    await expect(section.getByRole("columnheader")).toHaveText([
+        "Time",
+        "Forecast (MWh)",
+    ]);
+    await expect(
+        section.locator("tr.forecast-hour-row .interval-value"),
+    ).toHaveText(["4.000", "0.000", "—"]);
+    await expect(
+        section.locator("tr.forecast-quarter-row .interval-value"),
+    ).toHaveText([
+        "1.000",
+        "1.000",
+        "1.000",
+        "1.000",
+        "0.000",
+        "0.000",
+        "0.000",
+        "0.000",
+        "—",
+        "—",
+        "—",
+        "—",
+    ]);
+});
+
+test("quarter forecast handles all-zero days without explicit bounds and estimated outage scenarios with missing affected quarters", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-14T08:00:00Z"));
+    await mockApi(page);
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    timezone: "Europe/Istanbul",
+                    plant: { ...plant, forecast_interval_minutes: 15 },
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    const dayStartIso = "2026-11-13T21:00:00.000Z";
+    const zeroIntervals = makeQuarterRows(dayStartIso, 24, () => 0);
+    const nextDayStartIso = "2026-11-14T21:00:00.000Z";
+    const normalIntervals = makeQuarterRows(nextDayStartIso, 24, (h) =>
+        h === 9 ? 2 : 0,
+    );
+    const partialAffected = makeQuarterRows(nextDayStartIso, 24, (h, q) =>
+        h === 9 ? (q === 0 ? null : 1) : 0,
+    );
+
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const url = new URL(route.request().url());
+        const requestedDate = url.searchParams.get("date") ?? "2026-11-14";
+        if (requestedDate === "2026-11-15") {
+            return route.fulfill({
+                json: answer("PlantForecastOutput", {
+                    date: "2026-11-15",
+                    timezone: "Europe/Istanbul",
+                    freshness: "fresh",
+                    issue: {
+                        slot_at: "2026-11-14T05:00:00Z",
+                        issued_at: "2026-11-14T05:00:00Z",
+                    },
+                    result: {
+                        start: nextDayStartIso,
+                        end: "2026-11-15T21:00:00.000Z",
+                        complete: true,
+                        resolution_minutes: 15,
+                        energy_mwh: 2,
+                        coverage_fraction: 1,
+                        quality_flags: [],
+                        daylight: {
+                            status: "normal",
+                            complete: true,
+                            energy_mwh: 2,
+                            coverage_fraction: 1,
+                            windows: [],
+                        },
+                        intervals: normalIntervals,
+                    },
+                    retrospective: null,
+                    outage_scenario: {
+                        evaluated_at: "2026-11-14T06:00:00Z",
+                        status: "estimated",
+                        incident_revision_ids: [1],
+                        incidents: [],
+                        result: {
+                            start: nextDayStartIso,
+                            end: "2026-11-15T21:00:00.000Z",
+                            complete: false,
+                            resolution_minutes: 15,
+                            energy_mwh: null,
+                            coverage_fraction: 0.9,
+                            quality_flags: [],
+                            daylight: {
+                                status: "normal",
+                                complete: false,
+                                energy_mwh: null,
+                                coverage_fraction: 0.9,
+                                windows: [],
+                            },
+                            intervals: partialAffected,
+                        },
+                    },
+                }),
+            });
+        }
+        return route.fulfill({
+            json: answer("PlantForecastOutput", {
+                date: "2026-11-14",
+                timezone: "Europe/Istanbul",
+                freshness: "fresh",
+                issue: {
+                    slot_at: "2026-11-14T05:00:00Z",
+                    issued_at: "2026-11-14T05:00:00Z",
+                },
+                result: {
+                    complete: true,
+                    resolution_minutes: 15,
+                    energy_mwh: 0,
+                    coverage_fraction: 1,
+                    quality_flags: [],
+                    daylight: {
+                        status: "normal",
+                        complete: true,
+                        energy_mwh: 0,
+                        coverage_fraction: 1,
+                        windows: [],
+                    },
+                    intervals: zeroIntervals,
+                },
+                retrospective: null,
+                outage_scenario: null,
+            }),
+        });
+    });
+
+    await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-14");
+    const section = page.locator(".interval-section");
+    await expect(section.locator("tr.forecast-hour-row")).toHaveCount(24);
+    await expect(
+        section
+            .locator("tr.forecast-hour-row")
+            .first()
+            .locator(".interval-value"),
+    ).toHaveText("0.000");
+
+    // Switch to estimated scenario with a missing affected quarter: shows missing note and "—" in the affected hour total.
+    await page.getByLabel("Forecast date").fill("2026-11-15");
+    await expect(section.locator("tr.forecast-hour-row")).toHaveCount(1);
+    await expect(
+        section.locator("tr.forecast-hour-row .interval-value"),
+    ).toHaveText(["—", "2.000"]);
+    await expect(
+        section.getByText("— means no value.", { exact: true }),
+    ).toBeVisible();
+});
+
+test("a quarter-hour forecast hour missing a 15-minute slot fills the gap as missing", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
+            json: answer("PlantForecastOutput", {
+                date: "2026-11-11",
+                timezone: "Europe/Istanbul",
+                freshness: "fresh",
+                issue: {
+                    slot_at: "2026-11-11T05:00:00Z",
+                    issued_at: "2026-11-11T05:00:00Z",
+                },
+                result: {
+                    start: "2026-11-10T21:00:00.000Z",
+                    end: "2026-11-11T21:00:00.000Z",
+                    complete: false,
+                    resolution_minutes: 15,
+                    energy_mwh: null,
+                    coverage_fraction: 0.75,
+                    quality_flags: [],
+                    daylight: {
+                        status: "normal",
+                        complete: false,
+                        energy_mwh: null,
+                        coverage_fraction: 0.75,
+                        windows: [],
+                    },
+                    intervals: [
+                        {
+                            start: "2026-11-11T05:00:00.000Z",
+                            end: "2026-11-11T05:15:00.000Z",
+                            energy_mwh: 0.5,
+                            mean_power_mw: 2,
+                            quality_flags: [],
+                        },
+                        {
+                            start: "2026-11-11T05:15:00.000Z",
+                            end: "2026-11-11T05:30:00.000Z",
+                            energy_mwh: 0.5,
+                            mean_power_mw: 2,
+                            quality_flags: [],
+                        },
+                        {
+                            start: "2026-11-11T05:45:00.000Z",
+                            end: "2026-11-11T06:00:00.000Z",
+                            energy_mwh: 0.5,
+                            mean_power_mw: 2,
+                            quality_flags: [],
+                        },
+                    ],
+                },
+                retrospective: null,
+                outage_scenario: null,
+            }),
+        }),
+    );
+
+    await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-11");
+    const section = page.locator(".interval-section");
+    const hourRow = section.locator("tr.forecast-hour-row", {
+        hasText: /08:00.09:00/,
+    });
+    await expect(hourRow.locator(".interval-value")).toHaveText("—");
+    const missingQuarter = section.locator("tr.forecast-quarter-row", {
+        hasText: /08:30.08:45/,
+    });
+    await expect(missingQuarter.locator(".interval-value")).toHaveText("—");
 });

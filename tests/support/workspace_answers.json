@@ -1287,7 +1287,6 @@
       ]
     },
     "source": {
-      "connected": true,
       "update_failed": false
     },
     "trash": {
@@ -2572,7 +2571,6 @@
       ]
     },
     "source": {
-      "connected": true,
       "update_failed": false
     }
   }

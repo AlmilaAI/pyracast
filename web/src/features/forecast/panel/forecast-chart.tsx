@@ -24,7 +24,7 @@ export function ForecastChart({
     const [firstRow] = rows;
     const lastRow = rows.at(-1);
     const unit = units.power;
-    const title = t("power_across_the_day", { unit });
+    const title = t("power_across_the_day");
     const peak = Math.max(
         0,
         ...rows.flatMap((row) => [
@@ -47,12 +47,12 @@ export function ForecastChart({
             {names && (
                 <div className="chart-legend">
                     <span>
-                        <i className="normal" aria-hidden="true" />
-                        {names.without}
-                    </span>
-                    <span>
                         <i className="affected" aria-hidden="true" />
                         {names.with}
+                    </span>
+                    <span>
+                        <i className="normal" aria-hidden="true" />
+                        {names.without}
                     </span>
                 </div>
             )}
@@ -95,6 +95,15 @@ export function ForecastChart({
                                   })
                         }
                     >
+                        {names && (
+                            <div
+                                className="affected"
+                                style={{
+                                    height: `${typeof row.affected_mean_power_mw === "number" ? (row.affected_mean_power_mw / max) * 100 : 0}%`,
+                                    background: "var(--blue-575)",
+                                }}
+                            />
+                        )}
                         <div
                             className={
                                 outlined && (row.mean_power_mw ?? 0) > 0
@@ -105,20 +114,11 @@ export function ForecastChart({
                                 height: `${typeof row.mean_power_mw === "number" ? (row.mean_power_mw / max) * 100 : 0}%`,
                             }}
                         />
-                        {names && (
-                            <div
-                                style={{
-                                    height: `${typeof row.affected_mean_power_mw === "number" ? (row.affected_mean_power_mw / max) * 100 : 0}%`,
-                                    background: "var(--blue-575)",
-                                }}
-                            />
-                        )}
                     </div>
                 ))}
             </div>
             <div className="chart-axis">
                 <span>{firstRow && time(firstRow.start)}</span>
-                <span>{t("local_time")}</span>
                 <span>{lastRow && time(lastRow.end)}</span>
             </div>
         </>

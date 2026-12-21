@@ -1067,7 +1067,7 @@ const forecastReasonCopy = {
         export_limit_below_inverter_capacity:
             "Forecasts are not yet available while the grid export limit is below the inverter capacity.",
         missing_inverter_capacity:
-            "Enter the inverter capacity for this meter point; forecasts wait for it.",
+            "Enter the inverter capacity in Settings → Technical details to get forecasts.",
         missing_inverter_capacity_readonly:
             "Forecasts wait until the workspace administrator enters the inverter capacity.",
         unsupported_site_equipment:
@@ -1082,7 +1082,7 @@ const forecastReasonCopy = {
         export_limit_below_inverter_capacity:
             "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor.",
         missing_inverter_capacity:
-            "Bu ölçüm noktası için inverter gücünü girin; tahminler bunu bekler.",
+            "Tahmin için Ayarlar → Teknik bilgiler bölümünden inverter gücünü girin.",
         missing_inverter_capacity_readonly:
             "Çalışma alanı yöneticisi inverter gücünü girene kadar tahminler bekler.",
         unsupported_site_equipment:

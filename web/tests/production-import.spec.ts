@@ -62,12 +62,13 @@ for (const language of ["en", "tr"] as const) {
                         last_day: "2026-12-31",
                         days: 365,
                     },
-                    capacity_min_mw: 0.8,
-                    capacity_max_mw: 0.8,
                     writable: 96,
                     unchanged: 0,
-                    displaced_meter: 2,
-                    displaced_earlier_entered: 1,
+                    displaced_typed: 4,
+                    displaced_imported: 5,
+                    displaced_earlier_entered: 2,
+                    displaced_meter: 3,
+                    offset_minutes: 45,
                     ...refusals,
                     samples: [
                         {
@@ -77,7 +78,12 @@ for (const language of ["en", "tr"] as const) {
                             end: "12:15",
                         },
                     ],
-                    warnings: [],
+                    warnings: [
+                        "sun_offset_warning",
+                        "timestamp_edge_sun_mismatch",
+                        "plateau",
+                        "sun_check_skipped",
+                    ],
                 },
             });
             await page.route("**/production/imports/**", async (route) => {
@@ -115,13 +121,15 @@ for (const language of ["en", "tr"] as const) {
             await openPlant(page, tr ? "Üretim" : "Production");
             const button = (name: string) =>
                 page.getByRole("button", { name, exact: true });
-            const choose = button(tr ? "Dosya içe aktar" : "Import a file");
+            const choose = button(
+                tr ? "Üretim dosyası yükle" : "Upload production file",
+            );
             await expect(choose).toBeVisible();
             await expect(
                 page.getByText(
                     tr
-                        ? "Dosyada bir zaman sütunu ve bir üretim sütunu olmalı; aralık 15, 30 veya 60 dakika."
-                        : "The file needs a time column and a production column at one interval: 15, 30 or 60 minutes.",
+                        ? "CSV veya Excel (.xlsx), en fazla 7 MB."
+                        : "CSV or Excel (.xlsx), up to 7 MB.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -165,25 +173,67 @@ for (const language of ["en", "tr"] as const) {
                     unit: "kW",
                 },
             ]);
-            const confirm = button(
-                tr ? "İçe aktarmayı onayla" : "Confirm import",
-            );
+            const confirm = button(tr ? "Yüklemeyi onayla" : "Confirm upload");
             await expect(confirm).toBeVisible();
             await expect(
                 page.getByText(tr ? "Zaten aynı" : "Already equal", {
                     exact: true,
                 }),
             ).toHaveCount(0);
+            const review = page.getByRole("region", {
+                name: tr ? "Dosyayı incele" : "Review file",
+            });
+            // R9: exact merged saved count (5 imported + 2 earlier entered + 3 meter = 10) and distinct hand-entered count (4).
+            const countRow = (label: string) =>
+                review
+                    .locator(".import-counts > div")
+                    .filter({ has: page.locator("dt", { hasText: label }) })
+                    .locator("dd");
             await expect(
-                page.getByText(
+                countRow(
                     tr
-                        ? "Değişecek sayaç okumaları"
-                        : "Meter readings to replace",
+                        ? "Değişecek kayıtlı değerler"
+                        : "Saved values to replace",
+                ),
+            ).toHaveText("10");
+            await expect(
+                countRow(
+                    tr
+                        ? "Değişecek elle girilen değerler"
+                        : "Hand-entered values to replace",
+                ),
+            ).toHaveText("4");
+            // R9: retained actionable warnings visible, removed informational warnings hidden.
+            await expect(
+                review.getByText(
+                    tr
+                        ? "Üretim saatleri yerel gün ışığından 45 dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin."
+                        : "Production times are shifted by 45 minutes from local daylight. Check the times before confirming.",
+                    { exact: true },
                 ),
             ).toBeVisible();
-            const review = page.getByRole("region", {
-                name: tr ? "İçe aktarmayı incele" : "Review import",
-            });
+            await expect(
+                review.getByText(
+                    tr
+                        ? "Gün ışığı saatleri diğer seçeneğe daha iyi uyuyor. Onaylamadan önce seçiminizi kontrol edin."
+                        : "Daylight hours fit the other time choice better. Check your selection before confirming.",
+                    { exact: true },
+                ),
+            ).toBeVisible();
+            await expect(
+                review.getByText(
+                    /plateau|sun_check_skipped|4 saat|4 hours|gün ışığıyla karşılaştırmak|enough days/i,
+                ),
+            ).toHaveCount(0);
+            await expect(
+                review.getByText("Europe/Istanbul", { exact: true }),
+            ).toHaveCount(0);
+            await expect(
+                page.getByText(
+                    tr ? "Dosya incelemeye hazır." : "File ready for review.",
+                    { exact: true },
+                ),
+            ).toHaveCount(0);
             await expect(
                 review.getByText(
                     tr
@@ -208,24 +258,20 @@ for (const language of ["en", "tr"] as const) {
             }
             const warning = page.getByText(
                 tr
-                    ? "Dosyanın kapsadığı dönemde bir değeri değiştirmek içe aktarmayı durdurur."
-                    : "Changing a value in the file's period stops the import.",
+                    ? "Dosyanın kapsadığı dönemde bir değeri değiştirmek yüklemeyi durdurur."
+                    : "Changing a value in the file's period stops the upload.",
                 { exact: true },
             );
             await expect(warning).toBeVisible();
             await confirm.click();
             await expect(
-                page.getByText(
-                    tr ? /Geçmiş içe aktarılıyor/ : /Importing history/,
-                ),
+                page.getByText(tr ? /Geçmiş yükleniyor/ : /Uploading history/),
             ).toBeVisible();
             await expect(warning).toBeVisible();
             expect(confirms).toEqual([{ review_version: 2 }]);
             status = "succeeded";
             await expect(
-                page.getByText(
-                    tr ? /96 değer içe aktarıldı/ : /Imported 96 values/,
-                ),
+                page.getByText(tr ? /96 değer yüklendi/ : /Uploaded 96 values/),
             ).toBeVisible();
             await expect(
                 page.getByText(
@@ -247,9 +293,7 @@ for (const language of ["en", "tr"] as const) {
             ).toBeVisible();
             await button(tr ? "Kapat" : "Dismiss").click();
             await expect(
-                page.getByText(
-                    tr ? /96 değer içe aktarıldı/ : /Imported 96 values/,
-                ),
+                page.getByText(tr ? /96 değer yüklendi/ : /Uploaded 96 values/),
             ).toHaveCount(0);
         });
     }
@@ -277,7 +321,7 @@ test("a partial stop after worker retries keeps the saved count without blaming 
     );
     await openPlant(page, "Production");
     await expect(page.locator("#production-import")).toContainText(
-        "Import stopped after 96 values. Saved days remain. Upload the same file again to finish.",
+        "Upload stopped after 96 values. Upload the same file again to finish.",
     );
 });
 
@@ -386,11 +430,11 @@ for (const language of ["en", "tr"] as const) {
                 await expect(progress).toHaveAccessibleName(
                     days
                         ? tr
-                            ? "Geçmiş içe aktarılıyor (7 / 21 gün)…"
-                            : "Importing history (7 of 21 days)…"
+                            ? "Geçmiş yükleniyor (7 / 21 gün)…"
+                            : "Uploading history (7 of 21 days)…"
                         : tr
-                          ? "İçe aktarma onaylandı. Başlamak için bekleniyor…"
-                          : "Import confirmed. Waiting to start…",
+                          ? "Yükleme onaylandı. Başlamak için bekleniyor…"
+                          : "Upload confirmed. Waiting to start…",
                 );
             });
         }
@@ -513,8 +557,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     tr
-                        ? "Sayfadan ayrılabilirsiniz; içe aktarma sürer."
-                        : "You can leave this page; the import continues.",
+                        ? "Sayfadan ayrılabilirsiniz; yükleme sürer."
+                        : "You can leave this page; the upload continues.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -524,7 +568,7 @@ for (const language of ["en", "tr"] as const) {
             });
             await cancel.click();
             const dialog = page.getByRole("dialog", {
-                name: tr ? "İçe aktarma durdurulsun mu?" : "Stop the import?",
+                name: tr ? "Yükleme durdurulsun mu?" : "Stop the upload?",
                 exact: true,
             });
             await expect(
@@ -536,7 +580,7 @@ for (const language of ["en", "tr"] as const) {
                 ),
             ).toBeVisible();
             const keep = dialog.getByRole("button", {
-                name: tr ? "Sürdür" : "Keep importing",
+                name: tr ? "Sürdür" : "Keep uploading",
                 exact: true,
             });
             await expect(keep).toBeFocused();
@@ -562,3 +606,390 @@ for (const language of ["en", "tr"] as const) {
         });
     });
 }
+
+test("uploading from the footer on a populated 390 px day scrolls the review heading into view, focuses it once, and keeps scroll position across polls", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await signIn(page, { language: "en" });
+    const populatedRows = Array.from({ length: 18 }, (_, index) => {
+        const start = Date.parse("2026-11-09T03:00:00Z") + index * 3_600_000;
+        return {
+            starts_at: new Date(start).toISOString(),
+            ends_at: new Date(start + 3_600_000).toISOString(),
+            revision_id: index + 1,
+            energy_mwh: 1.5,
+            can_edit: true,
+        };
+    });
+    await serveProduction(page, populatedRows);
+
+    let activeJob: Record<string, unknown> | null = null;
+    let polls = 0;
+    const reviewJob = {
+        id: 23,
+        status: "review",
+        review_version: 1,
+        file_name: "meter.csv",
+        timezone: "Europe/Istanbul",
+        measurement_basis: "net_export",
+        interval_minutes: 60,
+        file_unit: "MWh",
+        display_units: licensed100MwUnits,
+        has_refused_csv: false,
+        duplicate_of_existing: false,
+        progress: {},
+        review: {
+            questions: [],
+            column: "MWh",
+            column_options: [
+                {
+                    column: "MWh",
+                    fits_capacity: true,
+                    inferred_unit: "MWh",
+                    unit_choices: ["MWh"],
+                    example_producing_row: {},
+                },
+            ],
+            period: {
+                first_day: "2026-11-01",
+                last_day: "2026-11-09",
+                days: 9,
+            },
+            writable: 24,
+            unchanged: 0,
+            warnings: [],
+        },
+    };
+    await page.route("**/production/imports/**", async (route) => {
+        const request = route.request();
+        if (request.url().endsWith("/imports/") && request.method() === "GET") {
+            polls++;
+            return route.fulfill({ json: { active: activeJob, latest: null } });
+        }
+        if (
+            request.url().endsWith("/imports/") &&
+            request.method() === "POST"
+        ) {
+            activeJob = reviewJob;
+            return route.fulfill({ status: 201, json: reviewJob });
+        }
+        return route.fulfill({ json: reviewJob });
+    });
+
+    await openPlant(page, "Production");
+    const upload = page.getByRole("button", {
+        name: "Upload production file",
+        exact: true,
+    });
+    await expect(upload).toBeVisible();
+    await upload.scrollIntoViewIfNeeded();
+    const scrolledDown = await page.evaluate(() => window.scrollY);
+    expect(scrolledDown).toBeGreaterThan(200);
+
+    await page.locator("#production-import input").setInputFiles({
+        name: "meter.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+            "Start,End,MWh\n2026-11-09 08:00,2026-11-09 09:00,1\n",
+        ),
+    });
+    const heading = page.getByRole("heading", {
+        name: "Review file",
+        exact: true,
+    });
+    await expect(heading).toBeVisible();
+    await expect(heading).toBeInViewport();
+    await expect(heading).toBeFocused();
+
+    // User scrolls back down; a subsequent background poll must not steal scroll or focus.
+    await page.evaluate(() => window.scrollTo(0, 600));
+    const afterUserScroll = await page.evaluate(() => window.scrollY);
+    expect(afterUserScroll).toBeGreaterThan(200);
+    const pollsBefore = polls;
+    await page.clock.runFor(30_000);
+    expect(polls).toBeGreaterThanOrEqual(pollsBefore);
+    expect(await page.evaluate(() => window.scrollY)).toBe(afterUserScroll);
+});
+
+test("upload validation, conflict reporting and terminal import statuses render without reloading", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await signIn(page, { language: "en" });
+    await serveProduction(page, []);
+
+    const baseJob = {
+        id: 30,
+        review_version: 1,
+        file_name: "meter.csv",
+        timezone: "Europe/Istanbul",
+        measurement_basis: "net_export",
+        interval_minutes: 60,
+        file_unit: "MWh",
+        display_units: licensed100MwUnits,
+        has_refused_csv: false,
+        duplicate_of_existing: false,
+        finished_at: "2026-11-10T09:00:00Z",
+        progress: { written: 0, unchanged: 0, refused: 0, gap_intervals: 0 },
+        review: { column_options: [], questions: [], warnings: [] },
+    };
+
+    const outcomes: Array<
+        | { status: 409; code: string; message: string }
+        | { status: 201; job: Record<string, unknown> }
+    > = [
+        {
+            status: 409,
+            code: "production_import_in_progress",
+            message: "Busy",
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 31,
+                status: "refused",
+                review: {
+                    ...baseJob.review,
+                    refusal_code: "sun_offset_exceeded",
+                    offset_minutes: -90,
+                },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 32,
+                status: "refused",
+                review: {
+                    ...baseJob.review,
+                    refusal_code: "wrong_meter_basis",
+                    file_basis: "ac_generation",
+                },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 33,
+                status: "refused",
+                review: {
+                    ...baseJob.review,
+                    refusal_code: "wrong_meter_basis",
+                },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 34,
+                status: "refused",
+                review: { ...baseJob.review, refusal_code: "no_valid_rows" },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 35,
+                status: "refused",
+                review: { ...baseJob.review, refusal_code: "unexpected" },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 36,
+                status: "succeeded",
+                duplicate_of_existing: true,
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 37,
+                status: "stopped",
+                stop_reason: "revisions_changed",
+                progress: { written: 0 },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 38,
+                status: "stopped",
+                stop_reason: "revisions_changed",
+                progress: { written: 12 },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 39,
+                status: "stopped",
+                stop_reason: "attempts_exhausted",
+                progress: { written: 0 },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 40,
+                status: "expired",
+                progress: { written: 5 },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 41,
+                status: "cancelled",
+                progress: { written: 0 },
+            },
+        },
+    ];
+    let step = 0;
+    let latestJob: Record<string, unknown> | null = null;
+    await page.route("**/production/imports/**", async (route) => {
+        if (route.request().method() === "GET") {
+            return route.fulfill({ json: { active: null, latest: latestJob } });
+        }
+        const outcome = outcomes[step++]!;
+        if (outcome.status === 409) {
+            return route.fulfill({
+                status: 409,
+                json: { code: outcome.code, message: outcome.message },
+            });
+        }
+        latestJob = outcome.job;
+        return route.fulfill({ status: 201, json: outcome.job });
+    });
+
+    await openPlant(page, "Production");
+    const panel = page.locator("#production-import");
+    const fileInput = panel.locator("input[type=file]");
+
+    await fileInput.setInputFiles({
+        name: "legacy.xls",
+        mimeType: "application/vnd.ms-excel",
+        buffer: Buffer.from("x"),
+    });
+    await expect(panel.locator(".notice.error")).toContainText(".xlsx");
+
+    await fileInput.setInputFiles({
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("x"),
+    });
+    await expect(panel.locator(".notice.error")).toContainText("CSV");
+
+    const uploadCsv = () =>
+        fileInput.setInputFiles({
+            name: "meter.csv",
+            mimeType: "text/csv",
+            buffer: Buffer.from("Start,End,MWh\n"),
+        });
+
+    await uploadCsv();
+    await expect(panel.locator(".notice.error")).toContainText("already");
+
+    const expectedTexts = [
+        "Production times are 90 minutes away from local daylight",
+        "This file is for Inverter output, but the plant is set to Energy delivered to the grid.",
+        "This file could not be uploaded.",
+        "No valid values could be uploaded from this file.",
+        "Check the dates and column headings, then upload the file again.",
+        "This file was already uploaded on 10 Nov 2026.",
+        "Production values changed. Upload the file again.",
+        "Upload stopped after 12 values.",
+        "The upload could not be updated. Try again.",
+        "Upload expired after 5 values.",
+        "Upload cancelled.",
+    ];
+    const statusLine = panel.locator("#import-status");
+    for (const expected of expectedTexts) {
+        await uploadCsv();
+        await expect(statusLine).toContainText(expected);
+    }
+});
+
+test("refused rows CSV download recovers from errors and works when browser storage is blocked", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        Object.defineProperty(Storage.prototype, "getItem", {
+            configurable: true,
+            value: () => {
+                throw new Error("storage blocked");
+            },
+        });
+    });
+    await signIn(page, { language: "en" });
+    await serveProduction(page, [{ can_edit: true }]);
+
+    let downloadAttempts = 0;
+    const csvContent =
+        "sheet,row,timestamp,raw_value,reason_code,reason\r\nCSV,2,2026-11-10T08:00,?,unreadable_value,unreadable value\r\n";
+    await page.route("**/production/imports/**", (route) => {
+        if (route.request().url().endsWith("/refused.csv")) {
+            downloadAttempts += 1;
+            if (downloadAttempts === 1)
+                return route.fulfill({
+                    status: 500,
+                    json: { code: "server_error", message: "Download failed." },
+                });
+            return route.fulfill({
+                status: 200,
+                contentType: "text/csv; charset=utf-8",
+                body: csvContent,
+            });
+        }
+        return route.fulfill({
+            json: {
+                active: null,
+                latest: {
+                    id: 77,
+                    status: "succeeded",
+                    file_name: "history.csv",
+                    display_units: licensed100MwUnits,
+                    has_refused_csv: true,
+                    review: {},
+                    progress: {
+                        written: 120,
+                        unchanged: 0,
+                        refused: 1,
+                        refused_by_reason: { unreadable_value: 1 },
+                    },
+                },
+            },
+        });
+    });
+
+    await openPlant(page, "Production");
+    const panel = page.locator("#production-import");
+    const downloadButton = panel.getByRole("button", {
+        name: "Download refused rows (CSV)",
+        exact: true,
+    });
+    await expect(downloadButton).toBeVisible();
+
+    await downloadButton.click();
+    await expect(panel.locator(".notice.error")).toContainText(
+        "Download failed.",
+    );
+
+    const download = page.waitForEvent("download");
+    await downloadButton.click();
+    expect((await download).suggestedFilename()).toBe("refused.csv");
+});

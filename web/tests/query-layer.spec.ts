@@ -53,7 +53,7 @@ const generation = (page: Page) =>
 async function expectChart(page: Page) {
     await expect(generation(page)).toContainText("237.77 MWh");
     const columns = page
-        .getByRole("img", { name: "Average power (MW)", exact: true })
+        .getByRole("img", { name: "Production through the day", exact: true })
         .locator(".chart-column");
     await expect(columns).toHaveCount(1);
     await expect(columns.first()).toHaveAttribute("title", /237\.77\sMW$/);

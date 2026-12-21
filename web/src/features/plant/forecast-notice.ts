@@ -1,5 +1,5 @@
 import type { components } from "@/lib/schema";
-import { formatDay, formatDayMonth } from "@/lib/format/time";
+import { formatDay } from "@/lib/format/time";
 
 export type ForecastReason = components["schemas"]["ForecastReasonOutput"];
 type Translator = (
@@ -17,25 +17,10 @@ type Options = {
 function progressText(
     config: Translator,
     p: NonNullable<ForecastReason["progress"]>,
-    { locale }: Options,
 ) {
-    const suffix =
-        p.meter_hours < p.required_meter_hours
-            ? "gathering_history_meter_hours"
-            : p.daylight_hours !== null
-              ? "gathering_history_progress"
-              : "gathering_history_meter_days";
-    return config(`forecastNotice.${suffix}`, {
+    return config("forecastNotice.gathering_history_progress", {
         days: Math.min(p.meter_days, p.required_meter_days),
         requiredDays: p.required_meter_days,
-        meterHours: Math.min(p.meter_hours, p.required_meter_hours),
-        requiredMeterHours: p.required_meter_hours,
-        daylightHours:
-            p.daylight_hours === null
-                ? 0
-                : Math.min(p.daylight_hours, p.required_daylight_hours),
-        requiredDaylightHours: p.required_daylight_hours,
-        date: formatDayMonth(locale, p.as_of),
     });
 }
 
@@ -86,7 +71,7 @@ function reasonText(
     switch (reason.code) {
         case "gathering_history":
             return reason.progress?.basis === "measured"
-                ? progressText(config, reason.progress, options)
+                ? progressText(config, reason.progress)
                 : config("forecastNotice.gathering_history");
         case "no_production_data": {
             const remedy = reason.remedy;

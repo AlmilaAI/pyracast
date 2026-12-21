@@ -48,6 +48,54 @@ test("labelled controls are reachable by their visible labels", async ({
     page,
 }) => {
     await mockApi(page);
+    await page.route("**/api/**/production/?*", (route) =>
+        route.request().url().includes("/production/imports/")
+            ? route.fallback()
+            : route.fulfill({
+                  json: {
+                      configuration_id: 31,
+                      timezone: "Europe/Istanbul",
+                      available_start_date: "2026-01-01",
+                      available_end_date: "2026-01-01",
+                      start_date: "2026-01-01",
+                      end_date: "2026-01-01",
+                      days: [
+                          {
+                              date: "2026-01-01",
+                              total_mwh: 1.5,
+                              daylight_windows: [],
+                          },
+                      ],
+                      intervals: [
+                          {
+                              starts_at: "2026-01-01T07:00:00Z",
+                              ends_at: "2026-01-01T08:00:00Z",
+                              revision_id: 1,
+                              effective: {
+                                  energy_mwh: 1.5,
+                                  quality: "valid",
+                                  source: "operator",
+                                  provisional: false,
+                                  aggregated: false,
+                              },
+                              observation: {
+                                  id: 1,
+                                  energy_mwh: 1.5,
+                                  quality: "valid",
+                                  source: "operator",
+                              },
+                              provider_originals: [],
+                              other_basis_observations: [],
+                              can_edit: true,
+                              can_revert: true,
+                              can_propose: false,
+                              can_propose_revert: false,
+                              pending_request_id: null,
+                          },
+                      ],
+                  },
+              }),
+    );
     await page.goto("/app/w/1/");
     await page.getByRole("button", { name: /East array/ }).click();
     await expect(

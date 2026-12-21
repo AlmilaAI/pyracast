@@ -654,17 +654,189 @@ export function ProductionHistory({
             : undefined;
     const retryRead = () =>
         mismatched ? setAttempt((n) => n + 1) : reading.retry();
-    const refreshButton = (
-        <button
-            className="button secondary production-refresh"
-            type="button"
-            aria-label={t("refresh")}
-            disabled={!derived.refresh || resyncing}
-            onClick={retryRead}
-        >
-            <span aria-hidden="true">↻</span>
-        </button>
+    const historyLoading = reading.loading || resyncing;
+    const hasValues = rows.some((row) => row.effective != null);
+    const emptyDay = Boolean(history && !hasValues);
+    const csvDownload =
+        history && hasValues ? (
+            <CsvDownload
+                label={t("download_csv")}
+                pending={saving || reloads > 0}
+                build={() =>
+                    productionExport(
+                        { ...plant, timezone: history.timezone },
+                        date,
+                        rows,
+                        t("file"),
+                    )
+                }
+            />
+        ) : null;
+    const historySummary = (
+        <>
+            <ProductionSourceDetails scope={scope} />
+            {historyLoading ? (
+                <p role="status">{t("loading_production_history")}</p>
+            ) : !history ? (
+                <>
+                    {editor.status !== "closed" &&
+                        editor.status !== "orphaned" &&
+                        editor.attempt && (
+                            <UnconfirmedNotice repeatable={false} />
+                        )}
+                    <ReadFailed
+                        resource={{
+                            error: reading.error ?? t("update_failed"),
+                            retry: retryRead,
+                        }}
+                    />
+                </>
+            ) : (
+                <>
+                    <div
+                        className="production-summary"
+                        role="group"
+                        aria-label={t("production_intervals")}
+                        tabIndex={-1}
+                        ref={summaryRef}
+                    >
+                        <strong>
+                            {emptyDay
+                                ? t("no_values")
+                                : day?.total_mwh == null
+                                  ? t("total_unavailable")
+                                  : t("total", {
+                                        total: format.summary(
+                                            day.total_mwh,
+                                            units,
+                                        ),
+                                        unit: units.energy,
+                                    })}
+                        </strong>
+                        {!emptyDay && missing > 0 && (
+                            <span>
+                                {t("missing_intervals", { count: missing })}
+                            </span>
+                        )}
+                    </div>
+                    {noneAvailable && (
+                        <Notice>
+                            {t("none_available", {
+                                reason: unavailable(mostFrequentReason(rows)),
+                            })}
+                        </Notice>
+                    )}
+                    {hasUnsupported && (
+                        <p className="fine">
+                            {reason("unsupported_interval", t("unavailable"))}
+                        </p>
+                    )}
+                </>
+            )}
+        </>
     );
+    const historyTable =
+        !historyLoading && history && rows.length > 0 ? (
+            <ProductionTable
+                tenantId={scope.tenant_id}
+                visibleGroups={visibleGroups}
+                openHours={openHours}
+                onToggleHour={toggleHour}
+                stagedKeys={staged}
+                basis={basis}
+                time={time}
+                intervalLabel={intervalLabel}
+                canManage={canManage}
+                canAct={(row) => canAct(access, row)}
+                canSet={canSet}
+                hasConfiguration={Boolean(configuration)}
+                actionsDisabled={!derived.rowActions}
+                editingKey={editing}
+                editButtons={editButtons}
+                unavailable={rowUnavailable}
+                onOpen={(row) =>
+                    request({
+                        type: "open",
+                        row,
+                        unit: units.energy,
+                        decimals: units.hourly_decimals,
+                        locale,
+                    })
+                }
+                renderEditor={(row) => {
+                    if (editor.status === "closed") return null;
+                    const groupRevert =
+                        access === "direct"
+                            ? revertibleHourGroup(
+                                  rows,
+                                  row,
+                                  (r) => r.can_revert,
+                              )
+                            : access === "propose"
+                              ? revertibleHourGroup(rows, row, (r) =>
+                                    canStage(r, "revert"),
+                                )
+                              : null;
+                    const draftCoverageRefused =
+                        draft !== null &&
+                        groupRevert !== null &&
+                        ((draft.batchPreview.status === "failed" &&
+                            saveFailure(draft.batchPreview.error)
+                                .partialHourCoverage) ||
+                            (draft.send.status === "failed" &&
+                                saveFailure(draft.send.error)
+                                    .partialHourCoverage)) &&
+                        draft.items.some(
+                            (item) =>
+                                item.action === "revert" &&
+                                groupRevert.rows.some(
+                                    (r) => intervalKey(r) === item.key,
+                                ),
+                        );
+                    return (
+                        <IntervalEditor
+                            row={row}
+                            basis={basis}
+                            timezone={zone}
+                            editor={editor}
+                            intervalLabel={intervalLabel}
+                            canManage={canManage}
+                            canSet={canSet(row)}
+                            groupRevert={groupRevert}
+                            draftCoverageRefused={draftCoverageRefused}
+                            staged={staged.has(intervalKey(row))}
+                            saving={saving}
+                            onChange={(change) =>
+                                apply({ type: "change", ...change })
+                            }
+                            onConfirmDecimal={(value) =>
+                                apply({
+                                    type: "confirmDecimal",
+                                    value,
+                                })
+                            }
+                            onSave={(action, confirmImplausible) => {
+                                if (canManage)
+                                    void save(row, action, confirmImplausible);
+                                else stage(row, action);
+                            }}
+                            onGroupRevertPreview={(groupRows) =>
+                                void previewGroupRevert(groupRows)
+                            }
+                            onGroupRevertConfirm={() =>
+                                void confirmGroupRevert()
+                            }
+                            onGroupStageRevert={() => {
+                                if (groupRevert)
+                                    stageGroupRevert(row, groupRevert);
+                            }}
+                            onCancel={() => cancel(intervalKey(row))}
+                            onReload={() => void reloadEditor()}
+                        />
+                    );
+                }}
+            />
+        ) : null;
     return (
         <section className="panel production-workspace">
             <h2 className="sr-only">{t("actuals")}</h2>
@@ -676,13 +848,14 @@ export function ProductionHistory({
                     disabled={!derived.dayNav}
                     onSelect={selectDate}
                 />
-                <CheckboxField
-                    label={t("show_full_day")}
-                    checked={screen.fullDay}
-                    disabled={!derived.fullDay}
-                    onChange={(on) => apply({ type: "fullDay", on })}
-                />
-                {!history && refreshButton}
+                {hasValues && (
+                    <CheckboxField
+                        label={t("show_full_day")}
+                        checked={screen.fullDay}
+                        disabled={!derived.fullDay}
+                        onChange={(on) => apply({ type: "fullDay", on })}
+                    />
+                )}
             </div>
             {message.text && (
                 <Notice>
@@ -755,204 +928,26 @@ export function ProductionHistory({
                     </div>
                 </div>
             )}
-            {canManage && (
+            {canManage ? (
                 <ProductionImport
                     key={scope.plant_id}
                     scope={scope}
                     current={Boolean(configuration)}
                     onChanged={() => void reloadAfterSave()}
-                />
-            )}
-            <ProductionSourceDetails scope={scope} />
-            {reading.loading || resyncing ? (
-                <p role="status">{t("loading_production_history")}</p>
-            ) : !history ? (
-                <>
-                    {editor.status !== "closed" &&
-                        editor.status !== "orphaned" &&
-                        editor.attempt && (
-                            <UnconfirmedNotice repeatable={false} />
-                        )}
-                    <ReadFailed
-                        resource={{
-                            error: reading.error ?? t("update_failed"),
-                            retry: retryRead,
-                        }}
-                    />
-                </>
+                    summary={historySummary}
+                    footerAction={csvDownload}
+                    primaryUpload={emptyDay}
+                    historyLoading={historyLoading}
+                >
+                    {historyTable}
+                </ProductionImport>
             ) : (
                 <>
-                    <div
-                        className="production-summary"
-                        role="group"
-                        aria-label={t("production_intervals")}
-                        tabIndex={-1}
-                        ref={summaryRef}
-                    >
-                        <strong>
-                            {rows.every((row) => row.effective == null)
-                                ? t("no_values")
-                                : day?.total_mwh == null
-                                  ? t("total_unavailable")
-                                  : t("total", {
-                                        total: format.summary(
-                                            day.total_mwh,
-                                            units,
-                                        ),
-                                        unit: units.energy,
-                                    })}
-                        </strong>
-                        {refreshButton}
-                        {missing > 0 && (
-                            <span>
-                                {t("missing_intervals", { count: missing })}
-                            </span>
-                        )}
-                    </div>
-                    {noneAvailable && (
-                        <Notice>
-                            {t("none_available", {
-                                reason: unavailable(mostFrequentReason(rows)),
-                            })}
-                        </Notice>
+                    {historySummary}
+                    {historyTable}
+                    {csvDownload && (
+                        <div className="production-footer">{csvDownload}</div>
                     )}
-                    {hasUnsupported && (
-                        <p className="fine">
-                            {reason("unsupported_interval", t("unavailable"))}
-                        </p>
-                    )}
-                    {!rows.length ? (
-                        <p>{t("no_intervals")}</p>
-                    ) : (
-                        <ProductionTable
-                            tenantId={scope.tenant_id}
-                            visibleGroups={visibleGroups}
-                            openHours={openHours}
-                            onToggleHour={toggleHour}
-                            stagedKeys={staged}
-                            basis={basis}
-                            time={time}
-                            intervalLabel={intervalLabel}
-                            canManage={canManage}
-                            canAct={(row) => canAct(access, row)}
-                            canSet={canSet}
-                            hasConfiguration={Boolean(configuration)}
-                            actionsDisabled={!derived.rowActions}
-                            editingKey={editing}
-                            editButtons={editButtons}
-                            unavailable={rowUnavailable}
-                            onOpen={(row) =>
-                                request({
-                                    type: "open",
-                                    row,
-                                    unit: units.energy,
-                                    decimals: units.hourly_decimals,
-                                    locale,
-                                })
-                            }
-                            renderEditor={(row) => {
-                                if (editor.status === "closed") return null;
-                                const groupRevert =
-                                    access === "direct"
-                                        ? revertibleHourGroup(
-                                              rows,
-                                              row,
-                                              (r) => r.can_revert,
-                                          )
-                                        : access === "propose"
-                                          ? revertibleHourGroup(
-                                                rows,
-                                                row,
-                                                (r) => canStage(r, "revert"),
-                                            )
-                                          : null;
-                                const draftCoverageRefused =
-                                    draft !== null &&
-                                    groupRevert !== null &&
-                                    ((draft.batchPreview.status === "failed" &&
-                                        saveFailure(draft.batchPreview.error)
-                                            .partialHourCoverage) ||
-                                        (draft.send.status === "failed" &&
-                                            saveFailure(draft.send.error)
-                                                .partialHourCoverage)) &&
-                                    draft.items.some(
-                                        (item) =>
-                                            item.action === "revert" &&
-                                            groupRevert.rows.some(
-                                                (r) =>
-                                                    intervalKey(r) === item.key,
-                                            ),
-                                    );
-                                return (
-                                    <IntervalEditor
-                                        row={row}
-                                        basis={basis}
-                                        timezone={zone}
-                                        editor={editor}
-                                        intervalLabel={intervalLabel}
-                                        canManage={canManage}
-                                        canSet={canSet(row)}
-                                        groupRevert={groupRevert}
-                                        draftCoverageRefused={
-                                            draftCoverageRefused
-                                        }
-                                        staged={staged.has(intervalKey(row))}
-                                        saving={saving}
-                                        onChange={(change) =>
-                                            apply({ type: "change", ...change })
-                                        }
-                                        onConfirmDecimal={(value) =>
-                                            apply({
-                                                type: "confirmDecimal",
-                                                value,
-                                            })
-                                        }
-                                        onSave={(
-                                            action,
-                                            confirmImplausible,
-                                        ) => {
-                                            if (canManage)
-                                                void save(
-                                                    row,
-                                                    action,
-                                                    confirmImplausible,
-                                                );
-                                            else stage(row, action);
-                                        }}
-                                        onGroupRevertPreview={(groupRows) =>
-                                            void previewGroupRevert(groupRows)
-                                        }
-                                        onGroupRevertConfirm={() =>
-                                            void confirmGroupRevert()
-                                        }
-                                        onGroupStageRevert={() => {
-                                            if (groupRevert)
-                                                stageGroupRevert(
-                                                    row,
-                                                    groupRevert,
-                                                );
-                                        }}
-                                        onCancel={() =>
-                                            cancel(intervalKey(row))
-                                        }
-                                        onReload={() => void reloadEditor()}
-                                    />
-                                );
-                            }}
-                        />
-                    )}
-                    <CsvDownload
-                        label={t("download_csv")}
-                        pending={saving || reloads > 0}
-                        build={() =>
-                            productionExport(
-                                { ...plant, timezone: history.timezone },
-                                date,
-                                rows,
-                                t("file"),
-                            )
-                        }
-                    />
                 </>
             )}
             {configuration && draft && (

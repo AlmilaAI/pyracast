@@ -26,23 +26,14 @@ const progress = {
     basis: "measured",
     meter_days: 25,
     required_meter_days: 7,
-    meter_hours: 250,
-    required_meter_hours: 40,
-    daylight_hours: 212,
-    required_daylight_hours: 400,
-    as_of: "2026-12-14",
 };
 const meterHours = {
     ...progress,
     meter_days: 7,
-    meter_hours: 24,
-    daylight_hours: null,
 };
 const meterDays = {
     ...progress,
     meter_days: 6,
-    meter_hours: 42,
-    daylight_hours: null,
 };
 async function workspace(
     page: Page,
@@ -203,8 +194,8 @@ for (const language of ["en", "tr"] as const)
                 ],
                 [
                     "production_file",
-                    "No production data yet. After approval, import a production file on the Production screen.",
-                    "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından bir üretim dosyası aktarın.",
+                    "No production data yet. After approval, upload a production file on the Production screen.",
+                    "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin.",
                 ],
             ] as const) {
                 await show(
@@ -330,21 +321,21 @@ for (const language of ["en", "tr"] as const)
             await show(
                 [history],
                 tr
-                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 7/7 gün, 212/400 gündüz saati."
-                    : "Gathering history: 7 of 7 days, 212 of 400 daylight hours, as of 14 December.",
+                    ? "İlk tahmin için geçmiş veriler toplanıyor: 7/7 gün."
+                    : "Gathering history for the first forecast: 7 of 7 days.",
             );
             expect(await accessibilityViolations(page, "main")).toEqual([]);
             await show(
                 [{ ...history, progress: meterHours }],
                 tr
-                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 7/7 gün, 24/40 saat."
-                    : "Gathering history: 7 of 7 days, 24 of 40 hours, as of 14 December.",
+                    ? "İlk tahmin için geçmiş veriler toplanıyor: 7/7 gün."
+                    : "Gathering history for the first forecast: 7 of 7 days.",
             );
             await show(
                 [{ ...history, progress: meterDays }],
                 tr
-                    ? "Geçmiş veriler toplanıyor (14 Aralık itibarıyla): 6/7 gün."
-                    : "Gathering history: 6 of 7 days, as of 14 December.",
+                    ? "İlk tahmin için geçmiş veriler toplanıyor: 6/7 gün."
+                    : "Gathering history for the first forecast: 6 of 7 days.",
             );
             await show(
                 [
@@ -352,8 +343,8 @@ for (const language of ["en", "tr"] as const)
                     { code: "waiting_for_weather_data" },
                 ],
                 tr
-                    ? "Henüz üretim verisi yok. Üretim ekranından bir üretim dosyası aktarın."
-                    : "No production data yet. Import a production file on the Production screen.",
+                    ? "Henüz üretim verisi yok. Üretim ekranından üretim dosyası yükleyin."
+                    : "No production data yet. Upload a production file on the Production screen.",
             );
             await expect(
                 page.getByText(
@@ -392,9 +383,7 @@ for (const language of ["en", "tr"] as const)
             );
             await show(
                 [],
-                tr
-                    ? "Bu gün için tahmin verisi yok."
-                    : "No forecast data for this day.",
+                tr ? "Bu gün için tahmin yok." : "No forecast for this day.",
             );
         });
     }
@@ -411,7 +400,7 @@ test("viewers see who can supply the missing production data", async ({
     const forecastForViewer = await workspace(page, "en", false, "viewer");
     await forecastForViewer(
         [production("production_file")],
-        "No production data yet. The workspace administrator needs to import a production file on the Production screen.",
+        "No production data yet. The workspace administrator needs to upload a production file on the Production screen.",
     );
 });
 
@@ -442,3 +431,65 @@ for (const language of ["en", "tr"])
             ).toBeVisible();
             await expect(page.locator(".pending-plant-summary")).toHaveCount(0);
         });
+
+test("forecast tab renders measured progress, either-source, connecting and unsupported-mounting notices together", async ({
+    page,
+}) => {
+    await workspace(page, "en", false);
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const date = new URL(route.request().url()).searchParams.get("date");
+        return route.fulfill({
+            json: {
+                date,
+                timezone: region.timezone,
+                freshness: "missing",
+                result: null,
+                retrospective: null,
+                configuration_id: 31,
+                unavailable_reason: "forecast_unavailable",
+                forecast_reasons:
+                    date === "2026-12-14"
+                        ? [production("market_code_connecting")]
+                        : [
+                              {
+                                  code: "gathering_history",
+                                  actor: "none",
+                                  progress: meterDays,
+                              },
+                              production("production_file_or_market_code"),
+                              {
+                                  code: "unsupported_mounting",
+                                  mount_kind: "other",
+                                  actor: "platform_admin",
+                              },
+                          ],
+            },
+        });
+    });
+
+    await page.goto(`${forecast}?date=2026-12-15`);
+    const panel = page.locator("section.panel");
+    await expect(
+        panel.getByText(
+            "Gathering history for the first forecast: 6 of 7 days.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        panel.getByText(
+            "No production data yet. Add the EIC code in Settings → Technical details, or upload a production file on the Production screen.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        panel.getByText(
+            "Forecasts are not yet available for this panel mounting.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+
+    await page.getByLabel("Forecast date").fill("2026-12-14");
+    await expect(
+        panel.getByText("Connecting the EIC code.", { exact: true }),
+    ).toBeVisible();
+});

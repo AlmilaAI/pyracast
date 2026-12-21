@@ -1,9 +1,12 @@
 import { expect, test } from "@playwright/test";
 import {
     chartIntervals,
-    fullDayIntervals,
+    displayedForecastVersion,
+    quarterHourGroups,
     scenarioIntervals,
     shownForecastTime,
+    singleSeriesScenarioGroups,
+    singleSeriesScenarioRows,
 } from "../src/features/forecast/panel/model";
 
 const hour = (value: number) =>
@@ -13,36 +16,6 @@ const interval = (start: number, power: number | null) => ({
     end: hour(start + 1),
     mean_power_mw: power,
     energy_mwh: power,
-});
-
-test("the full day fills gaps before, between and after the intervals", () => {
-    const rows = [interval(6, 1), interval(8, 2)];
-    expect(fullDayIntervals(rows, hour(5), hour(10))).toEqual([
-        {
-            start: hour(5),
-            end: hour(6),
-            quality_flags: ["missing_source_interval"],
-        },
-        rows[0],
-        {
-            start: hour(7),
-            end: hour(8),
-            quality_flags: ["missing_source_interval"],
-        },
-        rows[1],
-        {
-            start: hour(9),
-            end: hour(10),
-            quality_flags: ["missing_source_interval"],
-        },
-    ]);
-});
-
-test("the full day keeps the rows when the day bounds are unusable", () => {
-    const rows = [interval(6, 1)];
-    expect(fullDayIntervals(rows, undefined, hour(10))).toBe(rows);
-    expect(fullDayIntervals(rows, hour(5), "not a time")).toBe(rows);
-    expect(fullDayIntervals(rows, hour(10), hour(5))).toBe(rows);
 });
 
 test("a scenario adds its values to the interval with the same start", () => {
@@ -71,7 +44,7 @@ test("a scenario adds its values to the interval with the same start", () => {
     ]);
 });
 
-test("the chart shows the generation hours unless the full day is chosen", () => {
+test("the chart shows the generation hours", () => {
     const rows = [
         interval(5, 0),
         interval(6, 1),
@@ -79,14 +52,10 @@ test("the chart shows the generation hours unless the full day is chosen", () =>
         interval(8, 2),
         interval(9, null),
     ];
-    const day = { start: hour(4), end: hour(10) };
-    expect(chartIntervals(rows, false, day)).toEqual(rows.slice(1, 4));
-    expect(chartIntervals(rows, true, day)).toEqual(
-        fullDayIntervals(rows, day.start, day.end),
-    );
+    expect(chartIntervals(rows)).toEqual(rows.slice(1, 4));
     const night = [interval(5, 0), interval(6, 0), interval(7, null)];
-    expect(chartIntervals(night, false, day)).toEqual(night.slice(0, 2));
-    expect(chartIntervals([], false, day)).toEqual([]);
+    expect(chartIntervals(night)).toEqual(night.slice(0, 2));
+    expect(chartIntervals([])).toEqual([]);
 });
 
 test("the published issue gives its update time when no forecast time is offered", () => {
@@ -99,4 +68,94 @@ test("the published issue gives its update time when no forecast time is offered
             selection: null,
         }),
     ).toBe("2026-11-20T06:00:00.000Z");
+});
+
+test("failed update owns the displayed time even when showing as-issued, and pending update keeps last committed time", () => {
+    const slotAt = "2026-11-20T05:40:00Z";
+    const issuedAt = "2026-11-20T05:45:00Z";
+    const committedAt = "2026-11-20T07:15:00Z";
+
+    // Showing as-issued while a subsequent update failed: warning owns the time exclusively.
+    expect(
+        displayedForecastVersion(
+            {
+                issue: { slot_at: slotAt, issued_at: issuedAt },
+                selection: null,
+                forecast_update: {
+                    state: "failed",
+                    updated_at: issuedAt,
+                    as_issued_available: true,
+                    showing_as_issued: true,
+                },
+            },
+            { isPast: false, retrying: false, canToggleAsIssued: true },
+        ),
+    ).toEqual({
+        time: { kind: "warning", at: issuedAt, retrying: false },
+        updating: false,
+        asIssuedToggle: { showingAsIssued: true, at: slotAt },
+    });
+
+    // Pending second update with as-issued link available: last committed time stays displayed.
+    expect(
+        displayedForecastVersion(
+            {
+                issue: { slot_at: slotAt, issued_at: issuedAt },
+                selection: null,
+                forecast_update: {
+                    state: "updating",
+                    updated_at: committedAt,
+                    as_issued_available: true,
+                    showing_as_issued: false,
+                },
+            },
+            { isPast: false, retrying: false, canToggleAsIssued: true },
+        ),
+    ).toEqual({
+        time: { kind: "updated", at: committedAt },
+        updating: true,
+        asIssuedToggle: { showingAsIssued: false, at: slotAt },
+    });
+});
+
+test("unknown-impact single series keeps known full-stop zeros alongside unknown nulls and unaffected values", () => {
+    const normal = [interval(7, 3), interval(8, 4), interval(11, 5)];
+    const affected = [interval(7, 0), interval(8, 4), interval(11, null)];
+    const combined = scenarioIntervals(normal, affected);
+    const single = singleSeriesScenarioRows(chartIntervals(combined));
+    expect(single.map((r) => [r.mean_power_mw, r.energy_mwh])).toEqual([
+        [0, 0],
+        [4, 4],
+        [null, null],
+    ]);
+
+    const q = (h: number, m: number, value: number | null) => {
+        const start = new Date(Date.UTC(2026, 10, 20, h, m)).toISOString();
+        const end = new Date(Date.UTC(2026, 10, 20, h, m + 15)).toISOString();
+        return {
+            start,
+            end,
+            mean_power_mw: value == null ? null : value * 4,
+            energy_mwh: value,
+        };
+    };
+    const qNormal = [
+        ...[0, 15, 30, 45].map((m) => q(7, m, 1)),
+        ...[0, 15, 30, 45].map((m) => q(8, m, 2)),
+        ...[0, 15, 30, 45].map((m) => q(9, m, 1.5)),
+    ];
+    const qAffected = [
+        ...[0, 15, 30, 45].map((m) => q(7, m, 0)),
+        ...[0, 15, 30, 45].map((m) => q(8, m, 2)),
+        ...[0, 15, 30, 45].map((m) => q(9, m, null)),
+    ];
+    const groups = singleSeriesScenarioGroups(
+        quarterHourGroups(scenarioIntervals(qNormal, qAffected), {
+            date: "2026-11-20",
+            timezone: "UTC",
+            start: "2026-11-20T00:00:00Z",
+            end: "2026-11-21T00:00:00Z",
+        }),
+    );
+    expect(groups.map((g) => g.energy_mwh)).toEqual([0, 8, null]);
 });

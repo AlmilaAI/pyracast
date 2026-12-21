@@ -12,34 +12,34 @@ import { mockApi } from "./support/workspace";
 
 const labels = {
     en: {
-        heading: "Model forecast",
-        basis: "Calculated from the data known the day before.",
-        date: "6 Nov 2026",
+        heading: "Production forecast",
+        tag: "Calculated afterwards",
+        date: "Friday 6 November",
         total: "Daily total",
         energy: "22.00 MWh",
         file: "Download CSV",
-        chart: "Average power (MW)",
+        chart: "Production through the day",
         interval: "Interval",
         time: "Forecast time",
         hourly: "Hourly values",
-        column: "Model forecast (MWh)",
+        column: "Forecast (MWh)",
         issuedDetails:
-            /Forecast data:|With outage|Closest to actual|technical details/i,
+            /Forecast data:|Forecast of |Forecast made at |Model forecast|Calculated from the data|With outage|Closest to actual|technical details/i,
     },
     tr: {
-        heading: "Model tahmini",
-        basis: "Bir gün önceden bilinen verilerle hesaplandı.",
-        date: "6 Kasım 2026",
+        heading: "Üretim tahmini",
+        tag: "Sonradan hesaplandı",
+        date: "6 Kasım Cuma",
         total: "Günlük toplam",
         energy: "22,00 MWh",
         file: "CSV indir",
-        chart: "Ortalama güç (MW)",
+        chart: "Gün içi üretim",
         interval: "Aralık",
         time: "Tahmin saati",
         hourly: "Saatlik değerler",
-        column: "Model tahmini (MWh)",
+        column: "Tahmin (MWh)",
         issuedDetails:
-            /Tahmin verisi:|Kesinti dahil|gerçeğe en yakın|teknik bilgiler/i,
+            /Tahmin verisi:|Model tahmini|Bir gün önceden bilinen|Kesinti dahil|gerçeğe en yakın|teknik bilgiler/i,
     },
 };
 
@@ -59,9 +59,9 @@ for (const language of ["en", "tr"] as const) {
             await expect(heading).toBeVisible();
             await expect(panel.locator(".section-heading .fine")).toHaveText([
                 words.date,
-                words.basis,
             ]);
-            const basis = panel.getByText(words.basis, { exact: true });
+            const tag = panel.locator(".section-heading .tag");
+            await expect(tag).toHaveText(words.tag);
             await expect(panel.locator(".stat")).toContainText(words.total);
             await expect(panel.locator(".stat strong")).toHaveText(
                 words.energy,
@@ -92,17 +92,15 @@ for (const language of ["en", "tr"] as const) {
             const download = panel.getByRole("button", { name: words.file });
             for (const width of [390, 1440, 320]) {
                 await page.setViewportSize({ width, height: 844 });
-                await expect(basis).toBeVisible();
+                await expect(tag).toBeVisible();
                 const headingBox = await heading.boundingBox();
-                const basisBox = await basis.boundingBox();
+                const tagBox = await tag.boundingBox();
                 const downloadBox = await download.boundingBox();
                 expect(headingBox!.x + headingBox!.width).toBeLessThanOrEqual(
                     width,
                 );
-                expect(basisBox!.x).toBeGreaterThanOrEqual(0);
-                expect(basisBox!.x + basisBox!.width).toBeLessThanOrEqual(
-                    width,
-                );
+                expect(tagBox!.x).toBeGreaterThanOrEqual(0);
+                expect(tagBox!.x + tagBox!.width).toBeLessThanOrEqual(width);
                 expect(downloadBox!.height).toBeGreaterThanOrEqual(44);
                 expect(
                     await page.evaluate(
@@ -142,8 +140,7 @@ test("an estimate with a missing interval shows the missing-data notice and no t
     await expect(
         panel.getByText("Data is missing for some hours.", { exact: true }),
     ).toBeVisible();
-    await expect(panel.locator(".stat")).toContainText(labels.en.total);
-    await expect(panel.locator(".stat strong")).toHaveText("— MWh");
+    await expect(panel.locator(".stat")).toHaveCount(0);
 });
 
 test("an unsupported Best forecast address returns to the Automatic estimate", async ({
@@ -155,6 +152,9 @@ test("an unsupported Best forecast address returns to the Automatic estimate", a
     await expect(
         page.getByRole("heading", { name: labels.en.heading }),
     ).toBeVisible();
+    await expect(
+        page.locator("section.panel .section-heading .tag"),
+    ).toHaveText(labels.en.tag);
 });
 
 test("issued forecasts take precedence and dates clear the old figures while loading", async ({
@@ -191,19 +191,16 @@ test("issued forecasts take precedence and dates clear the old figures while loa
     await page.goto(forecastPath + firstIssued);
     const panel = page.locator("section.panel");
     const issuedHeading = panel.getByRole("heading", {
-        name: "Generation forecast",
+        name: "Production forecast",
     });
-    const estimateHeading = panel.getByRole("heading", {
-        name: labels.en.heading,
+    const estimateTag = panel.locator(".section-heading .tag", {
+        hasText: labels.en.tag,
     });
-    const missing = panel.getByText("No forecast data for this day.");
+    const missing = panel.getByText("No forecast for this day.");
     await expect(issuedHeading).toBeVisible();
-    await expect(estimateHeading).toHaveCount(0);
-    await expect(
-        panel.getByRole("columnheader", { name: labels.en.column }),
-    ).toHaveCount(0);
+    await expect(estimateTag).toHaveCount(0);
     for (const [date, loaded] of [
-        [retrospectiveDate, estimateHeading],
+        [retrospectiveDate, estimateTag],
         [empty, missing],
         [lastIssued, issuedHeading],
     ] as const) {
@@ -228,5 +225,5 @@ test("issued forecasts take precedence and dates clear the old figures while loa
             );
         }
     }
-    await expect(estimateHeading).toHaveCount(0);
+    await expect(estimateTag).toHaveCount(0);
 });

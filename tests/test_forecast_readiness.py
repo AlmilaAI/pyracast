@@ -487,13 +487,8 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
     row = check(0, "short_meter_history", sparse)
     expected = {
         "basis": "measured",
-        "as_of": "2026-11-09",
         "meter_days": 6,
         "required_meter_days": 7,
-        "meter_hours": 42,
-        "required_meter_hours": 40,
-        "daylight_hours": None,
-        "required_daylight_hours": 400,
     }
     assert _forecast(client, plant)[0]["progress"] == expected
     assert _forecast(client, plant, NOW.date() - timedelta(days=1)) == []
@@ -554,11 +549,7 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
         "short_analog_history",
         {"member_meter_counts": [[25, 250], [26, 260]], "daylight_hours": 212},
     )
-    assert _forecast(client, plant)[0]["progress"] == expected | {
-        "meter_days": 25,
-        "meter_hours": 250,
-        "daylight_hours": 212,
-    }
+    assert _forecast(client, plant)[0]["progress"] == expected | {"meter_days": 25}
     console, operator = verified_admin()
     listing = "/admin/plants/?issue=plants_not_forecast_yet"
     assert (
@@ -569,20 +560,14 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
     UserLanguagePreference.objects.update_or_create(user=operator, defaults={"language": "en"})
     check(20, "short_meter_history", sparse)
     monkeypatch.setattr(blend, "MIN_MEMBERS", 1)
-    assert _forecast(client, plant)[0]["progress"] == expected | {
-        "meter_days": 8,
-        "meter_hours": 48,
-    }
+    assert _forecast(client, plant)[0]["progress"] == expected | {"meter_days": 8}
     assert b"Gathering history: 7 of 7 days, as of 9 November." in console.get(listing).content
     monkeypatch.setattr(levels, "MIN_METER_DAYS", 9)
     monkeypatch.setattr(levels, "MIN_METER_HOURS", 50)
     monkeypatch.setattr(analog, "MIN_HISTORY_HOURS", 500)
     assert _forecast(client, plant)[0]["progress"] == expected | {
         "required_meter_days": 9,
-        "required_meter_hours": 50,
-        "required_daylight_hours": 500,
         "meter_days": 8,
-        "meter_hours": 48,
     }
     assert (
         b"Gathering history: 8 of 9 days, 48 of 50 hours, as of 9 November."

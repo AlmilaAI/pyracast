@@ -64,11 +64,11 @@ const labels = {
         draft: "Change request",
         reason: "Reason for correction",
         send: "Send for approval",
-        importCsv: "Import a file",
+        importCsv: "Upload production file",
         csv: "CSV file",
         preview: "Preview",
-        confirm: "Confirm import",
-        imported: "Imported 4 values · 1 unchanged",
+        confirm: "Confirm upload",
+        imported: "Uploaded 4 values · 1 unchanged",
         report: "Report outage",
         title: "Title",
         saveOutage: "Save",
@@ -100,11 +100,11 @@ const labels = {
         draft: "Değişiklik talebi",
         reason: "Düzeltme gerekçesi",
         send: "Onaya gönder",
-        importCsv: "Dosya içe aktar",
+        importCsv: "Üretim dosyası yükle",
         csv: "CSV dosyası",
         preview: "Önizle",
-        confirm: "İçe aktarmayı onayla",
-        imported: "4 değer içe aktarıldı · 1 değişmedi",
+        confirm: "Yüklemeyi onayla",
+        imported: "4 değer yüklendi · 1 değişmedi",
         report: "Kesinti bildir",
         title: "Başlık",
         saveOutage: "Kaydet",
@@ -1344,7 +1344,7 @@ test("a lost direct change whose repeat is throttled keeps Save enabled and appl
 test("a direct change lost after it was applied is read again by a read started after it, not by one already running", async ({
     page,
 }) => {
-    await page.clock.setFixedTime(now);
+    await page.clock.install({ time: now });
     await signIn(page);
     const server = await serveDirectProduction(page, answers("abort"));
     await openPlant(page, "Production");
@@ -1370,7 +1370,7 @@ test("a direct change lost after it was applied is read again by a read started 
         return route.fulfill({ json: before });
     });
     const refreshing = page.waitForRequest(productionReads);
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await readAgainOnFocus(page);
     await refreshing;
     const { editor, save } = await editEight(page);
     await save.click();

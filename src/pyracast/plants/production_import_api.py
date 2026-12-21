@@ -77,6 +77,21 @@ class ProductionImportsOutput(serializers.Serializer[dict[str, Any]]):
     latest = ProductionImportOutput(allow_null=True)
 
 
+_INTERNAL_REVIEW_FIELDS = frozenset(
+    {"capacity_min_mw", "capacity_max_mw", "night_zeroed", "daylight_rest_zeroed"}
+)
+_CUSTOMER_REVIEW_WARNINGS = frozenset({"sun_offset_warning", "timestamp_edge_sun_mismatch"})
+
+
+def _customer_review(review: dict[str, Any]) -> dict[str, Any]:
+    filtered = {k: v for k, v in review.items() if k not in _INTERNAL_REVIEW_FIELDS}
+    if "warnings" in filtered:
+        filtered["warnings"] = [
+            warning for warning in filtered["warnings"] if warning in _CUSTOMER_REVIEW_WARNINGS
+        ]
+    return filtered
+
+
 def _data(
     plant: Plant, job: ProductionImportJob | ProductionImport, *, duplicate: bool = False
 ) -> dict[str, Any]:
@@ -108,7 +123,7 @@ def _data(
             status=job.status,
             stop_reason=job.stop_reason,
             review_version=job.review_version,
-            review=job.review,
+            review=_customer_review(job.review),
             progress={k: v for k, v in job.progress.items() if k != "fingerprints"},
             finished_at=job.finished_at,
             timezone=job.configuration.timezone,

@@ -3,11 +3,28 @@ import { readFile } from "node:fs/promises";
 import Papa from "papaparse";
 import { accessibilityViolations } from "../tests/support/accessibility";
 
-const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const WEEKDAYS =
+    "Sunday Monday Tuesday Wednesday Thursday Friday Saturday".split(" ");
+const MONTHS =
+    "January February March April May June July August September October November December".split(
+        " ",
+    );
 
-function shownDay(isoDay: string): string {
+function shownDay(isoDay: string, todayIso?: string): string {
     const [year = 0, month = 0, day = 0] = isoDay.split("-").map(Number);
-    return `${day} ${MONTHS[month - 1]} ${year}`;
+    const utc = new Date(Date.UTC(year, month - 1, day));
+    const base = `${WEEKDAYS[utc.getUTCDay()]} ${day} ${MONTHS[month - 1]}`;
+    if (todayIso) {
+        const diff = Math.round(
+            (utc.getTime() - Date.parse(`${todayIso}T00:00:00Z`)) / 86_400_000,
+        );
+        if (diff === 1) return `Tomorrow, ${base}`;
+        if (diff === 0) return `Today, ${base}`;
+        if (diff === -1) return `Yesterday, ${base}`;
+        if (isoDay.slice(0, 4) !== todayIso.slice(0, 4))
+            return `${base} ${year}`;
+    }
+    return base;
 }
 
 // The seeded day is the run's tomorrow, so its daylight total changes with the season.
@@ -102,10 +119,10 @@ test("a customer manages one plant site through the real API", async ({
         process.env.BROWSER_DATE!,
     );
     await expect(
-        page.getByRole("heading", { name: "Generation forecast" }),
+        page.getByRole("heading", { name: "Production forecast" }),
     ).toBeVisible();
     await expect(
-        page.getByRole("img", { name: "Average power (MW)" }),
+        page.getByRole("img", { name: "Production through the day" }),
     ).toBeVisible();
     await page.screenshot({
         path: testInfo.outputPath("generation-desktop.png"),
@@ -120,26 +137,30 @@ test("a customer manages one plant site through the real API", async ({
 
     await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
     async function expectTableRows(date: string, name: string, rows: number) {
-        const panel = page
-            .locator("section.panel")
-            .filter({ has: page.getByText(shownDay(date), { exact: true }) });
-        const toggle = panel
-            .locator(".interval-details > summary")
-            .filter({ hasText: name });
+        const panel = page.locator("section.panel").filter({
+            has: page.getByText(shownDay(date, process.env.BROWSER_TODAY), {
+                exact: true,
+            }),
+        });
+        await expect(panel.locator(".interval-section > h3")).toHaveText(name);
         await expect(
             panel.getByRole("table", { name }).getByRole("row"),
         ).toHaveCount(rows + 1);
-        await toggle.click();
-        await expect(panel.getByRole("table", { name })).toHaveCount(0);
     }
-    await expectTableRows(process.env.BROWSER_DATE!, "Hourly values", 12);
-    await page.locator(".interval-details > summary").click();
+    const expectedDateRows = Number(process.env.BROWSER_DATE_ROWS);
+    const expectedTodayRows = Number(process.env.BROWSER_TODAY_ROWS);
+    expect(expectedDateRows).toBeGreaterThan(0);
+    expect(expectedTodayRows).toBeGreaterThan(0);
+    await expectTableRows(
+        process.env.BROWSER_DATE!,
+        "Hourly values",
+        expectedDateRows,
+    );
     await expect(
         page
             .getByRole("table", { name: "Hourly values" })
             .getByRole("columnheader"),
     ).toHaveText(["Time", "Forecast (MWh)"]);
-    await page.locator(".interval-details > summary").click();
     async function daylightForecast(resolution: 15 | 60) {
         const response = await page.request.get(`${plantUrl}forecast/`, {
             params: {
@@ -366,15 +387,32 @@ test("a customer manages one plant site through the real API", async ({
     ).toHaveCount(0);
     await expectFullForecastCsv();
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_TODAY!);
-    await expect(page.getByText(/^Forecast data: /)).toBeVisible();
+    await expectTableRows(
+        process.env.BROWSER_TODAY!,
+        "Hourly values",
+        expectedTodayRows,
+    );
+    const todayHeading = page.locator(".section-heading").filter({
+        has: page.getByText(
+            shownDay(process.env.BROWSER_TODAY!, process.env.BROWSER_TODAY),
+            { exact: true },
+        ),
+    });
+    const forecastTime = todayHeading.getByText(/^Forecast made at /);
+    const updatedTag = todayHeading.locator(".tag", { hasText: /^Updated / });
+    await expect(forecastTime.or(updatedTag)).toHaveCount(1);
+    await expect(forecastTime.or(updatedTag)).toBeVisible();
     await expect(page.getByText(/^Model: /)).toHaveCount(0);
-    await expectTableRows(process.env.BROWSER_TODAY!, "Hourly values", 24);
     await expect(
-        page.getByText("No forecast data for this day.", { exact: true }),
+        page.getByText("No forecast for this day.", { exact: true }),
     ).toHaveCount(0);
     await expect(page.getByText("configuration_unavailable")).toHaveCount(0);
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_DATE!);
-    await expectTableRows(process.env.BROWSER_DATE!, "Hourly values", 12);
+    await expectTableRows(
+        process.env.BROWSER_DATE!,
+        "Hourly values",
+        expectedDateRows,
+    );
 
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(page.getByLabel("EPİAŞ plant ID")).toHaveCount(0);
@@ -386,22 +424,21 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_HISTORY_DATE!);
-    await page.getByRole("checkbox", { name: "Show full day" }).check();
     const productionTable = page.getByRole("table", {
         name: "Actual production values",
     });
-    const firstHour = productionTable.getByRole("row").filter({
+    const editedHour = productionTable.getByRole("row").filter({
         has: page.getByRole("rowheader", {
-            name: "00:00–01:00",
+            name: "10:00–11:00",
             exact: true,
         }),
     });
     async function saveProduction(value: string) {
-        await firstHour
-            .getByRole("button", { name: "Edit 00:00–01:00", exact: true })
+        await editedHour
+            .getByRole("button", { name: "Edit 10:00–11:00", exact: true })
             .click();
         await page
-            .getByLabel("Actual production for 00:00–01:00 (MWh)", {
+            .getByLabel("Actual production for 10:00–11:00 (MWh)", {
                 exact: true,
             })
             .fill(value);
@@ -413,17 +450,17 @@ test("a customer manages one plant site through the real API", async ({
         await page.getByRole("button", { name: "Save", exact: true }).click();
         expect((await saved).status()).toBe(200);
         await expect(
-            page.getByLabel("Actual production for 00:00–01:00 (MWh)", {
+            page.getByLabel("Actual production for 10:00–11:00 (MWh)", {
                 exact: true,
             }),
         ).toHaveCount(0);
     }
     await saveProduction("1.25");
-    await expect(firstHour).toContainText("1.25");
+    await expect(editedHour).toContainText("1.25");
     await saveProduction("2.5");
-    await expect(firstHour).toContainText("2.5");
-    await firstHour
-        .getByRole("button", { name: "Edit 00:00–01:00", exact: true })
+    await expect(editedHour).toContainText("2.5");
+    await editedHour
+        .getByRole("button", { name: "Edit 10:00–11:00", exact: true })
         .click();
     const reverted = page.waitForResponse(
         (response) =>
@@ -432,13 +469,14 @@ test("a customer manages one plant site through the real API", async ({
     );
     await page
         .getByRole("button", {
-            name: "Remove entered value for 00:00–01:00",
+            name: "Remove entered value for 10:00–11:00",
             exact: true,
         })
         .click();
     expect((await reverted).status()).toBe(200);
-    await expect(firstHour).not.toContainText("2.5");
+    await expect(editedHour).not.toContainText("2.5");
     await saveProduction("1.25");
+    await page.getByRole("checkbox", { name: "Show full day" }).check();
     const productionDownload = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download CSV", exact: true })
@@ -446,7 +484,7 @@ test("a customer manages one plant site through the real API", async ({
     const exportedProduction = await readFile(
         await (await productionDownload).path(),
     );
-    await page.getByRole("button", { name: "Import a file" }).click();
+    await page.getByRole("button", { name: "Upload production file" }).click();
     await page.locator("#production-import input").setInputFiles({
         name: "production-export.csv",
         mimeType: "text/csv",
@@ -457,13 +495,13 @@ test("a customer manages one plant site through the real API", async ({
         .locator("#production-import")
         .getByRole("button", { name: "Cancel", exact: true })
         .click();
-    await expect(page.getByText("Import cancelled.")).toBeVisible();
+    await expect(page.getByText("Upload cancelled.")).toBeVisible();
     await page.screenshot({
         path: testInfo.outputPath("production-desktop.png"),
         fullPage: true,
     });
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(firstHour).toContainText("1.25");
+    await expect(editedHour).toContainText("1.25");
     expect(
         await page.evaluate(
             () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -480,7 +518,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_HISTORY_DATE!);
-    await expect(firstHour).toContainText("1.25");
+    await expect(editedHour).toContainText("1.25");
 
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
@@ -663,7 +701,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_HISTORY_DATE!);
-    await expect(firstHour).toContainText("1.25");
+    await expect(editedHour).toContainText("1.25");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })

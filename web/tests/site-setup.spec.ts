@@ -1032,9 +1032,9 @@ for (const role of ["admin", "viewer"] as const)
         await expect(
             page.locator(".plant-identity .tag", { hasText: "In review" }),
         ).toBeVisible();
-        await expect(
-            page.getByText("No forecast data for this day."),
-        ).toHaveCount(0);
+        await expect(page.getByText("No forecast for this day.")).toHaveCount(
+            0,
+        );
     });
 
 async function fillDeclaration(root: Page | Locator) {

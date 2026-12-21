@@ -1419,12 +1419,20 @@ test("forecast explains the issued basis while comparison omits basis lines and 
                       forecast_basis: basis,
                   },
         );
-        for (const d of [methodDate, retrospectiveDate]) {
-            await page.goto(`${plantPath}/forecast/?date=${d}`);
-            await expect(page.getByText(limit, { exact: false })).toBeVisible();
+        for (const date of [methodDate, retrospectiveDate]) {
+            await page.goto(`${plantPath}/forecast/?date=${date}`);
+            await expect(
+                page.getByRole("heading", {
+                    level: 2,
+                    name: tr ? "Üretim tahmini" : "Production forecast",
+                }),
+            ).toBeVisible();
+            await expect(page.getByText(limit, { exact: false })).toHaveCount(
+                0,
+            );
             expect(
                 (await page.locator("main").innerText()).match(/90\s*MWp/g),
-            ).toHaveLength(1);
+            ).toBeNull();
         }
     }
 });
@@ -1471,13 +1479,13 @@ test("a stopped whole plant shows capacity once on Forecast", async ({
         },
     }));
     await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+    await expect(page.getByText(/In service:|Assumes:/)).toHaveCount(0);
     await expect(
-        page.getByText(/Apart from the recorded full outage:.*90\s*MWp/),
-    ).toBeVisible();
-    await expect(
-        page.getByText(/Inverter capacity: 70\s*MW.*History from:/),
-    ).toBeVisible();
-    expect(
-        (await page.locator("main").innerText()).match(/90\s*MWp/g),
-    ).toHaveLength(1);
+        page.getByText(/Inverter capacity:|History from:/),
+    ).toHaveCount(0);
+    await expect(page.locator(".stats .stat")).toHaveCount(2);
+    await expect(page.locator(".stats .stat span")).toHaveText([
+        "With full outage",
+        "Without full outage",
+    ]);
 });

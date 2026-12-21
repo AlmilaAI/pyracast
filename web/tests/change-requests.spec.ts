@@ -292,7 +292,10 @@ test("member submits a native production correction, sent again after a refusal 
     });
     expect(direct).toEqual([]);
     await expect(
-        page.getByRole("button", { name: "Import a file", exact: true }),
+        page.getByRole("button", {
+            name: "Upload production file",
+            exact: true,
+        }),
     ).toHaveCount(0);
     canRevert = true;
     await openPlant(page, "Production");
@@ -2969,13 +2972,13 @@ function leavingIsConfirmed(page: Page) {
 test("a staged interval that comes to wait for the member's own request is named and cannot be edited", async ({
     page,
 }) => {
-    await member(page);
+    await memberOnClock(page);
     let pending: number | null = null;
     await serveDays(page, () => [{ pending_request_id: pending }, {}]);
     await openPlant(page, "Production");
     await stage(page, "08:00", "0,5");
     pending = 7;
-    await page.locator(".production-refresh").click();
+    await readOnFocus(page);
 
     const rows = page.locator(".production-table tbody tr");
     await expect(
@@ -3372,7 +3375,7 @@ test("the manual mark as read recovers a failed read receipt", async ({
 test("a draft holding an interval that comes to wait for the member's own request is sent only once that interval is removed", async ({
     page,
 }) => {
-    await member(page);
+    await memberOnClock(page);
     let pending: number | null = null;
     const submissions: Record<string, unknown>[] = [];
     await serveDays(page, () => [{ pending_request_id: pending }, {}]);
@@ -3386,7 +3389,7 @@ test("a draft holding an interval that comes to wait for the member's own reques
     const staged = draft(page);
     await staged.getByLabel("Reason for correction").fill("Meter read on site");
     pending = 7;
-    await page.locator(".production-refresh").click();
+    await readOnFocus(page);
 
     const send = staged.getByRole("button", {
         name: "Send for approval",
@@ -3591,12 +3594,11 @@ test("an editor closes when a link shows a day whose read fails, and refresh rea
     );
     const failure = page.getByRole("main").getByRole("alert");
     await expect(failure.locator("p")).toHaveText("Production is busy.");
-    await expect(failure.getByRole("button")).toHaveText("Try again");
+    const retry = failure.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
     await expect(editor).toHaveCount(0);
-    const refresh = page.locator(".production-refresh");
-    await expect(refresh).toBeEnabled();
     failing = false;
-    await refresh.click();
+    await retry.click();
     await expect(
         page.getByRole("button", { name: "Edit 08:00" }),
     ).toBeEnabled();
@@ -3982,7 +3984,7 @@ test("inbox renders an hourly undo restoring two half hours with mixed qualities
         proposed.getByText("Normal · Entered", { exact: true }),
     ).toBeVisible();
     await expect(
-        proposed.getByText("Production curtailed · Entered", { exact: true }),
+        proposed.getByText("Curtailed · Entered", { exact: true }),
     ).toBeVisible();
     await detail.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(page.getByText("Approved", { exact: true })).toBeVisible();
@@ -4727,7 +4729,7 @@ test.describe("quarter request review in UTC", () => {
         await expect(linked).toContainText("182.000 → 186.700\u00a0kWh");
         await expect(linked).toContainText("08:00–08:15");
         await expect(linked).toContainText("44.000 → 45.500\u00a0kWh");
-        await expect(linked).toContainText("Normal → Production curtailed");
+        await expect(linked).toContainText("Normal → Curtailed");
         // Only the 08:30-08:45 quarter whose baseline differs from current shows "Value when sent".
         await expect(linked.getByText(/Value when sent/)).toHaveCount(1);
         await expect(linked).toContainText("43.000\u00a0kWh");

@@ -597,7 +597,6 @@ export async function mockApi(
                       );
         else if (path.endsWith("/production-source/"))
             data = answer("ProductionSourceOutput", {
-                connected: false,
                 update_failed: false,
             });
         else if (path.endsWith("/production/imports/")) {

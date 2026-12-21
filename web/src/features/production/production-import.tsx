@@ -13,7 +13,7 @@ import { ApiError, displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
 import { useApiQuery } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
-import { focusFragmentTarget } from "@/lib/on-demand";
+import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -38,16 +38,14 @@ type Column = {
         value: string;
     }>;
 };
+const OPEN = new Set(["uploaded", "analysing", "review", "queued", "writing"]);
+const BUSY = new Set(["uploading", "posting", "downloading"]);
 const counts = [
     "writable",
     "unchanged",
     "displaced_typed",
-    "displaced_imported",
-    "displaced_earlier_entered",
-    "displaced_meter",
+    "displaced_saved",
     "frozen_invalid",
-    "night_zeroed",
-    "daylight_rest_zeroed",
     "refused",
     "gap_intervals",
 ] as const;
@@ -61,13 +59,20 @@ type Progress = {
     gap_intervals: number;
     refused_by_reason?: Refusals;
 };
-type Review = Partial<Record<(typeof counts)[number], number>> & {
+type Review = {
+    writable?: number;
+    unchanged?: number;
+    displaced_typed?: number;
+    displaced_imported?: number;
+    displaced_earlier_entered?: number;
+    displaced_meter?: number;
+    frozen_invalid?: number;
+    refused?: number;
+    gap_intervals?: number;
     column_options: Column[];
     period?: { first_day: string; last_day: string; days: number };
     questions: string[];
     column?: string;
-    capacity_min_mw?: number;
-    capacity_max_mw?: number;
     samples?: { raw: string; start: string; end: string; energy_mwh: number }[];
     refused_by_reason?: Refusals;
     warnings: (
@@ -102,7 +107,13 @@ function useReasons() {
             .join(", ");
 }
 
-function ImportStatus({ job }: { job: Job }) {
+function ImportStatus({
+    job,
+    status,
+}: {
+    job: Job;
+    status: Exclude<Job["status"], "review">;
+}) {
     const t = useTranslations("ProductionImport");
     const format = useFormat();
     const label = useLabel();
@@ -114,20 +125,17 @@ function ImportStatus({ job }: { job: Job }) {
         return t("duplicate", {
             date: format.date(job.finished_at, job.timezone),
         });
-    switch (job.status) {
+    switch (status) {
         case "uploaded":
         case "analysing":
             return job.review_version > 1 ? t("updating") : t("reading");
         case "queued":
         case "writing":
-            if (job.status === "queued" && !progress.days_done)
-                return t("queued");
+            if (status === "queued" && !progress.days_done) return t("queued");
             return t("writing", {
                 done: progress.days_done,
                 total: progress.days_total,
             });
-        case "review":
-            return t("ready");
         case "succeeded":
             return [
                 written && t("success.written", { written }),
@@ -171,17 +179,20 @@ function ImportStatus({ job }: { job: Job }) {
                     return t("read_error");
             }
         }
-        case "stopped":
-            if (job.stop_reason === "attempts_exhausted")
-                return written ? t("failed_partial", { written }) : t("failed");
-            if (job.stop_reason === "revisions_changed" && !written)
-                return t("entries_changed");
-            return written ? t("stopped_partial", { written }) : t("stopped");
+        case "stopped": {
+            const key =
+                job.stop_reason === "attempts_exhausted"
+                    ? "failed"
+                    : job.stop_reason === "revisions_changed" && !written
+                      ? "entries_changed"
+                      : "stopped";
+            return written && key !== "entries_changed"
+                ? t(`${key}_partial`, { written })
+                : t(key);
+        }
         case "expired":
         case "cancelled":
-            return written
-                ? t(`${job.status}_partial`, { written })
-                : t(job.status);
+            return written ? t(`${status}_partial`, { written }) : t(status);
     }
 }
 
@@ -204,13 +215,11 @@ function ReviewImport({
     const describe = useReasons();
     const review = job.review as Review;
     const locale = useLocale();
-    const {
-        questions,
-        column_options: columns,
-        period,
-        capacity_min_mw: min,
-        capacity_max_mw: max,
-    } = review;
+    const { questions, column_options: columns, period } = review;
+    const displacedSaved =
+        (review.displaced_imported || 0) +
+        (review.displaced_earlier_entered || 0) +
+        (review.displaced_meter || 0);
     const pick = questions.includes("column");
     const [answers, setAnswers] = useState<Answers>(() => {
         const initial: Answers = { review_version: job.review_version };
@@ -227,15 +236,17 @@ function ReviewImport({
     const example = column?.example_producing_row;
     const units = job.display_units;
     const unit = job.file_unit || column?.inferred_unit;
+    const locked = disabled || !write;
     const asking = questions.length > 0;
     const impossible =
         column && !column.inferred_unit && !column.unit_choices.length && !unit;
-    function local(value: string) {
-        return value.includes("T") ? format.clock(value, job.timezone) : value;
-    }
+    const local = (value: string) =>
+        value.includes("T") ? format.clock(value, job.timezone) : value;
+    const set = (patch: Partial<Answers>) =>
+        setAnswers((current) => ({ ...current, ...patch }));
     return (
         <section aria-label={t("heading")} className="import-review">
-            <h3>{t("heading")}</h3>
+            <h3 tabIndex={-1}>{t("heading")}</h3>
             <div className="fine">{job.file_name}</div>
             {period && !edge && (
                 <div>
@@ -247,39 +258,24 @@ function ReviewImport({
                 </div>
             )}
             <dl className="import-facts">
-                <div>
-                    <dt>{t("facts.timezone")}</dt>
-                    <dd>{job.timezone}</dd>
-                </div>
-                {job.interval_minutes && (
-                    <div>
-                        <dt>{t("facts.interval")}</dt>
-                        <dd>
-                            {t("minutes", { minutes: job.interval_minutes })}
-                        </dd>
-                    </div>
-                )}
-                <div>
-                    <dt>{t("facts.basis")}</dt>
-                    <dd>{label("MeasurementBasis", job.measurement_basis)}</dd>
-                </div>
-                {unit && (
-                    <div>
-                        <dt>{t("facts.file_unit")}</dt>
-                        <dd>{unit}</dd>
-                    </div>
-                )}
-                {min != null && (
-                    <div>
-                        <dt>{t("facts.capacity")}</dt>
-                        <dd>
-                            {format.recordedScaled(min, units.scale)}
-                            {max != null &&
-                                min !== max &&
-                                `–${format.recordedScaled(max, units.scale)}`}{" "}
-                            {units.power}
-                        </dd>
-                    </div>
+                {[
+                    job.interval_minutes && [
+                        t("facts.interval"),
+                        t("minutes", { minutes: job.interval_minutes }),
+                    ],
+                    [
+                        t("facts.basis"),
+                        label("MeasurementBasis", job.measurement_basis),
+                    ],
+                    unit && [t("facts.file_unit"), unit],
+                ].map(
+                    (row) =>
+                        row && (
+                            <div key={row[0]}>
+                                <dt>{row[0]}</dt>
+                                <dd>{row[1]}</dd>
+                            </div>
+                        ),
                 )}
             </dl>
             {review.samples?.map((sample) => (
@@ -295,20 +291,29 @@ function ReviewImport({
                     </strong>
                 </div>
             ))}
-            {review.warnings.map((key) => (
-                <p className="notice" key={key}>
-                    {t(key, { minutes: Math.abs(review.offset_minutes ?? 0) })}
-                </p>
-            ))}
+            {review.warnings.map((key) =>
+                key === "sun_offset_warning" ||
+                key === "timestamp_edge_sun_mismatch" ? (
+                    <p className="notice" key={key}>
+                        {t(key, {
+                            minutes: Math.abs(review.offset_minutes ?? 0),
+                        })}
+                    </p>
+                ) : null,
+            )}
             <dl className="import-counts">
-                {counts.map((key) =>
-                    review[key] ? (
+                {counts.map((key) => {
+                    const value =
+                        key === "displaced_saved"
+                            ? displacedSaved
+                            : review[key];
+                    return value ? (
                         <div key={key}>
                             <dt>{t(`counts.${key}`)}</dt>
-                            <dd>{review[key]?.toLocaleString(locale)}</dd>
+                            <dd>{value.toLocaleString(locale)}</dd>
                         </div>
-                    ) : null,
-                )}
+                    ) : null;
+                })}
             </dl>
             {review.refused_by_reason && (
                 <div className="fine">{describe(review.refused_by_reason)}</div>
@@ -324,7 +329,7 @@ function ReviewImport({
                         {t("column")}
                         <select
                             required
-                            disabled={disabled || !write}
+                            disabled={locked}
                             value={answers.column ?? ""}
                             onChange={(event) =>
                                 setAnswers({
@@ -348,7 +353,7 @@ function ReviewImport({
                 )}
                 {impossible && <p role="alert">{t("no_unit_fits")}</p>}
                 {edge && column && (
-                    <fieldset disabled={disabled || !write}>
+                    <fieldset disabled={locked}>
                         <legend>{t("edge")}</legend>
                         {(["start", "end"] as const).map((key) => (
                             <label key={key} className="check-field">
@@ -358,10 +363,7 @@ function ReviewImport({
                                     required
                                     checked={answers.timestamp_edge === key}
                                     onChange={() =>
-                                        setAnswers({
-                                            ...answers,
-                                            timestamp_edge: key,
-                                        })
+                                        set({ timestamp_edge: key })
                                     }
                                 />
                                 <span>
@@ -380,7 +382,7 @@ function ReviewImport({
                     column &&
                     !unit &&
                     column.unit_choices.length > 0 && (
-                        <fieldset disabled={disabled || !write}>
+                        <fieldset disabled={locked}>
                             <legend>{t("unit")}</legend>
                             {column.unit_choices.map((choice) => (
                                 <label key={choice} className="check-field">
@@ -389,12 +391,7 @@ function ReviewImport({
                                         name="unit"
                                         type="radio"
                                         checked={answers.unit === choice}
-                                        onChange={() =>
-                                            setAnswers({
-                                                ...answers,
-                                                unit: choice,
-                                            })
-                                        }
+                                        onChange={() => set({ unit: choice })}
                                     />
                                     {choice}
                                 </label>
@@ -436,6 +433,7 @@ function CancelImport({
 }) {
     const t = useTranslations("ProductionImport");
     const dialog = useRef<HTMLDialogElement>(null);
+    const close = () => dialog.current?.close();
     return (
         <>
             <button
@@ -460,7 +458,7 @@ function CancelImport({
                         <button
                             type="button"
                             className="button"
-                            onClick={() => dialog.current?.close()}
+                            onClick={close}
                         >
                             {t("actions.keep")}
                         </button>
@@ -469,7 +467,7 @@ function CancelImport({
                             className="button danger"
                             disabled={disabled}
                             onClick={() => {
-                                dialog.current?.close();
+                                close();
                                 cancel();
                             }}
                         >
@@ -482,43 +480,56 @@ function CancelImport({
     );
 }
 
-function dismissed(key: string) {
+function stored(key: string, value?: string) {
     try {
-        return localStorage.getItem(key);
+        if (value === undefined) return localStorage.getItem(key);
+        localStorage.setItem(key, value);
     } catch {
         return null;
     }
+    return value;
 }
 
 export function ProductionImport({
     scope,
     current,
     onChanged,
+    summary,
+    children,
+    footerAction,
+    primaryUpload = false,
+    historyLoading = false,
 }: {
     scope: PlantScope;
     current: boolean;
     onChanged: () => void;
+    summary?: ReactNode;
+    children?: ReactNode;
+    footerAction?: ReactNode;
+    primaryUpload?: boolean;
+    historyLoading?: boolean;
 }) {
     const t = useTranslations("ProductionImport");
     const language = useLocale();
     const { write } = useWorkspaceCapabilities();
     const storageKey = `pyracast.dismissedImport.${scope.plant_id}`;
-    const [hidden, setHidden] = useState(() => dismissed(storageKey));
+    const [hidden, setHidden] = useState(() => stored(storageKey));
     const picker = useRef<HTMLInputElement>(null);
+    const reveal = useRef(0);
     const [action, setAction] = useState<Action>({ kind: "idle" });
     const reading = useApiQuery(importsPath, { path: scope });
     const { active, latest } = reading.data ?? {};
     const job = active ?? (String(latest?.id) === hidden ? null : latest);
+    const reviewing = job?.status === "review";
     const previous = useRef<number | null>(null);
     const changed = useEffectEvent(onChanged);
     const reload = useEffectEvent(() => reading.retry());
-    const working = ["uploading", "posting", "downloading"].includes(
-        action.kind,
-    );
+    const working = BUSY.has(action.kind);
     const polling = Boolean(active && active.status !== "review" && !working);
     useEffect(() => {
-        if (!reading.loading) focusFragmentTarget("production-import");
-    }, [reading.loading]);
+        if (!reading.loading && !historyLoading)
+            focusFragmentTarget("production-import");
+    }, [reading.loading, historyLoading]);
     useEffect(() => {
         if (!polling) return;
         const timer = setInterval(() => {
@@ -554,15 +565,7 @@ export function ProductionImport({
         setAction({ kind: uploading ? "uploading" : "posting" });
         try {
             const result = await request;
-            if (
-                [
-                    "uploaded",
-                    "analysing",
-                    "review",
-                    "queued",
-                    "writing",
-                ].includes(result.status)
-            )
+            if (OPEN.has(result.status))
                 reading.replace({ active: result, latest: latest ?? null });
             else {
                 setHidden(null);
@@ -587,6 +590,7 @@ export function ProductionImport({
         }
         const body = new FormData();
         body.append("file", file);
+        reveal.current = 1;
         void apply(api.post(importsPath, { path: scope, body }), true);
     }
     async function download(job_id: number) {
@@ -596,9 +600,10 @@ export function ProductionImport({
                 path: { ...scope, job_id },
             });
             const { blob } = await sendDownload(url, "text/csv", language);
-            const link = document.createElement("a");
-            link.href = URL.createObjectURL(blob);
-            link.download = "refused.csv";
+            const link = Object.assign(document.createElement("a"), {
+                href: URL.createObjectURL(blob),
+                download: "refused.csv",
+            });
             link.click();
             setTimeout(() => URL.revokeObjectURL(link.href), 1000);
             setAction({ kind: "idle" });
@@ -638,11 +643,7 @@ export function ProductionImport({
                     onClick={() => {
                         const id = String(job.id);
                         setHidden(id);
-                        try {
-                            localStorage.setItem(storageKey, id);
-                        } catch {
-                            return;
-                        }
+                        stored(storageKey, id);
                     }}
                 >
                     {t("actions.dismiss")}
@@ -650,9 +651,35 @@ export function ProductionImport({
             )}
         </>
     );
-    return (
-        <div tabIndex={-1} className="production-import" id="production-import">
-            {reading.loading && <p role="status">{t("loading")}</p>}
+    const topActive = action.kind === "uploading" || Boolean(active);
+    useEffect(() => {
+        if (!reveal.current) return;
+        const el = document.getElementById("production-import");
+        const target = reviewing
+            ? (el?.querySelector<HTMLElement>("h3") ?? null)
+            : reveal.current === 1 && topActive
+              ? el
+              : null;
+        if (revealElement(target)) reveal.current = reviewing ? 0 : 2;
+        else if (!topActive) reveal.current = 0;
+    }, [topActive, reviewing]);
+    const showUpload = Boolean(
+        write &&
+        current &&
+        !active &&
+        reading.data &&
+        !working &&
+        !historyLoading,
+    );
+    const hasBottomCard = Boolean(
+        !topActive && (reading.error || action.kind === "error" || job),
+    );
+    const importBlock = (
+        <div
+            tabIndex={-1}
+            className={`production-import${hasBottomCard ? " production-import-full" : ""}`}
+            id="production-import"
+        >
             {reading.error && (
                 <div role="alert">
                     {reading.error}{" "}
@@ -666,7 +693,7 @@ export function ProductionImport({
                 </div>
             )}
             {(action.kind === "error" ||
-                (action.kind === "stale" && job?.status === "review")) && (
+                (action.kind === "stale" && reviewing)) && (
                 <p role="alert" className="notice error">
                     {action.kind === "stale" ? t("stale") : action.text}
                 </p>
@@ -676,9 +703,11 @@ export function ProductionImport({
             ) : (
                 job && (
                     <div className="import-panel">
-                        <div role="status" id="import-status">
-                            <ImportStatus job={job} />
-                        </div>
+                        {job.status !== "review" && (
+                            <div role="status" id="import-status">
+                                <ImportStatus job={job} status={job.status} />
+                            </div>
+                        )}
                         {running && progress && (
                             <>
                                 <progress
@@ -689,7 +718,7 @@ export function ProductionImport({
                                 <div>{t("continues")}</div>
                             </>
                         )}
-                        {job.status === "review" && path ? (
+                        {reviewing && path ? (
                             <ReviewImport
                                 key={`${job.id}-${job.review_version}`}
                                 job={job}
@@ -697,18 +726,18 @@ export function ProductionImport({
                                 disabled={working || Boolean(reading.error)}
                                 submit={(answers) =>
                                     void apply(
-                                        answers
-                                            ? api.post(`${jobPath}answers/`, {
-                                                  path,
-                                                  body: answers,
-                                              })
-                                            : api.post(`${jobPath}confirm/`, {
-                                                  path,
-                                                  body: {
-                                                      review_version:
-                                                          job.review_version,
-                                                  },
-                                              }),
+                                        api.post(
+                                            answers
+                                                ? `${jobPath}answers/`
+                                                : `${jobPath}confirm/`,
+                                            {
+                                                path,
+                                                body: answers ?? {
+                                                    review_version:
+                                                        job.review_version,
+                                                },
+                                            },
+                                        ),
                                     )
                                 }
                             >
@@ -720,24 +749,22 @@ export function ProductionImport({
                     </div>
                 )
             )}
-            {(job?.status === "review" || running) && (
+            {(reviewing || running) && (
                 <div className="notice">{t("editWarning")}</div>
             )}
-            {write && current && !active && reading.data && !working && (
+            {showUpload && (
                 <>
                     <button
                         type="button"
-                        className="button"
-                        aria-describedby="import-hint import-requirements"
+                        className={`button${primaryUpload ? "" : " secondary"}`}
+                        data-fragment-target=""
+                        aria-describedby="import-hint"
                         onClick={() => picker.current?.click()}
                     >
                         {t("choose")}
                     </button>
                     <span id="import-hint" className="fine">
                         {t("hint")}
-                    </span>
-                    <span id="import-requirements" className="fine">
-                        {t("requirements")}
                     </span>
                     <input
                         ref={picker}
@@ -753,5 +780,20 @@ export function ProductionImport({
                 </>
             )}
         </div>
+    );
+    const inFooter = !topActive && !primaryUpload;
+    return (
+        <>
+            {topActive && importBlock}
+            {summary}
+            {!topActive && primaryUpload && importBlock}
+            {children}
+            {(footerAction || inFooter) && (
+                <div className="production-footer">
+                    {footerAction}
+                    {inFooter && importBlock}
+                </div>
+            )}
+        </>
     );
 }

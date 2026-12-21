@@ -269,7 +269,7 @@ async function openForecast(page: Page, date = FORECAST_DATE) {
     await expect(
         page.getByRole("heading", {
             level: 2,
-            name: /Generation forecast|Üretim tahmini|Model forecast|Model tahmini/,
+            name: /Production forecast|Üretim tahmini|Model forecast|Model tahmini/,
         }),
     ).toBeVisible();
 }
@@ -366,12 +366,12 @@ test("latest usable production staleness threshold is strictly greater than 5 da
     );
 });
 
-test("recent production shows exact localized date in EN and TR and keeps exact 5-day boundary calm", async ({
+test("recent production omits latest usable production in EN and TR and keeps exact 5-day boundary calm", async ({
     page,
 }) => {
-    for (const [language, latestDay, expectedLine] of [
-        ["en", "2026-12-17", "Latest usable production: 17 Dec 2026"],
-        ["tr", "2026-12-19", "Son kullanılabilir üretim: 19 Aralık 2026"],
+    for (const [language, latestDay] of [
+        ["en", "2026-12-17"],
+        ["tr", "2026-12-19"],
     ] as const) {
         await setupApp(page, { language });
         await page.route(
@@ -382,9 +382,9 @@ test("recent production shows exact localized date in EN and TR and keeps exact 
                 }),
         );
         await openForecast(page);
-        const line = page.locator('[data-latest-usable-production="current"]');
-        await expect(line).toBeVisible();
-        await expect(line).toHaveText(expectedLine);
+        await expect(
+            page.locator('[data-latest-usable-production="current"]'),
+        ).toHaveCount(0);
         await expect(
             page.locator('[data-latest-usable-production="warning"]'),
         ).toHaveCount(0);
@@ -416,7 +416,9 @@ test("stale production shows exact localized date and warning notice with role a
     await expect(trWarning).toContainText(
         "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
     );
-    const trLink = trWarning.getByRole("link", { name: "Dosya içe aktar" });
+    const trLink = trWarning.getByRole("link", {
+        name: "Üretim dosyası yükle",
+    });
     await expect(trLink).toBeVisible();
     await expect(trLink).toHaveAttribute(
         "href",
@@ -580,12 +582,12 @@ test("switching displayed version and retrospective answer updates the shown loc
     );
 
     await openForecast(page, FORECAST_DATE);
-    const currentLine = page.locator(
-        '[data-latest-usable-production="current"]',
-    );
-    await expect(currentLine).toHaveText(
-        "Latest usable production: 19 Dec 2026",
-    );
+    await expect(
+        page.locator('[data-latest-usable-production="current"]'),
+    ).toHaveCount(0);
+    await expect(
+        page.locator('[data-latest-usable-production="warning"]'),
+    ).toHaveCount(0);
 
     await page.getByRole("button", { name: /Show the forecast as of/ }).click();
     const asIssuedWarning = page.locator(
@@ -595,7 +597,6 @@ test("switching displayed version and retrospective answer updates the shown loc
     await expect(asIssuedWarning).toContainText(
         "Latest usable production: 1 Dec 2026",
     );
-    await expect(currentLine).toHaveCount(0);
 
     await openForecast(page, PAST_DATE);
     const retroWarning = page.locator(
@@ -637,7 +638,9 @@ for (const [label, targetDate, payload] of [
         const warning = page.locator(
             '[data-latest-usable-production="warning"]',
         );
-        const link = warning.getByRole("link", { name: "Import a file" });
+        const link = warning.getByRole("link", {
+            name: "Upload production file",
+        });
         await expect(link).toBeVisible();
         await link.click();
 
@@ -651,33 +654,54 @@ for (const [label, targetDate, payload] of [
 
         const importButton = page
             .locator("#production-import")
-            .getByRole("button", { name: "Import a file" });
+            .getByRole("button", { name: "Upload production file" });
         await expect(importButton).toBeVisible();
         await expect(importButton).toBeInViewport();
         await expect(importButton).toBeFocused();
     });
 }
 
-test("missing latest usable production day omits both line and notice", async ({
+test("missing or malformed latest usable production day omits both line and notice", async ({
     page,
 }) => {
     await setupApp(page, { language: "en" });
+    const latestByDate: Record<string, string | null> = {
+        "2026-12-22": null,
+        "2026-12-23": "not-a-date",
+        "2026-12-24": "2026-02-30",
+    };
     await page.route(
         `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
-        (route) => route.fulfill({ json: forecastWithLatestProduction(null) }),
+        (route) => {
+            const url = new URL(route.request().url());
+            const date = url.searchParams.get("date") ?? FORECAST_DATE;
+            return route.fulfill({
+                json: forecastWithLatestProduction(
+                    latestByDate[date] ?? null,
+                    "ac_generation",
+                    { date },
+                ),
+            });
+        },
     );
-    await openForecast(page);
-    await expect(
-        page.locator('[data-latest-usable-production="current"]'),
-    ).toHaveCount(0);
-    await expect(
-        page.locator('[data-latest-usable-production="warning"]'),
-    ).toHaveCount(0);
+    await openForecast(page, "2026-12-22");
+    for (const date of ["2026-12-22", "2026-12-23", "2026-12-24"]) {
+        if (date !== "2026-12-22") {
+            await page.getByLabel("Forecast date").fill(date);
+            await expect(page.getByLabel("Forecast date")).toHaveValue(date);
+        }
+        await expect(
+            page.locator('[data-latest-usable-production="current"]'),
+        ).toHaveCount(0);
+        await expect(
+            page.locator('[data-latest-usable-production="warning"]'),
+        ).toHaveCount(0);
+    }
 });
 
-test("saved offline forecast renders recent line and stale warning with exact localized dates in EN and TR", async () => {
+test("saved offline forecast omits recent line and renders stale warning with exact localized dates in EN and TR", async () => {
     const enFresh = await savedForecastHtml("en", "2026-12-19");
-    expect(enFresh).toContain("Latest usable production: December 19, 2026");
+    expect(enFresh).not.toContain("Latest usable production:");
     expect(enFresh).not.toContain(
         "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
     );

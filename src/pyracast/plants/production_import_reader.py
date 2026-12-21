@@ -48,6 +48,7 @@ QUALITIES = {
     "kesinti": "outage",
     "production curtailed": "curtailed",
     "üretim k\u0131s\u0131ld\u0131": "curtailed",
+    "k\u0131s\u0131ld\u0131": "curtailed",
     "curtailed": "curtailed",
     "invalid value": "invalid",
     "geçersiz değer": "invalid",
