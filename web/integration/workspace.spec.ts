@@ -147,7 +147,15 @@ test("a customer manages one plant site through the real API", async ({
             panel.getByRole("table", { name }).getByRole("row"),
         ).toHaveCount(rows + 1);
     }
-    await expectTableRows(process.env.BROWSER_DATE!, "Hourly values", 12);
+    const expectedDateRows = Number(process.env.BROWSER_DATE_ROWS);
+    const expectedTodayRows = Number(process.env.BROWSER_TODAY_ROWS);
+    expect(expectedDateRows).toBeGreaterThan(0);
+    expect(expectedTodayRows).toBeGreaterThan(0);
+    await expectTableRows(
+        process.env.BROWSER_DATE!,
+        "Hourly values",
+        expectedDateRows,
+    );
     await expect(
         page
             .getByRole("table", { name: "Hourly values" })
@@ -379,7 +387,11 @@ test("a customer manages one plant site through the real API", async ({
     ).toHaveCount(0);
     await expectFullForecastCsv();
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_TODAY!);
-    await expectTableRows(process.env.BROWSER_TODAY!, "Hourly values", 12);
+    await expectTableRows(
+        process.env.BROWSER_TODAY!,
+        "Hourly values",
+        expectedTodayRows,
+    );
     const todayHeading = page.locator(".section-heading").filter({
         has: page.getByText(
             shownDay(process.env.BROWSER_TODAY!, process.env.BROWSER_TODAY),
@@ -396,7 +408,11 @@ test("a customer manages one plant site through the real API", async ({
     ).toHaveCount(0);
     await expect(page.getByText("configuration_unavailable")).toHaveCount(0);
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_DATE!);
-    await expectTableRows(process.env.BROWSER_DATE!, "Hourly values", 12);
+    await expectTableRows(
+        process.env.BROWSER_DATE!,
+        "Hourly values",
+        expectedDateRows,
+    );
 
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(page.getByLabel("EPİAŞ plant ID")).toHaveCount(0);
