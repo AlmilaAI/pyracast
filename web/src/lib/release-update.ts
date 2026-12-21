@@ -1,16 +1,16 @@
 "use client";
 import { useSyncExternalStore } from "react";
-import { allowUnload, unsavedWork } from "./leave-guard";
-import { reloadPage } from "./on-demand";
 
 const VERSION_URL = "/app/version/";
 const POLL_INTERVAL_MS = 5 * 60_000;
-const RELOADED_KEY = "pyracast.releaseReloaded";
+const REQUEST_TIMEOUT_MS = 10_000;
 const CURRENT_BUILD = process.env.NEXT_PUBLIC_APP_BUILD ?? "";
 
 let readyBuild: string | null = null;
-let blockers = 0;
-let checking = false;
+let modalOpen = false;
+let slots = 0;
+let activeRequest: { id: number; controller: AbortController } | null = null;
+let nextRequestId = 0;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -24,44 +24,24 @@ function subscribe(listener: () => void) {
     };
 }
 
-function isProtected() {
-    return unsavedWork() || blockers > 0;
+function syncModal() {
+    const open = document.querySelector("dialog:modal") !== null;
+    if (open === modalOpen) return;
+    modalOpen = open;
+    notify();
 }
 
-function readReloaded() {
-    try {
-        return window.sessionStorage.getItem(RELOADED_KEY);
-    } catch {
-        return null;
-    }
-}
-
-function markReloaded(build: string) {
-    try {
-        window.sessionStorage.setItem(RELOADED_KEY, build);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-function clearReloaded() {
-    try {
-        window.sessionStorage.removeItem(RELOADED_KEY);
-    } catch {
-        return;
-    }
-}
-
-async function fetchServedBuild() {
+async function fetchServedBuild(signal: AbortSignal) {
     try {
         const response = await fetch(VERSION_URL, {
             cache: "no-store",
             credentials: "same-origin",
             redirect: "error",
+            signal,
         });
-        if (!response.ok) return null;
+        if (signal.aborted || !response.ok) return null;
         const data: unknown = await response.json();
+        if (signal.aborted) return null;
         const build =
             typeof data === "object" &&
             data !== null &&
@@ -75,82 +55,88 @@ async function fetchServedBuild() {
     }
 }
 
-function tryAutoReload(target: string) {
-    if (isProtected() || readReloaded() === target || !markReloaded(target))
-        return false;
-    reloadPage();
-    return true;
-}
-
-async function checkForRelease() {
-    if (!CURRENT_BUILD || checking) return;
-    checking = true;
+async function checkForRelease(supersede = false) {
+    if (!CURRENT_BUILD) return;
+    if (activeRequest !== null) {
+        if (!supersede) return;
+        activeRequest.controller.abort();
+        activeRequest = null;
+    }
+    const id = ++nextRequestId;
+    const controller = new AbortController();
+    activeRequest = { id, controller };
+    const timeout = window.setTimeout(
+        () => controller.abort(),
+        REQUEST_TIMEOUT_MS,
+    );
     try {
-        const served = await fetchServedBuild();
-        if (!served) return;
+        const served = await fetchServedBuild(controller.signal);
+        if (activeRequest?.id !== id || !served) return;
         if (served === CURRENT_BUILD) {
-            if (readReloaded() === CURRENT_BUILD) clearReloaded();
             if (readyBuild !== null) {
                 readyBuild = null;
                 notify();
             }
             return;
         }
-        if (tryAutoReload(served)) return;
+        syncModal();
         if (readyBuild !== served) {
             readyBuild = served;
             notify();
         }
     } finally {
-        checking = false;
+        window.clearTimeout(timeout);
+        if (activeRequest?.id === id) activeRequest = null;
     }
 }
 
 function onVisibilityChange() {
-    if (document.visibilityState === "visible") void checkForRelease();
-    else if (readyBuild !== null) tryAutoReload(readyBuild);
+    if (document.visibilityState === "visible") void checkForRelease(true);
 }
 
-export function blockAutoReload() {
-    let active = true;
-    blockers++;
-    return () => {
-        if (!active) return;
-        active = false;
-        blockers--;
-    };
+export function isReleaseReady() {
+    return readyBuild !== null;
 }
 
-export function openFilePicker(input: HTMLInputElement | null) {
-    if (!input) return;
-    const release = blockAutoReload();
-    input.addEventListener("change", release, { once: true });
-    input.addEventListener("cancel", release, { once: true });
-    input.click();
-}
-
-export function useReleaseReady() {
+// 0 = up to date, 1 = newer release waiting on a modal dialog, 2 = visible in slot, 3 = visible in fallback.
+export function useReleasePhase() {
     return useSyncExternalStore(
         subscribe,
-        () => readyBuild !== null,
-        () => false,
+        () => (readyBuild === null ? 0 : modalOpen ? 1 : slots > 0 ? 2 : 3),
+        () => 0,
     );
 }
 
+export function claimNoticeSlot() {
+    slots++;
+    notify();
+    return () => {
+        slots--;
+        notify();
+    };
+}
+
 export function watchReleases() {
+    syncModal();
+    const observer = document.body ? new MutationObserver(syncModal) : null;
+    observer?.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["open"],
+    });
     document.addEventListener("visibilitychange", onVisibilityChange);
     const timer = window.setInterval(
         () => void checkForRelease(),
         POLL_INTERVAL_MS,
     );
     return () => {
+        observer?.disconnect();
         document.removeEventListener("visibilitychange", onVisibilityChange);
         window.clearInterval(timer);
+        if (activeRequest !== null) {
+            activeRequest.controller.abort();
+            activeRequest = null;
+        }
     };
-}
-
-export function reloadForRelease() {
-    allowUnload();
-    if (readyBuild) markReloaded(readyBuild);
-    reloadPage();
 }

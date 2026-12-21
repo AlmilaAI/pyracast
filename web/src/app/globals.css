@@ -86,9 +86,9 @@ textarea:focus-visible,
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: var(--space-1) var(--space-3);
-    padding: var(--space-0-5) var(--space-4);
+    padding: var(--space-0-5) var(--space-10);
     border-bottom: 1px solid var(--green-139);
     background: var(--neutral-45);
     color: var(--ink);
@@ -119,16 +119,21 @@ textarea:focus-visible,
 .release-notice-action:focus-visible {
     outline-offset: -3px;
 }
-@media (min-width: 901px) {
-    .release-notice:has(+ .shell) {
-        margin-left: var(--space-62);
-        padding-inline: var(--space-10);
+@media (max-width: 1100px) {
+    .release-notice {
+        padding-inline: var(--space-6);
     }
 }
-@media (min-width: 901px) and (max-width: 1100px) {
-    .release-notice:has(+ .shell) {
-        margin-left: var(--space-55);
-        padding-inline: var(--space-6);
+@media (max-width: 900px) {
+    html:has(.release-notice) {
+        scroll-padding-top: var(--space-14);
+    }
+    .release-notice {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        justify-content: space-between;
+        padding-inline: var(--space-4);
     }
 }
 .support-shell {

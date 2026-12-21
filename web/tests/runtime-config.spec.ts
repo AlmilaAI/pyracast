@@ -1,10 +1,13 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 import {
     PHASE_DEVELOPMENT_SERVER,
     PHASE_PRODUCTION_BUILD,
     PHASE_PRODUCTION_SERVER,
 } from "next/constants";
-import config from "../next.config";
+import config, { appBuildHash } from "../next.config";
 
 test("only the development server proxies Django pages, assets and APIs", async () => {
     const development = config(PHASE_DEVELOPMENT_SERVER);
@@ -70,4 +73,55 @@ test("build and development phases compute a deterministic web build hash", () =
     expect(
         config(PHASE_PRODUCTION_SERVER).env?.NEXT_PUBLIC_APP_BUILD,
     ).toBeUndefined();
+});
+
+test("web build hash responds to runtime sources, messages and public assets while ignoring declaration files", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "pyracast-build-hash-"));
+    try {
+        const write = (relative: string, content: string) => {
+            const target = path.join(root, relative);
+            mkdirSync(path.dirname(target), { recursive: true });
+            writeFileSync(target, content, "utf8");
+        };
+        write("package.json", '{"name":"sample"}\n');
+        write("package-lock.json", '{"lockfileVersion":3}\n');
+        write("next.config.ts", "export default {};\n");
+        write("tsconfig.json", "{}\n");
+        write("src/app.ts", "export const version = 1;\n");
+        write("src/lib/schema.d.ts", "export type Api = { a: string };\n");
+        write("src/types/extra.d.ts", "export type Extra = number;\n");
+        write("messages/en/shell.json", '{"Bootstrap":{"title":"App"}}\n');
+        write(
+            "public/app/sw.js",
+            "self.addEventListener('fetch', () => {});\n",
+        );
+
+        const base = appBuildHash(root);
+        expect(base).toMatch(/^[0-9a-f]{16}$/);
+        expect(appBuildHash(root)).toBe(base);
+        expect(base).not.toBe(
+            config(PHASE_PRODUCTION_BUILD).env?.NEXT_PUBLIC_APP_BUILD,
+        );
+
+        write(
+            "src/lib/schema.d.ts",
+            "export type Api = { a: string; b: number };\n",
+        );
+        write("src/types/extra.d.ts", "export type Extra = string;\n");
+        expect(appBuildHash(root)).toBe(base);
+
+        write("src/app.ts", "export const version = 2;\n");
+        const afterSource = appBuildHash(root);
+        expect(afterSource).not.toBe(base);
+
+        write("messages/en/shell.json", '{"Bootstrap":{"title":"Updated"}}\n');
+        const afterMessage = appBuildHash(root);
+        expect(afterMessage).not.toBe(afterSource);
+
+        write("public/app/sw.js", "self.addEventListener('fetch', () => 1);\n");
+        const afterPublic = appBuildHash(root);
+        expect(afterPublic).not.toBe(afterMessage);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });

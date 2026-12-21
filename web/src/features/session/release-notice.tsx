@@ -1,40 +1,49 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useRef } from "react";
+import { allowUnload } from "@/lib/leave-guard";
+import { reloadPage } from "@/lib/on-demand";
 import {
-    reloadForRelease,
-    useReleaseReady,
+    claimNoticeSlot,
+    useReleasePhase,
     watchReleases,
 } from "@/lib/release-update";
 import { useAnnounce } from "@/ui/live-region";
 
-export function ReleaseNotice() {
+function reload() {
+    allowUnload();
+    reloadPage();
+}
+
+export function ReleaseNotice({ host = false }: { host?: boolean }) {
     const t = useTranslations("Bootstrap");
     const announce = useAnnounce();
-    const ready = useReleaseReady();
+    const phase = useReleasePhase();
     const announced = useRef(false);
     const labelId = useId();
 
-    useEffect(() => watchReleases(), []);
+    useEffect(() => (host ? watchReleases() : undefined), [host]);
+    useLayoutEffect(() => (host ? undefined : claimNoticeSlot()), [host]);
 
     useEffect(() => {
-        if (!ready) {
+        if (!host) return;
+        if (phase === 0) {
             announced.current = false;
             return;
         }
-        if (announced.current) return;
+        if (phase < 2 || announced.current) return;
         announced.current = true;
         announce(t("releaseReady"));
-    }, [ready, announce, t]);
+    }, [host, phase, announce, t]);
 
-    if (!ready) return null;
+    if (host ? phase !== 3 : phase !== 2) return null;
     return (
         <div className="release-notice" role="region" aria-labelledby={labelId}>
             <p id={labelId}>{t("releaseReady")}</p>
             <button
                 type="button"
                 className="release-notice-action"
-                onClick={reloadForRelease}
+                onClick={reload}
             >
                 {t("releaseReload")}
             </button>

@@ -14,7 +14,6 @@ import { sendDownload } from "@/lib/api/lane";
 import { useApiQuery } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import { focusFragmentTarget } from "@/lib/on-demand";
-import { openFilePicker } from "@/lib/release-update";
 import type { components } from "@/lib/schema";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -730,7 +729,7 @@ export function ProductionImport({
                         type="button"
                         className="button"
                         aria-describedby="import-hint import-requirements"
-                        onClick={() => openFilePicker(picker.current)}
+                        onClick={() => picker.current?.click()}
                     >
                         {t("choose")}
                     </button>

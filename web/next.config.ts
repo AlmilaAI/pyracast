@@ -16,6 +16,7 @@ const shippedFiles = [
     "tsconfig.json",
 ];
 const shippedDirectories = ["src", "messages", "public"];
+const declarationFile = /\.d\.[cm]?ts$/i;
 
 function collectShippedFiles(root: string, directory: string, files: string[]) {
     const absolute = path.join(root, directory);
@@ -26,7 +27,8 @@ function collectShippedFiles(root: string, directory: string, files: string[]) {
     for (const entry of entries) {
         const relative = `${directory}/${entry.name}`;
         if (entry.isDirectory()) collectShippedFiles(root, relative, files);
-        else if (entry.isFile()) files.push(relative);
+        else if (entry.isFile() && !declarationFile.test(entry.name))
+            files.push(relative);
     }
 }
 
@@ -37,7 +39,7 @@ function webRoot(): string {
         : path.join(cwd, "web");
 }
 
-function appBuildHash(root = webRoot()): string {
+export function appBuildHash(root = webRoot()): string {
     const files: string[] = [];
     for (const file of shippedFiles)
         if (existsSync(path.join(root, file))) files.push(file);

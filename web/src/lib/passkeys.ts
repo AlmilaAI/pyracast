@@ -2,7 +2,6 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { browserErrors } from "@/i18n/browser";
 import { ApiError } from "./api/errors";
 import { authRequest, type AuthResult } from "./auth-api";
-import { blockAutoReload } from "./release-update";
 
 function supported() {
     return (
@@ -47,15 +46,10 @@ export async function createPasskey(
 ) {
     if (!options) throw new ApiError(browserErrors()("invalidResponse"));
     const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options);
-    const release = blockAutoReload();
-    try {
-        return serializeCredential(
-            await navigator.credentials.create({ publicKey, signal }),
-            signal,
-        );
-    } finally {
-        release();
-    }
+    return serializeCredential(
+        await navigator.credentials.create({ publicKey, signal }),
+        signal,
+    );
 }
 
 export type PasskeyAssertion = "login" | "authenticate" | "reauthenticate";
@@ -66,42 +60,32 @@ export async function assertPasskey(
     onAutofillSelection?: () => void,
 ): Promise<AuthResult> {
     const path = `auth/webauthn/${action}`;
-    let release = onAutofillSelection ? undefined : blockAutoReload();
-    try {
-        const options = await authRequest<{
-            request_options?: {
-                publicKey?: PublicKeyCredentialRequestOptionsJSON;
-            };
-        }>(
-            onAutofillSelection ? `${path}?autofill` : path,
-            "GET",
-            undefined,
+    const options = await authRequest<{
+        request_options?: { publicKey?: PublicKeyCredentialRequestOptionsJSON };
+    }>(
+        onAutofillSelection ? `${path}?autofill` : path,
+        "GET",
+        undefined,
+        signal,
+    );
+    signal.throwIfAborted();
+    if (options.status === 401) return options;
+    const json = options.data?.request_options?.publicKey;
+    if (!json) throw new ApiError(browserErrors()("invalidResponse"));
+    const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(json);
+    const credential = serializeCredential(
+        await navigator.credentials.get({
+            publicKey,
             signal,
-        );
-        signal.throwIfAborted();
-        if (options.status === 401) return options;
-        const json = options.data?.request_options?.publicKey;
-        if (!json) throw new ApiError(browserErrors()("invalidResponse"));
-        const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(json);
-        const credential = serializeCredential(
-            await navigator.credentials.get({
-                publicKey,
-                signal,
-                ...(onAutofillSelection && { mediation: "conditional" }),
-            }),
-            signal,
-        );
-        if (onAutofillSelection) {
-            release = blockAutoReload();
-            onAutofillSelection();
-        }
-        const verify = onAutofillSelection
-            ? `${path}?autofill=${encodeURIComponent(json.challenge)}`
-            : path;
-        return await authRequest(verify, "POST", { credential }, signal);
-    } finally {
-        release?.();
-    }
+            ...(onAutofillSelection && { mediation: "conditional" }),
+        }),
+        signal,
+    );
+    onAutofillSelection?.();
+    const verify = onAutofillSelection
+        ? `${path}?autofill=${encodeURIComponent(json.challenge)}`
+        : path;
+    return authRequest(verify, "POST", { credential }, signal);
 }
 
 function serializeCredential(

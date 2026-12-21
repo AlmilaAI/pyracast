@@ -2,6 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useLayoutEffect } from "react";
 import { whenWritesChange, writesUnanswered } from "./api/writes";
+import { isReleaseReady } from "./release-update";
 
 const entries = new Set<() => boolean>();
 // Set by the first question and never cleared: Next may have left a soft change suspended behind it.
@@ -31,7 +32,7 @@ export function unsavedWork() {
 }
 
 export function reloadGuardedTraversal(event: PopStateEvent) {
-    if (!holding() && !asked) return;
+    if (!holding() && !asked && !isReleaseReady()) return;
     event.stopImmediatePropagation();
     location.reload();
 }
@@ -85,7 +86,7 @@ export function useNavigate() {
     const router = useRouter();
     return useCallback(
         (href: string, mode: Mode = "push") => {
-            if (holding() || asked) {
+            if (holding() || asked || isReleaseReady()) {
                 if (mode === "push") location.assign(href);
                 else location.replace(href);
                 return false;

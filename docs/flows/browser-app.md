@@ -18,9 +18,11 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   that failed, with saved figures or a connection notice; it reads no session and sends no API request.
 - Every release serves `/app/sw.js` uncached, since an installed worker stays until an update finds another
   script. Releases keep no compatibility with open windows: a window compares its build hash against the
-  uncached `/app/version/` answer when it becomes visible again and every five minutes. When a newer web
-  build is serving, it reloads at once if no form input, file upload or passkey prompt would be lost (at
-  most once per release); otherwise it shows one small notice with a Reload action.
+  uncached `/app/version/` answer when it becomes visible again (superseding any earlier request) and every
+  five minutes (aborting unanswered checks after ten seconds). When a newer web build is serving, the window
+  never reloads on its own: it shows one small notice with a Reload action (waiting until any open modal
+  dialog closes) and loads the next in-app navigation as a full document (still letting the leave guard ask
+  first for unsaved input).
 - Customer accounts keep the figures of a bounded number of plants on the device (up to 104 rows per day,
   covering a 26-hour local day at 15-minute resolution); the server keeps nothing,
   nor do platform accounts or support visits. Each plant's `display_units` is persisted atomically alongside its

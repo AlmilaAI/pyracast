@@ -372,7 +372,7 @@ function Screens({
             {covered && <SessionUnconfirmed />}
             <div hidden={covered} inert={covered}>
                 <LiveRegion>
-                    <ReleaseNotice />
+                    <ReleaseNotice host />
                     {children}
                 </LiveRegion>
             </div>
