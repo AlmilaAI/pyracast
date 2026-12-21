@@ -84,7 +84,7 @@
                 </th>
                 <td data-label="{% translate "Target day" %}">{{ item.focus_date|date:"j M Y" }}</td>
                 <td data-label="{% translate "Status" %}"><span class="badge badge--{{ item.status|slugify }}">{{ item.status_label }}</span></td>
-                <td data-label="{% translate "Reason" %}">{% if item.reason %}<span class="code">{{ item.reason }}</span>{% else %}<span class="muted">{% translate "None" %}</span>{% endif %}</td>
+                <td data-label="{% translate "Reason" %}">{% if item.reason %}<span class="code">{{ item.reason }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
               </tr>
             {% endfor %}
           </tbody>

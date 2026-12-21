@@ -156,6 +156,22 @@ def test_operations_console_forecast_updates_panel_has_no_noninteractive_tabinde
         available_at=now - timedelta(minutes=40),
         last_error="weather_withdrawn",
     )
+    state_model.objects.create(
+        plant=rp.plant,
+        reference_at=LIVE_SLOT - timedelta(days=2),
+        slot_at=LIVE_SLOT - timedelta(days=2),
+        call_scope="today",
+        lane="background",
+        priority_band=2,
+        focus_date=FIRST - timedelta(days=3),
+        automatic_candidate=True,
+        target_call_fingerprint="d" * 64,
+        due_since=now - timedelta(minutes=50),
+        status="failed",
+        settled_at=now - timedelta(minutes=15),
+        available_at=now - timedelta(minutes=50),
+        last_error="",
+    )
 
     admin_client, _ = verified_admin()
     response = admin_client.get(reverse("admin:workspace_operations"))
@@ -171,5 +187,9 @@ def test_operations_console_forecast_updates_panel_has_no_noninteractive_tabinde
     assert panel_match is not None
     panel_html = panel_match.group(0)
     assert "tabindex=" not in panel_html
-    assert "worker_timeout" in panel_html
-    assert "weather_withdrawn" in panel_html
+    reason_cells = re.findall(r'<td data-label="Reason">(.*?)</td>', panel_html, re.DOTALL)
+    assert reason_cells == [
+        '<span class="code">worker_timeout</span>',
+        '<span class="code">weather_withdrawn</span>',
+        '<span class="muted">—</span>',
+    ]
