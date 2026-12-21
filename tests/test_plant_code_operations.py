@@ -72,6 +72,7 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
+    official_schedule_spans,
 )
 from pyracast.metering.operations import retry_eic_lookup
 from pyracast.metering.periods import bind_request
@@ -139,7 +140,9 @@ PLANT_B = EpiasPlant(82, CODE_B, "Beta Solar GES", "BETA")
 PLANT_B_ST = EpiasPlant(922, CODE_B, "Beta Solar GES", "BETA")
 PLANT_C = EpiasPlant(93, CODE_C, "Gamma Solar GES", "GAMMA")
 START = date(2025, 10, 23)
-OFFICIAL_PLAN_READ = OfficialPlanRead(official_schedule_configured, official_schedule_hours)
+OFFICIAL_PLAN_READ = OfficialPlanRead(
+    official_schedule_configured, official_schedule_hours, official_schedule_spans
+)
 EIC_VECTORS = json.loads(
     (
         Path(__file__).resolve().parents[1] / "web" / "tests" / "support" / "eic-cases.json"

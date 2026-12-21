@@ -21,6 +21,7 @@ from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_f
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue, display_changed
 from pyracast.plants.models import Plant
+from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import (
     NativeProduction,
     NativeSlot,
@@ -124,16 +125,18 @@ def plant_days(
     assumed_state: Explanation | None = None,
     forecast_basis: Explanation | None = None,
     pending_calls: PendingCallsReader | None = None,
+    official_plan_read: OfficialPlanRead | None = None,
 ) -> PlantDays:
     with read_snapshot():
         authorize(access, tenant_id)
         region = (
             Region.objects.active().select_related("tenant").get(pk=region_id, tenant_id=tenant_id)
         )
-        plant = with_latest_regime(with_latest_capacity(Plant.objects.all())).get(
-            pk=plant_id, region=region
-        )
+        plant = with_latest_regime(
+            with_latest_capacity(Plant.objects.select_related("current_configuration"))
+        ).get(pk=plant_id, region=region)
         plant.region = region
+        _ = official_plan_read
         if resolution_minutes is not None:
             require_resolution(resolution_minutes)
         requested = plant_forecast_interval(plant, resolution_minutes)

@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, localcontext
 from math import fsum
 from typing import TYPE_CHECKING, Literal, NamedTuple, TypedDict, TypeIs, get_args
@@ -41,7 +41,6 @@ from pyracast.plants.plan_source import (
     OfficialPlanHour,
     OfficialPlanHours,
     OfficialPlanRead,
-    day_ahead_decision_cutoff,
 )
 
 if TYPE_CHECKING:
@@ -586,7 +585,10 @@ def _official_plans(
         rows[hour.interval_start.astimezone(_MARKET_ZONE).date()].append(hour)
     if not rows:
         return ()
-    cutoffs = {day: day_ahead_decision_cutoff(day) for day in rows}
+    cutoffs = {
+        day: datetime.combine(day - timedelta(days=1), time(12), _MARKET_ZONE).astimezone(UTC)
+        for day in rows
+    }
     configuration = plant.current_configuration
     plant_basis = configuration.measurement_basis if configuration is not None else None
     live, historical = official_plan_issue_ids(

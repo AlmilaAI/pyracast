@@ -9,8 +9,8 @@ from openpyxl import load_workbook
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.as_issued_reads import day_ahead_decision_cutoff
 from pyracast.plants.models import MeasurementBasis
-from pyracast.plants.plan_source import day_ahead_decision_cutoff
 from tests.support.series_reads import (
     HOUR,
     SeriesReads,

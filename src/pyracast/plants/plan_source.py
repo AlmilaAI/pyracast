@@ -1,22 +1,12 @@
 from abc import abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.plants.models import MeasurementBasis, Plant
-
-# The latest moment a day-ahead forecast counts for the plant's plan: half an hour before the gate.
-DAY_AHEAD_DECISION_TIME = time(12)
-DAY_AHEAD_DECISION_RULE = f"{DAY_AHEAD_DECISION_TIME:%H:%M} {MARKET_ZONE.key} on the day before"
-
-
-def day_ahead_decision_cutoff(target_date: date) -> datetime:
-    return datetime.combine(
-        target_date - timedelta(days=1), DAY_AHEAD_DECISION_TIME, MARKET_ZONE
-    ).astimezone(UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +43,14 @@ class OfficialPlanHours(Protocol):
         """Return whole hours in [start, end) using only evidence available by known_by."""
 
 
+class OfficialPlanSpans(Protocol):
+    @abstractmethod
+    def __call__(self, plant: Plant, *, known_by: datetime) -> Sequence[tuple[date, date | None]]:
+        """Return active mapping date spans (starts_on, ends_before) as known by known_by."""
+
+
 @dataclass(frozen=True, slots=True)
 class OfficialPlanRead:
     configured: OfficialPlanConfigured
     hours: OfficialPlanHours
+    spans: OfficialPlanSpans

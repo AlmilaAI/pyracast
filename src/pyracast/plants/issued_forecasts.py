@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import reduce
@@ -280,6 +280,29 @@ def _option_for_candidate(
     )
 
 
+def _version_at_limit(versions: Sequence[Any], limit: datetime | None = None) -> Any | None:
+    if limit is None:
+        return versions[0] if versions else None
+    for version in versions:
+        if version.committed_at < limit:
+            return version
+    return None
+
+
+def _resolve_version_at_limit(
+    issue: Any, versions: Sequence[Any], limit: datetime | None = None
+) -> tuple[Any, Any | None] | None:
+    if limit is None:
+        if issue.origin != MethodIssueOrigin.LIVE:
+            return (issue, None)
+        return (issue, _version_at_limit(versions))
+    if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
+        return (issue, None) if issue.slot_at < limit else None
+    if issue.slot_at >= limit or issue.issued_at >= limit:
+        return None
+    return (issue, _version_at_limit(versions, limit))
+
+
 def _resolve_past_day_versions(
     day_issues: list[Any],
     versions_by_issue: Mapping[int, list[Any]],
@@ -486,13 +509,10 @@ def issue_options(
             )
         else:
             pairs = [
-                (
-                    row,
-                    versions_by_issue[row.pk][0]
-                    if row.origin == MethodIssueOrigin.LIVE and versions_by_issue.get(row.pk)
-                    else None,
-                )
+                resolved
                 for row in day_issues
+                if (resolved := _resolve_version_at_limit(row, versions_by_issue.get(row.pk, ())))
+                is not None
             ]
         options: list[ForecastOption] = []
         for row, version in pairs:

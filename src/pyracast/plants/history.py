@@ -1,6 +1,7 @@
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from typing import Protocol, cast
+from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
@@ -27,7 +28,9 @@ from pyracast.plants.models import (
     PlantConfiguration,
     plant_is_update_eligible,
 )
+from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today, production_total
+from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.models import Region
 
 FORECAST_DAYS = range(-366, 3)
@@ -133,17 +136,21 @@ def plant_outlook(
     assumed_state: Callable[[Chosen], Mapping[str, object] | None] | None = None,
     readiness: Callable[[Plant, datetime], Sequence[object]] | None = None,
     pending_calls: PendingCallsReader | None = None,
+    official_plan_read: OfficialPlanRead | None = None,
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
         region = (
             Region.objects.active().select_related("tenant").get(pk=region_id, tenant_id=tenant_id)
         )
-        plants = Plant.objects.filter(pk=plant_id, region=region)
+        now = timezone.now()
+        today = now.astimezone(ZoneInfo(region.timezone)).date()
+        plants: QuerySet[Plant] = Plant.objects.filter(pk=plant_id, region=region)
+        if target_date < today:
+            plants = with_latest_regime(plants.select_related("current_configuration"))
         plant = plants.get()
         plant.region = region
-        now = timezone.now()
-        today = plant_today(plant, now)
+        _ = official_plan_read
         if resolution_minutes is not None:
             require_resolution(resolution_minutes)
         requested = plant_forecast_interval(plant, resolution_minutes)

@@ -27,6 +27,7 @@ from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
+    official_schedule_spans,
 )
 from pyracast.method_forecasts.assumed_state import assumed_state_payload
 from pyracast.method_forecasts.capacity_save import (
@@ -89,7 +90,9 @@ from pyracast.plants.serializers import (
 from pyracast.plants.site_api import propose_registration_eic
 from pyracast.regions.models import Region
 
-OFFICIAL_PLAN_READ = OfficialPlanRead(official_schedule_configured, official_schedule_hours)
+OFFICIAL_PLAN_READ = OfficialPlanRead(
+    official_schedule_configured, official_schedule_hours, official_schedule_spans
+)
 
 
 class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
@@ -345,6 +348,7 @@ class PlantForecastView(ScopedView[Plant]):
             readiness=forecast_wait_reasons,
             prepare=with_readiness,
             pending_calls=due_call_keys,
+            official_plan_read=OFFICIAL_PLAN_READ,
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
@@ -375,6 +379,7 @@ class PlantDaysView(ScopedView[Plant]):
                     assumed_state=assumed_state_payload,
                     forecast_basis=forecast_basis_with_latest_production(),
                     pending_calls=due_call_keys,
+                    official_plan_read=OFFICIAL_PLAN_READ,
                 )
             ).data
         finally:

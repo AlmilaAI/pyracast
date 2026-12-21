@@ -419,7 +419,10 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
     series_reads: SeriesReads,
 ) -> None:
     from pyracast.accounts.authorization import Member
-    from pyracast.method_forecasts.as_issued_reads import as_issued_report
+    from pyracast.method_forecasts.as_issued_reads import (
+        as_issued_report,
+        day_ahead_decision_cutoff,
+    )
     from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
     from pyracast.notifications.reminder_slot import published_days
     from pyracast.plants.issued_forecasts import (
@@ -432,7 +435,6 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
     from pyracast.plants.models import MeasurementBasis
     from pyracast.plants.operations import revise_plant
     from pyracast.plants.parameters import PlantParameters
-    from pyracast.plants.plan_source import day_ahead_decision_cutoff
     from tests.support.domain import declared_start
     from tests.support.series_reads import company_plan
 
