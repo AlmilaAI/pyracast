@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -7,12 +8,23 @@ from django.conf import LazySettings
 from django.test import Client
 
 from pyracast.irradiance import local_day_bounds
-from tests.support.forecast_replay import FIRST, ReplayPlant, replay_plant
+from tests.support.forecast_replay import (
+    FIRST,
+    ReplayPlant,
+    replay_plant,
+    without_reconcile_time_budget,
+)
 from tests.support.method_issues import LIVE_SLOT
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 def _client_get(rp: ReplayPlant, path: str, query: dict[str, str] | None = None) -> dict[str, Any]:

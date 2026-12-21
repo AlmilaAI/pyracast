@@ -1,7 +1,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from typing import Literal, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
@@ -524,13 +524,18 @@ def pins_reads(stored: Mapping[str, object]) -> bool:
     return any(key in stored for key in _READ_PINS)
 
 
-def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) -> RecordedCall:
+def recorded_call(
+    row: MethodIssue,
+    *,
+    capacity: PlantCapacity | None = None,
+    stored: Mapping[str, Any] | None = None,
+) -> RecordedCall:
     """A given capacity replaces the issue's own, with the dated facts and history it implies."""
-    stored = row.inputs
+    source = row.inputs if stored is None else stored
     held = row.capacity if capacity is None else capacity
-    site: RecordedSite = stored["site"]
+    site: RecordedSite = source["site"]
     plant = undated_plant_facts(site["latitude"], site["longitude"], site["timezone"], row.facts)
-    policy = stored.get("measurement_selection_policy", LEGACY_MEASUREMENT_POLICY)
+    policy = source.get("measurement_selection_policy", LEGACY_MEASUREMENT_POLICY)
     if not isinstance(policy, str) or policy not in MEASUREMENT_POLICIES:
         raise ValueError("Unknown measurement selection policy.")
     return RecordedCall(
@@ -542,17 +547,17 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
             Mode(row.mode),
             row.configuration.measurement_basis if row.configuration is not None else None,
         ),
-        datetime.fromisoformat(stored["as_of"]),
-        pinned_ids(stored["meter_snapshot_ids"])
-        + pinned_ids(stored.get("pre_exclusion_snapshot_ids", [])),
-        pinned_ids(stored["weather_ids"]),
-        _recorded_days(stored["target_days"]) if "target_days" in stored else None,
-        datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None,
-        MeterHourPolicy(stored.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
-        pinned_ids(stored["incident_revision_ids"]) if pins_reads(stored) else None,
+        datetime.fromisoformat(source["as_of"]),
+        pinned_ids(source["meter_snapshot_ids"])
+        + pinned_ids(source.get("pre_exclusion_snapshot_ids", [])),
+        pinned_ids(source["weather_ids"]),
+        _recorded_days(source["target_days"]) if "target_days" in source else None,
+        datetime.fromisoformat(source["meter_known_by"]) if "meter_known_by" in source else None,
+        MeterHourPolicy(source.get("meter_policy", MeterHourPolicy.WHOLE_HOURS)),
+        pinned_ids(source["incident_revision_ids"]) if pins_reads(source) else None,
         policy,
-        stored.get("meter_evidence_id_cutoff"),
-        pinned_ids(stored["meter_withdrawal_ids"]) if "meter_withdrawal_ids" in stored else None,
+        source.get("meter_evidence_id_cutoff"),
+        pinned_ids(source["meter_withdrawal_ids"]) if "meter_withdrawal_ids" in source else None,
     )
 
 
@@ -587,7 +592,7 @@ def has_complete_pre_exclusion_meter_pin(row: MethodIssue) -> bool:
     )
 
 
-def _original_stop_revision_ids(row: MethodIssue, call: RecordedCall) -> list[int]:
+def original_stop_revision_ids(row: MethodIssue, call: RecordedCall) -> list[int]:
     records = (
         outage_records_known_at(
             call.site,
@@ -613,7 +618,7 @@ def prepare_counterfactual_call(
     changed = recorded_call(row, capacity=capacity)
     meter_revision_ids: list[int] | None = None
     if not has_complete_pre_exclusion_meter_pin(row):
-        original_stops = _original_stop_revision_ids(row, recorded_call(row))
+        original_stops = original_stop_revision_ids(row, recorded_call(row))
         meter_revision_ids = sorted({*incident_revision_ids, *original_stops})
     if meter_revision_ids is None and max_meter_end is None:
         prepared = changed.prepare(incident_revision_ids=incident_revision_ids)

@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -8,12 +9,23 @@ from django.conf import LazySettings
 from pyracast.forecast_method.contract import Member
 from pyracast.plants.issued_forecasts import issue_options
 from pyracast.plants.models import MethodIssue
-from tests.support.forecast_replay import FIRST, ReplayPlant, replay_plant
+from tests.support.forecast_replay import (
+    FIRST,
+    ReplayPlant,
+    replay_plant,
+    without_reconcile_time_budget,
+)
 from tests.support.method_issues import LIVE_SLOT
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 def _make_two_candidates(

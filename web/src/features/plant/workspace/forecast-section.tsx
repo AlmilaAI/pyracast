@@ -30,6 +30,7 @@ export function ForecastSection({
     timezone,
     configurationId,
     forecastInterval,
+    productionFromFiles = false,
     date,
     forecast,
     show,
@@ -41,6 +42,7 @@ export function ForecastSection({
     timezone: string;
     configurationId: number | undefined;
     forecastInterval: number;
+    productionFromFiles?: boolean;
     date: string;
     forecast: PlantAddress["forecast"];
     show: (next: PlantAddress) => void;
@@ -215,6 +217,7 @@ export function ForecastSection({
                     ask={date >= today}
                     scope={scope}
                     timezone={timezone}
+                    productionFromFiles={productionFromFiles}
                     onChanged={onChanged}
                     onToggleAsIssued={() =>
                         setAsIssuedTarget((current) =>
@@ -243,6 +246,7 @@ function ForecastWithLosses({
     ask,
     scope,
     timezone,
+    productionFromFiles,
     onChanged,
     onToggleAsIssued,
     resource,
@@ -250,6 +254,7 @@ function ForecastWithLosses({
     ask: boolean;
     scope: PlantScope;
     timezone: string;
+    productionFromFiles: boolean;
     onChanged: () => Promise<unknown>;
     onToggleAsIssued: () => void;
     resource?: Loaded<Forecast>;
@@ -263,6 +268,7 @@ function ForecastWithLosses({
     return (
         <PlantForecast
             resource={resource}
+            productionFromFiles={productionFromFiles}
             onToggleAsIssued={onToggleAsIssued}
             afterSummary={
                 ask && (

@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -37,7 +38,13 @@ from pyracast.plants.models import (
     MethodIssue,
     MethodIssueVersion,
 )
-from tests.support.forecast_replay import FIRST, HOUR, ReplayPlant, replay_plant
+from tests.support.forecast_replay import (
+    FIRST,
+    HOUR,
+    ReplayPlant,
+    replay_plant,
+    without_reconcile_time_budget,
+)
 from tests.support.method_issues import (
     HISTORY_FROM,
     LIVE_SLOT,
@@ -51,6 +58,12 @@ HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 ZONE = "Europe/Istanbul"
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 def _dc_scaled_method(inputs: MethodInput) -> MethodOutput:

@@ -36,7 +36,13 @@ from pyracast.plants.models import (
     MethodIssueVersion,
     Plant,
 )
-from tests.support.forecast_replay import FIRST, HOUR, ReplayPlant, replay_plant
+from tests.support.forecast_replay import (
+    FIRST,
+    HOUR,
+    ReplayPlant,
+    replay_plant,
+    without_reconcile_time_budget,
+)
 from tests.support.method_issues import (
     LIVE_SLOT,
     VERSION,
@@ -176,7 +182,8 @@ def test_worker_delivery_verifies_only_claimed_call_and_skips_blobs_on_long_hist
     rp_short.morning(LIVE_SLOT)
     rp_short.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60.0)
     rp_short.at(sweep_at)
-    reconcile_forecast_updates(sweep_at)
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(sweep_at)
     st_short = ForecastUpdateState.objects.get(plant=rp_short.plant, call_scope="ahead")
 
     rp_long = _seed_plant(monkeypatch, settings, label="long_hist", seed_weather=False)
@@ -184,7 +191,8 @@ def test_worker_delivery_verifies_only_claimed_call_and_skips_blobs_on_long_hist
     _populate_history(rp_long, extra_days=60, versions_per_issue=2)
     rp_long.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60.0)
     rp_long.at(sweep_at)
-    reconcile_forecast_updates(sweep_at)
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(sweep_at)
     st_long = ForecastUpdateState.objects.get(plant=rp_long.plant, call_scope="ahead")
 
     with CaptureQueriesContext(connection) as short_queries:
@@ -325,7 +333,7 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
         finally:
             connections.close_all()
 
-    with monkeypatch.context() as mp:
+    with without_reconcile_time_budget(), monkeypatch.context() as mp:
         mp.setattr(reconcile_mod, "assess_plant_calls", paused_assess)
         sweep_thread = threading.Thread(target=run_sweep)
         sweep_thread.start()
@@ -355,7 +363,8 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
     # Settle dirty mark 30 seconds before slot 2 so the update lease stays live during slot 2.
     resweep_at = slot2 - timedelta(seconds=30)
     rp.at(resweep_at)
-    reconcile_forecast_updates(resweep_at)
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(resweep_at)
 
     state = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=slot_prev, call_scope="ahead")
     fit_entered = threading.Event()
@@ -415,25 +424,26 @@ def test_discovery_resumes_across_a_year_without_crossing_the_page_limit(
     start, _ = local_day_bounds(LIVE_SLOT.date() - timedelta(days=365), ZONE)
     rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
     rows = ForecastUpdateState.objects.filter(plant=rp.plant)
-    for visit in range(1, 7):
+    with without_reconcile_time_budget():
+        for visit in range(1, 7):
+            reconcile_forecast_updates(now)
+            rp.plant.refresh_from_db()
+            assert rp.plant.forecast_updates_dirty_since == now
+            assert rows.count() == 32 * visit
+            assert rows.filter(call_scope="ahead", slot_at=LIVE_SLOT).exists()
+        connection.close()
         reconcile_forecast_updates(now)
-        rp.plant.refresh_from_db()
-        assert rp.plant.forecast_updates_dirty_since == now
-        assert rows.count() == 32 * visit
-        assert rows.filter(call_scope="ahead", slot_at=LIVE_SLOT).exists()
-    connection.close()
-    reconcile_forecast_updates(now)
-    assert rows.count() == 32 * 7
+        assert rows.count() == 32 * 7
 
-    # A second edit invalidates the checkpoint. Unvisited work must survive the restart.
-    prior = rows.get(call_scope="ahead", slot_at=LIVE_SLOT).target_call_fingerprint
-    later = now + HOUR
-    rp.outage(start, None, recorded_at=later, effect="reduced_capacity", panels_mw=50)
-    reconcile_forecast_updates(later)
-    assert rows.get(call_scope="ahead", slot_at=LIVE_SLOT).target_call_fingerprint != prior
-    assert rows.count() == 32 * 7
-    for _ in range(11):
+        # A second edit invalidates the checkpoint. Unvisited work must survive the restart.
+        prior = rows.get(call_scope="ahead", slot_at=LIVE_SLOT).target_call_fingerprint
+        later = now + HOUR
+        rp.outage(start, None, recorded_at=later, effect="reduced_capacity", panels_mw=50)
         reconcile_forecast_updates(later)
+        assert rows.get(call_scope="ahead", slot_at=LIVE_SLOT).target_call_fingerprint != prior
+        assert rows.count() == 32 * 7
+        for _ in range(11):
+            reconcile_forecast_updates(later)
     rp.plant.refresh_from_db()
     assert rp.plant.forecast_updates_dirty_since is None
     assert rp.plant.forecast_update_progress is None
@@ -462,7 +472,8 @@ def test_final_assessment_allows_morning_publication_before_settlement(
     slot = LIVE_SLOT + timedelta(days=1 if same_plant else 4)
     now = slot - timedelta(seconds=10)
     rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
-    reconcile_forecast_updates(now)
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(now)
     state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
     morning_plant = rp.plant
     if same_plant:
@@ -619,18 +630,19 @@ def test_contended_tenant_yields_its_turn_and_resumes_after_restart(
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(1) as pool, transaction.atomic():
-        Tenant.objects.select_for_update().get(pk=first.system.tenant.pk)
-        assert not pool.submit(visit).result(timeout=5)
-        root = ServiceCursor.objects.get(scope=reconcile_mod.RECONCILE_SCOPE, workspace_id=0)
-        assert root.last_workspace_id == first.system.tenant.pk
-        assert pool.submit(visit).result(timeout=5)
-        assert not pool.submit(visit).result(timeout=5)
-    first.plant.refresh_from_db()
-    second.plant.refresh_from_db()
-    assert first.plant.forecast_updates_dirty_since == now
-    assert second.plant.forecast_updates_dirty_since is None
-    assert reconcile_forecast_updates(now)
+    with without_reconcile_time_budget():
+        with ThreadPoolExecutor(1) as pool, transaction.atomic():
+            Tenant.objects.select_for_update().get(pk=first.system.tenant.pk)
+            assert not pool.submit(visit).result(timeout=5)
+            root = ServiceCursor.objects.get(scope=reconcile_mod.RECONCILE_SCOPE, workspace_id=0)
+            assert root.last_workspace_id == first.system.tenant.pk
+            assert pool.submit(visit).result(timeout=5)
+            assert not pool.submit(visit).result(timeout=5)
+        first.plant.refresh_from_db()
+        second.plant.refresh_from_db()
+        assert first.plant.forecast_updates_dirty_since == now
+        assert second.plant.forecast_updates_dirty_since is None
+        assert reconcile_forecast_updates(now)
     assert ForecastUpdateState.objects.filter(call_scope="ahead").count() == 2
 
 
@@ -654,7 +666,8 @@ def test_selection_spends_the_same_budget_as_the_locked_page(
     assert not ForecastUpdateState.objects.exists()
     rp.plant.refresh_from_db()
     assert rp.plant.forecast_updates_dirty_since == now
-    assert reconcile_forecast_updates(now)
+    with without_reconcile_time_budget():
+        assert reconcile_forecast_updates(now)
 
 
 def test_suspension_after_selection_does_not_clear_or_dispatch_work(
@@ -677,7 +690,10 @@ def test_suspension_after_selection_does_not_clear_or_dispatch_work(
         reason="Verify point",
         seen=ReviewSnapshot(region.status, region.revision),
     )
-    with patch.object(reconcile_mod, "_visits", return_value=[rp.plant.pk]):
+    with (
+        without_reconcile_time_budget(),
+        patch.object(reconcile_mod, "_visits", return_value=[rp.plant.pk]),
+    ):
         assert not reconcile_forecast_updates(now)
     rp.plant.refresh_from_db()
     assert rp.plant.forecast_updates_dirty_since == now

@@ -6,11 +6,16 @@ import { forecastExport } from "@/lib/exports";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { plantDay } from "@/lib/format/time";
+import { routes } from "@/lib/routes";
 import { Notice, Tag } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
 import { DayFigureNotice, DayTotal } from "./day-total";
+import {
+    LatestUsableProductionLine,
+    LatestUsableProductionNotice,
+} from "./latest-usable-production";
 import {
     dayFigure,
     shownForecastTime,
@@ -45,6 +50,7 @@ export function ForecastHeading({
 export function ForecastSummary({
     forecast,
     retrying = false,
+    productionFromFiles = false,
     result,
     scenario,
     names,
@@ -53,6 +59,7 @@ export function ForecastSummary({
 }: {
     forecast: Forecast;
     retrying?: boolean;
+    productionFromFiles?: boolean;
     result: ForecastResult;
     scenario: OutageScenario | null;
     names: ScenarioNames | null;
@@ -63,7 +70,7 @@ export function ForecastSummary({
     const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const plant = useExportPlant();
-    const { manage } = useWorkspaceCapabilities();
+    const { manage, write } = useWorkspaceCapabilities();
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
     const collected = shownForecastTime(forecast);
@@ -81,6 +88,12 @@ export function ForecastSummary({
     const showsAsIssuedLink = Boolean(
         update?.as_issued_available && onToggleAsIssued && whenIssued,
     );
+    const latestUsableProductionDay =
+        forecast.forecast_basis?.latest_usable_production_day;
+    const importHref =
+        write && productionFromFiles
+            ? `${routes.plant(plant.tenantId, plant.regionId, "production")}#production-import`
+            : undefined;
     return (
         <>
             <ForecastHeading
@@ -146,7 +159,16 @@ export function ForecastSummary({
                         </button>
                     </p>
                 )}
+                <LatestUsableProductionLine
+                    forecastDate={forecast.date}
+                    latestUsableDay={latestUsableProductionDay}
+                />
             </ForecastHeading>
+            <LatestUsableProductionNotice
+                forecastDate={forecast.date}
+                latestUsableDay={latestUsableProductionDay}
+                importHref={importHref}
+            />
             {!isPast && update?.state === "failed" && whenFailed && (
                 <Notice warning>
                     {t(retrying ? "updateRetrying" : "updateFailed", {

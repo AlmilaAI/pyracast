@@ -45,10 +45,12 @@ export function useForecastRead(
 
 export function PlantForecast({
     resource,
+    productionFromFiles = false,
     afterSummary,
     onToggleAsIssued,
 }: {
     resource?: Loaded<Forecast>;
+    productionFromFiles?: boolean;
     afterSummary?: ReactNode;
     onToggleAsIssued?: () => void;
 }) {
@@ -62,6 +64,7 @@ export function PlantForecast({
                         <ForecastPanel
                             forecast={forecast}
                             retrying={Boolean(resource.retryAfter)}
+                            productionFromFiles={productionFromFiles}
                             afterSummary={afterSummary}
                             onToggleAsIssued={onToggleAsIssued}
                         />

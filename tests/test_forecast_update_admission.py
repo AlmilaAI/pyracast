@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
@@ -23,12 +24,18 @@ from pyracast.plants.models import (
     ProductionImportJobStatus,
     ProductionImportUnit,
 )
-from tests.support.forecast_replay import replay_plant
+from tests.support.forecast_replay import replay_plant, without_reconcile_time_budget
 from tests.support.method_issues import LIVE_SLOT
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_beside_import(
