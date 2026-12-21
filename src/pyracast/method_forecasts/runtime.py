@@ -173,9 +173,7 @@ class Scope:
                     )
                 ),
                 latest_cap_revision=Subquery(latest_cap.values("revision")[:1]),
-                latest_cap_recorded_at=Subquery(latest_cap.values("recorded_at")[:1]),
                 newer_inc_id=Subquery(newer_inc.values("pk")[:1]),
-                newer_inc_at=Subquery(newer_inc.values("created_at")[:1]),
             ).get(pk=self.job_id)
             if owns(verified, lease.token, SlotStatus.RUNNING, now) and (
                 verified.withdrawn or verified.current_facts_id != lease.facts.pk
@@ -583,26 +581,19 @@ def _wake_forecast_updates_if_behind(
     if not live_rows:
         return
     plant_id = lease.job.plant_id
-    wake_at: datetime | None = None
-
     latest_cap_rev = getattr(job, "latest_cap_revision", None)
-    if latest_cap_rev is not None and any(
+    behind_cap = latest_cap_rev is not None and any(
         row.capacity.revision < latest_cap_rev for row in live_rows
-    ):
-        wake_at = getattr(job, "latest_cap_recorded_at", None) or now
-
+    )
     newer_inc_id = getattr(job, "newer_inc_id", None)
-    if newer_inc_id is not None and any(
+    behind_inc = newer_inc_id is not None and any(
         isinstance(row.inputs, dict)
         and newer_inc_id not in row.inputs.get("incident_revision_ids", ())
         for row in live_rows
-    ):
-        inc_at = getattr(job, "newer_inc_at", None) or now
-        wake_at = inc_at if wake_at is None else min(wake_at, inc_at)
-
-    if wake_at is not None:
+    )
+    if behind_cap or behind_inc:
         Plant.objects.filter(pk=plant_id, forecast_updates_dirty_since__isnull=True).update(
-            forecast_updates_dirty_since=wake_at or now
+            forecast_updates_dirty_since=now
         )
 
 

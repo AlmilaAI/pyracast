@@ -46,6 +46,7 @@ from .forecast_update_scope import (
     UnassessableCallError,
     assess_single_call,
     eligible_call_issues,
+    target_due_since,
 )
 from .inputs import (
     prepare_counterfactual_call,
@@ -216,6 +217,7 @@ def _reschedule_stale(
     live_due: DueCall,
     *,
     claimed_fp: str,
+    dirty_since: datetime | None,
     now: datetime,
 ) -> None:
     release(row)
@@ -232,8 +234,12 @@ def _reschedule_stale(
     row.focus_date = live_due.focus_date
     row.directly_covered = live_due.directly_covered
     row.automatic_candidate = live_due.automatic_candidate
-    if target_changed and live_due.due_since is not None:
-        row.due_since = live_due.due_since
+    if target_changed:
+        row.due_since = target_due_since(
+            live_due.due_since,
+            activation_at=dirty_since,
+            fallback=now,
+        )
     row.available_at = now
     row.dispatched_at = None
     row.last_error = ""
@@ -405,7 +411,13 @@ def _completion(
                 or live_due.target_issues != row.target_issues
                 or (expected is not None and not _due_matches(expected, live_due))
             ):
-                _reschedule_stale(row, live_due, claimed_fp=claimed_fp, now=now)
+                _reschedule_stale(
+                    row,
+                    live_due,
+                    claimed_fp=claimed_fp,
+                    dirty_since=locked.forecast_updates_dirty_since,
+                    now=now,
+                )
             else:
                 ready = True
             entered = True
