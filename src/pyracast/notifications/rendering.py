@@ -1,12 +1,15 @@
 from base64 import b64encode
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
 
 from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.open_losses import OpenLossPrompt
 from pyracast.notifications.formats import (
     day_text,
     energy_number,
@@ -27,7 +30,7 @@ from pyracast.notifications.presentation import (
     present_report,
     quarter_days,
 )
-from pyracast.notifications.report_notes import NBSP, day_notes
+from pyracast.notifications.report_notes import NBSP, day_notes, panels_text, since_day_text
 from pyracast.notifications.workbook import build_workbook
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.report_identity import MailIdentity
@@ -105,27 +108,53 @@ def _gap(shown: Figure) -> str:
     return _("No forecast data for this day.")
 
 
-def _loss_prompt(effects: tuple[str, ...], mail: ForecastMail) -> dict[str, object]:
-    lines = []
-    if OutageEffect.STATIONS_OUT in effects:
-        lines.append(
-            _(
-                "Inverter stations are recorded as out. If they are back in service, "
-                "record the return day in Pyracast."
-            )
-        )
-    if OutageEffect.REDUCED_CAPACITY in effects:
-        lines.append(
-            _(
-                "A panel capacity loss is recorded as open. If full capacity is back in service, "
-                "record the return day in Pyracast."
-            )
-        )
+def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
+    day = since_day_text(prompt.since)
+    if prompt.effect == OutageEffect.STATIONS_OUT and prompt.stations_out_count is not None:
+        return ngettext(
+            "%(count)d inverter station out since %(day)s",
+            "%(count)d inverter stations out since %(day)s",
+            prompt.stations_out_count,
+        ) % {"count": prompt.stations_out_count, "day": day}
+    if prompt.effect == OutageEffect.REDUCED_CAPACITY and prompt.panels_mwp is not None:
+        return _("Panel capacity in service is recorded as %(panels)s since %(day)s") % {
+            "panels": panels_text(prompt.panels_mwp, units),
+            "day": day,
+        }
+    raise ValueError("Invalid open-loss prompt.")
+
+
+def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
+    state = _loss_state(prompt, units)
+    if prompt.effect == OutageEffect.STATIONS_OUT:
+        return _("%(state)s. Still out?") % {"state": state}
+    return _("%(state)s. Still so?") % {"state": state}
+
+
+def _loss_prompt(
+    prompts: tuple[OpenLossPrompt, ...], units: DisplayUnits, mail: ForecastMail
+) -> dict[str, object]:
+    lines = [_loss_line(prompt, units) for prompt in prompts]
     return {
         "loss_lines": lines,
+        "text_loss_lines": [line.replace(NBSP, " ") for line in lines],
         "outages_label": _("Update outages in Pyracast"),
         "outages_url": mail.outages_url,
     }
+
+
+EMPTY_LOSS_PROMPT: Mapping[str, object] = {
+    "loss_lines": [],
+    "text_loss_lines": [],
+    "outages_label": "",
+    "outages_url": "",
+}
+
+
+def format_open_loss_prompt(
+    prompts: tuple[OpenLossPrompt, ...], units: DisplayUnits, mail: ForecastMail
+) -> dict[str, object]:
+    return _loss_prompt(prompts, units, mail)
 
 
 def _day(day: ReportDay, word: str, units: DisplayUnits) -> dict[str, object]:
@@ -158,12 +187,25 @@ def _data_line(slot_at: datetime | None, timezone: str) -> str:
 
 
 def render_no_forecast(
-    plant: MailIdentity, tomorrow: date, mail: ForecastMail, open_losses: tuple[str, ...] = ()
+    plant: MailIdentity,
+    tomorrow: date,
+    mail: ForecastMail,
+    open_losses: tuple[OpenLossPrompt, ...] = (),
+    *,
+    units: DisplayUnits,
+    subject: str | None = None,
+    loss_prompt: Mapping[str, object] | None = None,
 ) -> dict[str, str]:
     label = plant.mail_plant()
+    resolved_subject = (
+        no_forecast_subject(plant, tomorrow, mail.edition) if subject is None else subject
+    )
+    resolved_loss_prompt = (
+        _loss_prompt(open_losses, units, mail) if loss_prompt is None else loss_prompt
+    )
     context = {
-        **_loss_prompt(open_losses, mail),
-        "subject": no_forecast_subject(plant, tomorrow, mail.edition),
+        **resolved_loss_prompt,
+        "subject": resolved_subject,
         "heading": text_heading(label),
         "workspace": workspace_line(plant),
         "kind": _("Generation forecast"),
@@ -175,25 +217,36 @@ def render_no_forecast(
         "footer": mail.footer,
     }
     return {
-        "subject": str(context["subject"]),
+        "subject": resolved_subject,
         "body": render_to_string("notifications/forecast.txt", context).strip(),
         "html": render_to_string("notifications/forecast.html", context),
     }
 
 
-def render_forecast(
+def _render_report_bodies(
+    report: ForecastReport,
     *,
-    prepared_at: datetime,
-    report_context: dict[str, object],
-    stale: bool,
     mail: ForecastMail,
-) -> dict[str, str]:
-    report = present_report(report_context, prepared_at=prepared_at, stale=stale)
+    subject: str | None = None,
+    loss_prompt: Mapping[str, object] | None = None,
+) -> tuple[dict[str, str], bool]:
     today, tomorrow = report.days
     if all(figure(day).gap == "missing" for day in report.days):
-        rendered = render_no_forecast(report, tomorrow.day, mail, report.open_losses)
-        return {"format": PreparedMessageFormat.XLSX, **rendered}
-    subject = _subject(report, figure(tomorrow), mail.edition)
+        return (
+            render_no_forecast(
+                report,
+                tomorrow.day,
+                mail,
+                report.open_losses,
+                units=report.display_units,
+                subject=subject,
+                loss_prompt=loss_prompt,
+            ),
+            True,
+        )
+    resolved_subject = (
+        _subject(report, figure(tomorrow), mail.edition) if subject is None else subject
+    )
     shared_slot = report.shared_slot_at
     days = [
         {
@@ -203,9 +256,14 @@ def render_forecast(
         for day, label in ((tomorrow, _("Tomorrow")), (today, _("Today")))
     ]
     label = report.mail_plant()
+    resolved_loss_prompt = (
+        _loss_prompt(report.open_losses, report.display_units, mail)
+        if loss_prompt is None
+        else loss_prompt
+    )
     template_context = {
-        **_loss_prompt(report.open_losses, mail),
-        "subject": subject,
+        **resolved_loss_prompt,
+        "subject": resolved_subject,
         "heading": text_heading(label),
         "workspace": workspace_line(report),
         "kind": _("Generation forecast"),
@@ -224,11 +282,45 @@ def render_forecast(
         "url": forecast_day_url(mail.plant_url, tomorrow.day),
         "footer": mail.footer,
     }
+    return (
+        {
+            "subject": resolved_subject,
+            "body": render_to_string("notifications/forecast.txt", template_context).strip(),
+            "html": render_to_string("notifications/forecast.html", template_context),
+        },
+        False,
+    )
+
+
+def render_forecast_bodies(
+    *,
+    prepared_at: datetime,
+    report_context: dict[str, object],
+    stale: bool,
+    mail: ForecastMail,
+    subject: str | None = None,
+) -> dict[str, str]:
+    report = present_report(report_context, prepared_at=prepared_at, stale=stale)
+    rendered, _no_forecast = _render_report_bodies(report, mail=mail, subject=subject)
+    return rendered
+
+
+def render_forecast(
+    *,
+    prepared_at: datetime,
+    report_context: dict[str, object],
+    stale: bool,
+    mail: ForecastMail,
+    loss_prompt: Mapping[str, object] | None = None,
+) -> dict[str, str]:
+    report = present_report(report_context, prepared_at=prepared_at, stale=stale)
+    rendered, no_forecast = _render_report_bodies(report, mail=mail, loss_prompt=loss_prompt)
+    if no_forecast:
+        return {"format": PreparedMessageFormat.XLSX, **rendered}
+    tomorrow = report.days[-1]
     return {
         "format": PreparedMessageFormat.XLSX,
-        "subject": subject,
-        "body": render_to_string("notifications/forecast.txt", template_context).strip(),
-        "html": render_to_string("notifications/forecast.html", template_context),
+        **rendered,
         "attachment_name": file_name(report, tomorrow.day, mail.edition),
         "attachment_base64": b64encode(build_workbook(report)).decode("ascii"),
     }

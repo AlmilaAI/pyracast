@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
@@ -11,11 +13,21 @@ from pyracast.plants.report_identity import limit_label
 NBSP = "\u00a0"
 
 
+def _power_text(value: float, unit: str, units: DisplayUnits) -> str:
+    number = panel_power_number(value, scale=units.scale, decimals=units.summary_decimals)
+    return f"{number}{NBSP}{unit}"
+
+
+def panels_text(panels_mwp: float, units: DisplayUnits) -> str:
+    return _power_text(panels_mwp, units.dc_power, units)
+
+
+def since_day_text(day: date) -> str:
+    return assumed_day(day).replace(" ", NBSP)
+
+
 def _assumption(state: AssumedState, units: DisplayUnits, stopped: bool) -> str:
-    number = panel_power_number(
-        state.panels_mwp, scale=units.scale, decimals=units.summary_decimals
-    )
-    panels = f"{number}{NBSP}{units.dc_power}"
+    panels = panels_text(state.panels_mwp, units)
     count = state.station_count
     if state.whole_plant and not stopped:
         if count is None:
@@ -38,8 +50,7 @@ def _assumption(state: AssumedState, units: DisplayUnits, stopped: bool) -> str:
         )
     text = detail % {"count": count, "working": state.stations_in_service, "panels": panels}
     if state.since:
-        day = assumed_day(state.since).replace(" ", NBSP)
-        text = _("%(state)s since %(day)s") % {"state": text, "day": day}
+        text = _("%(state)s since %(day)s") % {"state": text, "day": since_day_text(state.since)}
     prefix = (
         _("Apart from the recorded full outage: %(state)s") if stopped else _("Assumes: %(state)s")
     )
@@ -55,18 +66,16 @@ def day_notes(day: ReportDay, units: DisplayUnits) -> list[str]:
     if not basis:
         return notes
 
-    def power(value: float, unit: str) -> str:
-        number = panel_power_number(value, scale=units.scale, decimals=units.summary_decimals)
-        return f"{number}{NBSP}{unit}"
-
     parts = []
     if not state or not state.whole_plant:
         parts.append(
             _("Panel capacity: %(panels)s")
-            % {"panels": power(basis.panel_capacity_mwp, units.dc_power)}
+            % {"panels": panels_text(basis.panel_capacity_mwp, units)}
         )
     if basis.limit_mw is not None and basis.limit_kind:
-        parts.append(f"{limit_label(basis.limit_kind)}: {power(basis.limit_mw, units.power)}")
+        parts.append(
+            f"{limit_label(basis.limit_kind)}: {_power_text(basis.limit_mw, units.power, units)}"
+        )
     parts.append(
         _("Meter point: %(basis)s") % {"basis": MeasurementBasis(basis.measurement_basis).label}
     )

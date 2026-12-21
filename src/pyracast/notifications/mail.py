@@ -1,4 +1,5 @@
 from base64 import b64decode, b64encode
+from collections.abc import Mapping
 from datetime import datetime
 from email.utils import parseaddr
 from typing import cast
@@ -40,6 +41,7 @@ def render_message(
     *,
     prepared_at: datetime,
     stale: bool,
+    loss_prompt: Mapping[str, object] | None = None,
 ) -> EmailMultiAlternatives:
     with translation.override(delivery.language):
         return _restore_message(
@@ -48,7 +50,12 @@ def render_message(
                 prepared_at=prepared_at,
                 report_context=report_context,
                 stale=stale,
-                mail=forecast_mail(delivery, cast(str, report_context["plant_name"])),
+                mail=forecast_mail(
+                    delivery,
+                    workspace_name=cast(str, report_context["workspace_name"]),
+                    plant_name=cast(str, report_context["plant_name"]),
+                ),
+                loss_prompt=loss_prompt,
             ),
         )
 

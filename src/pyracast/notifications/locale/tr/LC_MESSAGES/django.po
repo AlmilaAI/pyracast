@@ -9,6 +9,12 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #, python-format
+msgid "%(count)d inverter station out since %(day)s"
+msgid_plural "%(count)d inverter stations out since %(day)s"
+msgstr[0] "%(day)s tarihinden beri %(count)d inverter istasyonu devre dışı"
+msgstr[1] "%(day)s tarihinden beri %(count)d inverter istasyonu devre dışı"
+
+#, python-format
 msgid "%(count)d measured day"
 msgid_plural "%(count)d measured days"
 msgstr[0] "%(count)d ölçümlü gün"
@@ -63,6 +69,14 @@ msgid "%(state)s since %(day)s"
 msgstr "%(day)s tarihinden beri %(state)s"
 
 #, python-format
+msgid "%(state)s. Still out?"
+msgstr "%(state)s. Hâlâ devre dışı mı?"
+
+#, python-format
+msgid "%(state)s. Still so?"
+msgstr "%(state)s. Hâlâ böyle mi?"
+
+#, python-format
 msgid "%(subject)s (%(clock)s edition)"
 msgstr "%(subject)s (%(clock)s gönderimi)"
 
@@ -82,13 +96,6 @@ msgstr[1] ""
 
 msgid "15-minute values"
 msgstr "15 dakikalık değerler"
-
-msgid ""
-"A panel capacity loss is recorded as open. If full capacity is back in "
-"service, record the return day in Pyracast."
-msgstr ""
-"Açık bir panel gücü kaybı kayıtlı. Tam güç yeniden devredeyse dönüş gününü "
-"Pyracast'te kaydedin."
 
 msgid "A supported reminder language is required."
 msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
@@ -195,13 +202,6 @@ msgstr "Saatlik değerler ekteki Excel dosyasındadır."
 msgid "Includes the recorded full outage. Without it: %(energy)s."
 msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
 
-msgid ""
-"Inverter stations are recorded as out. If they are back in service, record "
-"the return day in Pyracast."
-msgstr ""
-"Devre dışı inverter istasyonları kayıtlı. Yeniden devreye girdilerse dönüş "
-"gününü Pyracast'te kaydedin."
-
 #, python-format
 msgid "Meter point: %(basis)s"
 msgstr "Ölçüm noktası: %(basis)s"
@@ -229,6 +229,11 @@ msgstr "Geri dönüşüm kutusunu aç"
 
 msgid "Open workspace"
 msgstr "Çalışma alanını aç"
+
+#, python-format
+msgid "Panel capacity in service is recorded as %(panels)s since %(day)s"
+msgstr ""
+"%(day)s tarihinden beri devredeki panel gücü %(panels)s olarak kayıtlı"
 
 #, python-format
 msgid "Panel capacity: %(panels)s"

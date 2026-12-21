@@ -19,6 +19,7 @@ from tests.support.domain import System
 from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
+from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import count_stations
 from tests.support.notifications import (
     SLOT,
@@ -388,15 +389,39 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     frozen = delivery.prepared_message
     assert frozen
     assert frozen["report_context"]["open_losses"] == [
-        "stations_out",
-        "reduced_capacity",
+        {
+            "effect": "stations_out",
+            "since": "2026-11-08",
+            "question": "still_so",
+            "panels_mwp": None,
+            "stations_out_count": 1,
+        },
+        {
+            "effect": "stations_out",
+            "since": "2026-11-08",
+            "question": "still_so",
+            "panels_mwp": None,
+            "stations_out_count": 1,
+        },
+        {
+            "effect": "reduced_capacity",
+            "since": "2026-11-08",
+            "question": "still_so",
+            "panels_mwp": 80.0,
+            "stations_out_count": None,
+        },
     ]
     message = build_message(delivery)
     assert not message.attachments
     link = f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/"
-    for text in (message.body, str(message.alternatives[0][0])):
-        assert text.count("Inverter stations are recorded as out.") == 1
-        assert text.count("A panel capacity loss is recorded as open.") == 1
+    for text in (message.body, str(message.alternatives[0][0]).replace("\xa0", " ")):
+        assert text.count("1 inverter station out since 8 Nov 2026. Still out?") == 2
+        assert (
+            text.count(
+                "Panel capacity in service is recorded as 80 MWp since 8 Nov 2026. Still so?"
+            )
+            == 1
+        )
         assert text.count(link) == 1
         assert not any(
             secret in text
@@ -413,7 +438,12 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             ends_at=local_day_bounds(TODAY - timedelta(days=1), system.region.timezone)[0],
         )
     prepare_delivery(delivery, timezone.now())
-    assert delivery.prepared_message == frozen
+    assert delivery.prepared_message is not None
+    assert delivery.prepared_message["subject"] == frozen["subject"]
+    assert delivery.prepared_message["report_context"]["days"] == frozen["report_context"]["days"]
+    assert delivery.prepared_message["report_context"]["open_losses"] == []
+    assert link not in delivery.prepared_message["body"]
+    assert link not in delivery.prepared_message["html"]
     assert not freeze_outdated(delivery, timezone.now())
     assert freeze_outdated(delivery, SLOT + timedelta(days=1))
     assert compose(delivery, timezone.now()).context["open_losses"] == []
@@ -451,7 +481,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     )
     closed = records[0].revisions.get(revision=2)
     clean = closed.snapshot
-    save_incident(
+    active_panel = save_incident(
         *scope,
         kind="grid",
         title="Current",
@@ -462,14 +492,43 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
         stations_out=[],
         available_dc_mw=70,
     )
+    active_station = save_incident(
+        *scope,
+        kind="grid",
+        title="Current station",
+        notes="",
+        starts_at=start,
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    # Zero capacity lookup when loading open-loss prompts.
+    from pyracast.incidents.open_losses import open_loss_prompts_known_at
+
+    with CaptureQueriesContext(connection) as prompt_queries:
+        loaded_prompts = open_loss_prompts_known_at(plant.pk, timezone.now(), zone)
+    assert len(loaded_prompts) == 2
+    assert all('"plants_plantcapacity"' not in query["sql"] for query in prompt_queries)
+
     damaged: Any
-    for damaged in (
-        [],
-        {**clean, "cancelled_at": "bad"},
-        {**clean, "ends_at": "bad"},
-        {**clean, "title": []},
+    for target_rev, original_snap, damaged in (
+        (closed, clean, []),
+        (closed, clean, {**clean, "cancelled_at": "bad"}),
+        (closed, clean, {**clean, "ends_at": "bad"}),
+        (closed, clean, {**clean, "title": []}),
+        (
+            active_station.revisions.get(revision=1),
+            active_station.revisions.get(revision=1).snapshot,
+            {**active_station.revisions.get(revision=1).snapshot, "stations_out": []},
+        ),
+        (
+            active_panel.revisions.get(revision=1),
+            active_panel.revisions.get(revision=1).snapshot,
+            {**active_panel.revisions.get(revision=1).snapshot, "available_dc_mw": None},
+        ),
     ):
-        stored_again(closed, snapshot=damaged)
+        stored_again(target_rev, snapshot=damaged)
         caplog.clear()
         delivery.prepared_message = None
         prepare_delivery(delivery, timezone.now())
@@ -477,14 +536,15 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
         assert "Assumes: whole plant in service" in intact.body
         assert intact.attachments
         assert "140.00 MWh" in intact.body
-        if isinstance(damaged, dict) and damaged["title"] == []:
+        if isinstance(damaged, dict) and damaged.get("title") == []:
             assert link in intact.body
             assert "forecast_read_fault" not in caplog.text
         else:
             assert link not in intact.body
-            assert "A panel capacity loss" not in intact.body
+            assert "Panel capacity in service is recorded as" not in intact.body
             assert caplog.text.count("forecast_read_fault") == 1
             assert "step=open_losses" in caplog.text
+        stored_again(target_rev, snapshot=original_snap)
 
 
 def test_rendered_mail_matrix_en_and_tr(
@@ -559,21 +619,37 @@ def test_rendered_mail_matrix_en_and_tr(
             "450,5 kWp panel gücü devrede",
         ),
     ]
+    station_prompt = {
+        "effect": "stations_out",
+        "since": "2026-12-01",
+        "question": "still_so",
+        "panels_mwp": None,
+        "stations_out_count": 2,
+    }
+    panel_prompt = {
+        "effect": "reduced_capacity",
+        "since": "2026-12-07",
+        "question": "still_so",
+        "panels_mwp": 122.0,
+        "stations_out_count": None,
+    }
     for language, station, panels, label in (
         (
             "en",
-            "Inverter stations are recorded as out. If they are back in service, record the "
-            "return day in Pyracast.",
-            "A panel capacity loss is recorded as open. If full capacity is back in service, "
-            "record the return day in Pyracast.",
+            "2 inverter stations out since 1 Dec 2026. Still out?",
+            "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?",
             "Update outages in Pyracast",
         ),
         (
             "tr",
-            "Devre d\u0131ş\u0131 inverter istasyonlar\u0131 kay\u0131tl\u0131. Yeniden "
-            "devreye girdilerse dönüş gününü Pyracast'te kaydedin.",
-            "Aç\u0131k bir panel gücü kayb\u0131 kay\u0131tl\u0131. Tam güç yeniden devredeyse "
-            "dönüş gününü Pyracast'te kaydedin.",
+            (
+                "1 Aral\u0131k 2026 tarihinden beri 2 inverter istasyonu devre d\u0131ş\u0131. "
+                "Hâlâ devre d\u0131ş\u0131 m\u0131?"
+            ),
+            (
+                "7 Aral\u0131k 2026 tarihinden beri devredeki panel gücü 122 MWp olarak "
+                "kay\u0131tl\u0131. Hâlâ böyle mi?"
+            ),
             "Kesintileri Pyracast'te güncelle",
         ),
     ):
@@ -650,23 +726,1084 @@ def test_rendered_mail_matrix_en_and_tr(
                     formatted = formatted.replace(day, day.replace(" ", "\xa0"))
                     assert f">{formatted}<" in html
         for base in (empty, context):
-            for effects in (
+            for prompts in (
                 [],
-                ["stations_out"],
-                ["reduced_capacity"],
-                ["stations_out", "reduced_capacity"],
+                [station_prompt],
+                [panel_prompt],
+                [station_prompt, panel_prompt],
             ):
                 message = render_message(
                     delivery,
-                    {**base, "open_losses": effects},
+                    {**base, "open_losses": prompts},
                     prepared_at=SLOT,
                     stale=False,
                 )
-                for text in (message.body, unescape(str(message.alternatives[0][0]))):
+                for text in (
+                    message.body,
+                    unescape(str(message.alternatives[0][0])).replace("\xa0", " "),
+                ):
                     assert "Assumes:" not in text
                     assert "Varsay\u0131m:" not in text
-                    assert text.count(station) == int("stations_out" in effects)
-                    assert text.count(panels) == int("reduced_capacity" in effects)
-                    assert text.count(link) == text.count(label) == int(bool(effects))
-                    if len(effects) == 2:
+                    assert text.count(station) == int(station_prompt in prompts)
+                    assert text.count(panels) == int(panel_prompt in prompts)
+                    assert text.count(link) == text.count(label) == int(bool(prompts))
+                    if len(prompts) == 2:
                         assert text.index(station) < text.index(panels) < text.index(label)
+        with pytest.raises(ValueError, match="Invalid open-loss prompt"):
+            render_message(
+                delivery,
+                {**context, "open_losses": [{**station_prompt, "stations_out_count": None}]},
+                prepared_at=SLOT,
+                stale=False,
+            )
+
+
+def _pin_issue_with_losses(row: Any, zone: str, *records: Any) -> Any:
+    from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+    from pyracast.incidents.evidence import pinned_incidents
+    from pyracast.method_forecasts.assemble import facts_digest
+    from pyracast.plants.capacity import capacity_rows
+    from tests.support.invariants import stored_again
+
+    ids = [record.revisions.get(revision=record.revision).pk for record in records]
+    partial = partial_outages(pinned_incidents(row.plant_id, ids))
+    assert row.configuration is not None
+    facts = dated_facts_in_service(
+        capacity_rows(row.capacity), partial, zone, row.configuration.measurement_basis
+    )
+    return stored_again(
+        row,
+        inputs={
+            "site": {"timezone": zone},
+            "incident_revision_ids": ids,
+            "facts_sha256": facts_digest(facts),
+        },
+    )
+
+
+@pytest.mark.django_db(transaction=True, reset_sequences=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("with_loss", [False, True], ids=["no_open_loss", "resting_open_loss"])
+def test_mail_without_asked_open_losses_matches_base_golden_bytes(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    stable_workbook: None,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    with_loss: bool,
+) -> None:
+    import base64
+    import hashlib
+    import json
+    from pathlib import Path
+
+    from django.core.mail import EmailMultiAlternatives
+    from django.test import Client
+
+    from pyracast.plants.capacity import Row
+    from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+
+    golden_path = (
+        Path(__file__).parent / "fixtures" / "method_issues" / "open_loss_mail_controls.json"
+    )
+    expected = json.loads(golden_path.read_text(encoding="utf-8"))[
+        f"{'resting_open_loss' if with_loss else 'no_open_loss'}_{language}"
+    ]
+    system, plant, delivery, facts = method_email
+    zone = system.region.timezone
+    delivery.language = language
+    delivery.save(update_fields=("language",))
+    earliest_issue_at = MORNING - timedelta(days=1)
+    enrol_capacity(
+        plant,
+        system.admin,
+        earliest_issue_at - timedelta(hours=2),
+        (Row(1, HISTORY_FROM, 100, 130.48, 28),),
+    )
+    records = []
+    if with_loss:
+        monkeypatch.setattr(timezone, "now", lambda: earliest_issue_at - timedelta(hours=1))
+        record = save_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            kind="inverter",
+            title="Private panel fault",
+            notes="Private technician note",
+            starts_at=local_day_bounds(TODAY - timedelta(days=2), zone)[0],
+            ends_at=None,
+            effect="reduced_capacity",
+            stations_out=[],
+            available_dc_mw=122.0,
+        )
+        records.append(record)
+    _pin_issue_with_losses(issue(facts, TODAY, earliest_issue_at, 55), zone, *records)
+    _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone, *records)
+    if with_loss:
+        monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=5))
+        client = Client()
+        client.force_login(system.member)
+        response = client.post(
+            f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+            f"/plants/{plant.pk}/outages/{records[0].pk}/still-open/",
+            {"expected_revision": 1, "question": "still_so", "previous_answer_id": None},
+            content_type="application/json",
+        )
+        assert response.status_code == 200
+
+    assert process_notification(delivery.pk, SLOT)
+    (message,) = mail.outbox
+    assert isinstance(message, EmailMultiAlternatives)
+    ((html, mimetype),) = message.alternatives
+    assert mimetype == "text/html"
+    assert isinstance(html, str)
+    ((filename, content, _mime),) = message.attachments
+    assert isinstance(filename, str)
+    assert isinstance(content, bytes)
+    assert str(message.subject) == expected["subject"]
+    assert str(message.body) == expected["body"]
+    assert html == expected["html"]
+    assert filename == expected["attachment_name"]
+    assert hashlib.sha256(content).hexdigest() == expected["xlsx_sha256"]
+    assert content == base64.b64decode(expected["attachment_base64"])
+    assert "/outages/" not in str(message.body)
+    assert "/outages/" not in html
+
+
+def _extract_single_inserted_lines(control: str, asked: str) -> list[str]:
+    control_lines = control.splitlines(keepends=True)
+    asked_lines = asked.splitlines(keepends=True)
+    prefix = 0
+    limit = min(len(control_lines), len(asked_lines))
+    while prefix < limit and control_lines[prefix] == asked_lines[prefix]:
+        prefix += 1
+    suffix = 0
+    remaining = limit - prefix
+    while (
+        suffix < remaining
+        and control_lines[len(control_lines) - 1 - suffix]
+        == asked_lines[len(asked_lines) - 1 - suffix]
+    ):
+        suffix += 1
+    assert prefix + suffix == len(control_lines)
+    assert "".join([*asked_lines[:prefix], *asked_lines[len(asked_lines) - suffix :]]) == control
+    return asked_lines[prefix : len(asked_lines) - suffix]
+
+
+def _parse_html_question_block(fragment: str) -> tuple[list[str], list[tuple[str, str]]]:
+    from html.parser import HTMLParser
+
+    class _BlockParser(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.in_p = False
+            self.in_a = False
+            self.current_p: list[str] = []
+            self.current_href = ""
+            self.current_a: list[str] = []
+            self.paragraphs: list[str] = []
+            self.links: list[tuple[str, str]] = []
+            self.outside_text: list[str] = []
+            self.unexpected_tags: list[str] = []
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag == "p":
+                self.in_p = True
+                self.current_p = []
+            elif tag == "a":
+                self.in_a = True
+                self.current_a = []
+                self.current_href = dict(attrs).get("href") or ""
+            else:
+                self.unexpected_tags.append(tag)
+
+        def handle_endtag(self, tag: str) -> None:
+            if tag == "p":
+                self.in_p = False
+                self.paragraphs.append("".join(self.current_p))
+            elif tag == "a":
+                self.in_a = False
+                self.links.append((self.current_href, "".join(self.current_a)))
+
+        def handle_data(self, data: str) -> None:
+            if self.in_a:
+                self.current_a.append(data)
+            if self.in_p:
+                self.current_p.append(data)
+            elif data.strip():
+                self.outside_text.append(data)
+
+    parser = _BlockParser()
+    parser.feed(fragment)
+    parser.close()
+    assert parser.unexpected_tags == []
+    assert parser.outside_text == []
+    return parser.paragraphs, parser.links
+
+
+def _comparable_mime_headers(message: Any) -> list[tuple[str, str]]:
+    mime = message.message()
+    return [
+        (name.lower(), mime.get_content_type() if name.lower() == "content-type" else value)
+        for name, value in mime.items()
+        if name.lower() not in {"message-id", "date"}
+    ]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    stable_workbook: None,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    from html import unescape
+
+    from allauth.account.models import EmailAddress
+    from django.conf import settings
+    from django.contrib.auth.models import User
+    from django.core.mail import EmailMultiAlternatives
+
+    from pyracast.accounts.models import Membership
+    from pyracast.incidents.open_losses import OpenLossQuestionKind
+    from pyracast.incidents.operations import record_open_loss_answer
+    from pyracast.notifications.mail import render_message
+    from pyracast.notifications.models import RecipientRole
+    from pyracast.notifications.operations import AddressChoice, MemberChoice
+    from pyracast.plants.capacity import Row
+    from pyracast.plants.display_units import display_units_for
+    from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+    from tests.support.notifications import queue_forecast_slot, save_forecast_schedule
+
+    system, plant, _delivery, facts = method_email
+    zone = system.region.timezone
+    colleague = User.objects.create_user(username="viewer-mail", email="viewer-mail@example.com")
+    EmailAddress.objects.create(
+        user=colleague, email="viewer-mail@example.com", primary=True, verified=True
+    )
+    colleague_membership = Membership.objects.create(
+        tenant=system.tenant, user=colleague, role="viewer"
+    )
+    schedule = save_forecast_schedule(
+        system,
+        ["external-to@example.com", "external-cc@example.com", "external-bcc@example.com"],
+        include=True,
+        hidden=False,
+        address_roles=(
+            AddressChoice("external-to@example.com", RecipientRole.TO, frozenset()),
+            AddressChoice("external-cc@example.com", RecipientRole.CC, frozenset()),
+            AddressChoice("external-bcc@example.com", RecipientRole.BCC, frozenset()),
+        ),
+        member_roles=(
+            MemberChoice(
+                frozenset({colleague_membership.pk}),
+                "viewer-mail@example.com",
+                RecipientRole.CC,
+            ),
+        ),
+    )
+    schedule.language = language
+    schedule.save(update_fields=("language",))
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    dec_1 = date(2026, 12, 1)
+    dec_5 = date(2026, 12, 5)
+    dec_7 = date(2026, 12, 7)
+    dec_14 = date(2026, 12, 14)
+    send_at = local_day_bounds(dec_14, zone)[0] + timedelta(hours=10)
+    earliest_issue_at = send_at - timedelta(hours=25)
+    enrol_capacity(
+        plant,
+        system.admin,
+        earliest_issue_at - timedelta(hours=2),
+        (Row(1, HISTORY_FROM, 100, 130.48, 28),),
+    )
+    monkeypatch.setattr(timezone, "now", lambda: earliest_issue_at - timedelta(hours=1))
+
+    # Three open partial losses: 1 station since 1 Dec, 2 since 5 Dec, 122 MWp since 7 Dec.
+    # Insert out of chronological order to verify deterministic (starts_at, incident_id) sorting.
+    cap_loss = save_incident(
+        *scope,
+        kind="inverter",
+        title="Secret panel ceiling title",
+        notes="Secret panel technician note",
+        starts_at=local_day_bounds(dec_7, zone)[0],
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=122.0,
+    )
+    two_stations = save_incident(
+        *scope,
+        kind="inverter",
+        title="Secret pair title",
+        notes="Secret pair note",
+        starts_at=local_day_bounds(dec_5, zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[24, 27],
+        available_dc_mw=None,
+    )
+    one_station = save_incident(
+        *scope,
+        kind="inverter",
+        title="Secret single title",
+        notes="Secret single note",
+        starts_at=local_day_bounds(dec_1, zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[23],
+        available_dc_mw=None,
+    )
+    tomorrow_day = dec_14 + timedelta(days=1)
+    _pin_issue_with_losses(
+        issue(facts, dec_14, earliest_issue_at, 55),
+        zone,
+        one_station,
+        two_stations,
+        cap_loss,
+    )
+    _pin_issue_with_losses(
+        issue(facts, tomorrow_day, send_at - timedelta(hours=1), 70),
+        zone,
+        one_station,
+        two_stations,
+        cap_loss,
+    )
+
+    # Deliver via real queue to mixed To/Cc/Bcc external + internal recipients: one body, one send.
+    day_offset = (dec_14 - TODAY).days
+    asked_delivery = queue_forecast_slot(schedule, day_offset)
+    assert process_notification(asked_delivery.pk, send_at)
+    assert len(mail.outbox) == 1
+    asked_sent = mail.outbox[0]
+    assert isinstance(asked_sent, EmailMultiAlternatives)
+    assert "external-to@example.com" in asked_sent.to
+    assert "external-cc@example.com" in asked_sent.cc
+    assert "external-bcc@example.com" in asked_sent.bcc
+    assert "viewer-mail@example.com" in asked_sent.cc
+    asked_delivery.refresh_from_db()
+    assert asked_delivery.prepared_message is not None
+    asked_context = cast(dict[str, Any], asked_delivery.prepared_message["report_context"])
+    stored_losses = cast(list[dict[str, Any]], asked_context["open_losses"])
+    assert stored_losses == [
+        {
+            "effect": "stations_out",
+            "since": "2026-12-01",
+            "question": "still_so",
+            "panels_mwp": None,
+            "stations_out_count": 1,
+        },
+        {
+            "effect": "stations_out",
+            "since": "2026-12-05",
+            "question": "still_so",
+            "panels_mwp": None,
+            "stations_out_count": 2,
+        },
+        {
+            "effect": "reduced_capacity",
+            "since": "2026-12-07",
+            "question": "still_so",
+            "panels_mwp": 122.0,
+            "stations_out_count": None,
+        },
+    ]
+    for prompt_row in stored_losses:
+        assert set(prompt_row) == {
+            "effect",
+            "since",
+            "question",
+            "panels_mwp",
+            "stations_out_count",
+        }
+
+    # Control: the exact same delivery with all three losses answered (resting) just before mail.
+    NotificationDelivery.objects.filter(pk=asked_delivery.pk).delete()
+    monkeypatch.setattr(timezone, "now", lambda: send_at - timedelta(minutes=5))
+    for record in (one_station, two_stations, cap_loss):
+        record_open_loss_answer(
+            *scope,
+            incident_id=record.pk,
+            expected_revision=1,
+            question=OpenLossQuestionKind.STILL_SO,
+            previous_answer_id=None,
+        )
+    mail.outbox.clear()
+    control_delivery = queue_forecast_slot(schedule, day_offset)
+    assert process_notification(control_delivery.pk, send_at)
+    assert len(mail.outbox) == 1
+    control_sent = mail.outbox[0]
+    assert isinstance(control_sent, EmailMultiAlternatives)
+    control_delivery.refresh_from_db()
+    assert control_delivery.prepared_message is not None
+    assert control_delivery.prepared_message["report_context"]["open_losses"] == []
+
+    # Privacy by difference: equal subject, headers (apart from Message-ID/Date/boundary),
+    # recipient lists, and workbook; text and HTML differ ONLY by the question block + Outages link.
+    assert str(asked_sent.subject) == str(control_sent.subject)
+    assert asked_sent.from_email == control_sent.from_email
+    assert asked_sent.to == control_sent.to
+    assert asked_sent.cc == control_sent.cc
+    assert asked_sent.bcc == control_sent.bcc
+    assert _comparable_mime_headers(asked_sent) == _comparable_mime_headers(control_sent)
+    assert len(asked_sent.attachments) == 1
+    assert asked_sent.attachments == control_sent.attachments
+
+    link = (
+        f"{settings.PYRACAST_PUBLIC_ORIGIN}"
+        f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/"
+    )
+    expected_by_language: dict[str, tuple[list[str], str, str]] = {
+        "en": (
+            [
+                "1 inverter station out since 1 Dec 2026. Still out?",
+                "2 inverter stations out since 5 Dec 2026. Still out?",
+                "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?",
+            ],
+            "Update outages in Pyracast",
+            "Assumes: 25 of 28 inverter stations and 116.5 MWp of panel capacity",
+        ),
+        "tr": (
+            [
+                (
+                    "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu devre d\u0131ş\u0131. "
+                    "Hâlâ devre d\u0131ş\u0131 m\u0131?"
+                ),
+                (
+                    "5 Aral\u0131k 2026 tarihinden beri 2 inverter istasyonu devre d\u0131ş\u0131. "
+                    "Hâlâ devre d\u0131ş\u0131 m\u0131?"
+                ),
+                (
+                    "7 Aral\u0131k 2026 tarihinden beri devredeki panel gücü 122 MWp olarak "
+                    "kay\u0131tl\u0131. Hâlâ böyle mi?"
+                ),
+            ],
+            "Kesintileri Pyracast'te güncelle",
+            "Varsay\u0131m: 28 inverter istasyonundan 25 tanesi ve 116,5 MWp panel gücü devrede",
+        ),
+    }
+    expected_lines, outages_label, assumes_snippet = expected_by_language[language]
+    expected_html_lines = [
+        line.replace("1 Dec 2026", "1\xa0Dec\xa02026")
+        .replace("5 Dec 2026", "5\xa0Dec\xa02026")
+        .replace("7 Dec 2026", "7\xa0Dec\xa02026")
+        .replace("1 Aral\u0131k 2026", "1\xa0Aral\u0131k\xa02026")
+        .replace("5 Aral\u0131k 2026", "5\xa0Aral\u0131k\xa02026")
+        .replace("7 Aral\u0131k 2026", "7\xa0Aral\u0131k\xa02026")
+        .replace("122 MWp", "122\xa0MWp")
+        for line in expected_lines
+    ]
+
+    asked_body = str(asked_sent.body)
+    control_body = str(control_sent.body)
+    asked_html = str(asked_sent.alternatives[0][0])
+    control_html = str(control_sent.alternatives[0][0])
+    assert "\xa0" not in asked_body
+    assert assumes_snippet in asked_body
+    assert "/outages/" not in control_body
+    assert "/outages/" not in control_html
+    assert asked_body.count(link) == 1
+    assert asked_html.count(link) == 1
+
+    inserted_text = [
+        row.removesuffix("\n") for row in _extract_single_inserted_lines(control_body, asked_body)
+    ]
+    assert inserted_text == [*expected_lines, f"{outages_label}:", link, ""]
+
+    inserted_html = "".join(_extract_single_inserted_lines(control_html, asked_html))
+    html_paragraphs, html_links = _parse_html_question_block(inserted_html)
+    assert html_paragraphs == [*expected_html_lines, outages_label]
+    assert html_links == [(link, outages_label)]
+
+    # Private incident metadata never appears in subject, headers, text, HTML, or workbook.
+    header_text = "\n".join(
+        f"{name}: {value}" for name, value in _comparable_mime_headers(asked_sent)
+    )
+    workbook_cells = sheet_text(attached_sheet(asked_sent))
+    private_values = (
+        "Secret panel ceiling title",
+        "Secret panel technician note",
+        "Secret pair title",
+        "Secret pair note",
+        "Secret single title",
+        "Secret single note",
+        system.member.username,
+        system.member.email,
+        f"outages/{one_station.pk}",
+        f"outages/{two_stations.pk}",
+        f"outages/{cap_loss.pk}",
+    )
+    for surface in (str(asked_sent.subject), header_text, asked_body, asked_html, workbook_cells):
+        for secret in private_values:
+            assert secret not in surface
+
+    # Verify single-loss wording (both kinds) in normal forecast, no-forecast, and kWp units.
+    single_station_prompt = [
+        {
+            "effect": "stations_out",
+            "since": "2026-12-01",
+            "question": "still_so",
+            "panels_mwp": None,
+            "stations_out_count": 1,
+        }
+    ]
+    single_panel_prompt = [
+        {
+            "effect": "reduced_capacity",
+            "since": "2026-12-07",
+            "question": "still_so",
+            "panels_mwp": 0.4505,
+            "stations_out_count": None,
+        }
+    ]
+    no_forecast_context = {
+        **asked_context,
+        "days": [
+            {**row, "normal": None, "outage": None, "assumed_state": None}
+            for row in cast(list[dict[str, Any]], asked_context["days"])
+        ],
+    }
+    kwp_units = display_units_for(0.5, "unlicensed").as_dict()
+    station_line, kwp_line = {
+        "en": (
+            "1 inverter station out since 1 Dec 2026. Still out?",
+            "Panel capacity in service is recorded as 450.5 kWp since 7 Dec 2026. Still so?",
+        ),
+        "tr": (
+            (
+                "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu devre d\u0131ş\u0131. "
+                "Hâlâ devre d\u0131ş\u0131 m\u0131?"
+            ),
+            (
+                "7 Aral\u0131k 2026 tarihinden beri devredeki panel gücü 450,5 kWp olarak "
+                "kay\u0131tl\u0131. Hâlâ böyle mi?"
+            ),
+        ),
+    }[language]
+    for base_ctx in (asked_context, no_forecast_context):
+        msg_st = render_message(
+            control_delivery,
+            {**base_ctx, "open_losses": single_station_prompt},
+            prepared_at=send_at,
+            stale=False,
+        )
+        assert station_line in str(msg_st.body)
+        msg_kw = render_message(
+            control_delivery,
+            {**base_ctx, "open_losses": single_panel_prompt, "display_units": kwp_units},
+            prepared_at=send_at,
+            stale=False,
+        )
+        assert kwp_line in str(msg_kw.body)
+        assert f"450{'.' if language == 'en' else ','}5\xa0kWp" in unescape(
+            str(msg_kw.alternatives[0][0])
+        )
+
+
+def test_loss_recorded_after_morning_issue_follows_decision_while_assumes_follows_issue(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.incidents.open_losses import OpenLossQuestionKind, open_loss_states_for_incidents
+    from pyracast.incidents.operations import record_open_loss_answer
+    from pyracast.plants.capacity import Row
+    from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+    from tests.support.notifications import queue_forecast_slot
+
+    system, plant, delivery, facts = method_email
+    zone = system.region.timezone
+    earliest_issue_at = MORNING - timedelta(days=1)
+    enrol_capacity(
+        plant,
+        system.admin,
+        earliest_issue_at - timedelta(hours=2),
+        (Row(1, HISTORY_FROM, 100, 130.48, 28),),
+    )
+    # Morning issues are issued before the loss is recorded, so they assume the whole plant.
+    _pin_issue_with_losses(issue(facts, TODAY, earliest_issue_at, 55), zone)
+    _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone)
+
+    # Loss is recorded after the morning issue (08:40) and before the 10:00 mail.
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
+    late_loss = save_incident(
+        *scope,
+        kind="inverter",
+        title="Late panel loss",
+        notes="",
+        starts_at=local_day_bounds(TODAY - timedelta(days=2), zone)[0],
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=122.0,
+    )
+
+    decision_before = open_loss_states_for_incidents(plant, [late_loss], SLOT)[late_loss.pk]
+    assert decision_before.kind == OpenLossQuestionKind.STILL_SO
+    assert process_notification(delivery.pk, SLOT)
+    (asked_msg,) = mail.outbox
+    whole_assumes = (
+        "Assumes: whole plant in service (28 inverter stations, 130.48 MWp of panel capacity) "
+        "since 1 Nov 2025"
+    )
+    expected_question = (
+        "Panel capacity in service is recorded as 122 MWp since 8 Nov 2026. Still so?"
+    )
+    assert str(asked_msg.body).count(whole_assumes) == 2
+    assert expected_question in str(asked_msg.body)
+    assert "/outages/" in str(asked_msg.body)
+
+    # Answering the late-recorded loss right before the mail rests the question while Assumes
+    # continues to follow the morning issue.
+    NotificationDelivery.objects.filter(pk=delivery.pk).delete()
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=5))
+    record_open_loss_answer(
+        *scope,
+        incident_id=late_loss.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    decision_after = open_loss_states_for_incidents(plant, [late_loss], SLOT)[late_loss.pk]
+    assert decision_after.kind is None
+    mail.outbox.clear()
+    resting_delivery = queue_forecast_slot(delivery.schedule, 0)
+    assert process_notification(resting_delivery.pk, SLOT)
+    (resting_msg,) = mail.outbox
+    assert str(resting_msg.body).count(whole_assumes) == 2
+    assert expected_question not in str(resting_msg.body)
+    assert "/outages/" not in str(resting_msg.body)
+
+
+def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eight(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from allauth.account.models import EmailAddress
+    from django.core.management import call_command
+
+    from pyracast.incidents.open_losses import OpenLossQuestionKind
+    from pyracast.incidents.operations import record_open_loss_answer
+    from pyracast.notifications.preparation import compose
+    from pyracast.plants.capacity import Row
+    from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+
+    system, plant, delivery, _facts = method_email
+    zone = system.region.timezone
+    enrol_capacity(
+        plant,
+        system.admin,
+        SLOT - timedelta(hours=2),
+        (Row(1, HISTORY_FROM, 100, 130.48, 28),),
+    )
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    day_d = date(2026, 12, 14)
+    before_answer = local_day_bounds(day_d, zone)[0] + timedelta(hours=8, minutes=58)
+    answered_at = local_day_bounds(day_d, zone)[0] + timedelta(hours=8, minutes=59)
+    composed_at = local_day_bounds(day_d, zone)[0] + timedelta(hours=9, minutes=0)
+    monkeypatch.setattr(timezone, "now", lambda: before_answer - timedelta(hours=1))
+    kept_loss = save_incident(
+        *scope,
+        kind="inverter",
+        title="Station loss",
+        notes="",
+        starts_at=local_day_bounds(date(2026, 12, 1), zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    answered_loss = save_incident(
+        *scope,
+        kind="inverter",
+        title="Panel loss",
+        notes="",
+        starts_at=local_day_bounds(date(2026, 12, 7), zone)[0],
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=122.0,
+    )
+
+    # Answer at 08:59 -> 09:00 omits answered_loss while 08:58 still includes both.
+    monkeypatch.setattr(timezone, "now", lambda: answered_at)
+    record_open_loss_answer(
+        *scope,
+        incident_id=answered_loss.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    assert len(cast(list[Any], compose(delivery, before_answer).context["open_losses"])) == 2
+    after_answer = cast(list[dict[str, Any]], compose(delivery, composed_at).context["open_losses"])
+    assert len(after_answer) == 1
+    assert after_answer[0]["effect"] == "stations_out"
+
+    # Metadata-only edit keeps the hold through D+6; day 8 (D+7 00:00 plant time) restores it.
+    monkeypatch.setattr(timezone, "now", lambda: composed_at + timedelta(hours=1))
+    save_incident(
+        *scope,
+        incident_id=answered_loss.pk,
+        expected_revision=1,
+        kind="inverter",
+        title="Panel loss",
+        notes="Edited note only",
+        starts_at=local_day_bounds(date(2026, 12, 7), zone)[0],
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=122.0,
+    )
+    day_7_end = local_day_bounds(day_d + timedelta(days=6), zone)[1] - timedelta(minutes=1)
+    day_8_start = local_day_bounds(day_d + timedelta(days=7), zone)[0]
+    assert len(cast(list[Any], compose(delivery, day_7_end).context["open_losses"])) == 1
+    assert len(cast(list[Any], compose(delivery, day_8_start).context["open_losses"])) == 2
+
+    # Historical preview_forecast_email --at reflects as-of state before vs after answered_at.
+    address = "operator-preview@example.com"
+    EmailAddress.objects.create(user=system.admin, email=address, primary=True, verified=True)
+    monkeypatch.setattr(timezone, "now", lambda: composed_at + timedelta(hours=2))
+    call_command(
+        "preview_forecast_email",
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--to",
+        address,
+        "--at",
+        (before_answer - timedelta(minutes=20)).isoformat(),
+    )
+    before_body = str(mail.outbox[-1].body)
+    assert (
+        "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?"
+        in before_body
+    )
+    call_command(
+        "preview_forecast_email",
+        "--username",
+        system.admin.username,
+        "--plant-id",
+        str(plant.pk),
+        "--to",
+        address,
+        "--at",
+        composed_at.isoformat(),
+    )
+    after_body = str(mail.outbox[-1].body)
+    assert "1 inverter station out since 1 Dec 2026. Still out?" in after_body
+    assert "122 MWp" not in after_body
+
+    # Loss-state edit breaks the hold immediately.
+    monkeypatch.setattr(timezone, "now", lambda: composed_at + timedelta(hours=3))
+    save_incident(
+        *scope,
+        incident_id=answered_loss.pk,
+        expected_revision=2,
+        kind="inverter",
+        title="Panel loss",
+        notes="Edited note only",
+        starts_at=local_day_bounds(date(2026, 12, 7), zone)[0],
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=118.0,
+    )
+    reopened = cast(
+        list[dict[str, Any]],
+        compose(delivery, composed_at + timedelta(hours=4)).context["open_losses"],
+    )
+    assert len(reopened) == 2
+    assert kept_loss.pk != answered_loss.pk
+
+
+def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.core.mail import EmailMessage, EmailMultiAlternatives
+
+    from pyracast.incidents.open_losses import OpenLossQuestionKind
+    from pyracast.incidents.operations import finish_incident, record_open_loss_answer
+    from pyracast.mail.errors import NotSentError
+    from pyracast.notifications.preparation import prepare_delivery
+    from pyracast.plants.capacity import Row
+    from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+    from tests.support.notification_transmission import replying
+    from tests.support.notifications import queue_forecast_slot
+
+    system, plant, delivery, facts = method_email
+    zone = system.region.timezone
+    enrol_capacity(
+        plant,
+        system.admin,
+        SLOT - timedelta(hours=2),
+        (Row(1, HISTORY_FROM, 100, 130.48, 28),),
+    )
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    start_day = TODAY - timedelta(days=2)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
+    # Two station losses with identical count (1) and identical start day to prove multiset removal.
+    first_station = save_incident(
+        *scope,
+        kind="inverter",
+        title="Station 17",
+        notes="",
+        starts_at=local_day_bounds(start_day, zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[17],
+        available_dc_mw=None,
+    )
+    second_station = save_incident(
+        *scope,
+        kind="inverter",
+        title="Station 18",
+        notes="",
+        starts_at=local_day_bounds(start_day, zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[18],
+        available_dc_mw=None,
+    )
+    _pin_issue_with_losses(issue(facts, TODAY, MORNING - timedelta(days=1), 55), zone)
+    _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone)
+
+    # Attempt 1 fails transiently after freezing at SLOT; Attempt 2 fails transiently after
+    # reaching the addition-only refresh through a real retry claim that clears transmit_started_at.
+    seen: list[EmailMessage] = []
+
+    def fail_first_two(message: EmailMessage) -> None:
+        seen.append(message)
+        if len(seen) <= 2:
+            raise NotSentError
+
+    with replying(fail_first_two):
+        assert not process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "retry"
+    assert delivery.transmit_started_at is not None
+    frozen = delivery.prepared_message
+    assert frozen is not None
+    frozen_subject = frozen["subject"]
+    frozen_body = frozen["body"]
+    frozen_html = frozen["html"]
+    frozen_attachment_name = frozen["attachment_name"]
+    frozen_attachment_base64 = frozen["attachment_base64"]
+    frozen_days = frozen["report_context"]["days"]
+    frozen_resolution = frozen["report_context"]["resolution_minutes"]
+    frozen_prepared_at = delivery.prepared_at
+    frozen_method_issue_id = delivery.method_issue_id
+    frozen_today_issue_id = delivery.today_issue_id
+    station_line = "1 inverter station out since 8 Nov 2026. Still out?"
+    assert frozen_body.count(station_line) == 2
+
+    # Variant D (removal-only): adding a new open loss after freeze reaches _refresh_open_losses
+    # through a real retry claim (which clears transmit_started_at) and leaves both transmitted
+    # bodies and stored payload byte-identical to the freeze before any answer.
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=2))
+    added_after_freeze = save_incident(
+        *scope,
+        kind="inverter",
+        title="Added after freeze",
+        notes="",
+        starts_at=local_day_bounds(TODAY - timedelta(days=1), zone)[0],
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=110.0,
+    )
+    retry_add_at = max(delivery.available_at, SLOT + timedelta(minutes=3))
+    with (
+        CaptureQueriesContext(connection) as refresh_queries,
+        replying(fail_first_two),
+    ):
+        assert not process_notification(delivery.pk, retry_add_at)
+    assert any('"incidents_incidentrevision"' in query["sql"] for query in refresh_queries)
+    delivery.refresh_from_db()
+    assert delivery.status == "retry"
+    assert delivery.prepared_message == frozen
+    assert len(seen) == 2
+    addition_attempt = seen[1]
+    assert isinstance(addition_attempt, EmailMultiAlternatives)
+    assert str(addition_attempt.subject) == frozen_subject
+    assert str(addition_attempt.body) == frozen_body
+    assert str(addition_attempt.alternatives[0][0]) == frozen_html
+    assert addition_attempt.attachments == seen[0].attachments
+    assert "110 MWp" not in str(addition_attempt.body)
+
+    # Variant C + Variant D + E1: answer ONE of the two identical station losses, ALSO rename the
+    # workspace, add a second daily slot (would change live edition), and move preparation_deadline
+    # past scheduled_for + PREPARATION_GRACE (would make live due_line non-empty).
+    monkeypatch.setattr(timezone, "now", lambda: retry_add_at + timedelta(minutes=1))
+    record_open_loss_answer(
+        *scope,
+        incident_id=first_station.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    system.tenant.name = "Renamed Workspace After Freeze"
+    system.tenant.save(update_fields=("name",))
+    delivery.schedule.times = ["10:00", "14:00"]
+    delivery.schedule.save(update_fields=("times",))
+    delivery.preparation_deadline = SLOT + timedelta(minutes=30)
+    delivery.save(update_fields=("preparation_deadline",))
+
+    retry_at = max(delivery.available_at, retry_add_at + timedelta(minutes=2))
+    with replying(lambda msg: seen.append(msg)):
+        assert process_notification(delivery.pk, retry_at)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    sent = seen[-1]
+    assert isinstance(sent, EmailMultiAlternatives)
+    sent_html = str(sent.alternatives[0][0])
+    assert sent.subject == frozen_subject
+    assert f"<title>{frozen_subject}</title>" in sent_html
+    assert "(10:00 edition)" not in sent_html
+    assert "Renamed Workspace After Freeze" not in sent.body
+    assert "Renamed Workspace After Freeze" not in sent_html
+    assert "Forecast email of Electrical plant in Tenant." in sent.body
+    assert "This email was due at" not in sent.body
+    assert "This email was due at" not in sent_html
+    assert sent.body.count(station_line) == 1
+    assert "110 MWp" not in sent.body
+    assert "/outages/" in sent.body
+    assert delivery.prepared_message is not None
+    assert delivery.prepared_message["attachment_name"] == frozen_attachment_name
+    assert delivery.prepared_message["attachment_base64"] == frozen_attachment_base64
+    assert delivery.prepared_message["report_context"]["days"] == frozen_days
+    assert delivery.prepared_message["report_context"]["resolution_minutes"] == frozen_resolution
+    assert delivery.prepared_at == frozen_prepared_at
+    assert delivery.method_issue_id == frozen_method_issue_id
+    assert delivery.today_issue_id == frozen_today_issue_id
+
+    # Sent delivery stays untouched if prepare_delivery runs again after closing all losses.
+    sent_payload = delivery.prepared_message
+    monkeypatch.setattr(timezone, "now", lambda: retry_at + timedelta(minutes=1))
+    finish_incident(
+        *scope,
+        incident_id=second_station.pk,
+        expected_revision=1,
+        ends_at=local_day_bounds(TODAY, zone)[0],
+    )
+    prepare_delivery(delivery, retry_at + timedelta(minutes=2))
+    delivery.refresh_from_db()
+    assert delivery.prepared_message == sent_payload
+
+    # Variant B + late-at-freeze E1 + normal no-forecast: freeze a late no-forecast delivery with
+    # added_after_freeze open, then close it; retry drops the prompt and Outages link while
+    # preserving the frozen due_line and frozen subject.
+    next_delivery = queue_forecast_slot(delivery.schedule, 2)
+    next_slot = next_delivery.scheduled_for
+    next_delivery.preparation_deadline = next_slot + timedelta(minutes=30)
+    next_delivery.save(update_fields=("preparation_deadline",))
+    prepare_delivery(next_delivery, next_slot + timedelta(minutes=1))
+    next_delivery.refresh_from_db()
+    assert next_delivery.prepared_message is not None
+    assert "110 MWp" in next_delivery.prepared_message["body"]
+    assert "This email was due at 10:00 (UTC+3)." in next_delivery.prepared_message["body"]
+    assert "attachment_base64" not in next_delivery.prepared_message
+    monkeypatch.setattr(timezone, "now", lambda: next_slot + timedelta(minutes=2))
+    finish_incident(
+        *scope,
+        incident_id=added_after_freeze.pk,
+        expected_revision=1,
+        ends_at=local_day_bounds(TODAY, zone)[0],
+    )
+    assert process_notification(next_delivery.pk, next_slot + timedelta(minutes=3))
+    (late_msg,) = mail.outbox
+    assert isinstance(late_msg, EmailMultiAlternatives)
+    assert "110 MWp" not in str(late_msg.body)
+    assert "/outages/" not in str(late_msg.body)
+    assert "This email was due at 10:00 (UTC+3)." in str(late_msg.body)
+    assert "This email was due at 10:00 (UTC+3)." in str(late_msg.alternatives[0][0])
+    assert "This email contains no figures." in str(late_msg.body)
+
+
+def test_delivery_loaded_before_rename_keeps_agreeing_footer_across_preparation_and_refresh(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from html import unescape
+
+    from pyracast.accounts.models import Tenant
+    from pyracast.incidents.open_losses import OpenLossQuestionKind
+    from pyracast.incidents.operations import record_open_loss_answer
+    from pyracast.notifications.preparation import prepare_delivery
+    from pyracast.plants.capacity import Row
+    from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+
+    system, plant, delivery, facts = method_email
+    zone = system.region.timezone
+    earliest_issue_at = MORNING - timedelta(days=1)
+    enrol_capacity(
+        plant,
+        system.admin,
+        earliest_issue_at - timedelta(hours=2),
+        (Row(1, HISTORY_FROM, 100, 130.48, 28),),
+    )
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    monkeypatch.setattr(timezone, "now", lambda: earliest_issue_at - timedelta(hours=1))
+    loss = save_incident(
+        *scope,
+        kind="inverter",
+        title="Station outage",
+        notes="",
+        starts_at=local_day_bounds(TODAY - timedelta(days=2), zone)[0],
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[4],
+        available_dc_mw=None,
+    )
+    _pin_issue_with_losses(issue(facts, TODAY, earliest_issue_at, 55), zone, loss)
+    _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone, loss)
+
+    # Load delivery before the rename so delivery.schedule.region.tenant holds the pre-rename name.
+    loaded = NotificationDelivery.objects.select_related("schedule__region__tenant").get(
+        pk=delivery.pk
+    )
+    assert loaded.schedule.region.tenant.name == "Tenant"
+
+    # Rename workspace and plant after loading delivery, before preparing it.
+    Tenant.objects.filter(pk=system.tenant.pk).update(name="Renamed Workspace")
+    Plant.objects.filter(pk=plant.pk).update(name="Renamed Plant")
+
+    prepare_delivery(loaded, SLOT)
+    loaded.refresh_from_db()
+    frozen = loaded.prepared_message
+    assert frozen is not None
+    assert frozen["report_context"]["workspace_name"] == "Renamed Workspace"
+    assert frozen["report_context"]["plant_name"] == "Renamed Plant"
+    expected_footer = (
+        "Forecast email of Renamed Plant in Renamed Workspace. The workspace's administrators "
+        "manage who receives it."
+    )
+    frozen_text_footer = frozen["body"].split("\n--\n", 1)[1]
+    assert frozen_text_footer == expected_footer
+    assert f">{expected_footer}<" in unescape(frozen["html"])
+    assert "in Tenant." not in frozen["body"]
+    assert "in Tenant." not in unescape(frozen["html"])
+    assert len(frozen["report_context"]["open_losses"]) == 1
+
+    # Answer the loss and rename again; retry refresh drops the question and keeps the exact footer.
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=1))
+    record_open_loss_answer(
+        *scope,
+        incident_id=loss.pk,
+        expected_revision=1,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+    Tenant.objects.filter(pk=system.tenant.pk).update(name="Third Workspace")
+
+    prepare_delivery(loaded, SLOT + timedelta(minutes=2))
+    loaded.refresh_from_db()
+    refreshed = loaded.prepared_message
+    assert refreshed is not None
+    assert refreshed["report_context"]["open_losses"] == []
+    assert refreshed["body"].split("\n--\n", 1)[1] == frozen_text_footer
+    assert (
+        refreshed["html"].rsplit('<p class="mail-muted mail-rule"', 1)[1]
+        == (frozen["html"].rsplit('<p class="mail-muted mail-rule"', 1)[1])
+    )

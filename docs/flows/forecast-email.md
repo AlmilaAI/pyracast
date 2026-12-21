@@ -43,16 +43,19 @@ Daily recipients and timing (`src/pyracast/notifications/`).
 - Subject and body, including fallback, name plant and workspace. They add the plant number only
   for duplicate shortened subject names within the workspace, ignoring case and binned plants.
   Attachment filenames and workbooks retain both numbers to distinguish identically named workspaces.
-- Each day describes the assumed state before full outages and the issue's recorded capacity,
-  limit, meter point and history. Spreadsheets combine identical notes but separate different
-  history dates. Each open partial loss type known at composition gets one return reminder,
-  even without a forecast. External recipients see no record details. One Outages link requires
-  ordinary sign-in and access. Damaged evidence logs a fault and omits affected text. Composition follows the
-  plant's `forecast_interval_minutes` (falling back to `60` per day), freezes it in
-  `prepared_message["report_context"]`, adds a single-sheet `15-minute values` section listing only quarter
-  days with a matching attachment line, and notes incomplete days as missing for part of the day.
-- Prepared content is frozen for retries. A retry that is overdue, or in a later morning than its freeze,
-  discards it and composes again.
+- Each day states the assumed state before full outages and the issue's recorded capacity, limit,
+  meter point and history; spreadsheets combine identical notes and split differing history dates.
+  Each active open partial loss whose question is not resting gets one record-true prompt (even
+  without a forecast), without titles, notes or station numbers, and one sign-in Outages link.
+  Damaged evidence logs a fault and omits affected text; other non-database open-loss failures on
+  first preparation log `notification_open_loss_prompt_failed` and omit prompts and link.
+  Composition follows `forecast_interval_minutes` (default `60`), freezes it in
+  `prepared_message["report_context"]`, adds `15-minute values` for quarter days with a matching
+  attachment line, and notes incomplete days.
+- Prepared content freezes for retries. Retry refresh only drops questions answered or closed since
+  the freeze, keeping frozen subject, footer, due line and attachment; any non-database failure logs
+  `notification_open_loss_refresh_failed` and sends the frozen mail unchanged. An overdue retry, or
+  one in a later morning, discards the freeze and composes again.
 - An attempt is counted and committed before the email is composed, so an email that kills its worker
   while composing still ends failed instead of coming back forever; only a wait for the morning forecast
   spends none.

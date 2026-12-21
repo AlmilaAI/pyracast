@@ -27,12 +27,15 @@ def reminder_headers(language: str) -> dict[str, str]:
     }
 
 
-def reminder_footer(delivery: NotificationDelivery, plant: str) -> str:
-    region = delivery.schedule.region
+def reminder_footer_for(workspace_name: str, plant_name: str) -> str:
     return _(
         "Forecast email of %(plant)s in %(workspace)s. The workspace's administrators manage "
         "who receives it."
-    ) % {"workspace": region.tenant.name, "plant": plant}
+    ) % {"workspace": workspace_name, "plant": plant_name}
+
+
+def reminder_footer(delivery: NotificationDelivery, plant: str) -> str:
+    return reminder_footer_for(delivery.schedule.region.tenant.name, plant)
 
 
 def due_line(delivery: NotificationDelivery) -> str:
@@ -45,9 +48,11 @@ def due_line(delivery: NotificationDelivery) -> str:
     }
 
 
-def forecast_mail(delivery: NotificationDelivery, plant: str) -> ForecastMail:
+def forecast_mail(
+    delivery: NotificationDelivery, *, workspace_name: str, plant_name: str
+) -> ForecastMail:
     return ForecastMail(
-        footer=reminder_footer(delivery, plant),
+        footer=reminder_footer_for(workspace_name, plant_name),
         plant_url=plant_url(delivery.schedule.region),
         outages_url=outages_url(delivery.schedule.region),
         edition=edition(delivery),

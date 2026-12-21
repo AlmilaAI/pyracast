@@ -197,19 +197,28 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
     delivery = scheduled(system, at)
     context = compose(delivery, at).context
     assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] == expected
-    assert context["open_losses"] == ["reduced_capacity"]
+    assert context["open_losses"] == [
+        {
+            "effect": "reduced_capacity",
+            "since": "2026-12-07",
+            "question": "still_so",
+            "panels_mwp": 122.0,
+            "stations_out_count": None,
+        }
+    ]
     for language, line, prompt in (
         (
             "en",
             "Assumes: 28 of 28 inverter stations and 122 MWp of panel capacity in service",
-            "A panel capacity loss is recorded as open. If full capacity is back in service, "
-            "record the return day in Pyracast.",
+            "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?",
         ),
         (
             "tr",
             "Varsay\u0131m: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü devrede",
-            "Aç\u0131k bir panel gücü kayb\u0131 kay\u0131tl\u0131. Tam güç yeniden devredeyse "
-            "dönüş gününü Pyracast'te kaydedin.",
+            (
+                "7 Aral\u0131k 2026 tarihinden beri devredeki panel gücü 122 MWp olarak "
+                "kay\u0131tl\u0131. Hâlâ böyle mi?"
+            ),
         ),
     ):
         delivery.language = language
@@ -217,7 +226,7 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         html = unescape(str(message.alternatives[0][0]))
         assert line in message.body.splitlines()
         assert f">{line}<" in html.replace("\xa0", " ")
-        for body in (message.body, html):
+        for body in (message.body, html.replace("\xa0", " ")):
             assert body.count(prompt) == 1
             assert body.count(f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/") == 1
 
@@ -496,10 +505,10 @@ def test_invalid_loss_period_effect_or_coverage_cannot_describe_a_forecast(
 
 
 def test_open_losses_need_an_unambiguous_composition_time() -> None:
-    from pyracast.incidents.evidence import open_partial_effects_known_at
+    from pyracast.incidents.open_losses import open_loss_prompts_known_at
 
     with pytest.raises(ValueError, match="aware"):
-        open_partial_effects_known_at(1, NOW.replace(tzinfo=None))
+        open_loss_prompts_known_at(1, NOW.replace(tzinfo=None), ZONE)
 
 
 def test_region_without_a_plant_has_no_assumption_or_outage_question(
