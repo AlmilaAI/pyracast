@@ -345,7 +345,7 @@ def test_a_day_under_outages_counts_as_without_hours_not_as_without_meter() -> N
 
 
 def test_the_decision_time_is_noon_in_istanbul_on_the_day_before() -> None:
-    from pyracast.plants.plan_source import day_ahead_decision_cutoff
+    from pyracast.method_forecasts.as_issued_reads import day_ahead_decision_cutoff
 
     assert day_ahead_decision_cutoff(date(2026, 12, 8)) == datetime(2026, 12, 7, 9, tzinfo=UTC)
 

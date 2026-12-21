@@ -233,17 +233,13 @@ def test_customer_answers_do_not_change_when_legacy_forecasts_are_stored(
     assert json.loads(before[0, 60])["outage_scenario"] is not None
     default_comp = json.loads(other_before["default_comparison"])
     full_perf = json.loads(other_before["performance"])
-    assert default_comp["matched_days"] == 0
-    assert default_comp["days"][0]["predicted_energy_mwh"] == 0.0
-    assert default_comp["days"][0]["measured_energy_mwh"] is not None
-    assert full_perf["matched_days"] == 0
+    assert default_comp["compared_days"] == 0
+    assert default_comp["days"][0]["reason"] == "full_outage"
+    assert all(h["forecast_energy_mwh"] == 0.0 for h in default_comp["days"][0]["hours"])
+    assert all(h["actual_energy_mwh"] is not None for h in default_comp["days"][0]["hours"])
+    assert full_perf["compared_days"] == 0
     assert (
-        sum(
-            1
-            for day in full_perf["days"]
-            if day["predicted_energy_mwh"] == 0.0 and day["measured_energy_mwh"] is not None
-        )
-        == 3
+        sum(1 for day in full_perf["days"] if day["reason"] == "full_outage" and day["hours"]) == 3
     )
 
     _seed_archives(read)
@@ -307,9 +303,9 @@ def test_legacy_forecasts_alone_leave_customer_figures_empty(
         comparison = read(
             "performance", start_date=local_day(-3).isoformat(), end_date=local_day(-1).isoformat()
         )
-        assert comparison["matched_days"] == 0
-        assert [(day["status"], day["reason"]) for day in comparison["days"]] == [
-            ("missing", "forecast_not_available")
+        assert comparison["compared_days"] == 0
+        assert [(day["compared_intervals"], day["reason"]) for day in comparison["days"]] == [
+            (0, "forecast_not_available")
         ] * 3
 
 
@@ -355,7 +351,7 @@ def test_a_saved_forecast_supplies_no_customer_figures(
     assert selected.status_code == 400, selected.content
     assert selected.json()["fields"]["forecast_id"] == "Choose one of this day's forecast times."
     assert all(day["total_mwh"] is None and day["rows"] == [] for day in days)
-    assert comparison["matched_days"] == 0
+    assert comparison["compared_days"] == 0
     assert comparison["days"][0]["reason"] == "forecast_not_available"
     assert "123.456" not in str((outlooks, selected.content, days, comparison))
 
@@ -375,14 +371,14 @@ def test_each_day_read_has_its_own_figure_states(series_reads: SeriesReads, endp
                 outlook["retrospective"] is not None,
             ) == (offset == -3, offset == -3, offset == -4), outlook["date"]
     else:
-        days, figure = (
-            (series_reads.read("days")["forecast"], "total_mwh")
-            if endpoint == "days"
-            else (_comparison(series_reads, -3, -1)["days"], "predicted_energy_mwh")
-        )
-        for day in days:
-            if day[figure] is not None:
-                assert day["issue"] is not None, day["date"]
+        if endpoint == "days":
+            for day in series_reads.read("days")["forecast"]:
+                if day["total_mwh"] is not None:
+                    assert day["issue"] is not None, day["date"]
+        else:
+            for day in _comparison(series_reads, -3, -1)["days"]:
+                if day["compared_intervals"] > 0:
+                    assert day["forecast_slot_at"] is not None, day["date"]
 
 
 def _assert_public_values(value: object) -> None:

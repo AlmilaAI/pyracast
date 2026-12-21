@@ -99,28 +99,22 @@ export function InForceLayout({
     const yesNo = (value: boolean) => t(value ? "yes" : "no");
     const equipmentLine = (
         {
-            present,
             in_licence: inLic,
             in_market_unit: inMkt,
         }: {
-            present: boolean | null;
             in_licence: boolean | null;
             in_market_unit: boolean | null;
         },
         extra: Array<string | false | null | undefined>,
     ): string =>
-        present === null
-            ? t("notKnownAssumedAbsent")
-            : !present
-              ? t("none")
-              : [
-                    t("present"),
-                    ...extra,
-                    inLic !== null && `${t("inLicence")}: ${yesNo(inLic)}`,
-                    inMkt !== null && `${t("inMarketUnit")}: ${yesNo(inMkt)}`,
-                ]
-                    .filter(Boolean)
-                    .join(" · ");
+        [
+            t("present"),
+            ...extra,
+            inLic !== null && `${t("inLicence")}: ${yesNo(inLic)}`,
+            inMkt !== null && `${t("inMarketUnit")}: ${yesNo(inMkt)}`,
+        ]
+            .filter(Boolean)
+            .join(" · ");
 
     const {
         power_mw: sp,
@@ -129,9 +123,9 @@ export function InForceLayout({
         charges_from_grid: sg,
     } = storage;
     const { kind: ok, power_mw: op } = other;
-    const equipmentRows: Array<[boolean | null, string, string]> = [
-        [
-            storage.present,
+    const equipmentRows: Array<[string, string]> = [];
+    if (storage.present === true) {
+        equipmentRows.push([
             t("storageOnSite"),
             equipmentLine(storage, [
                 sp !== null &&
@@ -141,17 +135,18 @@ export function InForceLayout({
                 sc !== null && t(`coupling.${sc}`),
                 sg !== null && `${t("chargesFromGrid")}: ${yesNo(sg)}`,
             ]),
-        ],
-        [
-            other.present,
+        ]);
+    }
+    if (other.present === true) {
+        equipmentRows.push([
             t("otherGenerationOnSite"),
             equipmentLine(other, [
                 ok && `${t("type")}: ${ok}`,
                 op !== null &&
                     `${t("power")}: ${format.recordedQuantityScaled(op, units.ac_power, units.scale)}`,
             ]),
-        ],
-    ];
+        ]);
+    }
 
     const arrayDetailRows = ({
         axis_azimuth: axis,
@@ -250,8 +245,8 @@ export function InForceLayout({
                         </dd>
                     </div>
                 )}
-                {equipmentRows.map(([wide, term, text]) => (
-                    <div key={term} className={wide ? wideCls : undefined}>
+                {equipmentRows.map(([term, text]) => (
+                    <div key={term} className={wideCls}>
                         <dt>{term}</dt>
                         <dd>{text}</dd>
                     </div>

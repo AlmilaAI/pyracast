@@ -202,13 +202,12 @@ export function PendingPlantSummary({
                 s.inverter_capacity_mw,
             );
         }
-        const limitNode = withAssumed(
-            lim == null ? t("notKnownYet") : formatPower(lim),
-            s.export_limit_mw,
-        );
-        if (s.export_limit_mw !== "assumed" && (isLicensed || isAllGrid))
-            rowValues.permitted_power = limitNode;
-        else rowValues.export_limit = limitNode;
+        if (lim != null) {
+            const limitNode = withAssumed(formatPower(lim), s.export_limit_mw);
+            if (s.export_limit_mw !== "assumed" && (isLicensed || isAllGrid))
+                rowValues.permitted_power = limitNode;
+            else rowValues.export_limit = limitNode;
+        }
         if (isOwnSite)
             rowValues.surplus = onboarding(
                 `surplusOption.${lim === 0 ? "no" : lim === null ? "not_sure" : "yes"}`,
@@ -306,42 +305,26 @@ export function PendingPlantSummary({
                 r.missing_field === "agreement_and_export_limit",
         );
 
-    const openSettings = (view?: "sales") =>
+    const openTech = () =>
         navigate(
-            routes.plant(
-                scope.tenant_id,
-                scope.region_id,
-                "settings",
-                view && { view },
-            ),
+            routes.plant(scope.tenant_id, scope.region_id, "settings", {
+                view: "configuration",
+            }),
         );
-    const openTech = () => openSettings();
-    const btn = (
-        labelText: string,
-        onClick: () => void,
-        cls = "text-button",
-        aria?: string,
-    ) => (
+    const settingsButton = (subject: string, action: string) => (
         <button
             type="button"
-            className={cls}
-            aria-label={aria}
-            onClick={onClick}
+            className="text-button"
+            aria-label={onboarding("actionSubject", { action, subject })}
+            onClick={openTech}
         >
-            {labelText}
+            {action}
         </button>
     );
-    const settingsButton = (subject: string, action: string) =>
-        btn(
-            action,
-            openTech,
-            undefined,
-            onboarding("actionSubject", { action, subject }),
-        );
 
     return (
         <div className="pending-plant-summary">
-            {reasons.length ? (
+            {reasons.length || (canManage && missingLimit) ? (
                 <Notice>
                     {reasons.map((item) => {
                         const text = formatForecastReason(
@@ -402,13 +385,21 @@ export function PendingPlantSummary({
                             </Fragment>
                         );
                     })}
+                    {canManage && missingLimit && (
+                        <p className="review-notice-row">
+                            <span>{t("missingExportLimit")}</span>
+                            {settingsButton(
+                                exportLimitLabel,
+                                onboarding("add"),
+                            )}
+                        </p>
+                    )}
                 </Notice>
-            ) : (
-                inReview && (
-                    <p className="fine review-footer">
-                        {onboarding("reviewFooter")}
-                    </p>
-                )
+            ) : null}
+            {!reasons.length && inReview && (
+                <p className="fine review-footer">
+                    {onboarding("reviewFooter")}
+                </p>
             )}
 
             <section className="panel">
@@ -422,37 +413,6 @@ export function PendingPlantSummary({
                     ))}
                 </dl>
             </section>
-
-            {canManage && (
-                <section className="panel">
-                    <h2>{t("completeRecordTitle")}</h2>
-                    <p>{t("completeRecordBody")}</p>
-                    {!reasons.length && inReview && (
-                        <p>{t("forecastsDoNotWait")}</p>
-                    )}
-                    {missingLimit && (
-                        <ul className="review-not-known-list">
-                            <li>
-                                <span className="review-value-row">
-                                    <span>{t("missingExportLimit")}</span>
-                                    {settingsButton(
-                                        exportLimitLabel,
-                                        onboarding("add"),
-                                    )}
-                                </span>
-                            </li>
-                        </ul>
-                    )}
-                    <div className="button-group">
-                        {btn(
-                            t("openSales"),
-                            () => openSettings("sales"),
-                            "button secondary",
-                        )}
-                        {btn(t("openTechnicalDetails"), openTech)}
-                    </div>
-                </section>
-            )}
         </div>
     );
 }

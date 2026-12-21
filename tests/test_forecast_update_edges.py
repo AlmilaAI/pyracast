@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
@@ -28,7 +29,6 @@ from pyracast.forecast_method.contract import (
     MethodOutput,
 )
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
-from pyracast.forecasts.selection import ForecastOption
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, WeatherFeed
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import OutageEffect, PlantIncident
@@ -86,7 +86,6 @@ from pyracast.method_forecasts.inputs import (
     has_complete_pre_exclusion_meter_pin,
     recorded_call,
 )
-from pyracast.method_forecasts.issue_basis import forecast_basis_by_key
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration import background as bg_mod
 from pyracast.orchestration.kinds import (
@@ -98,9 +97,8 @@ from pyracast.plants.capacity import Correct, Row, capacity_rows, latest_capacit
 from pyracast.plants.comparison_figure import comparison_figure, in_force_hourly_forecast
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.issue_choice import (
-    _outage_day_distance_inputs,
     chosen_days,
-    scored_outage_day_inputs,
+    scored_day_actuals,
 )
 from pyracast.plants.issued_forecasts import _version_summary_rows, issue_options
 from pyracast.plants.method_outlook import display_changed
@@ -1207,26 +1205,25 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
         day_clean,
         day,
         now=timezone.now(),
-        production=lambda _d: 200.0,
     )
     chosen_issue = picked[day].issue
     assert chosen_issue is not None
     assert chosen_issue.pk == issue2.pk
     comp = production_comparison(
         read.plant,
-        verify_plan_replays=lambda *_a, **_kw: {},
         start_date=day_clean,
         end_date=day,
     )
-    assert comp["days"][1]["forecast_id"] == issue2.pk
+    assert comp.days[1].forecast_slot_at == issue2.slot_at
 
-    # Direct scored_outage_day_inputs & _outage_day_distance_inputs edge branches.
-    opts = (
-        ForecastOption(issue1.pk, issue1.issued_at, True, 300.0),
-        ForecastOption(999_999_999, issue1.issued_at, True, 100.0),
-    )
+    # Direct scored_day_actuals edge branches.
     empty_prod = NativeProductionDay(day, (), None, False, ())
-    assert scored_outage_day_inputs(read.plant, empty_prod, opts, ())[1] is None
+    assert (
+        scored_day_actuals(
+            empty_prod, (), zone_name=read.system.region.timezone, resolution_minutes=60
+        )
+        == {}
+    )
 
     invalid_slot = NativeSlot(
         start + 9 * HOUR,
@@ -1240,7 +1237,12 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
         False,
         (invalid_slot,),
     )
-    assert scored_outage_day_inputs(read.plant, all_bad_prod, opts, ())[1] is None
+    assert (
+        scored_day_actuals(
+            all_bad_prod, (), zone_name=read.system.region.timezone, resolution_minutes=60
+        )
+        == {}
+    )
 
     valid_slot = NativeSlot(
         start + 9 * HOUR,
@@ -1250,47 +1252,39 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
     good_prod = NativeProductionDay(
         day, ((start + 9 * HOUR, start + 10 * HOUR),), 20.0, False, (valid_slot,)
     )
-    # Without preloaded_intervals -> loads issues & versions from DB, skips missing issue id.
-    scored_unpreloaded, prod_sum = scored_outage_day_inputs(read.plant, good_prod, opts, ())
-    assert prod_sum == pytest.approx(20.0)
-    assert len(scored_unpreloaded) == 2
-
-    # Non-list intervals & negative/missing forecast values -> total_mwh=None.
-    bad_preloaded = {
-        (issue1.pk, None): "not-a-list",
-        (999_999_999, None): [
-            {
-                "start": (start + 9 * HOUR).isoformat(),
-                "end": (start + 10 * HOUR).isoformat(),
-                "energy_mwh": -1.0,
-            }
-        ],
+    zone_name = read.system.region.timezone
+    k9 = ((start + 9 * HOUR).astimezone(UTC), (start + 10 * HOUR).astimezone(UTC))
+    assert scored_day_actuals(good_prod, (), zone_name=zone_name, resolution_minutes=60) == {
+        k9: Decimal("20.0")
     }
-    scored_bad, _ = scored_outage_day_inputs(
-        read.plant,
-        good_prod,
-        opts,
-        (),
-        preloaded_intervals=cast(Any, bad_preloaded),
+    assert (
+        scored_day_actuals(
+            good_prod,
+            ((start + 9 * HOUR, start + 10 * HOUR),),
+            zone_name=zone_name,
+            resolution_minutes=60,
+        )
+        == {}
     )
-    assert all(o.total_mwh is None for o in scored_bad)
+    assert scored_day_actuals(
+        good_prod,
+        (),
+        zone_name=zone_name,
+        resolution_minutes=60,
+        compatible_plan_intervals={k9},
+    ) == {k9: Decimal("20.0")}
+    # Non-overlapping compatible_plan_intervals falls back to all valid non-outage actuals.
+    k12 = ((start + 12 * HOUR).astimezone(UTC), (start + 13 * HOUR).astimezone(UTC))
+    assert scored_day_actuals(
+        good_prod,
+        (),
+        zone_name=zone_name,
+        resolution_minutes=60,
+        compatible_plan_intervals={k12},
+    ) == {k9: Decimal("20.0")}
 
-    with patch(
-        "pyracast.plants.issue_choice.native_production_days", side_effect=RuntimeError("boom")
-    ):
-        assert _outage_day_distance_inputs(read.plant, day, opts, (), timezone.now())[1] is None
-    with patch(
-        "pyracast.plants.issue_choice.native_production_days",
-        return_value=SimpleNamespace(days=()),
-    ):
-        assert _outage_day_distance_inputs(read.plant, day, opts, (), timezone.now())[1] is None
-
-    # 4. _version_summary_rows empty ids, forecast_basis_by_key missing/mismatched ids,
-    #    MethodIssueVersionAdmin.get_queryset, and _forecast_day unexpected DomainError re-raise.
+    # 4. _version_summary_rows empty ids, MethodIssueVersionAdmin.get_queryset, and _forecast_day.
     assert _version_summary_rows(read.plant.pk, [], timezone.now()) == {}
-    assert forecast_basis_by_key(read.plant.pk, [(999_999, None), (issue1.pk, 999_999)]) == {}
-    with patch("pyracast.method_forecasts.issue_basis.safe_forecast_basis", return_value=None):
-        assert forecast_basis_by_key(read.plant.pk, [(issue1.pk, None)]) == {}
 
     # Retrospective issue alongside live version on past day exercises _resolve_past_day_versions.
     read.retrospective(-1, timezone.now().time().replace(hour=6, minute=0, second=0, microsecond=0))
@@ -1352,9 +1346,7 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
         steps=today_issue.steps,
         stages=today_issue.stages,
     )
-    chosen_today = chosen_days(
-        read.plant, today, today, now=timezone.now(), production=lambda _d: None
-    )[today]
+    chosen_today = chosen_days(read.plant, today, today, now=timezone.now())[today]
     today_day_row = _forecast_day(
         read.plant, today, today, timezone.now(), chosen_today, None, None
     )

@@ -441,7 +441,6 @@
   "tests/test_pinned_image.py": 0.133,
   "tests/test_plain_addresses.py": 52.375,
   "tests/test_plan_comparison.py": 65.687,
-  "tests/test_plan_financial_scenario.py": 0.013,
   "tests/test_plan_link_continuity.py": 703.342,
   "tests/test_plan_link_races.py": 176.597,
   "tests/test_plant_api.py": 12.793,

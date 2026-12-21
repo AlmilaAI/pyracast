@@ -140,6 +140,7 @@ CUSTOMER_FIELDS = {
     "aggregated",
     "aggregator_code",
     "aggregator_name",
+    "all_provisional",
     "applied_observation_id",
     "applied_revision_id",
     "arrays",
@@ -150,7 +151,6 @@ CUSTOMER_FIELDS = {
     "assumed_state",
     "attention",
     "automatic",
-    "availability",
     "available_count",
     "available_dc_mw",
     "available_end_date",
@@ -184,6 +184,8 @@ CUSTOMER_FIELDS = {
     "closed_at",
     "code",
     "collected_at",
+    "compared_days",
+    "compared_intervals",
     "complete",
     "configuration",
     "configuration_id",
@@ -205,7 +207,6 @@ CUSTOMER_FIELDS = {
     "current",
     "current_configuration",
     "currency",
-    "daily_mae_mwh",
     "daily_reminder_limit",
     "damping_pct",
     "data_status",
@@ -282,8 +283,6 @@ CUSTOMER_FIELDS = {
     "ends_before",
     "energy",
     "entry",
-    "error_mwh",
-    "error_reduction_percent",
     "evaluated_at",
     "evidence_end",
     "evidence_start",
@@ -301,18 +300,15 @@ CUSTOMER_FIELDS = {
     "fetched_at",
     "fields",
     "file_name",
-    "financial_scenario",
     "first_date",
     "first_day",
     "forecast",
-    "forecast_calculated_at",
     "forecast_complete",
-    "forecast_configuration_assumed",
     "forecast_energy_mwh",
+    "forecast_error_average_mwh",
     "forecast_error_mwh",
-    "forecast_hourly_mae_mwh",
+    "forecast_error_total_mwh",
     "forecast_id",
-    "forecast_issued_at",
     "forecast_slot_at",
     "forecast_status",
     "forecast_time",
@@ -323,11 +319,7 @@ CUSTOMER_FIELDS = {
     "freshness",
     "has_usable_password",
     "hide_recipients",
-    "historical_assumed_days",
-    "historical_forecast_days",
     "hours",
-    "hourly_total_verdict",
-    "hourly_verdict",
     "id",
     "idempotency_key",
     "idle_seconds",
@@ -339,12 +331,10 @@ CUSTOMER_FIELDS = {
     "incident_revision_ids",
     "incident_title",
     "incidents",
-    "incompatible_plan_days",
     "include_workspace_members",
     "input_coverage_fraction",
     "input_coverage_seconds",
     "intervals",
-    "interval_mae_mw",
     "inverter_capacity_mw",
     "inverter_station_count",
     "invitation_id",
@@ -366,18 +356,12 @@ CUSTOMER_FIELDS = {
     "licence_power_mwe",
     "licence_power_mwm",
     "limit_mw",
-    "live_forecast_days",
     "longitude",
+    "lower_error",
     "marked",
     "market_code",
-    "matched_days",
-    "matched_hours",
-    "matched_intervals",
-    "margin_mwh",
     "mean_power_mw",
-    "measured_energy_mwh",
     "measurement_basis",
-    "measurement_basis_matches",
     "member_roles",
     "member_set",
     "members",
@@ -403,6 +387,7 @@ CUSTOMER_FIELDS = {
     "operation",
     "options",
     "organization_id",
+    "outage",
     "outage_scenario",
     "page",
     "parameters",
@@ -414,17 +399,8 @@ CUSTOMER_FIELDS = {
     "pending_review_count",
     "period_end",
     "period_start",
-    "plan_comparison",
-    "comparison_cutoff_at",
     "comparison_interval_minutes",
-    "closer",
-    "daily_verdict",
-    "plan_cost",
-    "plan_hourly_mae_mwh",
-    "plan_mode",
-    "plan_source",
     "planned_energy_mwh",
-    "planned_hours",
     "plans",
     "plans_enriched",
     "plans_recorded",
@@ -433,11 +409,9 @@ CUSTOMER_FIELDS = {
     "plant_id",
     "plant_name",
     "plants_at_recipient_limit",
-    "predicted_energy_mwh",
     "previous",
     "previous_answer_id",
     "other_basis_observations",
-    "priced_hours",
     "priority",
     "processed_through",
     "production",
@@ -451,21 +425,13 @@ CUSTOMER_FIELDS = {
     "provider_intervals",
     "provider_originals",
     "provisional",
-    "provisional_hours",
-    "compared_hour_days",
-    "compared_plan_days",
-    "equal_days",
-    "forecast_closer_days",
-    "forecast_daily_mae_mwh",
-    "forecast_hourly_error_sum_mwh",
-    "plan_closer_days",
-    "plan_daily_mae_mwh",
+    "plan_error_average_mwh",
     "plan_error_mwh",
-    "plan_hourly_error_sum_mwh",
+    "plan_error_total_mwh",
+    "plan_state",
     "provisional_production",
     "purchase_start",
     "purge_after",
-    "pyracast_cost",
     "quality",
     "quality_flags",
     "question",
@@ -499,7 +465,6 @@ CUSTOMER_FIELDS = {
     "rows",
     "rule",
     "same_metering_point",
-    "savings",
     "scheduled_for",
     "scheme",
     "scheme_addition",
@@ -777,8 +742,16 @@ def test_customer_schema_fields_are_an_allowlist() -> None:
         == set(original["required"])
         == {"starts_at", "ends_at", "energy_mwh", "quality", "source_kind", "provisional"}
     )
-    assert {"retrieved_at", "source_version"}.isdisjoint(
-        schemas["PlanComparisonDayOutput"]["properties"]
+    assert {
+        "PlanComparisonDayOutput",
+        "PlanComparisonOutput",
+        "PlanComparisonHourOutput",
+        "PlanCostOutput",
+        "PlanFinancialScenarioOutput",
+        "ComparisonVerdictOutput",
+    }.isdisjoint(schemas)
+    assert {"retrieved_at", "source_version", "forecast_basis", "plan_comparison"}.isdisjoint(
+        schemas["PerformanceDay"]["properties"]
     )
     assert {
         name for name, fields in schemas.items() if "collected_at" in fields.get("properties", {})
@@ -952,23 +925,14 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
         day = local_day(-1).isoformat()
         yield {"start_date": day, "end_date": day}
     elif route == COMPARISON_EXPORT_ROUTE or route.endswith("/performance/"):
-        for offset, mode, source in (
-            (-1, "live", "company"),
-            (-1, "automatic", "first_kgup"),
-            (-2, "automatic", "first_kgup"),
-            (-1, "historical", "company"),
-            (-1, "historical", "first_kgup"),
-        ):
+        for offset in (-1, -2):
             day = local_day(offset).isoformat()
-            query = {"start_date": day, "end_date": day, "plan_mode": mode}
-            if source:
-                query["plan_source"] = source
-            yield query
+            yield {"start_date": day, "end_date": day}
     else:
         yield {}
 
 
-def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[str]:
+def _workbook_strings(content: bytes, disposition: str) -> set[str]:
     header = Message()
     header["Content-Disposition"] = disposition
     filename = header.get_filename()
@@ -976,30 +940,25 @@ def _workbook_strings(content: bytes, disposition: str, automatic: bool) -> set[
     strings = {filename}
     workbook = load_workbook(BytesIO(content))
     try:
-        daily, hourly, *plan, basis = workbook.worksheets
-        assert basis.title in ("Forecast basis", "Tahmin temeli")
+        assert len(workbook.worksheets) == 2
+        daily, hourly = workbook.worksheets
+        assert daily.title in ("Days", "Günler")
+        assert hourly.title in ("Hours", "Saatler", "15 minutes", "15 dakika")
         strings.add(str(workbook.properties.title))
         assert daily.max_row > 1
         assert hourly.max_row > 1
-        assert len(plan) == (0 if automatic else 1)
-        if automatic:
-            no_comments = all(
-                cell.comment is None
-                for sheet in workbook.worksheets
-                for row in sheet.iter_rows()
-                for cell in row
-            )
-            assert no_comments
-        else:
-            assert plan[0].max_row > 1
+        assert all(
+            cell.comment is None
+            for sheet in workbook.worksheets
+            for row in sheet.iter_rows()
+            for cell in row
+        )
         for sheet in workbook.worksheets:
             strings.add(sheet.title)
             for row in sheet.iter_rows():
                 for cell in row:
                     if cell.value is not None:
                         strings.add(str(cell.value))
-                    if cell.comment is not None:
-                        strings.update((cell.comment.text, cell.comment.author))
     finally:
         workbook.close()
     return strings
@@ -1105,7 +1064,6 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                     strings = _workbook_strings(
                         response.content,
                         response.headers["Content-Disposition"],
-                        query["plan_mode"] == "automatic",
                     )
                     content, keys = "\n".join(strings), strings
                 else:
@@ -1117,9 +1075,10 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                         assert data["result"]["intervals"]
                     elif route.endswith("/performance/"):
                         [day] = data["days"]
-                        assert day["status"] == "matched"
-                        assert day["plan_comparison"]["hours"]
-                        assert data["plan_comparison"]["matched_hours"] > 0
+                        assert day["reason"] is None
+                        assert day["plan_state"] == "paired"
+                        assert day["hours"]
+                        assert data["compared_intervals"] > 0
                     elif route.endswith("/production/"):
                         assert any(row["provider_originals"] for row in data["intervals"])
                     elif route.endswith("/reminders/"):

@@ -1,5 +1,10 @@
 import { accessibilityViolations } from "./support/accessibility";
-import { methodComparison, plantPath } from "./support/forecast-series";
+import {
+    comparisonHour,
+    methodComparison,
+    methodDate,
+    plantPath,
+} from "./support/forecast-series";
 import { expect, test } from "./support/test";
 import {
     mockApi,
@@ -16,9 +21,12 @@ const labels = {
         time: "Forecast time",
         auto: "Automatic",
         start: "Start date",
-        reason: "No forecast at the chosen time",
+        reason: "No forecast at this time",
         download: "Download Excel",
-        count: "2 days compared",
+        count: "2 days · 2 hours",
+        partialCount: "1 of 2 days · 1 hour",
+        back: "← Days",
+        after1530: "After 15:30",
         suffix: "comparison",
         closest: "Closest to actual of recent forecasts",
         range: "Date range",
@@ -27,9 +35,12 @@ const labels = {
         time: "Tahmin saati",
         auto: "Otomatik",
         start: "Başlangıç tarihi",
-        reason: "Seçilen saatte tahmin yok",
+        reason: "Bu saatte tahmin yok",
         download: "Excel indir",
-        count: "2 gün karşılaştırıldı",
+        count: "2 gün · 2 saat",
+        partialCount: "1/2 gün · 1 saat",
+        back: "← Günler",
+        after1530: "15:30 sonrası",
         suffix: "karsilastirma",
         closest: "Son tahminlerden gerçeğe en yakın",
         range: "Tarih aralığı",
@@ -117,23 +128,24 @@ for (const language of ["en", "tr"] as const) {
                         ...answer,
                         forecast_times: offered,
                         forecast_time: time,
-                        matched_days: time ? 1 : 2,
+                        compared_days: time ? 1 : 2,
+                        compared_intervals: time ? 1 : 2,
                         days: time
                             ? answer.days?.map((day, index) =>
                                   index === 0
                                       ? {
                                             ...day,
-                                            status: "missing",
                                             reason: "no_forecast_at_time",
-                                            predicted_energy_mwh: null,
-                                            error_mwh: null,
+                                            forecast_slot_at: null,
+                                            compared_intervals: 0,
+                                            forecast_error_total_mwh: null,
+                                            forecast_error_average_mwh: null,
+                                            hours: [],
                                         }
                                       : {
                                             ...day,
-                                            issue: {
-                                                ...day.issue,
-                                                slot_at: "2026-11-10T05:50:00Z",
-                                            },
+                                            forecast_slot_at:
+                                                "2026-11-10T05:50:00Z",
                                         },
                               )
                             : answer.days,
@@ -167,7 +179,7 @@ for (const language of ["en", "tr"] as const) {
             const filename = `pyracast-w1-sunfield-energy-p11-east-array-2026-11-10-2026-11-11-${words.suffix}.xlsx`;
             expect(await fileName()).toBe(filename);
             expect(exports).toEqual([
-                "?start_date=2026-11-10&end_date=2026-11-11&plan_mode=automatic",
+                "?start_date=2026-11-10&end_date=2026-11-11",
             ]);
             await expect(rangeSelect).toHaveValue("applied_custom");
             await expect(start).toBeHidden();
@@ -215,31 +227,30 @@ for (const language of ["en", "tr"] as const) {
             await expect(select).toBeFocused();
             await expect.poll(() => params().get("time")).toBe("08:50");
             earlierRefusal?.resolve();
-            await expect(page.locator(".comparison-day-heading")).toContainText(
-                "08:50",
-            );
             await expect(
                 page.getByText(words.closest, { exact: true }),
             ).toHaveCount(0);
             expect(requests.at(-1)?.get("start_date")).toBe("2026-11-10");
             expect(requests.at(-1)?.get("forecast_time")).toBe("08:50");
             await expect(
-                page.getByText(
-                    language === "tr"
-                        ? "1 gün karşılaştırıldı"
-                        : "1 day compared",
-                    { exact: true },
-                ),
+                page.getByText(words.partialCount, { exact: true }),
             ).toBeVisible();
-            await page
-                .getByText(/^(Days not compared|Karşılaştırılamayan günler)/)
-                .click();
             await expect(
-                page.getByRole("listitem").filter({ hasText: words.reason }),
-            ).toBeVisible();
+                page.locator(".comparison-list-table tbody"),
+            ).toContainText(words.reason);
+            await page
+                .locator(".comparison-list-table tbody button")
+                .first()
+                .click();
+            await expect(page.locator(".comparison-day-heading")).toContainText(
+                "08:50",
+            );
+            await page
+                .getByRole("button", { name: words.back, exact: true })
+                .click();
             expect(await fileName()).toBe(filename);
             expect(exports.at(-1)).toBe(
-                "?start_date=2026-11-10&end_date=2026-11-11&forecast_time=08%3A50&plan_mode=automatic",
+                "?start_date=2026-11-10&end_date=2026-11-11&forecast_time=08%3A50",
             );
             for (const width of [390, 320]) {
                 await page.setViewportSize({ width, height: 844 });
@@ -306,30 +317,49 @@ test("invalid drafts stay in the form and a refused address restores the default
     const start = page.getByLabel("Start date", { exact: true });
     const show = page.getByRole("button", { name: "Show", exact: true });
     const end = page.getByLabel("End date", { exact: true });
-    for (const [first, last, message] of [
+    for (const [first, last, field, message] of [
+        ["", "2026-11-11", "start", "Enter a start date."],
+        ["2026-11-10", "", "end", "Enter an end date."],
+        [
+            "2026-11-12",
+            "2026-11-11",
+            "start",
+            "Choose yesterday or an earlier date.",
+        ],
         [
             "2025-11-11",
             "2026-11-11",
+            "end",
             "Choose an end date that keeps the range within one year.",
         ],
-        ["2026-11-10", "2026-11-12", "Choose yesterday or an earlier date."],
+        [
+            "2026-11-10",
+            "2026-11-12",
+            "end",
+            "Choose yesterday or an earlier date.",
+        ],
         [
             "2026-11-10",
             "2026-11-09",
+            "end",
             "Choose an end date on or after the start date.",
         ],
     ] as const) {
+        const target = field === "start" ? start : end;
         await end.fill(last);
         await start.fill(first);
         await show.click();
-        await expect(end).toHaveAttribute("aria-invalid", "true");
-        await expect(end).toHaveAccessibleDescription(message);
-        await expect(end).toBeFocused();
+        await expect(target).toHaveAttribute("aria-invalid", "true");
+        await expect(target).toHaveAccessibleDescription(message);
+        await expect(target).toBeFocused();
         expect(page.url()).toBe(initial);
         expect(await table.textContent()).toBe(displayed);
         expect(requests).toHaveLength(1);
         expect(requests[0]?.has("date")).toBe(false);
     }
+    await rangeSelect.selectOption("applied_custom");
+    await expect(start).toBeHidden();
+    await expect(rangeSelect).toBeFocused();
     await page.goto(
         address + "&date=2026-11-09&start=2026-08-13&end=2026-11-11" + chosen,
     );
@@ -338,7 +368,7 @@ test("invalid drafts stay in the form and a refused address restores the default
     await rangeSelect.selectOption("custom_range");
     await expect(start).toHaveValue("2026-11-11");
     await expect(table).toBeVisible();
-    expect(requests.at(-1)?.toString()).toBe("plan_mode=automatic");
+    expect(requests.at(-1)?.toString()).toBe("");
 });
 
 for (const returnToRefused of [false, true]) {
@@ -432,3 +462,100 @@ for (const returnToRefused of [false, true]) {
         },
     );
 }
+
+for (const language of ["en", "tr"] as const) {
+    test(`fixed forecast time at or after 15:30 shows after-15:30 in the KGÜP card row and hides KGÜP columns in ${language}`, async ({
+        page,
+    }) => {
+        const words = labels[language];
+        await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+        const account = await mockApi(page);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        const base = methodComparison();
+        const lateDay = {
+            ...base.days![1]!,
+            date: methodDate,
+            forecast_slot_at: "2026-11-10T14:50:00Z",
+            plan_state: "late" as const,
+            compared_intervals: 1,
+            forecast_error_total_mwh: 0.5,
+            forecast_error_average_mwh: 0.5,
+            plan_error_total_mwh: null,
+            plan_error_average_mwh: null,
+            lower_error: null,
+            hours: [comparisonHour(methodDate, 11, 20.5, 20.0)],
+        };
+        const latePayload = {
+            ...base,
+            start_date: methodDate,
+            end_date: methodDate,
+            requested_days: 1,
+            compared_days: 1,
+            compared_intervals: 1,
+            forecast_times: ["17:50", "09:50"],
+            forecast_time: "17:50",
+            plan_state: "late" as const,
+            forecast_error_total_mwh: 0.5,
+            forecast_error_average_mwh: 0.5,
+            plan_error_total_mwh: null,
+            plan_error_average_mwh: null,
+            lower_error: null,
+            days: [lateDay],
+        };
+        await page.route("**/plants/21/performance/**", (route) =>
+            route.fulfill({ json: latePayload }),
+        );
+        for (const width of [390, 1280]) {
+            await page.setViewportSize({ width, height: 844 });
+            await page.goto(
+                `${address}&start=${methodDate}&end=${methodDate}&time=17%3A50`,
+            );
+            const card = page.locator(".comparison-error-card");
+            await expect(card).toBeVisible();
+            const planRow = card.locator("tbody tr").nth(1);
+            await expect(planRow).toContainText(words.after1530);
+            const hourlyHeaders = page.locator(".comparison-hours thead th");
+            await expect(hourlyHeaders).toHaveText(
+                language === "tr"
+                    ? ["Saat", "Gerçekleşen", "Pyracast", "Fark"]
+                    : ["Hour", "Actual", "Pyracast", "Difference"],
+            );
+            await expect(page.locator(".comparison-hours")).not.toContainText(
+                "KGÜP",
+            );
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(width);
+            expect(await accessibilityViolations(page)).toEqual([]);
+        }
+    });
+}
+
+test("a chosen forecast time absent from the range's offered times stays in the picker", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await mockApi(page);
+    await page.route("**/plants/21/performance/**", (route) =>
+        route.fulfill({
+            json: {
+                ...methodComparison(),
+                forecast_times: ["09:50", "08:50"],
+                forecast_time: "07:50",
+            },
+        }),
+    );
+    await page.goto(`${address}${range}&time=07%3A50`);
+    const select = page.getByLabel("Forecast time", { exact: true });
+    await expect(select).toHaveValue("07:50");
+    await expect(select.locator("option")).toHaveText([
+        "Automatic",
+        "09:50",
+        "08:50",
+        "07:50",
+    ]);
+});

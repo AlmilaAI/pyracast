@@ -1139,7 +1139,6 @@ export function ReviewSummary({
         value: string;
         onChange?: () => void;
         changeLabel?: string;
-        note?: string;
     }> => {
         const entries: Partial<
             Record<
@@ -1148,7 +1147,6 @@ export function ReviewSummary({
                     value: string;
                     onChange?: () => void;
                     changeLabel?: string;
-                    note?: string;
                 }
             >
         > = {
@@ -1174,7 +1172,6 @@ export function ReviewSummary({
                 value: formatPower(data.inverter_capacity_mw, " AC"),
                 onChange: () => onEditStep("size", "permitted_power_mw"),
                 changeLabel: t("changeAgreementPower"),
-                note: t("assumedInverterNote"),
             };
         if (
             data.export_limit_source === "assumed" &&
@@ -1184,7 +1181,6 @@ export function ReviewSummary({
                 value: formatPower(data.export_limit_mw, ""),
                 onChange: () => onEditStep("size", "surplus_to_grid"),
                 changeLabel: t("changeSurplusAnswer"),
-                note: t("assumedExportLimitNote"),
             };
         return REGISTRATION_ASSUMED_ROW_ORDER.flatMap((key) => {
             const entry = entries[key];
@@ -1256,13 +1252,7 @@ export function ReviewSummary({
                         </p>
                         <dl className="review-grid">
                             {assumedRows(shownData).map(
-                                ({
-                                    term,
-                                    value,
-                                    onChange,
-                                    changeLabel,
-                                    note,
-                                }) => (
+                                ({ term, value, onChange, changeLabel }) => (
                                     <div key={term} className="review-row">
                                         <dt>{term}</dt>
                                         <dd
@@ -1298,11 +1288,6 @@ export function ReviewSummary({
                                                         label={t("assumed")}
                                                     />
                                                 </>
-                                            )}
-                                            {note && (
-                                                <span className="field-hint">
-                                                    {note}
-                                                </span>
                                             )}
                                         </dd>
                                     </div>

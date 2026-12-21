@@ -23,8 +23,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   and the server derives the time zone.
 - While a newly submitted plant awaits first approval, the Forecast tab shows a read-only summary of the
   submitted record in the plant's server `display_units` (while the registration Review step keeps the unit the
-  customer typed), any forecast-eligibility notice, and (for workspace administrators) a link to complete
-  licence and sales details in Settings.
+  customer typed) and any forecast-eligibility or missing-export-limit notice (with a direct Settings link for
+  workspace administrators).
 
 ## Review
 - Only the console decides; the customer can only resubmit a rejected plant, which returns it to review.

@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from threading import Barrier
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from django.conf import LazySettings
@@ -17,7 +17,7 @@ from psycopg.errors import CheckViolation, LockNotAvailable
 from pyracast.accounts.authorization import Member as Operator
 from pyracast.background.deadlines import LEASE
 from pyracast.db import violated_constraint
-from pyracast.errors import ConflictError, DomainError
+from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.models import IncidentRevision, PlantIncident
@@ -39,15 +39,14 @@ from pyracast.method_forecasts.retrospective_runtime import (
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.api import OFFICIAL_PLAN_READ
-from pyracast.plants.comparison_workbook import ComparisonWorkbookData, comparison_workbook
+from pyracast.plants.comparison_workbook import comparison_workbook
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
     PlantMethodFacts,
 )
-from pyracast.plants.performance import plant_production_comparison
-from pyracast.plants.plan_comparison import PlanMode
+from pyracast.plants.performance import ComparedDay, ComparisonResult, plant_production_comparison
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere, paused_in
@@ -365,7 +364,7 @@ def stale(site: Morning) -> MethodIssue:
     return old
 
 
-def comparison(site: Morning, day: date = DAY, mode: PlanMode = "automatic") -> dict[str, Any]:
+def comparison(site: Morning, day: date = DAY) -> ComparisonResult:
     return plant_production_comparison(
         Operator(site.system.member),
         site.system.tenant.pk,
@@ -373,20 +372,19 @@ def comparison(site: Morning, day: date = DAY, mode: PlanMode = "automatic") -> 
         site.plant.pk,
         start_date=day,
         end_date=day,
-        verify_plan_replays=verified_plan_replays,
         official_plan_read=OFFICIAL_PLAN_READ,
-        plan_mode=mode,
     )
 
 
 def test_readers_see_one_committed_estimate_throughout_replacement(site: Morning) -> None:
     old = stale(site)
     unit = queue(site).units.get()
-    before = comparison(site)["days"]
-    assert before[0]["predicted_energy_mwh"] is not None
+    before = comparison(site).days
+    assert before[0].forecast_slot_at is not None
+    assert any(h.forecast_energy_mwh is not None for h in before[0].hours)
 
-    def read() -> tuple[int, list[dict[str, Any]]]:
-        return MethodIssue.objects.get().pk, comparison(site)["days"]
+    def read() -> tuple[int, tuple[ComparedDay, ...]]:
+        return MethodIssue.objects.get().pk, comparison(site).days
 
     _, during = paused_in(
         site.monkeypatch,
@@ -397,7 +395,7 @@ def test_readers_see_one_committed_estimate_throughout_replacement(site: Morning
     )
     assert during == (old.pk, before)
     assert MethodIssue.objects.get().pk != old.pk
-    assert comparison(site)["days"][0]["predicted_energy_mwh"] == before[0]["predicted_energy_mwh"]
+    assert comparison(site).days[0].hours == before[0].hours
 
 
 def test_interrupted_insert_rolls_back_and_redelivery_replaces_only_once(site: Morning) -> None:
@@ -489,11 +487,14 @@ def test_late_delivery_waits_for_the_locked_estimate_and_cannot_commit(site: Mor
 @pytest.mark.parametrize(
     "reason", ["too_few_members", "invalid_evidence", "attempts_exhausted", "method_error"]
 )
-def test_refusals_retain_the_estimate_until_inputs_change(site: Morning, reason: str) -> None:
+def test_refusals_retain_the_estimate_until_inputs_change(
+    site: Morning, reason: str, caplog: pytest.LogCaptureFixture
+) -> None:
     stale(site)
+    damaged_revision: IncidentRevision | None = None
     if reason == "invalid_evidence":
         row = outage(site, JULY, [1])
-        IncidentRevision.objects.create(
+        damaged_revision = IncidentRevision.objects.create(
             incident=row, revision=2, actor=site.system.member, snapshot={}
         )
     elif reason == "too_few_members":
@@ -516,7 +517,26 @@ def test_refusals_retain_the_estimate_until_inputs_change(site: Morning, reason:
         unit.refresh_from_db()
     assert (unit.status, unit.outcome, unit.reason) == ("done", "not_computed", reason)
     assert stored(MethodIssue.objects.all()) == before
-    assert comparison(site)["days"][0]["predicted_energy_mwh"] is not None
+    if reason == "invalid_evidence":
+        assert damaged_revision is not None
+        caplog.clear()
+        with (
+            caplog.at_level("WARNING", logger="pyracast.forecasts.faults"),
+            pytest.raises(DomainError) as exc_info,
+        ):
+            comparison(site)
+        assert exc_info.value.code == ErrorCode.CALCULATION_OUT_OF_RANGE
+        assert any(
+            "forecast_read_fault" in record.getMessage()
+            and "step=comparison" in record.getMessage()
+            and f"record=incident_revision:{damaged_revision.pk}" in record.getMessage()
+            for record in caplog.records
+        )
+        assert stored(MethodIssue.objects.all()) == before
+    else:
+        compared = comparison(site).days[0]
+        assert compared.forecast_slot_at is not None
+        assert any(h.forecast_energy_mwh is not None for h in compared.hours)
     reconcile(site.now)
     assert RetrospectiveRequest.objects.count() == 1
     selection = read_selection(site.plant, site.now)
@@ -636,7 +656,9 @@ def test_first_morning_keeps_its_live_issue_and_refreshes_the_estimate(site: Mor
     assert stored(MethodIssue.objects.filter(origin="live")) == live
 
 
-def test_comparison_workbook_and_both_plans_follow_in_service_capacity(site: Morning) -> None:
+def test_comparison_workbook_and_plan_follow_in_service_capacity(site: Morning) -> None:
+    from decimal import Decimal
+
     day = local_day(-1)
     training(site, day - 71 * STEP, day - STEP)
     read = SeriesReads(site.system, site.plant, site.facts, Client())
@@ -648,33 +670,48 @@ def test_comparison_workbook_and_both_plans_follow_in_service_capacity(site: Mor
     live = stored(MethodIssue.objects.filter(origin="live"))
     site.now = EDIT
 
-    def figures(data: dict[str, Any]) -> tuple[float, float]:
-        assert data["matched_days"] == 1
-        plan = data["plan_comparison"]
-        assert plan["matched_hours"] > 0
-        prediction = data["days"][0]["predicted_energy_mwh"]
-        workbook = load_workbook(BytesIO(comparison_workbook(cast(ComparisonWorkbookData, data))))
-        assert workbook.worksheets[0]["C2"].value == pytest.approx(prediction)
+    def figures(data: ComparisonResult) -> tuple[Decimal, Decimal]:
+        assert data.compared_days == 1
+        assert data.plan_state == "paired"
+        assert data.compared_intervals > 0
+        assert data.forecast_error_average_mwh is not None
+        prediction = sum(
+            (
+                h.forecast_energy_mwh
+                for h in data.days[0].hours
+                if h.forecast_energy_mwh is not None
+            ),
+            Decimal(0),
+        )
+        workbook = load_workbook(BytesIO(comparison_workbook(data)))
+        try:
+            hours_sheet = workbook["Hours"]
+            headers = [str(cell.value or "") for cell in hours_sheet[1]]
+            fc_col = headers.index("Pyracast (MWh)")
+            wb_sum = sum(
+                (
+                    Decimal(str(row[fc_col]))
+                    for row in hours_sheet.iter_rows(min_row=2, values_only=True)
+                    if row[fc_col] is not None
+                ),
+                Decimal(0),
+            )
+            assert wb_sum == pytest.approx(prediction)
+        finally:
+            workbook.close()
         for name in (VERSION, "icon_global", "open-meteo"):
             assert name not in str(data).lower()
-        return prediction, plan["forecast_hourly_mae_mwh"]
+        return prediction, data.forecast_error_average_mwh
 
-    before = [
-        figures(comparison(site, day, "automatic")),
-        figures(comparison(site, day, "historical")),
-    ]
+    before = figures(comparison(site, day))
     outage(site, day, list(range(1, 15)))
     replace_all(queue(site))
     new = MethodIssue.objects.get(origin="retrospective")
     assert new.pk != old.pk
     assert new.pk in verified_plan_replays(site.plant.pk, {new.pk})
-    for prior, updated in zip(
-        before,
-        [figures(comparison(site, day, "automatic")), figures(comparison(site, day, "historical"))],
-        strict=True,
-    ):
-        assert 0 < updated[0] < prior[0]
-        assert 0 < updated[1] < prior[1]
+    updated = figures(comparison(site, day))
+    assert 0 < updated[0] < before[0]
+    assert 0 < updated[1] < before[1]
     assert stored(MethodIssue.objects.filter(origin="live")) == live
 
 

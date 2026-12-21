@@ -138,9 +138,15 @@ async function workspace(
                 end_date: "2026-01-01",
                 comparison_interval_minutes: 60,
                 days: [missingPerformanceDay("2026-01-01")],
-                matched_days: 0,
-                matched_intervals: 0,
-                interval_mae_mw: null,
+                compared_days: 0,
+                compared_intervals: 0,
+                plan_state: "none",
+                all_provisional: false,
+                forecast_error_total_mwh: null,
+                forecast_error_average_mwh: null,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 requested_days: 1,
             });
         else if (path.endsWith("/outage-candidates/") && method === "GET")
@@ -2313,7 +2319,7 @@ for (const role of ["admin", "viewer"] as const)
         if (role === "admin") {
             await expect(missing).toHaveAttribute(
                 "href",
-                "/app/w/1/plants/11/settings/",
+                "/app/w/1/plants/11/settings/?view=configuration",
             );
             await expect(viewer).toHaveCount(0);
         } else {

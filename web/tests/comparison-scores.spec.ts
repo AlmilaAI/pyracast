@@ -1,4 +1,6 @@
+import { accessibilityViolations } from "./support/accessibility";
 import {
+    comparisonHour,
     hourlyComparison,
     methodDate,
     mockHourlyComparison,
@@ -6,445 +8,556 @@ import {
 } from "./support/forecast-series";
 import { withFont } from "./support/font";
 import { expect, test } from "./support/test";
-import type { Locator } from "@playwright/test";
+import { missingPerformanceDay } from "./support/workspace";
 
 test.use({ hasTouch: true });
 
 const comparison = `${plantPath}/production/?view=comparison`;
 const labels = {
     en: {
-        hourly: "Average hourly error",
-        day: "Day total (MWh)",
-        hours: "Hourly comparison (MWh)",
-        daily: "Daily comparison",
-        back: "Back to days",
-        waiting: "Production values not in yet",
+        errorTitle: "Hourly error (MWh)",
+        hours: "Hours (MWh)",
+        days: "Days (MWh)",
+        back: "← Days",
+        waiting: "Production not in yet",
+        noForecast: "No forecast",
         export: "Download Excel",
-        missing: "Days not compared (1)",
         previous: "Previous day",
         next: "Next day",
         provisional: "Provisional",
-        partial: "Includes provisional production values.",
+        outage: "Outage",
+        smallNumbers: "Small numbers: forecast − actual.",
+        lowerError: "lower error",
+        pyracast: "Pyracast",
+        plantPlan: "Plant plan (KGÜP)",
+        total: "Total",
+        average: "Average",
     },
     tr: {
-        hourly: "Ortalama saatlik hata",
-        day: "Gün toplamı (MWh)",
-        hours: "Saatlik karşılaştırma (MWh)",
-        daily: "Günlük karşılaştırma",
-        back: "Günlere dön",
-        waiting: "Üretim değerleri henüz gelmedi",
+        errorTitle: "Saatlik hata (MWh)",
+        hours: "Saatler (MWh)",
+        days: "Günler (MWh)",
+        back: "← Günler",
+        waiting: "Üretim henüz gelmedi",
+        noForecast: "Tahmin yok",
         export: "Excel indir",
-        missing: "Karşılaştırılamayan günler (1)",
         previous: "Önceki gün",
         next: "Sonraki gün",
         provisional: "Geçici",
-        partial: "Geçici üretim değerleri içerir.",
+        outage: "Kesinti",
+        smallNumbers: "Küçük sayılar: tahmin − gerçekleşen.",
+        lowerError: "daha az hata",
+        pyracast: "Pyracast",
+        plantPlan: "Santral planı (KGÜP)",
+        total: "Toplam",
+        average: "Ortalama",
     },
 } as const;
 
 for (const language of ["en", "tr"] as const) {
     const copy = labels[language];
-    test(`shows the two daily measures with the hourly values in ${language}`, async ({
+    const tr = language === "tr";
+
+    test(`shows the energy error card and open hourly table without prose in ${language}`, async ({
         page,
     }) => {
         await mockHourlyComparison(page, language, "viewer", () => {
             const data = hourlyComparison();
+            const latest = data.days.at(-1)!;
             return {
                 ...data,
                 start_date: methodDate,
                 end_date: methodDate,
-                days: [data.days.at(-1)!],
+                requested_days: 1,
+                compared_days: 1,
+                compared_intervals: latest.compared_intervals,
+                forecast_error_total_mwh: latest.forecast_error_total_mwh,
+                forecast_error_average_mwh: latest.forecast_error_average_mwh,
+                days: [latest],
             };
         });
         await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
         await expect(
-            page.getByRole("heading", { name: copy.hourly, exact: true }),
+            page.getByRole("heading", { name: copy.errorTitle, exact: true }),
         ).toBeVisible();
         await expect(
-            page.getByRole("heading", { name: copy.day, exact: true }),
+            page.getByRole("heading", { name: copy.hours, exact: true }),
         ).toBeVisible();
-        await expect(page.getByText(copy.hours, { exact: true })).toBeVisible();
-        await expect(page.getByText(copy.partial, { exact: true })).toHaveCount(
-            1,
-        );
-        await expect(page.locator(".comparison-day-heading")).not.toContainText(
+        await expect(page.locator(".comparison-day details")).toHaveCount(0);
+        await expect(page.locator(".comparison-day-heading")).toContainText(
             copy.provisional,
         );
+        const card = page.locator(".comparison-error-card");
+        await expect(card.locator("thead tr th")).toHaveText([
+            copy.total,
+            copy.average,
+        ]);
+        await expect(card.locator("thead tr td")).toHaveText([""]);
+        await expect(
+            page.getByText(
+                /Day total|Gün toplamı|Days not compared|Karşılaştırılamayan günler|means no value|değer olmadığını gösterir|\bMW\b|\bkW\b/,
+            ),
+        ).toHaveCount(0);
+        expect(await accessibilityViolations(page)).toEqual([]);
     });
 
-    test(`opens a loaded day and returns to its row in ${language}`, async ({
+    test(`phone 390 px master-detail opens days, skips non-openable rows, restores focus, and splits on desktop in ${language}`, async ({
         page,
     }) => {
-        await page.setViewportSize({ width: 320, height: 740 });
+        await page.setViewportSize({ width: 390, height: 844 });
+        const dates = [
+            "2026-11-05",
+            "2026-11-06",
+            "2026-11-07",
+            "2026-11-08",
+            "2026-11-09",
+            "2026-11-10",
+            methodDate,
+        ];
         const requests = await mockHourlyComparison(
             page,
             language,
             "admin",
             () => {
-                const data = hourlyComparison();
-                const oldest = data.days[0]!;
+                const base = hourlyComparison();
+                const day11 = base.days[2]!;
+                const day10 = base.days[1]!;
+                const planDays = dates.map((d, idx) => {
+                    if (idx === 5) {
+                        // Non-openable day between 11 Nov and 9 Nov so arrows must skip it.
+                        return missingPerformanceDay(
+                            d,
+                            "forecast_not_available",
+                        );
+                    }
+                    if (idx === 6) {
+                        return {
+                            ...day11,
+                            date: d,
+                            plan_state: "paired" as const,
+                            compared_intervals: 2,
+                            forecast_error_total_mwh: 3,
+                            forecast_error_average_mwh: 1.5,
+                            plan_error_total_mwh: 5,
+                            plan_error_average_mwh: 2.5,
+                            lower_error: "forecast" as const,
+                            hours: [
+                                comparisonHour(d, 10, 21, 20, { planned: 18 }),
+                                comparisonHour(d, 11, 18, 20, { planned: 23 }),
+                            ],
+                        };
+                    }
+                    return {
+                        ...day10,
+                        date: d,
+                        provisional_production: "none" as const,
+                        plan_state: "paired" as const,
+                        compared_intervals: 2,
+                        forecast_error_total_mwh: 4,
+                        forecast_error_average_mwh: 2,
+                        plan_error_total_mwh: 6,
+                        plan_error_average_mwh: 3,
+                        lower_error: "forecast" as const,
+                        hours: [
+                            comparisonHour(d, 10, 22, 20, { planned: 17 }),
+                            comparisonHour(d, 11, 18, 20, { planned: 23 }),
+                        ],
+                    };
+                });
                 return {
-                    ...data,
-                    matched_days: 2,
-                    days: [
-                        {
-                            ...oldest,
-                            status: "missing",
-                            reason: "forecast_not_available",
-                            predicted_energy_mwh: null,
-                            error_mwh: null,
-                        },
-                        ...data.days.slice(1),
-                    ],
+                    ...base,
+                    start_date: dates[0]!,
+                    end_date: methodDate,
+                    requested_days: 7,
+                    compared_days: 6,
+                    compared_intervals: 12,
+                    plan_state: "paired" as const,
+                    all_provisional: false,
+                    forecast_error_total_mwh: 23,
+                    forecast_error_average_mwh: 1.92,
+                    plan_error_total_mwh: 35,
+                    plan_error_average_mwh: 2.92,
+                    lower_error: "forecast" as const,
+                    days: planDays,
                 };
             },
         );
-        await page.goto(`${comparison}&start=2026-11-09&end=${methodDate}`);
+        await page.goto(`${comparison}&start=${dates[0]}&end=${methodDate}`);
+
+        const rangeOverview = page.locator(".comparison-range-overview");
+        const listSection = page.locator(".comparison-list");
+        const daySection = page.locator(".comparison-day");
+        const heading = page.locator(".comparison-day-heading h3");
+        const back = page.getByRole("button", { name: copy.back, exact: true });
+        const previous = page.getByRole("button", {
+            name: copy.previous,
+            exact: true,
+        });
+        const next = page.getByRole("button", { name: copy.next, exact: true });
+
+        // At 390 px range start: range card, coverage, and Days list visible; ComparisonDay hidden; no aria-current.
+        await expect(rangeOverview).toBeVisible();
+        await expect(listSection).toBeVisible();
+        await expect(daySection).toBeHidden();
+        await expect(listSection.locator("[aria-current]")).toHaveCount(0);
         await expect(
-            page.getByRole("heading", { name: copy.daily, exact: true }),
+            page.getByRole("heading", { name: copy.days, exact: true }),
         ).toBeVisible();
-        const button = page
-            .getByRole("row")
-            .filter({ hasText: language === "tr" ? "10 Kas" : "10 Nov" })
-            .getByRole("button");
-        const count = requests.length;
-        await button.click();
-        await expect(page).toHaveURL(/day=2026-11-10/);
-        await expect(button).toHaveAttribute("aria-current", "true");
-        await page.getByRole("button", { name: copy.back }).click();
-        await expect(button).toBeFocused();
-        expect(requests).toHaveLength(count);
-        const previous = page.getByRole("button", { name: copy.previous });
-        const next = page.getByRole("button", { name: copy.next });
-        const back = page.getByRole("button", { name: copy.back });
-        const heading = page.locator(".comparison-day-heading h3");
-        const rows = page.locator(".comparison-list-table tbody button");
-        const excel = page.getByRole("button", { name: copy.export });
-        const provisional = rows
-            .first()
-            .getByText(copy.provisional, { exact: true });
-        const history = await page.evaluate(() => window.history.length);
-        for (const width of [320, 390]) {
-            await page.setViewportSize({ width, height: 740 });
-            for (const font of [null, "Arial, Liberation Sans, sans-serif"]) {
-                await withFont(page, font, async () => {
-                    expect(
-                        await page.evaluate(
-                            () => document.documentElement.scrollWidth,
-                        ),
-                    ).toBe(width);
-                    for (const table of await page
-                        .locator(".table-scroll")
-                        .all()) {
-                        expect(
-                            await table.evaluate(
-                                (element) =>
-                                    element.scrollWidth - element.clientWidth,
-                            ),
-                        ).toBe(0);
-                    }
-                    expect(
-                        await provisional.evaluate((element) => {
-                            const style = getComputedStyle(element);
-                            const line = parseFloat(style.lineHeight);
-                            return Math.abs(
-                                element.getBoundingClientRect().height - line,
-                            );
-                        }),
-                    ).toBeLessThan(1);
-                    const controls = [
-                        excel,
-                        page.getByText(copy.missing, { exact: true }),
-                        ...(await rows.all()),
-                        previous,
-                        next,
-                        back,
-                        page.getByText(copy.hours, { exact: true }),
-                    ];
-                    await page.locator(".comparison-time select").focus();
-                    let last: { x: number; y: number } | undefined;
-                    for (const control of controls) {
-                        await page.keyboard.press("Tab");
-                        await expect(control).toBeFocused();
-                        expect(
-                            await control.evaluate((element) =>
-                                element.matches(":focus-visible"),
-                            ),
-                        ).toBe(true);
-                        if (
-                            await control.evaluate((element) =>
-                                element.matches(".comparison-date-button"),
-                            )
-                        ) {
-                            await expect(control).toHaveCSS(
-                                "outline-width",
-                                "0px",
-                            );
-                            expect(
-                                await control.evaluate(
-                                    (element) =>
-                                        getComputedStyle(element, "::after")
-                                            .outlineWidth,
-                                ),
-                            ).toBe("2px");
-                        }
-                        const box = await control.evaluate((element) => {
-                            const { x, y } = element.getBoundingClientRect();
-                            return {
-                                x: x + window.scrollX,
-                                y: y + window.scrollY,
-                            };
-                        });
-                        if (last)
-                            expect(
-                                box.y > last.y - 8 &&
-                                    (box.y > last.y + 8 || box.x > last.x),
-                            ).toBe(true);
-                        last = box;
-                    }
-                    await rows.first().tap();
-                    await expect(page).toHaveURL(/day=2026-11-11/);
-                    await expect(heading).toBeFocused();
-                    await expect(
-                        page
-                            .locator(".comparison-day-heading")
-                            .getByText(copy.provisional, { exact: true }),
-                    ).toBeVisible();
-                    await previous.click();
-                    await expect(page).toHaveURL(/day=2026-11-10/);
-                    await expect(previous).toBeFocused();
-                    await expect(button).toHaveAttribute(
-                        "aria-current",
-                        "true",
-                    );
-                    expect(
-                        await page.evaluate(() => window.history.length),
-                    ).toBe(history);
-                    expect(requests).toHaveLength(count);
-                });
-            }
+        await expect(page.locator(".comparison-coverage")).toHaveText(
+            tr ? "6/7 gün · 12 saat" : "6 of 7 days · 12 hours",
+        );
+        await expect(
+            page.locator(".comparison-list-table tbody"),
+        ).toContainText(copy.noForecast);
+
+        // Zero horizontal overflow on phone range view in both default and Arial fonts.
+        for (const font of [null, "Arial, Liberation Sans, sans-serif"]) {
+            await withFont(page, font, async () => {
+                expect(
+                    await page.evaluate(
+                        () => document.documentElement.scrollWidth,
+                    ),
+                ).toBeLessThanOrEqual(390);
+            });
         }
-        await page.setViewportSize({ width: 1280, height: 844 });
-        await expect(back).toBeHidden();
-    });
+        expect(await accessibilityViolations(page)).toEqual([]);
 
-    test(`a row tap and an arrow bring the day into view in ${language}`, async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 390, height: 740 });
-        await mockHourlyComparison(page, language, "viewer");
-        await page.goto(`${comparison}&start=2026-11-09&end=${methodDate}`);
-        const heading = page.locator(".comparison-day-heading h3");
-        const rows = page.locator(".comparison-list-table tbody button");
-        await rows.nth(1).tap();
-        await expect(page).toHaveURL(/day=2026-11-10/);
+        // Keyboard Tab order reaches Download Excel then row buttons with ::after outline.
+        const excel = page.getByRole("button", { name: copy.export });
+        const rowButtons = page.locator(".comparison-list-table tbody button");
+        await page.locator(".comparison-time select").focus();
+        await page.keyboard.press("Tab");
+        await expect(excel).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(rowButtons.first()).toBeFocused();
+        await expect(rowButtons.first()).toHaveCSS("outline-width", "0px");
+        expect(
+            await rowButtons
+                .first()
+                .evaluate((el) => getComputedStyle(el, "::after").outlineWidth),
+        ).toBe("2px");
+
+        const initialRequests = requests.length;
+        const initialHistory = await page.evaluate(() => window.history.length);
+
+        // Tapping row 0 (11 Nov) opens day view, hides range card & list, focuses heading.
+        await rowButtons.first().tap();
+        await expect(page).toHaveURL(new RegExp(`day=${methodDate}`));
+        await expect(daySection).toBeVisible();
+        await expect(rangeOverview).toBeHidden();
+        await expect(listSection).toBeHidden();
         await expect(heading).toBeFocused();
-        await expectDayInView(heading);
-        await page.getByRole("button", { name: copy.previous }).click();
+        await expect(back).toBeVisible();
+        await expect(
+            daySection.getByRole("heading", { name: copy.hours, exact: true }),
+        ).toBeVisible();
+        await expect(daySection.locator("details")).toHaveCount(0);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(390);
+        expect(await accessibilityViolations(page)).toEqual([]);
+
+        // Clicking Previous day (←) skips non-openable 10 Nov and lands on 9 Nov.
+        await previous.click();
         await expect(page).toHaveURL(/day=2026-11-09/);
-        await expect(heading).toBeFocused();
-        await expectDayInView(heading);
+        await expect(next).toBeVisible();
+        expect(await page.evaluate(() => window.history.length)).toBe(
+            initialHistory,
+        );
+        expect(requests).toHaveLength(initialRequests);
+
+        // Clicking ← Days restores range card & list, clears aria-current, and moves focus to 9 Nov's row button.
+        await back.click();
+        await expect(page).not.toHaveURL(/day=/);
+        await expect(rangeOverview).toBeVisible();
+        await expect(listSection).toBeVisible();
+        await expect(daySection).toBeHidden();
+        await expect(listSection.locator("[aria-current]")).toHaveCount(0);
+        const nov9Button = page
+            .locator(".comparison-list-table tbody button")
+            .filter({ hasText: tr ? "9 Kas" : "9 Nov" });
+        await expect(nov9Button).toBeFocused();
+
+        // At 1280 px desktop: list and day sit side-by-side, active day has aria-current, and phone nav is absent.
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await expect(rangeOverview).toBeVisible();
+        await expect(listSection).toBeVisible();
+        await expect(daySection).toBeVisible();
+        await expect(listSection.locator("[aria-current='true']")).toHaveCount(
+            1,
+        );
+        await expect(page.locator(".comparison-day-nav")).toHaveCount(0);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(1280);
+        expect(await accessibilityViolations(page)).toEqual([]);
     });
 
-    test(`a row tap shows the whole short pending day in ${language}`, async ({
+    test(`outage hour and missing value agree across card, list and open hourly table with zero prose in ${language}`, async ({
         page,
     }) => {
-        await page.setViewportSize({ width: 390, height: 740 });
+        const day = methodDate;
         await mockHourlyComparison(page, language, "viewer", () => {
-            const data = hourlyComparison();
+            const base = hourlyComparison();
+            const scoredDay = {
+                date: day,
+                reason: null,
+                forecast_slot_at: "2026-11-10T06:50:00Z",
+                provisional_production: "none" as const,
+                plan_state: "paired" as const,
+                compared_intervals: 2,
+                forecast_error_total_mwh: 3,
+                forecast_error_average_mwh: 1.5,
+                plan_error_total_mwh: 5,
+                plan_error_average_mwh: 2.5,
+                lower_error: "forecast" as const,
+                hours: [
+                    comparisonHour(day, 10, 21, 20, { planned: 18 }),
+                    comparisonHour(day, 11, 18, 20, { planned: 23 }),
+                    comparisonHour(day, 12, 0, 0, {
+                        planned: 20,
+                        outage: true,
+                        scored: false,
+                    }),
+                    comparisonHour(day, 13, 15, null, {
+                        planned: 16,
+                        scored: false,
+                    }),
+                ],
+            };
             return {
-                ...data,
-                matched_days: 2,
-                matched_hours: 3,
+                ...base,
+                start_date: "2026-11-10",
+                end_date: day,
+                requested_days: 2,
+                compared_days: 1,
+                compared_intervals: 2,
+                plan_state: "paired" as const,
+                all_provisional: false,
+                forecast_error_total_mwh: 3,
+                forecast_error_average_mwh: 1.5,
+                plan_error_total_mwh: 5,
+                plan_error_average_mwh: 2.5,
+                lower_error: "forecast" as const,
                 days: [
-                    ...data.days.slice(0, -1),
-                    pendingProductionDay(data.days.at(-1)!),
+                    missingPerformanceDay("2026-11-10", "full_outage"),
+                    scoredDay,
                 ],
             };
         });
-        await page.goto(`${comparison}&start=2026-11-09&end=${methodDate}`);
-        await page.locator(".comparison-list-table tbody button").first().tap();
-        await expect(page).toHaveURL(new RegExp(`day=${methodDate}`));
-        const day = page.locator(".comparison-day");
-        await expect(
-            day.getByText(copy.waiting, { exact: true }),
-        ).toBeVisible();
-        await expectDayInView(day.locator(".comparison-day-heading h3"));
-        const { height, bottom, viewportHeight } = await day.evaluate(
-            (element) => {
-                const { height, bottom } = element.getBoundingClientRect();
-                return { height, bottom, viewportHeight: window.innerHeight };
-            },
-        );
-        expect(height).toBeLessThan(viewportHeight);
-        expect(bottom).toBeLessThanOrEqual(viewportHeight);
+
+        for (const width of [390, 1280]) {
+            await page.setViewportSize({ width, height: 844 });
+            await page.goto(`${comparison}&start=2026-11-10&end=${day}`);
+
+            // Range error card values + forecast lower-error mark.
+            const rangeCard = page.locator(
+                ".comparison-range-overview .comparison-error-card",
+            );
+            const fcRow = rangeCard.locator("tbody tr").nth(0);
+            const planRow = rangeCard.locator("tbody tr").nth(1);
+            await expect(fcRow).toHaveClass(/comparison-lower-error/);
+            await expect(fcRow.locator(".sr-only")).toContainText(
+                copy.lowerError,
+            );
+            await expect(fcRow.locator("td")).toHaveText(
+                tr ? ["3,00", "1,50"] : ["3.00", "1.50"],
+            );
+            await expect(planRow).not.toHaveClass(/comparison-lower-error/);
+            await expect(planRow.locator("td")).toHaveText(
+                tr ? ["5,00", "2,50"] : ["5.00", "2.50"],
+            );
+
+            // Days list row matches 2 hours, 3.00 (bold) vs 5.00; full-outage day shows Outage/Kesinti.
+            const listRows = page.locator(".comparison-list-table tbody tr");
+            await expect(listRows.nth(0).locator("td").nth(0)).toHaveText("2");
+            await expect(
+                listRows.nth(0).locator("td").nth(1).locator("strong"),
+            ).toContainText(tr ? "3,00" : "3.00");
+            await expect(listRows.nth(0).locator("td").nth(2)).toHaveText(
+                tr ? "5,00" : "5.00",
+            );
+            await expect(listRows.nth(1).locator("td")).toHaveText(copy.outage);
+
+            if (width === 390) {
+                await listRows.nth(0).getByRole("button").tap();
+            }
+
+            // Open hourly table: one muted note explains small numbers; no repeated Fark/Difference in rows;
+            // hour 3 has Kesinti/Outage; hour 4 has —.
+            await expect(
+                page.locator(".comparison-hours-section > p.fine"),
+            ).toHaveText(copy.smallNumbers);
+            const hourRows = page.locator(".comparison-hours tbody tr");
+            await expect(hourRows).toHaveCount(4);
+            await expect(
+                hourRows.nth(0).locator("th .comparison-hour-difference"),
+            ).toHaveCount(0);
+            await expect(
+                hourRows.nth(0).locator("td").nth(1).locator("strong"),
+            ).toContainText(tr ? "+1,000" : "+1.000");
+            await expect(
+                hourRows.nth(2).locator("th .comparison-hour-difference"),
+            ).toHaveText(copy.outage);
+            await expect(
+                hourRows.nth(2).locator("td .comparison-hour-difference"),
+            ).toHaveCount(0);
+            await expect(hourRows.nth(3).locator("td").nth(0)).toContainText(
+                "—",
+            );
+            await expect(
+                hourRows.nth(3).locator("td .comparison-hour-difference"),
+            ).toHaveCount(0);
+
+            // Zero explanatory prose, daily total cards, or MW/kW power units.
+            await expect(
+                page.getByText(
+                    /closer to actual|gerçekleşene.*yakındı|not scored|puanlanmaz|means no value|değer olmadığını|Day total|Gün toplamı|Days not compared|Karşılaştırılamayan günler|\bMW\b|\bkW\b/,
+                ),
+            ).toHaveCount(0);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(width);
+            expect(await accessibilityViolations(page)).toEqual([]);
+        }
     });
 
-    test(`shows one notice when production is pending in ${language}`, async ({
+    test(`shows one notice when all days share an uncompared reason with or without forecast hours in ${language}`, async ({
         page,
     }) => {
+        let mode: "single" | "empty-range" | "forecast-hours-range" = "single";
         await mockHourlyComparison(page, language, "viewer", () => {
             const data = hourlyComparison();
-            const current = data.days.at(-1)!;
+            const pending = missingPerformanceDay(
+                methodDate,
+                "production_not_in_yet",
+            );
+            if (mode === "single") {
+                return {
+                    ...data,
+                    start_date: methodDate,
+                    end_date: methodDate,
+                    requested_days: 1,
+                    compared_days: 0,
+                    compared_intervals: 0,
+                    forecast_error_total_mwh: null,
+                    forecast_error_average_mwh: null,
+                    days: [pending],
+                };
+            }
+            const withHours = mode === "forecast-hours-range";
+            const buildPending = (d: string) => ({
+                ...missingPerformanceDay(d, "production_not_in_yet"),
+                hours: withHours
+                    ? [
+                          comparisonHour(d, 10, 12.5, null, { scored: false }),
+                          comparisonHour(d, 11, 14.0, null, { scored: false }),
+                      ]
+                    : [],
+            });
             return {
                 ...data,
-                start_date: methodDate,
+                start_date: "2026-11-10",
                 end_date: methodDate,
-                matched_days: 0,
-                matched_intervals: 0,
-                interval_mae_mw: null,
-                daily_mae_mwh: null,
-                days: [pendingProductionDay(current)],
+                requested_days: 2,
+                compared_days: 0,
+                compared_intervals: 0,
+                forecast_error_total_mwh: null,
+                forecast_error_average_mwh: null,
+                days: [buildPending("2026-11-10"), buildPending(methodDate)],
             };
         });
         await page.goto(comparison);
         await expect(page.getByText(copy.waiting, { exact: true })).toHaveCount(
             1,
         );
-        await expect(
-            page.getByRole("heading", { name: copy.day, exact: true }),
-        ).toHaveCount(0);
-        const dates = page.locator(".comparison-result-bar");
-        await expect(dates).toHaveAttribute("role", "status");
-        await expect(dates).toHaveText(
-            language === "tr" ? "11 Kasım 2026" : "11 Nov 2026",
-        );
-        expect((await dates.boundingBox())!.width).toBeGreaterThan(1);
+        await expect(page.locator(".comparison-score")).toHaveCount(0);
+
+        for (const nextMode of [
+            "empty-range",
+            "forecast-hours-range",
+        ] as const) {
+            mode = nextMode;
+            await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
+            await expect(
+                page.getByText(copy.waiting, { exact: true }),
+            ).toHaveCount(1);
+            await expect(
+                page.locator(".comparison-list-table,.comparison-day"),
+            ).toHaveCount(0);
+        }
     });
-    test(`pending production rows keep their reason when opened in ${language}`, async ({
+
+    test(`a pending day with plan hours keeps its inline reason when opened in ${language}`, async ({
         page,
     }) => {
-        const start = "2026-11-09";
-        let allWaiting = false;
+        await page.setViewportSize({ width: 320, height: 844 });
         await mockHourlyComparison(page, language, "viewer", () => {
-            const data = hourlyComparison();
-            const hour = data.days.at(-1)!.hours[0]!;
+            const base = hourlyComparison();
+            const day10 = {
+                ...base.days[1]!,
+                plan_state: "paired" as const,
+                plan_error_total_mwh: 12,
+                plan_error_average_mwh: 4,
+                lower_error: "forecast" as const,
+            };
+            const pendingWithPlan = {
+                ...missingPerformanceDay(methodDate, "production_not_in_yet"),
+                plan_state: "missing" as const,
+                hours: [
+                    comparisonHour(methodDate, 10, null, null, {
+                        planned: 2,
+                        scored: false,
+                    }),
+                ],
+            };
             return {
-                ...data,
-                matched_days: allWaiting ? 0 : 1,
-                plan_comparison: {
-                    availability: "available",
-                    mode: "automatic",
-                },
-                days: data.days.map((day, index) =>
-                    index === 1 && !allWaiting
-                        ? day
-                        : {
-                              ...day,
-                              status: "missing",
-                              matched_intervals: 0,
-                              interval_mae_mw: null,
-                              provisional_production: "none",
-                              measured_energy_mwh: null,
-                              error_mwh: null,
-                              hours: [],
-                              plan_comparison:
-                                  index === 2
-                                      ? {
-                                            measurement_basis_matches: true,
-                                            forecast_slot_at: null,
-                                            planned_energy_mwh: 8,
-                                            matched_hours: 0,
-                                            hours: [
-                                                {
-                                                    start: hour.start,
-                                                    end: hour.end,
-                                                    planned_energy_mwh: 2,
-                                                    forecast_energy_mwh: null,
-                                                    actual_energy_mwh: null,
-                                                },
-                                            ],
-                                        }
-                                      : null,
-                              reason:
-                                  index === 2 || allWaiting
-                                      ? "production_not_in_yet"
-                                      : "incomplete_or_invalid_day",
-                          },
-                ),
+                ...base,
+                start_date: "2026-11-09",
+                end_date: methodDate,
+                requested_days: 3,
+                compared_days: 1,
+                compared_intervals: 3,
+                plan_state: "paired" as const,
+                forecast_error_total_mwh: 10.5,
+                forecast_error_average_mwh: 3.5,
+                plan_error_total_mwh: 12,
+                plan_error_average_mwh: 4,
+                lower_error: "forecast" as const,
+                days: [
+                    missingPerformanceDay(
+                        "2026-11-09",
+                        "incomplete_or_invalid_day",
+                    ),
+                    day10,
+                    pendingWithPlan,
+                ],
             };
         });
-        await page.setViewportSize({ width: 320, height: 844 });
-        await page.goto(`${comparison}&start=${start}&end=${methodDate}`);
-        const waiting = page.locator(".comparison-list-table tbody tr").first();
-        await expect(waiting.locator("td")).toHaveText(copy.waiting);
-        await expect(waiting.locator("td")).toHaveAttribute("colspan", "2");
-        await waiting.getByRole("button").click();
-        await expect(page.locator(".comparison-day")).toContainText(
-            copy.waiting,
-        );
-        await expect(
-            page.locator(".comparison-day .comparison-score"),
-        ).toHaveCount(0);
+        await page.goto(`${comparison}&start=2026-11-09&end=${methodDate}`);
+        const waitingRow = page
+            .locator(".comparison-list-table tbody tr")
+            .first();
+        await expect(waitingRow.locator("td")).toHaveText(copy.waiting);
+        await expect(waitingRow.locator("td")).toHaveAttribute("colspan", "3");
+        await waitingRow.getByRole("button").click();
         await expect(page.locator(".comparison-day > p")).toHaveText([
             copy.waiting,
         ]);
-        await page
-            .getByText(
-                language === "tr"
-                    ? /^Karşılaştırılamayan günler/
-                    : /^Days not compared/,
-            )
-            .click();
         await expect(
-            page.getByText(
-                language === "tr"
-                    ? /^Üretim değerleri eksik veya kullanılamıyor:/
-                    : /^Production values are missing or not usable:/,
-            ),
-        ).toBeVisible();
-        for (const font of ["", "Arial, Liberation Sans, sans-serif"]) {
-            await withFont(page, font || null, async () => {
-                expect(
-                    await page.evaluate(
-                        () => document.documentElement.scrollWidth,
-                    ),
-                ).toBe(320);
-                for (const region of await page
-                    .locator(".comparison-results .table-scroll")
-                    .all()) {
-                    expect(
-                        await region.evaluate(
-                            (element) =>
-                                element.scrollWidth - element.clientWidth,
-                        ),
-                    ).toBe(0);
-                }
-            });
-        }
-        allWaiting = true;
-        await page.reload();
-        await expect(page.getByText(copy.waiting, { exact: true })).toHaveCount(
-            1,
-        );
-        await expect(
-            page.locator(".comparison-list-table,.comparison-day"),
+            page.locator(".comparison-day .comparison-score"),
         ).toHaveCount(0);
+        await expect(page.locator(".comparison-hours tbody tr")).toHaveCount(1);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(320);
     });
 
-    test(`range dates remain an announcement after applying custom dates in ${language}`, async ({
-        page,
-    }) => {
-        await mockHourlyComparison(page, language, "viewer");
-        await page.goto(`${comparison}&start=2026-11-05&end=${methodDate}`);
-        const dates = page.locator(".comparison-result-bar");
-        await expect(dates).toHaveAttribute("role", "status");
-        expect((await dates.boundingBox())!.width).toBeGreaterThan(1);
-        await page.goto(`${comparison}&start=2026-11-09&end=${methodDate}`);
-        await expect(dates).toHaveAttribute("role", "status");
-        await expect(dates).toHaveText(
-            language === "tr"
-                ? "9 Kasım 2026 – 11 Kasım 2026"
-                : "9 Nov 2026 – 11 Nov 2026",
-        );
-        expect((await dates.boundingBox())!.width).toBe(1);
-    });
-
-    test(`a refreshed range clamps an old page to the remaining days in ${language}`, async ({
+    test(`a refreshed range clamps an old page and restores closed page focus on phone in ${language}`, async ({
         page,
     }) => {
         const first = "2026-10-12";
-        let firstDayMissing = false;
+        let shortened = false;
         await mockHourlyComparison(page, language, "viewer", () => {
             const data = hourlyComparison();
             const latest = data.days.at(-1)!;
@@ -457,33 +570,46 @@ for (const language of ["en", "tr"] as const) {
             return {
                 ...data,
                 start_date: first,
-                requested_days: 31,
-                days: firstDayMissing
-                    ? [
-                          {
-                              ...days[0]!,
-                              status: "missing",
-                              measured_energy_mwh: null,
-                              predicted_energy_mwh: null,
-                              reason: "incomplete_or_invalid_day",
-                              matched_intervals: 0,
-                              hours: [],
-                          },
-                          ...days.slice(1),
-                      ]
-                    : days,
+                requested_days: shortened ? 30 : 31,
+                compared_days: shortened ? 30 : 31,
+                days: shortened ? days.slice(1) : days,
             };
         });
         await page.clock.install({ time: new Date("2026-11-12T12:00:00Z") });
+        await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(`${comparison}&start=${first}&end=${methodDate}`);
         const list = page.locator(".comparison-list-table tbody tr");
-        await page
-            .getByRole("button", {
-                name: language === "tr" ? "Sonraki sayfa" : "Next page",
-            })
-            .click();
+        const previousPage = page.getByRole("button", {
+            name: tr ? "Önceki sayfa" : "Previous page",
+            exact: true,
+        });
+        const nextPage = page.getByRole("button", {
+            name: tr ? "Sonraki sayfa" : "Next page",
+            exact: true,
+        });
+        await expect(list).toHaveCount(30);
+        await expect(previousPage).toHaveAttribute("aria-disabled", "true");
+        await previousPage.focus();
+        await page.keyboard.press("Enter");
+        await expect(list).toHaveCount(30);
+        await nextPage.click();
         await expect(list).toHaveCount(1);
-        firstDayMissing = true;
+        await expect(nextPage).toHaveAttribute("aria-disabled", "true");
+        await nextPage.focus();
+        await page.keyboard.press("Enter");
+        await expect(list).toHaveCount(1);
+        await previousPage.click();
+        await expect(list).toHaveCount(30);
+        await nextPage.click();
+        await expect(list).toHaveCount(1);
+        // Open day on page 2 then go back -> returns to page 2 and restores focus to that row button.
+        const page2Row = list.first().getByRole("button");
+        await page2Row.click();
+        await page.getByRole("button", { name: copy.back }).click();
+        await expect(list).toHaveCount(1);
+        await expect(page2Row).toBeFocused();
+
+        shortened = true;
         await page.clock.runFor(5_000);
         const refreshed = page.waitForResponse((response) =>
             response.url().includes("/performance/"),
@@ -495,144 +621,5 @@ for (const language of ["en", "tr"] as const) {
         );
         await refreshed;
         await expect(list).toHaveCount(30);
-    });
-}
-
-function pendingProductionDay(
-    day: ReturnType<typeof hourlyComparison>["days"][number],
-): ReturnType<typeof hourlyComparison>["days"][number] {
-    return {
-        ...day,
-        status: "missing",
-        matched_intervals: 0,
-        interval_mae_mw: null,
-        provisional_production: "none",
-        reason: "production_not_in_yet",
-        measured_energy_mwh: null,
-        error_mwh: null,
-        hours: [],
-    };
-}
-
-async function expectDayInView(heading: Locator) {
-    await expect
-        .poll(() =>
-            heading.evaluate((element) => {
-                const { innerHeight, scrollY } = window;
-                const { top } = element.getBoundingClientRect();
-                const bottom = element
-                    .closest(".comparison-day")
-                    ?.getBoundingClientRect().bottom;
-                const atPageEnd =
-                    Math.ceil(scrollY + innerHeight) >=
-                    document.documentElement.scrollHeight;
-                return (
-                    top >= 0 &&
-                    (top <= innerHeight * 0.1 ||
-                        (atPageEnd &&
-                            bottom !== undefined &&
-                            bottom <= innerHeight))
-                );
-            }),
-        )
-        .toBe(true);
-}
-
-const planDayCounts = {
-    en: {
-        partial: "2 of 3 days compared",
-        one: "1 day compared",
-        all: "3 days compared",
-    },
-    tr: {
-        partial: "3 günün 2 günü karşılaştırıldı",
-        one: "1 gün karşılaştırıldı",
-        all: "3 gün karşılaştırıldı",
-    },
-} as const;
-
-function planDays(planned: readonly string[], compared: number) {
-    const data = hourlyComparison();
-    const extra = ["2026-11-07", "2026-11-08"].map((date) => ({
-        ...data.days[0]!,
-        date,
-        plan_comparison: null,
-    }));
-    const days = [...extra, ...data.days].map((day) => ({
-        ...day,
-        plan_comparison: planned.includes(day.date ?? "")
-            ? {
-                  measurement_basis_matches: true,
-                  forecast_slot_at: null,
-                  planned_energy_mwh: 8,
-                  matched_hours: 0,
-                  hours: [],
-              }
-            : null,
-    }));
-    return {
-        ...data,
-        start_date: days[0]!.date,
-        requested_days: days.length,
-        days,
-        plan_comparison: {
-            mode: "automatic",
-            source: "first_kgup",
-            availability: "available",
-            compared_hour_days: 2,
-            compared_plan_days: compared,
-            forecast_closer_days: 1,
-            plan_closer_days: 1,
-            equal_days: 0,
-            matched_hours: 12,
-            forecast_hourly_mae_mwh: 3.5,
-            plan_hourly_mae_mwh: 4,
-            forecast_daily_mae_mwh: 5,
-            plan_daily_mae_mwh: 6,
-            hourly_verdict: {
-                closer: "forecast",
-                margin_mwh: 0.5,
-                error_reduction_percent: 13,
-            },
-            hourly_total_verdict: null,
-            daily_verdict: {
-                closer: "forecast",
-                margin_mwh: 1,
-                error_reduction_percent: 17,
-            },
-        },
-    } as unknown as ReturnType<typeof hourlyComparison>;
-}
-
-for (const language of ["en", "tr"] as const) {
-    test(`the daily score says how many of the plan days were compared in ${language}`, async ({
-        page,
-    }) => {
-        const counts = planDayCounts[language];
-        const cases = [
-            [["2026-11-09", "2026-11-10", "2026-11-11"], 2, counts.partial],
-            [["2026-11-11"], 1, counts.one],
-            [["2026-11-09", "2026-11-10", "2026-11-11"], 3, counts.all],
-            [["2026-11-08", "2026-11-10", "2026-11-11"], 2, counts.partial],
-        ] as const;
-        let current: (typeof cases)[number] = cases[0];
-        await mockHourlyComparison(page, language, "viewer", () =>
-            planDays(current[0], current[1]),
-        );
-        for (const scenario of cases) {
-            current = scenario;
-            await page.goto(`${comparison}&start=2026-11-07&end=${methodDate}`);
-            await expect(
-                page.getByText(scenario[2], { exact: true }),
-            ).toBeVisible();
-            await expect(
-                page.getByText(
-                    language === "tr"
-                        ? "Seçilen 5 günün 2 gününde 12 saat karşılaştırıldı"
-                        : "12 hours on 2 of 5 days compared",
-                    { exact: true },
-                ),
-            ).toBeVisible();
-        }
     });
 }

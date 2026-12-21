@@ -19,8 +19,8 @@ const production = (remedy: string, after_approval = false) => ({
 });
 const heldNotice = (tr: boolean) =>
     tr
-        ? "Pyracast piyasa (EIC) kodu bağlantısını durdurdu. Yeniden bağlamak için Pyracast'e yazın."
-        : "Pyracast stopped the market (EIC) code connection. Write to Pyracast to connect it again.";
+        ? "Pyracast EIC kodu bağlantısını durdurdu. Yeniden bağlamak için Pyracast'e yazın."
+        : "Pyracast stopped the EIC code connection. Write to Pyracast to connect it again.";
 const review = { code: "in_review", actor: "platform_admin" };
 const progress = {
     basis: "measured",
@@ -163,8 +163,8 @@ for (const language of ["en", "tr"] as const)
                     review,
                 ],
                 tr
-                    ? "Henüz üretim verisi yok. Ayarlar → Teknik bilgiler bölümünden piyasa (EIC) kodunu ekleyin."
-                    : "No production data yet. Add the market (EIC) code in Settings → Technical details.",
+                    ? "Henüz üretim verisi yok. EIC kodunu ekleyin."
+                    : "No production data yet. Add the EIC code.",
             );
             const notices = page.locator(".pending-plant-summary .notice");
             await expect(notices.getByRole("button")).toHaveText(
@@ -173,24 +173,24 @@ for (const language of ["en", "tr"] as const)
             for (const [remedy, en, turkish] of [
                 [
                     "market_code_connect",
-                    "Market (EIC) code found. Confirm it in Settings → Technical details.",
-                    "Piyasa (EIC) kodu bulundu. Ayarlar → Teknik bilgiler bölümünden onaylayın.",
+                    "EIC code found. Confirm it.",
+                    "EIC kodu bulundu. Onaylayın.",
                 ],
                 [
                     "market_code_correct",
-                    "No registered plant was found for the entered market (EIC) code. Check it in Settings → Technical details.",
-                    "Girilen piyasa (EIC) koduyla kayıtlı santral bulunamadı. Ayarlar → Teknik bilgiler bölümünden kontrol edin.",
+                    "No registered plant was found for the entered EIC code. Check it.",
+                    "Girilen EIC koduyla kayıtlı santral bulunamadı. Kontrol edin.",
                 ],
                 [
                     "market_code_review",
-                    "Pyracast is reviewing the market (EIC) code.",
-                    "Pyracast piyasa (EIC) kodunu inceliyor.",
+                    "Pyracast is reviewing the EIC code.",
+                    "Pyracast EIC kodunu inceliyor.",
                 ],
                 ["market_code_held", heldNotice(false), heldNotice(true)],
                 [
                     "market_code_checking",
-                    "Checking the market (EIC) code.",
-                    "Piyasa (EIC) kodu kontrol ediliyor.",
+                    "Checking the EIC code.",
+                    "EIC kodu kontrol ediliyor.",
                 ],
                 [
                     "production_file",
@@ -227,10 +227,7 @@ for (const language of ["en", "tr"] as const)
                     await expect(
                         notices.getByRole("button"),
                     ).toHaveAccessibleName(
-                        action +
-                            (tr
-                                ? ": Piyasa (EIC) kodu"
-                                : ": Market (EIC) code"),
+                        action + (tr ? ": EIC kodu" : ": EIC code"),
                     );
                 }
                 if (remedy === "market_code_held")
@@ -260,8 +257,8 @@ for (const language of ["en", "tr"] as const)
                     },
                 ],
                 tr
-                    ? "Henüz üretim verisi yok. Ayarlar → Teknik bilgiler bölümünden piyasa (EIC) kodunu ekleyin."
-                    : "No production data yet. Add the market (EIC) code in Settings → Technical details.",
+                    ? "Henüz üretim verisi yok. EIC kodunu ekleyin."
+                    : "No production data yet. Add the EIC code.",
             );
             await expect(
                 notices.getByText(
@@ -301,14 +298,14 @@ for (const language of ["en", "tr"] as const)
             await show(
                 [production("market_code_connect")],
                 tr
-                    ? "Piyasa (EIC) kodu bulundu. Çalışma alanı yöneticisinin kodu onaylaması gerekiyor."
-                    : "Market (EIC) code found. The workspace administrator needs to confirm it.",
+                    ? "EIC kodu bulundu. Çalışma alanı yöneticisinin kodu onaylaması gerekiyor."
+                    : "EIC code found. The workspace administrator needs to confirm it.",
             );
             await show(
                 [production("market_code_held")],
                 tr
-                    ? "Pyracast piyasa (EIC) kodu bağlantısını durdurdu. Çalışma alanı yöneticisinin yeniden bağlamak için Pyracast'e yazması gerekiyor."
-                    : "Pyracast stopped the market (EIC) code connection. The workspace administrator needs to write to Pyracast to connect it again.",
+                    ? "Pyracast EIC kodu bağlantısını durdurdu. Çalışma alanı yöneticisinin yeniden bağlamak için Pyracast'e yazması gerekiyor."
+                    : "Pyracast stopped the EIC code connection. The workspace administrator needs to write to Pyracast to connect it again.",
             );
         });
         test(`forecast reports dated history in ${language} at ${width}`, async ({
@@ -364,9 +361,7 @@ for (const language of ["en", "tr"] as const)
             ).toHaveAttribute("href", "mailto:info@pyracast.app");
             await show(
                 [production("market_code_connecting")],
-                tr
-                    ? "Piyasa (EIC) kodu bağlanıyor."
-                    : "Connecting the market (EIC) code.",
+                tr ? "EIC kodu bağlanıyor." : "Connecting the EIC code.",
             );
             await show(
                 [production("awaiting_market_readings")],
@@ -399,7 +394,7 @@ test("viewers see who can supply the missing production data", async ({
     const show = await workspace(page, "en", true, "viewer");
     await show(
         [production("market_code"), review],
-        "No production data yet. The workspace administrator needs to add the market (EIC) code.",
+        "No production data yet. The workspace administrator needs to add the EIC code.",
     );
     await expect(page.locator(".pending-plant-summary button")).toHaveCount(0);
     const forecastForViewer = await workspace(page, "en", false, "viewer");
@@ -482,7 +477,7 @@ test("forecast tab renders measured progress, either-source, connecting and unsu
     ).toBeVisible();
     await expect(
         panel.getByText(
-            "No production data yet. Add the market (EIC) code in Settings → Technical details, or upload a production file on the Production screen.",
+            "No production data yet. Add the EIC code in Settings → Technical details, or upload a production file on the Production screen.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -495,6 +490,6 @@ test("forecast tab renders measured progress, either-source, connecting and unsu
 
     await page.getByLabel("Forecast date").fill("2026-12-14");
     await expect(
-        panel.getByText("Connecting the market (EIC) code.", { exact: true }),
+        panel.getByText("Connecting the EIC code.", { exact: true }),
     ).toBeVisible();
 });

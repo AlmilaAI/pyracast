@@ -21,13 +21,15 @@ from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_f
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue, display_changed
 from pyracast.plants.models import Plant
+from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import (
     NativeProduction,
+    NativeProductionDay,
     NativeSlot,
     native_production_days,
     production_timezone,
 )
-from pyracast.plants.regime import with_latest_regime
+from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.regions.models import Region
 
 FORECAST_DAYS_BEFORE = 7
@@ -124,15 +126,16 @@ def plant_days(
     assumed_state: Explanation | None = None,
     forecast_basis: Explanation | None = None,
     pending_calls: PendingCallsReader | None = None,
+    official_plan_read: OfficialPlanRead | None = None,
 ) -> PlantDays:
     with read_snapshot():
         authorize(access, tenant_id)
         region = (
             Region.objects.active().select_related("tenant").get(pk=region_id, tenant_id=tenant_id)
         )
-        plant = with_latest_regime(with_latest_capacity(Plant.objects.all())).get(
-            pk=plant_id, region=region
-        )
+        plant = with_latest_regime(
+            with_latest_capacity(Plant.objects.select_related("current_configuration"))
+        ).get(pk=plant_id, region=region)
         plant.region = region
         if resolution_minutes is not None:
             require_resolution(resolution_minutes)
@@ -141,8 +144,9 @@ def plant_days(
         today = now.astimezone(ZoneInfo(region.timezone)).date()
         first = today - timedelta(days=FORECAST_DAYS_BEFORE)
         last = today + timedelta(days=FORECAST_DAYS_AFTER)
-        production = _production_days(plant, today, now)
-        totals = {day.date: day.total_mwh for day in production}
+        production, native_by_day = _production_days(plant, today, now)
+        loaded_regime = plant_regime(plant)
+        regime_rows = () if loaded_regime is None else loaded_regime[1]
         days_range = tuple(
             first + timedelta(days=offset) for offset in range((last - first).days + 1)
         )
@@ -158,7 +162,9 @@ def plant_days(
             first,
             last,
             now=now,
-            production=totals.get,
+            preloaded_production=native_by_day,
+            official_plan_read=official_plan_read,
+            regime_rows=regime_rows,
             extra_pending_calls=lazy_pending,
             has_incidents_out=has_incidents,
         )
@@ -361,25 +367,36 @@ def _forecast_rows(
     return rows if any(row.mwh is not None or row.affected_mwh is not None for row in rows) else ()
 
 
-def _production_days(plant: Plant, today: date, now: datetime) -> tuple[ProductionDay, ...]:
+def _production_days(
+    plant: Plant, today: date, now: datetime
+) -> tuple[tuple[ProductionDay, ...], dict[date, NativeProductionDay]]:
     first, last = today - timedelta(days=PRODUCTION_DAYS_BEFORE), today - timedelta(days=1)
     try:
-        return _answered(native_production_days(plant, first, last, now))
+        native = native_production_days(plant, first, last, now)
+        return _answered(native), {row.date: row for row in native.days}
     except DamagedStoredDataError:
         zone = production_timezone(plant)
-        return tuple(
-            _production_day(plant, today - timedelta(days=offset), now, zone)
-            for offset in range(PRODUCTION_DAYS_BEFORE, 0, -1)
-        )
+        answered: list[ProductionDay] = []
+        native_by_day: dict[date, NativeProductionDay] = {}
+        for offset in range(PRODUCTION_DAYS_BEFORE, 0, -1):
+            day = today - timedelta(days=offset)
+            prod_day, native_day = _production_day(plant, day, now, zone)
+            answered.append(prod_day)
+            if native_day is not None:
+                native_by_day[day] = native_day
+        return tuple(answered), native_by_day
 
 
-def _production_day(plant: Plant, day: date, now: datetime, zone: str) -> ProductionDay:
+def _production_day(
+    plant: Plant, day: date, now: datetime, zone: str
+) -> tuple[ProductionDay, NativeProductionDay | None]:
     try:
-        [answered] = _answered(native_production_days(plant, day, day, now))
+        native = native_production_days(plant, day, day, now)
+        [answered] = _answered(native)
     except DamagedStoredDataError as damage:
         log_fault("plant", plant.pk, day, "days", damage)
-        return ProductionDay(day, zone, None, None, False, ())
-    return answered
+        return ProductionDay(day, zone, None, None, False, ()), None
+    return answered, native.days[0]
 
 
 def _answered(production: NativeProduction) -> tuple[ProductionDay, ...]:

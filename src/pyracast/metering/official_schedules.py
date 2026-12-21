@@ -1090,6 +1090,12 @@ def official_schedule_configured(plant: Plant, *, known_by: datetime | None = No
     return known_mappings(plant, known_by).exists()
 
 
+def official_schedule_spans(
+    plant: Plant, *, known_by: datetime | None = None
+) -> tuple[tuple[date, date | None], ...]:
+    return tuple(known_mappings(plant, known_by).values_list("mapping__starts_on", "ends_before"))
+
+
 def _production_plant_code(plant: str = "") -> Coalesce:
     # A configuration's code is the code its readings and entries were measured under because a new
     # code run makes a new configuration.

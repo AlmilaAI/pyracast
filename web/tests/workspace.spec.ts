@@ -17,6 +17,7 @@ import {
     tenantRow,
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
+import { comparisonHour } from "./support/forecast-series";
 
 test("mock contract: signs in with CSRF, selects region, and signs out", async ({
     page,
@@ -143,6 +144,9 @@ test("one plant request saves location and technical details before approval", a
     ])
         await expect(page.getByText(removed)).toHaveCount(0);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await expect(page.getByText(/Panel capacity 130\u00a0MWp/)).toBeVisible();
     await expect(page.getByText("Capacity and mounting guide")).toHaveCount(0);
     expect(writes).toBe(1);
@@ -180,7 +184,10 @@ test("technical details validate, save and clear inverter capacity", async ({
     await page.getByRole("button", { name: "Upload production file" }).click();
     await expect(page.locator("#production-import input")).toHaveCount(1);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("radio", { name: "Fixed" }).check();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page.getByRole("radio", { name: "On land, fixed" }).check();
     const inverter = page.getByLabel("Inverter capacity (MW AC, optional)");
     await inverter.fill("4,2.5");
     await page.getByRole("button", { name: "Save technical details" }).click();
@@ -199,8 +206,11 @@ test("technical details validate, save and clear inverter capacity", async ({
         inverter_capacity_mw: 4.25,
     });
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await expect(inverter).toHaveValue("4.25");
-    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
+    await page.getByRole("radio", { name: "On land, sun-tracking" }).check();
     await inverter.fill("");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(2);
@@ -731,6 +741,9 @@ test("mock contract: saves cached forecast reminders without provider queries", 
     });
     await expect(
         page.getByText("At most 10 a day.", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Add time", exact: true }),
     ).toBeVisible();
 });
 test("mock contract: visible API error, empty state and accessible mobile layout", async ({
@@ -865,16 +878,19 @@ test("comparison hides the Excel download while a selected range is loading", as
                 start_date: dates[0],
                 end_date: dates[1],
                 comparison_interval_minutes: 60,
-                matched_days: 0,
-                matched_intervals: 0,
-                interval_mae_mw: null,
+                compared_days: 0,
+                compared_intervals: 0,
+                plan_state: "none",
+                all_provisional: false,
+                forecast_error_total_mwh: null,
+                forecast_error_average_mwh: null,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 requested_days: 2,
-
-                daily_mae_mwh: null,
-
                 days: dates.map((date) => ({
                     ...missingPerformanceDay(date),
-                    measured_energy_mwh: 10,
+                    hours: [comparisonHour(date, 11, null, 10)],
                 })),
             }),
         });
@@ -928,33 +944,35 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                 start_date: "2026-11-01",
                 end_date: "2026-11-02",
                 comparison_interval_minutes: 60,
-                matched_days: 1,
-                matched_intervals: 0,
-                interval_mae_mw: null,
+                compared_days: 1,
+                compared_intervals: 1,
+                plan_state: "none",
+                all_provisional: false,
+                forecast_error_total_mwh: 1.5,
+                forecast_error_average_mwh: 1.5,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 requested_days: 2,
-                daily_mae_mwh: 1.5,
-
                 days: [
                     {
                         date: "2026-11-01",
-                        status: "matched",
                         reason: null,
-                        measured_energy_mwh: 10,
-                        predicted_energy_mwh: 8.5,
-                        error_mwh: -1.5,
+                        forecast_slot_at: "2026-10-31T06:00:00Z",
                         provisional_production: "none",
-                        hours: [],
+                        plan_state: "none",
+                        compared_intervals: 1,
+                        forecast_error_total_mwh: 1.5,
+                        forecast_error_average_mwh: 1.5,
+                        plan_error_total_mwh: null,
+                        plan_error_average_mwh: null,
+                        lower_error: null,
+                        hours: [comparisonHour("2026-11-01", 11, 8.5, 10)],
                     },
-                    {
-                        date: "2026-11-02",
-                        status: "missing",
-                        reason: "forecast_not_available",
-                        measured_energy_mwh: null,
-                        predicted_energy_mwh: null,
-                        error_mwh: null,
-                        provisional_production: "none",
-                        hours: [],
-                    },
+                    missingPerformanceDay(
+                        "2026-11-02",
+                        "forecast_not_available",
+                    ),
                 ],
             }),
         });
@@ -969,15 +987,20 @@ test("the forecast comparison shows its metrics, days not compared and the selec
         page.getByRole("heading", { name: "Comparison", exact: true }),
     ).toBeVisible();
 
-    await page.getByText("Days not compared (1)", { exact: true }).click();
     await expect(
-        page.getByText("No forecast to compare: 2 Nov 2026"),
+        page
+            .locator(".comparison-list-table tbody tr")
+            .first()
+            .getByText("No forecast", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".comparison-score").filter({
-            hasText: "Average daily error",
-        }),
-    ).toContainText(/Average daily error.*1.50\s*MWh/s);
+        page
+            .locator(".comparison-score")
+            .filter({
+                hasText: "Hourly error (MWh)",
+            })
+            .first(),
+    ).toContainText(/Hourly error \(MWh\).*1\.50/s);
     await expect(
         page
             .locator("section")
@@ -1003,12 +1026,12 @@ test("the forecast comparison shows its metrics, days not compared and the selec
 
     await expect(
         page
-            .locator(".comparison-totals")
-            .getByRole("cell", { name: "8.50", exact: true }),
+            .locator(".comparison-hours")
+            .getByRole("cell", { name: "8.500", exact: true }),
     ).toBeVisible();
     await expect(
         page.getByRole("heading", {
-            name: "Daily comparison",
+            name: "Days (MWh)",
             exact: true,
         }),
     ).toBeVisible();
@@ -1076,6 +1099,9 @@ test.describe("recycle bin restore in Europe/Istanbul", () => {
             .click();
         await page
             .getByRole("button", { name: "Settings", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: "Technical details", exact: true })
             .click();
         await page
             .getByRole("button", { name: "Delete plant", exact: true })
@@ -1438,9 +1464,15 @@ test("the plant header names the offset of the day on screen and the present off
                 start_date: "2026-10-11",
                 end_date: "2026-11-09",
                 comparison_interval_minutes: 60,
-                matched_days: 0,
-                matched_intervals: 0,
-                interval_mae_mw: null,
+                compared_days: 0,
+                compared_intervals: 0,
+                plan_state: "none",
+                all_provisional: false,
+                forecast_error_total_mwh: null,
+                forecast_error_average_mwh: null,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 requested_days: 30,
                 days: Array.from({ length: 30 }, (_, index) =>
                     missingPerformanceDay(

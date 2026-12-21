@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
@@ -11,17 +11,22 @@ from pyracast.plants.comparison_figure import issued_hourly_forecast
 from pyracast.plants.issued_forecasts import day_ahead_issues
 from pyracast.plants.measurements import MeterHoursBySource, meter_hours_by_source
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
-from pyracast.plants.plan_source import (
-    DAY_AHEAD_DECISION_RULE,
-    OfficialPlanHour,
-    day_ahead_decision_cutoff,
-)
+from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 
 from .as_issued_scores import AsIssuedReport, CountedIssue, DayEvidence, span_report
 
 HOUR = timedelta(hours=1)
+# Operator/lab day-ahead accuracy cutoff: 12:00 Europe/Istanbul on the day before.
+DAY_AHEAD_DECISION_TIME = time(12)
+DAY_AHEAD_DECISION_RULE = f"{DAY_AHEAD_DECISION_TIME:%H:%M} {MARKET_ZONE.key} on the day before"
+
+
+def day_ahead_decision_cutoff(target_date: date) -> datetime:
+    return datetime.combine(
+        target_date - timedelta(days=1), DAY_AHEAD_DECISION_TIME, MARKET_ZONE
+    ).astimezone(UTC)
 
 
 @dataclass(frozen=True)

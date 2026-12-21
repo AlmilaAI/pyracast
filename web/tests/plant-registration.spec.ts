@@ -674,17 +674,17 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.locator("details input, details select")).toHaveCount(
             0,
         );
-        // Not known yet lists only Market (EIC) code, with a Change button back to step 3's EIC field.
+        // Not known yet lists only EIC code, with an Add button back to step 3's EIC field.
         await expect(
             page.getByText(
                 tr
-                    ? "Henüz üretim verisi yok. Ayarlar → Teknik bilgiler bölümünden piyasa (EIC) kodunu ekleyin."
-                    : "No production data yet. Add the market (EIC) code in Settings → Technical details.",
+                    ? "Henüz üretim verisi yok. EIC kodunu ekleyin."
+                    : "No production data yet. Add the EIC code.",
             ),
         ).toBeVisible();
         await page
             .getByRole("button", {
-                name: tr ? "Ekle: Piyasa (EIC) kodu" : "Add: Market (EIC) code",
+                name: tr ? "Ekle: EIC kodu" : "Add: EIC code",
             })
             .click();
         await expect(page.locator('input[name="eic"]')).toBeFocused();
@@ -876,7 +876,7 @@ for (const language of ["en", "tr"] as const) {
             page.getByRole("heading", {
                 name: tr ? "Kaydı tamamlayın" : "Complete the record",
             }),
-        ).toBeVisible();
+        ).toHaveCount(0);
         await expect(
             page.getByText(
                 tr
@@ -1662,16 +1662,14 @@ test("a missing market code has one Add action after sending", async ({
     await expect(
         page
             .locator(".pending-plant-summary")
-            .getByText(
-                "No production data yet. Add the market (EIC) code in Settings → Technical details.",
-            ),
+            .getByText("No production data yet. Add the EIC code."),
     ).toBeVisible();
     await expect(page.getByText("Forecasts do not wait for them.")).toHaveCount(
         0,
     );
 
     await expect(
-        page.getByRole("button", { name: "Add: Market (EIC) code" }),
+        page.getByRole("button", { name: "Add: EIC code" }),
     ).toHaveText("Add");
 });
 
@@ -1718,7 +1716,7 @@ test("pending mounting and power refusals both identify their date", async ({
     ).toBeVisible();
     await expect(
         page.getByText(
-            "From 1 October 2025: No forecasts until you enter the power in the connection agreement (grid export limit) in Settings → Technical details.",
+            "From 1 October 2025: No forecasts until you enter the power in the connection agreement (grid export limit).",
         ),
     ).toBeVisible();
 });
@@ -1938,11 +1936,11 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
         ),
     ).toBeVisible();
 
-    // Submit and exercise PendingPlantSummary navigation buttons (missing-fact Add, Open Licence and sales, Open Technical details).
+    // Submit and exercise PendingPlantSummary missing-fact Add navigation to Technical details.
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page.getByText(
-            "No forecasts until you enter the power in the connection agreement (inverter capacity, grid export limit) in Settings → Technical details.",
+            "No forecasts until you enter the power in the connection agreement (inverter capacity, grid export limit).",
         ),
     ).toBeVisible();
     await expect(page.getByText("A battery")).toBeVisible();
@@ -1951,15 +1949,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
             name: "Add: Power in the connection agreement",
         })
         .click();
-    await expect(page).toHaveURL(/\/settings\/$/);
-
-    await page.getByRole("button", { name: "Forecast", exact: true }).click();
-    await page.getByRole("button", { name: "Open Licence and sales" }).click();
-    await expect(page).toHaveURL(/\/settings\/\?view=sales$/);
-
-    await page.getByRole("button", { name: "Forecast", exact: true }).click();
-    await page.getByRole("button", { name: "Open Technical details" }).click();
-    await expect(page).toHaveURL(/\/settings\/$/);
+    await expect(page).toHaveURL(/\/settings\/\?view=configuration$/);
 });
 
 for (const lang of ["en", "tr"] as const) {
@@ -2163,7 +2153,7 @@ test("unknown agreement or licence power names the administrator's question once
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(
         page.getByText(
-            "No forecasts until you enter the power in the connection agreement (grid export limit) in Settings → Technical details.",
+            "No forecasts until you enter the power in the connection agreement (grid export limit).",
         ),
     ).toBeVisible();
     await expect(
@@ -2539,8 +2529,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bağlantı anlaşmasındaki güç (inverter gücü, şebekeye veriş sınırı) Ayarlar → Teknik bilgiler bölümünden girilene kadar tahmin yapılamaz."
-                    : "No forecasts until you enter the power in the connection agreement (inverter capacity, grid export limit) in Settings → Technical details.",
+                    ? "Bağlantı anlaşmasındaki güç (inverter gücü, şebekeye veriş sınırı) girilene kadar tahmin yapılamaz."
+                    : "No forecasts until you enter the power in the connection agreement (inverter capacity, grid export limit).",
             ),
         ).toBeVisible();
         await expect(
@@ -3045,10 +3035,10 @@ for (const language of ["en", "tr"] as const) {
                 .getByText(tr ? "Henüz bilinmiyor" : "Not known yet", {
                     exact: true,
                 }),
-        ).toBeVisible();
+        ).toHaveCount(0);
         const pendingLine = tr
-            ? "Şebekeye veriş sınırı: henüz bilinmiyor — Ayarlar → Teknik bilgiler"
-            : "Grid export limit: not known yet — Settings → Technical details";
+            ? "Şebekeye veriş sınırı bilinmiyor"
+            : "Export limit not known";
         await expect(
             page.locator(".pending-plant-summary").getByText(pendingLine, {
                 exact: true,
@@ -3630,10 +3620,10 @@ for (const language of ["en", "tr"] as const) {
                     hasText: tr ? /^İnverter gücü$/ : /^Inverter capacity$/,
                 }),
             });
-            await expect(inverterRow).toContainText(
+            await expect(inverterRow).not.toContainText(
                 tr
-                    ? "Bağlantı anlaşmasındaki güçten alındı. Farklıysa gönderdikten sonra Ayarlar'da düzeltin."
-                    : "From the power in the connection agreement. If it differs, correct it in Settings after sending.",
+                    ? "Bağlantı anlaşmasındaki güçten alındı."
+                    : "From the power in the connection agreement.",
             );
             await expect(
                 inverterRow.getByRole("button", {
@@ -3672,10 +3662,10 @@ for (const language of ["en", "tr"] as const) {
                         : /^Grid export limit$/,
                 }),
             });
-            await expect(exportLimitRow).toContainText(
+            await expect(exportLimitRow).not.toContainText(
                 tr
-                    ? "Anlaşma gücünden ve fazla enerji yanıtınızdan alındı. Farklıysa gönderdikten sonra Ayarlar'da düzeltin."
-                    : "From the agreement power and your surplus answer. If it differs, correct it in Settings after sending.",
+                    ? "Anlaşma gücünden ve fazla enerji yanıtınızdan alındı."
+                    : "From the agreement power and your surplus answer.",
             );
             await expect(
                 exportLimitRow.getByRole("button", {

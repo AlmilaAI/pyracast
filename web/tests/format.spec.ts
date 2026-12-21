@@ -12,7 +12,6 @@ import {
     formatRecordedQuantityScaled,
     formatRecordedScaled,
     formatSigned,
-    formatSignedSummary,
     formatSummary,
 } from "../src/lib/format/number";
 import {
@@ -118,7 +117,6 @@ test("a summary is rounded by its display units and keeps zero apart from a miss
     expect(formatSummary("en", 0.13684, kwhSmall)).toBe("136.8");
     expect(formatHourly("en", 0.6424, kwh)).toBe("642");
     expect(formatHourly("tr", 0.02436, kwhSmall)).toBe("24,4");
-    expect(formatSignedSummary("en", -0.004, kwh)).toBe("−4");
     expect(formatRecordedScaled("en", 0.8, 1000)).toBe("800");
     expect(formatRecordedQuantityScaled("en", 0.8, "kWp", 1000)).toBe(
         `800${UNIT_SPACE}kWp`,

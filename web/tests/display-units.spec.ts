@@ -422,173 +422,69 @@ for (const { language, width, height } of MATRIX) {
                     forecast_time: null,
                     comparison_interval_minutes: 60,
                     requested_days: 2,
-                    matched_days: 2,
-                    daily_mae_mwh: 0.004,
-                    matched_intervals: 4,
-                    interval_mae_mw: 0.004,
-                    plan_comparison: {
-                        mode: "automatic",
-                        source: "first_kgup",
-                        availability: "available",
-                        live_forecast_days: 2,
-                        historical_forecast_days: 0,
-                        historical_assumed_days: 0,
-                        incompatible_plan_days: 0,
-                        matched_hours: 4,
-                        planned_hours: 4,
-                        provisional_hours: 0,
-                        compared_hour_days: 2,
-                        forecast_closer_days: 2,
-                        plan_closer_days: 0,
-                        equal_days: 0,
-                        compared_plan_days: 2,
-                        forecast_hourly_mae_mwh: 0.004,
-                        plan_hourly_mae_mwh: 0.008,
-                        forecast_hourly_error_sum_mwh: 0.016,
-                        plan_hourly_error_sum_mwh: 0.032,
-                        forecast_daily_mae_mwh: 0.001,
-                        plan_daily_mae_mwh: 0.004,
-                        hourly_verdict: {
-                            closer: "forecast",
-                            margin_mwh: 0.004,
-                            error_reduction_percent: 50,
-                        },
-                        hourly_total_verdict: {
-                            closer: "forecast",
-                            margin_mwh: 0.016,
-                            error_reduction_percent: 50,
-                        },
-                        daily_verdict: {
-                            closer: "forecast",
-                            margin_mwh: 0.003,
-                            error_reduction_percent: 75,
-                        },
-                        financial_scenario: null,
-                    },
+                    compared_days: 2,
+                    compared_intervals: 4,
+                    plan_state: "paired",
+                    all_provisional: false,
+                    forecast_error_total_mwh: 0.016,
+                    forecast_error_average_mwh: 0.004,
+                    plan_error_total_mwh: 0.032,
+                    plan_error_average_mwh: 0.008,
+                    lower_error: "forecast",
                     days: [
                         {
                             date: "2026-11-08",
-                            status: "matched",
                             reason: null,
-                            issue: forecastIssue,
                             forecast_slot_at: forecastIssue.slot_at,
-                            comparison_interval_minutes: 60,
-                            measured_energy_mwh: 0.454,
-                            predicted_energy_mwh: 0.45,
-                            error_mwh: -0.004,
                             provisional_production: "none",
-                            matched_intervals: 2,
-                            interval_mae_mw: 0.004,
-                            plan_comparison: {
-                                source: "first_kgup",
-                                measurement_basis: "ac_generation",
-                                measurement_basis_matches: true,
-                                decision_at: forecastIssue.issued_at,
-                                comparison_cutoff_at: forecastIssue.issued_at,
-                                forecast_slot_at: forecastIssue.slot_at,
-                                forecast_issued_at: forecastIssue.issued_at,
-                                forecast_calculated_at: forecastIssue.issued_at,
-                                forecast_configuration_assumed: false,
-                                planned_hours: 2,
-                                matched_hours: 2,
-                                forecast_hourly_mae_mwh: 0.004,
-                                plan_hourly_mae_mwh: 0.008,
-                                planned_energy_mwh: 0.462,
-                                plan_error_mwh: 0.008,
-                                hourly_verdict: {
-                                    closer: "forecast",
-                                    margin_mwh: 0.004,
-                                    error_reduction_percent: 50,
-                                },
-                                daily_verdict: {
-                                    closer: "forecast",
-                                    margin_mwh: 0.004,
-                                    error_reduction_percent: 50,
-                                },
-                                hours: [
-                                    {
-                                        start: "2026-11-08T08:00:00Z",
-                                        end: "2026-11-08T09:00:00Z",
-                                        actual_energy_mwh: 0.454,
-                                        forecast_energy_mwh: 0.45,
-                                        planned_energy_mwh: 0.462,
-                                        forecast_error_mwh: -0.004,
-                                        plan_error_mwh: 0.008,
-                                        closer: "forecast",
-                                    },
-                                ],
-                            },
+                            plan_state: "paired",
+                            compared_intervals: 2,
+                            forecast_error_total_mwh: 0.008,
+                            forecast_error_average_mwh: 0.004,
+                            plan_error_total_mwh: 0.016,
+                            plan_error_average_mwh: 0.008,
+                            lower_error: "forecast",
                             hours: [
                                 {
                                     start: "2026-11-08T08:00:00Z",
                                     end: "2026-11-08T09:00:00Z",
-                                    measured_energy_mwh: 0.454,
-                                    predicted_energy_mwh: 0.45,
-                                    error_mwh: -0.004,
+                                    actual_energy_mwh: 0.454,
+                                    forecast_energy_mwh: 0.45,
+                                    planned_energy_mwh: 0.462,
+                                    forecast_error_mwh: -0.004,
+                                    plan_error_mwh: 0.008,
+                                    lower_error: "forecast",
                                     provisional_production: false,
+                                    outage: false,
+                                    scored: true,
                                 },
                             ],
                         },
                         {
                             date: "2026-11-09",
-                            status: "matched",
                             reason: null,
-                            issue: forecastIssue,
                             forecast_slot_at: forecastIssue.slot_at,
-                            comparison_interval_minutes: 60,
-                            measured_energy_mwh: 0.456,
-                            predicted_energy_mwh: 0.452,
-                            error_mwh: -0.004,
                             provisional_production: "none",
-                            matched_intervals: 2,
-                            interval_mae_mw: 0.004,
-                            plan_comparison: {
-                                source: "first_kgup",
-                                measurement_basis: "ac_generation",
-                                measurement_basis_matches: true,
-                                decision_at: forecastIssue.issued_at,
-                                comparison_cutoff_at: forecastIssue.issued_at,
-                                forecast_slot_at: forecastIssue.slot_at,
-                                forecast_issued_at: forecastIssue.issued_at,
-                                forecast_calculated_at: forecastIssue.issued_at,
-                                forecast_configuration_assumed: false,
-                                planned_hours: 2,
-                                matched_hours: 2,
-                                forecast_hourly_mae_mwh: 0.004,
-                                plan_hourly_mae_mwh: 0.008,
-                                planned_energy_mwh: 0.464,
-                                plan_error_mwh: 0.008,
-                                hourly_verdict: {
-                                    closer: "forecast",
-                                    margin_mwh: 0.004,
-                                    error_reduction_percent: 50,
-                                },
-                                daily_verdict: {
-                                    closer: "forecast",
-                                    margin_mwh: 0.004,
-                                    error_reduction_percent: 50,
-                                },
-                                hours: [
-                                    {
-                                        start: "2026-11-09T08:00:00Z",
-                                        end: "2026-11-09T09:00:00Z",
-                                        actual_energy_mwh: 0.456,
-                                        forecast_energy_mwh: 0.452,
-                                        planned_energy_mwh: 0.464,
-                                        forecast_error_mwh: -0.004,
-                                        plan_error_mwh: 0.008,
-                                        closer: "forecast",
-                                    },
-                                ],
-                            },
+                            plan_state: "paired",
+                            compared_intervals: 2,
+                            forecast_error_total_mwh: 0.008,
+                            forecast_error_average_mwh: 0.004,
+                            plan_error_total_mwh: 0.016,
+                            plan_error_average_mwh: 0.008,
+                            lower_error: "forecast",
                             hours: [
                                 {
                                     start: "2026-11-09T08:00:00Z",
                                     end: "2026-11-09T09:00:00Z",
-                                    measured_energy_mwh: 0.456,
-                                    predicted_energy_mwh: 0.452,
-                                    error_mwh: -0.004,
+                                    actual_energy_mwh: 0.456,
+                                    forecast_energy_mwh: 0.452,
+                                    planned_energy_mwh: 0.464,
+                                    forecast_error_mwh: -0.004,
+                                    plan_error_mwh: 0.008,
+                                    lower_error: "forecast",
                                     provisional_production: false,
+                                    outage: false,
+                                    scored: true,
                                 },
                             ],
                         },
@@ -600,33 +496,22 @@ for (const { language, width, height } of MATRIX) {
         await page.goto(
             "/app/w/1/plants/11/production/?view=comparison&range=7d",
         );
-        await expect(
-            page.getByText(
-                tr
-                    ? /günde ortalama 3\u00a0kWh daha yakındı/
-                    : /3\u00a0kWh a day closer/,
-            ),
-        ).toBeVisible();
-        await expect(
-            page.getByText(
-                tr
-                    ? "Pyracast gerçekleşene ortalamada 4\u00a0kW daha yakındı."
-                    : "Pyracast was 4\u00a0kW closer to actual on average.",
-            ),
-        ).toBeVisible();
+        const rangeCard = page.locator(
+            ".comparison-range-overview .comparison-score",
+        );
+        await expect(rangeCard).toContainText(
+            tr ? "Saatlik hata (kWh)" : "Hourly error (kWh)",
+        );
+        await expect(rangeCard).toContainText("16");
+        await expect(rangeCard).toContainText("4");
+        await expect(rangeCard).toContainText("32");
+        await expect(rangeCard).toContainText("8");
         const dailySection = page.locator("section.comparison-list");
         await expect(dailySection).toContainText(
-            tr
-                ? "Daha yakın · saatlik ort. (kW)"
-                : "Closer · average hour (kW)",
-        );
-        await expect(dailySection).toContainText(
-            tr ? "Daha yakın · gün toplamı (kWh)" : "Closer · day total (kWh)",
-        );
-        await expect(dailySection).toContainText(
-            tr ? "Pyracast 4 farkla" : "Pyracast by 4",
+            tr ? "Günler (kWh)" : "Days (kWh)",
         );
         await expect(dailySection).not.toContainText("MWh");
+        await expect(rangeCard).not.toContainText(/\bkW\b/);
         await expectNoHorizontalOverflow(page);
 
         await dailySection
@@ -637,7 +522,7 @@ for (const { language, width, height } of MATRIX) {
         await expect(page.getByText("−4").first()).toBeVisible();
 
         const backButton = page.getByRole("button", {
-            name: tr ? "Günlere dön" : "Back to days",
+            name: tr ? "← Günler" : "← Days",
         });
         if (await backButton.isVisible()) await backButton.click();
 
@@ -1169,7 +1054,7 @@ for (const { language, width, height } of MATRIX) {
             return route.fallback();
         });
 
-        await page.goto("/app/w/1/plants/11/settings/");
+        await page.goto("/app/w/1/plants/11/settings/?view=configuration");
         await expect(page.getByText("700\u00a0kW AC")).toBeVisible();
         const invInput = page.getByLabel(
             tr
@@ -1237,7 +1122,7 @@ for (const { language, width, height } of MATRIX) {
             return route.fulfill({ json: livePlant });
         });
 
-        await page.goto("/app/w/1/plants/11/settings/");
+        await page.goto("/app/w/1/plants/11/settings/?view=configuration");
         await page
             .getByRole("button", {
                 name: tr
@@ -1319,85 +1204,6 @@ for (const { language, width, height } of MATRIX) {
                 export_limit_mw: 0.6,
             }),
         ]);
-    });
-
-    test(`P7 Settings licence and sales refuses ambiguous 1.200 and renders conflict diff in kW (${language}, ${width}px, D10)`, async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width, height });
-        let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
-        await setupPlantApi(page, { language, getPlant: () => livePlant });
-        let regimeCalls = 0;
-
-        await page.route("**/api/**/regime/", (route) => {
-            regimeCalls += 1;
-            if (regimeCalls === 1) {
-                livePlant = {
-                    ...ROOF_800_PLANT,
-                    regime: {
-                        revision: 2,
-                        rows: [
-                            {
-                                ...ROOF_800_PLANT.regime!.rows![0]!,
-                                connection_power_mw: 0.8,
-                            },
-                        ],
-                    },
-                };
-                return route.fulfill({
-                    status: 409,
-                    json: {
-                        ...errorBody("regime_entry_changed", "Regime changed."),
-                        current: livePlant,
-                    },
-                });
-            }
-            return route.fulfill({ json: livePlant });
-        });
-
-        await page.goto("/app/w/1/plants/11/settings/?view=sales");
-        await expect(
-            page.getByText(tr ? "Bağlantı gücü (kW)" : "Connection power (kW)"),
-        ).toBeVisible();
-        await expect(page.getByText("600\u00a0kW")).toBeVisible();
-        await expectNoHorizontalOverflow(page);
-
-        await page
-            .getByRole("button", {
-                name: tr ? "Bu kaydı düzelt" : "Fix this entry",
-            })
-            .click();
-        const connInput = page.getByLabel(
-            tr ? "Bağlantı gücü (kW)" : "Connection power (kW)",
-        );
-        await expect(connInput).toHaveValue("600");
-        await expect(
-            page.getByText(tr ? "= 0,6\u00a0MW" : "= 0.6\u00a0MW"),
-        ).toBeVisible();
-
-        const saveBtn = page.getByRole("button", {
-            name: tr
-                ? "Lisans ve satış bilgilerini kaydet"
-                : "Save licence and sales",
-        });
-        await connInput.fill("1.200");
-        await saveBtn.click();
-        await expect(page.locator(".field-dot-warning")).toContainText(
-            tr
-                ? /1\.200 içindeki noktayı kontrol edin/
-                : /Check the dot in 1\.200: remove it for 1200 kW/,
-        );
-        expect(regimeCalls).toBe(0);
-
-        await connInput.fill("650");
-        await saveBtn.click();
-        await expect(
-            page.getByText(
-                tr
-                    ? "Bağlantı gücü (kW): 600 → 800"
-                    : "Connection power (kW): 600 → 800",
-            ),
-        ).toBeVisible();
     });
 }
 
@@ -1684,7 +1490,7 @@ test("P11b mid-edit regime switch keeps open Settings power edit bound to MW (D1
         return route.fallback();
     });
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     const invInput = page.getByLabel("Inverter capacity (MW AC, optional)");
     await invInput.fill("0.8");
 
@@ -1732,35 +1538,13 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
         forecast_time: null,
         comparison_interval_minutes: 60 as const,
         requested_days: 1,
-        matched_days: 1,
-        matched_intervals: 1,
-        plan_comparison: {
-            mode: "automatic" as const,
-            source: "first_kgup" as const,
-            availability: "not_applicable" as const,
-            live_forecast_days: 1,
-            historical_forecast_days: 0,
-            historical_assumed_days: 0,
-            incompatible_plan_days: 0,
-            matched_hours: 0,
-            planned_hours: 0,
-            provisional_hours: 0,
-            compared_hour_days: 0,
-            forecast_closer_days: 0,
-            plan_closer_days: 0,
-            equal_days: 0,
-            compared_plan_days: 0,
-            forecast_hourly_mae_mwh: null,
-            plan_hourly_mae_mwh: null,
-            forecast_hourly_error_sum_mwh: null,
-            plan_hourly_error_sum_mwh: null,
-            forecast_daily_mae_mwh: null,
-            plan_daily_mae_mwh: null,
-            hourly_verdict: null,
-            hourly_total_verdict: null,
-            daily_verdict: null,
-            financial_scenario: null,
-        },
+        compared_days: 1,
+        compared_intervals: 1,
+        plan_state: "none" as const,
+        all_provisional: false,
+        plan_error_total_mwh: null,
+        plan_error_average_mwh: null,
+        lower_error: null,
     };
     await page.route("**/performance/**", async (route) => {
         perfCall += 1;
@@ -1769,31 +1553,34 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
                 json: answer("PerformanceOutput", {
                     ...basePerf,
                     display_units: licensed100MwUnits,
-                    daily_mae_mwh: 0.01,
-                    interval_mae_mw: 0.01,
+                    forecast_error_total_mwh: 0.01,
+                    forecast_error_average_mwh: 0.01,
                     days: [
                         {
                             date: "2026-11-09",
-                            status: "matched",
                             reason: null,
-                            issue: forecastIssue,
                             forecast_slot_at: forecastIssue.slot_at,
-                            comparison_interval_minutes: 60,
-                            measured_energy_mwh: 0.46,
-                            predicted_energy_mwh: 0.45,
-                            error_mwh: -0.01,
                             provisional_production: "none",
-                            matched_intervals: 1,
-                            interval_mae_mw: 0.01,
-                            plan_comparison: null,
+                            plan_state: "none",
+                            compared_intervals: 1,
+                            forecast_error_total_mwh: 0.01,
+                            forecast_error_average_mwh: 0.01,
+                            plan_error_total_mwh: null,
+                            plan_error_average_mwh: null,
+                            lower_error: null,
                             hours: [
                                 {
                                     start: "2026-11-09T08:00:00Z",
                                     end: "2026-11-09T09:00:00Z",
-                                    measured_energy_mwh: 0.46,
-                                    predicted_energy_mwh: 0.45,
-                                    error_mwh: -0.01,
+                                    actual_energy_mwh: 0.46,
+                                    forecast_energy_mwh: 0.45,
+                                    planned_energy_mwh: null,
+                                    forecast_error_mwh: -0.01,
+                                    plan_error_mwh: null,
+                                    lower_error: null,
                                     provisional_production: false,
+                                    outage: false,
+                                    scored: true,
                                 },
                             ],
                         },
@@ -1814,31 +1601,34 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
             json: answer("PerformanceOutput", {
                 ...basePerf,
                 display_units: unlicensed800KwUnits,
-                daily_mae_mwh: 0.004,
-                interval_mae_mw: 0.004,
+                forecast_error_total_mwh: 0.004,
+                forecast_error_average_mwh: 0.004,
                 days: [
                     {
                         date: "2026-11-09",
-                        status: "matched",
                         reason: null,
-                        issue: forecastIssue,
                         forecast_slot_at: forecastIssue.slot_at,
-                        comparison_interval_minutes: 60,
-                        measured_energy_mwh: 0.456,
-                        predicted_energy_mwh: 0.452,
-                        error_mwh: -0.004,
                         provisional_production: "none",
-                        matched_intervals: 1,
-                        interval_mae_mw: 0.004,
-                        plan_comparison: null,
+                        plan_state: "none",
+                        compared_intervals: 1,
+                        forecast_error_total_mwh: 0.004,
+                        forecast_error_average_mwh: 0.004,
+                        plan_error_total_mwh: null,
+                        plan_error_average_mwh: null,
+                        lower_error: null,
                         hours: [
                             {
                                 start: "2026-11-09T08:00:00Z",
                                 end: "2026-11-09T09:00:00Z",
-                                measured_energy_mwh: 0.456,
-                                predicted_energy_mwh: 0.452,
-                                error_mwh: -0.004,
+                                actual_energy_mwh: 0.456,
+                                forecast_energy_mwh: 0.452,
+                                planned_energy_mwh: null,
+                                forecast_error_mwh: -0.004,
+                                plan_error_mwh: null,
+                                lower_error: null,
                                 provisional_production: false,
+                                outage: false,
+                                scored: true,
                             },
                         ],
                     },
@@ -1916,7 +1706,7 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
         return route.fulfill({ json: livePlant });
     });
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await page.getByRole("button", { name: "Add a change" }).click();
     await page.getByLabel("Grid export limit (MW)").fill("0.55");
     await page.getByLabel("Applies from").fill("2026-01-01");
@@ -1999,7 +1789,7 @@ test("R2 in-force layout formats derived array capacities at server policy preci
     };
     await setupPlantApi(page, { language: "en", getPlant: () => livePlant });
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await expect(page.getByText(/0\.0075\u00a0MWp/)).toBeVisible();
     await expect(page.getByText(/0\.0225\u00a0MWp/)).toBeVisible();
     await expect(page.getByText(/0\.008\u00a0MWp/)).toHaveCount(0);
@@ -2047,61 +1837,42 @@ test("R3/V2 comparison bounds mismatch recovery when /sites/ lags behind /perfor
                 forecast_time: null,
                 comparison_interval_minutes: 60,
                 requested_days: 1,
-                matched_days: 1,
-                matched_intervals: 1,
+                compared_days: 1,
+                compared_intervals: 1,
+                plan_state: "none",
+                all_provisional: false,
                 display_units: unlicensed800KwUnits,
-                daily_mae_mwh: 0.004,
-                interval_mae_mw: 0.004,
-                plan_comparison: {
-                    mode: "automatic",
-                    source: "first_kgup",
-                    availability: "not_applicable",
-                    live_forecast_days: 1,
-                    historical_forecast_days: 0,
-                    historical_assumed_days: 0,
-                    incompatible_plan_days: 0,
-                    matched_hours: 0,
-                    planned_hours: 0,
-                    provisional_hours: 0,
-                    compared_hour_days: 0,
-                    forecast_closer_days: 0,
-                    plan_closer_days: 0,
-                    equal_days: 0,
-                    compared_plan_days: 0,
-                    forecast_hourly_mae_mwh: null,
-                    plan_hourly_mae_mwh: null,
-                    forecast_hourly_error_sum_mwh: null,
-                    plan_hourly_error_sum_mwh: null,
-                    forecast_daily_mae_mwh: null,
-                    plan_daily_mae_mwh: null,
-                    hourly_verdict: null,
-                    hourly_total_verdict: null,
-                    daily_verdict: null,
-                    financial_scenario: null,
-                },
+                forecast_error_total_mwh: 0.004,
+                forecast_error_average_mwh: 0.004,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 days: [
                     {
                         date: "2026-11-09",
-                        status: "matched",
                         reason: null,
-                        issue: forecastIssue,
                         forecast_slot_at: forecastIssue.slot_at,
-                        comparison_interval_minutes: 60,
-                        measured_energy_mwh: 0.456,
-                        predicted_energy_mwh: 0.452,
-                        error_mwh: -0.004,
                         provisional_production: "none",
-                        matched_intervals: 1,
-                        interval_mae_mw: 0.004,
-                        plan_comparison: null,
+                        plan_state: "none",
+                        compared_intervals: 1,
+                        forecast_error_total_mwh: 0.004,
+                        forecast_error_average_mwh: 0.004,
+                        plan_error_total_mwh: null,
+                        plan_error_average_mwh: null,
+                        lower_error: null,
                         hours: [
                             {
                                 start: "2026-11-09T08:00:00Z",
                                 end: "2026-11-09T09:00:00Z",
-                                measured_energy_mwh: 0.456,
-                                predicted_energy_mwh: 0.452,
-                                error_mwh: -0.004,
+                                actual_energy_mwh: 0.456,
+                                forecast_energy_mwh: 0.452,
+                                planned_energy_mwh: null,
+                                forecast_error_mwh: -0.004,
+                                plan_error_mwh: null,
+                                lower_error: null,
                                 provisional_production: false,
+                                outage: false,
+                                scored: true,
                             },
                         ],
                     },
@@ -2131,6 +1902,113 @@ test("R3/V2 comparison bounds mismatch recovery when /sites/ lags behind /perfor
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByText("456").first()).toBeVisible();
     await expect(page.getByText("452").first()).toBeVisible();
+});
+
+test("comparison mismatch recovery surfaces performance read failures before recovering on retry", async ({
+    page,
+}) => {
+    let livePlant: Mock<Schemas["PlantOutput"]> = {
+        ...ROOF_800_PLANT,
+        display_units: licensed100MwUnits,
+    };
+    await setupPlantApi(page, { language: "en", getPlant: () => livePlant });
+    let perfRequests = 0;
+    const mismatchPayload = answer("PerformanceOutput", {
+        plant_id: 21,
+        configuration_id: 31,
+        timezone: "Europe/Istanbul",
+        start_date: "2026-11-09",
+        end_date: "2026-11-09",
+        evaluated_at: "2026-11-10T10:00:00Z",
+        forecast_times: [],
+        forecast_time: null,
+        comparison_interval_minutes: 60,
+        requested_days: 1,
+        compared_days: 1,
+        compared_intervals: 1,
+        plan_state: "none",
+        all_provisional: false,
+        display_units: unlicensed800KwUnits,
+        forecast_error_total_mwh: 0.004,
+        forecast_error_average_mwh: 0.004,
+        plan_error_total_mwh: null,
+        plan_error_average_mwh: null,
+        lower_error: null,
+        days: [
+            {
+                date: "2026-11-09",
+                reason: null,
+                forecast_slot_at: forecastIssue.slot_at,
+                provisional_production: "none",
+                plan_state: "none",
+                compared_intervals: 1,
+                forecast_error_total_mwh: 0.004,
+                forecast_error_average_mwh: 0.004,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
+                hours: [
+                    {
+                        start: "2026-11-09T08:00:00Z",
+                        end: "2026-11-09T09:00:00Z",
+                        actual_energy_mwh: 0.456,
+                        forecast_energy_mwh: 0.452,
+                        planned_energy_mwh: null,
+                        forecast_error_mwh: -0.004,
+                        plan_error_mwh: null,
+                        lower_error: null,
+                        provisional_production: false,
+                        outage: false,
+                        scored: true,
+                    },
+                ],
+            },
+        ],
+    });
+    await page.route("**/performance/**", (route) => {
+        perfRequests += 1;
+        if (perfRequests === 2) {
+            return route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Comparison service is busy."),
+            });
+        }
+        return route.fulfill({ json: mismatchPayload });
+    });
+
+    await page.goto("/app/w/1/plants/11/production/?view=comparison");
+    const comparisonPanel = page.locator("section.panel").filter({
+        has: page.getByRole("heading", { name: "Comparison", exact: true }),
+    });
+    await expect(
+        comparisonPanel.getByText("Comparison service is busy.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        comparisonPanel.getByRole("button", { name: "Download Excel" }),
+    ).toHaveCount(0);
+
+    // Retrying the failed read returns to the mismatch notice until /sites/ catches up.
+    livePlant = {
+        ...ROOF_800_PLANT,
+        display_units: unlicensed800KwUnits,
+        regime: { ...ROOF_800_PLANT.regime!, revision: 2 },
+    };
+    await comparisonPanel
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+    await expect(
+        comparisonPanel.getByText(
+            "This plant's display unit changed while loading. Try again.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await comparisonPanel
+        .getByRole("button", { name: "Try again", exact: true })
+        .click();
+    await expect(comparisonPanel.getByText("456").first()).toBeVisible();
+    await expect(comparisonPanel.getByText("452").first()).toBeVisible();
 });
 
 test("P11b staged member production proposal stays bound to MWh across a mid-edit regime switch", async ({

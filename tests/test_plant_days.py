@@ -1690,3 +1690,47 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
                 if cast(datetime, sheet.cell(r, 1).value).hour == 2
             ]
             assert two_am_formats == ['hh:mm"\nUTC+2"'] * 4 + ['hh:mm"\nUTC+1"'] * 4
+
+
+def test_linked_licensed_plant_tomorrow_keeps_post_1530_updates_on_forecast_and_saved_days(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import time
+    from zoneinfo import ZoneInfo
+
+    from pyracast.plants.models import LicenceKind, MeasurementBasis, RegimeOrigin, SellerKind
+    from pyracast.plants.regime import InitialRegime, declare_initial_regime
+    from tests.support.series_reads import official_mapping
+
+    read = series_reads
+    zone = ZoneInfo("Europe/Istanbul")
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF),
+        local_day(-10),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    official_mapping(read, MeasurementBasis.NET_EXPORT)
+    tomorrow = local_day(1)
+    today = local_day(0)
+    read.issue(1, issued_at=datetime.combine(today, time(9, 50), zone), power_mw=10.0)
+    issue_1550 = read.issue(1, issued_at=datetime.combine(today, time(15, 50), zone), power_mw=15.0)
+    issue_1750 = read.issue(1, issued_at=datetime.combine(today, time(17, 50), zone), power_mw=18.0)
+
+    # At 16:00 Istanbul on D-1: tomorrow shows 15:50 (post-15:30) on both forecast/ and days/.
+    at_1600 = datetime.combine(today, time(16, 0), zone).astimezone(UTC)
+    monkeypatch.setattr(timezone, "now", lambda: at_1600)
+    online_1600 = read.forecast(1)
+    assert online_1600["selection"]["forecast_id"] == issue_1550.pk
+    saved_1600 = {d["date"]: d for d in read.read("days")["forecast"]}[tomorrow.isoformat()]
+    assert datetime.fromisoformat(saved_1600["issue"]["slot_at"]) == issue_1550.slot_at
+
+    # At 18:00 Istanbul on D-1: tomorrow shows 17:50 on both forecast/ and days/.
+    at_1800 = datetime.combine(today, time(18, 0), zone).astimezone(UTC)
+    monkeypatch.setattr(timezone, "now", lambda: at_1800)
+    online_1800 = read.forecast(1)
+    assert online_1800["selection"]["forecast_id"] == issue_1750.pk
+    saved_1800 = {d["date"]: d for d in read.read("days")["forecast"]}[tomorrow.isoformat()]
+    assert datetime.fromisoformat(saved_1800["issue"]["slot_at"]) == issue_1750.slot_at

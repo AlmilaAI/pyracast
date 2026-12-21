@@ -17,7 +17,7 @@ import {
     unlicensed800KwUnits,
 } from "./support/workspace";
 
-const settingsPath = "/app/w/1/plants/11/settings/";
+const settingsPath = "/app/w/1/plants/11/settings/?view=configuration";
 const fallbackFont = "Arial, Liberation Sans, sans-serif";
 
 type LayoutArray = {
@@ -426,8 +426,8 @@ for (const language of ["en", "tr"] as const) {
             );
             await expect(capacity).toContainText(
                 tr
-                    ? "Varsayılan diye işaretli değerler bizim tahminimizdir. Sizinkiler farklıysa Pyracast'e yazın: info@pyracast.app"
-                    : "Values marked assumed are our estimates. If yours differ, write to Pyracast: info@pyracast.app",
+                    ? "Varsayılan değerler farklıysa bize yazın: info@pyracast.app"
+                    : "If an assumed value is wrong, write to us: info@pyracast.app",
             );
 
             // Single <details> disclosure opened via keyboard holds bracketed technical terms and %/°C.
@@ -1072,7 +1072,8 @@ const forecastReasonCopy = {
             "Forecasts wait until the workspace administrator enters the inverter capacity.",
         unsupported_site_equipment:
             "Forecasts are not yet available while storage or other generation shares this meter.",
-        assumedAbsent: "Not known (assumed absent)",
+        storageLabel: "Storage on site",
+        otherGenLabel: "Other generation on site",
     },
     tr: {
         unsupported_mounting: "Bu panel montajı için henüz tahmin yapılmıyor.",
@@ -1086,12 +1087,13 @@ const forecastReasonCopy = {
             "Çalışma alanı yöneticisi inverter gücünü girene kadar tahminler bekler.",
         unsupported_site_equipment:
             "Bu ölçüm noktasında depolama veya başka üretim bulunurken henüz tahmin yapılmıyor.",
-        assumedAbsent: "Bilinmiyor (yok varsayılır)",
+        storageLabel: "Sahada depolama",
+        otherGenLabel: "Sahada başka üretim",
     },
 } as const;
 
 for (const language of ["en", "tr"] as const) {
-    test(`declared fixed roof shows no unavailability notice and marks null equipment as assumed absent (${language})`, async ({
+    test(`declared fixed roof shows no unavailability notice and hides unknown equipment rows (${language})`, async ({
         page,
     }) => {
         await mockForecastNoticeSettings(page, {
@@ -1109,9 +1111,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(copy.undeclared_array_direction),
         ).toHaveCount(0);
-        await expect(
-            page.getByText(copy.assumedAbsent, { exact: true }),
-        ).toHaveCount(2);
+        await expect(page.getByText(copy.storageLabel)).toHaveCount(0);
+        await expect(page.getByText(copy.otherGenLabel)).toHaveCount(0);
     });
 }
 

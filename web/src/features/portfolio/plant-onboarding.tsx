@@ -1099,7 +1099,6 @@ export function PlantOnboarding({
         <Field
             name="name"
             label={config("plantName")}
-            hint={t("plantNameHint")}
             maxLength={200}
             value={answers.name}
             onChange={(event) =>
@@ -1153,10 +1152,13 @@ export function PlantOnboarding({
 
             {rejected && (
                 <Notice error>
-                    <p>{decision("rejectedNotice")}</p>
-                    {existing?.review_reason && <p>{existing.review_reason}</p>}
-                    <p>{decision("resubmitHelp")}</p>
-                    <p>{t("resubmitAfterSave")}</p>
+                    <p>
+                        {existing?.review_reason
+                            ? decision("rejectedResubmitWithReason", {
+                                  reason: existing.review_reason,
+                              })
+                            : decision("rejectedResubmit")}
+                    </p>
                 </Notice>
             )}
 
@@ -1334,9 +1336,11 @@ export function PlantOnboarding({
                                         value: card,
                                         label: t(`mountCard.${card}`),
                                         description:
-                                            card === "other"
-                                                ? undefined
-                                                : t(`mountCardHelp.${card}`),
+                                            card === "ground_fixed"
+                                                ? t(
+                                                      "mountCardHelp.ground_fixed",
+                                                  )
+                                                : undefined,
                                     }))}
                                 />
                                 {answers.mount_card === "other" && (
@@ -1384,9 +1388,11 @@ export function PlantOnboarding({
                                         value: card,
                                         label: t(`licenceCard.${card}`),
                                         description:
-                                            card === "unlicensed_all_grid"
-                                                ? undefined
-                                                : t(`licenceCardHelp.${card}`),
+                                            card === "unlicensed_own_site"
+                                                ? t(
+                                                      "licenceCardHelp.unlicensed_own_site",
+                                                  )
+                                                : undefined,
                                     }))}
                                 />
                                 {answers.licence_choice === "licensed" && (
@@ -1537,10 +1543,6 @@ export function PlantOnboarding({
                                             label: t(
                                                 `equipmentOption.${option}`,
                                             ),
-                                            description:
-                                                option === "other_generation"
-                                                    ? t("equipmentOtherHelp")
-                                                    : undefined,
                                         }),
                                     )}
                                 />

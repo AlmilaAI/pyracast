@@ -16,7 +16,6 @@ import {
     formatRecordedScaled,
     formatSigned,
     formatSignedHourly,
-    formatSignedSummary,
     formatSummary,
     type HourlyPolicy,
     type SummaryPolicy,
@@ -79,8 +78,6 @@ export function useFormat() {
             ) => formatHourlyQuantity(locale, value, units),
             signed: (value: unknown, digits: number) =>
                 formatSigned(locale, value, digits),
-            signedSummary: (value: unknown, units: SummaryPolicy) =>
-                formatSignedSummary(locale, value, units),
             signedHourly: (value: unknown, units: HourlyPolicy) =>
                 formatSignedHourly(locale, value, units),
             percent: (fraction: unknown, digits?: number) =>

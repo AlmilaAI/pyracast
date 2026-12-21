@@ -22,10 +22,10 @@ from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection, EpiasSnapshot
+from pyracast.method_forecasts.as_issued_reads import day_ahead_decision_cutoff
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration, PlantMethodFacts
-from pyracast.plants.plan_source import day_ahead_decision_cutoff
 from tests.support.domain import System
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.meter_periods import meter_source

@@ -265,11 +265,13 @@ class RegimeRow:
 @dataclass(frozen=True)
 class AddRegime:
     row: RegimeRow
+    provided: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
 class CorrectRegime:
     row: RegimeRow
+    provided: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -490,6 +492,200 @@ def _inherit_unlicensed_grid_level(
             source_row.field_sources.get("grid_level", ValueSource.ASSUMED),
         )
     return default_unlicensed_grid_level()
+
+
+def _keep_omitted[T](
+    name: str,
+    provided: frozenset[str],
+    value: T | None,
+    fallback: T | None,
+    *,
+    applicable: bool = True,
+) -> T | None:
+    if name in provided:
+        return value
+    return fallback if applicable else None
+
+
+def _merge_omitted_fields(
+    row: RegimeRow,
+    base: RegimeRow | None,
+    provided: frozenset[str] | None,
+) -> RegimeRow:
+    if provided is None or base is None:
+        return row
+    licensed = row.licence_kind == LicenceKind.LICENSED
+    unlicensed = not licensed
+    commercial = row.seller in COMMERCIAL_SELLERS
+    allowed_schemes = LICENSED_SCHEMES if licensed else UNLICENSED_SCHEMES
+    scheme = _keep_omitted(
+        "scheme",
+        provided,
+        row.scheme,
+        base.scheme,
+        applicable=base.scheme in allowed_schemes,
+    )
+    scheme_details = scheme in SCHEME_DETAIL_SCHEMES
+    has_scheme_addition = _keep_omitted(
+        "has_scheme_addition",
+        provided,
+        row.has_scheme_addition,
+        base.has_scheme_addition,
+        applicable=scheme is not None and scheme != SchemeKind.MARKET,
+    )
+    seller_fee_per_mwh = _keep_omitted(
+        "seller_fee_per_mwh",
+        provided,
+        row.seller_fee_per_mwh,
+        base.seller_fee_per_mwh,
+        applicable=commercial,
+    )
+    feeds_consumer = _keep_omitted(
+        "feeds_consumer_at_connection_point",
+        provided,
+        row.feeds_consumer_at_connection_point,
+        base.feeds_consumer_at_connection_point,
+        applicable=unlicensed,
+    )
+    sites = (
+        row.consumption_sites
+        if "consumption_sites" in provided
+        else (base.consumption_sites if unlicensed and feeds_consumer is True else ())
+    )
+    return replace(
+        row,
+        licence_power_mwe=_keep_omitted(
+            "licence_power_mwe",
+            provided,
+            row.licence_power_mwe,
+            base.licence_power_mwe,
+            applicable=licensed,
+        ),
+        licence_power_mwm=_keep_omitted(
+            "licence_power_mwm",
+            provided,
+            row.licence_power_mwm,
+            base.licence_power_mwm,
+            applicable=licensed,
+        ),
+        connection_power_mw=_keep_omitted(
+            "connection_power_mw", provided, row.connection_power_mw, base.connection_power_mw
+        ),
+        aggregator_name=_keep_omitted(
+            "aggregator_name",
+            provided,
+            row.aggregator_name,
+            base.aggregator_name,
+            applicable=row.seller == SellerKind.AGGREGATOR,
+        ),
+        aggregator_code=_keep_omitted(
+            "aggregator_code",
+            provided,
+            row.aggregator_code,
+            base.aggregator_code,
+            applicable=row.seller == SellerKind.AGGREGATOR,
+        ),
+        seller_other=_keep_omitted(
+            "seller_other",
+            provided,
+            row.seller_other,
+            base.seller_other,
+            applicable=row.seller == SellerKind.OTHER,
+        ),
+        imbalance_cost_share_pct=_keep_omitted(
+            "imbalance_cost_share_pct",
+            provided,
+            row.imbalance_cost_share_pct,
+            base.imbalance_cost_share_pct,
+            applicable=commercial,
+        ),
+        seller_fee_per_mwh=seller_fee_per_mwh,
+        seller_fee_currency=_keep_omitted(
+            "seller_fee_currency",
+            provided,
+            row.seller_fee_currency,
+            base.seller_fee_currency,
+            applicable=commercial and seller_fee_per_mwh is not None,
+        ),
+        scheme=scheme,
+        scheme_other=_keep_omitted(
+            "scheme_other",
+            provided,
+            row.scheme_other,
+            base.scheme_other,
+            applicable=scheme == SchemeKind.OTHER,
+        ),
+        scheme_version=_keep_omitted(
+            "scheme_version",
+            provided,
+            row.scheme_version,
+            base.scheme_version,
+            applicable=scheme_details,
+        ),
+        has_scheme_addition=has_scheme_addition,
+        scheme_addition=_keep_omitted(
+            "scheme_addition",
+            provided,
+            row.scheme_addition,
+            base.scheme_addition,
+            applicable=has_scheme_addition is True,
+        ),
+        scheme_ends_on=_keep_omitted(
+            "scheme_ends_on",
+            provided,
+            row.scheme_ends_on,
+            base.scheme_ends_on,
+            applicable=scheme_details,
+        ),
+        call_letter_reference=_keep_omitted(
+            "call_letter_reference",
+            provided,
+            row.call_letter_reference,
+            base.call_letter_reference,
+            applicable=unlicensed,
+        ),
+        call_letter_date=_keep_omitted(
+            "call_letter_date",
+            provided,
+            row.call_letter_date,
+            base.call_letter_date,
+            applicable=unlicensed,
+        ),
+        connection_agreement_date=_keep_omitted(
+            "connection_agreement_date",
+            provided,
+            row.connection_agreement_date,
+            base.connection_agreement_date,
+            applicable=unlicensed,
+        ),
+        acceptance_date=_keep_omitted(
+            "acceptance_date",
+            provided,
+            row.acceptance_date,
+            base.acceptance_date,
+            applicable=unlicensed,
+        ),
+        purchase_start=_keep_omitted(
+            "purchase_start",
+            provided,
+            row.purchase_start,
+            base.purchase_start,
+            applicable=unlicensed,
+        ),
+        grid_level=_keep_omitted(
+            "grid_level",
+            provided,
+            row.grid_level,
+            base.grid_level,
+            applicable=licensed
+            and (
+                base.licence_kind == LicenceKind.LICENSED
+                or base.field_sources.get("grid_level") == ValueSource.DECLARED
+            ),
+        ),
+        feeds_consumer_at_connection_point=feeds_consumer,
+        consumption_sites=sites,
+    )
 
 
 def _check_workspace_seller_other(row: RegimeRow) -> None:
@@ -1277,7 +1473,13 @@ def save_regime(
                     PlantRegimeRow.objects.filter(plant=plant).aggregate(last=Max("entry"))["last"]
                     or 0
                 ) + 1
-                resolved = _resolve_workspace_row(operation.row, latest_rows, entry=next_entry)
+                base_in_force = in_force(base_rows, operation.row.first_day)
+                merged = _merge_omitted_fields(
+                    operation.row,
+                    base_in_force,
+                    operation.provided,
+                )
+                resolved = _resolve_workspace_row(merged, latest_rows, entry=next_entry)
                 _check_workspace_seller_other(resolved)
                 if (
                     operation.row.licence_kind == LicenceKind.UNLICENSED
@@ -1288,6 +1490,8 @@ def save_regime(
                 existing = next((r for r in latest_rows if r.first_day == resolved.first_day), None)
                 if existing is not None and existing.values == resolved.values:
                     return _hydrated_plant(plant.pk)
+                if in_force(latest_rows, operation.row.first_day) != base_in_force:
+                    raise RegimeConflictError(_hydrated_plant(plant.pk))
                 result = [*latest_rows, resolved]
                 changed_entry = resolved.entry
                 op_name = "add"
@@ -1299,9 +1503,8 @@ def save_regime(
                     raise DomainError(ErrorCode.INVALID_REQUEST, field="entry")
                 if current is None:
                     raise RegimeConflictError(_hydrated_plant(plant.pk))
-                resolved = _resolve_workspace_row(
-                    operation.row, latest_rows, entry=entry, current=current
-                )
+                merged = _merge_omitted_fields(operation.row, original, operation.provided)
+                resolved = _resolve_workspace_row(merged, latest_rows, entry=entry, current=current)
                 _check_workspace_seller_other(resolved)
                 if current.first_day == resolved.first_day and current.values == resolved.values:
                     return _hydrated_plant(plant.pk)

@@ -110,7 +110,3 @@ def export_stem(identity: ReportIdentity) -> str:
 def mail_export_stem(identity: MailIdentity) -> str:
     plant = slug_part(identity.plant_name, fallback="plant")
     return f"{plant}-{identity.region_id}" if identity.show_plant_id else plant
-
-
-def limit_label(kind: str) -> str:
-    return _("Grid export limit") if kind == "export_limit" else _("Inverter capacity")

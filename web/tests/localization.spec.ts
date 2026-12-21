@@ -470,10 +470,10 @@ test("a count in a sentence is grouped as the language groups numbers", () => {
             "2.391 kurtarma kodundan 1.284 tanesi kullanılmamış.",
         ],
         [
-            "ForecastPerformance.unavailable_dates",
-            count,
-            "Days not compared (1,284)",
-            "Karşılaştırılamayan günler (1.284)",
+            "ForecastPerformance.daily_page",
+            { first: 1, last: 30, total: 1284 },
+            "Days 1–30 of 1,284",
+            "1.284 günün 1–30 arası",
         ],
         [
             "ProductionHistory.missing_intervals",

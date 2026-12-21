@@ -356,7 +356,6 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         date(2026, 12, 10),
         date(2026, 12, 12),
         now=day_b,
-        production=lambda _: None,
     )
     assert set(chosen) == {date(2026, 12, 10), date(2026, 12, 11), date(2026, 12, 12)}
     assert all(
