@@ -19,7 +19,7 @@ import {
 } from "./client";
 import { ApiError, displayMessage, type ErrorCode } from "./errors";
 import { keys } from "./keys";
-import { send } from "./lane";
+import { send, sendWithMeta } from "./lane";
 
 // Milliseconds between polls of a visible tab; a hidden tab never polls.
 export const cadence = {
@@ -50,7 +50,12 @@ export function createQueryClient() {
 export const QueryOwner = createContext<string | undefined>(undefined);
 
 type Page<T> = { results: T[]; next: string | null };
-type Fetched<T> = { value: T; requests: number; sentAt?: number };
+type Fetched<T> = {
+    value: T;
+    requests: number;
+    sentAt?: number;
+    retryAfter?: string | null;
+};
 type Refusal = { status: number; code: ErrorCode | null; message: string };
 export type Stored<T> = Fetched<T> | { refusal: Refusal };
 
@@ -87,6 +92,7 @@ export async function fetchList<T>(url: string): Promise<Fetched<Page<T>>> {
 
 export type Loaded<T> = {
     data?: T;
+    retryAfter?: string | null;
     error?: string;
     denied: boolean;
     // A refused read keeps the answer it last stored, so its figures can outlive the refusal.
@@ -140,10 +146,13 @@ export function shownAnswer<T>({
 }: {
     data: Stored<T> | undefined;
     error: unknown;
-}): Pick<Loaded<T>, "data" | "error" | "denied"> {
+}): Pick<Loaded<T>, "data" | "retryAfter" | "error" | "denied"> {
     const refusal = refusalOf(data);
     return {
         data: refusal ? undefined : (data as Fetched<T> | undefined)?.value,
+        retryAfter: refusal
+            ? undefined
+            : (data as Fetched<T> | undefined)?.retryAfter,
         error: error
             ? displayMessage(error, browserErrors()("unexpected"))
             : refusal?.message,
@@ -257,8 +266,10 @@ export function useApiQuery<P extends PathFor<"get">>(
     polling: Polling = {},
 ) {
     return useLoaded(path, options, polling, async (url) => {
-        const value = await send<Answer<P, "get">>({ method: "GET", url });
-        return { value, requests: 1 };
+        const { data: value, retryAfter } = await sendWithMeta<
+            Answer<P, "get">
+        >({ method: "GET", url });
+        return { value, retryAfter, requests: 1 };
     });
 }
 

@@ -145,6 +145,9 @@ export function HourlyComparison({
                 row.forecast == null ||
                 (hasPlan && row.plan == null),
         );
+        const hasFullOutage =
+            day.reason !== "outage_impact_unknown" &&
+            rows.some((row) => !row.scored);
         return (
             <>
                 <p className="fine">{t("difference_caption")}</p>
@@ -201,6 +204,9 @@ export function HourlyComparison({
                     <p className="fine">
                         {interval("_data_unavailable_not_zero")}
                     </p>
+                )}
+                {hasFullOutage && (
+                    <p className="fine">{t("full_outage_unscored")}</p>
                 )}
             </>
         );

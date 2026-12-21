@@ -664,6 +664,11 @@ function RequestDetail({
                             incident={item.incident}
                             units={item.display_units}
                             pending={item.status === "pending"}
+                            suppressImpactNotice={
+                                item.status === "pending" &&
+                                !!item.forecast_update_impact &&
+                                item.forecast_update_impact.changed_days > 31
+                            }
                             timezone={item.timezone}
                         />
                     )}
@@ -1489,12 +1494,14 @@ function IncidentProposal({
     incident,
     units,
     pending,
+    suppressImpactNotice = false,
     timezone,
 }: {
     heading: ProposalHeading;
     incident: NonNullable<ChangeRequest["incident"]>;
     units: DisplayUnits;
     pending: boolean;
+    suppressImpactNotice?: boolean;
     timezone: string;
 }) {
     const t = useTranslations("ChangeRequests");
@@ -1557,6 +1564,7 @@ function IncidentProposal({
         <section className="proposal-comparison">
             <Heading>{t(incident.action)}</Heading>
             {showsImpact &&
+                !suppressImpactNotice &&
                 (isPartial(proposed?.effect) ? (
                     <Notice>{t("partialImpact")}</Notice>
                 ) : (

@@ -1033,8 +1033,7 @@
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "This change updates the forecasts of {count, number} days from {first} to {last}.",
-        "confirmSave": "Save",
-        "confirmPropose": "Send proposal",
+        "largeUpdateConfirmProposal": "If approved, this change updates the forecasts of {count, number} days from {first} to {last}.",
         "editDate": "Edit date",
         "forecastsUpdatingRange": "Forecasts for {first}–{last} are updating.",
         "forecastUpdatingDay": "The forecast for {day} is updating.",

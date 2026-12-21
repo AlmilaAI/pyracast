@@ -2,6 +2,7 @@ import { useTranslations } from "next-intl";
 import type { Ref } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import { useCodeLabel } from "@/ui/vocabulary";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { headToHead, type ComparisonDayData } from "./comparison-figures";
 import { DayScores } from "./comparison-scores";
 import { ForecastBasisLine } from "./panel/forecast-basis";
@@ -45,7 +46,9 @@ export function ComparisonDay({
     showReason: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
+    const forecastT = useTranslations("Forecast");
     const format = useFormat();
+    const { manage } = useWorkspaceCapabilities();
     const reason = useComparisonReason();
     const slot = day.forecast_slot_at ?? day.issue?.slot_at;
     const showScores =
@@ -121,7 +124,11 @@ export function ComparisonDay({
                 day.reason &&
                 (day.matched_intervals === 0 ||
                     day.reason === "outage_impact_unknown") && (
-                    <p className="fine">{reason(day.reason)}</p>
+                    <p className="fine">
+                        {day.reason === "outage_impact_unknown" && manage
+                            ? `${reason(day.reason)}. ${forecastT("outageHelp")}`
+                            : reason(day.reason)}
+                    </p>
                 )}
             {(showScores ||
                 (day.reason !== "production_not_in_yet" &&

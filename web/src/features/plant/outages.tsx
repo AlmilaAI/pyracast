@@ -43,6 +43,7 @@ import {
 import {
     ForecastUpdatingReceipt,
     largeUpdateConfirmation,
+    receiptForecastDate,
     type ForecastUpdateReceipt,
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
@@ -314,17 +315,19 @@ export function Outages({
         workflow?.kind === "resolve" || workflow?.kind === "cancel"
             ? workflow
             : null;
+    function dismissConfirm() {
+        setPendingConfirm(null);
+        setConfirmError(null);
+    }
     function open(target: OutageTarget) {
         if (!derived.acts) return;
         setReturnOutcome(null);
         setUpdateReceipt(null);
-        setPendingConfirm(null);
-        setConfirmError(null);
+        dismissConfirm();
         apply({ type: "open", target, live });
     }
     function closeWorkflow() {
-        setPendingConfirm(null);
-        setConfirmError(null);
+        dismissConfirm();
         apply({ type: "close" });
     }
     const today = plantDay(timezone);
@@ -372,19 +375,12 @@ export function Outages({
                     cardWorkflow ? (pendingConfirm?.impact ?? null) : null
                 }
                 onConfirmLarge={() => void confirmLarge()}
-                onDismissConfirm={() => {
-                    setPendingConfirm(null);
-                    setConfirmError(null);
-                }}
-                onFormEdit={() => {
-                    setPendingConfirm(null);
-                    setConfirmError(null);
-                }}
+                onDismissConfirm={dismissConfirm}
+                onFormEdit={dismissConfirm}
                 onOpen={(kind) => open({ kind, outage })}
                 onClose={closeWorkflow}
                 onDiscard={() => {
-                    setPendingConfirm(null);
-                    setConfirmError(null);
+                    dismissConfirm();
                     apply({ type: "discard" });
                 }}
                 onSubmit={submit}
@@ -421,7 +417,7 @@ export function Outages({
                             scope.tenant_id,
                             scope.region_id,
                             "forecast",
-                            { date: updateReceipt.first_date },
+                            { date: receiptForecastDate(updateReceipt, today) },
                         )}
                     />
                 )}
@@ -445,14 +441,8 @@ export function Outages({
                     hold={hold}
                     largeConfirm={pendingConfirm?.impact ?? null}
                     onConfirmLarge={() => void confirmLarge()}
-                    onDismissConfirm={() => {
-                        setPendingConfirm(null);
-                        setConfirmError(null);
-                    }}
-                    onFormEdit={() => {
-                        setPendingConfirm(null);
-                        setConfirmError(null);
-                    }}
+                    onDismissConfirm={dismissConfirm}
+                    onFormEdit={dismissConfirm}
                     onSubmit={submit}
                     attempt={attempt}
                     onClose={closeWorkflow}

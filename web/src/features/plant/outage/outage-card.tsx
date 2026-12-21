@@ -302,6 +302,7 @@ function ResolveOutageForm({
     useHeldFocus(hold, container, closeButton);
     const { outage, stale } = workflow;
     const partial = isPartial(outage.effect);
+    const submitLabel = direct ? t("saveResolution") : proposals("send");
     const changeOf = (data: FormData): OutageChange => {
         const ends = partial
             ? plantMidnight(data, "ends_at", timezone, t)
@@ -336,6 +337,7 @@ function ResolveOutageForm({
                 <LargeUpdateConfirmNotice
                     impact={largeConfirm}
                     direct={direct}
+                    submitLabel={submitLabel}
                     pending={!!controls.pending}
                     onConfirm={onConfirmLarge}
                     onEditDate={() => {
@@ -352,7 +354,9 @@ function ResolveOutageForm({
                 permitted={controls.editable}
                 pending={controls.pending}
                 success={null}
-                submit={direct ? t("saveResolution") : proposals("send")}
+                variant={largeConfirm ? "secondary" : "primary"}
+                submitDisabled={Boolean(largeConfirm)}
+                submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
                 onEdit={() => onFormEdit?.()}
                 onSubmit={(data) => onSubmit(changeOf(data))}
@@ -415,6 +419,7 @@ function CancelOutageForm({
     const proposals = useTranslations("ChangeRequests");
     const container = useRef<HTMLDivElement>(null);
     const { outage, stale } = workflow;
+    const submitLabel = direct ? t("cancelOutage") : proposals("send");
     const changeOf = (data: FormData): OutageChange => ({
         action: "cancel",
         outage,
@@ -435,6 +440,7 @@ function CancelOutageForm({
                 <LargeUpdateConfirmNotice
                     impact={largeConfirm}
                     direct={direct}
+                    submitLabel={submitLabel}
                     pending={!!controls.pending}
                     onConfirm={onConfirmLarge}
                     onEditDate={() => {
@@ -451,7 +457,9 @@ function CancelOutageForm({
                 permitted={controls.editable}
                 pending={controls.pending}
                 success={null}
-                submit={direct ? t("cancelOutage") : proposals("send")}
+                variant={largeConfirm ? "secondary" : "primary"}
+                submitDisabled={Boolean(largeConfirm)}
+                submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
                 onEdit={() => onFormEdit?.()}
                 onSubmit={(data) => onSubmit(changeOf(data))}

@@ -629,6 +629,11 @@ export function OutageEditor({
     const closeButton = useRef<HTMLButtonElement>(null);
     useHeldFocus(hold, section, closeButton);
     const heading = outage ? t("editOutage") : t("reportOutage");
+    const submitLabel = direct
+        ? outage
+            ? t("saveOutageChanges")
+            : t("saveOutage")
+        : proposals("send");
     const changeOf = (data: FormData): OutageChange => {
         const values = outageValues(data, timezone, t, inputUnits.scale);
         const reason = formText(data, "reason");
@@ -660,6 +665,7 @@ export function OutageEditor({
                 <LargeUpdateConfirmNotice
                     impact={largeConfirm}
                     direct={direct}
+                    submitLabel={submitLabel}
                     pending={!!controls.pending}
                     onConfirm={onConfirmLarge}
                     onEditDate={() => {
@@ -676,13 +682,9 @@ export function OutageEditor({
                 permitted={controls.editable}
                 pending={controls.pending}
                 success={null}
-                submit={
-                    direct
-                        ? outage
-                            ? t("saveOutageChanges")
-                            : t("saveOutage")
-                        : proposals("send")
-                }
+                variant={largeConfirm ? "secondary" : "primary"}
+                submitDisabled={Boolean(largeConfirm)}
+                submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
                 onEdit={() => onFormEdit?.()}
                 onSubmit={(data) => {
@@ -723,6 +725,7 @@ export function OutageEditor({
                     onPanelsChange={() => {
                         setConfirmedDecimal(null);
                         setDotIssue(null);
+                        onFormEdit?.();
                     }}
                     onConfirmDecimal={(typed) => {
                         setConfirmedDecimal(typed);

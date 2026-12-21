@@ -16,7 +16,12 @@ export type LaneRequest = {
     download?: { mime: string; language: string };
 };
 type Attachment = { blob: Blob; disposition: string | null };
-export type Exchange = { status: number; ok: boolean; data: unknown };
+export type Exchange = {
+    status: number;
+    ok: boolean;
+    data: unknown;
+    retryAfter?: string | null;
+};
 // Only a document opened on a support visit has one, so only its requests can be held back once the visit is left or ended.
 type SupportVisit = {
     id: number;
@@ -128,9 +133,15 @@ async function confirmed(): Promise<Tag> {
     return session.confirm().catch(() => undefined);
 }
 
-export async function send<T>(request: LaneRequest): Promise<T> {
+export async function sendWithMeta<T>(
+    request: LaneRequest,
+): Promise<{ data: T; retryAfter: string | null }> {
     const answer = await prepared(request);
-    if (answer.ok) return answer.data as T;
+    if (answer.ok)
+        return {
+            data: answer.data as T,
+            retryAfter: answer.retryAfter ?? null,
+        };
     const error = errorFromResponse(answer.status, answer.data);
     if (error.code === "support_ended") supportVisit?.end();
     if (error.code === "support_read_only")
@@ -142,6 +153,10 @@ export async function send<T>(request: LaneRequest): Promise<T> {
     )
         await confirmed();
     throw error;
+}
+
+export async function send<T>(request: LaneRequest): Promise<T> {
+    return (await sendWithMeta<T>(request)).data;
 }
 
 export function sendDownload(url: string, mime: string, language: string) {
@@ -239,7 +254,13 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
     const data: unknown = await response.json().catch(() => unreadable);
     if (unsafe(method) && !ok && upstreamLost(status, data))
         throw new UnconfirmedError(t("unconfirmed"), { status });
-    if (data !== unreadable) return { status, ok, data };
+    if (data !== unreadable)
+        return {
+            status,
+            ok,
+            data,
+            retryAfter: response.headers.get("Retry-After"),
+        };
     if (!ok) return { status, ok, data: null };
     if (unsafe(method))
         throw new UnconfirmedError(t("unconfirmed"), { status });

@@ -40,15 +40,26 @@ export function largeUpdateConfirmation(
     };
 }
 
+export function receiptForecastDate(
+    receipt: ForecastUpdateReceipt,
+    today: string,
+): string {
+    return today >= receipt.first_date && today <= receipt.last_date
+        ? today
+        : receipt.last_date;
+}
+
 export function LargeUpdateConfirmNotice({
     impact,
     direct,
+    submitLabel,
     pending,
     onConfirm,
     onEditDate,
 }: {
     impact: LargeUpdateConfirmation;
     direct: boolean;
+    submitLabel: string;
     pending?: boolean;
     onConfirm: () => void;
     onEditDate: () => void;
@@ -62,11 +73,16 @@ export function LargeUpdateConfirmNotice({
     return (
         <div ref={box} className="notice" role="status" tabIndex={-1}>
             <p>
-                {t("largeUpdateConfirm", {
-                    count: impact.changed_days,
-                    first: format.day(impact.first_date),
-                    last: format.day(impact.last_date),
-                })}
+                {t(
+                    direct
+                        ? "largeUpdateConfirm"
+                        : "largeUpdateConfirmProposal",
+                    {
+                        count: impact.changed_days,
+                        first: format.day(impact.first_date),
+                        last: format.day(impact.last_date),
+                    },
+                )}
             </p>
             <div className="button-group">
                 <button
@@ -75,7 +91,7 @@ export function LargeUpdateConfirmNotice({
                     disabled={pending}
                     onClick={onConfirm}
                 >
-                    {direct ? t("confirmSave") : t("confirmPropose")}
+                    {submitLabel}
                 </button>
                 <button
                     type="button"

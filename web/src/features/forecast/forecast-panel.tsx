@@ -25,10 +25,12 @@ import {
 
 export function ForecastPanel({
     forecast,
+    retrying = false,
     afterSummary,
     onToggleAsIssued,
 }: {
     forecast: Forecast;
+    retrying?: boolean;
     afterSummary?: ReactNode;
     onToggleAsIssued?: () => void;
 }) {
@@ -113,6 +115,7 @@ export function ForecastPanel({
             {day.kind === "issued" ? (
                 <ForecastSummary
                     forecast={forecast}
+                    retrying={retrying}
                     result={day.result}
                     scenario={scenario}
                     names={names}

@@ -61,6 +61,7 @@ export function PlantForecast({
                     {(forecast) => (
                         <ForecastPanel
                             forecast={forecast}
+                            retrying={Boolean(resource.retryAfter)}
                             afterSummary={afterSummary}
                             onToggleAsIssued={onToggleAsIssued}
                         />

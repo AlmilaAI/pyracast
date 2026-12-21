@@ -48,20 +48,23 @@ export function ReadFailed({
 export function Notice({
     children,
     error = false,
+    warning = false,
     focus = false,
 }: {
     children: ReactNode;
     error?: boolean;
+    warning?: boolean;
     focus?: boolean;
 }) {
     const notice = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (focus) notice.current?.focus();
     }, [focus]);
+    const toneClass = error ? " error" : warning ? " warning" : "";
     return (
         <div
             ref={notice}
-            className={`notice ${error ? "error" : ""}`}
+            className={`notice${toneClass}`}
             role={error ? "alert" : "status"}
             tabIndex={focus ? -1 : undefined}
         >

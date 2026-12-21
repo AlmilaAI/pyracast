@@ -1033,8 +1033,7 @@
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "Bu değişiklik {first}–{last} arasında {count, number} günün tahminini değiştirecek.",
-        "confirmSave": "Kaydet",
-        "confirmPropose": "Öneriyi gönder",
+        "largeUpdateConfirmProposal": "Onaylanırsa bu değişiklik {first}–{last} arasında {count, number} günün tahminini günceller.",
         "editDate": "Tarihi düzelt",
         "forecastsUpdatingRange": "{first}–{last} tahminleri güncelleniyor.",
         "forecastUpdatingDay": "{day} tahmini güncelleniyor.",

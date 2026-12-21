@@ -40,6 +40,7 @@ import {
     ForecastUpdatingReceipt,
     LargeUpdateConfirmNotice,
     largeUpdateConfirmation,
+    receiptForecastDate,
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
 import { hasPendingChange, staleVersion } from "./outage/change";
@@ -100,39 +101,30 @@ function ReturnForm({
     }, []);
     const payload = (data: FormData) =>
         JSON.stringify([formText(data, "ends_at"), formText(data, "reason")]);
-    async function submit(data: FormData): Promise<Submitted> {
-        const invalid = t("invalidReturn");
-        const ends_at = plantMidnight(data, "ends_at", timezone, () => invalid);
-        if (!ends_at) throw new DisplayError(invalid);
-        const value = payload(data);
-        const key =
-            attempt?.payload === value
-                ? attempt.key
-                : pendingConfirm?.value === value
-                  ? pendingConfirm.key
-                  : crypto.randomUUID();
+    async function sendReturn(
+        change: OutageChange,
+        key: string,
+        value: string,
+        confirmLargeUpdate: boolean,
+    ): Promise<Submitted> {
         setConfirmError(null);
-        const change: OutageChange = {
-            action: "resolve",
-            outage: row,
-            ends_at,
-            reason: formText(data, "reason"),
-        };
         try {
             const { submitOutageChange } = await import("./outage/submit");
             const { proposal, forecastUpdate } = await submitOutageChange(
                 scope,
                 change,
-                { direct, key },
+                { direct, key, confirmLargeUpdate },
             );
             setPendingConfirm(null);
             return () =>
                 finish(classifyReturnChange(change, proposal, forecastUpdate));
         } catch (error) {
-            const impact = largeUpdateConfirmation(error);
-            if (impact) {
-                setPendingConfirm({ impact, change, key, value });
-                return;
+            if (!confirmLargeUpdate) {
+                const impact = largeUpdateConfirmation(error);
+                if (impact) {
+                    setPendingConfirm({ impact, change, key, value });
+                    return;
+                }
             }
             setPendingConfirm(null);
             if (liftedInPlace(error)) return;
@@ -144,39 +136,45 @@ function ReturnForm({
             return () => finish();
         }
     }
+    async function submit(data: FormData): Promise<Submitted> {
+        const invalid = t("invalidReturn");
+        const ends_at = plantMidnight(data, "ends_at", timezone, () => invalid);
+        if (!ends_at) throw new DisplayError(invalid);
+        const value = payload(data);
+        const key =
+            attempt?.payload === value
+                ? attempt.key
+                : pendingConfirm?.value === value
+                  ? pendingConfirm.key
+                  : crypto.randomUUID();
+        const change: OutageChange = {
+            action: "resolve",
+            outage: row,
+            ends_at,
+            reason: formText(data, "reason"),
+        };
+        return sendReturn(change, key, value, false);
+    }
     async function confirmLarge() {
         if (!pendingConfirm || confirming) return;
         const target = pendingConfirm;
         setConfirming(true);
-        setConfirmError(null);
         try {
-            const { submitOutageChange } = await import("./outage/submit");
-            const { proposal, forecastUpdate } = await submitOutageChange(
-                scope,
+            const follow = await sendReturn(
                 target.change,
-                { direct, key: target.key, confirmLargeUpdate: true },
+                target.key,
+                target.value,
+                true,
             );
-            setPendingConfirm(null);
-            await finish(
-                classifyReturnChange(target.change, proposal, forecastUpdate),
-            );
+            await follow?.();
         } catch (error) {
-            setPendingConfirm(null);
-            if (liftedInPlace(error)) return;
-            if (error instanceof UnconfirmedError) {
-                setAttempt({ key: target.key, payload: target.value });
-                void onChanged();
-            }
-            if (staleVersion(error, row.id)) {
-                await finish();
-                return;
-            }
             setConfirmError(error);
         } finally {
             setConfirming(false);
         }
     }
     const minDay = dayAfter(first);
+    const submitLabel = t(direct ? "saveReturn" : "sendProposal");
     const defaultReturn =
         row.open_loss_question === "expected_return" &&
         row.expected_return_on &&
@@ -191,6 +189,7 @@ function ReturnForm({
                 <LargeUpdateConfirmNotice
                     impact={pendingConfirm.impact}
                     direct={direct}
+                    submitLabel={submitLabel}
                     pending={confirming}
                     onConfirm={() => void confirmLarge()}
                     onEditDate={() => {
@@ -204,7 +203,9 @@ function ReturnForm({
                 permitted
                 pending={confirming ? "unanswered" : null}
                 success={null}
-                submit={t(direct ? "saveReturn" : "sendProposal")}
+                variant={pendingConfirm ? "secondary" : "primary"}
+                submitDisabled={Boolean(pendingConfirm)}
+                submit={submitLabel}
                 attempt={
                     attempt && {
                         repeats: (data) => attempt.payload === payload(data),
@@ -905,7 +906,12 @@ export function OpenLossCheck({
                                   scope.tenant_id,
                                   scope.region_id,
                                   "forecast",
-                                  { date: forecastUpdate.first_date },
+                                  {
+                                      date: receiptForecastDate(
+                                          forecastUpdate,
+                                          today,
+                                      ),
+                                  },
                               )
                             : undefined
                     }

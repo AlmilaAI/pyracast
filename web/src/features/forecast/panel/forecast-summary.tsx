@@ -44,6 +44,7 @@ export function ForecastHeading({
 
 export function ForecastSummary({
     forecast,
+    retrying = false,
     result,
     scenario,
     names,
@@ -51,6 +52,7 @@ export function ForecastSummary({
     onToggleAsIssued,
 }: {
     forecast: Forecast;
+    retrying?: boolean;
     result: ForecastResult;
     scenario: OutageScenario | null;
     names: ScenarioNames | null;
@@ -74,6 +76,11 @@ export function ForecastSummary({
     const whenUpdated = update?.updated_at
         ? format.updateTime(update.updated_at, plant.timezone, today)
         : null;
+    const whenFailed = whenUpdated ?? whenIssued;
+    const showingAsIssued = Boolean(update?.showing_as_issued && whenIssued);
+    const showsAsIssuedLink = Boolean(
+        update?.as_issued_available && onToggleAsIssued && whenIssued,
+    );
     return (
         <>
             <ForecastHeading
@@ -97,12 +104,19 @@ export function ForecastSummary({
                 {forecast.freshness === "stale" && (
                     <p className="fine">{freshness("stale")}</p>
                 )}
-                {collected && (
+                {showingAsIssued && whenIssued ? (
                     <p className="fine">
-                        {t("collected_at", {
-                            time: format.time(collected, plant.timezone),
-                        })}
+                        {t("asIssuedHeading", { when: whenIssued })}
                     </p>
+                ) : (
+                    collected &&
+                    !showsAsIssuedLink && (
+                        <p className="fine">
+                            {t("collected_at", {
+                                time: format.time(collected, plant.timezone),
+                            })}
+                        </p>
+                    )
                 )}
                 {!isPast && update?.state === "updating" && (
                     <div className="tags">
@@ -119,12 +133,7 @@ export function ForecastSummary({
                             </Tag>
                         </div>
                     )}
-                {!isPast && update?.state === "failed" && whenIssued && (
-                    <p className="fine">
-                        {t("updateFailed", { when: whenIssued })}
-                    </p>
-                )}
-                {update?.as_issued_available && onToggleAsIssued && (
+                {showsAsIssuedLink && update && whenIssued && (
                     <p className="fine">
                         <button
                             type="button"
@@ -133,13 +142,18 @@ export function ForecastSummary({
                         >
                             {update.showing_as_issued
                                 ? t("showCurrent")
-                                : whenIssued
-                                  ? t("showAsIssued", { when: whenIssued })
-                                  : t("showCurrent")}
+                                : t("showAsIssued", { when: whenIssued })}
                         </button>
                     </p>
                 )}
             </ForecastHeading>
+            {!isPast && update?.state === "failed" && whenFailed && (
+                <Notice warning>
+                    {t(retrying ? "updateRetrying" : "updateFailed", {
+                        when: whenFailed,
+                    })}
+                </Notice>
+            )}
             {scenario?.status === "unknown_impact" && (
                 <Notice>
                     {[t("unknownImpact"), manage && t("outageHelp")]

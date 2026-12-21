@@ -63,9 +63,12 @@ export function ForecastSection({
     };
     const forecastId = typeof forecast === "number" ? forecast : undefined;
     const best = offersBest && forecast === "best";
-    const viewKey = `${date}|${forecast ?? ""}`;
-    const [asIssuedKey, setAsIssuedKey] = useState<string | null>(null);
-    const asIssued = asIssuedKey === viewKey;
+    const viewKey = `${date}|${forecast ?? ""}|${configurationId ?? ""}|${forecastInterval}`;
+    const [asIssuedTarget, setAsIssuedTarget] = useState<{
+        viewKey: string;
+        issueKey: string;
+    } | null>(null);
+    const asIssued = asIssuedTarget?.viewKey === viewKey;
     const query: ForecastQuery = { ...read, forecastId, best, asIssued };
     const shown = useForecastRead(query, inRange);
     const refused = shown.invalidFields.some(
@@ -78,6 +81,20 @@ export function ForecastSection({
         inRange && recovering,
     );
     const answer = shown.data ?? automatic.data;
+    const displayedIssueKey =
+        answer?.date === date &&
+        (answer.selection?.forecast_id != null || answer.issue?.slot_at)
+            ? `${answer.selection?.forecast_id ?? ""}|${answer.issue?.slot_at ?? ""}`
+            : null;
+    if (
+        asIssuedTarget &&
+        (asIssuedTarget.viewKey !== viewKey ||
+            (shown.data?.date === date &&
+                displayedIssueKey !== null &&
+                displayedIssueKey !== asIssuedTarget.issueKey))
+    ) {
+        setAsIssuedTarget(null);
+    }
     const options = answer?.selection?.options;
     const offered = shown.data?.selection?.options.find(
         (option) => option.forecast_id === forecastId,
@@ -200,8 +217,12 @@ export function ForecastSection({
                     timezone={timezone}
                     onChanged={onChanged}
                     onToggleAsIssued={() =>
-                        setAsIssuedKey((current) =>
-                            current === viewKey ? null : viewKey,
+                        setAsIssuedTarget((current) =>
+                            current?.viewKey === viewKey
+                                ? null
+                                : displayedIssueKey
+                                  ? { viewKey, issueKey: displayedIssueKey }
+                                  : null,
                         )
                     }
                     key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
