@@ -148,7 +148,6 @@ async function workspace(
                 ...paged([]),
                 data_status: "available",
                 evaluated_at: null,
-                last_usable_at: null,
                 processed_through: null,
             });
         else if (path.endsWith("/outages/") && method === "GET") {
@@ -815,6 +814,12 @@ test("a stale edit keeps what was typed, shows what changed and saves only when 
             exact: true,
         }),
     ).toBeVisible();
+    await expect(
+        savedCard.getByText("Still so?", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        savedCard.getByRole("button", { name: "Still so", exact: true }),
+    ).toBeVisible();
     expect(writes).toHaveLength(2);
     expect(state.incident()).toMatchObject({
         revision: 3,
@@ -1095,7 +1100,9 @@ test("the outage form says how to record faults, stations coming back and the pa
         ),
     ).toBeVisible();
     await page.getByLabel("Effect").selectOption("reduced_capacity");
-    await expect(page.getByText(backdate, { exact: true })).toBeVisible();
+    await expect(
+        page.getByLabel("First day out", { exact: true }),
+    ).toHaveAccessibleDescription(backdate);
     await expect(
         page.getByText("Enter what is left after every fault.", {
             exact: true,
@@ -2629,8 +2636,8 @@ for (const language of ["en", "tr"] as const) {
         expect(helpBeforeExpected).toBe(true);
         await expect(expectedField).toHaveAccessibleDescription(
             en
-                ? "We ask on this day whether it is back. Forecasts count the loss until the return is recorded."
-                : "Bu gün yeniden devrede olup olmadığını sorarız. Dönüş kaydedilene kadar tahminler kaybı hesaba katar.",
+                ? "We ask on this day whether it is back."
+                : "Bu gün yeniden devrede olup olmadığını sorarız.",
         );
         await expectedField.fill("2026-11-20");
 
@@ -2753,7 +2760,7 @@ test("a viewer proposal carries expected_return_on for an open partial outage", 
         ),
     ).toBe(true);
     await expect(expectedField).toHaveAccessibleDescription(
-        "We ask on this day whether it is back. Forecasts count the loss until the return is recorded.",
+        "We ask on this day whether it is back.",
     );
     await expectedField.fill("2026-11-20");
     await page
@@ -2793,11 +2800,21 @@ test("outages tab hides empty CSV download, keeps heading sr-only, merges partia
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
+    await expect(
+        page.getByRole("button", { name: "Report outage", exact: true }),
+    ).toHaveCount(0);
     const editor = page.getByRole("region", { name: "Report outage" });
     await editor.getByLabel("Effect").selectOption("reduced_capacity");
     await expect(
+        editor.getByLabel("First day out", { exact: true }),
+    ).toHaveAccessibleDescription(
+        "Enter the day the fault began, even if it was weeks ago.",
+    );
+    await expect(
         editor.getByText("Installed: 5 MWp", { exact: true }),
     ).toBeVisible();
+    await editor.getByLabel("Panel capacity still in service (MWp)").fill("4");
+    await expect(editor.getByText(/= 4,000\s*kWp/)).toHaveCount(0);
     await expect(
         editor.getByText("Enter what is left after every fault.", {
             exact: true,

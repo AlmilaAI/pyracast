@@ -459,7 +459,7 @@
         "backInServiceOptional": "First day back in service (optional)",
         "backInService": "First day back in service",
         "expectedBackOn": "Expected back on (if known)",
-        "expectedBackOnHelp": "We ask on this day whether it is back. Forecasts count the loss until the return is recorded.",
+        "expectedBackOnHelp": "We ask on this day whether it is back.",
         "expectedBackOnLabel": "Expected back on",
         "expectedBackOnLine": "Expected back on: {day}",
         "backdateHelp": "Enter the day the fault began, even if it was weeks ago.",
@@ -495,6 +495,7 @@
         "targetRemoved": "This outage is no longer listed, so your change cannot be applied.",
         "discardEdit": "Discard my change",
         "status": "Status",
+        "recordedOutages": "Recorded outages",
         "cancelledOutages": "{count, plural, one {# entered in error} other {# entered in error}}"
     },
     "OutageCandidates": {
@@ -520,11 +521,12 @@
         "start": "Start",
         "end": "End",
         "endUnknown": "End undetermined",
-        "actual": "Actual production",
-        "expected": "Expected production",
+        "belowExpected": "Production {percent}% below expected.",
         "dataStatus": {
             "missing_production": "We need recent production data to find possible outages."
         },
+        "addProductionData": "Add production data",
+        "administratorAnswers": "A workspace administrator answers these.",
         "actions": {
             "confirm": "Record as outage",
             "link": "Already recorded",
@@ -979,6 +981,8 @@
         "panelsState": "Panel capacity in service is recorded as {panels} since {since}.",
         "stillOutQuestion": "{state} Still out?",
         "stillSoQuestion": "{state} Still so?",
+        "stillSoShortQuestion": "Still so?",
+        "isItBackQuestion": "Is it back in service?",
         "expectedReturnQuestion": "{state} {day} was given as the expected return. Is it back in service?",
         "stillSo": "Still so",
         "notYet": "Not yet",

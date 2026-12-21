@@ -26,17 +26,11 @@ const recovered: Candidate = {
     starts_at: "2026-11-09T08:00:00Z",
     ends_at: "2026-11-09T10:00:00Z",
     observed_through: "2026-11-09T10:00:00Z",
-    comparison_start: "2026-11-09T08:00:00Z",
-    comparison_end: "2026-11-09T10:00:00Z",
     actual_mwh: 0.12,
     expected_mwh: 2.2,
-    expected_lower_mwh: 1.8,
     severity: 0.945,
     evidence_start: "2026-11-09T07:00:00Z",
     evidence_end: "2026-11-09T11:00:00Z",
-    evaluated_at: "2026-11-10T11:00:00Z",
-    meter_sources: ["settlement_injection"],
-    compared_hours: 2,
     incident_id: null,
     reviewed_at: null,
     decision_reason: "",
@@ -51,15 +45,10 @@ const sustained: Candidate = {
     starts_at: "2026-07-13T07:00:00Z",
     ends_at: null,
     observed_through: "2026-11-09T12:00:00Z",
-    comparison_start: "2026-11-02T07:00:00Z",
-    comparison_end: "2026-11-09T12:00:00Z",
     evidence_start: "2026-07-13T07:00:00Z",
     evidence_end: "2026-11-09T12:00:00Z",
     actual_mwh: 22.57,
     expected_mwh: 38.18,
-    expected_lower_mwh: 34.4,
-    compared_hours: 28,
-    meter_sources: ["manual", "realtime_generation"],
 };
 
 const atBoundary = {
@@ -76,11 +65,7 @@ function candidatePage(
     return answer("OutageCandidatePage", {
         ...paged(rows),
         data_status,
-        evaluated_at: recovered.evaluated_at,
-        last_usable_at:
-            data_status === "missing_production"
-                ? null
-                : recovered.observed_through,
+        evaluated_at: "2026-11-10T11:00:00Z",
         processed_through: "2026-11-09",
     });
 }
@@ -212,12 +197,15 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     await openPlant(page, "Outages");
 
     const candidate = article(page, "Possible sustained underproduction");
-    await expect(candidate.getByText("End undetermined")).toBeVisible();
+    await expect(candidate.getByText("End", { exact: true })).toHaveCount(0);
+    await expect(candidate.getByText("End undetermined")).toHaveCount(0);
     await expect(candidate.getByText("High priority")).toBeVisible();
     await expect(candidate.getByText("Ongoing", { exact: true })).toBeVisible();
     await expect(candidate.getByText("Provisional production")).toHaveCount(0);
-    await expect(candidate.getByText("22.57 MWh")).toBeVisible();
-    await expect(candidate.getByText("38.18 MWh")).toBeVisible();
+    await expect(
+        candidate.getByText("Production 41% below expected.", { exact: true }),
+    ).toBeVisible();
+    await expect(candidate.getByText(/22\.57|38\.18|UTC\+3/)).toHaveCount(0);
     await expect(candidate.getByText("Evidence", { exact: true })).toHaveCount(
         0,
     );
@@ -331,8 +319,6 @@ test("confirming an outage keeps the suggested start in the second occurrence of
         starts_at: starts,
         ends_at: ends,
         observed_through: ends,
-        comparison_start: starts,
-        comparison_end: ends,
         evidence_start: starts,
         evidence_end: ends,
     };
@@ -533,7 +519,7 @@ test("an administrator links only an overlapping recorded outage", async ({
     await expect(
         picker.getByRole("option", { name: /Later outage/ }),
     ).toHaveCount(0);
-    await picker.selectOption("51");
+    await expect(picker).toHaveValue("51");
     await candidate
         .getByRole("button", { name: "Add to recorded outage", exact: true })
         .click();
@@ -543,7 +529,7 @@ test("an administrator links only an overlapping recorded outage", async ({
     ).toBeVisible();
 });
 
-test("focus returns to the candidate heading when a refresh removes the focused Link choice", async ({
+test("focus returns to the candidate heading only when a disappearing decision owned focus", async ({
     page,
 }) => {
     await signIn(page);
@@ -556,11 +542,37 @@ test("focus returns to the candidate heading when a refresh removes the focused 
     const heading = candidate.getByRole("heading", {
         name: "Possible short stop",
     });
+    const record = candidate.getByRole("button", {
+        name: "Record as outage",
+        exact: true,
+    });
     const link = candidate.getByRole("button", {
         name: "Already recorded",
+        exact: true,
     });
     await expect(link).toBeEnabled();
-    await link.focus();
+
+    // Unfocused refresh (activeElement is document.body): removing the sole overlapping outage must not steal focus.
+    await page.evaluate(() =>
+        (document.activeElement as HTMLElement | null)?.blur(),
+    );
+    expect(
+        await page.evaluate(() => document.activeElement === document.body),
+    ).toBe(true);
+    outages.length = 0;
+    await page.clock.runFor(5_000);
+    await focusWindow(page);
+    await expect(page.getByText("No outages recorded.")).toBeVisible();
+    await expect(link).toHaveCount(0);
+    await expect(heading).not.toBeFocused();
+
+    // Restore the overlapping outage, Tab from the first decision to Already recorded, then lose it.
+    outages.push(activeOutage);
+    await page.clock.runFor(5_000);
+    await focusWindow(page);
+    await expect(link).toBeEnabled();
+    await record.focus();
+    await page.keyboard.press("Tab");
     await expect(link).toBeFocused();
 
     outages.length = 0;
@@ -568,6 +580,41 @@ test("focus returns to the candidate heading when a refresh removes the focused 
     await focusWindow(page);
     await expect(page.getByText("No outages recorded.")).toBeVisible();
     await expect.soft(link).toHaveCount(0);
+    await expect(heading).toBeFocused();
+});
+
+test("focus returns to the candidate heading when permission is lost while a decision button owns focus", async ({
+    page,
+}) => {
+    const session = await signIn(page);
+    await serveOutages(page, [activeOutage]);
+    await serveCandidates(page, () => candidatePage([recovered]));
+    await openPlant(page, "Outages");
+
+    const candidate = article(page);
+    const heading = candidate.getByRole("heading", {
+        name: "Possible short stop",
+    });
+    const record = candidate.getByRole("button", {
+        name: "Record as outage",
+        exact: true,
+    });
+    const link = candidate.getByRole("button", {
+        name: "Already recorded",
+        exact: true,
+    });
+    await expect(link).toBeEnabled();
+    await record.focus();
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+
+    session.changeRole("viewer");
+    await page.clock.runFor(120_001);
+    await expect(link).toHaveCount(0);
+    await expect(record).toHaveCount(0);
+    await expect(
+        candidate.getByRole("button", { name: "Not an outage", exact: true }),
+    ).toHaveCount(0);
     await expect(heading).toBeFocused();
 });
 
@@ -714,6 +761,7 @@ const vanished = {
         panel: "Possible outages",
         candidate: "Possible short stop",
         record: "Record as outage",
+        link: "Already recorded",
         reject: "Not an outage",
         submitReject: "Mark as not an outage",
         reason: "Reason (optional)",
@@ -724,6 +772,7 @@ const vanished = {
         panel: "Olası kesintiler",
         candidate: "Olası kısa süreli duruş",
         record: "Kesinti olarak kaydet",
+        link: "Zaten kayıtlı",
         reject: "Kesinti değil",
         submitReject: "Kesinti değil olarak işaretle",
         reason: "Gerekçe (isteğe bağlı)",
@@ -781,7 +830,7 @@ for (const language of ["en", "tr"] as const) {
     }) => {
         await signIn(page, { language });
         await page.clock.setFixedTime(now);
-        await serveOutages(page, []);
+        await serveOutages(page, [activeOutage]);
         await serveCandidates(page, () =>
             candidatePage([recovered], "pending"),
         );
@@ -790,6 +839,9 @@ for (const language of ["en", "tr"] as const) {
         await expect(article(page, copy.candidate)).toBeVisible();
         await expect(
             panel.getByRole("button", { name: copy.record, exact: true }),
+        ).toHaveCount(0);
+        await expect(
+            panel.getByRole("button", { name: copy.link, exact: true }),
         ).toHaveCount(0);
         await expect(
             panel.getByRole("button", { name: copy.reject, exact: true }),
@@ -910,7 +962,7 @@ test("a viewer reads Turkish candidate facts on a narrow screen without decision
     await page.setViewportSize({ width: 375, height: 812 });
     await signIn(page, { language: "tr", role: "viewer" });
     await page.clock.setFixedTime(now);
-    await serveOutages(page, []);
+    await serveOutages(page, [activeOutage]);
     await serveCandidates(page, () =>
         candidatePage([sustained, recovered], "missing_production"),
     );
@@ -922,21 +974,43 @@ test("a viewer reads Turkish candidate facts on a narrow screen without decision
         ),
     ).toBeVisible();
     await expect(
-        panel.getByRole("link", { name: "Üretim", exact: true }),
+        panel.getByRole("link", { name: "Üretim verisi ekle", exact: true }),
     ).toHaveAttribute("href", "/app/w/1/plants/11/production/");
+    await expect(
+        panel.getByText("Bunu çalışma alanı yöneticisi yanıtlar.", {
+            exact: true,
+        }),
+    ).toHaveCount(1);
+    await expect(
+        page.getByRole("heading", { name: "Kayıtlı kesintiler", exact: true }),
+    ).toBeVisible();
     const candidate = article(page, "Olası uzun süreli üretim düşüşü");
     await expect(candidate.getByText("Yüksek öncelik")).toBeVisible();
     await expect(
         candidate.getByText("Devam ediyor", { exact: true }),
     ).toBeVisible();
     await expect(candidate.getByText("Geçici üretim verisi")).toHaveCount(0);
-    await expect(candidate.getByText("Bitiş belirlenemedi")).toBeVisible();
-    await expect(candidate.getByText("Gerçekleşen üretim")).toBeVisible();
-    await expect(candidate.getByText("Beklenen üretim")).toBeVisible();
+    await expect(candidate.getByText("Bitiş", { exact: true })).toHaveCount(0);
+    await expect(candidate.getByText("Bitiş belirlenemedi")).toHaveCount(0);
+    await expect(
+        candidate.getByText("Üretim beklenenin %41 altında.", { exact: true }),
+    ).toBeVisible();
+    await expect(candidate.getByText("Gerçekleşen üretim")).toHaveCount(0);
+    await expect(candidate.getByText("Beklenen üretim")).toHaveCount(0);
+    await expect(candidate.getByText(/UTC\+3/)).toHaveCount(0);
     await expect(candidate.getByText("Dayanak veriler")).toHaveCount(0);
     await expect(candidate).not.toHaveText(weatherName);
     await expect(
-        panel.getByRole("button", { name: "Kesinti olarak kaydet" }),
+        panel.getByRole("button", {
+            name: "Kesinti olarak kaydet",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+    await expect(
+        panel.getByRole("button", { name: "Zaten kayıtlı", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        panel.getByRole("button", { name: "Kesinti değil", exact: true }),
     ).toHaveCount(0);
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
@@ -1304,7 +1378,7 @@ for (const language of ["en", "tr"] as const) {
             await page.setViewportSize({ width, height: 800 });
             await signIn(page, { language });
             await page.clock.setFixedTime(now);
-            await serveOutages(page, []);
+            await serveOutages(page, [activeOutage]);
             await serveCandidates(page, () =>
                 candidatePage([recovered], "pending"),
             );
@@ -1313,6 +1387,12 @@ for (const language of ["en", "tr"] as const) {
             await expect(article(page, copy.candidate)).toBeVisible();
             await expect(
                 panel.getByRole("button", { name: copy.record, exact: true }),
+            ).toHaveCount(0);
+            await expect(
+                panel.getByRole("button", { name: copy.link, exact: true }),
+            ).toHaveCount(0);
+            await expect(
+                panel.getByRole("button", { name: copy.reject, exact: true }),
             ).toHaveCount(0);
             expect(
                 await accessibilityViolations(page, ".outage-candidates"),
@@ -1715,7 +1795,7 @@ test("confirming an ongoing candidate as partial offers an optional expected ret
     await expect(expectedField).toHaveAttribute("min", "2026-07-14");
     await expect(expectedField).not.toHaveAttribute("max");
     await expect(expectedField).toHaveAccessibleDescription(
-        "We ask on this day whether it is back. Forecasts count the loss until the return is recorded.",
+        "We ask on this day whether it is back.",
     );
     await expectedField.fill("2026-12-20");
 
@@ -1755,10 +1835,7 @@ test("confirming an ongoing candidate as partial offers an optional expected ret
         .filter({ hasText: "Expected back on: 20 Dec 2026" });
     await expect(recordCard).toBeVisible();
     await expect(
-        recordCard.getByText(
-            "Panel capacity in service is recorded as 4 MWp since 13 Jul 2026. Still so?",
-            { exact: true },
-        ),
+        recordCard.getByText("Still so?", { exact: true }),
     ).toBeVisible();
     await expect(
         recordCard.getByRole("button", { name: "Edit outage", exact: true }),
@@ -1780,9 +1857,14 @@ test("candidate cards offer plain direct decisions without evidence details and 
     await serveOutages(page, [activeOutage]);
     let status: Schemas["OutageCandidatePage"]["data_status"] = "available";
     let rows: Candidate[] = [sustained];
-    await serveCandidates(page, () => candidatePage(rows, status));
+    let reads = 0;
+    await page.route("**/plants/21/outage-candidates/", (route) => {
+        reads++;
+        return route.fulfill({ json: candidatePage(rows, status) });
+    });
     await openPlant(page, "Outages");
 
+    const panel = page.getByRole("region", { name: "Possible outages" });
     const candidate = article(page, "Possible sustained underproduction");
     await expect(
         candidate.getByRole("button", {
@@ -1809,29 +1891,43 @@ test("candidate cards offer plain direct decisions without evidence details and 
         candidate.getByText("Provisional production", { exact: true }),
     ).toHaveCount(0);
     await expect(
-        candidate.getByText("Actual production", { exact: true }),
+        candidate.getByText("Production 41% below expected.", { exact: true }),
     ).toBeVisible();
+    await expect(
+        candidate.getByText("Actual production", { exact: true }),
+    ).toHaveCount(0);
     await expect(
         candidate.getByText("Expected production", { exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
+    await expect(candidate.getByText("End", { exact: true })).toHaveCount(0);
+    await expect(candidate.getByText(/UTC\+3/)).toHaveCount(0);
     await expect(candidate.getByText("Ongoing", { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Recorded outages", exact: true }),
+    ).toBeVisible();
 
+    // Controlled refresh from visible candidate panel to empty missing_weather hides the panel and Recorded outages heading.
+    const beforeMissingWeather = reads;
     rows = [];
     status = "missing_weather";
-    await page.reload();
+    await page.clock.runFor(125_000);
+    await expect.poll(() => reads).toBeGreaterThan(beforeMissingWeather);
+    await expect(panel).toHaveCount(0);
     await expect(
-        page.getByRole("region", { name: "Possible outages" }),
+        page.getByRole("heading", { name: "Recorded outages", exact: true }),
     ).toHaveCount(0);
 
+    // Controlled refresh to missing_production shows the Add production data link.
+    const beforeMissingProduction = reads;
     status = "missing_production";
-    await page.reload();
-    const panel = page.getByRole("region", { name: "Possible outages" });
+    await page.clock.runFor(125_000);
+    await expect.poll(() => reads).toBeGreaterThan(beforeMissingProduction);
     await expect(
         panel.getByText(
             "We need recent production data to find possible outages.",
         ),
     ).toBeVisible();
     await expect(
-        panel.getByRole("link", { name: "Production", exact: true }),
+        panel.getByRole("link", { name: "Add production data", exact: true }),
     ).toHaveAttribute("href", "/app/w/1/plants/11/production/");
 });

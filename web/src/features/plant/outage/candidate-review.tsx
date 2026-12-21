@@ -134,6 +134,7 @@ export function CandidateReview({
     const decisionForm = useRef<HTMLDivElement>(null);
     const back = useRef<HTMLButtonElement>(null);
     const options = linkable(candidate, outages ?? []);
+    const soleOutage = options.length === 1 ? options[0] : undefined;
     const [snapshot] = useState(() => ({
         candidate,
         inputUnits: liveUnits,
@@ -249,7 +250,7 @@ export function CandidateReview({
     );
 
     return (
-        <section className="candidate-review" aria-labelledby={headingId}>
+        <section aria-labelledby={headingId}>
             <h5 id={headingId} ref={heading} tabIndex={-1}>
                 {t(`actions.${decision}`)}
             </h5>
@@ -304,7 +305,6 @@ export function CandidateReview({
                                 timezone={timezone}
                                 ceilings={ceilings}
                                 inputUnits={snapshot.inputUnits}
-                                confirmedDecimal={confirmedDecimal}
                                 dotIssue={dotIssue}
                                 onPanelsChange={() => {
                                     setConfirmedDecimal(null);
@@ -319,12 +319,23 @@ export function CandidateReview({
                     ) : decision === "link" ? (
                         !emptyLink && (
                             <Select
+                                key={
+                                    soleOutage
+                                        ? `only-${soleOutage.id}`
+                                        : "choose"
+                                }
                                 label={t("recordedOutage")}
                                 name="incident_id"
-                                defaultValue=""
+                                defaultValue={
+                                    soleOutage ? String(soleOutage.id) : ""
+                                }
                                 required
                             >
-                                <option value="">{t("chooseOutage")}</option>
+                                {!soleOutage && (
+                                    <option value="">
+                                        {t("chooseOutage")}
+                                    </option>
+                                )}
                                 {options.map((outage) => (
                                     <option key={outage.id} value={outage.id}>
                                         {t("outageOption", {

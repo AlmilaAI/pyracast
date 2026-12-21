@@ -459,7 +459,7 @@
         "backInServiceOptional": "Yeniden devrede olduğu ilk gün (isteğe bağlı)",
         "backInService": "Yeniden devrede olduğu ilk gün",
         "expectedBackOn": "Beklenen dönüş günü (biliyorsanız)",
-        "expectedBackOnHelp": "Bu gün yeniden devrede olup olmadığını sorarız. Dönüş kaydedilene kadar tahminler kaybı hesaba katar.",
+        "expectedBackOnHelp": "Bu gün yeniden devrede olup olmadığını sorarız.",
         "expectedBackOnLabel": "Beklenen dönüş günü",
         "expectedBackOnLine": "Beklenen dönüş günü: {day}",
         "backdateHelp": "Arıza haftalar önce başladıysa bile başladığı günü girin.",
@@ -495,6 +495,7 @@
         "targetRemoved": "Bu kesinti artık listede yok. Değişikliğiniz uygulanamaz.",
         "discardEdit": "Değişikliğimi bırak",
         "status": "Durum",
+        "recordedOutages": "Kayıtlı kesintiler",
         "cancelledOutages": "{count, plural, one {# hatalı kayıt} other {# hatalı kayıt}}"
     },
     "OutageCandidates": {
@@ -520,11 +521,12 @@
         "start": "Başlangıç",
         "end": "Bitiş",
         "endUnknown": "Bitiş belirlenemedi",
-        "actual": "Gerçekleşen üretim",
-        "expected": "Beklenen üretim",
+        "belowExpected": "Üretim beklenenin %{percent} altında.",
         "dataStatus": {
             "missing_production": "Olası kesintileri bulabilmemiz için güncel üretim verisi gerekiyor."
         },
+        "addProductionData": "Üretim verisi ekle",
+        "administratorAnswers": "Bunu çalışma alanı yöneticisi yanıtlar.",
         "actions": {
             "confirm": "Kesinti olarak kaydet",
             "link": "Zaten kayıtlı",
@@ -979,6 +981,8 @@
         "panelsState": "{since} tarihinden beri devredeki panel gücü {panels} olarak kayıtlı.",
         "stillOutQuestion": "{state} Hâlâ devre dışı mı?",
         "stillSoQuestion": "{state} Hâlâ böyle mi?",
+        "stillSoShortQuestion": "Hâlâ böyle mi?",
+        "isItBackQuestion": "Yeniden devrede mi?",
         "expectedReturnQuestion": "{state} {day} dönüş günü olarak girilmişti. Yeniden devrede mi?",
         "stillSo": "Hâlâ böyle",
         "notYet": "Henüz değil",

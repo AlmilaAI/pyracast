@@ -44,14 +44,15 @@ export function LossQuestions({
                 hasCard,
                 timezone: props.timezone,
             });
-            if (!upper) return false;
-            if (upper.kind === "waiting_return" || direct || upper.link)
-                return true;
-            if (!hasCard && limit) return true;
             return (
-                propose &&
-                !limit &&
-                partialReturnOpen(row.starts_at, props.timezone)
+                !!upper &&
+                (upper.kind === "waiting_return" ||
+                    direct ||
+                    !!upper.link ||
+                    (!hasCard && limit) ||
+                    (propose &&
+                        !limit &&
+                        partialReturnOpen(row.starts_at, props.timezone)))
             );
         }) ?? [];
     // Keep the announcement mounted when the last answer removes its record.

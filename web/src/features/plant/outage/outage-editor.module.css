@@ -1,6 +1,22 @@
 .editor {
     margin-bottom: var(--space-5);
 }
+.loss:empty {
+    display: none;
+}
+.loss {
+    margin-block: var(--space-3);
+    padding-block: var(--space-3);
+    border-block: 1px solid var(--line);
+}
+.loss:last-child {
+    margin-bottom: 0;
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+.loss > p:first-child {
+    margin-top: 0;
+}
 .stations {
     min-width: 0;
     margin: 0 0 var(--space-4);

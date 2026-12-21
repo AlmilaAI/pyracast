@@ -1040,23 +1040,14 @@ for (const { language, width, height } of MATRIX) {
                             severity: 0.9,
                             evidence_start: "2026-11-09T08:00:00Z",
                             evidence_end: "2026-11-09T11:00:00Z",
-                            evaluated_at: "2026-11-09T12:00:00Z",
-                            meter_sources: ["manual"],
-                            comparison_start: "2026-11-09T08:00:00Z",
-                            comparison_end: "2026-11-09T11:00:00Z",
-                            compared_hours: 3,
-                            expected_lower_mwh: 1.2,
                             incident_id: null,
                             reviewed_at: null,
-                            reviewed_by: null,
                             decision_reason: "",
-                            provisional: false,
                         },
                     ]),
                     data_status: "available",
                     evaluated_at: "2026-11-09T12:00:00Z",
-                    last_usable_at: "2026-11-09T11:00:00Z",
-                    processed_through: "2026-11-09T11:00:00Z",
+                    processed_through: "2026-11-09",
                 }),
             }),
         );
@@ -1070,10 +1061,18 @@ for (const { language, width, height } of MATRIX) {
                 { exact: true },
             ),
         ).toBeVisible();
-        await expect(page.getByText("100\u00a0kWh")).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Üretim beklenenin %93 altında."
+                    : "Production 93% below expected.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(page.getByText("100\u00a0kWh")).toHaveCount(0);
         await expect(
             page.getByText(tr ? "1.500\u00a0kWh" : "1,500\u00a0kWh"),
-        ).toBeVisible();
+        ).toHaveCount(0);
         await expectNoHorizontalOverflow(page);
 
         await page
@@ -1109,7 +1108,7 @@ for (const { language, width, height } of MATRIX) {
         await panelsInput.fill("350");
         await expect(
             page.getByText(tr ? "= 0,35\u00a0MWp" : "= 0.35\u00a0MWp"),
-        ).toBeVisible();
+        ).toHaveCount(0);
         await page
             .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
             .click();

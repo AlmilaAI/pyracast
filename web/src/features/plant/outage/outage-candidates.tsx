@@ -7,7 +7,6 @@ import { useFormat } from "@/lib/format/use-format";
 import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { AppLink } from "@/ui/app-link";
-import { usePlantUnits } from "@/ui/plant-units";
 import { Notice, Tag } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import {
@@ -20,6 +19,13 @@ import type { Ceilings } from "./outage-editor";
 
 type Candidate = components["schemas"]["OutageCandidate"];
 type Decision = Exclude<Candidate["review_status"], "pending">;
+
+function dropPercent(actualMwh: number, expectedMwh: number): number | null {
+    if (expectedMwh <= 0) return null;
+    return Math.round(
+        Math.max(0, Math.min(1, 1 - actualMwh / expectedMwh)) * 100,
+    );
+}
 
 function CandidateCard({
     candidate,
@@ -45,22 +51,28 @@ function CandidateCard({
     const t = useTranslations("OutageCandidates");
     const outagesText = useTranslations("Outages");
     const format = useFormat();
-    const units = usePlantUnits();
     const title = useId();
     const heading = useRef<HTMLHeadingElement>(null);
-    const hadLink = useRef(hasLink);
+    const focusedAction = useRef<CandidateDecision | null>(null);
     useEffect(() => {
-        const lostLink = hadLink.current && !hasLink;
-        hadLink.current = hasLink;
-        if (
-            lostLink &&
-            canDecide &&
-            !review &&
-            document.activeElement === document.body
-        )
-            heading.current?.focus();
+        const owned = focusedAction.current;
+        if (!owned) return;
+        if (review) {
+            focusedAction.current = null;
+            return;
+        }
+        const present = canDecide && (owned !== "link" || hasLink);
+        if (!present) {
+            focusedAction.current = null;
+            if (
+                !document.activeElement ||
+                document.activeElement === document.body
+            )
+                heading.current?.focus();
+        }
     }, [hasLink, canDecide, review]);
-    const time = (value: string) => format.zonedTime(value, timezone);
+    const time = (value: string) => format.time(value, timezone);
+    const drop = dropPercent(candidate.actual_mwh, candidate.expected_mwh);
     const actions = (["confirm", "link", "reject"] as const).filter(
         (action) => action !== "link" || hasLink,
     );
@@ -103,29 +115,18 @@ function CandidateCard({
                     <dt>{t("start")}</dt>
                     <dd>{time(candidate.starts_at)}</dd>
                 </div>
-                <div>
-                    <dt>{t("end")}</dt>
-                    <dd>
-                        {candidate.ends_at
-                            ? time(candidate.ends_at)
-                            : t("endUnknown")}
-                    </dd>
-                </div>
-                <div>
-                    <dt>{t("actual")}</dt>
-                    <dd>
-                        {format.summary(candidate.actual_mwh, units)}&nbsp;
-                        {units.energy}
-                    </dd>
-                </div>
-                <div>
-                    <dt>{t("expected")}</dt>
-                    <dd>
-                        {format.summary(candidate.expected_mwh, units)}&nbsp;
-                        {units.energy}
-                    </dd>
-                </div>
+                {candidate.status !== "ongoing" && (
+                    <div>
+                        <dt>{t("end")}</dt>
+                        <dd>
+                            {candidate.ends_at
+                                ? time(candidate.ends_at)
+                                : t("endUnknown")}
+                        </dd>
+                    </div>
+                )}
             </dl>
+            {drop !== null && <p>{t("belowExpected", { percent: drop })}</p>}
             {canDecide && !review && (
                 <>
                     <div className="button-group">
@@ -140,6 +141,13 @@ function CandidateCard({
                                     disabled ||
                                     (action === "confirm" && !hasCeilings)
                                 }
+                                onFocus={() => {
+                                    focusedAction.current = action;
+                                }}
+                                onBlur={() => {
+                                    if (focusedAction.current === action)
+                                        focusedAction.current = null;
+                                }}
                                 onClick={() => onChoose(action)}
                             >
                                 {t(`actions.${action}`)}
@@ -172,6 +180,7 @@ export function OutageCandidates({
     onReview,
     onChanged,
     onOutagesReload,
+    onVisibleChange,
 }: {
     scope: PlantScope;
     timezone: string;
@@ -183,10 +192,10 @@ export function OutageCandidates({
     onReview: (id: number | null) => void;
     onChanged: () => Promise<unknown>;
     onOutagesReload: () => Promise<unknown>;
+    onVisibleChange?: (shown: boolean) => void;
 }) {
     const t = useTranslations("OutageCandidates");
     const outagesText = useTranslations("Outages");
-    const workspaceText = useTranslations("PlantWorkspace");
     const title = useId();
     const section = useRef<HTMLElement>(null);
     const [reviewDecision, setReviewDecision] =
@@ -215,6 +224,11 @@ export function OutageCandidates({
             (!!page &&
                 page.data_status !== "missing_production" &&
                 !visible?.length));
+    const shown = !canHide;
+    useEffect(() => {
+        onVisibleChange?.(shown);
+    }, [onVisibleChange, shown]);
+    useEffect(() => () => onVisibleChange?.(false), [onVisibleChange]);
     useEffect(() => {
         const current =
             reviewId !== null && reviewDecision !== null
@@ -321,9 +335,12 @@ export function OutageCandidates({
                                         "production",
                                     )}
                                 >
-                                    {workspaceText("production")}
+                                    {t("addProductionData")}
                                 </AppLink>
                             </p>
+                        )}
+                        {!direct && !!visible?.length && (
+                            <p className="fine">{t("administratorAnswers")}</p>
                         )}
                         {visible?.map((candidate) => (
                             <CandidateCard

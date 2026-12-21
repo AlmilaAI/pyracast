@@ -678,7 +678,20 @@ export function OpenLossCheck({
         const day = format.day(first).replaceAll(" ", "\u00a0");
         const question =
             upper?.kind === "question"
-                ? formatLossQuestion(row, upper.question, day, t, format, units)
+                ? inline
+                    ? t(
+                          upper.question === "expected_return"
+                              ? "isItBackQuestion"
+                              : "stillSoShortQuestion",
+                      )
+                    : formatLossQuestion(
+                          row,
+                          upper.question,
+                          day,
+                          t,
+                          format,
+                          units,
+                      )
                 : "";
         const canReturn = partialReturnOpen(row.starts_at, timezone, today);
         const showAnswer = upper?.kind === "question" && direct;
@@ -690,7 +703,7 @@ export function OpenLossCheck({
         const showQuestion =
             upper?.kind === "question" &&
             (showAnswer ||
-                showReturn ||
+                (!inline && showReturn) ||
                 !!rowError ||
                 inCardConflict === row.id ||
                 (!inline && limit));
@@ -698,6 +711,7 @@ export function OpenLossCheck({
             !active &&
             upper?.kind === "question" &&
             !showQuestion &&
+            !showReturn &&
             !upper.link
         )
             return null;

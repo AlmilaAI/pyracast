@@ -110,6 +110,7 @@ export function Outages({
     const [reconciled, setReconciled] = useState<Live>();
     const [reloads, setReloads] = useState(0);
     const [reviewId, setReviewId] = useState<number | null>(null);
+    const [candidatesShown, setCandidatesShown] = useState(false);
     const [lossActivity, setLossActivity] = useState<{
         busy: boolean;
         editingId: number | null;
@@ -405,21 +406,23 @@ export function Outages({
             <h2 className="sr-only" tabIndex={-1}>
                 {t("plantOutages")}
             </h2>
-            {(direct || propose) && derived.create && (
-                <div className="toolbar">
-                    <button
-                        className="button"
-                        data-opens="create"
-                        data-outage=""
-                        disabled={!derived.acts}
-                        onClick={() => open({ kind: "create" })}
-                    >
-                        {direct
-                            ? t("reportOutage")
-                            : proposals("proposeOutage")}
-                    </button>
-                </div>
-            )}
+            {(direct || propose) &&
+                derived.create &&
+                workflow?.kind !== "create" && (
+                    <div className="toolbar">
+                        <button
+                            className="button"
+                            data-opens="create"
+                            data-outage=""
+                            disabled={!derived.acts}
+                            onClick={() => open({ kind: "create" })}
+                        >
+                            {direct
+                                ? t("reportOutage")
+                                : proposals("proposeOutage")}
+                        </button>
+                    </div>
+                )}
             <div data-screen-status tabIndex={-1}>
                 {screen.receipt && <Notice>{receipt(screen.receipt)}</Notice>}
                 {updateReceipt && (
@@ -490,6 +493,7 @@ export function Outages({
                 onReview={setReviewId}
                 onChanged={onChanged}
                 onOutagesReload={resource.reload}
+                onVisibleChange={setCandidatesShown}
             />
             <Resource resource={resource} loading={t("loadingOutages")}>
                 {(list) => {
@@ -532,6 +536,9 @@ export function Outages({
                             : [];
                     return (
                         <>
+                            {candidatesShown && (
+                                <h3 className="fine">{t("recordedOutages")}</h3>
+                            )}
                             {!list.results.length && (
                                 <p>{t("noOutagesRecorded")}</p>
                             )}

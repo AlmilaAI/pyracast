@@ -536,10 +536,20 @@ for (const [language, width, role] of [
                         : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı. Hâlâ böyle mi?",
                     { exact: true },
                 );
-                await expect(prompt).toBeVisible();
-                expect(await prompt.textContent()).toContain(
-                    en ? "7\u00a0Dec\u00a02026" : "7\u00a0Aralık\u00a02026",
-                );
+                if (screen === "forecast") {
+                    await expect(prompt).toBeVisible();
+                    expect(await prompt.textContent()).toContain(
+                        en ? "7\u00a0Dec\u00a02026" : "7\u00a0Aralık\u00a02026",
+                    );
+                } else {
+                    await expect(prompt).toHaveCount(0);
+                    await expect(
+                        container.getByText(
+                            en ? "Still so?" : "Hâlâ böyle mi?",
+                            { exact: true },
+                        ),
+                    ).toHaveCount(0);
+                }
                 await expect(containerStill).toHaveCount(0);
                 await expect(containerBack).toBeVisible();
                 await expect(
@@ -1547,12 +1557,21 @@ for (const role of ["admin", "viewer"] as const) {
                     });
                 });
             await page.goto(outages);
-            const buttons = page.getByRole("button", {
-                name: admin ? "Back in service" : "Propose return",
+            const returnName = admin ? "Back in service" : "Propose return";
+            const stationReturn = card(page, station.title).getByRole(
+                "button",
+                {
+                    name: returnName,
+                    exact: true,
+                },
+            );
+            const panelReturn = card(page, panel.title).getByRole("button", {
+                name: returnName,
                 exact: true,
             });
-            await expect(buttons).toHaveCount(2);
-            if (path === "question") await buttons.nth(1).click();
+            await expect(stationReturn).toHaveCount(1);
+            await expect(panelReturn).toHaveCount(1);
+            if (path === "question") await panelReturn.click();
             else {
                 await card(page, panel.title).getByText("Edit outage").click();
                 await page
@@ -1786,6 +1805,7 @@ for (const language of ["en", "tr"] as const) {
                         (dual ? returned + " · " : "") +
                         title +
                         ")",
+                    exact: true,
                 });
                 await expect(returnLink).toHaveText(visible);
                 await expect(returnLink).toHaveAttribute(
@@ -1808,6 +1828,7 @@ for (const language of ["en", "tr"] as const) {
                     ).toBeVisible();
                     const second = record.getByRole("link", {
                         name: visible + " (" + other + " · " + title + ")",
+                        exact: true,
                     });
                     await expect(second).toHaveText(visible);
                     await expect(second).toHaveAttribute(
@@ -2632,7 +2653,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(kwpPrompt).toBeVisible();
 
-        // Singular and plural stations out on Outages.
+        // Singular and plural stations out on Forecast (full state sentence) and Outages (short inline question).
         await page.route("**/plants/21/outages/**", async (route) => {
             if (route.request().method() !== "GET") return route.fallback();
             const rows = [
@@ -2668,14 +2689,14 @@ for (const language of ["en", "tr"] as const) {
                 },
             });
         });
-        await page.goto(plantPath + "/outages/");
-        const single = card(page, "Station 4 fault").getByText(
+        await page.goto(forecast);
+        const single = loss(page, "Station 4 fault").getByText(
             en
                 ? "Inverter station 4 out since 1 Dec 2026. 16 Dec 2026 was given as the expected return. Is it back in service?"
                 : "4 numaralı inverter istasyonu, 1 Aralık 2026 tarihinden beri devre dışı. 16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
             { exact: true },
         );
-        const plural = card(page, "Stations 4 and 10 fault").getByText(
+        const plural = loss(page, "Stations 4 and 10 fault").getByText(
             en
                 ? "Inverter stations 4, 10 out since 1 Dec 2026. 16 Dec 2026 was given as the expected return. Is it back in service?"
                 : "4, 10 numaralı inverter istasyonları, 1 Aralık 2026 tarihinden beri devre dışı. 16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
@@ -2689,6 +2710,21 @@ for (const language of ["en", "tr"] as const) {
         expect(await plural.textContent()).toContain(
             en ? "16\u00a0Dec\u00a02026" : "16\u00a0Aralık\u00a02026",
         );
+
+        await page.goto(plantPath + "/outages/");
+        const shortExpected = en
+            ? "Is it back in service?"
+            : "Yeniden devrede mi?";
+        await expect(
+            card(page, "Station 4 fault").getByText(shortExpected, {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            card(page, "Stations 4 and 10 fault").getByText(shortExpected, {
+                exact: true,
+            }),
+        ).toBeVisible();
     });
 }
 
@@ -2708,12 +2744,7 @@ test("Outages aligns card question and resting action for unanswered and resting
     await expect(
         record.getByRole("button", { name: "Edit outage", exact: true }),
     ).toBeVisible();
-    await expect(
-        record.getByText(
-            "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?",
-            { exact: true },
-        ),
-    ).toBeVisible();
+    await expect(record.getByText("Still so?", { exact: true })).toBeVisible();
     await expect(
         record.getByText("Expected back on: 20 Dec 2026", { exact: true }),
     ).toBeVisible();
@@ -2752,12 +2783,10 @@ test("outages tab keeps the open-loss question inside its card without a separat
             exact: true,
         }),
     ).toBeVisible();
+    await expect(record.getByText("Still so?", { exact: true })).toBeVisible();
     await expect(
-        record.getByText(
-            "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?",
-            { exact: true },
-        ),
-    ).toBeVisible();
+        record.getByText(/Panel capacity in service is recorded as/),
+    ).toHaveCount(0);
     await record.getByRole("button", { name: "Still so", exact: true }).click();
     await expect(
         page.getByRole("status").filter({

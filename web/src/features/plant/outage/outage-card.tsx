@@ -27,6 +27,7 @@ import {
     useHeldFocus,
     type Repeats,
 } from "./outage-editor";
+import styles from "./outage-editor.module.css";
 import { StaleChanges } from "./stale-changes";
 
 type Submit = (change: OutageChange) => Promise<Submitted>;
@@ -174,7 +175,7 @@ export function OutageCard({
             {configurationChanged && (
                 <Notice>{t("configurationChanged")}</Notice>
             )}
-            {onLossSlot && <div className="outage-loss" ref={lossSlotRef} />}
+            {onLossSlot && <div className={styles.loss} ref={lossSlotRef} />}
             {pendingLink && (
                 <OutageApproval
                     tenantId={tenantId}
