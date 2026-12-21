@@ -17,6 +17,7 @@ from pyracast.background.failures import (
     broker_answers,
     log_failure,
     publish_after_scheduling,
+    published_count,
     queue_full,
 )
 from pyracast.forecasts.models import DispatcherStatus
@@ -329,10 +330,12 @@ def _run_phase(name: str, operation: Callable[[], PhaseOutcome]) -> list[str]:
         close_old_connections()
         outcome = operation()
     except ItemsFailedError as error:
-        outcome = PhaseOutcome(published=error.published, error=f"items_failed:{error.count}")
+        outcome = PhaseOutcome(
+            published=published_count(error), error=f"items_failed:{error.count}"
+        )
     except Exception as error:
         log_failure(logger, "dispatch_phase_failed", error, phase=name)
-        outcome = PhaseOutcome(error=type(error).__name__)
+        outcome = PhaseOutcome(published=published_count(error), error=type(error).__name__)
     duration_ms = round((time.monotonic() - started) * 1000)
     logger.info(
         "dispatch_phase_finished phase=%s duration_ms=%s published=%s error=%s",

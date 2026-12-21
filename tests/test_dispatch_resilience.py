@@ -357,3 +357,68 @@ def test_mail_is_published_between_dispatch_cycles_and_a_failure_does_not_end_th
     assert "private-broker-url" not in pyracast_logs.text
     (tmp_path / "stop").touch()
     assert command._wait_publishing_mail(shutdown, 60, published)
+
+
+@pytest.mark.parametrize(
+    ("failure", "notifications_error", "method_error"),
+    [
+        (ItemsFailedError(2), "items_failed:2", "method_points_failed:2"),
+        (RuntimeError("private scheduling detail"), "RuntimeError", "RuntimeError"),
+    ],
+)
+def test_a_scheduling_failure_keeps_the_published_count_on_the_phase_record(
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+    isolated_monitoring: MagicMock,
+    failure: Exception,
+    notifications_error: str,
+    method_error: str,
+) -> None:
+    from pyracast.background import failures
+    from pyracast.method_forecasts import scheduler as method_scheduler
+    from pyracast.notifications import runtime as notification_runtime
+
+    monkeypatch.setattr(failures, "close_old_connections", MagicMock())
+    monkeypatch.setattr(command, "close_old_connections", MagicMock())
+    monkeypatch.setattr(method_scheduler, "close_old_connections", MagicMock())
+
+    monkeypatch.setattr(notification_runtime, "publish_outbound_mail", MagicMock(return_value=1))
+    monkeypatch.setattr(notification_runtime, "enqueue_due", MagicMock(side_effect=failure))
+    monkeypatch.setattr(
+        notification_runtime, "pending_notification_ids", MagicMock(return_value=[11, 12])
+    )
+    reminder_actor = MagicMock()
+    reminder_actor.broker = None
+    assert command._run_phase(
+        "notifications",
+        command._published(
+            lambda: notification_runtime.dispatch_notifications(reminder_actor, MagicMock(), NOW)
+        ),
+    ) == ["notifications"]
+
+    monkeypatch.setattr(method_scheduler, "reconcile_weather_availability", MagicMock())
+    monkeypatch.setattr(method_scheduler, "sweep_expired_weather_claims", MagicMock())
+    monkeypatch.setattr(
+        method_scheduler, "schedule_morning_opportunities", MagicMock(side_effect=failure)
+    )
+    monkeypatch.setattr(
+        method_scheduler, "pending_morning_opportunity_ids", MagicMock(return_value=[21, 22])
+    )
+    monkeypatch.setattr(method_scheduler, "_schedule_enrolled", MagicMock())
+    monkeypatch.setattr(method_scheduler, "pending_method_job_ids", MagicMock(return_value=[]))
+    monkeypatch.setattr(method_scheduler, "_schedule_shadow", MagicMock())
+    monkeypatch.setattr(method_scheduler, "pending_shadow_job_ids", MagicMock(return_value=[]))
+    weather_actor = MagicMock()
+    weather_actor.broker = None
+    method_actor = MagicMock()
+    method_actor.broker = None
+    assert command._run_phase(
+        "method",
+        lambda: method_scheduler.dispatch_method_issues(weather_actor, method_actor, NOW),
+    ) == ["method"]
+
+    assert {name: values[:2] for name, values in recorded_phases(isolated_monitoring).items()} == {
+        "notifications": (notifications_error, 3),
+        "method": (method_error, 2),
+    }
+    assert "private scheduling detail" not in pyracast_logs.text
