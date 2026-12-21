@@ -113,7 +113,7 @@ export function StepUpPrompt({
         email: undefined,
         password: t("reauthPasswordDescription"),
         passkey: undefined,
-        mfaOrPasskey: passkeys("verifyDescription"),
+        mfaOrPasskey: undefined,
     }[pending.mode];
     return (
         <div className="mfa-subpanel step-up">

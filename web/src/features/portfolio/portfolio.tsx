@@ -39,6 +39,13 @@ type ReminderSummary = components["schemas"]["ReminderSummaryOutput"];
 type SiteStatus = components["schemas"]["RegionStatusEnum"];
 
 const unsent = new Set(["failed", "skipped", "cancelled"]);
+const FILTER_THRESHOLD = 8;
+const SITE_STATUSES: readonly SiteStatus[] = [
+    "pending",
+    "approved",
+    "rejected",
+    "suspended",
+];
 
 function ForecastEmailLine({
     reminder,
@@ -56,8 +63,7 @@ function ForecastEmailLine({
         last?.last_error === "restored" ? "uncertain" : last?.status;
     const text = (): string | null => {
         if (status === "rejected" || status === "suspended") return null;
-        if (state === "paused_by_user") return t("forecastEmailOff");
-        if (state === "waiting_for_approval" && status !== "pending")
+        if (state === "paused_by_user" || state === "waiting_for_approval")
             return null;
         if (state !== "sending")
             return t("forecastEmail", { state: label("ReminderState", state) });
@@ -129,21 +135,31 @@ export function Portfolio() {
         };
     }, []);
     const open = (site: number) => navigate(routes.plant(tenant.id, site));
+    const presentStatuses = SITE_STATUSES.filter((value) =>
+        rows.some((site) => site.status === value),
+    );
+    const showSearch = rows.length >= FILTER_THRESHOLD;
+    const showStatusFilter =
+        rows.length >= FILTER_THRESHOLD && presentStatuses.length > 1;
+    const activeSearch = showSearch ? search : "";
+    const activeStatus =
+        showStatusFilter &&
+        (status === "all" || presentStatuses.includes(status as SiteStatus))
+            ? status
+            : "all";
     const filtered = rows.filter(
         (site) =>
-            (status === "all" || site.status === status) &&
-            matchesSearch(site, search, locale),
+            (activeStatus === "all" || site.status === activeStatus) &&
+            matchesSearch(site, activeSearch, locale),
     );
     const narrowed = filtered.length !== rows.length;
-    const attention = rows.filter((site) => site.attention).length;
     return (
         <>
             <div className="page-heading">
                 <div>
-                    <p className="eyebrow name">{tenantLabel}</p>
                     <h1>
                         {t("plants")}{" "}
-                        {sites.data && (
+                        {sites.data && rows.length > 0 && (
                             <span className="count" aria-hidden="true">
                                 {format.recorded(rows.length)}
                             </span>
@@ -255,39 +271,38 @@ export function Portfolio() {
                 </>
             ) : (
                 <section className="panel" aria-label={t("plants")}>
-                    {rows.length > 0 && (
+                    {(showSearch || showStatusFilter) && (
                         <div className="portfolio-toolbar">
-                            <Field
-                                label={t("searchPlants")}
-                                name="search"
-                                type="search"
-                                value={search}
-                                onChange={(event) =>
-                                    setSearch(event.target.value)
-                                }
-                                placeholder={t("searchPlaceholder")}
-                            />
-                            <Select
-                                label={t("approvalStatus")}
-                                value={status}
-                                onChange={(event) =>
-                                    setStatus(event.target.value)
-                                }
-                            >
-                                <option value="all">{t("allStatuses")}</option>
-                                {(
-                                    [
-                                        "pending",
-                                        "approved",
-                                        "rejected",
-                                        "suspended",
-                                    ] as const
-                                ).map((value) => (
-                                    <option key={value} value={value}>
-                                        {label("RegionStatus", value)}
+                            {showSearch && (
+                                <Field
+                                    label={t("searchPlants")}
+                                    name="search"
+                                    type="search"
+                                    value={search}
+                                    onChange={(event) =>
+                                        setSearch(event.target.value)
+                                    }
+                                    placeholder={t("searchPlaceholder")}
+                                />
+                            )}
+                            {showStatusFilter && (
+                                <Select
+                                    label={t("approvalStatus")}
+                                    value={activeStatus}
+                                    onChange={(event) =>
+                                        setStatus(event.target.value)
+                                    }
+                                >
+                                    <option value="all">
+                                        {t("allStatuses")}
                                     </option>
-                                ))}
-                            </Select>
+                                    {presentStatuses.map((value) => (
+                                        <option key={value} value={value}>
+                                            {label("RegionStatus", value)}
+                                        </option>
+                                    ))}
+                                </Select>
+                            )}
                         </div>
                     )}
                     <p className="fine" role="status">
@@ -297,11 +312,6 @@ export function Portfolio() {
                                 total: rows.length,
                             })}
                     </p>
-                    {attention > 0 && (
-                        <p className="fine">
-                            {t("needAttention", { attention })}
-                        </p>
-                    )}
                     <RefreshFailed resource={sites} />
                     {sites.error && !sites.data && (
                         <>
@@ -335,10 +345,12 @@ export function Portfolio() {
                                             >
                                                 <PlantIcon />
                                             </span>
-                                            <StatusTag
-                                                group="RegionStatus"
-                                                value={site.status}
-                                            />
+                                            {site.status !== "approved" && (
+                                                <StatusTag
+                                                    group="RegionStatus"
+                                                    value={site.status}
+                                                />
+                                            )}
                                         </div>
                                         <h2>{siteName(site)}</h2>
                                         {current && site.plant && (
@@ -352,16 +364,18 @@ export function Portfolio() {
                                                 )}
                                             </p>
                                         )}
-                                        {site.attention && (
-                                            <p className="attention">
-                                                {t("attentionReason", {
-                                                    reason: label(
-                                                        "SiteAttention",
-                                                        site.attention,
-                                                    ),
-                                                })}
-                                            </p>
-                                        )}
+                                        {site.attention &&
+                                            site.attention !==
+                                                "setup_incomplete" && (
+                                                <p className="attention">
+                                                    {t("attentionReason", {
+                                                        reason: label(
+                                                            "SiteAttention",
+                                                            site.attention,
+                                                        ),
+                                                    })}
+                                                </p>
+                                            )}
                                         {site.reminder && (
                                             <ForecastEmailLine
                                                 reminder={site.reminder}

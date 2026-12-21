@@ -460,8 +460,8 @@ test("waits while a modal dialog is open, then shows and announces the notice on
 
     await page
         .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace", exact: true })
-        .click();
+        .getByRole("combobox", { name: "Workspace", exact: true })
+        .selectOption({ label: "+ New workspace" });
     const dialog = page.getByRole("dialog", { name: "New workspace" });
     await expect(dialog).toBeVisible();
 

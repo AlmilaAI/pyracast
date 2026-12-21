@@ -1,7 +1,7 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
-from typing import Any, cast
+from typing import cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -141,19 +141,19 @@ def _widths(sheet: Worksheet) -> list[float]:
         (
             "en",
             "Forecast",
-            "Generation forecast · Pyracast",
+            "Generation forecast",
             "Forecast (MWh)",
             ["Daily totals", "Hourly values"],
-            ['"Forecast data: "dd mmm yyyy hh:mm', "Time zone", "Unit", "Date"],
+            ["Times in UTC+1", "Date"],
             ["From", "To"],
         ),
         (
             "tr",
             "Tahmin",
-            "Üretim tahmini · Pyracast",
+            "Üretim tahmini",
             "Tahmin (MWh)",
             ["Günlük toplamlar", "Saatlik değerler"],
-            ['"Tahmin verisi: "dd.mm.yyyy hh:mm', "Saat dilimi", "Birim", "Tarih"],
+            ["Saatler UTC+1", "Tarih"],
             ["Başlang\u0131ç", "Bitiş"],
         ),
     ],
@@ -173,57 +173,52 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     assert book.sheetnames == [name]
     assert book.properties.creator == "Pyracast"
     assert book.properties.title.startswith("=unsafe ")
-    assert sheet["A1"].value == "=unsafe (#9) · Delta (#3)"
+    assert sheet["A1"].value == "=unsafe · Delta"
     assert sheet["A1"].data_type == "s"
     assert sheet["A1"].font.b
     assert sheet["A1"].font.sz == 14
     assert sheet["A2"].value == line
-    assert sheet["A4"].value == datetime(2026, 10, 26, 14, 2)
-    assert sheet["A4"].number_format == top[0]
-    assert sheet["A5"].value == f"{top[1]}: Europe/Berlin (UTC+1)"
-    assert sheet["A6"].value == f"{top[2]}: MWh"
-    daily_heading = [sheet.cell(row, 1).value for row in (3, 7, 8)]
-    assert daily_heading == [None, None, headings[0]]
-    assert sheet["A8"].font.b
-    daily_columns = [sheet.cell(9, column).value for column in (1, 2, 3)]
-    assert daily_columns == [top[3], None, label]
-    dates = [sheet.cell(row, 1).value for row in (10, 11)]
+    assert sheet["A3"].value == top[0]
+    daily_heading = [sheet.cell(row, 1).value for row in (4, 5)]
+    assert daily_heading == [None, headings[0]]
+    assert sheet["A5"].font.b
+    daily_columns = [sheet.cell(6, column).value for column in (1, 2, 3)]
+    assert daily_columns == [top[1], None, label]
+    dates = [sheet.cell(row, 1).value for row in (7, 8)]
     assert dates == [
-        datetime(2026, 10, 26),
         datetime(2026, 10, 27),
+        datetime(2026, 10, 26),
     ]
-    assert sheet["C10"].value == 12.5
-    assert sheet["C10"].number_format == "#,##0.00"
-    assert sheet["C10"].data_type == "n"
-    assert sheet["A10"].number_format == day_format
-    hourly_heading = [sheet.cell(row, 1).value for row in (12, 13, 14)]
+    assert sheet["C7"].value == 12.5
+    assert sheet["C7"].number_format == "#,##0.00"
+    assert sheet["C7"].data_type == "n"
+    assert sheet["A7"].number_format == day_format
+    hourly_heading = [sheet.cell(row, 1).value for row in (9, 10, 11)]
     assert hourly_heading == [None, headings[1], None]
-    assert sheet["A13"].font.b
-    assert sheet["A15"].value == datetime(2026, 10, 26)
-    assert sheet["A15"].number_format == day_format
-    hourly_columns = [sheet.cell(16, column).value for column in (1, 2, 3)]
+    assert sheet["A10"].font.b
+    assert sheet["A12"].value == datetime(2026, 10, 27)
+    assert sheet["A12"].number_format == day_format
+    hourly_columns = [sheet.cell(13, column).value for column in (1, 2, 3)]
     assert hourly_columns == [*columns, label]
+    next_heading = [sheet.cell(row, 1).value for row in (14, 15)]
+    assert next_heading == [None, datetime(2026, 10, 26)]
     starts = [sheet.cell(row, 1).value for row in (17, 18)]
     assert starts == [
         datetime(2026, 10, 26, 11),
         datetime(2026, 10, 26, 12),
     ]
-    next_heading = [sheet.cell(row, 1).value for row in (19, 20)]
-    assert next_heading == [None, datetime(2026, 10, 27)]
-    assert sheet.max_row == 21
+    assert sheet.max_row == 18
     assert _merged(sheet) == {
         "A1:C1",
         "A2:C2",
-        "A4:C4",
+        "A3:C3",
         "A5:C5",
-        "A6:C6",
-        "A8:C8",
-        "A9:B9",
-        "A10:B10",
-        "A11:B11",
-        "A13:C13",
+        "A6:B6",
+        "A7:B7",
+        "A8:B8",
+        "A10:C10",
+        "A12:C12",
         "A15:C15",
-        "A20:C20",
     }
     assert not any(
         isinstance(cell.value, str) and cell.value.startswith("=")
@@ -242,34 +237,34 @@ def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> No
         intervals=(_interval(10, 2.0, 1.0), _interval(11, 3.0, None)),
     )
     sheet = _sheet(_report(_day(TODAY), affected))
-    daily_columns = [sheet.cell(9, column).value for column in (1, 3, 4)]
+    daily_columns = [sheet.cell(6, column).value for column in (1, 3, 4)]
     assert daily_columns == [
         "Date",
         "Forecast (MWh)",
         "Without full outage (MWh)",
     ]
-    today_totals = [sheet.cell(10, column).value for column in (3, 4)]
-    assert today_totals == [12.5, 12.5]
-    tomorrow_totals = [sheet.cell(11, column).value for column in (3, 4)]
+    tomorrow_totals = [sheet.cell(7, column).value for column in (3, 4)]
     assert tomorrow_totals == [4.25, 12.5]
-    assert sheet["A12"].value == "The Forecast column includes the recorded full outage."
-    hourly_heading = [sheet.cell(row, 1).value for row in (13, 14)]
+    today_totals = [sheet.cell(8, column).value for column in (3, 4)]
+    assert today_totals == [12.5, 12.5]
+    assert sheet["A9"].value == "The Forecast column includes the recorded full outage."
+    hourly_heading = [sheet.cell(row, 1).value for row in (10, 11)]
     assert hourly_heading == [None, "Hourly values"]
-    assert sheet["A19"].value == datetime(2026, 10, 27)
-    hourly_columns = [sheet.cell(20, column).value for column in range(1, 5)]
+    assert sheet["A13"].value == datetime(2026, 10, 27)
+    hourly_columns = [sheet.cell(14, column).value for column in range(1, 5)]
     assert hourly_columns == [
         "From",
         "To",
         "Forecast (MWh)",
         "Without full outage (MWh)",
     ]
-    forecast = [sheet.cell(row, 3).value for row in (21, 22)]
+    forecast = [sheet.cell(row, 3).value for row in (15, 16)]
     assert forecast == [1.0, None]
-    without_outage = [sheet.cell(row, 4).value for row in (21, 22)]
+    without_outage = [sheet.cell(row, 4).value for row in (15, 16)]
     assert without_outage == [2.0, 3.0]
     assert sheet.auto_filter.ref is None
     assert _widths(sheet) == [9, 9, 12, 12]
-    assert sheet.row_dimensions[20].height == 70
+    assert sheet.row_dimensions[14].height == 70
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -279,56 +274,56 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
     sheet = _sheet(_report(excluded, incomplete, stale=True), language)
     notes = {
         "en": [
-            "Newer forecast data was not available.",
-            "Mon 26 Oct 2026: the recorded outage is not included.",
+            "The forecast could not be updated. Last update: 26 Oct 2026, 14:02",
             "Tue 27 Oct 2026: data is missing for part of the day; no daily total.",
+            "Mon 26 Oct 2026: the recorded outage is not included.",
         ],
         "tr": [
-            "Daha yeni tahmin verisi al\u0131namad\u0131.",
-            "26 Ekim 2026 Pazartesi: kay\u0131tl\u0131 kesinti dahil değildir.",
+            "Tahmin güncellenemedi. Son güncelleme: 26 Ekim 2026, 14:02",
             "27 Ekim 2026 Sal\u0131: günün bir bölümünde veri eksik; günlük toplam yok.",
+            "26 Ekim 2026 Pazartesi: kay\u0131tl\u0131 kesinti dahil değildir.",
         ],
     }[language]
-    note_rows = [sheet.cell(row, 1).value for row in (12, 13, 14, 15)]
+    note_rows = [sheet.cell(row, 1).value for row in (9, 10, 11, 12)]
     assert note_rows == [*notes, None]
-    assert {"A12:C12", "A13:C13", "A14:C14"} <= _merged(sheet)
-    note_fills = [_fill(sheet, row) for row in (12, 13, 14)]
+    assert {"A9:C9", "A10:C10", "A11:C11"} <= _merged(sheet)
+    note_fills = [_fill(sheet, row) for row in (9, 10, 11)]
     assert note_fills == [NOTE] * 3
-    wrapped = all(sheet.cell(row, 1).alignment.wrap_text for row in (12, 13, 14))
+    wrapped = all(sheet.cell(row, 1).alignment.wrap_text for row in (9, 10, 11))
     assert wrapped
-    assert sheet["D9"].value is None
-    assert sheet["C10"].value == 12.5
-    assert sheet["C11"].value is None
+    assert sheet["D6"].value is None
+    assert sheet["C7"].value is None
+    assert sheet["C8"].value == 12.5
     missing = _day(TOMORROW, None, coverage=0.0)
     sheet = _sheet(_report(_day(TODAY), missing), language)
-    assert sheet["A12"].value == (
+    assert sheet["A9"].value == (
         "Tue 27 Oct 2026: no forecast data."
         if language == "en"
         else "27 Ekim 2026 Sal\u0131: tahmin verisi yok."
     )
-    assert sheet["A13"].value is None
+    assert sheet["A10"].value is None
 
 
 def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> None:
     partial = replace(_interval(11, 0.75), complete=False)
     sheet = _sheet(_report(_day(TODAY, intervals=(_interval(10, 0.0), partial)), _day(TOMORROW)))
-    assert sheet.max_row == 21
+    assert sheet.max_row == 18
     assert sheet.max_column == 3
     assert sheet.freeze_panes is None
     assert sheet.auto_filter.ref is None
     assert sheet.print_title_rows is None
-    assert sheet.print_area == "'Forecast'!$A$1:$C$21"
+    assert sheet.print_area == "'Forecast'!$A$1:$C$18"
     assert sheet.page_setup.fitToWidth == 1
     assert sheet.page_setup.fitToHeight == 0
     assert sheet.sheet_view.showGridLines is False
     assert sheet.sheet_view.showRowColHeaders is False
     assert sheet.sheet_view.zoomScale == 100
     assert _widths(sheet) == [9, 9, 24]
-    for header in (sheet["A9"], sheet["A15"], sheet["A16"]):
+    for header in (sheet["A6"], sheet["A12"], sheet["A13"]):
         assert header.font.b
         assert header.font.color.rgb.endswith(WHITE)
         assert header.fill.fgColor.rgb.endswith(INK)
-    fills = [_fill(sheet, row) for row in (8, 9, 11, 13, 15, 16)]
+    fills = [_fill(sheet, row) for row in (5, 6, 8, 10, 12, 13)]
     assert fills == [
         WHITE,
         INK,
@@ -347,7 +342,7 @@ def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> Non
     assert sheet["C17"].number_format == "#,##0.000"
     assert sheet["C17"].font.color.rgb.endswith(INK)
     assert sheet["C18"].value is None
-    for cell in (sheet["A5"], sheet["A10"], sheet["C10"], sheet["A17"], sheet["C17"]):
+    for cell in (sheet["A3"], sheet["A7"], sheet["C7"], sheet["A17"], sheet["C17"]):
         assert cell.alignment.horizontal == "center"
         assert cell.alignment.wrap_text
 
@@ -370,17 +365,18 @@ def test_a_clock_change_day_shows_each_times_utc_offset_inside_the_time_cells() 
         _day(TODAY, intervals=_hours(10)),
     )
     sheet = _sheet(report, "tr")
-    assert sheet["A17"].value == sheet["A18"].value == datetime(2026, 10, 25, 2)
-    formats = [sheet.cell(row, column).number_format for row in (17, 18) for column in (1, 2)]
+    # Tomorrow (TODAY, 26 Oct) comes first at row 14; 25 Oct (clock change) follows at rows 18-19.
+    assert sheet["A14"].value == datetime(2026, 10, 26, 11)
+    assert sheet["A14"].number_format == sheet["B14"].number_format == "hh:mm"
+    assert sheet["A18"].value == sheet["A19"].value == datetime(2026, 10, 25, 2)
+    formats = [sheet.cell(row, column).number_format for row in (18, 19) for column in (1, 2)]
     assert formats == [
         'hh:mm"\nUTC+2"',
         'hh:mm"\nUTC+1"',
         'hh:mm"\nUTC+1"',
         'hh:mm"\nUTC+1"',
     ]
-    assert sheet.row_dimensions[17].height == 40
-    assert sheet["A22"].value == datetime(2026, 10, 26, 11)
-    assert sheet["A22"].number_format == sheet["B22"].number_format == "hh:mm"
+    assert sheet.row_dimensions[18].height == 40
     assert sheet.max_column == 3
     assert _widths(sheet) == [9, 9, 24]
     assert _sheet(_report()).max_column == 3
@@ -411,8 +407,8 @@ def _title_height(name: str, workspace: str = "Delta") -> float:
 @pytest.mark.parametrize(
     ("name", "lines"),
     [
-        ("A" * 100, 7),
-        ("AAAA\n" * 19 + "AAAAA", 7),
+        ("A" * 100, 6),
+        ("AAAA\n" * 19 + "AAAAA", 6),
         ("North plant\n\nEast", 2),
         ("\n" * 99 + "A", 1),
     ],
@@ -420,7 +416,7 @@ def _title_height(name: str, workspace: str = "Delta") -> float:
 )
 def test_a_long_plant_name_wraps_in_a_row_tall_enough_to_show_it(name: str, lines: int) -> None:
     sheet = _sheet(replace(_report(), plant_name=name))
-    assert sheet["A1"].value == " ".join(name.split()) + " (#9) · Delta (#3)"
+    assert sheet["A1"].value == " ".join(name.split()) + " · Delta"
     assert sheet["A1"].alignment.wrap_text
     assert "A1:C1" in _merged(sheet)
     assert sheet.row_dimensions[1].height == lines * 19 + 4
@@ -466,41 +462,39 @@ def test_spaces_at_the_ends_of_a_line_add_no_line(name: str, lines: int) -> None
 
 
 def test_a_full_body_row_ending_in_a_space_stays_one_line_high() -> None:
-    report = _report()
-    sheet = _sheet(
-        replace(
-            report,
-            display_units=replace(report.display_units, energy=cast(Any, "k" * 34 + " ")),
-        )
-    )
-    assert sheet.row_dimensions[6].height == 25
+    from openpyxl import Workbook as OpenpyxlWorkbook
+
+    from pyracast.notifications.workbook import _row
+
+    sheet = cast(Worksheet, OpenpyxlWorkbook().active)
+    _row(sheet, 1, (9, 9, 24), WHITE, [("k" * 40 + " ", 3, "")])
+    assert sheet.row_dimensions[1].height == 25
 
 
 def test_a_body_row_is_measured_by_the_text_written_to_its_cell() -> None:
-    report = _report()
-    sheet = _sheet(
-        replace(
-            report,
-            display_units=replace(report.display_units, energy=cast(Any, "k" * 34 + "\x01" * 5)),
-        )
-    )
-    assert sheet["A6"].value == "Unit: " + "k" * 34
-    assert sheet.row_dimensions[6].height == 25
+    from openpyxl import Workbook as OpenpyxlWorkbook
+
+    from pyracast.notifications.workbook import _row
+
+    sheet = cast(Worksheet, OpenpyxlWorkbook().active)
+    _row(sheet, 1, (9, 9, 24), WHITE, [("k" * 40 + "\x01" * 5, 3, "")])
+    assert sheet["A1"].value == "k" * 40
+    assert sheet.row_dimensions[1].height == 25
 
 
 def test_turkish_subtitle_and_missing_data_note_rows_stay_one_line_high() -> None:
     missing = _day(date(2026, 5, 10), None, coverage=0.0)
     sheet = _sheet(_report(_day(date(2026, 5, 9)), missing), "tr")
-    assert sheet["A2"].value == "Üretim tahmini · Pyracast"
-    assert sheet["A12"].value == "10 May\u0131s 2026 Pazar: tahmin verisi yok."
-    assert sheet.row_dimensions[2].height == sheet.row_dimensions[12].height == 25
+    assert sheet["A2"].value == "Üretim tahmini"
+    assert sheet["A9"].value == "10 May\u0131s 2026 Pazar: tahmin verisi yok."
+    assert sheet.row_dimensions[2].height == sheet.row_dimensions[9].height == 25
 
 
 def test_a_short_name_keeps_a_one_line_title_row() -> None:
     assert _title_height("Ova") == 23
     assert _title_height("OVA") == 23
-    assert _title_height("North plant") == 42
-    assert _title_height("NORTH PLANT") == 42
+    assert _title_height("North plant") == 23
+    assert _title_height("NORTH PLANT") == 23
 
 
 def test_a_very_long_name_of_wide_letters_stops_at_the_tallest_row() -> None:
@@ -511,8 +505,8 @@ def test_a_very_long_name_of_wide_letters_stops_at_the_tallest_row() -> None:
 def test_workbook_cells_round_to_display_decimals_and_a_missing_value_is_never_zero() -> None:
     precise = _day(TODAY, 1234567.891234, intervals=(_interval(10, 1234.5678912),))
     sheet = _sheet(_report(precise, _day(TOMORROW, None, coverage=0)))
-    assert sheet["C10"].value == 1234567.89
-    assert sheet["C11"].value is None
+    assert sheet["C7"].value is None
+    assert sheet["C8"].value == 1234567.89
     assert sheet["C18"].value == 1234.568
     assert sheet["C18"].number_format == "#,##0.000"
     words = _texts(_book(_report(precise)))
@@ -553,7 +547,7 @@ def test_each_day_has_its_dated_heading_and_header_and_the_days_alternate_fills(
             _day(DAY_THREE, intervals=_hours(10, 11)),
         )
     )
-    for heading, day in ((16, TODAY), (21, TOMORROW), (26, DAY_THREE)):
+    for heading, day in ((13, DAY_THREE), (18, TOMORROW), (23, TODAY)):
         spacer = sheet.cell(heading - 1, 1)
         assert spacer.value is None
         day_cell = sheet.cell(heading, 1)
@@ -568,15 +562,15 @@ def test_each_day_has_its_dated_heading_and_header_and_the_days_alternate_fills(
         heading_fill = _fill(sheet, heading)
         header_fill = _fill(sheet, heading + 1)
         assert heading_fill == header_fill == INK
-    daily_fills = [_fill(sheet, row) for row in (10, 11, 12)]
+    daily_fills = [_fill(sheet, row) for row in (7, 8, 9)]
     assert daily_fills == [WHITE, TINT, WHITE]
-    hourly_fills = [_fill(sheet, row) for row in (18, 19, 23, 24, 28, 29)]
+    hourly_fills = [_fill(sheet, row) for row in (15, 16, 20, 21, 25, 26)]
     assert hourly_fills == [WHITE] * 2 + [TINT] * 2 + [WHITE] * 2
-    assert sheet["C24"].value is None
-    assert sheet["C24"].fill.fgColor.rgb.endswith(TINT)
+    assert sheet["C21"].value is None
+    assert sheet["C21"].fill.fgColor.rgb.endswith(TINT)
     borders = _bordered(sheet)
     assert borders == []
-    assert sheet.max_row == 29
+    assert sheet.max_row == 26
 
 
 def test_a_single_day_has_one_block() -> None:
@@ -586,32 +580,38 @@ def test_a_single_day_has_one_block() -> None:
         for row in range(1, sheet.max_row + 1)
         if sheet.cell(row, 1).value == datetime(2026, 10, 26)
     ]
-    assert headings == [10, 14]
-    columns = [sheet.cell(15, column).value for column in (1, 2, 3)]
+    assert headings == [7, 11]
+    columns = [sheet.cell(12, column).value for column in (1, 2, 3)]
     assert columns == [
         "From",
         "To",
         "Forecast (MWh)",
     ]
-    assert sheet.max_row == 18
-    fills = [_fill(sheet, row) for row in (10, 16, 17, 18)]
+    assert sheet.max_row == 15
+    fills = [_fill(sheet, row) for row in (7, 13, 14, 15)]
     assert fills == [WHITE] * 4
 
 
-def test_the_report_title_keeps_both_identifiers_and_literal_names() -> None:
+def test_the_report_title_keeps_literal_names_and_shows_plant_id_only_on_duplicates() -> None:
     day = _day(date(2026, 10, 26))
     report = _report(day, replace(day, day=date(2026, 10, 27)))
     assert report.tenant_id > 0
-    source = replace(report, plant_name="=1+1 Çam\x01", workspace_name="Delta\u202e")
-    for language in ("en", "tr"):
-        book = _book(source, language)
-        sheet = book.worksheets[0]
-        heading = f"=1+1 Çam (#{source.region_id}) · Delta (#{source.tenant_id})"
-        assert sheet["A1"].value == heading
-        assert heading in str(book.properties.title)
-        assert all(
-            cell.data_type == "s" for row in sheet for cell in row if isinstance(cell.value, str)
+    for show_id, expected_plant in ((False, "=1+1 Çam"), (True, f"=1+1 Çam (#{report.region_id})")):
+        source = replace(
+            report, plant_name="=1+1 Çam\x01", workspace_name="Delta\u202e", show_plant_id=show_id
         )
+        for language in ("en", "tr"):
+            book = _book(source, language)
+            sheet = book.worksheets[0]
+            heading = f"{expected_plant} · Delta"
+            assert sheet["A1"].value == heading
+            assert heading in str(book.properties.title)
+            assert all(
+                cell.data_type == "s"
+                for row in sheet
+                for cell in row
+                if isinstance(cell.value, str)
+            )
 
 
 @pytest.mark.parametrize(
@@ -676,12 +676,12 @@ def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cel
         ),
     )
     sheet_800 = _sheet(replace(_report(day_800), display_units=unlicensed_800))
-    assert sheet_800["C10"].value == 1.0
-    assert sheet_800["C10"].number_format == "#,##0"
-    assert sheet_800["C16"].value == 3647.0
-    assert sheet_800["C16"].number_format == "#,##0"
-    assert sheet_800["C17"].value == 0.0
-    assert sheet_800["C18"].value == 0.0
+    assert sheet_800["C7"].value == 1.0
+    assert sheet_800["C7"].number_format == "#,##0"
+    assert sheet_800["C13"].value == 3647.0
+    assert sheet_800["C13"].number_format == "#,##0"
+    assert sheet_800["C14"].value == 0.0
+    assert sheet_800["C15"].value == 0.0
 
     licensed_day = _day(
         TODAY,
@@ -702,18 +702,18 @@ def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cel
         ),
     )
     sheet_licensed = _sheet(_report(licensed_day))
-    assert sheet_licensed["C10"].value == 1234560.0
-    assert sheet_licensed["D10"].value == 1234567.89
-    assert sheet_licensed["C17"].value == 1000.123
-    assert sheet_licensed["D17"].value == 1234.568
-    assert sheet_licensed["C17"].number_format == "#,##0.000"
-    assert sheet_licensed["D17"].number_format == "#,##0.000"
-    assert sheet_licensed["C18"].value is None
-    assert sheet_licensed["D18"].value is None
+    assert sheet_licensed["C7"].value == 1234560.0
+    assert sheet_licensed["D7"].value == 1234567.89
+    assert sheet_licensed["C14"].value == 1000.123
+    assert sheet_licensed["D14"].value == 1234.568
+    assert sheet_licensed["C14"].number_format == "#,##0.000"
+    assert sheet_licensed["D14"].number_format == "#,##0.000"
+    assert sheet_licensed["C15"].value is None
+    assert sheet_licensed["D15"].value is None
 
 
 def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days() -> None:
-    from pyracast.notifications.presentation import present_report, quarter_days
+    from pyracast.notifications.presentation import present_report
 
     day_one = date(2026, 10, 26)
     day_two = date(2026, 10, 27)
@@ -842,7 +842,7 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
         quarter_payload(day_two, incomplete_second_hour=True, outage=True),
     )
     report_a = present_report(ctx_a, prepared_at=datetime(2026, 10, 26, 7, tzinfo=UTC), stale=False)
-    assert [d.day for d in quarter_days(report_a)] == [day_two]
+    assert [d.day for d in report_a.days if d.quarter_intervals] == [day_two]
     for language, sheet_title, hourly_heading, quarter_heading in (
         ("en", "Forecast", "Hourly values", "15-minute values"),
         ("tr", "Tahmin", "Saatlik değerler", "15 dakikal\u0131k değerler"),
@@ -877,18 +877,18 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
         assert all(end_cell - start_cell == step for _, start_cell, end_cell in section3_rows)
         assert all(sheet.cell(r, 3).number_format == "#,##0.000" for r, _, _ in section3_rows)
 
-        # Section 2 has hourly rows for day_two: hour 0 summed (1.0 normal), hour 1 blank (3/4).
+        # Section 2 has hourly rows for day_two first (hour 0 summed, hour 1 blank), then day_one.
         section2_rows = [
             r
             for r in range(hourly_row + 1, quarter_row)
             if isinstance(sheet.cell(r, 1).value, datetime)
             and isinstance(sheet.cell(r, 2).value, datetime)
         ]
-        assert len(section2_rows) == 3  # 1 hour for day_one + 2 hours for day_two
+        assert len(section2_rows) == 3  # 2 hours for day_two + 1 hour for day_one
         # Normal value (outage day total is None, so the outage scenario is excluded).
-        assert sheet.cell(section2_rows[1], 3).value == 1.0
-        assert sheet.cell(section2_rows[1], 3).number_format == "#,##0.000"
-        assert sheet.cell(section2_rows[2], 3).value is None
+        assert sheet.cell(section2_rows[0], 3).value == 1.0
+        assert sheet.cell(section2_rows[0], 3).number_format == "#,##0.000"
+        assert sheet.cell(section2_rows[1], 3).value is None
 
     # Complete outage day sums mid-quarter outage energies into the hourly Forecast cell.
     ctx_outage = build_context(
@@ -909,13 +909,13 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
         if isinstance(sheet_outage.cell(r, 1).value, datetime)
         and isinstance(sheet_outage.cell(r, 2).value, datetime)
     ]
-    assert sheet_outage.cell(sec2[1], 3).value == 0.5  # with mid-quarter full outage
-    assert sheet_outage.cell(sec2[1], 4).value == 1.0  # without full outage
+    assert sheet_outage.cell(sec2[0], 3).value == 0.5  # with mid-quarter full outage
+    assert sheet_outage.cell(sec2[0], 4).value == 1.0  # without full outage
 
     # Mixed mail order B: today quarters (15), tomorrow missing -> section 3 lists ONLY day_one.
     ctx_b = build_context(quarter_payload(day_one), None)
     report_b = present_report(ctx_b, prepared_at=datetime(2026, 10, 26, 7, tzinfo=UTC), stale=False)
-    assert [d.day for d in quarter_days(report_b)] == [day_one]
+    assert [d.day for d in report_b.days if d.quarter_intervals] == [day_one]
     sheet_b = _sheet(report_b, "en")
     a_b = [sheet_b.cell(r, 1).value for r in range(1, sheet_b.max_row + 1)]
     q_b = a_b.index("15-minute values") + 1

@@ -20,22 +20,19 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
 
     const firstUrl = page.url();
 
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace" })
-        .click();
+    const switcher = page.getByRole("combobox", { name: "Workspace" });
+    await switcher.selectOption("new");
     let dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("North Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
 
-    await expect(page.locator(".topbar-label")).toHaveText("North Solar");
     await expect(
         page.getByRole("heading", { name: "Start with your first plant" }),
     ).toBeVisible();
+    await expect(switcher.locator("option:checked")).toHaveText("North Solar");
     const northUrl = page.url();
     expect(northUrl).not.toBe(firstUrl);
 
-    const switcher = page.getByRole("combobox", { name: "Workspace" });
     const firstOptionValue = await switcher
         .locator("option")
         .first()
@@ -46,43 +43,33 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
     await switcher.selectOption({ label: "North Solar" });
     await expect(page).toHaveURL(northUrl);
 
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace" })
-        .click();
+    await switcher.selectOption("new");
     dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("East Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
-    await expect(page.locator(".topbar-label")).toHaveText("East Solar");
     await expect(
         page.getByRole("heading", { name: "Start with your first plant" }),
     ).toBeVisible();
+    await expect(switcher.locator("option:checked")).toHaveText("East Solar");
 
-    await page
-        .locator("aside.sidebar")
-        .getByLabel("Language")
-        .selectOption("tr");
+    await page.getByRole("button", { name: "Account", exact: true }).click();
+    await page.getByLabel("Language", { exact: true }).selectOption("tr");
     await expect(
-        page
-            .locator("aside.sidebar")
-            .getByRole("button", { name: "Yeni çalışma alanı" }),
+        page.getByRole("heading", { name: "Hesap", exact: true }),
     ).toBeVisible();
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "Yeni çalışma alanı" })
-        .click();
+    const trSwitcher = page.getByRole("combobox", { name: "Çalışma alanı" });
+    await trSwitcher.selectOption("new");
     dialog = page.getByRole("dialog", { name: "Yeni çalışma alanı" });
     await dialog.getByLabel("Çalışma alanı adı").fill("Güney Enerji");
     await dialog.getByRole("button", { name: "Çalışma alanı oluştur" }).click();
-    await expect(page.locator(".topbar-label")).toHaveText("Güney Enerji");
     await expect(
         page.getByRole("heading", { name: "İlk santralinizi ekleyin" }),
     ).toBeVisible();
+    await expect(trSwitcher.locator("option:checked")).toHaveText(
+        "Güney Enerji",
+    );
 
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "Yeni çalışma alanı" })
-        .click();
+    await trSwitcher.selectOption("new");
     dialog = page.getByRole("dialog", { name: "Yeni çalışma alanı" });
     await dialog.getByLabel("Çalışma alanı adı").fill("Dördüncü Alan");
     await dialog.getByRole("button", { name: "Çalışma alanı oluştur" }).click();
@@ -95,16 +82,12 @@ test("a customer opens workspaces in English and Turkish and hits the guard", as
     ).toHaveCount(0);
     await dialog.getByRole("button", { name: "Kapat" }).click();
 
-    await page.locator("aside.sidebar").getByLabel("Dil").selectOption("en");
+    await page.getByRole("button", { name: "Hesap", exact: true }).click();
+    await page.getByLabel("Dil", { exact: true }).selectOption("en");
     await expect(
-        page
-            .locator("aside.sidebar")
-            .getByRole("button", { name: "New workspace" }),
+        page.getByRole("heading", { name: "Account", exact: true }),
     ).toBeVisible();
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace" })
-        .click();
+    await switcher.selectOption("new");
     dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("Fourth Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();

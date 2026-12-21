@@ -15,11 +15,11 @@ import {
 
 const STATES = [
     ["sending", "On", "Forecast email: Not sent", "approved"],
-    ["paused_by_user", "Off", "Forecast email off", "approved"],
+    ["paused_by_user", "Off", null, "approved"],
     [
         "waiting_for_approval",
         "Waiting for approval by Pyracast",
-        "Forecast email: Waiting for approval by Pyracast",
+        null,
         "pending",
     ],
     [
@@ -273,7 +273,7 @@ for (const [state, label, line, status] of STATES) {
         await reminders(page, state);
         await page.goto("/app/");
         const card = page.getByRole("button", { name: /East array/ });
-        await expect(card.locator(".fine")).toHaveText([line]);
+        await expect(card.locator(".fine")).toHaveText(line ? [line] : []);
         await card.click();
         await expect(page.getByLabel("Forecast date")).toBeVisible();
         await page

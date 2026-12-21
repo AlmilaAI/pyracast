@@ -7,7 +7,7 @@ import trWorkspace from "../messages/tr/workspace.json";
 
 type Invitation = components["schemas"]["InvitationOutput"];
 
-test("an invitee sees the workspace, role and inviter before signing in and then accepts", async ({
+test("an invitee sees the workspace and inviter before signing in and then accepts", async ({
     page,
 }) => {
     await mockApi(page, { anonymous: true });
@@ -39,7 +39,7 @@ test("an invitee sees the workspace, role and inviter before signing in and then
     await expect(invitation).toContainText(
         "You are invited to join Sunfield Energy.",
     );
-    await expect(invitation).toContainText("Role: Member");
+    await expect(invitation).not.toContainText("Role:");
     await expect(invitation).toContainText("Invited by: owner@example.test");
     await expect(invitation).toContainText(
         "Sign in or create an account with solar@example.test to accept it.",
@@ -262,21 +262,80 @@ for (const first of ["resend", "cancel"] as const)
             await expect(region).toHaveText(
                 "A new invitation is being sent to late@example.test.",
             );
-            await expect(
-                page
-                    .locator(".workspace-member", {
-                        hasText: "late@example.test",
-                    })
-                    .getByText("Pending", { exact: true }),
-            ).toBeVisible();
+            const row = page.locator(".workspace-member", {
+                hasText: "late@example.test",
+            });
+            await expect(row).toContainText("Valid until");
+            await expect(row.locator(".tag")).toHaveCount(0);
             await expect(cancel).toBeEnabled();
             expect(rows.map((row) => [row.id, row.state])).toEqual([
                 [4, "pending"],
             ]);
         } else {
             await expect(region).toHaveText("Invitation withdrawn.");
-            await expect(page.getByText("No open invitations.")).toBeVisible();
+            await expect(
+                page.getByRole("heading", { name: "Invitations", exact: true }),
+            ).toHaveCount(0);
             expect(rows).toEqual([]);
         }
         expect(writes).toEqual([first]);
+    });
+
+for (const [language, rolePrefix, roleText, inviterPrefix, inviterLabel] of [
+    [
+        "en",
+        "Role:",
+        "Role: Workspace administrator",
+        "Invited by:",
+        "Invited by: owner@example.test",
+    ],
+    [
+        "tr",
+        "Rol:",
+        "Rol: \u00c7al\u0131\u015fma alan\u0131 y\u00f6neticisi",
+        "Davet eden:",
+        "Davet eden: owner@example.test",
+    ],
+] as const)
+    test(`invitation preview shows role only for workspace administrator invitations (${language})`, async ({
+        page,
+    }) => {
+        await mockApi(page, { anonymous: true });
+        let preview = {
+            ...invitationPreview,
+            role: "admin" as "admin" | "viewer",
+            inviter: "owner@example.test" as string | null,
+        };
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    authenticated: false,
+                    language,
+                    csrf_token: "signed-token",
+                },
+            }),
+        );
+        await page.route("**/api/invitations/preview/", (route) =>
+            route.fulfill({ json: preview }),
+        );
+        await page.goto("/app/invitation/#token=invite-secret");
+        const details = page.locator(".invitation-details");
+        await expect(details.locator("p").nth(1)).toHaveText(
+            `${roleText} \u00b7 ${inviterLabel}`,
+        );
+
+        preview = { ...preview, inviter: null };
+        await page.reload();
+        await expect(details.locator("p").nth(1)).toHaveText(roleText);
+
+        preview = { ...preview, role: "viewer", inviter: "owner@example.test" };
+        await page.reload();
+        await expect(details.locator("p").nth(1)).toHaveText(inviterLabel);
+
+        preview = { ...preview, role: "viewer", inviter: null };
+        await page.reload();
+        await expect(details).toContainText("Sunfield Energy");
+        await expect(details.locator("p")).toHaveCount(2);
+        await expect(details).not.toContainText(rolePrefix);
+        await expect(details).not.toContainText(inviterPrefix);
     });

@@ -1,6 +1,8 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useSessionState } from "@/lib/session-client";
+import { InstallApp } from "@/features/workspace/install-app";
+import { LanguageSelect } from "@/ui/language-select";
 import { usePageTitle } from "@/ui/page-title";
 import { AccountSecurity } from "./account-security";
 import { EmailChange } from "./email-change";
@@ -8,6 +10,7 @@ import { KeptFiguresSetting } from "./kept-figures-setting";
 
 export function AccountSettings() {
     const t = useTranslations("Dashboard");
+    const language = useTranslations("Language");
     usePageTitle(t("accountSettings"));
     const user = useSessionState().session?.user;
     if (!user) return null;
@@ -26,6 +29,10 @@ export function AccountSettings() {
                     isPlatformAccount={user.is_platform_account}
                 />
             </section>
+            <section className="panel narrow">
+                <h2>{language("label")}</h2>
+                <LanguageSelect />
+            </section>
             <AccountSecurity
                 key={`${user.id}:${user.mfa_required}`}
                 mfaRequired={user.mfa_required}
@@ -33,6 +40,7 @@ export function AccountSettings() {
                 email={user.email}
             />
             {!user.is_platform_account && <KeptFiguresSetting />}
+            <InstallApp />
         </>
     );
 }

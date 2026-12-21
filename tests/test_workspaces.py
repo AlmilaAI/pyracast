@@ -414,9 +414,13 @@ def test_invitation_mail_uses_administrators_saved_language(
     UserLanguagePreference.objects.create(user=administrator, language="tr")
     invite_workspace_member(Member(administrator), tenant.pk, "new@example.com")
     deliver_mail()
-    assert mail.outbox[-1].subject == "Pyracast çalışma alanı daveti"  # noqa: RUF001 -- Turkish text.
+    assert (
+        mail.outbox[-1].subject
+        == "Harbor Solar \u00e7al\u0131\u015fma alan\u0131na davet edildiniz"
+    )
     deliver_mail()
-    assert "Davet edildiğiniz rol: Üye\n" in str(mail.outbox[-1].body)
+    assert "Daveti kabul et: " in str(mail.outbox[-1].body)
+    assert "Rol:" not in str(mail.outbox[-1].body)
 
 
 @override_settings(
@@ -437,7 +441,8 @@ def test_invitation_without_preference_uses_request_language(
     )
     assert response.status_code == 201
     deliver_mail()
-    assert "Davet edildiğiniz rol: Üye\n" in str(mail.outbox[-1].body)
+    assert "Daveti kabul et: " in str(mail.outbox[-1].body)
+    assert "Rol:" not in str(mail.outbox[-1].body)
 
 
 def test_workspace_invitation_hourly_limit_is_durable(

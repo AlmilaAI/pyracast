@@ -57,7 +57,7 @@ test("customer with zero workspaces opens a first workspace from the empty state
     ).toBeVisible();
     await expect(
         page.getByText(
-            "Open your own workspace, or ask a workspace administrator to invite you. Write to Pyracast: info@pyracast.app",
+            "Open the link in your invitation email, or create a new workspace.",
         ),
     ).toBeVisible();
     await expect(
@@ -67,7 +67,7 @@ test("customer with zero workspaces opens a first workspace from the empty state
         page
             .locator("aside.sidebar")
             .getByRole("button", { name: "New workspace" }),
-    ).toBeVisible();
+    ).toHaveCount(0);
 
     await page
         .locator("main")
@@ -149,13 +149,13 @@ for (const language of ["en", "tr"] as const) {
                       };
 
             await page.goto("/app/w/1/");
-            const button = page
-                .locator("aside.sidebar")
-                .getByRole("button", { name: labels.newWorkspace });
-            await expect(button).toBeVisible();
+            const switcher = page.getByRole("combobox", {
+                name: labels.workspace,
+            });
+            await expect(switcher).toBeVisible();
             await expectNoHorizontalOverflow(page);
 
-            await button.click();
+            await switcher.selectOption("new");
             const dialog = page.getByRole("dialog", {
                 name: labels.newWorkspace,
             });
@@ -167,11 +167,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByRole("heading", { name: labels.firstPlant }),
             ).toBeVisible();
-            const switcher = page.getByRole("combobox", {
-                name: labels.workspace,
-            });
             await expect(switcher).toBeVisible();
-            await expect(switcher.locator("option")).toHaveCount(2);
+            await expect(switcher.locator("option")).toHaveCount(3);
             await expect(
                 page
                     .getByRole("navigation", {
@@ -225,10 +222,7 @@ test("customer with thirty workspaces opens a thirty-first without overflow", as
 
     await page.goto("/app/w/1/");
     await expectNoHorizontalOverflow(page);
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace" })
-        .click();
+    await page.getByRole("combobox", { name: "Workspace" }).selectOption("new");
     const dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("Solar Company 31");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
@@ -236,7 +230,7 @@ test("customer with thirty workspaces opens a thirty-first without overflow", as
     await expect(page).toHaveURL(/\/app\/w\/31\/?$/);
     await expect(
         page.getByRole("combobox", { name: "Workspace" }).locator("option"),
-    ).toHaveCount(31);
+    ).toHaveCount(32);
     await expectNoHorizontalOverflow(page);
 });
 
@@ -274,31 +268,23 @@ test("duplicate workspace names are disambiguated with ids and can be switched",
     });
 
     await page.goto("/app/w/1/");
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace" })
-        .click();
+    const switcher = page.getByRole("combobox", { name: "Workspace" });
+    await switcher.selectOption("new");
     const dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
 
     await expect(page).toHaveURL(/\/app\/w\/2\/?$/);
-    const switcher = page.getByRole("combobox", { name: "Workspace" });
     await expect(switcher.locator("option")).toHaveText([
         "Solar (#1)",
         "Solar (#2)",
+        "+ New workspace",
     ]);
-    await expect(page.locator(".topbar-label")).toHaveText("Solar (#2)");
-    await expect(page.locator(".page-heading .eyebrow")).toHaveText(
-        "Solar (#2)",
-    );
+    await expect(switcher).toHaveValue("2");
 
     await switcher.selectOption("1");
     await expect(page).toHaveURL(/\/app\/w\/1\/?$/);
-    await expect(page.locator(".topbar-label")).toHaveText("Solar (#1)");
-    await expect(page.locator(".page-heading .eyebrow")).toHaveText(
-        "Solar (#1)",
-    );
+    await expect(switcher).toHaveValue("1");
 });
 
 test("viewer opens a new workspace and lands in it as administrator", async ({
@@ -341,10 +327,7 @@ test("viewer opens a new workspace and lands in it as administrator", async ({
     await expect(page.getByRole("button", { name: "Add plant" })).toHaveCount(
         0,
     );
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace" })
-        .click();
+    await page.getByRole("combobox", { name: "Workspace" }).selectOption("new");
     const dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("My Own Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
@@ -411,17 +394,15 @@ test("clicking New workspace right after opening a workspace opens the dialog on
         page.getByRole("heading", { name: "Start with your first plant" }),
     ).toBeVisible();
 
-    const newWorkspaceButton = page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace" });
-    await newWorkspaceButton.click();
+    const switcher = page.getByRole("combobox", { name: "Workspace" });
+    await switcher.selectOption("new");
     const dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("North Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();
 
     await postFinished;
     await sawNavigation;
-    const nextClick = newWorkspaceButton.click();
+    const nextSelect = switcher.selectOption("new");
     await page.evaluate(
         () =>
             new Promise<void>((resolve) =>
@@ -431,7 +412,7 @@ test("clicking New workspace right after opening a workspace opens the dialog on
             ),
     );
     releaseNavigation();
-    await nextClick;
+    await nextSelect;
 
     await expect(page).toHaveURL(/\/app\/w\/2\/?$/);
     await expect(dialog).toBeVisible();
@@ -469,6 +450,7 @@ for (const language of ["en", "tr"] as const) {
         const labels =
             language === "tr"
                 ? {
+                      workspace: "Çalışma alanı",
                       newWorkspace: "Yeni çalışma alanı",
                       name: "Çalışma alanı adı",
                       create: "Çalışma alanı oluştur",
@@ -476,6 +458,7 @@ for (const language of ["en", "tr"] as const) {
                       cancel: "Vazgeç",
                   }
                 : {
+                      workspace: "Workspace",
                       newWorkspace: "New workspace",
                       name: "Workspace name",
                       create: "Create workspace",
@@ -483,9 +466,8 @@ for (const language of ["en", "tr"] as const) {
                       cancel: "Cancel",
                   };
         await page
-            .locator("aside.sidebar")
-            .getByRole("button", { name: labels.newWorkspace })
-            .click();
+            .getByRole("combobox", { name: labels.workspace })
+            .selectOption("new");
         const dialog = page.getByRole("dialog", { name: labels.newWorkspace });
         await dialog.getByLabel(labels.name).fill("Fourth Solar");
         await dialog.getByRole("button", { name: labels.create }).click();
@@ -547,10 +529,7 @@ test("lost creation response refreshes workspaces and prevents duplicate creatio
     });
 
     await page.goto("/app/w/1/");
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace" })
-        .click();
+    await page.getByRole("combobox", { name: "Workspace" }).selectOption("new");
     const dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("Dropped Response Co");
     const submit = dialog.getByRole("button", { name: "Create workspace" });
@@ -630,10 +609,7 @@ test("lost creation response handles missing workspace and failed recheck", asyn
     });
 
     await page.goto("/app/w/1/");
-    await page
-        .locator("aside.sidebar")
-        .getByRole("button", { name: "New workspace" })
-        .click();
+    await page.getByRole("combobox", { name: "Workspace" }).selectOption("new");
     const dialog = page.getByRole("dialog", { name: "New workspace" });
     await dialog.getByLabel("Workspace name").fill("Retry Solar");
     await dialog.getByRole("button", { name: "Create workspace" }).click();

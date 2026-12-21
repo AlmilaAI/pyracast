@@ -229,8 +229,11 @@ def test_workspace_creation_invites_its_administrator_in_the_chosen_language() -
         operator,
     )
     deliver_mail()
-    role = "Davet edildiğiniz rol: Çal\u0131şma alan\u0131 yöneticisi\n"
-    assert role in str(mail.outbox[-1].body)
+    body = str(mail.outbox[-1].body)
+    assert (
+        "Pyracast destek ekibi sizi Invited customer çal\u0131şma alan\u0131na davet etti." in body
+    )
+    assert "Rol: Çal\u0131şma alan\u0131 yöneticisi\n" in body
     html = client.get(response["Location"]).content.decode()
     assert "The invitation to boss@example.com is being sent" in html
     assert "Invitation pending" in html
@@ -342,7 +345,13 @@ def test_invitation_form_offers_the_administrator_role_only_without_an_administr
     assert viewer.status_code == 302
     assert WorkspaceInvitation.objects.get(tenant=tenant).role == WorkspaceRole.VIEWER
     deliver_mail()
-    assert "Davet edildiğiniz rol: Üye\n" in str(mail.outbox[-1].body)
+    viewer_body = str(mail.outbox[-1].body)
+    assert (
+        "Pyracast destek ekibi sizi Solar workspace çal\u0131şma alan\u0131na davet etti."
+        in viewer_body
+    )
+    assert "Rol:" not in viewer_body
+    assert "Davet edildiğiniz rol:" not in viewer_body
 
 
 def test_invitation_form_defaults_to_the_administrator_role_until_one_is_invited() -> None:

@@ -132,7 +132,9 @@ def test_morning_issues_and_both_emails_match_the_record(morning: Morning) -> No
     assert actual == GOLDEN.read_text(encoding="utf-8")
 
 
-def test_morning_mail_names_the_whole_plant_in_both_languages(morning: Morning) -> None:
+def test_morning_mail_omits_assumed_state_and_outage_prompt_for_whole_plant(
+    morning: Morning,
+) -> None:
     from pyracast.notifications.mail import render_message
     from pyracast.notifications.preparation import compose
 
@@ -145,21 +147,14 @@ def test_morning_mail_names_the_whole_plant_in_both_languages(morning: Morning) 
         schedule__region_id=morning.system.region.pk, scheduled_for=when
     )
     context = compose(delivery, when).context
-    for language, line in (
-        ("en", "Assumes: whole plant in service (100 MWp of panel capacity) since 30 Nov 2026"),
-        (
-            "tr",
-            "Varsay\u0131m: 30 Kas\u0131m 2026 tarihinden beri santralin tamam\u0131 devrede "
-            "(100 MWp panel gücü)",
-        ),
-    ):
+    for language, header in (("en", "Hour  MWh"), ("tr", "Saat  MWh")):
         delivery.language = language
         message = render_message(delivery, context, prepared_at=when, stale=False)
-        assert line in message.body
-        day = "30 Nov 2026" if language == "en" else "30 Kas\u0131m 2026"
-        formatted = line.replace(day, day.replace(" ", "\xa0")).replace(" MWp", "\xa0MWp")
-        assert formatted in str(message.alternatives[0][0])
-        assert "/outages/" not in message.body
+        html = str(message.alternatives[0][0])
+        assert header in message.body
+        for unwanted in ("Assumes:", "Varsay\u0131m:", "whole plant in service", "/outages/"):
+            assert unwanted not in message.body
+            assert unwanted not in html
 
 
 def _crossing_result(settings: LazySettings, order: str) -> dict[str, Any]:

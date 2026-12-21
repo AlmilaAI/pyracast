@@ -416,7 +416,7 @@ def test_a_plant_renamed_during_composition_keeps_one_name_in_the_email(
     texts = (message.subject, message.body, str(html), workbook_text(attached_sheet(message)))
     assert all("Old name" in text for text in texts)
     assert not any("New name" in text for text in texts)
-    assert "Forecast email of Old name in" in message.body
+    assert "The workspace administrators choose who receives this email." in message.body
     assert Plant.objects.get(pk=facts.plant_id).name == "New name"
 
 

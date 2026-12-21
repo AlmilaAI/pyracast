@@ -45,7 +45,7 @@ from tests.support.series_reads import SeriesReads, local_day
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NO_FIGURES = "This email contains no figures."
+NO_FIGURES = "could not be prepared."
 
 
 @pytest.fixture
@@ -169,7 +169,7 @@ def test_provider_data_cannot_supply_figures_without_an_issue(
         assert delivery.forecast_kind == "unavailable"
         expected = {
             "en": NO_FIGURES,
-            "tr": "Bu e-postada rakam yoktur.",
+            "tr": "üretim tahmini haz\u0131rlanamad\u0131.",
         }
         assert expected[language] in frozen["body"]
         assert "attachment_base64" not in frozen
@@ -217,7 +217,7 @@ def test_both_emails_send_with_the_update_figure_while_provider_jobs_are_pending
         assert process_notification(delivery.pk, delivery.scheduled_for)
         message = mail.outbox[-1]
         assert f"{expected}.00 MWh" in message.body
-        assert attached_sheet(message)["C11"].value == expected
+        assert attached_sheet(message)["C7"].value == expected
     assert len(mail.outbox) == 2
 
 

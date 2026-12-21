@@ -329,7 +329,7 @@ export async function announceResentInvitation(page: Page) {
 }
 
 // Opens the members screen with one pending invitation and returns its resend button.
-export async function openInvitations(page: Page) {
+async function openInvitations(page: Page) {
     let rows = [answer("InvitationOutput", invitee)];
     await page.route("**/api/tenants/1/members/", (route) =>
         route.fulfill({

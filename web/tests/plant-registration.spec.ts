@@ -2032,11 +2032,9 @@ for (const lang of ["en", "tr"] as const) {
 
         await send.click();
         await expect(
-            page.getByText(
-                tr
-                    ? "Pyracast onayı bekleniyor."
-                    : "Waiting for approval by Pyracast.",
-            ),
+            page.locator(".plant-identity .tag", {
+                hasText: tr ? "İncelemede" : "In review",
+            }),
         ).toBeVisible();
 
         expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -2617,7 +2615,7 @@ test("stored site arrival survives a slow POST overtaken by a background sites r
     });
 
     await expect(
-        page.getByText("Waiting for approval by Pyracast."),
+        page.locator(".plant-identity .tag", { hasText: "In review" }),
     ).toBeVisible();
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await expect(
@@ -2675,7 +2673,7 @@ test("new plant arrival survives a full-document navigation after a dismissed le
     });
     await Promise.all([page.waitForURL(/\/plants\/\d+\//), send.click()]);
     await expect(
-        page.getByText("Waiting for approval by Pyracast."),
+        page.locator(".plant-identity .tag", { hasText: "In review" }),
     ).toBeVisible();
     // Full document load cleared the window marker.
     expect(
@@ -2694,7 +2692,7 @@ test("new plant arrival survives a full-document navigation after a dismissed le
     // A subsequent reload does not replay the one-shot arrival announcement.
     await page.reload();
     await expect(
-        page.getByText("Waiting for approval by Pyracast."),
+        page.locator(".plant-identity .tag", { hasText: "In review" }),
     ).toBeVisible();
     await expect(page.locator("[data-live-region]")).not.toContainText(
         "Sent for approval.",
@@ -2854,7 +2852,7 @@ test("abandoned arrival marker clears after failed refresh navigation and does n
     await plantCard.click();
 
     await expect(
-        page.getByText("Waiting for approval by Pyracast."),
+        page.locator(".plant-identity .tag", { hasText: "In review" }),
     ).toBeVisible();
     await expect(page.locator("[data-live-region]")).not.toContainText(
         "Sent for approval.",

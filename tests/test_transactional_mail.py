@@ -194,26 +194,24 @@ def test_invitation_mail_has_private_action_and_escaped_workspace(language: str)
     assert "&lt;img" in html
     assert "/app/invitation/#token=" in html
     assert "?token=" not in html
-    assert ("Daveti incele" if language == "tr" else "Review invitation") in html
+    assert ("Daveti kabul et" if language == "tr" else "Accept invitation") in html
 
 
 INVITATION_TEXT = {
     "en": (
         "Workspace invitation",
-        "You are invited to Solar.",
-        "Invited role: Member\nInvitation expires: {deadline} (UTC+3)",
-        "Sign in or create an account with guest@example.com, then verify your email to "
-        "accept the invitation.",
-        "Review invitation: ",
+        "admin@example.com invited you to Solar.",
+        "Valid until: {deadline}",
+        "To accept, sign in or create an account with guest@example.com.",
+        "Accept invitation: ",
     ),
     "tr": (
-        "Çal\u0131şma alan\u0131 daveti",
-        "Solar çal\u0131şma alan\u0131na davet edildiniz.",
-        "Davet edildiğiniz rol: Üye\nDavetin son geçerlilik zaman\u0131: {deadline} (UTC+3)",
-        "guest@example.com adresiyle giriş yap\u0131n veya hesap oluşturun, "
-        "ard\u0131ndan daveti kabul "
-        "etmek için e-posta adresinizi doğrulay\u0131n.",
-        "Daveti incele: ",
+        "\u00c7al\u0131\u015fma alan\u0131 daveti",
+        "admin@example.com sizi Solar \u00e7al\u0131\u015fma alan\u0131na davet etti.",
+        "Son ge\u00e7erlilik: {deadline}",
+        "Daveti kabul etmek i\u00e7in guest@example.com adresiyle "
+        "giri\u015f yap\u0131n veya hesap a\u00e7\u0131n.",
+        "Daveti kabul et: ",
     ),
 }
 

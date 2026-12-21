@@ -45,16 +45,13 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
         starts = [i for i, cell in enumerate(sheet["A"], 1) if cell.value == day]
         summary, block = starts
         assert sheet.cell(summary, 3).value == normal["daylight"]["energy_mwh"]
-        assert sheet.cell(block + 1, 1).value == expected.slot_at.astimezone(zone).replace(
-            tzinfo=None
-        )
         rows = normal["intervals"][9:11]
-        assert [sheet.cell(block + i, 3).value for i in (3, 4)] == [r["energy_mwh"] for r in rows]
-        for offset, row in enumerate(rows, 3):
+        assert [sheet.cell(block + i, 3).value for i in (2, 3)] == [r["energy_mwh"] for r in rows]
+        for offset, row in enumerate(rows, 2):
             for column, key in ((1, "start"), (2, "end")):
                 local = datetime.fromisoformat(row[key]).astimezone(zone).replace(tzinfo=None)
                 assert sheet.cell(block + offset, column).value == local
-        assert not isinstance(sheet.cell(block + 5, 2).value, datetime)
+        assert not isinstance(sheet.cell(block + 4, 2).value, datetime)
 
     second_slot = SLOT + timedelta(minutes=7)
     monkeypatch.setattr(timezone, "now", lambda: second_slot - timedelta(seconds=1))
@@ -88,15 +85,15 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     assert later.payloads is not None
     assert row["normal"] == later.payloads["60"]
     sheet = attached_sheet(build_message(second))
-    assert sheet["C11"].value == 0
-    assert sheet["D11"].value == 184
+    assert sheet["C7"].value == 0
+    assert sheet["D7"].value == 184
     block = max(
         index
         for index, cell in enumerate(sheet["A"], 1)
         if cell.value == datetime.combine(TOMORROW, datetime.min.time())
     )
-    assert [sheet.cell(block + offset, 3).value for offset in (3, 4)] == [0, 0]
-    assert [sheet.cell(block + offset, 4).value for offset in (3, 4)] == [92, 92]
+    assert [sheet.cell(block + offset, 3).value for offset in (2, 3)] == [0, 0]
+    assert [sheet.cell(block + offset, 4).value for offset in (2, 3)] == [92, 92]
 
 
 @pytest.mark.parametrize("own_issue", [True, False])
@@ -139,9 +136,9 @@ def test_an_update_labelled_after_composition_does_not_replace_the_emails_issue(
     assert row.get("issue_id") == preferred.pk
     assert delivery.forecast_kind == ("current" if own_issue else "saved_complete")
     message = build_message(delivery)
-    note = "Newer forecast data was not available."
+    note = "The forecast could not be updated. Last update: 10 Nov 2026, 09:00"
     assert (note in message.body) is not own_issue
-    assert f"{'10:00' if own_issue else '09:00'} (UTC+3)" in message.body
+    assert ("Last update:" in message.body) is not own_issue
     sheet = attached_sheet(message)
-    assert sheet["C11"].value == 120
+    assert sheet["C7"].value == 120
     assert (note in [cell.value for cell in sheet["A"]]) is not own_issue

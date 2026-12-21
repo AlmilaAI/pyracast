@@ -191,7 +191,7 @@ def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
                 assert "solcast" not in content
                 assert "private-account" not in content
                 assert "test-only-solcast-key" not in content
-    assert attached_sheet(message)["C9"].value == "Forecast (MWh)"
+    assert attached_sheet(message)["C6"].value == "Forecast (MWh)"
     account.refresh_from_db()
     assert account.provider == "solcast"
     assert account.external_account_id == "private-account"

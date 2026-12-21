@@ -17,7 +17,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.debug import sensitive_variables
 
-from pyracast.accounts.account_mail import ACCOUNT_ZONE, mail_time
+from pyracast.accounts.account_mail import account_moment
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.attribution import shown_actor
 from pyracast.accounts.audit import SecurityEvent, record_security_event, refusal_throttle
@@ -110,6 +110,16 @@ def _usable_by(
     )
 
 
+def _shown_inviter(invitation: WorkspaceInvitation) -> str | None:
+    inviter = invitation.created_by
+    named = requires_admin_mfa(inviter) or (
+        Membership.objects.filter(
+            tenant_id=invitation.tenant_id, user=inviter, user__is_active=True
+        ).exists()
+    )
+    return shown_actor(inviter) if named else None
+
+
 def preview_workspace_invitation(token: str, viewer: User | AnonymousUser) -> InvitationPreview:
     # One lookup decides every refusal, so neither the answer nor the work done tells an
     # unknown token from a closed invitation, from one accepted by another account or from one
@@ -129,16 +139,10 @@ def preview_workspace_invitation(token: str, viewer: User | AnonymousUser) -> In
         invitation, viewer, viewer_is_member=invitation.viewer_is_member
     ):
         raise DomainError(ErrorCode.INVITATION_UNAVAILABLE)
-    inviter = invitation.created_by
-    named = requires_admin_mfa(inviter) or (
-        Membership.objects.filter(
-            tenant_id=invitation.tenant_id, user=inviter, user__is_active=True
-        ).exists()
-    )
     return InvitationPreview(
         workspace=invitation.tenant.name,
         role=invitation.role,
-        inviter=shown_actor(inviter) if named else None,
+        inviter=_shown_inviter(invitation),
         email=invitation.email,
         expires_at=invitation.expires_at,
     )
@@ -277,17 +281,20 @@ def compose_invitation(
     invitation.token_hash = invitation_digest(token)
     invitation.save(update_fields=["token_hash"])
     with translation.override(language):
+        subject = " ".join(
+            (_("You are invited to %(workspace)s") % {"workspace": invitation.tenant.name}).split()
+        )
         context = {
+            "subject": subject,
             "workspace": invitation.tenant.name,
+            "inviter": _shown_inviter(invitation),
             "email": invitation.email,
             "action_url": f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/invitation/#token={token}",
-            "role": _("Workspace administrator")
-            if invitation.role == WorkspaceRole.ADMIN
-            else _("Member"),
-            "expires": mail_time(invitation.expires_at, ACCOUNT_ZONE),
+            "role": _("Workspace administrator") if invitation.role == WorkspaceRole.ADMIN else "",
+            "expires": account_moment(invitation.expires_at),
         }
         message = EmailMultiAlternatives(
-            _("Pyracast workspace invitation"),
+            subject,
             render_to_string("mail/workspace_invitation.txt", context).strip(),
             settings.DEFAULT_FROM_EMAIL,
             [invitation.email],

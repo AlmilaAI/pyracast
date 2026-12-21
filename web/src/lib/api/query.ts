@@ -330,8 +330,6 @@ export function useRefresh() {
     const owner = useOwner();
     return useMemo(() => {
         const tenants = keys.path(owner, "/api/tenants/");
-        const askedFor = (queryKey: QueryKey) =>
-            client.invalidateQueries({ queryKey }, { cancelRefetch: false });
         const key = (request: Request) =>
             keys.request(owner, request.path, request.options);
         return {
@@ -347,19 +345,6 @@ export function useRefresh() {
                         ),
                     ),
                     readAgain(client, changed(tenants)),
-                ]),
-            requests: (tenant: number) =>
-                Promise.all([
-                    askedFor(
-                        keys.path(
-                            owner,
-                            "/api/tenants/{tenant_id}/change-requests/",
-                            {
-                                tenant_id: tenant,
-                            },
-                        ),
-                    ),
-                    askedFor(tenants),
                 ]),
             tenants: () => client.invalidateQueries({ queryKey: tenants }),
         };

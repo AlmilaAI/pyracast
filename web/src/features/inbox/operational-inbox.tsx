@@ -1,15 +1,24 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { Tenant } from "@/lib/api";
 import { api, buildUrl } from "@/lib/api/client";
 import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import { cadence, useApiQuery, useRefresh } from "@/lib/api/query";
 import { serverTrim, useAttempt } from "@/lib/idempotency";
 import { MISSING } from "@/lib/format/number";
-import { zoneLabel } from "@/lib/format/time";
+import {
+    deviceZone,
+    formatShortPlantTime,
+    formatShortTime,
+    formatShortZonedTime,
+    plantDay,
+    zoneDiffersFrom,
+    zoneLabel,
+} from "@/lib/format/time";
 import { isPartial, type Effect } from "@/lib/outages";
 import { useFormat } from "@/lib/format/use-format";
+import { routes } from "@/lib/routes";
 import {
     groupByLocalHour,
     hourTotalMwh,
@@ -28,6 +37,7 @@ import {
     WriteFailure,
     formText,
 } from "@/ui/form";
+import { AppLink } from "@/ui/app-link";
 import { usePageTitle } from "@/ui/page-title";
 import { useGroupRemovalText, useRevertOutcomeText } from "@/ui/revert-outcome";
 import type { DisplayUnits } from "@/ui/plant-units";
@@ -71,7 +81,13 @@ export function OwnPendingRequests({
     );
     const count = items.data?.count ?? 0;
     if (!count) return null;
-    return <Notice>{t("pendingContext", { count })}</Notice>;
+    return (
+        <Notice>
+            <AppLink href={routes.inbox(tenantId)}>
+                {t("pendingContext", { count })}
+            </AppLink>
+        </Notice>
+    );
 }
 
 function firstPending(tenantId: number) {
@@ -136,8 +152,8 @@ export function OperationalInbox({
         <>
             <div className="page-heading">
                 <h1>{t("inbox")}</h1>
-                <div className="button-group">
-                    {(member?.unread_outcome_count ?? 0) > 0 && (
+                {(member?.unread_outcome_count ?? 0) > 0 && (
+                    <div className="button-group">
                         <AsyncButton
                             permitted
                             variant="secondary"
@@ -151,14 +167,8 @@ export function OperationalInbox({
                         >
                             {t("markAllRead")}
                         </AsyncButton>
-                    )}
-                    <button
-                        className="button secondary"
-                        onClick={() => void refresh.requests(tenant.id)}
-                    >
-                        {t("refreshList")}
-                    </button>
-                </div>
+                    </div>
+                )}
             </div>
             {update.outcome && (
                 <div ref={feedback} tabIndex={-1}>
@@ -219,10 +229,11 @@ export function OperationalInbox({
                 </div>
             )}
             <InboxPage
-                key={`${effectiveScope}:${page}`}
+                key={`${effectiveScope}:${page}:${linked !== undefined ? "linked" : "list"}`}
                 tenantId={tenant.id}
                 scope={effectiveScope}
                 page={page}
+                hasLinked={linked !== undefined}
                 onChanged={changed}
                 onPage={setPage}
             />
@@ -234,12 +245,14 @@ function InboxPage({
     tenantId,
     scope,
     page,
+    hasLinked,
     onChanged,
     onPage,
 }: {
     tenantId: number;
     scope: Scope;
     page: number;
+    hasLinked: boolean;
     onChanged: (
         action: Decision | null,
         forecastUpdate?: ForecastUpdateReceipt | null,
@@ -247,6 +260,7 @@ function InboxPage({
     onPage: (page: number) => void;
 }) {
     const t = useTranslations("ChangeRequests");
+    const locale = useLocale();
     const label = useLabel();
     const member = useWorkspaceMembership();
     const path = { tenant_id: tenantId };
@@ -258,7 +272,42 @@ function InboxPage({
         { path, query: { scope, page } },
         { poll: cadence.live },
     );
-    const [opened, setOpened] = useState<number | null>(null);
+    const [selection, setSelection] = useState<
+        | { kind: "initial" }
+        | { kind: "open"; id: number; manual: boolean }
+        | { kind: "closed" }
+    >({ kind: "initial" });
+    const results = items.data?.results;
+    const singleWaitingId =
+        scope === "pending" &&
+        !hasLinked &&
+        items.data?.count === 1 &&
+        results?.length === 1
+            ? results[0]!.id
+            : null;
+    let activeSelection = selection;
+    if (results) {
+        if (
+            selection.kind === "initial" ||
+            (selection.kind === "open" &&
+                !results.some((item) => item.id === selection.id))
+        ) {
+            activeSelection =
+                singleWaitingId !== null
+                    ? { kind: "open", id: singleWaitingId, manual: false }
+                    : { kind: "closed" };
+        }
+    }
+    if (activeSelection !== selection) setSelection(activeSelection);
+    const opened = activeSelection.kind === "open" ? activeSelection.id : null;
+    const focusDetail =
+        activeSelection.kind === "open" && activeSelection.manual;
+    const cardTitle = (item: Summary) =>
+        item.incident_action
+            ? item.incident_title
+                ? `${t(item.incident_action)} · ${item.incident_title}`
+                : t(item.incident_action)
+            : label("ChangeRequestKind", item.kind);
     function go(url: string | null) {
         if (!url) return;
         const target = new URL(url, window.location.origin);
@@ -281,50 +330,96 @@ function InboxPage({
                 </section>
             )}
             <div className="inbox-list">
-                {items.data?.results.map((item) => (
-                    <article className="panel inbox-card" key={item.id}>
-                        <div className="section-heading">
-                            <div>
-                                <p className="eyebrow">{item.plant_name}</p>
-                                <h2>{label("ChangeRequestKind", item.kind)}</h2>
-                            </div>
-                            <StatusTag
-                                group="ChangeRequestStatus"
-                                value={item.status}
-                            />
-                        </div>
-                        {member && item.unread && (
-                            <p className="inbox-unread">{t("unread")}</p>
-                        )}
-                        <p>
-                            {t("submitter", { name: item.proposed_by.name })}
-                            {item.former_member
-                                ? ` · ${t("formerMember")}`
-                                : ""}
-                        </p>
-                        <Triage item={item} />
-                        <SubmissionTime value={item.created_at} />
-                        <button
-                            className="button secondary"
-                            aria-expanded={opened === item.id}
-                            aria-controls={`request-${item.id}`}
-                            onClick={() =>
-                                setOpened(opened === item.id ? null : item.id)
+                {items.data?.results.map((item) => {
+                    const unreadDecision = Boolean(
+                        member && item.unread && item.status !== "pending",
+                    );
+                    const isOpen = opened === item.id;
+                    return (
+                        <article
+                            className={
+                                unreadDecision
+                                    ? "panel inbox-card inbox-card-unread"
+                                    : "panel inbox-card"
                             }
+                            key={item.id}
                         >
-                            {opened === item.id ? t("close") : t("details")}
-                        </button>
-                        {opened === item.id && (
-                            <RequestDetail
-                                key={item.id}
-                                id={item.id}
-                                tenantId={tenantId}
-                                heading="h3"
-                                onChanged={onChanged}
-                            />
-                        )}
-                    </article>
-                ))}
+                            <div className="section-heading">
+                                <div>
+                                    <p className="eyebrow">{item.plant_name}</p>
+                                    <div className="inbox-card-title">
+                                        {unreadDecision && (
+                                            <>
+                                                <span
+                                                    className="inbox-unread-dot"
+                                                    aria-hidden="true"
+                                                />
+                                                <span className="sr-only">
+                                                    {t("unread")}
+                                                </span>
+                                            </>
+                                        )}
+                                        <h2>{cardTitle(item)}</h2>
+                                    </div>
+                                </div>
+                                {(scope === "history" ||
+                                    item.status !== "pending") && (
+                                    <StatusTag
+                                        group="ChangeRequestStatus"
+                                        value={item.status}
+                                    />
+                                )}
+                            </div>
+                            <p className="fine">
+                                {scope !== "mine" && (
+                                    <>
+                                        {item.proposed_by.name}
+                                        {item.former_member
+                                            ? ` · ${t("formerMember")}`
+                                            : ""}
+                                        {" · "}
+                                    </>
+                                )}
+                                <time dateTime={item.created_at}>
+                                    {formatShortTime(
+                                        locale,
+                                        item.created_at,
+                                        deviceZone(),
+                                    )}
+                                </time>
+                            </p>
+                            <Triage item={item} />
+                            <button
+                                className="button secondary"
+                                aria-expanded={isOpen}
+                                aria-controls={`request-${item.id}`}
+                                onClick={() =>
+                                    setSelection(
+                                        isOpen
+                                            ? { kind: "closed" }
+                                            : {
+                                                  kind: "open",
+                                                  id: item.id,
+                                                  manual: true,
+                                              },
+                                    )
+                                }
+                            >
+                                {isOpen ? t("close") : t("details")}
+                            </button>
+                            {isOpen && (
+                                <RequestDetail
+                                    key={item.id}
+                                    id={item.id}
+                                    tenantId={tenantId}
+                                    heading="h3"
+                                    focusHeading={focusDetail}
+                                    onChanged={onChanged}
+                                />
+                            )}
+                        </article>
+                    );
+                })}
             </div>
             {(page > 1 || items.data?.next) && (
                 <nav
@@ -354,19 +449,23 @@ function InboxPage({
 
 function Triage({ item }: { item: Summary }) {
     const t = useTranslations("ChangeRequests");
+    const locale = useLocale();
     const format = useFormat();
-    const time = (value: string) => format.time(value, item.timezone);
+    const time = (value: string) =>
+        formatShortTime(locale, value, item.timezone);
+    const plantTime = (value: string) =>
+        formatShortPlantTime(locale, value, item.timezone);
     const renderPeriod = () => {
         if (item.kind !== "production" || !item.period_end) {
             return (
                 <>
                     <time dateTime={item.period_start}>
-                        {time(item.period_start)}
+                        {plantTime(item.period_start)}
                     </time>{" "}
                     –{" "}
                     {item.period_end ? (
                         <time dateTime={item.period_end}>
-                            {time(item.period_end)}
+                            {plantTime(item.period_end)}
                         </time>
                     ) : (
                         t("ongoing")
@@ -376,8 +475,10 @@ function Triage({ item }: { item: Summary }) {
         }
         const startDate = format.date(item.period_start, item.timezone);
         const endDate = format.date(item.period_end, item.timezone);
-        const startZone = zoneLabel(item.timezone, new Date(item.period_start));
+        const startAt = new Date(item.period_start);
+        const startZone = zoneLabel(item.timezone, startAt);
         const endZone = zoneLabel(item.timezone, new Date(item.period_end));
+        const showZone = zoneDiffersFrom(item.timezone, deviceZone(), startAt);
         if (startDate === endDate && startZone === endZone) {
             return (
                 <>
@@ -387,8 +488,8 @@ function Triage({ item }: { item: Summary }) {
                     –
                     <time dateTime={item.period_end}>
                         {format.clock(item.period_end, item.timezone)}
-                    </time>{" "}
-                    ({startZone})
+                    </time>
+                    {showZone && ` (${startZone})`}
                 </>
             );
         }
@@ -396,7 +497,11 @@ function Triage({ item }: { item: Summary }) {
             return (
                 <>
                     <time dateTime={item.period_start}>
-                        {format.zonedTime(item.period_start, item.timezone)}
+                        {formatShortZonedTime(
+                            locale,
+                            item.period_start,
+                            item.timezone,
+                        )}
                     </time>{" "}
                     –{" "}
                     <time dateTime={item.period_end}>
@@ -414,45 +519,36 @@ function Triage({ item }: { item: Summary }) {
                     –{" "}
                     <time dateTime={item.period_end}>
                         {time(item.period_end)}
-                    </time>{" "}
-                    ({startZone})
+                    </time>
+                    {showZone && ` (${startZone})`}
                 </>
             );
         }
         return (
             <>
                 <time dateTime={item.period_start}>
-                    {format.zonedTime(item.period_start, item.timezone)}
+                    {formatShortZonedTime(
+                        locale,
+                        item.period_start,
+                        item.timezone,
+                    )}
                 </time>{" "}
                 –{" "}
                 <time dateTime={item.period_end}>
-                    {format.zonedTime(item.period_end, item.timezone)}
+                    {formatShortZonedTime(
+                        locale,
+                        item.period_end,
+                        item.timezone,
+                    )}
                 </time>
             </>
         );
     };
     return (
-        <>
-            <p>
-                {renderPeriod()}
-                {item.kind === "production" &&
-                    ` · ${t("intervals", { count: item.item_count })}`}
-            </p>
-            {item.incident_action && (
-                <p>
-                    {t(item.incident_action)}: {item.incident_title}
-                </p>
-            )}
-        </>
-    );
-}
-
-function SubmissionTime({ value }: { value: string }) {
-    const t = useTranslations("ChangeRequests");
-    const format = useFormat();
-    return (
-        <p className="fine">
-            {t("submittedAt", { time: format.deviceTime(value) })}
+        <p>
+            {renderPeriod()}
+            {item.kind === "production" &&
+                ` · ${t("intervals", { count: item.item_count })}`}
         </p>
     );
 }
@@ -461,11 +557,13 @@ function RequestDetail({
     id,
     tenantId,
     heading: Heading,
+    focusHeading = true,
     onChanged,
 }: {
     id: number;
     tenantId: number;
     heading: "h2" | "h3";
+    focusHeading?: boolean;
     onChanged: (
         action: Decision | null,
         forecastUpdate?: ForecastUpdateReceipt | null,
@@ -473,7 +571,9 @@ function RequestDetail({
 }) {
     const t = useTranslations("ChangeRequests");
     const forecastUpdatesT = useTranslations("ForecastUpdates");
+    const locale = useLocale();
     const format = useFormat();
+    const label = useLabel();
     const member = useWorkspaceMembership();
     const manage = useCanManageWorkspace();
     const proposalHeading = Heading === "h2" ? "h3" : "h4";
@@ -499,8 +599,8 @@ function RequestDetail({
         !!item?.review_fingerprint &&
         item.review_fingerprint === refusedFingerprint;
     useEffect(() => {
-        heading.current?.focus();
-    }, []);
+        if (focusHeading) heading.current?.focus();
+    }, [focusHeading]);
     useEffect(() => {
         if (
             !member ||
@@ -576,27 +676,55 @@ function RequestDetail({
             action: "reject",
             body: { reason: serverTrim(formText(data, "reason")) },
         });
+    const showRefreshDetails =
+        reviewBlocked || !!item?.conflict || !!resource.error || !!lost;
+    const linkedTitle = item
+        ? item.incident_action
+            ? item.incident_title
+                ? `${t(item.incident_action)} · ${item.incident_title}`
+                : t(item.incident_action)
+            : label("ChangeRequestKind", item.kind)
+        : null;
     return (
         <section
             id={`request-${id}`}
             className="inbox-detail"
             aria-busy={pending}
         >
-            <Heading className="inbox-detail-title" ref={heading} tabIndex={-1}>
+            <Heading className="sr-only" ref={heading} tabIndex={-1}>
                 {t("details")}
             </Heading>
-            {item && Heading === "h2" && item.kind === "production" && (
+            {item && Heading === "h2" && (
                 <div className={styles.meta}>
                     <div className="section-heading">
-                        <p className="eyebrow">{item.plant_name}</p>
-                        <StatusTag
-                            group="ChangeRequestStatus"
-                            value={item.status}
-                        />
+                        <div>
+                            <p className="eyebrow">{item.plant_name}</p>
+                            {linkedTitle && <h3>{linkedTitle}</h3>}
+                        </div>
+                        {item.status !== "pending" && (
+                            <StatusTag
+                                group="ChangeRequestStatus"
+                                value={item.status}
+                            />
+                        )}
                     </div>
-                    <p>
-                        {t("submitter", { name: item.proposed_by.name })}
-                        {item.former_member ? ` · ${t("formerMember")}` : ""}
+                    <p className="fine">
+                        {manage && (
+                            <>
+                                {item.proposed_by.name}
+                                {item.former_member
+                                    ? ` · ${t("formerMember")}`
+                                    : ""}
+                                {" · "}
+                            </>
+                        )}
+                        <time dateTime={item.created_at}>
+                            {formatShortTime(
+                                locale,
+                                item.created_at,
+                                deviceZone(),
+                            )}
+                        </time>
                     </p>
                     <Triage item={item} />
                 </div>
@@ -615,23 +743,6 @@ function RequestDetail({
                     }
                 />
             )}
-            <button
-                className="button secondary"
-                disabled={pending}
-                onClick={() => {
-                    const seen = refusedFingerprint;
-                    setState({ status: "idle" });
-                    void resource.reload().then(
-                        () =>
-                            setRefusedFingerprint((held) =>
-                                held === seen ? null : held,
-                            ),
-                        () => {},
-                    );
-                }}
-            >
-                {t("refreshDetails")}
-            </button>
             {item && (
                 <>
                     {item.reason && (
@@ -660,7 +771,6 @@ function RequestDetail({
                     )}
                     {item.incident && (
                         <IncidentProposal
-                            heading={proposalHeading}
                             incident={item.incident}
                             units={item.display_units}
                             pending={item.status === "pending"}
@@ -680,6 +790,29 @@ function RequestDetail({
                     {reviewBlocked && (
                         <Notice error>{t("contextChanged")}</Notice>
                     )}
+                </>
+            )}
+            {showRefreshDetails && (
+                <button
+                    className="button secondary"
+                    disabled={pending}
+                    onClick={() => {
+                        const seen = refusedFingerprint;
+                        setState({ status: "idle" });
+                        void resource.reload().then(
+                            () =>
+                                setRefusedFingerprint((held) =>
+                                    held === seen ? null : held,
+                                ),
+                            () => {},
+                        );
+                    }}
+                >
+                    {t("refreshDetails")}
+                </button>
+            )}
+            {item && (
+                <>
                     {item.decision_reason && (
                         <p>
                             {t("decisionReason", {
@@ -848,6 +981,7 @@ function QuarterProductionReview({
 }) {
     const t = useTranslations("ChangeRequests");
     const words = useTranslations("CsvFile.words");
+    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const revertText = useRevertOutcomeText(units);
@@ -962,11 +1096,13 @@ function QuarterProductionReview({
                                         key={`${warning.code}:${warning.starts_at}`}
                                     >
                                         {t("providerHourIncomplete", {
-                                            start: format.zonedTime(
+                                            start: formatShortPlantTime(
+                                                locale,
                                                 warning.starts_at,
                                                 timezone,
                                             ),
-                                            end: format.zonedTime(
+                                            end: formatShortPlantTime(
+                                                locale,
                                                 warning.ends_at,
                                                 timezone,
                                             ),
@@ -1191,11 +1327,13 @@ function QuarterProductionReview({
                                                             {t(
                                                                 "providerHourIncomplete",
                                                                 {
-                                                                    start: format.zonedTime(
+                                                                    start: formatShortPlantTime(
+                                                                        locale,
                                                                         warning.starts_at,
                                                                         timezone,
                                                                     ),
-                                                                    end: format.zonedTime(
+                                                                    end: formatShortPlantTime(
+                                                                        locale,
                                                                         warning.ends_at,
                                                                         timezone,
                                                                     ),
@@ -1260,10 +1398,15 @@ function ProductionProposal({
     closed: boolean;
 }) {
     const t = useTranslations("ChangeRequests");
+    const locale = useLocale();
     const format = useFormat();
     const revertText = useRevertOutcomeText(units);
     const ValueHeading = Heading === "h3" ? "h4" : "h5";
-    const evidenceTime = (value: string) => format.zonedTime(value, timezone);
+    const evidenceTime = (value: string) =>
+        formatShortPlantTime(locale, value, timezone);
+    const dstShift =
+        zoneLabel(timezone, new Date(row.starts_at)) !==
+        zoneLabel(timezone, new Date(row.ends_at));
     const time = format.intervals(
         timezone,
         [
@@ -1290,8 +1433,9 @@ function ProductionProposal({
     return (
         <section className="proposal-comparison">
             <Heading>
-                {evidenceTime(row.starts_at)} –{" "}
-                {format.zonedClock(row.ends_at, timezone)}
+                {dstShift
+                    ? `${formatShortZonedTime(locale, row.starts_at, timezone)} – ${format.zonedClock(row.ends_at, timezone)}`
+                    : `${evidenceTime(row.starts_at)} – ${format.plantClock(row.ends_at, timezone)}`}
             </Heading>
             {row.action === "revert" && (
                 <>
@@ -1489,15 +1633,48 @@ function changesForecast(
     });
 }
 
+const INCIDENT_FIELDS = [
+    "title",
+    "kind",
+    "starts_at",
+    "ends_at",
+    "expected_return_on",
+    "effect",
+    "stations_out",
+    "available_dc_mw",
+    "notes",
+] as const;
+
+type IncidentField = (typeof INCIDENT_FIELDS)[number];
+
+function sameIncidentField(
+    field: IncidentField,
+    left: unknown,
+    right: unknown,
+): boolean {
+    const normalize = (value: unknown) => {
+        if (
+            (field === "starts_at" || field === "ends_at") &&
+            typeof value === "string"
+        )
+            return Date.parse(value);
+        if (Array.isArray(value))
+            return [...new Set(value.map(Number))]
+                .sort((a, b) => a - b)
+                .join(",");
+        if (value === "" || value === undefined) return null;
+        return value;
+    };
+    return normalize(left) === normalize(right);
+}
+
 function IncidentProposal({
-    heading: Heading,
     incident,
     units,
     pending,
     suppressImpactNotice = false,
     timezone,
 }: {
-    heading: ProposalHeading;
     incident: NonNullable<ChangeRequest["incident"]>;
     units: DisplayUnits;
     pending: boolean;
@@ -1505,6 +1682,7 @@ function IncidentProposal({
     timezone: string;
 }) {
     const t = useTranslations("ChangeRequests");
+    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const before = incident.before;
@@ -1512,18 +1690,7 @@ function IncidentProposal({
         incident.action === "create" || incident.action === "update"
             ? incident.values
             : before;
-    const fields = [
-        "title",
-        "kind",
-        "starts_at",
-        "ends_at",
-        "expected_return_on",
-        "effect",
-        "stations_out",
-        "available_dc_mw",
-        "notes",
-    ] as const;
-    const usedBy = (field: (typeof fields)[number]) => {
+    const usedBy = (field: IncidentField) => {
         if (field === "expected_return_on")
             return (
                 isPartial(before?.effect) ||
@@ -1536,8 +1703,14 @@ function IncidentProposal({
             !effect || before?.effect === effect || proposed?.effect === effect
         );
     };
+    const proposedValueOf = (field: IncidentField) =>
+        incident.action === "resolve" && field === "ends_at"
+            ? incident.ends_at
+            : incident.action === "resolve" && field === "expected_return_on"
+              ? null
+              : proposed?.[field];
     const show = (
-        name: (typeof fields)[number],
+        name: IncidentField,
         value: string | number | readonly number[] | null | undefined,
     ) => {
         if (value === null || value === undefined)
@@ -1549,20 +1722,25 @@ function IncidentProposal({
         if (typeof value !== "string") return value.join(", ") || MISSING;
         if (name === "effect") return label("OutageEffect", value as Effect);
         if (name === "starts_at" || name === "ends_at")
-            return format.zonedTime(value, timezone);
-        if (name === "expected_return_on") return format.day(value);
+            return formatShortPlantTime(locale, value, timezone);
+        if (name === "expected_return_on")
+            return format.shortDay(value, plantDay(timezone));
         if (name === "kind")
             return label("IncidentKind", value as IncidentKind);
         return value || MISSING;
     };
+    const rows = INCIDENT_FIELDS.filter(usedBy).filter((field) => {
+        const nextValue = proposedValueOf(field);
+        if (before) return !sameIncidentField(field, before[field], nextValue);
+        return show(field, nextValue) !== MISSING;
+    });
     const showsImpact =
         pending &&
         (incident.action === "create" ||
             (incident.action === "update" &&
                 changesForecast(before, proposed)));
     return (
-        <section className="proposal-comparison">
-            <Heading>{t(incident.action)}</Heading>
+        <div className="incident-proposal">
             {showsImpact &&
                 !suppressImpactNotice &&
                 (isPartial(proposed?.effect) ? (
@@ -1573,47 +1751,34 @@ function IncidentProposal({
             {incident.action === "cancel" ? (
                 <p>{t("cancel")}</p>
             ) : (
-                <dl className="incident-proposal-values">
-                    {fields.filter(usedBy).map((field) => {
-                        const proposedValue =
-                            incident.action === "resolve" && field === "ends_at"
-                                ? incident.ends_at
-                                : incident.action === "resolve" &&
-                                    field === "expected_return_on"
-                                  ? null
-                                  : proposed?.[field];
-                        const fieldLabel =
-                            field === "starts_at"
-                                ? t("starts")
-                                : field === "ends_at"
-                                  ? t("ends")
-                                  : field === "available_dc_mw"
-                                    ? t("available_dc_mw", {
-                                          unit: units.dc_power,
-                                      })
-                                    : t(field);
-                        return (
-                            <div key={field}>
-                                <dt>{fieldLabel}</dt>
-                                <dd>
-                                    {before && (
-                                        <span>
-                                            <strong>
-                                                {t("beforeChange")}:
-                                            </strong>{" "}
-                                            {show(field, before[field])}
-                                        </span>
-                                    )}
-                                    <span>
-                                        <strong>{t("proposed")}:</strong>{" "}
-                                        {show(field, proposedValue)}
-                                    </span>
-                                </dd>
-                            </div>
-                        );
-                    })}
-                </dl>
+                rows.length > 0 && (
+                    <dl className="incident-proposal-values">
+                        {rows.map((field) => {
+                            const proposedValue = proposedValueOf(field);
+                            const fieldLabel =
+                                field === "starts_at"
+                                    ? t("starts")
+                                    : field === "ends_at"
+                                      ? t("ends")
+                                      : field === "available_dc_mw"
+                                        ? t("available_dc_mw", {
+                                              unit: units.dc_power,
+                                          })
+                                        : t(field);
+                            return (
+                                <div key={field}>
+                                    <dt>{fieldLabel}</dt>
+                                    <dd>
+                                        {before
+                                            ? `${show(field, before[field])} → ${show(field, proposedValue)}`
+                                            : show(field, proposedValue)}
+                                    </dd>
+                                </div>
+                            );
+                        })}
+                    </dl>
+                )
             )}
-        </section>
+        </div>
     );
 }

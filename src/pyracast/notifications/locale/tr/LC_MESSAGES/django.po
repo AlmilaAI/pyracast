@@ -9,16 +9,10 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
 #, python-format
-msgid "%(count)d inverter station out since %(day)s"
-msgid_plural "%(count)d inverter stations out since %(day)s"
-msgstr[0] "%(day)s tarihinden beri %(count)d inverter istasyonu devre dışı"
-msgstr[1] "%(day)s tarihinden beri %(count)d inverter istasyonu devre dışı"
-
-#, python-format
-msgid "%(count)d measured day"
-msgid_plural "%(count)d measured days"
-msgstr[0] "%(count)d ölçümlü gün"
-msgstr[1] "%(count)d ölçümlü gün"
+msgid "%(count)d inverter station out"
+msgid_plural "%(count)d inverter stations out"
+msgstr[0] "%(count)d inverter istasyonu devre dışı"
+msgstr[1] "%(count)d inverter istasyonu devre dışı"
 
 #, python-format
 msgid "%(date)s: data is missing for part of the day; no daily total."
@@ -65,42 +59,8 @@ msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s tahmini hazırlanamadı · %(workspace)s"
 
 #, python-format
-msgid "%(state)s since %(day)s"
-msgstr "%(day)s tarihinden beri %(state)s"
-
-#, python-format
-msgid ""
-"%(state)s. %(expected_day)s was given as the expected return. Is it back in "
-"service?"
-msgstr ""
-"%(state)s. %(expected_day)s dönüş günü olarak girilmişti. Yeniden devrede "
-"mi?"
-
-#, python-format
-msgid "%(state)s. Still out?"
-msgstr "%(state)s. Hâlâ devre dışı mı?"
-
-#, python-format
-msgid "%(state)s. Still so?"
-msgstr "%(state)s. Hâlâ böyle mi?"
-
-#, python-format
 msgid "%(subject)s (%(clock)s edition)"
 msgstr "%(subject)s (%(clock)s gönderimi)"
-
-#, python-format
-msgid ""
-"%(working)d of %(count)d inverter station and %(panels)s of panel capacity "
-"in service"
-msgid_plural ""
-"%(working)d of %(count)d inverter stations and %(panels)s of panel capacity "
-"in service"
-msgstr[0] ""
-"%(count)d inverter istasyonundan %(working)d tanesi ve %(panels)s panel gücü"
-" devrede"
-msgstr[1] ""
-"%(count)d inverter istasyonundan %(working)d tanesi ve %(panels)s panel gücü"
-" devrede"
 
 msgid "15-minute values"
 msgstr "15 dakikalık değerler"
@@ -108,16 +68,8 @@ msgstr "15 dakikalık değerler"
 msgid "A supported reminder language is required."
 msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
 
-#, python-format
-msgid "Apart from the recorded full outage: %(state)s"
-msgstr "Kayıtlı tam kesinti dışında: %(state)s"
-
-msgid "Approved at"
-msgstr "Onay zamanı"
-
-#, python-format
-msgid "Assumes: %(state)s"
-msgstr "Varsayım: %(state)s"
+msgid "Choose who receives the forecast email and when."
+msgstr "Tahmin e-postasının alıcılarını ve saatlerini belirleyin."
 
 msgid "Correct the details and send the plant for approval again."
 msgstr "İstenen bilgileri düzeltip santrali yeniden onaya gönderin."
@@ -148,21 +100,11 @@ msgstr "Günün bir bölümünde veri eksik, bu yüzden günlük toplam verilmed
 msgid "Date"
 msgstr "Tarih"
 
-msgid "Decided at"
-msgstr "Karar zamanı"
-
 msgid "Deleted at"
 msgstr "Silindiği zaman"
 
 msgid "Deleted permanently at"
 msgstr "Kalıcı olarak silineceği zaman"
-
-msgid ""
-"Email about the workspace %(workspace)s, sent to the people with a role in "
-"it."
-msgstr ""
-"%(workspace)s çalışma alanıyla ilgili e-posta; bu çalışma alanında rolü olan"
-" kişilere gönderilir."
 
 msgid "Estimated actuals"
 msgstr "Gerçekleşen tahmini"
@@ -174,20 +116,11 @@ msgstr "Tahmin"
 msgid "Forecast (%(unit)s)"
 msgstr "Tahmin (%(unit)s)"
 
-msgid "Forecast data"
-msgstr "Tahmin verisi"
+msgid "Forecast could not be prepared"
+msgstr "Tahmin hazırlanamadı"
 
-#, python-format
-msgid "Forecast data: %(time)s (%(offset)s)"
-msgstr "Tahmin verisi: %(time)s (%(offset)s)"
-
-#, python-format
-msgid ""
-"Forecast email of %(plant)s in %(workspace)s. The workspace's administrators"
-" manage who receives it."
-msgstr ""
-"%(workspace)s çalışma alanındaki %(plant)s santralinin tahmin e-postası. "
-"Alıcıları çalışma alanı yöneticileri belirler."
+msgid "Forecasts and forecast emails for the plant are stopped."
+msgstr "Santralin tahminleri ve tahmin e-postaları durduruldu."
 
 msgid "From"
 msgstr "Başlangıç"
@@ -195,36 +128,19 @@ msgstr "Başlangıç"
 msgid "Generation forecast"
 msgstr "Üretim tahmini"
 
-msgid "Generation forecast · Pyracast"
-msgstr "Üretim tahmini · Pyracast"
-
-#, python-format
-msgid "History from: %(first)s"
-msgstr "Geçmiş başlangıcı: %(first)s"
-
-#, python-format
-msgid "History used: %(first)s – %(last)s"
-msgstr "Kullanılan geçmiş: %(first)s – %(last)s"
-
-msgid "Hourly and 15-minute values are in the attached Excel file."
-msgstr "Saatlik ve 15 dakikalık değerler ekteki Excel dosyasındadır."
+msgid "Hour"
+msgstr "Saat"
 
 msgid "Hourly values"
 msgstr "Saatlik değerler"
-
-msgid "Hourly values are in the attached Excel file."
-msgstr "Saatlik değerler ekteki Excel dosyasındadır."
 
 #, python-format
 msgid "Includes the recorded full outage. Without it: %(energy)s."
 msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
 
 #, python-format
-msgid "Meter point: %(basis)s"
-msgstr "Ölçüm noktası: %(basis)s"
-
-msgid "Newer forecast data was not available."
-msgstr "Daha yeni tahmin verisi alınamadı."
+msgid "Last update: %(time)s"
+msgstr "Son güncelleme: %(time)s"
 
 msgid "No forecast data for this day."
 msgstr "Bu gün için tahmin verisi yok."
@@ -247,21 +163,6 @@ msgstr "Geri dönüşüm kutusunu aç"
 msgid "Open workspace"
 msgstr "Çalışma alanını aç"
 
-#, python-format
-msgid "Panel capacity in service is recorded as %(panels)s since %(day)s"
-msgstr ""
-"%(day)s tarihinden beri devredeki panel gücü %(panels)s olarak kayıtlı"
-
-#, python-format
-msgid "Panel capacity: %(panels)s"
-msgstr "Panel gücü: %(panels)s"
-
-msgid "Pyracast approved the plant."
-msgstr "Pyracast santrali onayladı."
-
-msgid "Pyracast did not approve the plant."
-msgstr "Pyracast santrali onaylamadı."
-
 msgid ""
 "Pyracast handed the workspace administrator role over to another member. You"
 " are now a member of the workspace."
@@ -277,30 +178,39 @@ msgstr ""
 "çekti. Üyeleri kontrol edip gerekirse yeniden davet edin."
 
 msgid ""
-"Pyracast suspended the plant. Forecasts and forecast emails for it are "
-"stopped."
-msgstr ""
-"Pyracast santrali askıya aldı. Santralin tahminleri ve tahmin e-postaları "
-"durduruldu."
-
-msgid ""
 "Restore the plant before then to keep it with its forecasts and history."
 msgstr ""
 "Santrali tahminleri ve geçmişiyle birlikte saklamak için bu zamandan önce "
 "geri yükleyin."
 
-msgid "Suspended at"
-msgstr "Askıya alma zamanı"
+#, python-format
+msgid "Sent late (due at %(time)s)."
+msgstr "Geç gönderildi (planlanan saat %(time)s)."
+
+msgid "Set up the forecast email"
+msgstr "Tahmin e-postasını ayarla"
+
+#, python-format
+msgid ""
+"Since %(day)s, %(state)s counted. %(expected_day)s was given as the expected"
+" return. Is it back in service?"
+msgstr ""
+"%(day)s itibarıyla %(state)s sayılıyor. %(expected_day)s dönüş günü olarak "
+"girilmişti. Yeniden devrede mi?"
+
+#, python-format
+msgid "Since %(day)s, %(state)s counted. Still so?"
+msgstr "%(day)s itibarıyla %(state)s sayılıyor. Hâlâ böyle mi?"
 
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
+msgid "The forecast could not be updated."
+msgstr "Tahmin güncellenemedi."
+
 #, python-format
-msgid ""
-"The forecast for %(date)s could not be prepared. This email contains no "
-"figures."
-msgstr ""
-"%(date)s için üretim tahmini hazırlanamadı. Bu e-postada rakam yoktur."
+msgid "The forecast for %(date)s could not be prepared."
+msgstr "%(date)s için üretim tahmini hazırlanamadı."
 
 msgid "The plant is in the recycle bin."
 msgstr "Santral geri dönüşüm kutusunda."
@@ -308,15 +218,15 @@ msgstr "Santral geri dönüşüm kutusunda."
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 
-#, python-format
-msgid "This email was due at %(time)s (%(offset)s)."
-msgstr "Bu e-postanın planlanan gönderim saati %(time)s (%(offset)s) idi."
+msgid "The workspace administrators choose who receives this email."
+msgstr "Alıcıları çalışma alanı yöneticileri belirler."
 
 msgid "This plant allows at most %(limit)s delivery times a day."
 msgstr "Bu santral günde en fazla %(limit)s gönderim saatine izin verir."
 
-msgid "Time zone"
-msgstr "Saat dilimi"
+#, python-format
+msgid "Times in %(offset)s"
+msgstr "Saatler %(offset)s"
 
 msgid "To"
 msgstr "Bitiş"
@@ -327,11 +237,15 @@ msgstr "Bugün"
 msgid "Tomorrow"
 msgstr "Yarın"
 
-msgid "Unit"
-msgstr "Birim"
+msgid "Tomorrow's forecast is incomplete"
+msgstr "Yarının tahmini eksik"
 
-msgid "Update outages in Pyracast"
-msgstr "Kesintileri Pyracast'te güncelle"
+#, python-format
+msgid "Tomorrow: %(value)s %(unit)s"
+msgstr "Yarın: %(value)s %(unit)s"
+
+msgid "Update outages"
+msgstr "Kesintileri güncelle"
 
 msgctxt "forecast mail update"
 msgid "Updating"
@@ -372,21 +286,3 @@ msgstr "j F, H:i"
 msgctxt "forecast mail sentence day"
 msgid "l j F Y"
 msgstr "j F Y l"
-
-#, python-format
-msgid ""
-"whole plant in service (%(count)d inverter station, %(panels)s of panel "
-"capacity)"
-msgid_plural ""
-"whole plant in service (%(count)d inverter stations, %(panels)s of panel "
-"capacity)"
-msgstr[0] ""
-"santralin tamamı devrede (%(count)d inverter istasyonu, %(panels)s panel "
-"gücü)"
-msgstr[1] ""
-"santralin tamamı devrede (%(count)d inverter istasyonu, %(panels)s panel "
-"gücü)"
-
-#, python-format
-msgid "whole plant in service (%(panels)s of panel capacity)"
-msgstr "santralin tamamı devrede (%(panels)s panel gücü)"

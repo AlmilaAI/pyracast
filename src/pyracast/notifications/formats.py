@@ -9,7 +9,7 @@ from django.utils.translation import pgettext
 from openpyxl.compat import safe_string
 
 from pyracast.plants.display_units import round_energy_decimal
-from pyracast.plants.report_identity import ReportIdentity, export_stem
+from pyracast.plants.report_identity import MailIdentity, mail_export_stem
 
 
 def day_text(day: date) -> str:
@@ -74,6 +74,6 @@ def with_edition(subject: str, edition: str | None) -> str:
     return _("%(subject)s (%(clock)s edition)") % {"subject": subject, "clock": edition}
 
 
-def file_name(plant: ReportIdentity, day: date, edition: str | None) -> str:
+def file_name(plant: MailIdentity, day: date, edition: str | None) -> str:
     clock = f"-{edition.replace(':', '')}" if edition else ""
-    return f"{export_stem(plant)}-{day.isoformat()}{clock}.xlsx"
+    return f"{mail_export_stem(plant)}-{day.isoformat()}{clock}.xlsx"

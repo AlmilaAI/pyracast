@@ -15,7 +15,6 @@ from pyracast.notifications.formats import (
     energy_number,
     file_name,
     long_day,
-    moment_text,
     subject_day,
     utc_offset,
     with_edition,
@@ -27,14 +26,14 @@ from pyracast.notifications.presentation import (
     ForecastReport,
     ReportDay,
     figure,
+    interval_value,
     present_report,
-    quarter_days,
 )
 from pyracast.notifications.report_notes import (
     NBSP,
-    day_notes,
     panels_text,
     since_day_text,
+    stale_notice,
     update_status_line,
 )
 from pyracast.notifications.workbook import build_workbook
@@ -75,9 +74,7 @@ def no_forecast_subject(plant: MailIdentity, day: date, edition: str | None) -> 
 
 
 def no_forecast_sentence(day: date) -> str:
-    return _("The forecast for %(date)s could not be prepared. This email contains no figures.") % {
-        "date": long_day(day)
-    }
+    return _("The forecast for %(date)s could not be prepared.") % {"date": long_day(day)}
 
 
 def _subject(report: ForecastReport, shown: Figure, edition: str | None) -> str:
@@ -115,32 +112,30 @@ def _gap(shown: Figure) -> str:
 
 
 def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
-    day = since_day_text(prompt.since)
     if prompt.effect == OutageEffect.STATIONS_OUT and prompt.stations_out_count is not None:
         return ngettext(
-            "%(count)d inverter station out since %(day)s",
-            "%(count)d inverter stations out since %(day)s",
+            "%(count)d inverter station out",
+            "%(count)d inverter stations out",
             prompt.stations_out_count,
-        ) % {"count": prompt.stations_out_count, "day": day}
+        ) % {"count": prompt.stations_out_count}
     if prompt.effect == OutageEffect.REDUCED_CAPACITY and prompt.panels_mwp is not None:
-        return _("Panel capacity in service is recorded as %(panels)s since %(day)s") % {
-            "panels": panels_text(prompt.panels_mwp, units),
-            "day": day,
+        return _("%(panels)s of panel capacity in service") % {
+            "panels": panels_text(prompt.panels_mwp, units)
         }
     raise ValueError("Invalid open-loss prompt.")
 
 
 def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
+    day = since_day_text(prompt.since)
     state = _loss_state(prompt, units)
     if prompt.question == OpenLossQuestionKind.EXPECTED_RETURN:
         if prompt.expected_return_on is None:
             raise ValueError("Invalid expected-return open-loss prompt.")
         return _(
-            "%(state)s. %(expected_day)s was given as the expected return. Is it back in service?"
-        ) % {"state": state, "expected_day": since_day_text(prompt.expected_return_on)}
-    if prompt.effect == OutageEffect.STATIONS_OUT:
-        return _("%(state)s. Still out?") % {"state": state}
-    return _("%(state)s. Still so?") % {"state": state}
+            "Since %(day)s, %(state)s counted. %(expected_day)s was given as the expected "
+            "return. Is it back in service?"
+        ) % {"day": day, "state": state, "expected_day": since_day_text(prompt.expected_return_on)}
+    return _("Since %(day)s, %(state)s counted. Still so?") % {"day": day, "state": state}
 
 
 def _loss_prompt(
@@ -150,7 +145,7 @@ def _loss_prompt(
     return {
         "loss_lines": lines,
         "text_loss_lines": [line.replace(NBSP, " ") for line in lines],
-        "outages_label": _("Update outages in Pyracast"),
+        "outages_label": _("Update outages"),
         "outages_url": mail.outages_url,
     }
 
@@ -169,6 +164,34 @@ def format_open_loss_prompt(
     return _loss_prompt(prompts, units, mail)
 
 
+def _hourly_rows(
+    day: ReportDay, shown: Figure, units: DisplayUnits, timezone: str
+) -> list[tuple[str, str]]:
+    zone = ZoneInfo(timezone)
+    entries: list[tuple[datetime, str]] = []
+    for item in day.intervals:
+        value = interval_value(item, shown)
+        if value is None or (units.round_hourly(value) or 0) <= 0:
+            continue
+        entries.append(
+            (
+                item.start.astimezone(zone),
+                energy_number(value, scale=units.scale, decimals=units.hourly_decimals),
+            )
+        )
+    clocks = [local.strftime("%H:%M") for local, _ in entries]
+    duplicate_clocks = len(set(clocks)) != len(clocks)
+    return [
+        (
+            f"{local.strftime('%H:%M')} ({utc_offset(local)})"
+            if duplicate_clocks
+            else local.strftime("%H:%M"),
+            formatted,
+        )
+        for local, formatted in entries
+    ]
+
+
 def _day(
     day: ReportDay,
     word: str,
@@ -176,13 +199,11 @@ def _day(
     *,
     timezone: str,
     today: date,
+    include_hours: bool = False,
 ) -> dict[str, object]:
     shown = figure(day)
     notes = _notes(shown, units, NBSP)
     text_notes = _notes(shown, units, " ")
-    for line in day_notes(day, units):
-        notes.append(line)
-        text_notes.append(line.replace(NBSP, " "))
     status_line = update_status_line(day, timezone=timezone, today=today)
     if status_line:
         notes.append(status_line)
@@ -196,17 +217,16 @@ def _day(
         "gap": "" if shown.value is not None else _gap(shown),
         "notes": notes,
         "text_notes": text_notes,
+        "hours": _hourly_rows(day, shown, units, timezone) if include_hours else [],
     }
 
 
-def _data_line(slot_at: datetime | None, timezone: str) -> str:
-    if slot_at is None:
-        return ""
-    local = slot_at.astimezone(ZoneInfo(timezone))
-    return _("Forecast data: %(time)s (%(offset)s)") % {
-        "time": moment_text(local),
-        "offset": utc_offset(local),
-    }
+def _preheader(shown: Figure, value: str, unit: str) -> str:
+    if value:
+        return _("Tomorrow: %(value)s %(unit)s") % {"value": value, "unit": unit}
+    if shown.gap == "incomplete":
+        return _("Tomorrow's forecast is incomplete")
+    return _("Forecast could not be prepared")
 
 
 def render_no_forecast(
@@ -229,6 +249,7 @@ def render_no_forecast(
     context = {
         **resolved_loss_prompt,
         "subject": resolved_subject,
+        "preheader": _("Forecast could not be prepared"),
         "heading": text_heading(label),
         "workspace": workspace_line(plant),
         "kind": _("Generation forecast"),
@@ -267,17 +288,28 @@ def _render_report_bodies(
             ),
             True,
         )
+    tomorrow_shown = figure(tomorrow)
     resolved_subject = (
-        _subject(report, figure(tomorrow), mail.edition) if subject is None else subject
+        _subject(report, tomorrow_shown, mail.edition) if subject is None else subject
     )
-    shared_slot = report.shared_slot_at
     days = [
-        {
-            **_day(day, label, report.display_units, timezone=report.timezone, today=today.day),
-            "data_line": _data_line(day.slot_at, report.timezone) if shared_slot is None else "",
-        }
-        for day, label in ((tomorrow, _("Tomorrow")), (today, _("Today")))
+        _day(
+            tomorrow,
+            _("Tomorrow"),
+            report.display_units,
+            timezone=report.timezone,
+            today=today.day,
+            include_hours=True,
+        ),
+        _day(
+            today,
+            _("Today"),
+            report.display_units,
+            timezone=report.timezone,
+            today=today.day,
+        ),
     ]
+    stale, stale_time = stale_notice(report)
     label = report.mail_plant()
     resolved_loss_prompt = (
         _loss_prompt(report.open_losses, report.display_units, mail)
@@ -287,19 +319,16 @@ def _render_report_bodies(
     template_context = {
         **resolved_loss_prompt,
         "subject": resolved_subject,
+        "preheader": _preheader(tomorrow_shown, str(days[0]["value"]), report.unit),
         "heading": text_heading(label),
         "workspace": workspace_line(report),
         "kind": _("Generation forecast"),
         "plant": label,
         "days": days,
+        "hour_label": _("Hour"),
         "unit": report.unit,
-        "stale": _("Newer forecast data was not available.") if report.stale else "",
-        "data_line": _data_line(shared_slot, report.timezone),
-        "attachment_line": (
-            _("Hourly and 15-minute values are in the attached Excel file.")
-            if quarter_days(report)
-            else _("Hourly values are in the attached Excel file.")
-        ),
+        "stale": stale,
+        "stale_time": stale_time,
         "due_line": mail.due_line,
         "action_label": _("Open forecast in Pyracast"),
         "url": forecast_day_url(mail.plant_url, tomorrow.day),

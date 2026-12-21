@@ -187,9 +187,6 @@ test("lost administrator access refreshes workspace role and removes write contr
         .getByRole("button", { name: "Remove from workspace", exact: true })
         .click();
     await expect(
-        page.locator(".workspace-readonly", { hasText: /^Member$/ }),
-    ).toBeVisible();
-    await expect(
         page.getByRole("button", { name: "Members", exact: true }),
     ).toHaveCount(0);
     await expect(
@@ -223,7 +220,9 @@ test("switching to a viewer workspace on Members shows Plants as current", async
         .getByRole("navigation")
         .getByRole("button", { name: "Plants", exact: true });
     await expect(overview).toHaveAttribute("aria-current", "page");
-    await expect(page.locator(".topbar strong")).toHaveText("Plants");
+    await expect(
+        page.getByRole("heading", { name: "Plants", level: 1 }),
+    ).toBeVisible();
 });
 
 test("switching workspace discards a pending confirmation and uses the new tenant URL", async ({
