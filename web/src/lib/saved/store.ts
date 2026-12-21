@@ -41,6 +41,7 @@ export type HeldPlant = PlantKey & {
     attemptedAt: number | null;
     refreshedAt: number | null;
     displayUnits?: DisplayUnits;
+    forecastInterval?: number;
 };
 type Held = { retryAt: number | null; plants: HeldPlant[] };
 type Listed = {
@@ -714,6 +715,7 @@ export async function writeDays(
     attemptedAt: number,
     answer: DaysAnswer,
     limit: Deadline,
+    forecastInterval?: number,
 ) {
     const read = { done: false };
     const outcome = await transact(
@@ -734,6 +736,9 @@ export async function writeDays(
                     readOn: answer.today,
                     timezone: answer.timezone,
                     displayUnits: answer.display_units,
+                    ...(forecastInterval !== undefined && {
+                        forecastInterval,
+                    }),
                 });
                 read.done = true;
             }),

@@ -133,9 +133,12 @@ export function mountRefresh(context: RefreshContext): () => void {
                 now - attemptedAt < attemptGapMs
             )
                 return false;
+            const knownInterval = seenInterval.get(idOf(plant));
             if (
                 refreshedAt === null ||
-                !hasValidDisplayUnits(plant.displayUnits)
+                !hasValidDisplayUnits(plant.displayUnits) ||
+                (knownInterval !== undefined &&
+                    plant.forecastInterval !== knownInterval)
             )
                 return true;
             const onScreen = samePlant(plant, screen);
@@ -252,7 +255,14 @@ export function mountRefresh(context: RefreshContext): () => void {
         )
             return "go on";
         await call((saved, limit) =>
-            saved.writeDays(owner, plant, attemptedAt, answer, limit),
+            saved.writeDays(
+                owner,
+                plant,
+                attemptedAt,
+                answer,
+                limit,
+                startedInterval,
+            ),
         );
         return "go on";
     };

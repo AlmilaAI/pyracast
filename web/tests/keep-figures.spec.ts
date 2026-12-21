@@ -1620,6 +1620,55 @@ test("changed forecast_interval_minutes in /sites/ schedules a saved-pages refre
     await supplyRegistration(page);
     await signedIn(page);
     let intervalMinutes: 15 | 60 = 60;
+    const servedIntervals: (15 | 60)[] = [];
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        const snapshot = intervalMinutes;
+        servedIntervals.push(snapshot);
+        return route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    plant: {
+                        ...plant,
+                        forecast_interval_minutes: snapshot,
+                    },
+                    reminder: null,
+                },
+            ]),
+        });
+    });
+    const requests = await serveDays(page);
+    await page.goto("/app/w/1/plants/11/settings/");
+    await expect(plantHeading(page)).toBeVisible();
+    await expect
+        .poll(async () => (await readHeld(page)).plants[0]?.openedAt)
+        .toBeGreaterThan(readAt);
+    await expect.poll(() => refreshIdle(page)).toBe(true);
+    // 6 min < 15 min on-screen refresh window -> no /days/ read yet.
+    await page.clock.fastForward(minute);
+    expect(requests).toHaveLength(0);
+
+    // /sites/ now reports 15-minute forecast interval on next poll -> schedules /days/ refresh.
+    intervalMinutes = 15;
+    await page.clock.fastForward(2 * minute);
+    await expect.poll(() => servedIntervals.includes(15)).toBe(true);
+    await expect.poll(() => requests.length).toBe(1);
+});
+
+test("a saved-figures refresh that mounts after forecast_interval_minutes changed refreshes the held plant", async ({
+    page,
+}) => {
+    const readAt = instant.getTime() - 6 * minute;
+    await heldCopy(page, [
+        heldPlantOf({
+            openedAt: readAt,
+            refreshedAt: readAt,
+            attemptedAt: readAt,
+            forecastInterval: 60,
+        }),
+    ]);
+    await supplyRegistration(page, { late: true });
+    await signedIn(page);
     await page.route("**/api/tenants/1/sites/", (route) =>
         route.fulfill({
             json: paged([
@@ -1627,7 +1676,7 @@ test("changed forecast_interval_minutes in /sites/ schedules a saved-pages refre
                     ...region,
                     plant: {
                         ...plant,
-                        forecast_interval_minutes: intervalMinutes,
+                        forecast_interval_minutes: 15,
                     },
                     reminder: null,
                 },
@@ -1637,14 +1686,20 @@ test("changed forecast_interval_minutes in /sites/ schedules a saved-pages refre
     const requests = await serveDays(page);
     await page.goto("/app/w/1/plants/11/settings/");
     await expect(plantHeading(page)).toBeVisible();
-    // 6 min < 15 min on-screen refresh window -> no /days/ read yet.
-    await page.clock.fastForward(minute);
-    expect(requests).toHaveLength(0);
+    await expect(page.getByLabel("Forecast interval")).toHaveValue("15");
 
-    // /sites/ now reports 15-minute forecast interval on next poll -> schedules /days/ refresh.
-    intervalMinutes = 15;
-    await page.clock.fastForward(2 * minute);
+    // Mount the saved-figures refresh only after /sites/ already carries 15-minute interval.
+    await page.evaluate(() =>
+        (Reflect.get(window, "completeRegistration") as () => void)(),
+    );
     await expect.poll(() => requests.length).toBe(1);
+    await expect.poll(() => refreshIdle(page)).toBe(true);
+    expect((await readHeld(page)).plants[0]?.forecastInterval).toBe(15);
+
+    // Once the held copy records 15 minutes, no second /days/ read runs within the age window.
+    await page.clock.fastForward(6 * minute);
+    await expect.poll(() => refreshIdle(page)).toBe(true);
+    expect(requests).toHaveLength(1);
 });
 
 test("a /days/ response started before a /sites/ forecast_interval_minutes change is discarded instead of written", async ({

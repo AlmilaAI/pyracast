@@ -1,9 +1,16 @@
 "use client";
+import { notifyManager, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, type ReactNode } from "react";
-import { cadence, useApiList, useRefresh } from "@/lib/api/query";
+import {
+    Suspense,
+    useCallback,
+    useSyncExternalStore,
+    type ReactNode,
+} from "react";
+import { keys } from "@/lib/api/keys";
+import { cadence, useApiList, useOwner, useRefresh } from "@/lib/api/query";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { isPlantSection, plantAddress, routes } from "@/lib/routes";
@@ -39,10 +46,45 @@ export function PlantSite({
         ? params.section
         : "forecast";
     const address = plantAddress(section, useSearchParams());
+    const client = useQueryClient();
+    const owner = useOwner();
     const sites = useApiList(
         "/api/tenants/{tenant_id}/sites/",
         { path: { tenant_id: tenant.id } },
         { poll: cadence.background },
+    );
+    const subscribeSitesUpdates = useCallback(
+        (onStoreChange: () => void) => {
+            const sitesKey = keys.request(
+                owner,
+                "/api/tenants/{tenant_id}/sites/",
+                { path: { tenant_id: tenant.id } },
+            );
+            const notify = notifyManager.batchCalls(onStoreChange);
+            return client.getQueryCache().subscribe((event) => {
+                if (
+                    event.type === "updated" &&
+                    event.action.type === "success" &&
+                    event.query ===
+                        client
+                            .getQueryCache()
+                            .find({ queryKey: sitesKey, exact: true })
+                )
+                    notify();
+            });
+        },
+        [client, owner, tenant.id],
+    );
+    const readSitesUpdates = () =>
+        client.getQueryState(
+            keys.request(owner, "/api/tenants/{tenant_id}/sites/", {
+                path: { tenant_id: tenant.id },
+            }),
+        )?.dataUpdateCount ?? 0;
+    const sitesUpdates = useSyncExternalStore(
+        subscribeSitesUpdates,
+        readSitesUpdates,
+        () => 0,
     );
     const site = sites.data?.results.find((row) => row.id === siteId);
     const back = () => navigate(routes.portfolio(tenant.id));
@@ -53,6 +95,7 @@ export function PlantSite({
                 <PlantWorkspace
                     key={site.plant.id}
                     plant={site.plant}
+                    sitesUpdates={sitesUpdates}
                     scope={{
                         tenant_id: tenant.id,
                         region_id: site.id,

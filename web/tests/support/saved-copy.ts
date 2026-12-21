@@ -40,6 +40,7 @@ const heldPlant = {
     attemptedAt: instant.getTime() - dayMs,
     refreshedAt: instant.getTime() - dayMs,
     displayUnits: defaultDisplayUnits,
+    forecastInterval: 60,
 };
 
 export const heldDays = [
