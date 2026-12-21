@@ -28,7 +28,7 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.presentation import open_loss_prompts, report_summary
-from pyracast.notifications.reminder_notice import due_line, reminder_footer_for
+from pyracast.notifications.reminder_notice import due_line, reminder_footer
 from pyracast.notifications.reminder_slot import (
     method_waiting,
     published_days,
@@ -498,10 +498,7 @@ def _refresh_open_losses(
                 report_context=updated_context,
                 stale=delivery.forecast_kind == PreparedMessageKind.SAVED_COMPLETE,
                 mail=ForecastMail(
-                    footer=reminder_footer_for(
-                        cast(str, updated_context["workspace_name"]),
-                        cast(str, updated_context["plant_name"]),
-                    ),
+                    footer=reminder_footer(),
                     plant_url=plant_url(region),
                     outages_url=outages_url(region),
                     edition=None,

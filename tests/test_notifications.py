@@ -103,7 +103,10 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
         total = sheet.cell(row, 3)
         assert total.value is None
     assert (
-        sheet["A12"].value
+        sheet["A9"].value == "Wed 11 Nov 2026: data is missing for part of the day; no daily total."
+    )
+    assert (
+        sheet["A10"].value
         == "Tue 10 Nov 2026: data is missing for part of the day; no daily total."
     )
     assert len(message.alternatives) == len(message.attachments) == 1
@@ -456,7 +459,7 @@ def test_stale_source_and_missed_schedule_are_visible(monkeypatch: pytest.Monkey
     ids = enqueue_due(SLOT)
     delivered = process_notification(ids[0], SLOT)
     assert delivered
-    assert "Newer forecast data was not available." in mail.outbox[0].body
+    assert "The forecast could not be updated." in mail.outbox[0].body
     next_slot = SLOT + timedelta(days=1)
     missed_ids = enqueue_due(local_day_bounds(TOMORROW, "Europe/Istanbul")[1])
     missed = NotificationDelivery.objects.get(pk=missed_ids[-1])
@@ -1467,7 +1470,7 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
     assert len(mail.outbox) == 1
     msg_15 = cast(EmailMultiAlternatives, mail.outbox[0])
     assert_matches_prepared(msg_15, prepared_15)
-    assert "Hourly and 15-minute values are in the attached Excel file." in msg_15.body
+    assert "attached Excel" not in msg_15.body
     sheet_15 = attached_sheet(msg_15)
     assert any(cell.value == "15-minute values" for cell in sheet_15["A"])
 
@@ -1507,7 +1510,7 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
     assert len(mail.outbox) == 1
     msg_60 = cast(EmailMultiAlternatives, mail.outbox[0])
     assert_matches_prepared(msg_60, prepared_60)
-    assert "Hourly values are in the attached Excel file." in msg_60.body
+    assert "attached Excel" not in msg_60.body
     sheet_60 = attached_sheet(msg_60)
     assert not any(cell.value == "15-minute values" for cell in sheet_60["A"])
 
@@ -1530,4 +1533,5 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
     delivery_overdue.refresh_from_db()
     assert delivery_overdue.prepared_message is not None
     assert delivery_overdue.prepared_message["report_context"]["resolution_minutes"] == 15
-    assert "Hourly and 15-minute values are in the attached Excel file." in mail.outbox[0].body
+    assert "attached Excel" not in mail.outbox[0].body
+    assert any(cell.value == "15-minute values" for cell in attached_sheet(mail.outbox[0])["A"])

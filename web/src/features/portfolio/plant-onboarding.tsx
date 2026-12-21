@@ -249,11 +249,7 @@ export function PlantOnboarding({
     const deadlineId = useId();
     const dashboard = useTranslations("Dashboard");
     const bin = useTranslations("RecycleBin");
-    const { regions, workspace, plantLabel } = useTrash(
-        tenant,
-        !existing,
-        false,
-    );
+    const { regions, plantLabel } = useTrash(tenant, !existing, false);
     const config = useTranslations("PlantConfiguration");
     const coord = useTranslations("CoordinateField");
     const decision = useTranslations("PlantWorkspace");
@@ -1193,15 +1189,12 @@ export function PlantOnboarding({
                 >
                     <BinEntry
                         plant={offer.label}
-                        workspace={workspace}
                         deadline={offer.row.purge_after}
                         headingId={offerHeadingId}
                         deadlineId={deadlineId}
                     />
                     {!offer.row.restore_blocker && <p>{bin("restoreHelp")}</p>}
-                    {offer.others > 0 && (
-                        <p>{t("inBinMore", { count: offer.others })}</p>
-                    )}
+                    {offer.others > 0 && <p>{t("inBinMore")}</p>}
                     {offer.kind === "failed" && (
                         <Notice error focus={!!offer.row.restore_blocker}>
                             {offer.row.restore_blocker

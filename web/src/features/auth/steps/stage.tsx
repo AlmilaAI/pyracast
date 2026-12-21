@@ -12,7 +12,7 @@ export function StageGuide({ mode, address }: { mode: Mode; address: string }) {
         forgot: t("forgot"),
         verify: address ? t("verify", { address }) : t("verifyUnknown"),
         reset: address ? t("reset", { address }) : t("resetUnknown"),
-        mfa: t("mfa"),
+        mfa: null,
         socialSignup: social("signupHint"),
     }[mode];
     return text ? <p>{text}</p> : null;

@@ -162,9 +162,81 @@ export function formatDate(
     locale: string,
     value: Instant,
     timeZone: string,
+    month?: "short" | "long",
 ): string {
     const date = instant(value);
-    return date ? calendarDate(locale, date, timeZone) : MISSING;
+    return date ? calendarDate(locale, date, timeZone, month) : MISSING;
+}
+
+export function formatShortDate(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    today?: string,
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    const referenceDay = today ?? plantDay(timeZone);
+    const { year } = wallClock(date, timeZone);
+    return calendarDate(
+        locale,
+        date,
+        timeZone,
+        undefined,
+        String(year) !== referenceDay.slice(0, 4),
+    );
+}
+
+export function formatShortTime(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    today?: string,
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    return `${formatShortDate(locale, date, timeZone, today)}, ${clockOf(date, timeZone)}`;
+}
+
+export function formatShortZonedTime(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    today?: string,
+): string {
+    const date = instant(value);
+    return date
+        ? zoned(formatShortTime(locale, date, timeZone, today), date, timeZone)
+        : MISSING;
+}
+
+function turkishClockDative(clock: string): string {
+    const [hourText, minuteText] = clock.split(":");
+    const hour = Number(hourText);
+    const minute = Number(minuteText);
+    const spoken = minute === 0 ? hour : minute;
+    if (spoken === 0) return "'a";
+    const ones = spoken % 10;
+    if (ones === 0) return spoken === 20 || spoken === 50 ? "'ye" : "'a";
+    if (ones === 2 || ones === 7) return "'ye";
+    if (ones === 6) return "'ya";
+    if (ones === 9) return "'a";
+    return "'e";
+}
+
+export function formatRestoreDeadline(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    today?: string,
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    const shortDate = formatShortDate(locale, date, timeZone, today);
+    const clock = clockOf(date, timeZone);
+    if (new Intl.Locale(locale).language === "tr")
+        return `${shortDate} ${clock}${turkishClockDative(clock)}`;
+    return `${shortDate}, ${clock}`;
 }
 
 export function formatClock(value: Instant, timeZone: string): string {
@@ -213,6 +285,66 @@ export function formatZonedTime(
 export function formatZonedClock(value: Instant, timeZone: string): string {
     const date = instant(value);
     return date ? zoned(clockOf(date, timeZone), date, timeZone) : MISSING;
+}
+
+export function zoneDiffersFrom(
+    timeZone: string,
+    otherZone: string,
+    at: Date = new Date(),
+): boolean {
+    return zoneLabel(timeZone, at) !== zoneLabel(otherZone, at);
+}
+
+export function daysZoneDiffers(
+    timeZone: string,
+    otherZone: string,
+    days?: PlantDays,
+): boolean {
+    return days
+        ? daysZoneLabel(timeZone, days) !== daysZoneLabel(otherZone, days)
+        : zoneDiffersFrom(timeZone, otherZone);
+}
+
+export function formatPlantTime(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    viewerZone: string = deviceZone(),
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    const text = formatTime(locale, date, timeZone);
+    return zoneDiffersFrom(timeZone, viewerZone, date)
+        ? zoned(text, date, timeZone)
+        : text;
+}
+
+export function formatShortPlantTime(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    viewerZone: string = deviceZone(),
+    today?: string,
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    const text = formatShortTime(locale, date, timeZone, today);
+    return zoneDiffersFrom(timeZone, viewerZone, date)
+        ? zoned(text, date, timeZone)
+        : text;
+}
+
+export function formatPlantClock(
+    value: Instant,
+    timeZone: string,
+    viewerZone: string = deviceZone(),
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    const text = clockOf(date, timeZone);
+    return zoneDiffersFrom(timeZone, viewerZone, date)
+        ? zoned(text, date, timeZone)
+        : text;
 }
 
 // ISO 8601 on the plant's wall clock with its UTC offset: the form exports write and the import reads.

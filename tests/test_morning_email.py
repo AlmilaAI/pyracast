@@ -54,7 +54,7 @@ def assert_current(delivery: NotificationDelivery, label: datetime) -> None:
     assert delivery.method_issue.target_date == TOMORROW
     assert delivery.method_issue.slot_at == label
     assert delivery.prepared_message is not None
-    assert "Newer forecast data was not available." not in delivery.prepared_message["body"]
+    assert "The forecast could not be updated." not in delivery.prepared_message["body"]
 
 
 @pytest.mark.parametrize("missing", [False, True])

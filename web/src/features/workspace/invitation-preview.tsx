@@ -78,6 +78,12 @@ export function InvitationDetails({ state }: { state: PreviewState }) {
             />
         );
     const { preview } = state;
+    const meta = [
+        preview.role === "admin"
+            ? t("invitedAs", { role: label("WorkspaceRole", preview.role) })
+            : null,
+        preview.inviter ? t("invitedBy", { inviter: preview.inviter }) : null,
+    ].filter(Boolean);
     return (
         <div className="invitation-details">
             <p>
@@ -85,13 +91,7 @@ export function InvitationDetails({ state }: { state: PreviewState }) {
                     {t("invitedTo", { workspace: preview.workspace })}
                 </strong>
             </p>
-            <p>
-                {t("invitedAs", {
-                    role: label("WorkspaceRole", preview.role),
-                })}
-                {preview.inviter &&
-                    ` · ${t("invitedBy", { inviter: preview.inviter })}`}
-            </p>
+            {meta.length > 0 && <p>{meta.join(" · ")}</p>}
             <p className="field-hint">
                 {t("invitedAddress", {
                     email: preview.email,

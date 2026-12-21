@@ -19,7 +19,7 @@ async function requestReset(page: Page, email: string) {
     await page.getByRole("button", { name: "Send email code" }).click();
     await expect(
         page.getByText(
-            `If an account uses ${email}, Pyracast sends an email code to it. Enter the code and choose a new password.`,
+            `If a code reached ${email}, enter it and choose a new password.`,
             { exact: true },
         ),
     ).toBeVisible();
@@ -64,14 +64,15 @@ test("a new company signs up and verifies its email, leaves and loses a password
     await page.getByLabel("Company name").fill("Browser signup company");
     await page.getByLabel("Email", { exact: true }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Create workspace" }).click();
+    await page
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
+        .click();
     await expect(
         page.getByRole("heading", { name: "Verify your email" }),
     ).toBeVisible();
     await expect(
-        page.getByText(
-            `Check your email at ${email} and enter the email code.`,
-        ),
+        page.getByText(`Enter the code sent to ${email}.`),
     ).toBeVisible();
     await page
         .getByLabel("Email code")

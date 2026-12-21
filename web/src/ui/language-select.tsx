@@ -150,3 +150,24 @@ export function LanguageSelect() {
         </div>
     );
 }
+
+export function LanguageUnavailableNotice() {
+    const t = useTranslations("Language");
+    const locale = useLocale();
+    const chosen = useSessionState().session?.language;
+    const catalogues = useCatalogues();
+    if (
+        !isLanguage(chosen) ||
+        chosen === locale ||
+        catalogues[chosen]?.status !== "failed"
+    )
+        return null;
+    return (
+        <div className="notice error">
+            <p role="alert">{t("unavailable")}</p>
+            <button className="text-button" type="button" onClick={reloadPage}>
+                {t("reload")}
+            </button>
+        </div>
+    );
+}

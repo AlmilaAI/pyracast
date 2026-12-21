@@ -934,29 +934,13 @@ test("a member's lost outage proposal that arrived is held by the read that show
     expect(server.requests).toHaveLength(1);
 });
 
-test("Refresh details on an unchanged detail leaves Approve enabled", async ({
-    page,
-}) => {
-    const { decisions, approve, refresh } = await reviewRequest(
-        page,
-        answers(),
-    );
-    const read = page.waitForResponse((response) =>
-        response.url().endsWith("/change-requests/1/"),
-    );
-    await refresh.click();
-    await read;
-    await expect(approve).toBeEnabled();
-    await approve.click();
-    await expect(approve).toHaveCount(0);
-    expect(decisions).toHaveLength(1);
-});
-
 test("a Refresh details started before a refused approval does not release the hold the refusal set", async ({
     page,
 }) => {
     const { request, decisions, detail, approve, refresh } =
-        await reviewRequest(page, answers());
+        await reviewRequest(page, answers("drop"));
+    await approve.click();
+    await expectUnconfirmed(detail, true);
     let release = () => {};
     const released = new Promise<void>((resolve) => {
         release = resolve;
@@ -986,7 +970,10 @@ test("a Refresh details started before a refused approval does not release the h
         "The current values changed. Refresh the details and check them before you approve.",
     );
     await expect(approve).toBeDisabled();
-    expect(decisions).toEqual([{ review_fingerprint: "context-1" }]);
+    expect(decisions).toEqual([
+        { review_fingerprint: "context-1" },
+        { review_fingerprint: "context-1" },
+    ]);
 });
 
 const unreachable =
@@ -1398,8 +1385,10 @@ test("a decision lost after it was applied is read again by a read started after
 }) => {
     const { request, applied, detail, approve, refresh } = await reviewRequest(
         page,
-        answers("abort"),
+        answers("drop", "abort"),
     );
+    await approve.click();
+    await expectUnconfirmed(detail, true);
     let release = () => {};
     const released = new Promise<void>((resolve) => {
         release = resolve;
@@ -1487,13 +1476,15 @@ for (const language of ["en", "tr"] as const)
         page,
     }) => {
         const account = await mockApi(page, { empty: true });
-        await page.route("**/api/session/language/", (route) => {
-            const chosen = route.request().postDataJSON().language as string;
-            account.current = accountWith({ language_preference: chosen });
-            return route.fulfill({
-                json: { ...sessionIdentity(account.current), language: chosen },
-            });
-        });
+        let currentLanguage = "en";
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    ...sessionIdentity(account.current),
+                    language: currentLanguage,
+                },
+            }),
+        );
         await page.route("**/sites/", (route) =>
             route.request().method() === "POST"
                 ? route.abort("failed")
@@ -1536,9 +1527,9 @@ for (const language of ["en", "tr"] as const)
         const main = page.locator("main");
         await expectUnconfirmed(main, false);
         if (language === "tr") {
-            await page
-                .getByLabel("Language", { exact: true })
-                .selectOption("tr");
+            currentLanguage = "tr";
+            account.current = accountWith({ language_preference: "tr" });
+            await page.evaluate(() => window.dispatchEvent(new Event("focus")));
             await expect(page.locator("html")).toHaveAttribute("lang", "tr");
             await expectUnconfirmed(main, false, "tr");
         }

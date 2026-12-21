@@ -65,14 +65,12 @@ def test_schedule_pins_explicit_language_for_every_recipient_and_defaults_to_eng
         (
             "en",
             "no forecast for Wed 11 Nov",
-            "The forecast for Wednesday 11 November 2026 could not be prepared. This email "
-            "contains no figures.",
+            "The forecast for Wednesday 11 November 2026 could not be prepared.",
         ),
         (
             "tr",
             "11 Kas\u0131m Çarşamba tahmini haz\u0131rlanamad\u0131",
-            "11 Kas\u0131m 2026 Çarşamba için üretim tahmini haz\u0131rlanamad\u0131. Bu "
-            "e-postada rakam yoktur.",
+            "11 Kas\u0131m 2026 Çarşamba için üretim tahmini haz\u0131rlanamad\u0131.",
         ),
     ],
 )
@@ -115,9 +113,11 @@ def test_mail_rendering_restores_the_caller_language_and_preserves_typed_workboo
     assert "Yar\u0131n (11 Kas\u0131m 2026 \u00c7ar\u015famba): 150,00 MWh" in message.body
     sheet = attached_sheet(message)
     assert sheet.title == "Tahmin"
-    assert sheet["A10"].value == datetime(2026, 11, 10)
-    assert sheet["A10"].number_format == "dd.mm.yyyy"
-    assert isinstance(sheet["C10"].value, float)
+    assert sheet["A7"].value == datetime(2026, 11, 11)
+    assert sheet["A7"].number_format == "dd.mm.yyyy"
+    assert sheet["C7"].value == 150
+    assert sheet["A8"].value == datetime(2026, 11, 10)
+    assert isinstance(sheet["C8"].value, float)
 
 
 def test_delivery_language_is_database_constrained() -> None:
@@ -149,10 +149,10 @@ def test_an_old_forecast_shows_its_localized_time_under_the_unavailable_sentence
     delivery.language = "tr"
     prepare_without_wait(delivery, SLOT)
     message = build_message(delivery)
+    expected = f"Tahmin güncellenemedi. Son güncelleme: {9 - days} Kas\u0131m 2026, 16:00"
+    assert expected in message.body
     assert (
-        "Daha yeni tahmin verisi al\u0131namad\u0131.\n"
-        f"Tahmin verisi: {9 - days} Kas\u0131m 2026, 16:00 (UTC+3)\n"
-    ) in message.body
-    assert attached_sheet(message)["A4"].value == (
-        selected.slot_at.astimezone(ZoneInfo(system.region.timezone)).replace(tzinfo=None)
+        selected.slot_at.astimezone(ZoneInfo(system.region.timezone)).strftime("%H:%M") == "16:00"
     )
+    sheet_values = [cell.value for cell in attached_sheet(message)["A"]]
+    assert expected in sheet_values

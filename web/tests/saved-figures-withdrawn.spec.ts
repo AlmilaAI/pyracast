@@ -21,7 +21,7 @@ test.afterEach(async ({ page }) => {
     await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
-const setting = "Open figures without a connection";
+const setting = "Keep the latest figures on this device (open offline)";
 const minute = 60_000;
 const daysPath = /\/api\/tenants\/\d+\/regions\/\d+\/plants\/\d+\/days\/$/;
 

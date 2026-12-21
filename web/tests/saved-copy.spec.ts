@@ -12,7 +12,6 @@ import {
     idleSeconds,
     isMarked,
     markDocument,
-    openInvitations,
     outstandingSessionReads,
     refuseReload,
     secondAccount,
@@ -259,6 +258,7 @@ test("without a database a signed-in start shows the session without loading the
     const ended = { version: 1, plants: 0, days: 0, marks: [signedOutHere] };
     expect(await readCopy(page)).toEqual(ended);
     await signInAs(page, account, secondAccount);
+    await page.getByRole("button", { name: "Account", exact: true }).click();
     await page.getByLabel("Language", { exact: true }).selectOption("tr");
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");
     expect(await readCopy(page)).toEqual(ended);
@@ -1001,12 +1001,18 @@ test("a language chosen on the screens is applied only after the copy is handed 
     await page.goto("/app/w/1/");
     await expect(plants(page)).toBeVisible();
     await expect.poll(writes).toBe(1);
+    await page.getByRole("button", { name: "Account", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Account", level: 1 }),
+    ).toBeVisible();
     const release = await holdCopy(page);
     await pauseClock(page);
     await page.getByLabel("Language", { exact: true }).selectOption("tr");
     await expect.poll(writes).toBe(2);
     expect(await documentLanguage(page)).toBe("en");
-    await expect(plants(page)).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Account", level: 1 }),
+    ).toBeVisible();
     await release();
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");
 });
@@ -1052,14 +1058,40 @@ test("a language chosen on the screens while a workspace change is sent is read 
     await page.goto("/app/w/1/");
     await expect(plants(page)).toBeVisible();
     await expect.poll(writes).toBe(1);
-    const resend = await openInvitations(page);
-    await expect(resend).toBeVisible();
+    await page.getByRole("button", { name: "Account", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Account", level: 1 }),
+    ).toBeVisible();
+    await page.route("**/api/tenants/", (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        return route.fulfill({
+            status: 400,
+            json: errorBody("invalid_request", "Workspace already exists."),
+        });
+    });
+    const workspaceSelect = page.getByRole("combobox", {
+        name: "Workspace",
+        exact: true,
+    });
+    await workspaceSelect.selectOption("new");
+    const dialog = page.getByRole("dialog", { name: "New workspace" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
     const release = await holdCopy(page);
     await pauseClock(page);
     await page.getByLabel("Language", { exact: true }).selectOption("tr");
     await expect.poll(writes).toBe(2);
-    const sent = page.waitForRequest("**/invitations/3/resend/");
-    await resend.click();
+    await workspaceSelect.selectOption("new");
+    await dialog.getByLabel("Workspace name").fill("Second workspace");
+    const sent = page.waitForRequest(
+        (request) =>
+            request.method() === "POST" &&
+            request.url().endsWith("/api/tenants/"),
+    );
+    await dialog
+        .getByRole("button", { name: "Create workspace", exact: true })
+        .click();
     await sent;
     await release();
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");

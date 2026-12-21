@@ -11,6 +11,10 @@ msgstr "%(system)s üzerinde %(browser)s"
 msgid "%(deleted_email)s was removed from your Pyracast account."
 msgstr "%(deleted_email)s adresi Pyracast hesabınızdan kaldırıldı."
 
+#, python-format
+msgid "%(inviter)s invited you to %(workspace)s."
+msgstr "%(inviter)s sizi %(workspace)s çalışma alanına davet etti."
+
 msgid "A %(provider)s account was connected"
 msgstr "Bir %(provider)s hesabı bağlandı"
 
@@ -25,6 +29,9 @@ msgstr "Hesabınızdan bir geçiş anahtarı kaldırıldı"
 
 msgid "A password was set for your account"
 msgstr "Hesabınız için şifre belirlendi"
+
+msgid "Accept invitation"
+msgstr "Daveti kabul et"
 
 msgid "Add a recipient or turn on All members."
 msgstr "Bir alıcı ekleyin veya Tüm üyeler seçeneğini açın."
@@ -93,12 +100,6 @@ msgstr "Bu değişikliği siz yapmadıysanız hesabınızı hemen güvenceye al�
 msgid "If you did not request this, you can ignore this email."
 msgstr "Bu isteği siz yapmadıysanız bu e-postayı yok sayabilirsiniz."
 
-msgid "Invitation expires"
-msgstr "Davetin son geçerlilik zamanı"
-
-msgid "Invited role"
-msgstr "Davet edildiğiniz rol"
-
 msgid "New recovery codes were generated"
 msgstr "Yeni kurtarma kodları oluşturuldu"
 
@@ -123,29 +124,15 @@ msgstr "Pyracast hesabı bulunamadı"
 msgid "Pyracast removed your two-step verification"
 msgstr "Pyracast iki adımlı doğrulamanızı kaldırdı"
 
-msgid "Pyracast workspace invitation"
-msgstr "Pyracast çalışma alanı daveti"
-
 msgctxt "account mail action"
 msgid "Reset password"
 msgstr "Şifreyi sıfırla"
-
-msgid "Review invitation"
-msgstr "Daveti incele"
 
 msgid "Secure your account"
 msgstr "Hesabı güvenceye al"
 
 msgid "Send 1 to 100 values in one change request."
 msgstr "Bir değişiklik talebinde 1 ile 100 arasında değer gönderin."
-
-#, python-format
-msgid ""
-"Sign in or create an account with %(email)s, then verify your email to "
-"accept the invitation."
-msgstr ""
-"%(email)s adresiyle giriş yapın veya hesap oluşturun, ardından daveti kabul "
-"etmek için e-posta adresinizi doğrulayın."
 
 msgid ""
 "Someone tried to create a Pyracast account with %(email)s, which already has"
@@ -223,6 +210,11 @@ msgstr "Bu davet zaten kabul edildi. Listeyi yenileyin."
 msgid "Time"
 msgstr "Zaman"
 
+#, python-format
+msgid "To accept, sign in or create an account with %(email)s."
+msgstr ""
+"Daveti kabul etmek için %(email)s adresiyle giriş yapın veya hesap açın."
+
 msgid ""
 "Too many of your change requests are waiting for approval. Withdraw one or "
 "wait for a decision before sending another."
@@ -240,6 +232,9 @@ msgstr ""
 msgid "Use each send time once."
 msgstr "Her gönderim saatini bir kez kullanın."
 
+msgid "Valid until"
+msgstr "Son geçerlilik"
+
 msgid "Verify the invited email address before accepting."
 msgstr "Daveti kabul etmeden önce davet edilen e-posta adresini doğrulayın."
 
@@ -254,6 +249,10 @@ msgstr "Çalışma alanı yöneticisi rolü alındı"
 
 msgid "Workspace invitation"
 msgstr "Çalışma alanı daveti"
+
+#, python-format
+msgid "You are invited to %(workspace)s"
+msgstr "%(workspace)s çalışma alanına davet edildiniz"
 
 #, python-format
 msgid "You are invited to %(workspace)s."

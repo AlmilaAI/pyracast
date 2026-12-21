@@ -272,8 +272,8 @@ def test_invitation_mail_names_the_offered_role_in_the_requested_language(
     )
     deliver_mail()
     message = mail.outbox[-1]
-    assert message.subject == "Pyracast workspace invitation"
-    assert "Invited role: Workspace administrator\n" in str(message.body)
+    assert message.subject == f"You are invited to {tenant.name}"
+    assert "Role: Workspace administrator\n" in str(message.body)
     invite_workspace_member(
         Platform(platform),
         tenant.pk,
@@ -282,12 +282,12 @@ def test_invitation_mail_names_the_offered_role_in_the_requested_language(
         language="tr",
     )
     deliver_mail()
-    assert "Davet edildiğiniz rol: Çal\u0131şma alan\u0131 yöneticisi\n" in str(
-        mail.outbox[-1].body
-    )
+    assert "Rol: Çal\u0131şma alan\u0131 yöneticisi\n" in str(mail.outbox[-1].body)
     invite_workspace_member(Platform(platform), tenant.pk, "izleyici@example.com")
     deliver_mail()
-    assert "Davet edildiğiniz rol: Üye\n" in str(mail.outbox[-1].body)
+    body = str(mail.outbox[-1].body)
+    assert "Rol:" not in body
+    assert f"{tenant.name} çal\u0131şma alan\u0131na davet edildiniz" == mail.outbox[-1].subject
 
 
 def test_accepting_an_administrator_invitation_records_the_administrator_grant(

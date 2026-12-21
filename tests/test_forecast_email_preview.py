@@ -157,7 +157,7 @@ def test_preview_composes_the_same_mail_to_one_verified_address_without_writes(
     assert preview.subject == expected.subject
     assert preview.body == expected.body
     assert preview.alternatives == expected.alternatives
-    assert attached_sheet(preview)["C11"].value == 150
+    assert attached_sheet(preview)["C7"].value == 150
     assert str(today.pk) in output.getvalue()
     assert str(tomorrow.pk) in output.getvalue()
     assert str(preview.subject) in output.getvalue()
@@ -188,7 +188,7 @@ def test_preview_uses_the_past_slots_preparation_time(
     )
 
     (preview,) = mail.outbox
-    stale_notice = "Newer forecast data was not available."
+    stale_notice = "The forecast could not be updated."
     assert stale_notice not in preview.body
     assert stale_notice not in [cell.value for cell in attached_sheet(preview)["A"]]
     delivery = NotificationDelivery(
@@ -245,8 +245,8 @@ def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
     assert delivery.status == "sent"
     assert delivery.method_issue_id == issued.pk
     (message,) = mail.outbox
-    assert attached_sheet(message)["C11"].value == 1560
-    assert "Newer forecast data" not in message.body
+    assert attached_sheet(message)["C7"].value == 1560
+    assert "The forecast could not be updated." not in message.body
 
     EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
     job.status = SlotStatus.PENDING

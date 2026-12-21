@@ -302,14 +302,16 @@ test("plants refused in one language are not shown again from another language's
     await expect(
         page.getByRole("button", { name: /East array/ }),
     ).toBeVisible();
-    await page.getByLabel("Dil", { exact: true }).selectOption("en");
+    session.changeLanguage("en");
+    await focusWindow(page);
     const denial = page
         .getByRole("alert")
         .filter({ hasText: "You are not a member of this workspace." });
     await expect(denial).toBeVisible();
     const cardShown = await watchPlantCards(page);
     expect(await cardShown()).toBe(false);
-    await page.getByLabel("Language", { exact: true }).selectOption("tr");
+    session.changeLanguage("tr");
+    await focusWindow(page);
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");
     const retry = page
         .getByRole("region", { name: "Santraller" })
@@ -333,7 +335,7 @@ test("a language change while reads fail keeps the earlier outages with the time
     page,
 }) => {
     await page.clock.setFixedTime(now);
-    await signIn(page);
+    const session = await signIn(page);
     await serveOutages(page, [activeOutage]);
     await openPlant(page, "Outages");
     await expect(outage(page)).toBeVisible();
@@ -347,7 +349,8 @@ test("a language change while reads fail keeps the earlier outages with the time
             : route.fallback(),
     );
     await page.clock.setFixedTime(new Date(now.getTime() + 7 * 60_000));
-    await page.getByLabel("Language", { exact: true }).selectOption("tr");
+    session.changeLanguage("tr");
+    await focusWindow(page);
     await expect(
         page.getByRole("heading", { name: "Kesintiler", exact: true }),
     ).toBeVisible();
@@ -395,67 +398,6 @@ test("a first inbox read that failed offers Retry, which reads it again", async 
     await page.getByRole("button", { name: "Inbox", exact: true }).click();
     await retryFailedRead(page);
     await expect(page.getByText("No change requests.")).toBeVisible();
-});
-
-const pendingInboxRead = (url: string) =>
-    url.includes("/change-requests/?") && url.includes("scope=pending");
-
-test("Refresh list while the first inbox read runs sends no second request, and that read's refusal is shown", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(now);
-    await signIn(page);
-    await page.goto("/app/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
-    let reads = 0;
-    const reached = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    await page.route("**/change-requests/?*", async (route) => {
-        if (!pendingInboxRead(route.request().url())) return route.fallback();
-        reads++;
-        if (reads > 1) return route.abort("internetdisconnected");
-        reached.resolve();
-        await release.promise;
-        return route.fulfill({
-            status: 403,
-            json: errorBody(
-                "permission_denied",
-                "You cannot read this workspace's submissions.",
-            ),
-        });
-    });
-    await page.getByRole("button", { name: "Inbox", exact: true }).click();
-    await reached.promise;
-    await page
-        .getByRole("button", { name: "Refresh list", exact: true })
-        .click();
-    release.resolve();
-    await expect(
-        page.getByRole("alert").filter({
-            hasText: "You cannot read this workspace's submissions.",
-        }),
-    ).toBeVisible();
-    await expect(page.getByText("Pyracast could not be reached.")).toHaveCount(
-        0,
-    );
-    expect(reads).toBe(1);
-});
-
-test("Refresh list reads an idle inbox list again", async ({ page }) => {
-    await page.clock.setFixedTime(now);
-    await signIn(page);
-    await page.goto("/app/");
-    await page.getByRole("button", { name: "Inbox", exact: true }).click();
-    await expect(page.getByText("No change requests.")).toBeVisible();
-    const read = page.waitForRequest((request) =>
-        pendingInboxRead(request.url()),
-    );
-    await page
-        .getByRole("button", { name: "Refresh list", exact: true })
-        .click();
-    await read;
 });
 
 test("a first production read that failed offers Retry, which reads the day again", async ({

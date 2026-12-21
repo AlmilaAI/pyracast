@@ -256,10 +256,7 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
     assert delivered
     (message,) = mail.outbox
     assert message.subject == f"Solar plant: forecast for Fri 11 Dec · {region.tenant.name}"
-    assert (
-        message.attachments[0][0]
-        == f"pyracast-w{region.tenant_id}-solar-workspace-p{region.pk}-solar-plant-2026-12-11.xlsx"
-    )
+    assert message.attachments[0][0] == "solar-plant-2026-12-11.xlsx"
 
 
 def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(

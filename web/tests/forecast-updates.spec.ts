@@ -851,9 +851,6 @@ test.describe("Forecast update copy and offline contracts", () => {
         });
 
         await page.goto("/app/w/1/inbox/");
-        await page
-            .getByRole("button", { name: "Review details", exact: true })
-            .click();
         await expect(
             page.getByText(
                 "This change updates the forecasts of 42 days from 20 Sep 2026 to 11 Nov 2026.",

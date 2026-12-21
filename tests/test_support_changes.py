@@ -676,11 +676,27 @@ def test_a_visit_sends_exactly_what_the_administrators_same_act_sends(
         lambda: ("DELETE", trashed, {}),
         lambda: ("POST", screens.base + f"regions/{screens.second.region_id}/restore/", {}),
     ]
+    from pyracast.accounts.attribution import shown_actor
+
+    admin_name = shown_actor(screens.admin)
     mailed = []
-    for make in acts:
-        twin = _as_twin(admin, make())
+    for index, make in enumerate(acts):
+        twin_status, twin_mails = _as_twin(admin, make())
         status, mails = _act(client, headers, make())
-        assert (status, mails) == twin, make()
+        if index in (0, 1):
+            for item in mails:
+                assert "Pyracast support" in item["rendered"]["en"]["text"]
+                assert "Pyracast destek ekibi" in item["rendered"]["tr"]["text"]
+                assert visit.user.username not in item["rendered"]["en"]["text"]
+                for lang, support_label in (
+                    ("en", "Pyracast support"),
+                    ("tr", "Pyracast destek ekibi"),
+                ):
+                    for part in ("text", "html"):
+                        item["rendered"][lang][part] = item["rendered"][lang][part].replace(
+                            support_label, admin_name
+                        )
+        assert (status, mails) == (twin_status, twin_mails), make()
         assert status < 300, make()
         mailed.append([(mail["kind"], mail["recipient"]) for mail in mails])
     invitation_mail = "workspace_invitation"

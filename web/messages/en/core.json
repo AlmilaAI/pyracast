@@ -17,7 +17,6 @@
         "access": "Account access",
         "signIn": "Sign in",
         "createAccount": "Create account",
-        "createCompany": "Create workspace",
         "verifyEmail": "Verify email",
         "verifyCode": "Verify code",
         "sendReset": "Send email code",
@@ -47,12 +46,11 @@
         "resetFailed": "Could not reset the password",
         "passwordHint": "Use at least 15 characters.",
         "guide": {
-            "forgot": "Enter the email address of your account. If an account uses it, Pyracast sends an email code to it.",
-            "verify": "Check your email at {address} and enter the email code.",
-            "verifyUnknown": "Check your email and enter the email code.",
-            "reset": "If an account uses {address}, Pyracast sends an email code to it. Enter the code and choose a new password.",
-            "resetUnknown": "If an account uses the address you entered, Pyracast sends an email code to it. Enter the code and choose a new password.",
-            "mfa": "Enter the code from your authenticator app, or one of your recovery codes."
+            "forgot": "Enter your account's email; we will send you a code.",
+            "verify": "Enter the code sent to {address}.",
+            "verifyUnknown": "Enter the code sent to your email.",
+            "reset": "If a code reached {address}, enter it and choose a new password.",
+            "resetUnknown": "If a code reached the address you entered, enter it and choose a new password."
         },
         "leave": {
             "verify": "Use a different address",
@@ -80,8 +78,6 @@
         "signIn": "Sign in with a passkey",
         "verify": "Confirm with a passkey",
         "verifyOptions": "Confirm with a passkey or a verification code",
-        "verifyDescription": "Use a passkey or enter a code from your authenticator app or recovery codes.",
-        "codeDescription": "Use a passkey to sign in or to confirm your identity when asked.",
         "add": "Add a passkey",
         "added": "Passkey added.",
         "remove": "Remove passkey {name}",
@@ -178,6 +174,7 @@
         "workspace": "Workspace",
         "noWorkspaces": "No workspaces",
         "newWorkspace": "New workspace",
+        "newWorkspaceOption": "+ New workspace",
         "newWorkspaceTitle": "New workspace",
         "newWorkspaceIntro": "It starts empty and you become its administrator.",
         "newWorkspaceName": "Workspace name",
@@ -194,7 +191,7 @@
         "navigation": "Main navigation",
         "administration": "Pyracast console",
         "overview": "Plants",
-        "recycleBin": "Recycle bin",
+        "recycleBin": "Deleted plants",
         "supportChanged": "Pyracast support last made changes on {time}.",
         "account": "Account",
         "changeEmail": "Change email",
@@ -209,7 +206,7 @@
         "loadingWorkspaces": "Loading your workspaces…",
         "loadingScreen": "Loading…",
         "noWorkspace": "No workspace yet",
-        "contactAdmin": "Open your own workspace, or ask a workspace administrator to invite you. Write to Pyracast: {contact}",
+        "contactAdmin": "Open the link in your invitation email, or create a new workspace.",
         "addPlant": "Add plant",
         "plants": "Plants",
         "searchPlants": "Search plants",
@@ -217,7 +214,7 @@
         "approvalStatus": "Status",
         "allStatuses": "All statuses",
         "loadingPlants": "Loading plants…",
-        "completeSetup": "Finish adding plant",
+        "completeSetup": "Finish adding the plant",
         "openPlant": "Open plant",
         "noMatches": "No matching plants",
         "firstPlant": "Start with your first plant",
@@ -225,7 +222,6 @@
         "differentSearch": "Try a different name or status.",
         "addDetails": "Add its location and technical details.",
         "members": "Members",
-        "readOnly": "Member",
         "inbox": "Inbox",
         "inboxCount": "{count, number}",
         "inboxUnread": "{count, number} unread",
@@ -236,7 +232,7 @@
         "openConsole": "Open console",
         "pageNotFound": "Page not found",
         "emailChangeSignsOut": "Other devices are signed out once the new address is verified.",
-        "emailChangeForecastRecipients": "If your current address is on a forecast email list in one of your workspaces, confirming changes it to your new address on that list.",
+        "emailChangeForecastRecipients": "Forecast emails also go to your new address.",
         "emailCodeSentTo": "Enter the code sent to {email}. It is valid for 10 minutes.",
         "emailCodeResent": "A new code was sent.",
         "sendCodeAgain": "Send code again",
@@ -245,10 +241,8 @@
         "emailChangeCancelled": "The address change was cancelled.",
         "emailChanged": "{email} is now your address.",
         "shownOf": "{shown, number} of {total, number} plants shown",
-        "needAttention": "{attention, plural, one {# plant needs action.} other {# plants need action.}}",
         "attentionReason": "Needs action: {reason}",
-        "awaitingSetup": "The workspace administrator needs to finish adding this plant.",
-        "forecastEmailOff": "Forecast email off",
+        "awaitingSetup": "An administrator will finish it",
         "forecastEmail": "Forecast email: {state}"
     },
     "Session": {
@@ -265,8 +259,8 @@
         "dock": "In Safari, choose File > Add to Dock."
     },
     "KeptFigures": {
-        "label": "Open figures without a connection",
-        "hint": "Your figures are kept on this device, where anyone using this browser can read them without signing in until you sign out or turn this off."
+        "label": "Keep the latest figures on this device (open offline)",
+        "hint": "Anyone using this browser can see them without signing in until you sign out."
     },
     "Common": {
         "unexpected": "Something went wrong. Try again.",

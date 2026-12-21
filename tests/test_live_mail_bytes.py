@@ -234,4 +234,4 @@ def test_plain_forecast_failure_names_the_workspace_and_plant(
                 plant.name,
                 f"{workspace}: {system.tenant.name}",
             ]
-            assert body.endswith(reminder_footer(delivery, plant.name))
+            assert body.endswith(reminder_footer())

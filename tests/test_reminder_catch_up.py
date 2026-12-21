@@ -62,10 +62,10 @@ ISTANBUL = ZoneInfo("Europe/Istanbul")
 DAY = timedelta(days=1)
 SECOND = timedelta(seconds=1)
 DUE = {
-    "en": "This email was due at {} (UTC+3).",
-    "tr": "Bu e-postan\u0131n planlanan g\u00f6nderim saati {} (UTC+3) idi.",
+    "en": "Sent late (due at {}).",
+    "tr": "Ge\u00e7 g\u00f6nderildi (planlanan saat {}).",
 }
-STALE = "Newer forecast data was not available."
+STALE = "The forecast could not be updated."
 
 
 def local(clock: str, *, day: int = 0) -> datetime:
@@ -174,7 +174,7 @@ def assert_sent(
     message = only_mail()
     for part in (message.body, html(message)):
         assert (due is not None and due_line(due) in part) or (
-            due is None and "This email was due" not in part
+            due is None and "Sent late (due at" not in part
         )
         assert (STALE in part) is stale
     return message
