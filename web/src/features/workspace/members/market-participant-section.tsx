@@ -32,11 +32,11 @@ import {
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
+import { balanceGroupPeriodLabel } from "../balance-group-period";
 import {
-    balanceGroupPeriodLabel,
     endsBeforeFromLastDay,
     lastDayFromEndsBefore,
-} from "../balance-group-period";
+} from "./balance-group-input";
 
 type Schemas = components["schemas"];
 type MarketParticipant = Schemas["MarketParticipantOutput"];
