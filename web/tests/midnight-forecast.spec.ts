@@ -122,7 +122,7 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
         generation: page.locator(".stat", { hasText: "Daily total" }),
         controls: page.locator(".forecast-controls"),
         times: page.getByLabel("Forecast time"),
-        dataLine: panel.getByText(/^Forecast of /),
+        dataLine: panel.getByText(/^Forecast made at /),
     };
 }
 
@@ -145,15 +145,17 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
         plantTime(savedAt),
     ]);
     await expect(controls.locator(".tag")).toHaveCount(0);
-    await expect(dataLine).toHaveText(`Forecast of ${plantTime(laterAt)}`);
+    await expect(dataLine).toHaveText(`Forecast made at ${plantTime(laterAt)}`);
 
     await endTheDay(page, day);
-    await expect(dataLine).toHaveText(`Forecast of ${nextDayTime(savedAt)}`);
+    await expect(dataLine).toHaveText(
+        `Forecast made at ${nextDayTime(savedAt)}`,
+    );
     await expect(times).toHaveCount(0);
     await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-14");
     await expect(generation).toContainText("230");
     await expect(
-        panel.getByRole("heading", { name: "Generation forecast" }),
+        panel.getByRole("heading", { name: "Production forecast" }),
     ).toBeVisible();
     await expect(panel.getByText(/^Satellite data: /)).toHaveCount(0);
     await expect(
@@ -177,9 +179,9 @@ test("a publication that reuses the chosen id at another time returns to Automat
     await expect(times.locator("option:checked")).toHaveText(
         plantTime(laterAt),
     );
-    await expect(dataLine).toHaveText(`Forecast of ${plantTime(laterAt)}`);
+    await expect(dataLine).toHaveText(`Forecast made at ${plantTime(laterAt)}`);
 
-    const methodDataLine = `Forecast of ${plantTime(methodAt)}`;
+    const methodDataLine = `Forecast made at ${plantTime(methodAt)}`;
     const display = await page.evaluateHandle((line) => {
         const observed = { showedOtherTimeForChoice: false };
         const observer = new MutationObserver(() => {
@@ -240,7 +242,9 @@ test("a time chosen today that is refused after midnight shows the automatic for
 
     await endTheDay(page, day);
     await expect(generation).toContainText("230");
-    await expect(dataLine).toHaveText(`Forecast of ${nextDayTime(savedAt)}`);
+    await expect(dataLine).toHaveText(
+        `Forecast made at ${nextDayTime(savedAt)}`,
+    );
     await expect(times).toHaveCount(0);
     await expect
         .poll(() => new URL(page.url()).searchParams.has("forecast"))

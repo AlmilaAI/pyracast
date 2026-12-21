@@ -24,7 +24,7 @@ export function useComparisonReason() {
         const fallback = t("production_or_reference_data_is_unavailable");
         const label = reason ? reasonLabel(reason, fallback) : fallback;
         return help && reason === "outage_impact_unknown" && manage
-            ? `${label}. ${forecastT("outageHelp")}`
+            ? `${label}. ${forecastT.markup("outageHelp", { record: (c) => c })}`
             : label;
     };
 }

@@ -31,7 +31,7 @@ export function AssumedPlantState({
         ? t("stateSince", {
               state: detail,
               day: format
-                  .shortDay(state.since, forecastDate)
+                  .shortDay(state.since, forecastDate, "short")
                   .replaceAll(" ", "\u00a0"),
           })
         : detail;

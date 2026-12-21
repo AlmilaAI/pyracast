@@ -420,7 +420,7 @@ for (const section of ["Forecast", "Settings"] as const) {
                 .click();
         }
         await expect(
-            page.getByRole("heading", { name: "Generation forecast" }),
+            page.getByRole("heading", { name: "Production forecast" }),
         ).toBeVisible();
         await expect(
             page.getByRole("button", { name: "Production", exact: true }),

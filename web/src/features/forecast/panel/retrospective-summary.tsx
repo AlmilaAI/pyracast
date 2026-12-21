@@ -7,6 +7,7 @@ import { useExportPlant } from "@/ui/export-plant";
 import { Tag } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { DayFigureNotice, DayTotal } from "./day-total";
+import { AssumedPlantState } from "./forecast-basis";
 import { ForecastHeading } from "./forecast-summary";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
 import { dayFigure, type RetrospectiveValue } from "./model";
@@ -56,6 +57,12 @@ export function RetrospectiveSummary({
                 <div className="tags">
                     <Tag tone="neutral">{t("calculated_afterwards")}</Tag>
                 </div>
+                {value.assumed_state && (
+                    <AssumedPlantState
+                        state={value.assumed_state}
+                        forecastDate={date}
+                    />
+                )}
             </ForecastHeading>
             <LatestUsableProductionNotice
                 forecastDate={date}

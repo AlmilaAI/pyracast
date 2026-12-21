@@ -59,6 +59,105 @@ export function shownForecastTime(
     );
 }
 
+type DisplayedForecastTime =
+    | { kind: "warning"; at: string; retrying: boolean }
+    | { kind: "as_issued"; at: string }
+    | { kind: "updated"; at: string }
+    | { kind: "collected"; at: string }
+    | { kind: "none" };
+
+type DisplayedForecastVersion = {
+    time: DisplayedForecastTime;
+    updating: boolean;
+    asIssuedToggle: { showingAsIssued: boolean; at: string } | null;
+};
+
+export function displayedForecastVersion(
+    forecast: Pick<Forecast, "issue" | "selection" | "forecast_update">,
+    {
+        isPast,
+        retrying,
+        canToggleAsIssued,
+    }: {
+        isPast: boolean;
+        retrying: boolean;
+        canToggleAsIssued: boolean;
+    },
+): DisplayedForecastVersion {
+    const update = forecast.forecast_update;
+    const collected = shownForecastTime(forecast);
+    const issuedAt = forecast.issue?.slot_at ?? null;
+    const updatedAt = update?.updated_at ?? null;
+    const asIssuedToggle =
+        update?.as_issued_available && canToggleAsIssued && issuedAt
+            ? {
+                  showingAsIssued: Boolean(update.showing_as_issued),
+                  at: issuedAt,
+              }
+            : null;
+    const updating = Boolean(!isPast && update?.state === "updating");
+    // A failed-update warning exclusively owns the displayed time, including the as-issued case.
+    if (!isPast && update?.state === "failed") {
+        const at = updatedAt ?? issuedAt ?? collected;
+        return {
+            time: at ? { kind: "warning", at, retrying } : { kind: "none" },
+            updating: false,
+            asIssuedToggle,
+        };
+    }
+    if (update?.showing_as_issued && issuedAt) {
+        return {
+            time: { kind: "as_issued", at: issuedAt },
+            updating,
+            asIssuedToggle,
+        };
+    }
+    if (
+        !isPast &&
+        (update?.state === "updated" || update?.state === "updating") &&
+        updatedAt
+    ) {
+        return {
+            time: { kind: "updated", at: updatedAt },
+            updating,
+            asIssuedToggle,
+        };
+    }
+    if (collected && !asIssuedToggle) {
+        return {
+            time: { kind: "collected", at: collected },
+            updating,
+            asIssuedToggle,
+        };
+    }
+    return { time: { kind: "none" }, updating, asIssuedToggle };
+}
+
+function projectAffectedInterval(row: Interval): Interval {
+    return {
+        start: row.start,
+        end: row.end,
+        mean_power_mw: row.affected_mean_power_mw ?? null,
+        energy_mwh: row.affected_energy_mwh ?? null,
+        quality_flags: row.affected_quality_flags ?? row.quality_flags,
+    };
+}
+
+export function singleSeriesScenarioRows(rows: Interval[]): Interval[] {
+    return rows.map(projectAffectedInterval);
+}
+
+export function singleSeriesScenarioGroups(
+    groups: QuarterHourGroup[],
+): QuarterHourGroup[] {
+    return groups.map((group) => ({
+        ...group,
+        rows: group.rows.map(projectAffectedInterval),
+        energy_mwh: group.affected_energy_mwh,
+        affected_energy_mwh: null,
+    }));
+}
+
 const QUARTER_MS = 15 * 60_000;
 
 function intervalInstantKey(row: Pick<Interval, "start" | "end">): string {

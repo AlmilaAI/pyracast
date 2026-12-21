@@ -119,7 +119,13 @@ export function ForecastIntervals({
         <div className="interval-section">
             <h3>{label}</h3>
             <ScrollRegion label={label}>
-                <table className="forecast-interval-table">
+                <table
+                    className={
+                        names
+                            ? "forecast-interval-table has-scenario"
+                            : "forecast-interval-table"
+                    }
+                >
                     <caption className="sr-only">{label}</caption>
                     <thead>
                         <tr>

@@ -72,7 +72,7 @@ test("an outage with no usable intervals does not present unknown energy as zero
     await openForecast(page, forecastResult(), {
         outage_scenario: { status: "unknown_impact", result: affected },
     });
-    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+    await expect(page.locator(".stat")).toHaveCount(0);
     await expect(stat(page, /^With/)).toHaveCount(0);
 });
 
@@ -238,7 +238,7 @@ for (const name of ["outage_scenario"]) {
 }
 
 for (const member of [false, true]) {
-    test(`an outage of unknown impact gives no total beside the complete figure without outage and ${member ? "tells a member nothing to enter" : "tells the administrator what to enter"}`, async ({
+    test(`an outage of unknown impact omits an incomplete total and ${member ? "tells a member nothing to enter" : "links the administrator to the outage record"}`, async ({
         page,
     }) => {
         const affected = forecastResult(false);
@@ -246,18 +246,128 @@ for (const member of [false, true]) {
         await openForecast(
             page,
             forecastResult(),
-            { outage_scenario: { status: "unknown_impact", result: affected } },
+            {
+                outage_scenario: {
+                    status: "unknown_impact",
+                    incidents: [
+                        { id: 77, effect_unknown: true, stops_plant: false },
+                    ],
+                    result: affected,
+                },
+            },
             { member },
         );
-        await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+        await expect(page.locator(".stat")).toHaveCount(0);
         await expect(stat(page, /^With/)).toHaveCount(0);
-        await expect(page.getByRole("status")).toHaveText(
+        const notice = page.locator("section.panel").getByRole("status");
+        await expect(notice).toHaveText(
             member
                 ? "Outage impact is unknown."
                 : "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
         );
+        if (!member) {
+            await expect(
+                notice.getByRole("link", { name: "outage record" }),
+            ).toHaveAttribute("href", "/app/w/1/plants/11/outages/#outage-77");
+        }
     });
 }
+
+test("mixed full-stop and unknown-impact outages keep known zero intervals in the single series and show an adjusted total only when complete", async ({
+    page,
+}) => {
+    const startMs = Date.parse("2026-11-13T21:00:00Z");
+    const makeRow = (hour: number, value: number | null) => ({
+        start: new Date(startMs + hour * 3_600_000).toISOString(),
+        end: new Date(startMs + (hour + 1) * 3_600_000).toISOString(),
+        mean_power_mw: value,
+        energy_mwh: value,
+    });
+    const normalIntervals = [
+        makeRow(9, 4),
+        makeRow(10, 5),
+        makeRow(12, 6),
+        makeRow(14, 7),
+    ];
+    const mixedAffectedIntervals = [
+        makeRow(9, 4), // unaffected
+        makeRow(10, 0), // known full stop
+        makeRow(12, 6), // unaffected
+        makeRow(14, null), // unknown effect
+    ];
+    const normal = {
+        ...forecastResult(true),
+        complete: true,
+        energy_mwh: 22,
+        daylight: { ...forecastResult(true).daylight, energy_mwh: 22 },
+        intervals: normalIntervals,
+    };
+    const incompleteAffected = {
+        ...forecastResult(false),
+        complete: false,
+        energy_mwh: null,
+        daylight: {
+            ...forecastResult(false).daylight,
+            complete: false,
+            energy_mwh: null,
+        },
+        intervals: mixedAffectedIntervals,
+    };
+    await openForecast(page, normal, {
+        outage_scenario: {
+            status: "unknown_impact",
+            incidents: [
+                { id: 10, effect_unknown: false, stops_plant: true },
+                { id: 11, effect_unknown: true, stops_plant: false },
+            ],
+            result: incompleteAffected,
+        },
+    });
+    await expect(page.locator(".stat")).toHaveCount(0);
+    await expect(page.locator(".chart-legend")).toHaveCount(0);
+    await expect(
+        page
+            .getByRole("table", { name: "Hourly values" })
+            .getByRole("columnheader"),
+    ).toHaveText(["Time", "Forecast (MWh)"]);
+    await expect(
+        page
+            .getByRole("table", { name: "Hourly values" })
+            .locator(".interval-value"),
+    ).toHaveText(["4.000", "0.000", "6.000", "—"]);
+    await expect(
+        page.getByText("— means no value.", { exact: true }),
+    ).toBeVisible();
+
+    // When the outage-adjusted daylight total is complete (e.g. unknown outage only at night), show that adjusted total.
+    const completeAffected = {
+        ...normal,
+        energy_mwh: 17,
+        daylight: { ...normal.daylight, complete: true, energy_mwh: 17 },
+        intervals: [
+            makeRow(9, 4),
+            makeRow(10, 0),
+            makeRow(12, 6),
+            makeRow(14, 7),
+        ],
+    };
+    await openForecast(page, normal, {
+        outage_scenario: {
+            status: "unknown_impact",
+            incidents: [
+                { id: 10, effect_unknown: false, stops_plant: true },
+                { id: 12, effect_unknown: true, stops_plant: false },
+            ],
+            result: completeAffected,
+        },
+    });
+    await expect(stat(page, /^Daily total/)).toContainText("17.00 MWh");
+    await expect(
+        page
+            .getByRole("table", { name: "Hourly values" })
+            .locator(".interval-value"),
+    ).toHaveText(["4.000", "0.000", "6.000", "7.000"]);
+});
 
 const rounded = {
     en: {

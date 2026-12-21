@@ -378,3 +378,218 @@ test("quarter forecast handles Europe/Berlin DST 92/100 quarters and missing fir
     expect(tableText).toContain("02:00 (UTC+2)–02:00 (UTC+1)");
     expect(tableText).toContain("02:00 (UTC+1)–03:00 (UTC+1)");
 });
+
+test("quarter forecast opens an initially closed zero hour between producing hours and exposes its controlled quarter rows", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-14T08:00:00Z"));
+    await mockApi(page);
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    timezone: "Europe/Istanbul",
+                    plant: { ...plant, forecast_interval_minutes: 15 },
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    const dayStartIso = "2026-11-13T21:00:00.000Z";
+    const dayEndIso = "2026-11-14T21:00:00.000Z";
+    // Hours 9 and 11 produce; hour 10 is zero and stays in range but collapsed by default.
+    const intervals = makeQuarterRows(dayStartIso, 24, (h, q) =>
+        h === 9 || h === 11 ? 1 + q * 0.5 : 0,
+    );
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
+            json: answer("PlantForecastOutput", {
+                date: "2026-11-14",
+                timezone: "Europe/Istanbul",
+                freshness: "fresh",
+                issue: {
+                    slot_at: "2026-11-14T05:00:00Z",
+                    issued_at: "2026-11-14T05:00:00Z",
+                },
+                result: {
+                    start: dayStartIso,
+                    end: dayEndIso,
+                    complete: true,
+                    resolution_minutes: 15,
+                    energy_mwh: 3.5,
+                    coverage_fraction: 1,
+                    quality_flags: [],
+                    daylight: {
+                        status: "normal",
+                        complete: true,
+                        energy_mwh: 3.5,
+                        coverage_fraction: 1,
+                        windows: [
+                            {
+                                start: "2026-11-14T03:00:00.000Z",
+                                end: "2026-11-14T14:00:00.000Z",
+                            },
+                        ],
+                    },
+                    intervals,
+                },
+                retrospective: null,
+                outage_scenario: null,
+            }),
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+
+    await expect(page.getByLabel("Show full day")).toHaveCount(0);
+    const section = page.locator(".interval-section");
+    await expect(section.locator("tr.forecast-hour-row")).toHaveCount(3);
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(8);
+
+    const closedToggle = section
+        .locator("tr.forecast-hour-row")
+        .nth(1)
+        .locator("button[aria-expanded]");
+    await expect(closedToggle).toHaveAttribute("aria-expanded", "false");
+    expect(await closedToggle.getAttribute("aria-controls")).toBeNull();
+
+    await closedToggle.click();
+    await expect(closedToggle).toHaveAttribute("aria-expanded", "true");
+    const controlled = (await closedToggle.getAttribute("aria-controls"))
+        ?.split(" ")
+        .filter(Boolean);
+    expect(controlled).toHaveLength(4);
+    await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(12);
+    for (const rowId of controlled!) {
+        const quarterRow = section.locator(`[id="${rowId}"]`);
+        await expect(quarterRow).toHaveCount(1);
+        await expect(quarterRow.locator(".interval-value")).toHaveText("0.000");
+    }
+});
+
+test("quarter forecast with mixed full-stop and unknown-impact outages preserves zeroed stop quarters and omits incomplete total", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-14T08:00:00Z"));
+    await mockApi(page);
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    timezone: "Europe/Istanbul",
+                    plant: { ...plant, forecast_interval_minutes: 15 },
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    const dayStartIso = "2026-11-13T21:00:00.000Z";
+    const dayEndIso = "2026-11-14T21:00:00.000Z";
+    const normalIntervals = makeQuarterRows(dayStartIso, 24, (h) =>
+        h === 9 || h === 10 || h === 11 ? 4 : 0,
+    );
+    // Hour 9: unaffected (1.0 MWh/q = 4.0 MWh), Hour 10: known full stop (0), Hour 11: unknown impact (null).
+    const affectedIntervals = makeQuarterRows(dayStartIso, 24, (h) =>
+        h === 9 ? 4 : h === 10 ? 0 : h === 11 ? null : 0,
+    );
+    await page.route("**/plants/21/forecast/**", (route) =>
+        route.fulfill({
+            json: answer("PlantForecastOutput", {
+                date: "2026-11-14",
+                timezone: "Europe/Istanbul",
+                freshness: "fresh",
+                issue: {
+                    slot_at: "2026-11-14T05:00:00Z",
+                    issued_at: "2026-11-14T05:00:00Z",
+                },
+                result: {
+                    start: dayStartIso,
+                    end: dayEndIso,
+                    complete: true,
+                    resolution_minutes: 15,
+                    energy_mwh: 12,
+                    coverage_fraction: 1,
+                    quality_flags: [],
+                    daylight: {
+                        status: "normal",
+                        complete: true,
+                        energy_mwh: 12,
+                        coverage_fraction: 1,
+                        windows: [
+                            {
+                                start: "2026-11-14T03:00:00.000Z",
+                                end: "2026-11-14T14:00:00.000Z",
+                            },
+                        ],
+                    },
+                    intervals: normalIntervals,
+                },
+                retrospective: null,
+                outage_scenario: {
+                    status: "unknown_impact",
+                    incidents: [
+                        { id: 31, effect_unknown: false, stops_plant: true },
+                        { id: 32, effect_unknown: true, stops_plant: false },
+                    ],
+                    result: {
+                        start: dayStartIso,
+                        end: dayEndIso,
+                        complete: false,
+                        resolution_minutes: 15,
+                        energy_mwh: null,
+                        coverage_fraction: 0.9,
+                        quality_flags: [],
+                        daylight: {
+                            status: "normal",
+                            complete: false,
+                            energy_mwh: null,
+                            coverage_fraction: 0.9,
+                            windows: [
+                                {
+                                    start: "2026-11-14T03:00:00.000Z",
+                                    end: "2026-11-14T14:00:00.000Z",
+                                },
+                            ],
+                        },
+                        intervals: affectedIntervals,
+                    },
+                },
+            }),
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .click();
+
+    await expect(page.locator(".stat")).toHaveCount(0);
+    await expect(page.locator(".chart-legend")).toHaveCount(0);
+    const section = page.locator(".interval-section");
+    await expect(section.getByRole("columnheader")).toHaveText([
+        "Time",
+        "Forecast (MWh)",
+    ]);
+    await expect(
+        section.locator("tr.forecast-hour-row .interval-value"),
+    ).toHaveText(["4.000", "0.000", "—"]);
+    await expect(
+        section.locator("tr.forecast-quarter-row .interval-value"),
+    ).toHaveText([
+        "1.000",
+        "1.000",
+        "1.000",
+        "1.000",
+        "0.000",
+        "0.000",
+        "0.000",
+        "0.000",
+        "—",
+        "—",
+        "—",
+        "—",
+    ]);
+});

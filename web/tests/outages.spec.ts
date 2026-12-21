@@ -733,21 +733,24 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
         ),
     ).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
-    await expect(page.locator("section.panel").getByRole("status")).toHaveText(
+    const notice = page.locator("section.panel").getByRole("status");
+    await expect(notice).toHaveText(
         "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
     );
     await expect(
-        page.locator(".stat").getByText("Without outage", { exact: true }),
-    ).toBeVisible();
+        notice.getByRole("link", { name: "outage record" }),
+    ).toHaveAttribute(
+        "href",
+        `/app/w/1/plants/11/outages/#outage-${state.incident()!.id}`,
+    );
+    await expect(page.locator(".stat")).toHaveCount(0);
     await expect(page.getByText(/full outage/i)).toHaveCount(0);
-    await expect(
-        page.getByRole("columnheader", {
-            name: "With outage (MWh)",
-            exact: true,
-        }),
-    ).toBeVisible();
+    await expect(page.getByRole("table").getByRole("columnheader")).toHaveText([
+        "Time",
+        "Forecast (MWh)",
+    ]);
     const intervalValues = page.getByRole("table").locator(".interval-value");
-    await expect(intervalValues).toHaveText(["2.000", "—"]);
+    await expect(intervalValues).toHaveText(["—"]);
     await expect(
         page.getByRole("table").getByRole("cell", { name: /No value\./ }),
     ).toHaveCount(1);

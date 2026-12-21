@@ -125,11 +125,9 @@ test.describe("Forecast update copy and offline contracts", () => {
             ]);
 
         expect(enForecast.Forecast.asIssuedHeading).toBe(
-            "Forecast as of {when}",
+            "Forecast made at {when}",
         );
-        expect(trForecast.Forecast.asIssuedHeading).toBe(
-            "{when} itibarıyla tahmin",
-        );
+        expect(trForecast.Forecast.asIssuedHeading).toBe("{when} tahmini");
         expect(enForecast.Forecast.showAsIssued).toBe(
             "Show the forecast as of {when}",
         );
@@ -149,10 +147,10 @@ test.describe("Forecast update copy and offline contracts", () => {
             "Henüz güncellenemedi; {when} tahmini gösteriliyor.",
         );
         expect(enForecast.Forecast.updateFailed).toBe(
-            "Could not update. Showing the forecast as of {when}.",
+            "Could not update; showing the {when} forecast.",
         );
         expect(trForecast.Forecast.updateFailed).toBe(
-            "Güncellenemedi. {when} itibarıyla tahmin gösteriliyor.",
+            "Güncellenemedi; {when} tahmini gösteriliyor.",
         );
         expect(enForecast.ForecastPerformance.full_outage_unscored).toBe(
             "Hours of a recorded full outage are not scored.",
@@ -211,10 +209,10 @@ test.describe("Forecast update copy and offline contracts", () => {
             "Bu kesintiyi onaylarsanız kapsadığı günlerin tahminleri güncellenir.",
         );
         expect(enForecast.Forecast.outageHelp).toBe(
-            "Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
+            "Enter the stations out or the panel capacity still in service in the <record>outage record</record> to update the forecast.",
         );
         expect(trForecast.Forecast.outageHelp).toBe(
-            "Tahmini güncellemek için kesinti kaydına devre dışı istasyonları veya devrede kalan panel gücünü girin.",
+            "Tahmini güncellemek için <record>kesinti kaydına</record> devre dışı istasyonları veya devrede kalan panel gücünü girin.",
         );
     });
 
@@ -245,7 +243,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(
             page.locator(".tag", { hasText: /Updated|Updating/ }),
         ).toHaveCount(0);
-        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
+        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
         const toggle = page.getByRole("button", {
             name: "Show the forecast as of 9 Nov, 08:40",
         });
@@ -254,9 +252,8 @@ test.describe("Forecast update copy and offline contracts", () => {
 
         await expect(page.locator(".stats")).toContainText("24.00");
         await expect(
-            page.getByText("Forecast as of 9 Nov, 08:40", { exact: true }),
+            page.getByText("Forecast made at 9 Nov, 08:40", { exact: true }),
         ).toBeVisible();
-        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
         await expect(
             page.getByRole("button", { name: "Show current forecast" }),
         ).toBeVisible();
@@ -319,7 +316,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(
             page.locator(".tag", { hasText: "Updated 13:30" }),
         ).toBeVisible();
-        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
+        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
         await expect(
             page.getByRole("button", {
                 name: "Show the forecast as of 08:40",
@@ -332,7 +329,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             hasText: "Not updated yet; showing the 10:15 forecast.",
         });
         await expect(retryNotice).toBeVisible();
-        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
+        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
         await expect(page.locator(".tag", { hasText: "Updating" })).toHaveCount(
             0,
         );
@@ -340,11 +337,59 @@ test.describe("Forecast update copy and offline contracts", () => {
         currentState = "failed";
         await page.reload();
         const failedNotice = page.locator(".notice.warning").filter({
-            hasText:
-                "Could not update. Showing the forecast as of 10 Nov, 08:45.",
+            hasText: "Could not update; showing the 10 Nov, 08:45 forecast.",
         });
         await expect(failedNotice).toBeVisible();
-        await expect(page.getByText(/^Forecast of /)).toHaveCount(0);
+        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
+    });
+
+    test("failed update owns the displayed time on as-issued views and a pending second update keeps the last committed time", async ({
+        page,
+    }) => {
+        await setupPlantApp(page, { role: "admin", language: "en" });
+        let scenario: "as_issued_failed" | "pending_second_update" =
+            "as_issued_failed";
+        await page.route("**/api/**/plants/*/forecast/**", (route) => {
+            const base = sampleForecast("2026-11-12", {
+                energy: scenario === "as_issued_failed" ? 24.0 : 18.5,
+                state: scenario === "as_issued_failed" ? "failed" : "updating",
+                updatedAt:
+                    scenario === "as_issued_failed"
+                        ? "2026-11-11T05:45:00Z" // issued_at (08:45)
+                        : "2026-11-11T07:15:00Z", // last committed_at (10:15)
+                asIssuedAvailable: true,
+                showingAsIssued: scenario === "as_issued_failed",
+                slotAt: "2026-11-11T05:40:00Z", // slot_at (08:40)
+            });
+            base.issue = {
+                slot_at: "2026-11-11T05:40:00Z",
+                issued_at: "2026-11-11T05:45:00Z",
+            };
+            return route.fulfill({ json: base });
+        });
+
+        await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
+        await expect(page.locator(".notice.warning")).toHaveText(
+            "Could not update; showing the 08:45 forecast.",
+        );
+        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
+        await expect(page.locator(".section-heading .tag")).toHaveCount(0);
+        await expect(
+            page.getByRole("button", { name: "Show current forecast" }),
+        ).toBeVisible();
+
+        scenario = "pending_second_update";
+        await page.reload();
+        await expect(page.locator(".section-heading .tag")).toHaveText([
+            "Updated 10:15",
+            "Updating",
+        ]);
+        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
+        await expect(
+            page.getByRole("button", {
+                name: "Show the forecast as of 08:40",
+            }),
+        ).toBeVisible();
     });
 
     test("comparison hides errors for unscored full-stop hours and renders unknown-effect reason", async ({
@@ -922,7 +967,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             })
             .click();
         await expect(
-            page.getByText("9 Kas, 08:40 itibarıyla tahmin", { exact: true }),
+            page.getByText("9 Kas, 08:40 tahmini", { exact: true }),
         ).toBeVisible();
 
         // Choosing another issue on the same date resets as-issued to current.

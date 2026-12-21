@@ -10,7 +10,6 @@ import {
     ForecastIntervals,
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
-import { AssumedPlantState } from "./panel/forecast-basis";
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
@@ -19,6 +18,8 @@ import {
     quarterHourGroups,
     scenarioIntervals,
     shownDay,
+    singleSeriesScenarioGroups,
+    singleSeriesScenarioRows,
     type ScenarioNames,
 } from "./panel/model";
 
@@ -76,15 +77,16 @@ export function ForecastPanel({
         day.kind === "issued" ? (forecast.outage_scenario ?? null) : null;
     const estimatedScenario =
         scenario?.status === "estimated" ? scenario : null;
-    const explanation = day.kind === "issued" ? forecast : day.value;
+    const unknownScenario =
+        scenario?.status === "unknown_impact" ? scenario : null;
     const intervals: Interval[] = figure.intervals ?? [];
     const exportRows = scenarioIntervals(
         intervals,
         scenario && (scenario.result.intervals ?? []),
     );
-    const allRows = estimatedScenario ? exportRows : intervals;
+    const allRows = scenario ? exportRows : intervals;
     const isQuarter = figure.resolution_minutes === 15;
-    const hourGroups = isQuarter
+    const rawHourGroups = isQuarter
         ? quarterHourGroups(allRows, {
               date: forecast.date,
               timezone: forecast.timezone,
@@ -92,9 +94,18 @@ export function ForecastPanel({
               end: figure.end,
           })
         : undefined;
-    const rows = hourGroups
-        ? hourGroups.flatMap((group) => group.rows)
+    const rawRows = rawHourGroups
+        ? rawHourGroups.flatMap((group) => group.rows)
         : chartIntervals(allRows);
+    const hourGroups =
+        unknownScenario && rawHourGroups
+            ? singleSeriesScenarioGroups(rawHourGroups)
+            : rawHourGroups;
+    const rows = unknownScenario
+        ? hourGroups
+            ? hourGroups.flatMap((group) => group.rows)
+            : singleSeriesScenarioRows(rawRows)
+        : rawRows;
     const timeBounds: Array<readonly [string, string]> = isQuarter
         ? [
               ...(typeof figure.start === "string" &&
@@ -142,12 +153,6 @@ export function ForecastPanel({
                     quarter={isQuarter}
                     names={names}
                     time={time}
-                />
-            )}
-            {explanation.assumed_state && (
-                <AssumedPlantState
-                    state={explanation.assumed_state}
-                    forecastDate={forecast.date}
                 />
             )}
             {rows.length > 0 && (

@@ -62,12 +62,13 @@ for (const language of ["en", "tr"] as const) {
                         last_day: "2026-12-31",
                         days: 365,
                     },
-                    capacity_min_mw: 0.8,
-                    capacity_max_mw: 0.8,
                     writable: 96,
                     unchanged: 0,
-                    displaced_meter: 2,
-                    displaced_earlier_entered: 1,
+                    displaced_typed: 4,
+                    displaced_imported: 5,
+                    displaced_earlier_entered: 2,
+                    displaced_meter: 3,
+                    offset_minutes: 45,
                     ...refusals,
                     samples: [
                         {
@@ -77,7 +78,12 @@ for (const language of ["en", "tr"] as const) {
                             end: "12:15",
                         },
                     ],
-                    warnings: [],
+                    warnings: [
+                        "sun_offset_warning",
+                        "timestamp_edge_sun_mismatch",
+                        "plateau",
+                        "sun_check_skipped",
+                    ],
                 },
             });
             await page.route("**/production/imports/**", async (route) => {
@@ -167,25 +173,58 @@ for (const language of ["en", "tr"] as const) {
                     unit: "kW",
                 },
             ]);
-            const confirm = button(
-                tr ? "İçe aktarmayı onayla" : "Confirm import",
-            );
+            const confirm = button(tr ? "Yüklemeyi onayla" : "Confirm upload");
             await expect(confirm).toBeVisible();
             await expect(
                 page.getByText(tr ? "Zaten aynı" : "Already equal", {
                     exact: true,
                 }),
             ).toHaveCount(0);
+            const review = page.getByRole("region", {
+                name: tr ? "Dosyayı incele" : "Review file",
+            });
+            // R9: exact merged saved count (5 imported + 2 earlier entered + 3 meter = 10) and distinct hand-entered count (4).
+            const countRow = (label: string) =>
+                review
+                    .locator(".import-counts > div")
+                    .filter({ has: page.locator("dt", { hasText: label }) })
+                    .locator("dd");
             await expect(
-                page.getByText(
+                countRow(
                     tr
                         ? "Değişecek kayıtlı değerler"
                         : "Saved values to replace",
                 ),
+            ).toHaveText("10");
+            await expect(
+                countRow(
+                    tr
+                        ? "Değişecek elle girilen değerler"
+                        : "Hand-entered values to replace",
+                ),
+            ).toHaveText("4");
+            // R9: retained actionable warnings visible, removed informational warnings hidden.
+            await expect(
+                review.getByText(
+                    tr
+                        ? "Üretim saatleri yerel gün ışığından 45 dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin."
+                        : "Production times are shifted by 45 minutes from local daylight. Check the times before confirming.",
+                    { exact: true },
+                ),
             ).toBeVisible();
-            const review = page.getByRole("region", {
-                name: tr ? "İçe aktarmayı incele" : "Review import",
-            });
+            await expect(
+                review.getByText(
+                    tr
+                        ? "Gün ışığı saatleri diğer seçeneğe daha iyi uyuyor. Onaylamadan önce seçiminizi kontrol edin."
+                        : "Daylight hours fit the other time choice better. Check your selection before confirming.",
+                    { exact: true },
+                ),
+            ).toBeVisible();
+            await expect(
+                review.getByText(
+                    /plateau|sun_check_skipped|4 saat|4 hours|gün ışığıyla karşılaştırmak|enough days/i,
+                ),
+            ).toHaveCount(0);
             await expect(
                 review.getByText("Europe/Istanbul", { exact: true }),
             ).toHaveCount(0);
@@ -219,24 +258,20 @@ for (const language of ["en", "tr"] as const) {
             }
             const warning = page.getByText(
                 tr
-                    ? "Dosyanın kapsadığı dönemde bir değeri değiştirmek içe aktarmayı durdurur."
-                    : "Changing a value in the file's period stops the import.",
+                    ? "Dosyanın kapsadığı dönemde bir değeri değiştirmek yüklemeyi durdurur."
+                    : "Changing a value in the file's period stops the upload.",
                 { exact: true },
             );
             await expect(warning).toBeVisible();
             await confirm.click();
             await expect(
-                page.getByText(
-                    tr ? /Geçmiş içe aktarılıyor/ : /Importing history/,
-                ),
+                page.getByText(tr ? /Geçmiş yükleniyor/ : /Uploading history/),
             ).toBeVisible();
             await expect(warning).toBeVisible();
             expect(confirms).toEqual([{ review_version: 2 }]);
             status = "succeeded";
             await expect(
-                page.getByText(
-                    tr ? /96 değer içe aktarıldı/ : /Imported 96 values/,
-                ),
+                page.getByText(tr ? /96 değer yüklendi/ : /Uploaded 96 values/),
             ).toBeVisible();
             await expect(
                 page.getByText(
@@ -258,9 +293,7 @@ for (const language of ["en", "tr"] as const) {
             ).toBeVisible();
             await button(tr ? "Kapat" : "Dismiss").click();
             await expect(
-                page.getByText(
-                    tr ? /96 değer içe aktarıldı/ : /Imported 96 values/,
-                ),
+                page.getByText(tr ? /96 değer yüklendi/ : /Uploaded 96 values/),
             ).toHaveCount(0);
         });
     }
@@ -288,7 +321,7 @@ test("a partial stop after worker retries keeps the saved count without blaming 
     );
     await openPlant(page, "Production");
     await expect(page.locator("#production-import")).toContainText(
-        "Import stopped after 96 values. Upload the same file again to finish.",
+        "Upload stopped after 96 values. Upload the same file again to finish.",
     );
 });
 
@@ -397,11 +430,11 @@ for (const language of ["en", "tr"] as const) {
                 await expect(progress).toHaveAccessibleName(
                     days
                         ? tr
-                            ? "Geçmiş içe aktarılıyor (7 / 21 gün)…"
-                            : "Importing history (7 of 21 days)…"
+                            ? "Geçmiş yükleniyor (7 / 21 gün)…"
+                            : "Uploading history (7 of 21 days)…"
                         : tr
-                          ? "İçe aktarma onaylandı. Başlamak için bekleniyor…"
-                          : "Import confirmed. Waiting to start…",
+                          ? "Yükleme onaylandı. Başlamak için bekleniyor…"
+                          : "Upload confirmed. Waiting to start…",
                 );
             });
         }
@@ -524,8 +557,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     tr
-                        ? "Sayfadan ayrılabilirsiniz; içe aktarma sürer."
-                        : "You can leave this page; the import continues.",
+                        ? "Sayfadan ayrılabilirsiniz; yükleme sürer."
+                        : "You can leave this page; the upload continues.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -535,7 +568,7 @@ for (const language of ["en", "tr"] as const) {
             });
             await cancel.click();
             const dialog = page.getByRole("dialog", {
-                name: tr ? "İçe aktarma durdurulsun mu?" : "Stop the import?",
+                name: tr ? "Yükleme durdurulsun mu?" : "Stop the upload?",
                 exact: true,
             });
             await expect(
@@ -547,7 +580,7 @@ for (const language of ["en", "tr"] as const) {
                 ),
             ).toBeVisible();
             const keep = dialog.getByRole("button", {
-                name: tr ? "Sürdür" : "Keep importing",
+                name: tr ? "Sürdür" : "Keep uploading",
                 exact: true,
             });
             await expect(keep).toBeFocused();
@@ -573,3 +606,109 @@ for (const language of ["en", "tr"] as const) {
         });
     });
 }
+
+test("uploading from the footer on a populated 390 px day scrolls the review heading into view, focuses it once, and keeps scroll position across polls", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await signIn(page, { language: "en" });
+    const populatedRows = Array.from({ length: 18 }, (_, index) => {
+        const start = Date.parse("2026-11-09T03:00:00Z") + index * 3_600_000;
+        return {
+            starts_at: new Date(start).toISOString(),
+            ends_at: new Date(start + 3_600_000).toISOString(),
+            revision_id: index + 1,
+            energy_mwh: 1.5,
+            can_edit: true,
+        };
+    });
+    await serveProduction(page, populatedRows);
+
+    let activeJob: Record<string, unknown> | null = null;
+    let polls = 0;
+    const reviewJob = {
+        id: 23,
+        status: "review",
+        review_version: 1,
+        file_name: "meter.csv",
+        timezone: "Europe/Istanbul",
+        measurement_basis: "net_export",
+        interval_minutes: 60,
+        file_unit: "MWh",
+        display_units: licensed100MwUnits,
+        has_refused_csv: false,
+        duplicate_of_existing: false,
+        progress: {},
+        review: {
+            questions: [],
+            column: "MWh",
+            column_options: [
+                {
+                    column: "MWh",
+                    fits_capacity: true,
+                    inferred_unit: "MWh",
+                    unit_choices: ["MWh"],
+                    example_producing_row: {},
+                },
+            ],
+            period: {
+                first_day: "2026-11-01",
+                last_day: "2026-11-09",
+                days: 9,
+            },
+            writable: 24,
+            unchanged: 0,
+            warnings: [],
+        },
+    };
+    await page.route("**/production/imports/**", async (route) => {
+        const request = route.request();
+        if (request.url().endsWith("/imports/") && request.method() === "GET") {
+            polls++;
+            return route.fulfill({ json: { active: activeJob, latest: null } });
+        }
+        if (
+            request.url().endsWith("/imports/") &&
+            request.method() === "POST"
+        ) {
+            activeJob = reviewJob;
+            return route.fulfill({ status: 201, json: reviewJob });
+        }
+        return route.fulfill({ json: reviewJob });
+    });
+
+    await openPlant(page, "Production");
+    const upload = page.getByRole("button", {
+        name: "Upload production file",
+        exact: true,
+    });
+    await expect(upload).toBeVisible();
+    await upload.scrollIntoViewIfNeeded();
+    const scrolledDown = await page.evaluate(() => window.scrollY);
+    expect(scrolledDown).toBeGreaterThan(200);
+
+    await page.locator("#production-import input").setInputFiles({
+        name: "meter.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+            "Start,End,MWh\n2026-11-09 08:00,2026-11-09 09:00,1\n",
+        ),
+    });
+    const heading = page.getByRole("heading", {
+        name: "Review file",
+        exact: true,
+    });
+    await expect(heading).toBeVisible();
+    await expect(heading).toBeInViewport();
+    await expect(heading).toBeFocused();
+
+    // User scrolls back down; a subsequent background poll must not steal scroll or focus.
+    await page.evaluate(() => window.scrollTo(0, 600));
+    const afterUserScroll = await page.evaluate(() => window.scrollY);
+    expect(afterUserScroll).toBeGreaterThan(200);
+    const pollsBefore = polls;
+    await page.clock.runFor(30_000);
+    expect(polls).toBeGreaterThanOrEqual(pollsBefore);
+    expect(await page.evaluate(() => window.scrollY)).toBe(afterUserScroll);
+});

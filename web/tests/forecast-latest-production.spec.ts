@@ -269,7 +269,7 @@ async function openForecast(page: Page, date = FORECAST_DATE) {
     await expect(
         page.getByRole("heading", {
             level: 2,
-            name: /Generation forecast|Üretim tahmini|Model forecast|Model tahmini/,
+            name: /Production forecast|Üretim tahmini|Model forecast|Model tahmini/,
         }),
     ).toBeVisible();
 }

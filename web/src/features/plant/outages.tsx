@@ -9,7 +9,7 @@ import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
-import { sectionUnavailable } from "@/lib/on-demand";
+import { focusFragmentTarget, sectionUnavailable } from "@/lib/on-demand";
 import { isPartial } from "@/lib/outages";
 import { CsvDownload } from "@/ui/csv-download";
 import { routes } from "@/lib/routes";
@@ -165,6 +165,11 @@ export function Outages({
         if (active && active !== document.body) return;
         returnFocus(section.current, closed);
     }, [workflow, returnOutcome]);
+
+    useEffect(() => {
+        if (!resource.loading && /^#outage-\d+$/.test(window.location.hash))
+            focusFragmentTarget(window.location.hash.slice(1));
+    }, [resource.loading, offer]);
 
     async function reload() {
         setReloads((count) => count + 1);

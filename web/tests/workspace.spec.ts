@@ -274,10 +274,10 @@ test("an invalid production file can be replaced before the upload", async ({
         buffer: Buffer.from("Start,End,MW"),
     });
     await expect(
-        page.getByRole("button", { name: "Confirm import" }),
+        page.getByRole("button", { name: "Confirm upload" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(page.getByText("Import cancelled.")).toBeVisible();
+    await expect(page.getByText("Upload cancelled.")).toBeVisible();
     await expect(
         page.getByRole("button", { name: "Upload production file" }),
     ).toBeVisible();
@@ -570,7 +570,7 @@ test("a forecast recovers from a read failure through an empty day", async ({
     answer = "empty";
     await panel.getByRole("button", { name: "Try again" }).click();
     await expect(
-        panel.getByRole("heading", { name: "Generation forecast", level: 2 }),
+        panel.getByRole("heading", { name: "Production forecast", level: 2 }),
     ).toBeVisible();
     await expect(panel.locator(".section-heading")).toContainText(
         "Yesterday, Friday 27 March",
@@ -583,7 +583,7 @@ test("a forecast recovers from a read failure through an empty day", async ({
     answer = "forecast";
     await page.clock.fastForward(30_000);
     await expect(
-        panel.getByRole("heading", { name: "Generation forecast" }),
+        panel.getByRole("heading", { name: "Production forecast" }),
     ).toBeVisible();
 });
 
@@ -833,7 +833,7 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await expect(page.getByText(/^Forecast of /)).toBeVisible();
+    await expect(page.getByText(/^Forecast made at /)).toBeVisible();
     await expect(page.getByText(/synthetic fixture/)).toHaveCount(0);
     await expect(
         page.getByRole("cell", {
@@ -1641,7 +1641,7 @@ test("a finished import persists until dismissed and downloads its refused rows 
     });
     await page.goto("/app/w/1/plants/11/production/");
     const result = page.locator("#production-import");
-    await expect(result).toContainText("Imported 1,200 values");
+    await expect(result).toContainText("Uploaded 1,200 values");
     await expect(result).toContainText("1 refused: Unreadable value (1)");
     await expect(result).not.toContainText("unchanged");
     const download = page.waitForEvent("download");
@@ -1654,18 +1654,18 @@ test("a finished import persists until dismissed and downloads its refused rows 
     await expect(
         result.getByRole("button", { name: "Upload production file" }),
     ).toBeVisible();
-    await expect(result).not.toContainText("Imported");
+    await expect(result).not.toContainText("Uploaded");
     id++;
     state = "expired";
     await page.reload();
     await expect(result).toContainText(
-        "The import expired after 24 hours. Upload the file again.",
+        "The upload expired after 24 hours. Upload the file again.",
     );
     id++;
     state = "stopped";
     await page.reload();
     await expect(result).toContainText(
-        "Plant settings changed, so this import stopped. Upload the file again.",
+        "Plant settings changed, so this upload stopped. Upload the file again.",
     );
 });
 
@@ -1707,12 +1707,12 @@ test("a stale import confirmation shows the terminal settings change after refre
         mimeType: "text/csv",
         buffer: Buffer.from("Start,End,MW"),
     });
-    await panel.getByRole("button", { name: "Confirm import" }).click();
+    await panel.getByRole("button", { name: "Confirm upload" }).click();
     await expect(panel).toContainText(
-        "Plant settings changed, so this import stopped. Upload the file again.",
+        "Plant settings changed, so this upload stopped. Upload the file again.",
     );
     await expect(panel).not.toContainText("The review changed.");
     await expect(
-        panel.getByRole("button", { name: "Confirm import" }),
+        panel.getByRole("button", { name: "Confirm upload" }),
     ).toHaveCount(0);
 });

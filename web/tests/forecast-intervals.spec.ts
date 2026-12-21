@@ -202,7 +202,7 @@ for (const language of ["en", "tr"] as const) {
             panel(page).getByRole("heading", {
                 name:
                     language === "en"
-                        ? "Generation forecast"
+                        ? "Production forecast"
                         : "Üretim tahmini",
             }),
         ).toBeVisible();
@@ -223,11 +223,11 @@ test("an issued forecast uses its update time in the CSV filename", async ({
     await openForecast(page);
     await expect(
         panel(page).getByRole("heading", {
-            name: "Generation forecast",
+            name: "Production forecast",
         }),
     ).toBeVisible();
-    await expect(panel(page).getByText(/^Forecast of /)).toHaveText(
-        "Forecast of 13 Nov, 21:00",
+    await expect(panel(page).getByText(/^Forecast made at /)).toHaveText(
+        "Forecast made at 13 Nov, 21:00",
     );
     await expect(panel(page).getByText(/^Satellite data: /)).toHaveCount(0);
     await expect(panel(page).locator(".tag")).toHaveCount(0);

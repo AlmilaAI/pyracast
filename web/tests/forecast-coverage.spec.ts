@@ -104,7 +104,7 @@ for (const width of [320, 390]) {
             .getByRole("button", { name: /East array|Antalya solar park/ })
             .click();
         await expect(
-            page.getByText("Forecast of 11 Nov, 08:00", {
+            page.getByText("Forecast made at 11 Nov, 08:00", {
                 exact: true,
             }),
         ).toBeVisible();

@@ -153,9 +153,17 @@ export function OutageCard({
     const cancelling = workflow?.kind === "cancel" ? workflow : null;
     useHeldFocus(cancelling && hold, cancellation, summary);
     return (
-        <article className="provenance">
+        <article
+            className="provenance"
+            id={`outage-${outage.id}`}
+            tabIndex={-1}
+        >
             <div className="section-heading">
-                <h3 tabIndex={-1} data-outage={outage.id}>
+                <h3
+                    tabIndex={-1}
+                    data-outage={outage.id}
+                    data-fragment-target=""
+                >
                     {outage.title}
                 </h3>
                 <StatusTag group="IncidentStatus" value={outage.status} />

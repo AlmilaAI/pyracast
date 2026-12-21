@@ -19,7 +19,7 @@ const labels = {
         closest: "Closest to actual of recent forecasts",
         best: "Closest to actual of all forecasts",
         time: "Forecast time",
-        data: /^Forecast of /,
+        data: /^Forecast made at /,
         download: "Download CSV",
         file: "generation.csv",
         comparison: "Comparison",

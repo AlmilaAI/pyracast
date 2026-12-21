@@ -691,12 +691,12 @@ for (const language of ["en", "tr"] as const) {
             const partial = page.getByText(
                 en
                     ? "In service: 27/28 stations, 125.82 MWp (since 3 Jan)"
-                    : "Devrede: 27/28 istasyon, 125,82 MWp (3 Ocak tarihinden beri)",
+                    : "Devrede: 27/28 istasyon, 125,82 MWp (3 Oca'dan beri)",
                 { exact: true },
             );
             await expect(partial).toBeVisible();
             expect(await partial.textContent()).toContain(
-                en ? "3\u00a0Jan" : "3\u00a0Ocak",
+                en ? "3\u00a0Jan" : "3\u00a0Oca",
             );
             data.stopped = true;
             await page.reload();

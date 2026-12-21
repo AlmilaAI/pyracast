@@ -49,11 +49,14 @@ test("a current forecast shows only its forecast time under the heading", async 
     page,
 }) => {
     const lines = await openForecast(page, { freshness: "fresh" });
-    await expect(lines).toHaveText(["14 Nov 2026", `Forecast of ${shown}`]);
+    await expect(lines).toHaveText([
+        "Saturday 14 November",
+        `Forecast made at ${shown}`,
+    ]);
     await expect(page.locator("section.panel .tag")).toHaveCount(0);
 });
 
-test("a forecast whose newer data did not come says so above its forecast time", async ({
+test("a forecast whose newer data did not come shows a warning notice", async ({
     page,
 }) => {
     const lines = await openForecast(page, {
@@ -61,9 +64,11 @@ test("a forecast whose newer data did not come says so above its forecast time",
         stale_reason: "collection_overdue",
     });
     await expect(lines).toHaveText([
-        "14 Nov 2026",
+        "Saturday 14 November",
+        `Forecast made at ${shown}`,
+    ]);
+    await expect(page.locator("section.panel .notice.warning")).toHaveText([
         "No newer forecast could be made; the one shown is older.",
-        `Forecast of ${shown}`,
     ]);
     await expect(page.locator("section.panel .tag")).toHaveCount(0);
 });

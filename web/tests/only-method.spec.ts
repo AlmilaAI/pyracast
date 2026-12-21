@@ -187,7 +187,7 @@ test("an irradiance address opens generation and a date change drops the view", 
     await expect(panel.getByRole("heading", { level: 2 })).toBeVisible();
     expect
         .soft(await panel.getByRole("heading", { level: 2 }).textContent())
-        .toBe("Generation forecast");
+        .toBe("Production forecast");
     expect
         .soft(
             await panel

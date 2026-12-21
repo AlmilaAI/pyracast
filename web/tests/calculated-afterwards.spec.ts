@@ -12,9 +12,9 @@ import { mockApi } from "./support/workspace";
 
 const labels = {
     en: {
-        heading: "Generation forecast",
+        heading: "Production forecast",
         tag: "Calculated afterwards",
-        date: "6 Nov 2026",
+        date: "Friday 6 November",
         total: "Daily total",
         energy: "22.00 MWh",
         file: "Download CSV",
@@ -24,12 +24,12 @@ const labels = {
         hourly: "Hourly values",
         column: "Forecast (MWh)",
         issuedDetails:
-            /Forecast data:|Forecast of |Model forecast|Calculated from the data|With outage|Closest to actual|technical details/i,
+            /Forecast data:|Forecast of |Forecast made at |Model forecast|Calculated from the data|With outage|Closest to actual|technical details/i,
     },
     tr: {
         heading: "Üretim tahmini",
         tag: "Sonradan hesaplandı",
-        date: "6 Kasım 2026",
+        date: "6 Kasım Cuma",
         total: "Günlük toplam",
         energy: "22,00 MWh",
         file: "CSV indir",
@@ -191,7 +191,7 @@ test("issued forecasts take precedence and dates clear the old figures while loa
     await page.goto(forecastPath + firstIssued);
     const panel = page.locator("section.panel");
     const issuedHeading = panel.getByRole("heading", {
-        name: "Generation forecast",
+        name: "Production forecast",
     });
     const estimateTag = panel.locator(".section-heading .tag", {
         hasText: labels.en.tag,

@@ -1480,6 +1480,14 @@ button.capacity-row:hover {
 .forecast-stats {
     margin-bottom: var(--space-4);
 }
+@media (width > 640px) {
+    .forecast-stats {
+        grid-template-columns: repeat(
+            auto-fit,
+            minmax(min(100%, 200px), 280px)
+        );
+    }
+}
 .forecast-stats .stat {
     background: var(--surface);
     border-color: var(--line);
@@ -1925,9 +1933,19 @@ details details {
     font-size: 15px;
     font-weight: 600;
 }
+.table-scroll:has(> .forecast-interval-table) {
+    max-width: 440px;
+}
+.table-scroll:has(> .forecast-interval-table.has-scenario) {
+    max-width: 580px;
+}
 .forecast-interval-table {
     min-width: 0;
+    max-width: 440px;
     table-layout: fixed;
+}
+.forecast-interval-table.has-scenario {
+    max-width: 580px;
 }
 .forecast-interval-table th,
 .forecast-interval-table td {

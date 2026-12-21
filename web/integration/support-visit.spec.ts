@@ -62,19 +62,18 @@ test("the console opens one visit and leave returns to the workspace", async ({
     );
     await page.getByRole("button", { name: "Production", exact: true }).click();
     expect(await (await status).json()).toEqual({
-        connected: false,
         update_failed: false,
     });
-    const source = page.locator(".production-source");
     await expect(
-        source.getByText("Not connected", { exact: true }),
+        page.getByText("No production values for this day.", { exact: true }),
     ).toBeVisible();
+    await expect(page.locator(".production-source")).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: "Import a file" }),
+        page.getByRole("button", { name: "Upload production file" }),
     ).toHaveCount(0);
     await expect(
         page.getByRole("button", { name: "Download CSV" }),
-    ).toBeVisible();
+    ).toHaveCount(0);
 
     const other = await context.newPage();
     await other.goto(second);

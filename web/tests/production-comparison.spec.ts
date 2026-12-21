@@ -1474,7 +1474,7 @@ test("forecast and comparison explain the issued basis and identify a fallback d
             await expect(
                 page.getByRole("heading", {
                     level: 2,
-                    name: tr ? "Üretim tahmini" : "Generation forecast",
+                    name: tr ? "Üretim tahmini" : "Production forecast",
                 }),
             ).toBeVisible();
             await expect(page.getByText(limit, { exact: false })).toHaveCount(

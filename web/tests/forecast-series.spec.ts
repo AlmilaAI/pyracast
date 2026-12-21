@@ -10,7 +10,7 @@ import {
 const labels = {
     en: {
         day: "Tomorrow, Wednesday 11 November",
-        data: "Forecast of 09:00",
+        data: "Forecast made at 09:00",
         total: "12.00 MWh",
         chart: "Production through the day",
         interval: "Interval",

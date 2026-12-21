@@ -86,9 +86,13 @@ export function useFormat() {
                 formatPercent(locale, fraction, digits),
             day: (day: string) => formatDay(locale, day),
             longDay: (day: string) => formatDay(locale, day, "long"),
-            weekdayDay: (day: string) => formatWeekdayDay(locale, day),
-            shortDay: (day: string, referenceDay: string) =>
-                formatShortDay(locale, day, referenceDay),
+            weekdayDay: (day: string, referenceDay?: string) =>
+                formatWeekdayDay(locale, day, referenceDay),
+            shortDay: (
+                day: string,
+                referenceDay: string,
+                month?: "short" | "long",
+            ) => formatShortDay(locale, day, referenceDay, month),
             date: (value: Instant, timeZone: string) =>
                 formatDate(locale, value, timeZone),
             clock: (value: Instant, timeZone: string) =>

@@ -164,7 +164,7 @@ const meter = (name: string) => ({
 
 async function openImport(page: Page) {
     await page
-        .getByRole("button", { name: "Import a file", exact: true })
+        .getByRole("button", { name: "Upload production file", exact: true })
         .click();
 }
 
@@ -1022,13 +1022,13 @@ test("a review stored on the server does not block navigation", async ({
         .locator("#production-import input")
         .setInputFiles(meter("meter.csv"));
     const confirm = page.getByRole("button", {
-        name: "Confirm import",
+        name: "Confirm upload",
         exact: true,
     });
     await expect(confirm).toBeVisible();
     expect(await asks(page)).toBe(false);
     await confirm.click();
-    await expect(page.getByText(/^Imported 1 value/)).toBeVisible();
+    await expect(page.getByText(/^Uploaded 1 value/)).toBeVisible();
     expect(await asks(page)).toBe(false);
 });
 

@@ -25,7 +25,6 @@ async function setup(page: Page) {
     await page.route("**/production-source/", (route) =>
         route.fulfill({
             json: answer("ProductionSourceOutput", {
-                connected: false,
                 update_failed: false,
             }),
         }),
@@ -363,7 +362,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByRole("heading", {
                 level: 2,
-                name: tr ? "Üretim tahmini" : "Generation forecast",
+                name: tr ? "Üretim tahmini" : "Production forecast",
             }),
         ).toBeVisible();
         await expect(panel.locator(".section-heading")).toContainText(
@@ -502,7 +501,7 @@ for (const width of [320, 390, 768, 1440]) {
                 exact: true,
             })
             .waitFor();
-        await expect(page.getByText(/^Forecast of /)).toBeVisible();
+        await expect(page.getByText(/^Forecast made at /)).toBeVisible();
         await fits(page, "Plant forecast", audit);
         await page.screenshot({
             path: testInfo.outputPath("forecast.png"),

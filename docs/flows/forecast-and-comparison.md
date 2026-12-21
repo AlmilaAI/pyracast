@@ -15,12 +15,12 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
 - Missing current or future forecasts show ordered prerequisites; layout reasons name the row's start date,
   and history notices show measured day progress. Missing past days keep their ordinary message.
 - For past days Automatic picks the day-ahead issue closest to production (newest wins ties; outage days
-  compare scored-hour sums, else newest). Committed `MethodIssueVersion` rows apply once a day's candidates
-  are coherent; full and unknown-effect outages overlay at read time on every horizon, while `as_issued=true`
+  compare scored-hour sums, else newest). Committed `MethodIssueVersion` rows apply once candidates are
+  coherent; full and unknown-effect outages overlay at read time on every horizon, while `as_issued=true`
   returns the immutable `MethodIssue` and frozen scenario. Today and later show update state (`Updating`,
   `Updated`, or failure text); past days show an as-of toggle only when displayed precision changes.
-  Unknown-effect outages keep one on-screen figure with their notice; full-outage pairs lead with the
-  stop-included figure.
+  Unknown-effect outages keep one series (retaining full-stop zeros, omitting incomplete totals) with an
+  outage-record link; full-outage pairs lead with the stop-included figure.
 - Past days retain the last coherent figures during updates. Once settled, refused or exhausted
   candidates leave the competition. If all leave, the original issues compete. On forward days,
   failures carry the displayed forecast time. Only scheduled retries include a `Retry-After` header.

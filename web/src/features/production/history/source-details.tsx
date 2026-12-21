@@ -20,7 +20,7 @@ export function ProductionSourceDetails({ scope }: { scope: PlantScope }) {
                 <>
                     <RefreshFailed resource={connection} />
                     {failed && (
-                        <Notice error>{t("epias_update_failed")}</Notice>
+                        <Notice error>{t("meter_update_failed")}</Notice>
                     )}
                 </>
             )}

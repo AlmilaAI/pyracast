@@ -172,6 +172,9 @@ test("a day reads with the short English or the full Turkish month", () => {
 test("a short day omits the year in the same year and keeps it across a year boundary", () => {
     expect(formatShortDay("en", "2026-12-21", "2026-12-14")).toBe("21 Dec");
     expect(formatShortDay("tr", "2026-12-21", "2026-12-14")).toBe("21 Aralık");
+    expect(formatShortDay("tr", "2026-12-07", "2026-12-22", "short")).toBe(
+        "7 Ara",
+    );
     expect(formatShortDay("en", "2027-01-04", "2026-12-28")).toBe("4 Jan 2027");
     expect(formatShortDay("tr", "2027-01-04", "2026-12-28")).toBe(
         "4 Ocak 2027",
@@ -183,6 +186,18 @@ test("a short day omits the year in the same year and keeps it across a year bou
 test("a weekday day pairs the weekday, day and full month for each language", () => {
     expect(formatWeekdayDay("tr", "2026-12-22")).toBe("22 Aralık Salı");
     expect(formatWeekdayDay("en", "2026-12-22")).toBe("Tuesday 22 December");
+    expect(formatWeekdayDay("tr", "2026-12-18", "2026-12-21")).toBe(
+        "18 Aralık Cuma",
+    );
+    expect(formatWeekdayDay("en", "2026-12-18", "2026-12-21")).toBe(
+        "Friday 18 December",
+    );
+    expect(formatWeekdayDay("tr", "2025-12-18", "2026-12-21")).toBe(
+        "18 Aralık 2025 Perşembe",
+    );
+    expect(formatWeekdayDay("en", "2025-12-18", "2026-12-21")).toBe(
+        "Thursday 18 December 2025",
+    );
     expect(formatWeekdayDay("en", "bad")).toBe(MISSING);
 });
 

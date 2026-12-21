@@ -141,7 +141,10 @@ const sections = [
         before: [],
         open: "Production",
         shown: (page: Page) =>
-            page.getByRole("button", { name: "Import a file", exact: true }),
+            page.getByRole("button", {
+                name: "Upload production file",
+                exact: true,
+            }),
     },
     {
         name: "performance view",
@@ -755,7 +758,9 @@ test("opening Production reads import status before a file is chosen", async ({
             reads.push(request.method());
     });
     await page.goto("/app/w/1/plants/11/production/");
-    const trigger = page.getByRole("button", { name: "Import a file" });
+    const trigger = page.getByRole("button", {
+        name: "Upload production file",
+    });
     await expect(trigger).toBeVisible();
     expect(reads).toEqual(["GET"]);
     await trigger.click();

@@ -75,9 +75,6 @@ export function ProductionReading({
         : originals;
     const source = productionSource(row);
     const quality = effective?.quality;
-    const settlement = (
-        <abbr title={t("settlement_title")}>{t("settlement")}</abbr>
-    );
     const basisName = (value: Vocabulary["MeasurementBasis"]) =>
         label("MeasurementBasis", value);
     return (
@@ -94,16 +91,12 @@ export function ProductionReading({
                                 {t("corrected")}
                             </span>
                         </>
-                    ) : (
+                    ) : source !== "settlement" ? (
                         <>
                             {" "}
-                            <span className="fine">
-                                {source === "settlement"
-                                    ? settlement
-                                    : t(source)}
-                            </span>
+                            <span className="fine">{t(source)}</span>
                         </>
-                    ))}
+                    ) : null)}
             </div>
             {other.length > 0 && basis && (
                 <div className="fine">{basisName(basis)}</div>

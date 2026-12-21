@@ -69,6 +69,7 @@ const weekdayCalendarFormat = (locale: string) =>
                 weekday: "long",
                 day: "numeric",
                 month: "long",
+                year: "numeric",
             }),
     );
 
@@ -114,15 +115,24 @@ function zoned(text: string, at: Date, timeZone: string): string {
     return `${text} (${zoneLabel(timeZone, at)})`;
 }
 
-export function formatWeekdayDay(locale: string, day: string): string {
+export function formatWeekdayDay(
+    locale: string,
+    day: string,
+    referenceDay?: string,
+): string {
     const date = isoDay(day);
     if (!date) return MISSING;
+    const withYear = Boolean(
+        referenceDay &&
+        isoDay(referenceDay) &&
+        day.slice(0, 4) !== referenceDay.slice(0, 4),
+    );
     const parts = weekdayCalendarFormat(locale).formatToParts(date);
     const part = (type: Intl.DateTimeFormatPartTypes) =>
         parts.find((item) => item.type === type)?.value;
     return LONG_MONTH_LANGUAGES.has(new Intl.Locale(locale).language)
-        ? `${part("day")} ${part("month")} ${part("weekday")}`
-        : `${part("weekday")} ${part("day")} ${part("month")}`;
+        ? `${part("day")} ${part("month")}${withYear ? ` ${part("year")}` : ""} ${part("weekday")}`
+        : `${part("weekday")} ${part("day")} ${part("month")}${withYear ? ` ${part("year")}` : ""}`;
 }
 
 function isoDay(day: string): Date | null {
@@ -142,6 +152,7 @@ export function formatShortDay(
     locale: string,
     day: string,
     referenceDay: string,
+    month?: "short" | "long",
 ): string {
     const date = isoDay(day);
     const reference = isoDay(referenceDay);
@@ -150,7 +161,7 @@ export function formatShortDay(
               locale,
               date,
               "UTC",
-              undefined,
+              month,
               day.slice(0, 4) !== referenceDay.slice(0, 4),
           )
         : MISSING;
