@@ -1,11 +1,9 @@
 import { useTranslations } from "next-intl";
 import { retrospectiveExport } from "@/lib/exports";
-import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { Tag } from "@/ui/ui";
-import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { DayFigureNotice, DayTotal } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { ForecastHeading } from "./forecast-summary";
@@ -25,14 +23,7 @@ export function RetrospectiveSummary({
 }) {
     const t = useTranslations("Forecast");
     const plant = useExportPlant();
-    const { write } = useWorkspaceCapabilities();
     const figure = dayFigure(value);
-    const latestUsableProductionDay =
-        value.forecast_basis?.latest_usable_production_day;
-    const importHref =
-        write && productionFromFiles
-            ? `${routes.plant(plant.tenantId, plant.regionId, "production")}#production-import`
-            : undefined;
     return (
         <>
             <ForecastHeading
@@ -66,8 +57,10 @@ export function RetrospectiveSummary({
             </ForecastHeading>
             <LatestUsableProductionNotice
                 forecastDate={date}
-                latestUsableDay={latestUsableProductionDay}
-                importHref={importHref}
+                latestUsableDay={
+                    value.forecast_basis?.latest_usable_production_day
+                }
+                productionFromFiles={productionFromFiles}
             />
             <DayFigureNotice {...figure} />
             {figure.energy != null && (

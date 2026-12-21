@@ -96,41 +96,24 @@ export function displayedForecastVersion(
               }
             : null;
     const updating = Boolean(!isPast && update?.state === "updating");
+    let time: DisplayedForecastTime = { kind: "none" };
     // A failed-update warning exclusively owns the displayed time, including the as-issued case.
     if (!isPast && update?.state === "failed") {
         const at = updatedAt ?? issuedAt ?? collected;
-        return {
-            time: at ? { kind: "warning", at, retrying } : { kind: "none" },
-            updating: false,
-            asIssuedToggle,
-        };
+        if (at) time = { kind: "warning", at, retrying };
+        return { time, updating: false, asIssuedToggle };
     }
-    if (update?.showing_as_issued && issuedAt) {
-        return {
-            time: { kind: "as_issued", at: issuedAt },
-            updating,
-            asIssuedToggle,
-        };
-    }
-    if (
+    if (update?.showing_as_issued && issuedAt)
+        time = { kind: "as_issued", at: issuedAt };
+    else if (
         !isPast &&
         (update?.state === "updated" || update?.state === "updating") &&
         updatedAt
-    ) {
-        return {
-            time: { kind: "updated", at: updatedAt },
-            updating,
-            asIssuedToggle,
-        };
-    }
-    if (collected && !asIssuedToggle) {
-        return {
-            time: { kind: "collected", at: collected },
-            updating,
-            asIssuedToggle,
-        };
-    }
-    return { time: { kind: "none" }, updating, asIssuedToggle };
+    )
+        time = { kind: "updated", at: updatedAt };
+    else if (collected && !asIssuedToggle)
+        time = { kind: "collected", at: collected };
+    return { time, updating, asIssuedToggle };
 }
 
 function projectAffectedInterval(row: Interval): Interval {

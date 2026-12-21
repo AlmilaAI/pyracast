@@ -43,32 +43,24 @@ const wallClockFormat = (timeZone: string) =>
             }),
     );
 
+const isLongMonth = (locale: string) =>
+    LONG_MONTH_LANGUAGES.has(new Intl.Locale(locale).language);
+
 // Built from parts: the en-GB short September is "Sept" in current ICU data.
 const calendarFormat = (
     locale: string,
     timeZone: string,
     month: "short" | "long",
+    weekday?: "long",
 ) =>
     formatter(
-        `calendar ${locale} ${timeZone} ${month}`,
+        `calendar ${locale} ${timeZone} ${month} ${weekday ?? ""}`,
         () =>
             new Intl.DateTimeFormat(locale, {
                 timeZone,
+                weekday,
                 day: "numeric",
                 month,
-                year: "numeric",
-            }),
-    );
-
-const weekdayCalendarFormat = (locale: string) =>
-    formatter(
-        `weekday-calendar ${locale}`,
-        () =>
-            new Intl.DateTimeFormat(locale, {
-                timeZone: "UTC",
-                weekday: "long",
-                day: "numeric",
-                month: "long",
                 year: "numeric",
             }),
     );
@@ -93,11 +85,7 @@ function calendarDate(
     locale: string,
     at: Date,
     timeZone: string,
-    month: "short" | "long" = LONG_MONTH_LANGUAGES.has(
-        new Intl.Locale(locale).language,
-    )
-        ? "long"
-        : "short",
+    month: "short" | "long" = isLongMonth(locale) ? "long" : "short",
     year = true,
 ): string {
     const parts = calendarFormat(locale, timeZone, month).formatToParts(at);
@@ -127,12 +115,15 @@ export function formatWeekdayDay(
         isoDay(referenceDay) &&
         day.slice(0, 4) !== referenceDay.slice(0, 4),
     );
-    const parts = weekdayCalendarFormat(locale).formatToParts(date);
+    const parts = calendarFormat(locale, "UTC", "long", "long").formatToParts(
+        date,
+    );
     const part = (type: Intl.DateTimeFormatPartTypes) =>
         parts.find((item) => item.type === type)?.value;
-    return LONG_MONTH_LANGUAGES.has(new Intl.Locale(locale).language)
-        ? `${part("day")} ${part("month")}${withYear ? ` ${part("year")}` : ""} ${part("weekday")}`
-        : `${part("weekday")} ${part("day")} ${part("month")}${withYear ? ` ${part("year")}` : ""}`;
+    const base = `${part("day")} ${part("month")}${withYear ? ` ${part("year")}` : ""}`;
+    return isLongMonth(locale)
+        ? `${base} ${part("weekday")}`
+        : `${part("weekday")} ${base}`;
 }
 
 function isoDay(day: string): Date | null {

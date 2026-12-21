@@ -1988,19 +1988,17 @@ details details {
     font-size: 15px;
     font-weight: 600;
 }
-.table-scroll:has(> .forecast-interval-table) {
+.table-scroll:has(> .forecast-interval-table),
+.forecast-interval-table {
     max-width: 440px;
 }
-.table-scroll:has(> .forecast-interval-table.has-scenario) {
+.table-scroll:has(> .forecast-interval-table.has-scenario),
+.forecast-interval-table.has-scenario {
     max-width: 580px;
 }
 .forecast-interval-table {
     min-width: 0;
-    max-width: 440px;
     table-layout: fixed;
-}
-.forecast-interval-table.has-scenario {
-    max-width: 580px;
 }
 .forecast-interval-table th,
 .forecast-interval-table td {

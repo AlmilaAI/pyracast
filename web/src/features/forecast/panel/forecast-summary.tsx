@@ -37,14 +37,15 @@ export function ForecastHeading({
     const format = useFormat();
     const plant = useExportPlant();
     const today = plantDay(plant.timezone);
+    const day = date ? format.weekdayDay(date) : "";
     const dayLabel = !date
         ? ""
         : date === plantDay(plant.timezone, 1)
-          ? t("dayTomorrow", { day: format.weekdayDay(date) })
+          ? t("dayTomorrow", { day })
           : date === today
-            ? t("dayToday", { day: format.weekdayDay(date) })
+            ? t("dayToday", { day })
             : date === plantDay(plant.timezone, -1)
-              ? t("dayYesterday", { day: format.weekdayDay(date) })
+              ? t("dayYesterday", { day })
               : format.weekdayDay(date, today);
     return (
         <div className="section-heading">
@@ -81,7 +82,7 @@ export function ForecastSummary({
     const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const plant = useExportPlant();
-    const { manage, write } = useWorkspaceCapabilities();
+    const { manage } = useWorkspaceCapabilities();
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
     const collected = shownForecastTime(forecast);
@@ -107,20 +108,11 @@ export function ForecastSummary({
                   },
               ]
     ).filter((item) => item.value != null);
-    const latestUsableProductionDay =
-        forecast.forecast_basis?.latest_usable_production_day;
-    const importHref =
-        write && productionFromFiles
-            ? `${routes.plant(plant.tenantId, plant.regionId, "production")}#production-import`
-            : undefined;
-    const unknownIncident =
-        scenario?.incidents?.find(
-            (item) =>
-                item.effect_unknown === true && typeof item.id === "number",
-        ) ?? scenario?.incidents?.find((item) => typeof item.id === "number");
-    const unknownIncidentId =
-        typeof unknownIncident?.id === "number" ? unknownIncident.id : null;
-    const outagesHref = `${routes.plant(plant.tenantId, plant.regionId, "outages")}${unknownIncidentId != null ? `#outage-${unknownIncidentId}` : ""}`;
+    const unknownId = (
+        scenario?.incidents?.find((item) => item.effect_unknown) ??
+        scenario?.incidents?.[0]
+    )?.id;
+    const outagesHref = `${routes.plant(plant.tenantId, plant.regionId, "outages")}${typeof unknownId === "number" ? `#outage-${unknownId}` : ""}`;
     return (
         <>
             <ForecastHeading
@@ -198,8 +190,10 @@ export function ForecastSummary({
             )}
             <LatestUsableProductionNotice
                 forecastDate={forecast.date}
-                latestUsableDay={latestUsableProductionDay}
-                importHref={importHref}
+                latestUsableDay={
+                    forecast.forecast_basis?.latest_usable_production_day
+                }
+                productionFromFiles={productionFromFiles}
             />
             {version.time.kind === "warning" && (
                 <Notice warning>

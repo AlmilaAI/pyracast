@@ -75,10 +75,7 @@ export function ForecastPanel({
     const figure = day.kind === "issued" ? day.result : day.value;
     const scenario =
         day.kind === "issued" ? (forecast.outage_scenario ?? null) : null;
-    const estimatedScenario =
-        scenario?.status === "estimated" ? scenario : null;
-    const unknownScenario =
-        scenario?.status === "unknown_impact" ? scenario : null;
+    const isUnknown = scenario?.status === "unknown_impact";
     const intervals: Interval[] = figure.intervals ?? [];
     const exportRows = scenarioIntervals(
         intervals,
@@ -94,18 +91,15 @@ export function ForecastPanel({
               end: figure.end,
           })
         : undefined;
-    const rawRows = rawHourGroups
-        ? rawHourGroups.flatMap((group) => group.rows)
-        : chartIntervals(allRows);
     const hourGroups =
-        unknownScenario && rawHourGroups
+        isUnknown && rawHourGroups
             ? singleSeriesScenarioGroups(rawHourGroups)
             : rawHourGroups;
-    const rows = unknownScenario
-        ? hourGroups
-            ? hourGroups.flatMap((group) => group.rows)
-            : singleSeriesScenarioRows(rawRows)
-        : rawRows;
+    const rows = hourGroups
+        ? hourGroups.flatMap((group) => group.rows)
+        : isUnknown
+          ? singleSeriesScenarioRows(chartIntervals(allRows))
+          : chartIntervals(allRows);
     const timeBounds: Array<readonly [string, string]> = isQuarter
         ? [
               ...(typeof figure.start === "string" &&
@@ -121,9 +115,13 @@ export function ForecastPanel({
     const time = format.intervals(forecast.timezone, timeBounds);
     const resetKey = `${forecast.plant_id}|${forecast.date}|${day.kind}|${forecast.issue?.slot_at ?? ""}`;
     // Only a full-outage estimate yields a second figure; an unknown-impact outage stays a single figure with its notice.
-    const names: ScenarioNames | null = estimatedScenario
-        ? { without: t("without_full_outage"), with: t("with_full_outage") }
-        : null;
+    const names: ScenarioNames | null =
+        scenario?.status === "estimated"
+            ? {
+                  without: t("without_full_outage"),
+                  with: t("with_full_outage"),
+              }
+            : null;
     return (
         <>
             {day.kind === "issued" ? (
