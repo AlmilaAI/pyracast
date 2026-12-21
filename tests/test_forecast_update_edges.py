@@ -68,8 +68,10 @@ from pyracast.method_forecasts.forecast_update_scope import (
     _recorded_target_days,
     _series_changed_spans,
     _snapshot_forecast_fields,
+    _validate_call_evidence,
     assess_plant_calls,
     assess_single_call,
+    call_facts,
     call_key_for_issue,
     clipped_series,
     due_call_keys,
@@ -207,7 +209,7 @@ def test_scope_series_helpers_and_ineligible_boundaries(
     assert _snapshot_forecast_fields("not-a-dict") is None
     assert _incident_introducing_time(999_999_999, LIVE_SLOT, {}) is None
 
-    # _overlaps with inverted range and effective_facts_series ValueError fallback.
+    # _overlaps with inverted range and inconsistent capacity evidence.
     bad_start = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)
     bad_end = datetime(2026, 12, 6, 0, 0, tzinfo=UTC)
     bad_ev = IncidentEvidence(
@@ -232,13 +234,8 @@ def test_scope_series_helpers_and_ineligible_boundaries(
         Row(2, FIRST + timedelta(days=10), 70, 92, arrays=TRACKING_ARRAYS),
         Row(3, FIRST + timedelta(days=15), 80, 100, arrays=TRACKING_ARRAYS),
     )
-    fallback_facts = effective_facts_series(
-        cap_bad_rows, (bad_ev,), ZONE, MeasurementBasis.NET_EXPORT
-    )
-    assert fallback_facts == (
-        (FIRST + timedelta(days=5), (92.0, 70.0, None)),
-        (FIRST + timedelta(days=15), (100.0, 80.0, None)),
-    )
+    with pytest.raises(ValueError, match="station count"):
+        effective_facts_series(cap_bad_rows, (bad_ev,), ZONE, MeasurementBasis.NET_EXPORT)
 
     # _recorded_target_days fallback when target_days missing or incomplete.
     fake_issue = MethodIssue(
@@ -247,6 +244,12 @@ def test_scope_series_helpers_and_ineligible_boundaries(
         reference_at=LIVE_SLOT,
     )
     assert _recorded_target_days([fake_issue]) == (FIRST,)
+    fake_issue.inputs = {}
+    assert _recorded_target_days([fake_issue]) == (FIRST,)
+    with pytest.raises(ValueError, match="no rows"):
+        effective_facts_series((), (), ZONE, MeasurementBasis.NET_EXPORT)
+    with pytest.raises(ValueError, match="no rows"):
+        call_facts((), (), ZONE, MeasurementBasis.NET_EXPORT, HISTORY_FROM, FIRST)
 
     # Clean plant due_call_keys returns empty set without scanning.
     rp.plant.refresh_from_db()
@@ -298,6 +301,12 @@ def test_scope_introducing_times_and_malformed_evidence_boundaries(
     rp = _seed_plant(monkeypatch, settings, label="scope_malformed")
     rp.morning(LIVE_SLOT)
     issue = rp.issue_on(FIRST)
+
+    with pytest.raises(TypeError, match="not an object"):
+        _validate_call_evidence([MethodIssue(inputs=[])])
+    legacy = rp.issue_on(FIRST)
+    legacy.inputs.pop("target_days", None)
+    assert _validate_call_evidence([legacy])[0].target_days is None
 
     # Title-only outage edit keeps earlier forecast-affecting introducing time.
     start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
@@ -689,8 +698,6 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
                     state.pk,
                     uuid4(),
                     state.target_call_fingerprint,
-                    t1,
-                    check_lease_expiry=True,
                 )
                 is None
             )
@@ -700,8 +707,6 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
                 999_999_999,
                 uuid4(),
                 state.target_call_fingerprint,
-                t1,
-                check_lease_expiry=True,
             )
             is None
         )
@@ -711,8 +716,6 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
                 state.pk,
                 uuid4(),
                 state.target_call_fingerprint,
-                t1,
-                check_lease_expiry=False,
             )
             is None
         )
@@ -812,7 +815,10 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
             due,
             runtime_mod._PermanentRefusalError(ForecastUpdateRefusalReason.METHOD_ERROR, "x"),
         )
-    assert not ForecastUpdateState.objects.filter(pk=st.pk).exists()
+    st.refresh_from_db()
+    assert st.status == ForecastUpdateStatus.PENDING
+    assert st.attempts == 0
+    assert st.lease_token is None
 
     st = _requeue(t2 + timedelta(minutes=7))
     claimed = _claim_state(st.pk, bypass_admission=True)

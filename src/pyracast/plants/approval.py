@@ -34,6 +34,7 @@ from pyracast.plants.models import (
     PlantRegime,
     PlantRegimeEvidence,
     PlantSubmission,
+    wake_forecast_updates,
 )
 from pyracast.plants.operations import activate_submitted_plants, set_region_metering
 from pyracast.plants.parameters import declaration, without_negative_zero
@@ -334,6 +335,7 @@ def approve_region(
             on_before_approve(records)
         set_review_status(region, RegionStatus.APPROVED, binding=binding, now=now)
         activate_submitted_plants(actor, region)
+        wake_forecast_updates(region.pk, now)
         reconcile_subscriptions(now, region_id=region.pk)
         if on_approved is not None and records:
             activated = tuple(

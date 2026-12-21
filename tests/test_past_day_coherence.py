@@ -194,3 +194,127 @@ def test_past_day_coherence_across_candidates_refusal_eviction_and_f1_to_f2_stab
     opts = issue_options(rp.plant.pk, [target], known_by=read_at, today=today)[target]
     assert [opt.forecast_id for opt in opts] == [issue_b.pk]
     assert opts[0].energy_mwh == pytest.approx(orig_b_total * 0.25)
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, both: bool
+) -> None:
+    from io import BytesIO
+    from unittest.mock import patch
+
+    from django.test import Client
+    from openpyxl import load_workbook
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.method_forecasts.forecast_update_reconcile import (
+        forecast_update_summary,
+        reconcile_forecast_updates,
+    )
+    from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
+    from pyracast.plants.models import ForecastUpdateState, MethodIssueRefusal, MethodIssueVersion
+    from tests.support.forecast_replay import hourly_method
+    from tests.support.method_issues import VERSION
+
+    rp, target, x, y = _make_two_candidates(monkeypatch, settings)
+    rp.meters(target, kind="realtime_generation", value="25")
+    now = LIVE_SLOT + timedelta(days=5)
+    start, _ = local_day_bounds(FIRST, rp.system.region.timezone)
+    rows = ForecastUpdateState.objects.filter(plant=rp.plant, call_scope="ahead")
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    assert rows.count() == 2
+    for row in rows:
+        deliver_forecast_update(row.pk, bypass_admission=True)
+    assert MethodIssueVersion.objects.filter(issue__in=[x, y]).count() == 2
+    now += timedelta(minutes=1)
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=45)
+    reconcile_forecast_updates(now)
+    if both:
+        rp.issue_with(hourly_method(VERSION, None, status_on={target: "short_meter_history"}))
+    else:
+        rp.issue_with(hourly_method(VERSION, None, share=0.25))
+    deliver_forecast_update(rows.get(slot_at=x.slot_at).pk, bypass_admission=True)
+    second = rows.get(slot_at=y.slot_at)
+    if both:
+        deliver_forecast_update(second.pk, bypass_admission=True)
+        assert MethodIssueRefusal.objects.filter(issue__in=[x, y]).count() == 2
+    else:
+        with patch("pyracast.method_forecasts.issue.forecast", side_effect=TimeoutError):
+            for attempt in range(1, 6):
+                rp.at(now)
+                deliver_forecast_update(second.pk, bypass_admission=True)
+                second.refresh_from_db()
+                assert second.attempts == attempt
+                if attempt < 5:
+                    assert second.status == "retry"
+                    prior = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[
+                        target
+                    ]
+                    assert {opt.version_id for opt in prior} == set(
+                        MethodIssueVersion.objects.filter(
+                            issue__in=[x, y], version_number=1
+                        ).values_list("pk", flat=True)
+                    )
+                    now = second.available_at
+        assert second.status == "failed"
+        assert second.last_error == "TimeoutError"
+        assert forecast_update_summary(now)["failed_count"] == 1
+        assert not MethodIssueRefusal.objects.exists()
+    options = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[target]
+    if both:
+        assert {opt.forecast_id for opt in options} == {x.pk, y.pk}
+        assert all(opt.version_id is None for opt in options)
+    else:
+        assert [opt.forecast_id for opt in options] == [x.pk]
+        assert options[0].version_id == MethodIssueVersion.objects.get(issue=x, version_number=2).pk
+        previous = MethodIssueVersion.objects.get(issue=x, version_number=1)
+        assert options[0].energy_mwh != pytest.approx(previous.payloads["60"]["energy_mwh"])
+        client = Client()
+        client.force_login(rp.system.member)
+        base = (
+            f"/api/tenants/{rp.system.tenant.pk}/regions/{rp.system.region.pk}/plants/{rp.plant.pk}"
+        )
+        forecast = client.get(f"{base}/forecast/", {"date": target.isoformat()}).json()
+        expected = options[0].energy_mwh
+        assert expected is not None
+        assert forecast["result"]["energy_mwh"] == pytest.approx(expected)
+        query = {"start_date": target.isoformat(), "end_date": target.isoformat()}
+        comparison = client.get(f"{base}/performance/", query).json()
+        assert comparison["days"][0]["predicted_energy_mwh"] == pytest.approx(expected)
+        rp.outage(start, start + timedelta(hours=1), recorded_at=now, effect="unknown")
+        dirty = client.get(f"{base}/forecast/", {"date": target.isoformat()}).json()
+        assert dirty["result"]["energy_mwh"] == pytest.approx(expected)
+        export = client.get(f"{base}/performance/export/", query)
+        assert export.status_code == 200
+        workbook = load_workbook(BytesIO(export.content))
+        assert workbook["Daily comparison"]["C2"].value == pytest.approx(expected)
+
+
+def test_exhausted_tail_sibling_leaves_the_unaffected_original_as_the_only_candidate(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from unittest.mock import patch
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+    from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
+    from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
+
+    rp, target, x, y = _make_two_candidates(monkeypatch, settings)
+    now = LIVE_SLOT + timedelta(days=5)
+    start, end = local_day_bounds(FIRST - timedelta(days=31), rp.system.region.timezone)
+    rp.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    assert state.slot_at == x.slot_at
+    with patch("pyracast.method_forecasts.issue.forecast", side_effect=TimeoutError):
+        for _ in range(5):
+            rp.at(now)
+            deliver_forecast_update(state.pk, bypass_admission=True)
+            state.refresh_from_db()
+            now = state.available_at
+    assert state.status == "failed"
+    assert not MethodIssueVersion.objects.exists()
+    options = issue_options(rp.plant.pk, [target], known_by=now, today=now.date())[target]
+    assert [option.forecast_id for option in options] == [y.pk]

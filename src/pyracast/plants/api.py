@@ -1,3 +1,4 @@
+from math import ceil
 from threading import Lock
 from typing import Any, cast
 
@@ -350,7 +351,11 @@ class PlantForecastView(ScopedView[Plant]):
             mode=values.get("selection_mode", "auto"),
             as_issued=values["as_issued"],
         )
-        return Response(PlantForecastOutput(result).data)
+        response = Response(PlantForecastOutput(result).data)
+        update = cast(dict[str, Any], result["forecast_update"])
+        if retry_at := update.get("retry_at"):
+            response["Retry-After"] = max(0, ceil((retry_at - timezone.now()).total_seconds()))
+        return response
 
 
 # One days read at a time leaves the process's other thread (deploy/gunicorn_conf.py) to the rest.

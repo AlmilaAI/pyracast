@@ -43,10 +43,9 @@ is in [outage-detection.md](outage-detection.md).
   (or names the record if the first refresh cannot show it); later refreshes show only the current proposal.
   Returns default to today in plant time, and a partial outage starting today can first end tomorrow because
   it covers whole days.
-- The release marks active approved plants once so previously saved changes follow the same replay bounds.
-- Forecast-affecting outage and capacity writes stamp `Plant.forecast_updates_dirty_since` for zero-spend
-  replay updates (`src/pyracast/method_forecasts/forecast_update_reconcile.py`); admin writes and inbox
-  approvals return an updating-days receipt (`forecast_update`) instead of a morning cutoff. Writes or
+- The release marks active approved plants once for earlier changes. Subsequent outage and capacity
+  changes mark affected plants for [replay](forecast-issuance.md). Admin writes and approvals return
+  an updating-days receipt (`forecast_update`). Writes or
   proposals changing more than 31 eligible live forecast days require atomic confirmation
   (`409 outage_update_confirmation_required`, retried with `confirm_large_update=true` without consuming
   the idempotency key); pending inbox proposals show the same line inline from `forecast_update_impact`.

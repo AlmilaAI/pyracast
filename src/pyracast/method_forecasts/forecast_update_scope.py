@@ -2,8 +2,8 @@ import hashlib
 import itertools
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
@@ -28,6 +28,8 @@ from pyracast.plants.models import (
     ForecastUpdateCallScope,
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
     IssueVersionReason,
     MeasurementBasis,
     MethodIssue,
@@ -37,8 +39,8 @@ from pyracast.plants.models import (
     MethodIssueVersion,
     Plant,
     PlantCapacity,
+    plant_is_update_eligible,
 )
-from pyracast.regions.models import RegionStatus
 
 from .assemble import canonical_json, slot_day
 from .inputs import RecordedCall, meter_window, pinned_ids, pins_reads, recorded_call
@@ -88,6 +90,13 @@ class DueCall:
     capacity: PlantCapacity
     due_since: datetime | None = None
 
+    @property
+    def target_issues(self) -> list[list[int | str]]:
+        return [
+            [key, fp]
+            for key, fp in zip(self.issue_ids, self.day_fingerprints.values(), strict=True)
+        ]
+
 
 @dataclass(frozen=True, slots=True)
 class RefusedCall:
@@ -110,16 +119,11 @@ class PlantAssessment:
     due: tuple[DueCall, ...]
     refused: tuple[RefusedCall, ...]
     retained_refused: Mapping[CallKey, str] = field(default_factory=dict)
+    unassessable: frozenset[CallKey] = frozenset()
 
 
-def plant_is_update_eligible(plant: Plant) -> bool:
-    region = plant.region
-    return (
-        region.deleted_at is None
-        and region.status == RegionStatus.APPROVED
-        and region.revision == region.approved_revision
-        and plant.current_configuration is not None
-    )
+class UnassessableCallError(ValueError):
+    pass
 
 
 def call_scope_for_issue(issue: MethodIssue, zone: str) -> str:
@@ -244,20 +248,32 @@ def effective_facts_series(
     zone: str,
     measurement_basis: str,
 ) -> EffectiveSeries:
-    try:
-        facts = dated_facts_in_service(rows, partial_outages(incidents), zone, measurement_basis)
-    except ValueError:
-        built: list[tuple[date, EffectiveValue]] = []
-        for row in rows:
-            val: EffectiveValue = (
-                row.dc_capacity_mw,
-                row.export_limit_mw,
-                row.inverter_capacity_mw,
-            )
-            if not built or built[-1][1] != val:
-                built.append((row.first_day, val))
-        return tuple(built)
+    if not rows:
+        raise UnassessableCallError("Capacity revision has no rows")
+    facts = dated_facts_in_service(rows, partial_outages(incidents), zone, measurement_basis)
     return tuple((entry.first_day, (entry.dc_mw, entry.export_limit_mw)) for entry in facts)
+
+
+def call_facts(
+    rows: Sequence[Row],
+    incidents: Sequence[IncidentEvidence],
+    zone: str,
+    basis: str,
+    history_from: date,
+    last: date,
+) -> EffectiveSeries:
+    first = _history_start(history_from, rows)
+    if first > last:
+        return ()
+    start, _ = local_day_bounds(first, zone)
+    _, end = local_day_bounds(last, zone)
+    anchor = next(row for row in reversed(rows) if row.first_day <= first)
+    bounded = (
+        replace(anchor, first_day=first),
+        *(row for row in rows if first < row.first_day <= last),
+    )
+    active = tuple(row for row in incidents if _overlaps(row, start, end))
+    return effective_facts_series(bounded, active, zone, basis)
 
 
 def value_on_day[T](series: Sequence[tuple[date, T]], day: date) -> T | None:
@@ -352,6 +368,8 @@ def effective_changed_spans(
 
 
 def _history_start(history_from: date, rows: Sequence[Row]) -> date:
+    if not rows:
+        raise UnassessableCallError("Capacity revision has no rows")
     return max(history_from, rows[0].first_day)
 
 
@@ -531,12 +549,12 @@ def _incident_relevant_to_call(
     row: IncidentEvidence,
     *,
     call_history_start: datetime,
-    effective_meter_end: datetime,
+    exclusions_end: datetime,
     call_target_end: datetime,
 ) -> bool:
     if row.effect in PARTIAL_EFFECTS and _overlaps(row, call_history_start, call_target_end):
         return True
-    return excludes_meter_hours(row) and _overlaps(row, call_history_start, effective_meter_end)
+    return excludes_meter_hours(row) and _overlaps(row, call_history_start, exclusions_end)
 
 
 def _incident_introducing_time(
@@ -600,6 +618,8 @@ def _capacity_introducing_time(
             layouts_cache[cap.pk] = effective_layouts_series(cap_rows_cache[cap.pk])
         rows = cap_rows_cache[cap.pk]
         layouts = layouts_cache[cap.pk]
+        if not rows:
+            return date.min, (), ()
         facts = effective_facts_series(rows, (), zone, measurement_basis)
         return (
             rows[0].first_day,
@@ -629,7 +649,7 @@ def _target_due_since(
     call_first: date,
     last_target_day: date,
     call_history_start: datetime,
-    effective_meter_end: datetime,
+    exclusions_end: datetime,
     call_target_end: datetime,
     zone: str,
     measurement_basis: str,
@@ -661,7 +681,7 @@ def _target_due_since(
         if _incident_relevant_to_call(
             row,
             call_history_start=call_history_start,
-            effective_meter_end=effective_meter_end,
+            exclusions_end=exclusions_end,
             call_target_end=call_target_end,
         )
     }
@@ -671,7 +691,7 @@ def _target_due_since(
         if _incident_relevant_to_call(
             row,
             call_history_start=call_history_start,
-            effective_meter_end=effective_meter_end,
+            exclusions_end=exclusions_end,
             call_target_end=call_target_end,
         )
     }
@@ -703,6 +723,10 @@ def _validate_call_evidence(call_issues: Sequence[MethodIssue]) -> tuple[Recorde
         if not isinstance(row.inputs, dict):
             raise TypeError("Recorded inputs are not an object.")
         call = recorded_call(row)
+        if call.target_days is not None:
+            reference = slot_day(row.reference_at, call.site.plant.timezone)
+            if any(not 0 <= (day - reference).days <= 2 for day in call.target_days):
+                raise ValueError("Invalid recorded horizon")
         if call.as_of.utcoffset() is None:
             raise ValueError("Recorded as_of has no UTC offset.")
         if call.meter_known_by is not None and call.meter_known_by.utcoffset() is None:
@@ -1004,8 +1028,8 @@ def _evaluate_call(
             None,
         )
 
-    as_issued_facts = effective_facts_series(
-        issue_cap_rows, as_issued_incidents, zone, measurement_basis
+    as_issued_facts = call_facts(
+        issue_cap_rows, as_issued_incidents, zone, measurement_basis, call_first, max(target_days)
     )
     as_issued_fp = call_fingerprint(
         key,
@@ -1025,7 +1049,14 @@ def _evaluate_call(
     baseline_facts = (
         as_issued_facts
         if rep_version is None
-        else effective_facts_series(baseline_cap_rows, baseline_incidents, zone, measurement_basis)
+        else call_facts(
+            baseline_cap_rows,
+            baseline_incidents,
+            zone,
+            measurement_basis,
+            call_first,
+            max(target_days),
+        )
     )
 
     direct_changed_days = [
@@ -1098,8 +1129,10 @@ def _evaluate_call(
 
     cap_only_facts = bool(
         _series_changed_spans(
-            effective_facts_series(baseline_cap_rows, (), zone, measurement_basis),
-            effective_facts_series(current_cap_rows, (), zone, measurement_basis),
+            call_facts(
+                baseline_cap_rows, (), zone, measurement_basis, call_first, max(target_days)
+            ),
+            call_facts(current_cap_rows, (), zone, measurement_basis, call_first, max(target_days)),
             first_day=call_first,
             last_day=max(target_days),
         )
@@ -1107,7 +1140,14 @@ def _evaluate_call(
     cap_changed = bool(layout_spans) or cap_only_facts
     outage_changed = bool(excl_spans) or bool(
         _series_changed_spans(
-            effective_facts_series(current_cap_rows, baseline_incidents, zone, measurement_basis),
+            call_facts(
+                current_cap_rows,
+                baseline_incidents,
+                zone,
+                measurement_basis,
+                call_first,
+                max(target_days),
+            ),
             current_facts,
             first_day=call_first,
             last_day=max(target_days),
@@ -1137,7 +1177,8 @@ def _evaluate_call(
         call_first=call_first,
         last_target_day=max(target_days),
         call_history_start=call_history_start,
-        effective_meter_end=effective_meter_end,
+        # A stop after the meter cutoff can still change a later sibling's day fingerprint.
+        exclusions_end=local_day_bounds(max(active_days), zone)[0],
         call_target_end=call_target_end,
         zone=zone,
         measurement_basis=measurement_basis,
@@ -1176,6 +1217,8 @@ def assess_single_call(
     today_date: date | None = None,
 ) -> DueCall | None:
     assessment = assess_plant_calls(plant, now, today_date=today_date, call_keys=(key,))
+    if assessment.unassessable:
+        raise UnassessableCallError("Cannot establish effective facts")
     return next(iter(assessment.due), None)
 
 
@@ -1186,14 +1229,14 @@ def assess_plant_calls(
     today_date: date | None = None,
     target_dates: Iterable[date] | None = None,
     call_keys: Sequence[CallKey] | None = None,
+    checkpoint: Callable[[], object] | None = None,
 ) -> PlantAssessment:
     if not plant_is_update_eligible(plant) or (config := plant.current_configuration) is None:
         return PlantAssessment((), (), {})
     measurement_basis = config.measurement_basis
     current_cap = latest_capacity(plant.pk, as_of=now)
     if current_cap is None:
-        return PlantAssessment((), (), {})
-    current_cap_rows = capacity_rows(current_cap)
+        return PlantAssessment((), ())
     zone = plant.region.timezone
     today = now.astimezone(ZoneInfo(zone)).date() if today_date is None else today_date
 
@@ -1228,6 +1271,17 @@ def assess_plant_calls(
     if not issues:
         return PlantAssessment((), (), {})
 
+    grouped: dict[CallKey, list[MethodIssue]] = defaultdict(list)
+    for row in issues:
+        grouped[call_key_for_issue(row, zone)].append(row)
+    try:
+        current_cap_rows = capacity_rows(current_cap)
+        if not current_cap_rows:
+            raise UnassessableCallError("Capacity revision has no rows")
+        current_layouts = effective_layouts_series(current_cap_rows)
+    except _MALFORMED_EVIDENCE_ERRORS:
+        return PlantAssessment((), (), unassessable=frozenset(grouped))
+
     issue_ids = [row.pk for row in issues]
     latest_version_by_issue = _latest_versions_by_issue(plant, issue_ids)
 
@@ -1244,11 +1298,6 @@ def assess_plant_calls(
     global_start, _ = local_day_bounds(earliest_history, zone)
     _, global_end = local_day_bounds(max(latest_target, earliest_history), zone)
     current_incidents = select_incidents(plant.pk, global_start, global_end, now)
-    current_layouts = effective_layouts_series(current_cap_rows)
-    current_facts = effective_facts_series(
-        current_cap_rows, current_incidents, zone, measurement_basis
-    )
-
     cap_rows_cache: dict[int, tuple[Row, ...]] = {current_cap.pk: current_cap_rows}
     layouts_cache: dict[int, LayoutSeries] = {current_cap.pk: current_layouts}
     cap_history_cache: dict[int, list[PlantCapacity]] = {}
@@ -1257,42 +1306,53 @@ def assess_plant_calls(
         row.revision_id: row for row in current_incidents
     }
 
-    grouped: dict[CallKey, list[MethodIssue]] = defaultdict(list)
-    for row in issues:
-        grouped[call_key_for_issue(row, zone)].append(row)
-
+    unassessable: set[CallKey] = set()
     due: list[DueCall] = []
     refused: list[RefusedCall] = []
     retained_refused: dict[CallKey, str] = {}
     for key, call_issues in grouped.items():
-        due_item, refused_item, retained_fp = _evaluate_call(
-            plant,
-            key,
-            call_issues,
-            now=now,
-            today=today,
-            zone=zone,
-            measurement_basis=measurement_basis,
-            current_cap=current_cap,
-            current_cap_rows=current_cap_rows,
-            current_incidents=current_incidents,
-            current_layouts=current_layouts,
-            current_facts=current_facts,
-            latest_version_by_issue=latest_version_by_issue,
-            refusals_by_issue=refusals_by_issue,
-            cap_rows_cache=cap_rows_cache,
-            layouts_cache=layouts_cache,
-            cap_history_cache=cap_history_cache,
-            inc_revs_cache=inc_revs_cache,
-            revision_cache=revision_cache,
-        )
+        if checkpoint is not None:
+            checkpoint()
+        try:
+            current_facts = call_facts(
+                current_cap_rows,
+                current_incidents,
+                zone,
+                measurement_basis,
+                call_issues[0].facts.history_from,
+                max(row.target_date for row in call_issues),
+            )
+            due_item, refused_item, retained_fp = _evaluate_call(
+                plant,
+                key,
+                call_issues,
+                now=now,
+                today=today,
+                zone=zone,
+                measurement_basis=measurement_basis,
+                current_cap=current_cap,
+                current_cap_rows=current_cap_rows,
+                current_incidents=current_incidents,
+                current_layouts=current_layouts,
+                current_facts=current_facts,
+                latest_version_by_issue=latest_version_by_issue,
+                refusals_by_issue=refusals_by_issue,
+                cap_rows_cache=cap_rows_cache,
+                layouts_cache=layouts_cache,
+                cap_history_cache=cap_history_cache,
+                inc_revs_cache=inc_revs_cache,
+                revision_cache=revision_cache,
+            )
+        except ValueError, OverflowError:
+            unassessable.add(key)
+            continue
         if due_item is not None:
             due.append(due_item)
         elif refused_item is not None:
             refused.append(refused_item)
         elif retained_fp is not None:
             retained_refused[key] = retained_fp
-    return PlantAssessment(tuple(due), tuple(refused), retained_refused)
+    return PlantAssessment(tuple(due), tuple(refused), retained_refused, frozenset(unassessable))
 
 
 def assess_plant_due_calls(
@@ -1312,10 +1372,27 @@ def due_call_keys(
     now: datetime,
     *,
     target_dates: Iterable[date] | None = None,
-) -> set[tuple[datetime, datetime, str]]:
+) -> set[tuple[datetime, datetime, str]] | dict[tuple[datetime, datetime, str], str]:
     if plant.forecast_updates_dirty_since is None:
         return set()
+    assessment = assess_plant_calls(plant, now, target_dates=target_dates)
+    refused = {*assessment.retained_refused, *(item.call_key for item in assessment.refused)}
+    statuses: dict[CallKey, str] = dict.fromkeys(refused, ForecastUpdateStatus.REFUSED)
+    statuses.update(dict.fromkeys(assessment.unassessable, "unassessable"))
+    if assessment.due:
+        targets = {item.call_key: item for item in assessment.due}
+        statuses.update(dict.fromkeys(targets, ForecastUpdateStatus.PENDING))
+        for row in ForecastUpdateState.objects.filter(
+            plant=plant, slot_at__in={k.slot_at for k in targets}
+        ):
+            key = CallKey(row.reference_at, row.slot_at, row.call_scope)
+            due = targets.get(key)
+            if (
+                due
+                and row.target_call_fingerprint == due.target_call_fingerprint
+                and row.target_issues == due.target_issues
+            ):
+                statuses[key] = row.status
     return {
-        (item.call_key.reference_at, item.call_key.slot_at, item.call_key.call_scope)
-        for item in assess_plant_due_calls(plant, now, target_dates=target_dates)
+        (key.reference_at, key.slot_at, key.call_scope): status for key, status in statuses.items()
     }

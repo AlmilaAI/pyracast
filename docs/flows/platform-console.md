@@ -32,7 +32,7 @@ review plants and workspaces, change settings and read records.
 - Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
 - Overview, plant list and operations are read-only without provider or mail calls, counting from
   the [health report](delivery-health-check.md); Operations lists production imports without file names or
-  contents and a Forecast updates panel (due, failed, refused counts, oldest due and active errors).
+  contents and Forecast updates for eligible workspaces (due, exhausted, refused, oldest due and reasons).
 
 ## Weather grid review
 - Operations links to `/admin/weather-grid/` even with zero open changes. Counts separate

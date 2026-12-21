@@ -24,6 +24,7 @@ from pyracast.plants.models import (
     ForecastUpdateState,
     ForecastUpdateStatus,
     ProductionImportJob,
+    eligible_update_plant,
 )
 from pyracast.plants.models import (
     ProductionImportJobStatus as ImportStatus,
@@ -395,6 +396,7 @@ def has_background_candidates(now: datetime | None = None) -> bool:
     )
     bg_updates = (
         ForecastUpdateState.objects.filter(
+            eligible_update_plant("plant__"),
             lane=ForecastUpdateLane.BACKGROUND,
             status__in=(
                 ForecastUpdateStatus.PENDING,

@@ -61,6 +61,7 @@ class Migration(migrations.Migration):
                 ("directly_covered", models.BooleanField(default=True)),
                 ("automatic_candidate", models.BooleanField(default=True)),
                 ("target_call_fingerprint", models.CharField(max_length=64)),
+                ("target_issues", models.JSONField(default=list)),
                 ("due_since", models.DateTimeField()),
                 (
                     "status",
@@ -151,6 +152,11 @@ class Migration(migrations.Migration):
             model_name="plant",
             name="forecast_updates_dirty_since",
             field=models.DateTimeField(blank=True, null=True),
+        ),
+        migrations.AddField(
+            model_name="plant",
+            name="forecast_update_progress",
+            field=models.JSONField(blank=True, null=True),
         ),
         migrations.AddIndex(
             model_name="plant",
@@ -456,5 +462,22 @@ class Migration(migrations.Migration):
             ),
         ),
         *operations("plants", "0039_forecast_updates"),
+        migrations.AddField(
+            model_name="plant",
+            name="forecast_incident_revision_id",
+            field=models.PositiveBigIntegerField(blank=True, null=True),
+        ),
+        migrations.AddIndex(
+            model_name="methodissue",
+            index=models.Index(fields=["plant", "-id"], name="forecast_issue_observed_idx"),
+        ),
+        migrations.AddIndex(
+            model_name="methodissueversion",
+            index=models.Index(fields=["plant", "-id"], name="forecast_version_observed_idx"),
+        ),
+        migrations.AddIndex(
+            model_name="methodissuerefusal",
+            index=models.Index(fields=["plant", "-id"], name="forecast_refusal_observed_idx"),
+        ),
         migrations.RunPython(mark_existing_forecasts, migrations.RunPython.noop),
     ]

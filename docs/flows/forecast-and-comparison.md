@@ -20,6 +20,9 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   returns the immutable `MethodIssue` and frozen scenario. Today and later show update state (`Updating`,
   `Updated`, or failure text); past days show only an as-of toggle when displayed precision changes. Labels
   name full outages when only full outages apply.
+- Past days retain the last coherent figures during updates. Once settled, refused or exhausted
+  candidates leave the competition. If all leave, the original issues compete. On forward days,
+  failures carry the displayed forecast time. Only scheduled retries include a `Retry-After` header.
 - Pinned capacity and outage revisions show in-service stations and panel capacity before full outages, with
   the uninterrupted start date when within coverage (with losses only if every open loss began that day).
   Unpinned, damaged or mismatched issues omit the line (logging damage). Capacity math preserves digests.

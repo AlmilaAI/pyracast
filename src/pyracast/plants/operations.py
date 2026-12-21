@@ -52,6 +52,7 @@ from pyracast.plants.models import (
     PlantEventAction,
     PlantSubmission,
     ProductionObservation,
+    wake_forecast_updates,
 )
 from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.parameters import (
@@ -185,6 +186,7 @@ def activate_configuration(
     plant.save(update_fields=("current_configuration",))
     now = timezone.now()
     supersede_open_runs([plant.pk], SupersedeReason.CONFIGURATION_CHANGED, now)
+    wake_forecast_updates(region.pk, now)
     recorded_actor = actor if isinstance(event_actor, _Unset) else event_actor
     record_plant_event(
         plant_id=plant.pk,

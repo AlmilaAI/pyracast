@@ -667,7 +667,7 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     assert incident_impact_for_write(rp.plant, proposed, later).changed_days == 0
     assert assess_plant_due_calls(rp.plant, later) == []
 
-    # Part B: Approval withdrawal DURING delivery must write zero versions and clear state.
+    # Part B: Approval withdrawal DURING delivery must preserve the obligation.
     day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
     rp_app = _seed_plant(monkeypatch, settings, label="r10_approval", seed_weather=False)
     rp_app.morning(LIVE_SLOT)
@@ -689,7 +689,11 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
         deliver_forecast_update(state_app.pk, bypass_admission=True)
 
     assert not MethodIssueVersion.objects.filter(plant=rp_app.plant).exists()
-    assert not ForecastUpdateState.objects.filter(pk=state_app.pk).exists()
+    state_app.refresh_from_db()
+    assert state_app.status == ForecastUpdateStatus.PENDING
+    assert state_app.attempts == 0
+    assert state_app.lease_token is None
+    assert not MethodIssueRefusal.objects.filter(plant=rp_app.plant).exists()
 
     # Part C: Location move DURING delivery must write zero versions for forward issues & clear.
     rp_loc = _seed_plant(monkeypatch, settings, label="r10_location", seed_weather=False)
@@ -712,3 +716,507 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     assert not MethodIssueVersion.objects.filter(plant=rp_loc.plant).exists()
     assert not ForecastUpdateState.objects.filter(pk=state_loc.pk).exists()
     assert MethodIssue.objects.filter(plant=rp_loc.plant).exists()
+
+
+def test_location_review_suspends_the_original_obligation_until_approval(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.forecast_update_reconcile import (
+        overdue_forecast_update_region_ids,
+    )
+    from pyracast.plants.approval import ReviewSnapshot, mark_location_error
+    from tests.support.approvals import approve_region
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    region = rp.system.region
+    region.refresh_from_db()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    rp.plant.refresh_from_db()
+    original = rp.plant.forecast_updates_dirty_since
+    assert original is not None
+    mark_location_error(
+        rp.system.admin,
+        region.pk,
+        reason="Check location",
+        seen=ReviewSnapshot(region.status, region.revision),
+    )
+    later = now + HOUR
+    rp.at(later)
+    reconcile_forecast_updates(later)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == original
+    assert region.pk not in overdue_forecast_update_region_ids(later)
+    assert forecast_update_summary(later)["dirty_plants_count"] == 0
+    client = Client()
+    client.force_login(rp.system.member)
+    path = f"/api/tenants/{region.tenant_id}/regions/{region.pk}/plants/{rp.plant.pk}/forecast/"
+    assert (
+        client.get(path, {"date": FIRST.isoformat()}).json()["forecast_update"]["state"] == "failed"
+    )
+    approve_region(
+        rp.system.admin, region.pk, region.approved_binding_id, later, verified_market_code=False
+    )
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == original
+    reconcile_forecast_updates(later)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    deliver_forecast_update(state.pk, bypass_admission=True)
+    assert MethodIssueVersion.objects.get(issue=rp.issue_on(FIRST)).payloads["60"][
+        "energy_mwh"
+    ] == pytest.approx(180)
+
+
+def test_reactivating_a_basis_rediscovers_history_only_in_its_own_workspace(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from dataclasses import replace
+
+    from django.db import transaction
+
+    from pyracast.plants.models import MeasurementBasis
+    from pyracast.plants.operations import activate_configuration
+    from pyracast.plants.parameters import PlantParameters
+
+    rp = _seed_plant(monkeypatch, settings, label="reactivate")
+    other = _seed_plant(monkeypatch, settings, label="neighbour", seed_weather=False)
+    rp.morning()
+    other.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    params = PlantParameters.of(rp.plant.name, rp.configuration)
+    with transaction.atomic():
+        activate_configuration(
+            rp.system.admin,
+            rp.plant,
+            rp.system.region,
+            replace(params, measurement_basis=MeasurementBasis.AC_GENERATION),
+        )
+    reconcile_forecast_updates(now)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since is None
+    with transaction.atomic():
+        activate_configuration(rp.system.admin, rp.plant, rp.system.region, params)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == now
+    other.plant.refresh_from_db()
+    assert other.plant.forecast_updates_dirty_since is None
+    reconcile_forecast_updates(now)
+    assert ForecastUpdateState.objects.filter(plant=rp.plant, call_scope="ahead").exists()
+    assert not ForecastUpdateState.objects.filter(plant=other.plant).exists()
+
+
+def test_later_invalid_station_does_not_change_an_earlier_call_target(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.incidents.models import IncidentRevision
+    from pyracast.method_forecasts.forecast_update_scope import (
+        assess_plant_calls,
+        assess_single_call,
+        call_key_for_issue,
+        due_call_keys,
+    )
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    slot = LIVE_SLOT + timedelta(days=2)
+    rp.named_runs(FIRST + timedelta(days=2), (Member.ICON_GLOBAL, Member.GFS), slot - HOUR)
+    rp.named_runs(FIRST + timedelta(days=3), (Member.ICON_GLOBAL, Member.GFS), slot - HOUR)
+    rp.morning(slot)
+    now = slot + timedelta(days=1)
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    later, _ = local_day_bounds(FIRST + timedelta(days=2), ZONE)
+    loss = rp.outage(later, None, recorded_at=now, effect="reduced_capacity", panels_mw=50)
+    rev = IncidentRevision.objects.get(incident=loss)
+    IncidentRevision.objects.filter(pk=rev.pk).update(
+        snapshot={**rev.snapshot, "effect": "stations_out", "stations_out": [11]}
+    )
+    rp.plant.refresh_from_db()
+    key = call_key_for_issue(rp.issue_on(FIRST), ZONE)
+    early = assess_single_call(rp.plant, key, now)
+    assert early is not None
+    result = assess_plant_calls(rp.plant, now)
+    assert early in result.due
+    assert (key.reference_at, key.slot_at, key.call_scope) in due_call_keys(rp.plant, now)
+    reconcile_forecast_updates(now)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since is not None
+    assert not ForecastUpdateState.objects.filter(
+        plant=rp.plant, slot_at=slot, call_scope="ahead"
+    ).exists()
+    state = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=LIVE_SLOT, call_scope="ahead")
+    deliver_forecast_update(state.pk, bypass_admission=True)
+    assert (
+        MethodIssueVersion.objects.get(issue=rp.issue_on(FIRST)).call_fingerprint
+        == early.target_call_fingerprint
+    )
+    rp.cancel(loss, now + HOUR)
+    reconcile_forecast_updates(now + HOUR)
+    rp.plant.refresh_from_db()
+    assert type(rp.plant).objects.get(pk=rp.plant.pk).forecast_updates_dirty_since is None
+    assert ForecastUpdateState.objects.filter(
+        plant=rp.plant, slot_at=slot, call_scope="ahead"
+    ).exists()
+
+
+def test_retry_is_dated_and_only_a_new_sibling_target_reopens_failure(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from unittest.mock import patch
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + timedelta(hours=1)
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    original = state.target_issues
+    fp = state.target_call_fingerprint
+    client = Client()
+    client.force_login(rp.system.member)
+    url = (
+        f"/api/tenants/{rp.system.tenant.pk}/regions/{rp.system.region.pk}"
+        f"/plants/{rp.plant.pk}/forecast/"
+    )
+    with patch("pyracast.method_forecasts.issue.forecast", side_effect=TimeoutError):
+        for attempt in range(5):
+            rp.at(now)
+            deliver_forecast_update(state.pk, bypass_admission=True)
+            state.refresh_from_db()
+            response = client.get(url, {"date": FIRST.isoformat()})
+            update = response.json()["forecast_update"]
+            assert update["state"] == "failed"
+            assert update["updated_at"] == rp.issue_on(FIRST).issued_at.isoformat().replace(
+                "+00:00", "Z"
+            )
+            if attempt < 4:
+                assert response["Retry-After"] == str(60 * 2**attempt)
+                now = state.available_at
+            else:
+                assert not response.has_header("Retry-After")
+    now += timedelta(minutes=1)
+    rp.outage(start, start + timedelta(hours=1), recorded_at=now, effect="unknown")
+    reconcile_forecast_updates(now)
+    state.refresh_from_db()
+    assert state.status == ForecastUpdateStatus.FAILED
+    assert state.last_error == "TimeoutError"
+    assert state.attempts == 5
+    assert forecast_update_summary(now)["failed_reasons"] == [
+        {"reason": "TimeoutError", "count": 1}
+    ]
+    now += timedelta(minutes=1)
+    rp.outage(start + 2 * HOUR, start + 3 * HOUR, recorded_at=now, effect="unknown")
+    sibling, _ = local_day_bounds(FIRST, ZONE)
+    now = sibling + timedelta(hours=4)
+    rp.outage(sibling, sibling + timedelta(hours=2), recorded_at=now)
+    reconcile_forecast_updates(now)
+    state.refresh_from_db()
+    assert state.target_call_fingerprint == fp
+    assert state.target_issues != original
+    assert state.status == ForecastUpdateStatus.PENDING
+    assert state.attempts == 0
+    assert state.due_since == now
+    assert forecast_update_summary(now)["failed_count"] == 0
+
+
+@pytest.mark.parametrize(
+    "change", ["approval", "basis", "weather", "lease", "lease_during_probe", "sibling"]
+)
+def test_final_guard_discards_changes_after_assessment(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, change: str
+) -> None:
+    from dataclasses import replace
+    from datetime import datetime
+
+    from django.db import transaction
+
+    from pyracast.method_forecasts import forecast_update_runtime as runtime
+    from pyracast.method_forecasts.forecast_update_observation import Observation, observe
+    from pyracast.method_forecasts.forecast_update_scope import CallKey, DueCall, assess_single_call
+    from pyracast.plants.approval import ReviewSnapshot, mark_location_error
+    from pyracast.plants.models import MeasurementBasis, Plant
+    from pyracast.plants.operations import activate_configuration
+    from pyracast.plants.parameters import PlantParameters
+    from tests.support.approvals import approve_region
+    from tests.support.forecast_replay import hourly_method
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    sibling, _ = local_day_bounds(FIRST, ZONE)
+    now = sibling + 4 * HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    if change == "approval":
+        rp.issue_with(hourly_method(VERSION, None, status_on={FIRST: "short_meter_history"}))
+    calls = 0
+
+    def moved(plant: Plant, key: CallKey, at: datetime) -> DueCall | None:
+        nonlocal calls
+        calls += 1
+        result = assess_single_call(plant, key, at)
+        if calls == 2:
+            if change == "approval":
+                region = rp.system.region
+                region.refresh_from_db()
+                mark_location_error(
+                    rp.system.admin,
+                    region.pk,
+                    reason="Review location",
+                    seen=ReviewSnapshot(region.status, region.revision),
+                )
+            elif change == "basis":
+                params = PlantParameters.of(rp.plant.name, rp.configuration)
+                with transaction.atomic():
+                    activate_configuration(
+                        rp.system.admin,
+                        rp.plant,
+                        rp.system.region,
+                        replace(params, measurement_basis=MeasurementBasis.AC_GENERATION),
+                    )
+            elif change == "weather":
+                HostedRunWithdrawal.objects.create(
+                    run_id=rp.issue_on(FIRST).inputs["weather_ids"][0],
+                    withdrawn_at=at,
+                    actor=rp.system.admin,
+                    reason="Withdrawn",
+                    replacement_state="repair_queued",
+                )
+            elif change == "lease":
+                state.refresh_from_db()
+                assert state.lease_expires_at is not None
+                rp.at(state.lease_expires_at)
+            elif change == "sibling":
+                rp.outage(sibling, sibling + HOUR, recorded_at=now)
+        return result
+
+    def expire_during_probe(plant: Plant, at: datetime) -> Observation:
+        checked = observe(plant, at)
+        if calls == 2:
+            state.refresh_from_db()
+            assert state.lease_expires_at is not None
+            rp.at(state.lease_expires_at)
+        return checked
+
+    with monkeypatch.context() as mp:
+        if change == "lease_during_probe":
+            mp.setattr(runtime, "observe", expire_during_probe)
+        mp.setattr(runtime, "assess_single_call", moved)
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    assert calls == 2
+    assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+    assert not MethodIssueRefusal.objects.filter(plant=rp.plant).exists()
+    state.refresh_from_db()
+    if change in ("lease", "lease_during_probe"):
+        assert state.status == ForecastUpdateStatus.RUNNING
+        assert state.lease_token is not None
+        assert state.lease_expires_at is not None
+        reconcile_forecast_updates(state.lease_expires_at)
+        state.refresh_from_db()
+    else:
+        assert state.attempts == 0
+    assert state.status == ForecastUpdateStatus.PENDING
+    assert state.lease_token is None
+    if change == "weather":
+        deliver_forecast_update(state.pk, bypass_admission=True)
+        state.refresh_from_db()
+        assert state.last_error == "weather_withdrawn"
+        return
+    if change == "basis":
+        reconcile_forecast_updates(now)
+        assert not ForecastUpdateState.objects.filter(pk=state.pk).exists()
+        return
+    if change == "approval":
+        region = rp.system.region
+        approve_region(
+            rp.system.admin, region.pk, region.approved_binding_id, now, verified_market_code=False
+        )
+        rp.issue_with(_dc_scaled_method)
+    reconcile_forecast_updates(now)
+    deliver_forecast_update(state.pk, bypass_admission=True)
+    assert MethodIssueVersion.objects.filter(plant=rp.plant).count() == 2
+    assert not ForecastUpdateState.objects.filter(pk=state.pk).exists()
+
+
+def test_restore_wakes_history_and_resumes_its_lease_without_changing_age(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.forecast_update_runtime import ready_forward_forecast_updates
+    from pyracast.trash import restore_region, trash_region
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    row = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    scope = WorkspaceMember(rp.system.member), rp.system.tenant.pk, rp.system.region.pk
+    trash_region(*scope)
+    later = now + HOUR
+    rp.at(later)
+    assert not ready_forward_forecast_updates(later).exists()
+    deliver_forecast_update(row.pk, bypass_admission=True)
+    row.refresh_from_db()
+    assert row.attempts == 0
+    assert forecast_update_summary(later)["due_count"] == 0
+    restore_region(*scope)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == later
+    reconcile_forecast_updates(later)
+    row.refresh_from_db()
+    assert row.due_since == now
+    assert ready_forward_forecast_updates(later).filter(pk=row.pk).exists()
+    deliver_forecast_update(row.pk, bypass_admission=True)
+    assert MethodIssueVersion.objects.filter(plant=rp.plant).count() == 2
+
+
+def test_reverting_a_change_during_delivery_leaves_no_pending_figure(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from unittest.mock import patch
+
+    from pyracast.method_forecasts import issue
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    loss = rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    row = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    client = Client()
+    client.force_login(rp.system.member)
+    url = (
+        f"/api/tenants/{rp.system.tenant.pk}/regions/{rp.system.region.pk}"
+        f"/plants/{rp.plant.pk}/forecast/"
+    )
+    query = {"date": FIRST.isoformat()}
+    assert client.get(url, query).json()["forecast_update"]["state"] == "updating"
+
+    during_fit: list[str] = []
+
+    def revert(version: str, inputs: MethodInput) -> MethodOutput:
+        rp.cancel(loss, now + timedelta(seconds=1))
+        reconcile_forecast_updates(now + timedelta(seconds=1))
+        row.refresh_from_db()
+        during_fit.append(row.status)
+        return _dc_scaled_method(inputs)
+
+    with patch.object(issue, "forecast", revert):
+        deliver_forecast_update(row.pk, bypass_admission=True)
+    assert during_fit == [ForecastUpdateStatus.RUNNING]
+    assert client.get(url, query).json()["forecast_update"]["state"] == "none"
+    reconcile_forecast_updates(now + timedelta(seconds=2))
+    assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+    assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+
+
+def test_worker_refunds_an_obsolete_target_before_fitting_and_survives_a_write_failure(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from unittest.mock import patch
+
+    from django.db import OperationalError
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    row = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    changed = now + timedelta(seconds=1)
+    rp.outage(start, None, recorded_at=changed, effect="reduced_capacity", panels_mw=45)
+    with patch("pyracast.method_forecasts.issue.forecast") as fit:
+        deliver_forecast_update(row.pk, bypass_admission=True)
+        fit.assert_not_called()
+    row.refresh_from_db()
+    assert row.due_since == changed
+    assert row.attempts == 0
+    assert row.status == ForecastUpdateStatus.PENDING
+    reconcile_forecast_updates(changed)
+    with patch.object(MethodIssueVersion.objects, "create", side_effect=OperationalError):
+        deliver_forecast_update(row.pk, bypass_admission=True)
+    row.refresh_from_db()
+    assert row.status == ForecastUpdateStatus.RETRY
+    assert row.last_error == "OperationalError"
+    assert not MethodIssueVersion.objects.exists()
+    rp.at(row.available_at)
+    deliver_forecast_update(row.pk, bypass_admission=True)
+    assert MethodIssueVersion.objects.get(issue=rp.issue_on(FIRST)).payloads["60"][
+        "energy_mwh"
+    ] == pytest.approx(135)
+
+
+def test_trash_during_fit_releases_only_the_lease(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from unittest.mock import patch
+
+    from pyracast.trash import trash_region
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    row = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+
+    def suspend(version: str, inputs: MethodInput) -> MethodOutput:
+        trash_region(WorkspaceMember(rp.system.member), rp.system.tenant.pk, rp.system.region.pk)
+        return _dc_scaled_method(inputs)
+
+    with patch("pyracast.method_forecasts.issue.forecast", suspend):
+        deliver_forecast_update(row.pk, bypass_admission=True)
+    row.refresh_from_db()
+    assert row.attempts == 0
+    assert row.lease_token is None
+    assert row.status == ForecastUpdateStatus.PENDING
+    assert not MethodIssueVersion.objects.exists()
+    assert not MethodIssueRefusal.objects.exists()
+
+
+def test_unreadable_current_capacity_preserves_the_claim_and_other_plant_progress(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.plants.models import PlantCapacity
+
+    rp = _seed_plant(monkeypatch, settings, label="broken")
+    other = _seed_plant(monkeypatch, settings, label="healthy", seed_weather=False)
+    rp.morning()
+    other.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    row = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    cap = rp.issue_on(FIRST).capacity
+    PlantCapacity.objects.create(
+        plant=rp.plant,
+        revision=cap.revision + 1,
+        origin=cap.origin,
+        actor=rp.system.admin,
+        recorded_at=now,
+    )
+    other.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=55)
+    deliver_forecast_update(row.pk, bypass_admission=True)
+    reconcile_forecast_updates(now)
+    rp.plant.refresh_from_db()
+    row.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == now
+    assert row.status == ForecastUpdateStatus.PENDING
+    assert row.attempts == 0
+    assert row.lease_token is None
+    assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+    assert not MethodIssueRefusal.objects.filter(plant=rp.plant).exists()
+    other.plant.refresh_from_db()
+    assert other.plant.forecast_updates_dirty_since is None
+    assert ForecastUpdateState.objects.filter(plant=other.plant, call_scope="ahead").exists()

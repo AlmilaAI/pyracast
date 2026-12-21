@@ -1,6 +1,7 @@
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import pytest
 from django.conf import LazySettings
@@ -22,7 +23,11 @@ from pyracast.method_forecasts import issue as issue_mod
 from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
-from pyracast.method_forecasts.forecast_update_scope import PlantAssessment, assess_plant_calls
+from pyracast.method_forecasts.forecast_update_scope import (
+    CallKey,
+    PlantAssessment,
+    assess_plant_calls,
+)
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.models import (
     ForecastUpdateState,
@@ -293,12 +298,16 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
         *,
         today_date: date | None = None,
         target_dates: Iterable[date] | None = None,
+        call_keys: Sequence[CallKey] | None = None,
+        checkpoint: Callable[[], object] | None = None,
     ) -> PlantAssessment:
         result = assess_plant_calls(
             plant,
             now,
             today_date=today_date,
             target_dates=target_dates,
+            call_keys=call_keys,
+            checkpoint=checkpoint,
         )
         assess_entered.set()
         assert release_assess.wait(timeout=10), "Timed out waiting to release sweep assessment"
@@ -388,3 +397,314 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
         plant=rp.plant, slot_at=slot_prev, target_date=LIVE_SLOT.date()
     )
     assert MethodIssueVersion.objects.filter(issue=prev_day0).count() == 1
+
+
+def test_discovery_resumes_across_a_year_without_crossing_the_page_limit(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    _populate_history(rp, extra_days=365, versions_per_issue=0)
+    now = LIVE_SLOT + HOUR
+    start, _ = local_day_bounds(LIVE_SLOT.date() - timedelta(days=365), ZONE)
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    rows = ForecastUpdateState.objects.filter(plant=rp.plant)
+    for visit in range(1, 7):
+        reconcile_forecast_updates(now)
+        rp.plant.refresh_from_db()
+        assert rp.plant.forecast_updates_dirty_since == now
+        assert rows.count() == 32 * visit
+        assert rows.filter(call_scope="ahead", slot_at=LIVE_SLOT).exists()
+    connection.close()
+    reconcile_forecast_updates(now)
+    assert rows.count() == 32 * 7
+
+    # A second edit invalidates the checkpoint. Unvisited work must survive the restart.
+    prior = rows.get(call_scope="ahead", slot_at=LIVE_SLOT).target_call_fingerprint
+    later = now + HOUR
+    rp.outage(start, None, recorded_at=later, effect="reduced_capacity", panels_mw=50)
+    reconcile_forecast_updates(later)
+    assert rows.get(call_scope="ahead", slot_at=LIVE_SLOT).target_call_fingerprint != prior
+    assert rows.count() == 32 * 7
+    for _ in range(11):
+        reconcile_forecast_updates(later)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since is None
+    assert rp.plant.forecast_update_progress is None
+    assert rows.count() == 367
+    assert rows.filter(call_scope="ahead", slot_at=LIVE_SLOT).count() == 1
+    assert not rows.exclude(due_since=later).exists()
+
+
+@pytest.mark.parametrize("same_plant", [False, True])
+@pytest.mark.parametrize("refuse", [False, True])
+def test_final_assessment_allows_morning_publication_before_settlement(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, refuse: bool, same_plant: bool
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import transaction
+
+    from pyracast.accounts.models import Tenant
+    from pyracast.method_forecasts import forecast_update_runtime as runtime
+    from pyracast.method_forecasts.forecast_update_scope import DueCall
+    from tests.support.forecast_replay import hourly_method
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    slot = LIVE_SLOT + timedelta(days=1 if same_plant else 4)
+    now = slot - timedelta(seconds=10)
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    morning_plant = rp.plant
+    if same_plant:
+        rp.named_runs(FIRST + timedelta(days=2), (Member.ICON_GLOBAL, Member.GFS), now - HOUR)
+    else:
+        from pyracast.hosted_weather.points import rounded_point
+        from tests.support import morning
+        from tests.support.method_issues import enroll
+        from tests.support.trash_operations import sibling_plant
+
+        morning_plant = sibling_plant(rp.system)
+        region = morning_plant.region
+        assert region.tenant_id == rp.system.tenant.pk
+        enroll(rp.system, morning_plant, monkeypatch)
+        with monkeypatch.context() as mp:
+            mp.setattr(morning, "POINT", rounded_point(region.latitude, region.longitude))
+            for offset in (0, 1, 2):
+                rp.named_runs(
+                    slot.date() + timedelta(days=offset),
+                    (Member.ICON_GLOBAL, Member.GFS),
+                    now - HOUR,
+                )
+    job = pending_slot(morning_plant, slot)
+    if refuse:
+        rp.issue_with(hourly_method(VERSION, None, status_on={FIRST: "short_meter_history"}))
+    entered = threading.Event()
+    resume = threading.Event()
+    calls = 0
+    from pyracast.method_forecasts.forecast_update_scope import assess_single_call
+
+    real = assess_single_call
+
+    def pause(plant: Plant, key: CallKey, at: datetime) -> DueCall | None:
+        nonlocal calls
+        calls += 1
+        result = real(plant, key, at)
+        if calls == 2:
+            entered.set()
+            if not resume.wait(timeout=10):
+                raise TimeoutError
+        return result
+
+    def run() -> None:
+        try:
+            deliver_forecast_update(state.pk, bypass_admission=True)
+        finally:
+            connections.close_all()
+
+    monkeypatch.setattr(runtime, "assess_single_call", pause)
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(run)
+        try:
+            assert entered.wait(timeout=10)
+            with transaction.atomic():
+                Tenant.objects.select_for_update(nowait=True).get(pk=rp.system.tenant.pk)
+            rp.issue_with(_dc_scaled_method)
+            rp.at(slot)
+            deliver_method_issue(job.pk)
+            assert (
+                MethodIssue.objects.filter(
+                    plant=morning_plant, slot_at=slot, status="issued"
+                ).count()
+                == 3
+            )
+        finally:
+            resume.set()
+        future.result()
+    if same_plant:
+        state.refresh_from_db()
+        assert state.attempts == 0
+        assert state.lease_token is None
+        assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+    elif refuse:
+        state.refresh_from_db()
+        assert state.status == "refused"
+        assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+    else:
+        assert MethodIssueVersion.objects.filter(plant=rp.plant).count() == 2
+
+
+def test_stalled_assessment_yields_to_later_phases_and_next_morning(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from dramatiq.brokers.stub import StubBroker
+
+    from pyracast.forecasts.models import DispatcherStatus
+    from pyracast.orchestration.dispatcher import dispatch_cycle
+    from pyracast.orchestration.kinds import METHOD_ISSUE, register_actors
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    _populate_history(rp, extra_days=40, versions_per_issue=0)
+    tomorrow = LIVE_SLOT + timedelta(days=1)
+    now = tomorrow - timedelta(minutes=2)
+    start, _ = local_day_bounds(FIRST, ZONE)
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    actors = register_actors(StubBroker())
+    elapsed = 0.0
+
+    from pyracast.method_forecasts import forecast_update_scope as scope
+
+    original = scope._evaluate_call
+
+    with (
+        patch.object(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: elapsed)),
+        patch.object(scope, "_evaluate_call", wraps=original) as evaluate,
+    ):
+
+        def delayed(*args: Any, **kwargs: Any) -> Any:
+            nonlocal elapsed
+            elapsed += 1.1
+            return original(*args, **kwargs)
+
+        evaluate.side_effect = delayed
+        assert dispatch_cycle(actors, now) == []
+        assert evaluate.call_count == 1
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == now
+    assert rp.plant.forecast_update_progress is None
+    assert DispatcherStatus.objects.filter(phase="outage_detection", succeeded_at=now).exists()
+    job = pending_slot(rp.plant, tomorrow)
+    rp.at(tomorrow)
+    actor = actors[METHOD_ISSUE.actor]
+    with patch.object(actor, "send", wraps=actor.send) as sent:
+        assert dispatch_cycle(actors, tomorrow) == []
+        sent.assert_any_call(job.pk)
+
+
+def test_contended_tenant_yields_its_turn_and_resumes_after_restart(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import transaction
+
+    from pyracast.accounts.models import ServiceCursor, Tenant
+
+    first = _seed_plant(monkeypatch, settings, label="locked")
+    second = _seed_plant(monkeypatch, settings, label="free", seed_weather=False)
+    first.morning()
+    second.morning()
+    now = LIVE_SLOT + HOUR
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    for rp in (first, second):
+        rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    monkeypatch.setattr(reconcile_mod, "PLANTS_PER_CYCLE", 1)
+
+    def visit() -> bool:
+        try:
+            return reconcile_forecast_updates(now)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(1) as pool, transaction.atomic():
+        Tenant.objects.select_for_update().get(pk=first.system.tenant.pk)
+        assert not pool.submit(visit).result(timeout=5)
+        root = ServiceCursor.objects.get(scope=reconcile_mod.RECONCILE_SCOPE, workspace_id=0)
+        assert root.last_workspace_id == first.system.tenant.pk
+        assert pool.submit(visit).result(timeout=5)
+        assert not pool.submit(visit).result(timeout=5)
+    first.plant.refresh_from_db()
+    second.plant.refresh_from_db()
+    assert first.plant.forecast_updates_dirty_since == now
+    assert second.plant.forecast_updates_dirty_since is None
+    assert reconcile_forecast_updates(now)
+    assert ForecastUpdateState.objects.filter(call_scope="ahead").count() == 2
+
+
+def test_selection_spends_the_same_budget_as_the_locked_page(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from pyracast.accounts.models import ServiceCursor
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    clock = iter((0.0, 1.0))
+    with patch.object(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: next(clock))):
+        assert not reconcile_forecast_updates(now)
+    assert not ServiceCursor.objects.filter(scope=reconcile_mod.RECONCILE_SCOPE).exists()
+    assert not ForecastUpdateState.objects.exists()
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == now
+    assert reconcile_forecast_updates(now)
+
+
+def test_suspension_after_selection_does_not_clear_or_dispatch_work(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from unittest.mock import patch
+
+    from pyracast.plants.approval import ReviewSnapshot, mark_location_error
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    region = rp.system.region
+    region.refresh_from_db()
+    mark_location_error(
+        rp.system.admin,
+        region.pk,
+        reason="Verify point",
+        seen=ReviewSnapshot(region.status, region.revision),
+    )
+    with patch.object(reconcile_mod, "_visits", return_value=[rp.plant.pk]):
+        assert not reconcile_forecast_updates(now)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == now
+    assert not ForecastUpdateState.objects.exists()
+
+
+def test_expired_budget_rolls_back_the_page_and_releases_its_statement_limits(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from django.db import transaction
+
+    rp = _seed_plant(monkeypatch, settings)
+    clock = SimpleNamespace(monotonic=lambda: 0.0)
+
+    def write_page() -> None:
+        with reconcile_mod._bounded(0.5), transaction.atomic(), connection.cursor() as cursor:
+            Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=LIVE_SLOT)
+            cursor.execute("SHOW statement_timeout")
+            assert cursor.fetchone() == ("500ms",)
+            clock.monotonic = lambda: 0.5
+
+    with connection.cursor() as cursor:
+        cursor.execute("SHOW statement_timeout")
+        original = cursor.fetchone()
+        with (
+            patch.object(reconcile_mod, "time", clock),
+            pytest.raises(reconcile_mod._BudgetSpentError),
+        ):
+            write_page()
+        cursor.execute("SHOW statement_timeout")
+        assert cursor.fetchone() == original
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since is None

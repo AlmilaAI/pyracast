@@ -147,7 +147,9 @@ def call_key_tuple(issue: MethodIssue, zone: str) -> tuple[datetime, datetime, s
     return (issue.reference_at, issue.slot_at, scope)
 
 
-def call_update_status(plant_id: int, call_key: tuple[datetime, datetime, str]) -> str | None:
+def call_update_status(
+    plant_id: int, call_key: tuple[datetime, datetime, str]
+) -> tuple[str, datetime] | None:
     reference_at, slot_at, call_scope = call_key
     return (
         ForecastUpdateState.objects.filter(
@@ -156,7 +158,7 @@ def call_update_status(plant_id: int, call_key: tuple[datetime, datetime, str]) 
             slot_at=slot_at,
             call_scope=call_scope,
         )
-        .values_list("status", flat=True)
+        .values_list("status", "available_at")
         .first()
     )
 
@@ -283,10 +285,9 @@ def _resolve_past_day_versions(
     versions_by_issue: Mapping[int, list[Any]],
     refusals_by_issue: Mapping[int, list[tuple[str, datetime]]],
     pending_calls: set[tuple[datetime, datetime, str]],
+    excluded: set[int],
 ) -> list[tuple[Any, Any | None]]:
     live_issues = [row for row in day_issues if row.origin == MethodIssueOrigin.LIVE]
-    if not any(versions_by_issue.get(row.pk) for row in live_issues):
-        return [(row, None) for row in day_issues]
 
     fp_newest_commit: dict[str, datetime] = {}
     for row in live_issues:
@@ -300,6 +301,15 @@ def _resolve_past_day_versions(
         call_key_tuple(row, cast(PlantConfiguration, row.configuration).timezone) in pending_calls
         for row in live_issues
     )
+
+    if day_settled and any(row.pk in excluded for row in live_issues):
+        remaining = [row for row in live_issues if row.pk not in excluded]
+        if not remaining:
+            return [(row, None) for row in day_issues]
+        return [
+            (row, versions_by_issue[row.pk][0] if versions_by_issue.get(row.pk) else None)
+            for row in remaining
+        ]
 
     for index, fp in enumerate(ordered_fps):
         is_newest = index == 0
@@ -366,6 +376,14 @@ def issue_options(
             )
         ),
     }
+    if any(day < today for day in target_dates):
+        annotations["has_settled_update"] = Exists(
+            ForecastUpdateState.objects.filter(
+                plant_id=plant_id,
+                status__in=(ForecastUpdateStatus.REFUSED, ForecastUpdateStatus.FAILED),
+                settled_at__lte=known_by,
+            )
+        )
     if has_incidents_expr is not None:
         annotations["has_incidents"] = has_incidents_expr
         annotations["hourly_intervals"] = Case(
@@ -421,24 +439,39 @@ def issue_options(
 
     refusals_by_issue: dict[int, list[tuple[str, datetime]]] = defaultdict(list)
     pending_calls: set[tuple[datetime, datetime, str]] = set()
+    excluded: set[int] = set()
     has_past = any(row.target_date < today for row in issues)
-    if versions_by_issue and has_past:
+    if has_past and (versions_by_issue or getattr(issues[0], "has_settled_update", False)):
         resolved_extra = (
             extra_pending_calls() if callable(extra_pending_calls) else extra_pending_calls
         )
-        pending_calls.update(resolved_extra)
+        if isinstance(resolved_extra, Mapping):
+            for row in issues:
+                key = call_key_tuple(row, cast(PlantConfiguration, row.configuration).timezone)
+                decision = resolved_extra.get(key)
+                if decision in (ForecastUpdateStatus.REFUSED, ForecastUpdateStatus.FAILED):
+                    excluded.add(row.pk)
+                elif decision is not None:
+                    pending_calls.add(key)
+        else:
+            pending_calls.update(resolved_extra)
         for issue_id, day_fp, recorded_at in MethodIssueRefusal.objects.filter(
             plant_id=plant_id,
             issue_id__in=live_ids,
             recorded_at__lte=known_by,
         ).values_list("issue_id", "day_fingerprint", "recorded_at"):
             refusals_by_issue[issue_id].append((day_fp, recorded_at))
-        for ref_at, slot_at, scope in (
-            ForecastUpdateState.objects.filter(plant_id=plant_id)
-            .exclude(status=ForecastUpdateStatus.REFUSED)
-            .values_list("reference_at", "slot_at", "call_scope")
-        ):
-            pending_calls.add((ref_at, slot_at, scope))
+        if not isinstance(resolved_extra, Mapping):
+            states = ForecastUpdateState.objects.filter(
+                Q(settled_at__isnull=True) | Q(settled_at__lte=known_by), plant_id=plant_id
+            )
+            for ref_at, slot_at, scope, status, targets in states.values_list(
+                "reference_at", "slot_at", "call_scope", "status", "target_issues"
+            ):
+                if status in (ForecastUpdateStatus.FAILED, ForecastUpdateStatus.REFUSED):
+                    excluded.update(pk for pk, _ in targets)
+                else:
+                    pending_calls.add((ref_at, slot_at, scope))
 
     grouped_by_day: defaultdict[date, list[Any]] = defaultdict(list)
     for row in issues:
@@ -449,7 +482,7 @@ def issue_options(
     for day, day_issues in grouped_by_day.items():
         if day < today:
             pairs = _resolve_past_day_versions(
-                day_issues, versions_by_issue, refusals_by_issue, pending_calls
+                day_issues, versions_by_issue, refusals_by_issue, pending_calls, excluded
             )
         else:
             pairs = [

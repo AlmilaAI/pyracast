@@ -10,19 +10,18 @@ from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, latest_capacity
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, plant_is_update_eligible
 
 from .forecast_update_scope import (
     PAST_TRAINING_TAIL_DAYS,
+    call_facts,
     call_fingerprint,
     call_key_for_issue,
     clipped_meter_exclusions,
     effective_changed_spans,
-    effective_facts_series,
     effective_layouts_series,
     eligible_live_issues,
     merge_time_spans,
-    plant_is_update_eligible,
     recorded_meter_window_end,
     value_on_day,
 )
@@ -158,13 +157,16 @@ def incident_forecast_impact(
         return ForecastUpdateImpact(0, None, None, 0, None, None)
 
     layouts = effective_layouts_series(cap_rows)
-    before_facts = effective_facts_series(cap_rows, before_incidents, zone, basis)
-    after_facts = effective_facts_series(cap_rows, after_incidents, zone, basis)
-
     distinct_days = sorted({row.target_date for row in issues})
     direct_changed: set[date] = set()
     for day in distinct_days:
         day_start, day_end = local_day_bounds(day, zone)
+        try:
+            before_facts = call_facts(cap_rows, before_incidents, zone, basis, day, day)
+            after_facts = call_facts(cap_rows, after_incidents, zone, basis, day, day)
+        except ValueError:
+            direct_changed.add(day)
+            continue
         if (
             value_on_day(before_facts, day) != value_on_day(after_facts, day)
             or _overlay_spans_on_day(before_incidents, day_start, day_end, unknown=False)
@@ -191,6 +193,15 @@ def incident_forecast_impact(
         effective_meter_end = recorded_meter_window_end(
             rep.reference_at, inputs_map, call_days, zone
         )
+        try:
+            before_facts = call_facts(
+                cap_rows, before_incidents, zone, basis, rep.facts.history_from, max(call_days)
+            )
+            after_facts = call_facts(
+                cap_rows, after_incidents, zone, basis, rep.facts.history_from, max(call_days)
+            )
+        except ValueError:
+            continue
         fp_before = call_fingerprint(
             key,
             call_days,

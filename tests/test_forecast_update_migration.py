@@ -6,7 +6,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from django.conf import LazySettings
-from django.db import connections
+from django.db import connections, transaction
 from django.db.migrations.executor import MigrationExecutor
 from psycopg import sql
 
@@ -123,15 +123,10 @@ def test_release_reconciles_a_saved_return_without_another_edit(
     unchanged.morning()
     now = LIVE_SLOT + 2 * HOUR
     changed.cancel(loss, now)
-    Plant.objects.update(forecast_updates_dirty_since=None)
     db = connections["default"]
-    executor = MigrationExecutor(db)
-    migration = executor.loader.get_migration(*LEAF)
-    before = executor.loader.project_state([LEAF])
-    with db.schema_editor() as editor:
-        for op in migration.operations:
-            if op.__class__.__name__ == "RunPython":
-                op.database_forwards("plants", editor, before, before)
+    with transaction.atomic():
+        MigrationExecutor(db).migrate([("plants", "0038_plant_forecast_interval")])
+        MigrationExecutor(db).migrate([LEAF])
     assert Plant.objects.filter(forecast_updates_dirty_since=now).count() == 2
     reconcile_forecast_updates(now)
     assert not Plant.objects.filter(forecast_updates_dirty_since__isnull=False).exists()

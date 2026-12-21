@@ -1,5 +1,5 @@
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Self
 
@@ -29,7 +29,12 @@ from pyracast.plants.intervals import (
     FORECAST_INTERVAL_MINUTES,
 )
 from pyracast.plants.measurement_policy import V3_MEASUREMENT_POLICY
-from pyracast.regions.models import NAME_MAX_LENGTH, active_region
+from pyracast.regions.models import (
+    NAME_MAX_LENGTH,
+    RegionStatus,
+    active_region,
+    approved_at_current_revision,
+)
 
 
 class MeasurementBasis(models.TextChoices):
@@ -193,6 +198,37 @@ def active_plant(path: str = "") -> Q:
     return active_region(f"{path}region__")
 
 
+def eligible_update_plant(path: str = "") -> Q:
+    return (
+        active_plant(path)
+        & approved_at_current_revision(f"{path}region__")
+        & Q(**{f"{path}current_configuration__isnull": False})
+    )
+
+
+def plant_is_update_eligible(plant: Plant) -> bool:
+    region = plant.region
+    return (
+        region.deleted_at is None
+        and region.status == RegionStatus.APPROVED
+        and region.revision == region.approved_revision
+        and plant.current_configuration_id is not None
+    )
+
+
+def wake_forecast_updates(region_id: int, now: datetime) -> None:
+    Plant.objects.filter(
+        region_id=region_id,
+        forecast_updates_dirty_since__isnull=True,
+        pk__in=MethodIssue.objects.filter(
+            plant__region_id=region_id,
+            origin=MethodIssueOrigin.LIVE,
+            status=MethodIssueStatus.ISSUED,
+            mode="paid",
+        ).values("plant_id"),
+    ).update(forecast_updates_dirty_since=now)
+
+
 class PlantQuerySet[M: Plant = Plant, Row = M](models.QuerySet[M, Row]):
     def active(self) -> Self:
         return self.filter(active_plant())
@@ -221,6 +257,8 @@ class Plant(models.Model):
         db_default=DEFAULT_FORECAST_INTERVAL_MINUTES,
     )
     forecast_updates_dirty_since = models.DateTimeField(null=True, blank=True)
+    forecast_incident_revision_id = models.PositiveBigIntegerField(null=True, blank=True)
+    forecast_update_progress = models.JSONField(null=True, blank=True)
 
     objects = PlantQuerySet.as_manager()
 
@@ -1314,6 +1352,7 @@ class MethodIssue(models.Model):
 
     class Meta:
         indexes = (
+            models.Index(fields=("plant", "-id"), name="forecast_issue_observed_idx"),
             models.Index(fields=("plant", "reference_at"), name="methodissue_reference_idx"),
         )
         constraints = (
@@ -1425,6 +1464,7 @@ class MethodIssueVersion(models.Model):
 
     class Meta:
         indexes = (
+            models.Index(fields=("plant", "-id"), name="forecast_version_observed_idx"),
             models.Index(
                 fields=("plant", "issue", "-version_number"),
                 name="methodissueversion_latest_idx",
@@ -1485,6 +1525,7 @@ class MethodIssueRefusal(models.Model):
 
     class Meta:
         indexes = (
+            models.Index(fields=("plant", "-id"), name="forecast_refusal_observed_idx"),
             models.Index(
                 fields=("plant", "issue", "-recorded_at"),
                 name="methodissuerefusal_latest_idx",
@@ -1523,6 +1564,7 @@ class ForecastUpdateState(models.Model):
     directly_covered = models.BooleanField(default=True)
     automatic_candidate = models.BooleanField(default=True)
     target_call_fingerprint = models.CharField(max_length=64)
+    target_issues = models.JSONField(default=list)
     due_since = models.DateTimeField()
     status = models.CharField(
         max_length=16,

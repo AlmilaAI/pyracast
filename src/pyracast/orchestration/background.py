@@ -19,7 +19,12 @@ from pyracast.method_forecasts.background_candidates import (
 )
 from pyracast.method_forecasts.forecast_update_runtime import ready_forward_forecast_updates
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
-from pyracast.plants.models import ForecastUpdateLane, ForecastUpdateState, ForecastUpdateStatus
+from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
+    eligible_update_plant,
+)
 from pyracast.update_clock import in_pre_morning_quiet
 
 
@@ -41,7 +46,9 @@ def dispatch_forward_forecast_updates(
             return 0
         recently_dispatched = Q(dispatched_at__gt=moment - DISPATCH_RESERVATION)
         in_flight = (
-            ForecastUpdateState.objects.filter(lane=ForecastUpdateLane.FORWARD)
+            ForecastUpdateState.objects.filter(
+                eligible_update_plant("plant__"), lane=ForecastUpdateLane.FORWARD
+            )
             .filter(
                 holding(ForecastUpdateStatus.RUNNING, moment)
                 | (

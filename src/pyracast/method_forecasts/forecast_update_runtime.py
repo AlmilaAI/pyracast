@@ -1,11 +1,13 @@
 import logging
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
@@ -29,20 +31,21 @@ from pyracast.plants.models import (
     MethodIssueVersion,
     Plant,
     PlantConfiguration,
-    active_plant,
+    eligible_update_plant,
+    plant_is_update_eligible,
 )
-from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_pre_morning_quiet
 
 from . import issue
 from .background_admission import BackgroundKind, mark_background_served, may_claim_background
+from .forecast_update_observation import observe
 from .forecast_update_scope import (
     FORECAST_UPDATE_MAX_ATTEMPTS,
     CallKey,
     DueCall,
+    UnassessableCallError,
     assess_single_call,
     eligible_call_issues,
-    plant_is_update_eligible,
 )
 from .inputs import (
     prepare_counterfactual_call,
@@ -66,8 +69,7 @@ class _PermanentRefusalError(Exception):
 
 def ready_forward_forecast_updates(now: datetime) -> QuerySet[ForecastUpdateState]:
     return ForecastUpdateState.objects.filter(
-        active_plant("plant__"),
-        approved_at_current_revision("plant__region__"),
+        eligible_update_plant("plant__"),
         lane=ForecastUpdateLane.FORWARD,
     ).filter(
         (
@@ -79,6 +81,14 @@ def ready_forward_forecast_updates(now: datetime) -> QuerySet[ForecastUpdateStat
     )
 
 
+def exhaust(row: ForecastUpdateState, cause: str, now: datetime) -> None:
+    release(row)
+    row.dispatched_at = None
+    row.status = ForecastUpdateStatus.FAILED
+    row.last_error = cause
+    row.settled_at = now
+
+
 def _claim_state(
     state_id: int, *, bypass_admission: bool = False
 ) -> tuple[ForecastUpdateState, UUID, Plant] | None:
@@ -88,8 +98,7 @@ def _claim_state(
             ForecastUpdateState.objects.select_for_update(of=("self",), skip_locked=True)
             .select_related("plant__region__tenant", "plant__current_configuration")
             .filter(
-                active_plant("plant__"),
-                approved_at_current_revision("plant__region__"),
+                eligible_update_plant("plant__"),
                 pk=state_id,
             )
             .first()
@@ -102,11 +111,7 @@ def _claim_state(
             and row.lease_expires_at <= now
             and row.attempts >= MAX_ATTEMPTS
         ):
-            release(row)
-            row.status = ForecastUpdateStatus.FAILED
-            row.dispatched_at = None
-            row.last_error = row.last_error or "lease_expired"
-            row.settled_at = now
+            exhaust(row, "lease_expired", now)
             row.save(
                 update_fields=(
                     "status",
@@ -137,7 +142,9 @@ def _claim_state(
                 ):
                     return None
                 if (
-                    ForecastUpdateState.objects.filter(lane=ForecastUpdateLane.FORWARD)
+                    ForecastUpdateState.objects.filter(
+                        eligible_update_plant("plant__"), lane=ForecastUpdateLane.FORWARD
+                    )
                     .exclude(pk=row.pk)
                     .filter(holding(ForecastUpdateStatus.RUNNING, now))
                     .exists()
@@ -179,11 +186,9 @@ def _current_due_for_key(plant: Plant, key: CallKey, now: datetime) -> DueCall |
 def _release_superseded(row: ForecastUpdateState, now: datetime) -> None:
     release(row)
     row.status = ForecastUpdateStatus.PENDING
-    row.attempts = 0
+    row.attempts = max(0, row.attempts - 1)
     row.available_at = now
     row.dispatched_at = None
-    row.last_error = ""
-    row.settled_at = None
     row.save(
         update_fields=(
             "status",
@@ -214,7 +219,11 @@ def _reschedule_stale(
     now: datetime,
 ) -> None:
     release(row)
-    target_changed = live_due.target_call_fingerprint != claimed_fp
+    target_changed = (
+        live_due.target_call_fingerprint != claimed_fp
+        or row.target_issues != live_due.target_issues
+    )
+    row.target_issues = live_due.target_issues
     row.status = ForecastUpdateStatus.PENDING
     row.attempts = 0 if target_changed else max(0, row.attempts - 1)
     row.target_call_fingerprint = live_due.target_call_fingerprint
@@ -236,6 +245,7 @@ def _reschedule_stale(
             "lease_token",
             "lease_expires_at",
             "target_call_fingerprint",
+            "target_issues",
             "lane",
             "priority_band",
             "focus_date",
@@ -255,22 +265,19 @@ def _locked_claimed_state(
     state_id: int,
     token: UUID,
     claimed_fp: str,
-    now: datetime,
-    *,
-    check_lease_expiry: bool,
 ) -> tuple[Plant, ForecastUpdateState] | None:
-    locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk)
+    locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk, nowait=True)
     if locked is None:
         return None
-    row = ForecastUpdateState.objects.select_for_update().filter(pk=state_id).first()
+    row = (
+        ForecastUpdateState.objects.select_for_update(nowait=True)
+        .filter(pk=state_id, plant=plant)
+        .first()
+    )
     if row is None:
         return None
-    owned = (
-        owns(row, token, ForecastUpdateStatus.RUNNING, now)
-        if check_lease_expiry
-        else (row.lease_token == token and row.status == ForecastUpdateStatus.RUNNING)
-    )
-    if not owned:
+    now = timezone.now()
+    if not owns(row, token, ForecastUpdateStatus.RUNNING, now):
         return None
     if row.target_call_fingerprint != claimed_fp:
         _release_superseded(row, now)
@@ -317,19 +324,111 @@ def _write_refusal_locked(
     )
 
 
-def _clear_state(plant: Plant, state_id: int, token: UUID, claimed_fp: str) -> None:
-    now = timezone.now()
+def _refund_owned(state_id: int, token: UUID) -> None:
     with transaction.atomic():
-        acquired = _locked_claimed_state(
-            plant, state_id, token, claimed_fp, now, check_lease_expiry=False
+        row = (
+            ForecastUpdateState.objects.select_for_update(skip_locked=True)
+            .filter(pk=state_id)
+            .first()
         )
-        if acquired is None:
-            return
-        locked, row = acquired
-        if locked.forecast_updates_dirty_since is not None:
+        now = timezone.now()
+        if row is not None and owns(row, token, ForecastUpdateStatus.RUNNING, now):
             _release_superseded(row, now)
-            return
-        row.delete()
+
+
+@contextmanager
+def _completion(
+    plant: Plant,
+    state_id: int,
+    token: UUID,
+    claimed_fp: str,
+    *,
+    expected: DueCall | None = None,
+    weather_ids: frozenset[int] = frozenset(),
+    clearing: bool = False,
+) -> Iterator[tuple[Plant, ForecastUpdateState, datetime] | None]:
+    claimed = ForecastUpdateState.objects.filter(
+        pk=state_id, plant=plant, lease_token=token
+    ).first()
+    if claimed is None:
+        yield None
+        return
+    key = CallKey(claimed.reference_at, claimed.slot_at, claimed.call_scope)
+    fresh = Plant.objects.select_related("region", "current_configuration").get(pk=plant.pk)
+    now = timezone.now()
+    observation = observe(fresh, now)
+    withdrawals = HostedRunWithdrawal.objects.filter(run_id__in=weather_ids)
+    withdrawn = withdrawals.exists()
+    unknown = False
+    try:
+        live_due = _current_due_for_key(fresh, key, observation.cutoff(now))
+    except UnassessableCallError:
+        unknown = True
+        live_due = None
+    if clearing and not eligible_call_issues(fresh, key, today=observation.today):
+        live_due = None
+    entered = False
+    try:
+        with transaction.atomic():
+            acquired = _locked_claimed_state(plant, state_id, token, claimed_fp)
+            if acquired is None:
+                _refund_owned(state_id, token)
+                entered = True
+                yield None
+                return
+            locked, row = acquired
+            checked = observe(locked, timezone.now())
+            weather_moved = withdrawals.exists() != withdrawn
+            now = timezone.now()
+            ready = False
+            if not owns(row, token, ForecastUpdateStatus.RUNNING, now):
+                pass
+            elif not plant_is_update_eligible(locked):
+                _release_superseded(row, now)
+            elif (
+                unknown
+                or weather_moved
+                or checked != observation
+                or row.target_issues != claimed.target_issues
+            ):
+                _release_superseded(row, now)
+                if locked.forecast_updates_dirty_since is None:
+                    Plant.objects.filter(pk=locked.pk).update(forecast_updates_dirty_since=now)
+            elif live_due is None:
+                if locked.forecast_updates_dirty_since is None:
+                    row.delete()
+                else:
+                    _release_superseded(row, now)
+            elif (
+                clearing
+                or live_due.target_call_fingerprint != claimed_fp
+                or live_due.target_issues != row.target_issues
+                or (expected is not None and not _due_matches(expected, live_due))
+            ):
+                _reschedule_stale(row, live_due, claimed_fp=claimed_fp, now=now)
+            else:
+                ready = True
+            entered = True
+            yield (locked, row, now) if ready else None
+    except OperationalError:
+        if entered:
+            raise
+        _refund_owned(state_id, token)
+        yield None
+
+
+def _clear_state(plant: Plant, state_id: int, token: UUID, claimed_fp: str) -> None:
+    with _completion(plant, state_id, token, claimed_fp, clearing=True):
+        return
+
+
+def _weather_ids(issues: list[MethodIssue]) -> frozenset[int]:
+    return frozenset(
+        int(run_id)
+        for issue_row in issues
+        if isinstance(issue_row.inputs, dict)
+        for run_id in issue_row.inputs.get("weather_ids", ())
+    )
 
 
 def _record_refusal(
@@ -341,24 +440,12 @@ def _record_refusal(
     due: DueCall,
     refusal: _PermanentRefusalError,
 ) -> None:
-    now = timezone.now()
-    with transaction.atomic():
-        acquired = _locked_claimed_state(
-            plant, state_id, token, claimed_fp, now, check_lease_expiry=True
-        )
+    with _completion(
+        plant, state_id, token, claimed_fp, expected=due, weather_ids=_weather_ids(call_issues)
+    ) as acquired:
         if acquired is None:
             return
-        locked, row = acquired
-        if not plant_is_update_eligible(locked):
-            row.delete()
-            return
-        live_due = _current_due_for_key(locked, due.call_key, now)
-        if live_due is None:
-            row.delete()
-            return
-        if not _due_matches(due, live_due):
-            _reschedule_stale(row, live_due, claimed_fp=claimed_fp, now=now)
-            return
+        locked, row, now = acquired
         _write_refusal_locked(
             locked,
             row,
@@ -379,22 +466,26 @@ def _record_refusal(
 
 
 def _record_transient_failure(
-    plant: Plant, state_id: int, token: UUID, claimed_fp: str, error: Exception
+    plant: Plant,
+    state_id: int,
+    token: UUID,
+    claimed_fp: str,
+    error: Exception,
+    *,
+    expected: DueCall | None = None,
+    weather_ids: frozenset[int] = frozenset(),
 ) -> None:
-    now = timezone.now()
-    with transaction.atomic():
-        acquired = _locked_claimed_state(
-            plant, state_id, token, claimed_fp, now, check_lease_expiry=False
-        )
+    with _completion(
+        plant, state_id, token, claimed_fp, expected=expected, weather_ids=weather_ids
+    ) as acquired:
         if acquired is None:
             return
-        _locked, row = acquired
+        _locked, row, now = acquired
         release(row)
         row.last_error = type(error).__name__[:200]
         row.dispatched_at = None
         if row.attempts >= MAX_ATTEMPTS:
-            row.status = ForecastUpdateStatus.FAILED
-            row.settled_at = now
+            exhaust(row, row.last_error, now)
             row.save(
                 update_fields=(
                     "status",
@@ -431,6 +522,8 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
     claimed_fp = state.target_call_fingerprint
     key = CallKey(state.reference_at, state.slot_at, state.call_scope)
     now = timezone.now()
+    due = None
+    weather_ids: frozenset[int] = frozenset()
 
     try:
         today = now.astimezone(ZoneInfo(plant.region.timezone)).date()
@@ -444,6 +537,13 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
             _clear_state(plant, state_id, token, claimed_fp)
             return
 
+        if (
+            state.target_call_fingerprint != due.target_call_fingerprint
+            or state.target_issues != due.target_issues
+        ):
+            _clear_state(plant, state_id, token, claimed_fp)
+            return
+        weather_ids = _weather_ids(call_issues)
         rep = call_issues[0]
         zone = plant.region.timezone
         current_cap = due.capacity
@@ -470,12 +570,6 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                     ForecastUpdateRefusalReason.LAYOUT_INCOMPATIBLE, refused_layout.value
                 )
 
-            weather_ids = {
-                int(run_id)
-                for target_issue in call_issues
-                if isinstance(target_issue.inputs, dict)
-                for run_id in target_issue.inputs.get("weather_ids", ())
-            }
             if weather_ids:
                 if HostedRunWithdrawal.objects.filter(run_id__in=weather_ids).exists():
                     raise _PermanentRefusalError(
@@ -570,32 +664,12 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
             _record_refusal(plant, state_id, token, claimed_fp, call_issues, due, refusal)
             return
 
-        # Conditional publish under lock_plant_for_forecast.
-        with transaction.atomic():
-            now_commit = timezone.now()
-            acquired = _locked_claimed_state(
-                plant, state_id, token, claimed_fp, now_commit, check_lease_expiry=True
-            )
+        with _completion(
+            plant, state_id, token, claimed_fp, expected=due, weather_ids=weather_ids
+        ) as acquired:
             if acquired is None:
                 return
-            locked, state_row = acquired
-            if not plant_is_update_eligible(locked):
-                state_row.delete()
-                return
-            live_due = _current_due_for_key(locked, key, now_commit)
-            if live_due is None:
-                state_row.delete()
-                return
-            if not _due_matches(due, live_due):
-                _reschedule_stale(state_row, live_due, claimed_fp=claimed_fp, now=now_commit)
-                logger.info(
-                    "forecast_update_stale_discarded plant_id=%s call_scope=%s slot_at=%s",
-                    locked.pk,
-                    key.call_scope,
-                    key.slot_at.isoformat(),
-                )
-                return
-
+            locked, state_row, now_commit = acquired
             if weather_ids and HostedRunWithdrawal.objects.filter(run_id__in=weather_ids).exists():
                 _write_refusal_locked(
                     locked,
@@ -660,4 +734,6 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
             int((time.monotonic() - started) * 1000),
         )
     except Exception as error:
-        _record_transient_failure(plant, state_id, token, claimed_fp, error)
+        _record_transient_failure(
+            plant, state_id, token, claimed_fp, error, expected=due, weather_ids=weather_ids
+        )

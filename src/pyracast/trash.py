@@ -128,6 +128,7 @@ from pyracast.plants.models import (
     ProductionObservation,
     PublishedSeries,
     WithdrawalIssueImpact,
+    wake_forecast_updates,
 )
 from pyracast.plants.production_import_jobs import cancel_region_imports
 from pyracast.regions.audit import record_audit
@@ -286,6 +287,7 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         )
         for plant in plants:
             _restore_plant_code(plant, by)
+        wake_forecast_updates(region.pk, now)
         reconcile_subscriptions(now, region_id=region.pk)
         cancel_plant_notices(
             OutboundMail.objects.filter(

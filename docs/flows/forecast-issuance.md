@@ -56,6 +56,14 @@ per plant for today and the following two days.
   and outage revisions known at cutoff. Unpublished winners hidden by exclusions are pinned separately.
   Replay preserves withdrawal-list presence and restores stopped hours only with verified coverage.
   Claims and outage/capacity writers share `lock_incident_plant`.
+- The dispatcher rotates through marked plants in bounded pages, newest calls first. Each visit resumes
+  only against unchanged evidence. The mark survives interruptions, damaged current inputs and suspension.
+  Approval, configuration activation and restoration wake existing history. The last verified page clears
+  the mark after cleanup. See `src/pyracast/method_forecasts/forecast_update_reconcile.py`.
+- Replay assesses each call over its own evidence window outside write locks. Completion checks revision,
+  issue, version and refusal identities, eligibility, the leased target and weather withdrawals before
+  writing. A moved target costs no attempt. A timeout on the final attempt excludes only that target's
+  siblings until the target changes. A permanent refusal remains attached to the recorded evidence.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios (with `"15"` omitted on
   legacy archive rows refused by `pyracast.plants.layout.layout_refusal`, and omitted with `"60"`
   unchanged when building it fails, logged as `method_quarter_payload_failed` for issues or

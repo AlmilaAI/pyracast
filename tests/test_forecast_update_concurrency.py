@@ -310,6 +310,7 @@ def test_concurrent_stop_changing_sibling_day_fingerprint_discards_publish_and_r
     assert state.status == ForecastUpdateStatus.PENDING
     assert state.attempts == 0
     assert state.target_call_fingerprint == call_fp_before
+    assert state.due_since == run_at + timedelta(seconds=5)
     rp.plant.refresh_from_db()
     assert rp.plant.forecast_updates_dirty_since is not None
 
@@ -780,6 +781,7 @@ def test_expired_running_lease_at_max_attempts_settles_failed_on_reclaim_and_cla
     assert st_a.lease_token is None
     assert st_a.due_since == orig_due_a
     assert st_a.attempts == MAX_ATTEMPTS
+    assert st_a.last_error == "lease_expired"
 
     # Part B: direct worker claim on expired RUNNING lease at MAX_ATTEMPTS also settles FAILED.
     rp_b, st_b = make_exhausted_running("expire_claim")
@@ -804,6 +806,7 @@ def test_expired_running_lease_at_max_attempts_settles_failed_on_reclaim_and_cla
     assert st_b.settled_at is not None
     assert st_b.lease_token is None
     assert st_b.due_since == orig_due_b
+    assert st_b.last_error == "lease_expired"
 
     # Part C: a genuine new outage edit revives the FAILED row back to PENDING with attempts=0.
     revive_at = expired_a + timedelta(minutes=5)
@@ -814,3 +817,120 @@ def test_expired_running_lease_at_max_attempts_settles_failed_on_reclaim_and_cla
     assert st_a.status == ForecastUpdateStatus.PENDING
     assert st_a.attempts == 0
     assert st_a.settled_at is None
+
+
+@pytest.mark.parametrize("refuse", [False, True])
+def test_delivery_between_assessment_and_sweep_does_not_recreate_work(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, refuse: bool
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime
+    from typing import Any
+    from unittest.mock import patch
+
+    from django.test import Client
+
+    from pyracast.method_forecasts import forecast_update_reconcile as sweep
+    from pyracast.method_forecasts.forecast_update_scope import (
+        PlantAssessment,
+        assess_plant_calls,
+    )
+    from tests.support.forecast_replay import hourly_method
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    rp.outage(start, start + HOUR, recorded_at=now, effect="unknown")
+    if refuse:
+        rp.issue_with(hourly_method(VERSION, None, status_on={FIRST: "short_meter_history"}))
+    assessed = threading.Event()
+    resume = threading.Event()
+
+    def visit() -> None:
+        try:
+            reconcile_forecast_updates(now)
+        finally:
+            connections.close_all()
+
+    def pause(
+        plant: Plant,
+        at: datetime,
+        **kwargs: Any,
+    ) -> PlantAssessment:
+        result = assess_plant_calls(plant, at, **kwargs)
+        assessed.set()
+        if not resume.wait(timeout=10):
+            raise TimeoutError
+        return result
+
+    with (
+        patch.object(sweep, "assess_plant_calls", side_effect=pause),
+        ThreadPoolExecutor(1) as pool,
+    ):
+        future = pool.submit(visit)
+        try:
+            assert assessed.wait(timeout=10)
+            deliver_forecast_update(state.pk, bypass_admission=True)
+        finally:
+            resume.set()
+        future.result()
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == now
+    assert MethodIssueVersion.objects.filter(plant=rp.plant).count() == (0 if refuse else 2)
+    assert MethodIssueRefusal.objects.filter(plant=rp.plant).count() == (2 if refuse else 0)
+    assert not ForecastUpdateState.objects.filter(
+        plant=rp.plant, call_scope="ahead", status="pending"
+    ).exists()
+    client = Client()
+    client.force_login(rp.system.member)
+    url = (
+        f"/api/tenants/{rp.system.tenant.pk}/regions/{rp.system.region.pk}"
+        f"/plants/{rp.plant.pk}/forecast/"
+    )
+    response = client.get(url, {"date": FIRST.isoformat()})
+    assert response.json()["forecast_update"]["state"] == ("failed" if refuse else "updated")
+    reconcile_forecast_updates(now)
+    assert Plant.objects.get(pk=rp.plant.pk).forecast_updates_dirty_since is None
+    assert not ForecastUpdateState.objects.filter(
+        plant=rp.plant, status="pending", call_scope="ahead"
+    ).exists()
+
+
+def test_contended_completion_refunds_only_the_owned_delivery(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import transaction
+
+    from pyracast.accounts.models import Tenant
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    row = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+
+    def deliver() -> None:
+        try:
+            deliver_forecast_update(row.pk, bypass_admission=True)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(1) as pool, transaction.atomic():
+        Tenant.objects.select_for_update().get(pk=rp.system.tenant.pk)
+        pool.submit(deliver).result(timeout=5)
+    row.refresh_from_db()
+    assert row.status == ForecastUpdateStatus.PENDING
+    assert row.lease_token is None
+    assert row.attempts == 0
+    assert row.due_since == now
+    assert not MethodIssueVersion.objects.exists()
+    deliver_forecast_update(row.pk, bypass_admission=True)
+    assert MethodIssueVersion.objects.filter(plant=rp.plant).count() == 2

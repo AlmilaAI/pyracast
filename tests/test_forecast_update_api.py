@@ -109,3 +109,72 @@ def test_forecast_api_as_issued_toggle_qp_interval_display_changed_and_saved_day
     assert past_as_issued["result"]["energy_mwh"] == pytest.approx(
         issue.payloads["60"]["energy_mwh"]
     )
+
+
+def test_empty_capacity_revision_preserves_dirty_debt_until_a_valid_revision(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, caplog: pytest.LogCaptureFixture
+) -> None:
+    from dataclasses import replace
+
+    from pyracast.method_forecasts.forecast_update_impact import incident_forecast_impact
+    from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+    from pyracast.plants.capacity import capacity_rows
+    from pyracast.plants.models import ForecastUpdateState, PlantCapacity
+
+    rp = replay_plant(monkeypatch, settings)
+    rp.register()
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), rp.system.region.timezone)
+    now = LIVE_SLOT + timedelta(hours=1)
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    cap = rp.issue_on(FIRST).capacity
+    PlantCapacity.objects.create(
+        plant=rp.plant,
+        revision=cap.revision + 1,
+        origin=cap.origin,
+        actor=rp.system.admin,
+        recorded_at=now,
+    )
+    impact = incident_forecast_impact(rp.plant, (), (), now)
+    assert impact.updating_days == 0
+    query = {"date": FIRST.isoformat()}
+    result = _client_get(rp, "forecast/", query)
+    assert result["forecast_update"]["state"] == "failed"
+    reconcile_forecast_updates(now)
+    reconcile_forecast_updates(now)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == now
+    assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+    assert caplog.text.count("forecast_update_unassessable") == 1
+    later = now + timedelta(minutes=1)
+    rp.at(later)
+    first, *rest = capacity_rows(cap)
+    assert first.export_limit_mw is not None
+    rp.capacity((replace(first, export_limit_mw=first.export_limit_mw - 1), *rest), later)
+    assert _client_get(rp, "forecast/", query)["forecast_update"]["state"] == "updating"
+    reconcile_forecast_updates(later)
+    rp.plant.refresh_from_db()
+    assert type(rp.plant).objects.get(pk=rp.plant.pk).forecast_updates_dirty_since is None
+    assert ForecastUpdateState.objects.filter(plant=rp.plant, call_scope="ahead").exists()
+
+
+def test_out_of_range_horizon_refuses_only_its_own_call(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+    from pyracast.plants.models import ForecastUpdateState, MethodIssueRefusal
+    from tests.support.forecast_replay import rewrite
+
+    rp = replay_plant(monkeypatch, settings)
+    rp.register()
+    rp.morning()
+    row = rp.issue_on(FIRST)
+    rewrite(row, inputs={**row.inputs, "target_days": [*row.inputs["target_days"], "9999-12-31"]})
+    start, _ = local_day_bounds(LIVE_SLOT.date(), rp.system.region.timezone)
+    now = LIVE_SLOT + timedelta(hours=1)
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    result = _client_get(rp, "forecast/", {"date": FIRST.isoformat()})
+    assert result["forecast_update"]["state"] == "failed"
+    reconcile_forecast_updates(now)
+    assert MethodIssueRefusal.objects.get(issue=row).reason == "inputs_mismatched"
+    assert ForecastUpdateState.objects.get(plant=rp.plant, call_scope="today").status == "pending"

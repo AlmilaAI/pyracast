@@ -8,6 +8,7 @@ from uuid import UUID
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Q, QuerySet
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -228,14 +229,16 @@ def _write(plant: Plant, row: PlantIncident, actor: User) -> PlantIncident:
     current_fields = tuple(getattr(row, field) for field in FORECAST_AFFECTING_INCIDENT_FIELDS)
     forecast_changed = previous is None or previous != current_fields
     row.save()
-    IncidentRevision.objects.create(
+    revision = IncidentRevision.objects.create(
         incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
     )
     now = timezone.now()
     if forecast_changed:
-        Plant.objects.filter(pk=plant.pk, forecast_updates_dirty_since__isnull=True).update(
-            forecast_updates_dirty_since=now
+        Plant.objects.filter(pk=plant.pk).update(
+            forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", now),
+            forecast_incident_revision_id=revision.pk,
         )
+        plant.forecast_incident_revision_id = revision.pk
         if plant.forecast_updates_dirty_since is None:
             plant.forecast_updates_dirty_since = now
     before = incident_period(*previous[:3]) if previous is not None else None

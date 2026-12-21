@@ -21,7 +21,12 @@ from pyracast.plants.issued_forecasts import (
     retrospective_days,
 )
 from pyracast.plants.method_outlook import display_changed, method_outlook, retrospective_value
-from pyracast.plants.models import ForecastUpdateStatus, Plant, PlantConfiguration
+from pyracast.plants.models import (
+    ForecastUpdateStatus,
+    Plant,
+    PlantConfiguration,
+    plant_is_update_eligible,
+)
 from pyracast.plants.production import plant_today, production_total
 from pyracast.regions.models import Region
 
@@ -46,7 +51,7 @@ def _forecast_update_payload(
     today: date,
     resolution_minutes: int,
     as_issued: bool,
-    extra_pending: set[tuple[datetime, datetime, str]],
+    extra_pending: Collection[tuple[datetime, datetime, str]],
 ) -> dict[str, object]:
     if chosen.issue is None:
         return {
@@ -66,26 +71,46 @@ def _forecast_update_payload(
     updated_at = (
         chosen.version.committed_at if as_issued_available and chosen.version is not None else None
     )
+    retry_at = None
     if target_date < today:
         state = "updated" if as_issued_available else "none"
     else:
         zone = cast(PlantConfiguration, chosen.issue.configuration).timezone
         key = call_key_tuple(chosen.issue, zone)
-        status = call_update_status(plant.pk, key)
-        if key in extra_pending or status in (
+        stored = call_update_status(plant.pk, key)
+        status = stored[0] if stored else None
+        suspended = not plant_is_update_eligible(plant)
+        if isinstance(extra_pending, Mapping) and not suspended:
+            status = extra_pending.get(key)
+        if suspended and (status is not None or plant.forecast_updates_dirty_since is not None):
+            state = "failed"
+        elif status in (
             ForecastUpdateStatus.PENDING,
             ForecastUpdateStatus.RUNNING,
-            ForecastUpdateStatus.RETRY,
         ):
             state = "updating"
-        elif status in (ForecastUpdateStatus.FAILED, ForecastUpdateStatus.REFUSED):
+        elif status == ForecastUpdateStatus.RETRY and stored:
+            retry_at = stored[1]
+            state = "failed"
+        elif status in (
+            ForecastUpdateStatus.FAILED,
+            ForecastUpdateStatus.REFUSED,
+            "unassessable",
+        ):
             state = "failed"
         elif as_issued_available:
             state = "updated"
         else:
             state = "none"
+    if state == "failed":
+        updated_at = (
+            chosen.version.committed_at
+            if chosen.version and not as_issued
+            else chosen.issue.issued_at
+        )
     return {
         "state": state,
+        "retry_at": retry_at,
         "updated_at": updated_at,
         "as_issued_available": as_issued_available,
         "showing_as_issued": bool(as_issued),
@@ -127,8 +152,8 @@ def plant_outlook(
         if mode == "best" and target_date >= today:
             raise ValidationError({"selection_mode": [UNEXPECTED]})
         with stored_data("plant", plant.pk, target_date, "outlook"):
-            extra_pending: set[tuple[datetime, datetime, str]] = (
-                set(pending_calls(plant, now, target_dates=(target_date,)))
+            extra_pending: Collection[tuple[datetime, datetime, str]] = (
+                pending_calls(plant, now, target_dates=(target_date,))
                 if target_date >= today
                 and pending_calls is not None
                 and plant.forecast_updates_dirty_since is not None
