@@ -26,11 +26,13 @@ import {
 export function ForecastPanel({
     forecast,
     retrying = false,
+    productionFromFiles = false,
     afterSummary,
     onToggleAsIssued,
 }: {
     forecast: Forecast;
     retrying?: boolean;
+    productionFromFiles?: boolean;
     afterSummary?: ReactNode;
     onToggleAsIssued?: () => void;
 }) {
@@ -116,6 +118,7 @@ export function ForecastPanel({
                 <ForecastSummary
                     forecast={forecast}
                     retrying={retrying}
+                    productionFromFiles={productionFromFiles}
                     result={day.result}
                     scenario={scenario}
                     names={names}
@@ -127,6 +130,7 @@ export function ForecastPanel({
                     date={forecast.date}
                     value={day.value}
                     rows={day.value.intervals ?? []}
+                    productionFromFiles={productionFromFiles}
                 />
             )}
             {afterSummary}

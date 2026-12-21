@@ -37,7 +37,7 @@ from pyracast.method_forecasts.capacity_save import (
 from pyracast.method_forecasts.forecast_update_scope import due_call_keys
 from pyracast.method_forecasts.issue_basis import (
     forecast_basis_by_key,
-    forecast_basis_payload,
+    forecast_basis_with_latest_production,
 )
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
 from pyracast.method_forecasts.readiness import (
@@ -341,7 +341,7 @@ class PlantForecastView(ScopedView[Plant]):
         result = plant_outlook(
             *scope,
             assumed_state=assumed_state_payload,
-            forecast_basis=forecast_basis_payload,
+            forecast_basis=forecast_basis_with_latest_production(),
             readiness=forecast_wait_reasons,
             prepare=with_readiness,
             pending_calls=due_call_keys,
@@ -373,7 +373,7 @@ class PlantDaysView(ScopedView[Plant]):
                 plant_days(
                     *self.scope(),
                     assumed_state=assumed_state_payload,
-                    forecast_basis=forecast_basis_payload,
+                    forecast_basis=forecast_basis_with_latest_production(),
                     pending_calls=due_call_keys,
                 )
             ).data

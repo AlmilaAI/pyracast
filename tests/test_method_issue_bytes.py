@@ -271,3 +271,4 @@ def test_each_prepared_day_carries_its_issued_basis(morning: Morning) -> None:
         assert day["issue_id"]
         assert day["assumed_state"]
         assert day["forecast_basis"]["limit_mw"] == day["normal"]["limit_mw"]
+        assert "latest_usable_production_day" not in day["forecast_basis"]

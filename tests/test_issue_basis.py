@@ -53,6 +53,7 @@ def test_forecast_basis_uses_the_issue_window_after_corrections(series_reads: Se
             "history_from": window.start.astimezone(zone).date().isoformat(),
             "history_through": through.isoformat(),
             "meter_days": 23 if offset < 0 else None,
+            "latest_usable_production_day": None,
         }
     before = read.forecast(1)["forecast_basis"]
     enrol_capacity(read.plant, read.system.admin, NOW)
