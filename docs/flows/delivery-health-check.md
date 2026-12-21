@@ -40,25 +40,26 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping `no_configuration`, `facts_incomplete` and
   runtime faults alarming. `overdue_forecast_updates` (`scope="plants"`, `alarm=True`, internal separate)
   flags active, approved, configured plants with forward work or dirty history over 30 minutes, or a
-  background update past 24 hours. `delayed_shadow_updates` (`delay`, `alarm=False`) surfaces a missing or
+  background update past 24 hours; new targets age from the later of introducing revision and
+  activation (mark or issue publication), and outstanding targets keep their age across retries,
+  suspension, restoration and requeue. `delayed_shadow_updates` (`delay`, `alarm=False`) surfaces a missing or
   unfinished shadow slot after `SHADOW_DUE_AFTER` (60 minutes). `tomorrow_missing` alarms only for
   enrolled plants with a live paid issue at their current location and basis and a computable
   layout; withdrawn altitude weather can hold issuance without unenrolling. Approved plants refused
   by `LAYOUT_REFUSALS` or awaiting weather data, method facts or warm-up in a supported time zone
   before their first live paid issue appear under `plants_not_forecast_yet` (`alarm=False`),
   disjoint from `tomorrow_missing`, adding no `steps_waiting_for_platform_admin` step.
-- The `plants_not_forecast_yet` count and console explanations use the same approved plants with reasons
-  from `src/pyracast/method_forecasts/readiness.py`, including plants waiting for production data.
-- `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
-  Follow the plant link to Production data. Only a recorded resolution clears the contradiction.
-  Disconnect, removal, retries and later directory reads leave it open.
-- An unresolved plant code requires a local check problem on that plant. Another plant's live or
-  held connection using the same code never raises this step. Confirmed matches waiting for
-  automatic connection require no operator action. The count, list and review links use the same
-  local reasons.
-- `outage_reference_unresolved` (`alarm=False`, internal counted apart) lists every approved plant whose
-  automatic outage reference is currently refused, out of area or blocked, with its reason. Only actionable
-  blockers (`paired_reference_unavailable`, `satellite_access_unavailable`) add `outage_reference_missing`
+- `plants_not_forecast_yet` count and console explanations share `src/pyracast/method_forecasts/readiness.py`
+  reasons, including plants awaiting production data.
+- `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence;
+  follow the plant link to Production data. Only a recorded resolution clears it—disconnect,
+  removal, retries and later directory reads leave it open.
+- Unresolved plant codes require a local check problem on that plant; another plant's live or held
+  connection never raises one, and confirmed matches awaiting automatic connection need no action.
+  Count, list and review links share local reasons.
+- `outage_reference_unresolved` (`alarm=False`, internal apart) lists approved plants whose
+  automatic outage reference is refused, out of area or blocked, with its reason. Only
+  `paired_reference_unavailable` and `satellite_access_unavailable` add `outage_reference_missing`
   to `steps_waiting_for_platform_admin`.
 - A new step waiting for the platform administrator needs its `WaitingStep` member, query and decision in
   `src/pyracast/orchestration/waiting_steps.py` and its console link in `STEP_ACTIONS`

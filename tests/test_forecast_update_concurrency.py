@@ -934,3 +934,360 @@ def test_contended_completion_refunds_only_the_owned_delivery(
     assert not MethodIssueVersion.objects.exists()
     deliver_forecast_update(row.pk, bypass_admission=True)
     assert MethodIssueVersion.objects.filter(plant=rp.plant).count() == 2
+
+
+def test_fresh_catch_up_of_old_revision_is_overdue_only_after_threshold_from_activation(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from dataclasses import replace
+
+    from django.db import transaction
+
+    from pyracast.method_forecasts.forecast_update_scope import target_due_since
+    from pyracast.orchestration.delivery_health import delivery_health
+    from pyracast.plants.models import MeasurementBasis, wake_forecast_updates
+    from pyracast.plants.operations import activate_configuration
+    from pyracast.plants.parameters import PlantParameters
+
+    assert target_due_since(None, activation_at=None, fallback=LIVE_SLOT) == LIVE_SLOT
+    assert target_due_since(LIVE_SLOT, activation_at=None, fallback=LIVE_SLOT + HOUR) == LIVE_SLOT
+    assert (
+        target_due_since(None, activation_at=LIVE_SLOT + HOUR, fallback=LIVE_SLOT)
+        == LIVE_SLOT + HOUR
+    )
+    assert (
+        target_due_since(LIVE_SLOT, activation_at=LIVE_SLOT + HOUR, fallback=LIVE_SLOT + 2 * HOUR)
+        == LIVE_SLOT + HOUR
+    )
+
+    rp = _seed_plant(monkeypatch, settings, label="catchup_age", seed_weather=True)
+    rp.morning(LIVE_SLOT)
+    later_slot = LIVE_SLOT + timedelta(days=3)
+    for offset in (3, 4):
+        rp.named_runs(
+            FIRST + timedelta(days=offset),
+            (Member.ICON_GLOBAL, Member.GFS),
+            later_slot - HOUR,
+        )
+    rp.morning(later_slot)
+
+    # Record an edit affecting both the past (background) and current (forward) calls,
+    # then clear the dirty mark to model a pre-release record before catch-up activation.
+    day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    old_edit_at = later_slot + timedelta(minutes=5)
+    rp.outage(day0_start, None, recorded_at=old_edit_at, effect="reduced_capacity", panels_mw=60.0)
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=None)
+
+    activation_at = later_slot + timedelta(hours=2)
+    rp.at(activation_at)
+    wake_forecast_updates(rp.system.region.pk, activation_at)
+
+    first_cycle = activation_at + timedelta(minutes=1)
+    rp.at(first_cycle)
+    reconcile_forecast_updates(first_cycle)
+
+    fwd_state = ForecastUpdateState.objects.get(
+        plant=rp.plant, slot_at=later_slot, call_scope="ahead"
+    )
+    bg_state = ForecastUpdateState.objects.get(
+        plant=rp.plant, slot_at=LIVE_SLOT, call_scope="ahead"
+    )
+    assert fwd_state.lane == ForecastUpdateLane.FORWARD
+    assert bg_state.lane == ForecastUpdateLane.BACKGROUND
+    assert fwd_state.due_since == activation_at
+    assert bg_state.due_since == activation_at
+    assert delivery_health(first_cycle).counts["overdue_forecast_updates"] == 0
+    assert (
+        delivery_health(activation_at + timedelta(minutes=29)).counts["overdue_forecast_updates"]
+        == 0
+    )
+    assert (
+        delivery_health(activation_at + timedelta(minutes=31)).counts["overdue_forecast_updates"]
+        == 1
+    )
+
+    # Deliver forward work so only the background obligation remains; check its 24-hour threshold.
+    rp.at(activation_at + timedelta(minutes=5))
+    for forward_state in ForecastUpdateState.objects.filter(
+        plant=rp.plant, lane=ForecastUpdateLane.FORWARD
+    ):
+        deliver_forecast_update(forward_state.pk, bypass_admission=True)
+    assert not ForecastUpdateState.objects.filter(
+        plant=rp.plant, lane=ForecastUpdateLane.FORWARD
+    ).exists()
+    assert (
+        delivery_health(activation_at + timedelta(hours=23, minutes=59)).counts[
+            "overdue_forecast_updates"
+        ]
+        == 0
+    )
+    assert (
+        delivery_health(activation_at + timedelta(hours=24, minutes=1)).counts[
+            "overdue_forecast_updates"
+        ]
+        == 1
+    )
+
+    # Clear the remaining background work so the basis-restoration plant's health count is isolated.
+    rp.at(activation_at + timedelta(minutes=6))
+    deliver_forecast_update(bg_state.pk, bypass_admission=True)
+    assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+
+    # Restoring an older measurement basis starts the newly rediscovered obligation at restoration.
+    restored = _seed_plant(monkeypatch, settings, label="basis_restore_age", seed_weather=False)
+    restored.morning(LIVE_SLOT)
+    edit_at = LIVE_SLOT + timedelta(minutes=10)
+    restored.outage(day0_start, None, recorded_at=edit_at, effect="reduced_capacity", panels_mw=55)
+    original_params = PlantParameters.of(restored.plant.name, restored.configuration)
+    restored.at(edit_at + timedelta(minutes=1))
+    with transaction.atomic():
+        activate_configuration(
+            restored.system.admin,
+            restored.plant,
+            restored.system.region,
+            replace(original_params, measurement_basis=MeasurementBasis.AC_GENERATION),
+        )
+    reconcile_forecast_updates(edit_at + timedelta(minutes=1))
+    assert not ForecastUpdateState.objects.filter(plant=restored.plant).exists()
+
+    reactivated_at = edit_at + timedelta(hours=2)
+    restored.at(reactivated_at)
+    with transaction.atomic():
+        activate_configuration(
+            restored.system.admin,
+            restored.plant,
+            restored.system.region,
+            original_params,
+        )
+    reconcile_forecast_updates(reactivated_at + timedelta(minutes=1))
+    restored_state = ForecastUpdateState.objects.get(plant=restored.plant, call_scope="ahead")
+    assert restored_state.due_since == reactivated_at
+    assert (
+        delivery_health(reactivated_at + timedelta(minutes=1)).counts["overdue_forecast_updates"]
+        == 0
+    )
+    assert (
+        delivery_health(reactivated_at + timedelta(minutes=31)).counts["overdue_forecast_updates"]
+        == 1
+    )
+
+
+def test_issue_published_behind_older_edit_is_due_from_publication_not_edit(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from pyracast.orchestration.delivery_health import delivery_health
+
+    day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    edit_at = LIVE_SLOT + timedelta(minutes=5)
+    sweep_at = LIVE_SLOT + timedelta(minutes=6)
+    published_at = LIVE_SLOT + timedelta(minutes=45)
+
+    # Order A: earlier sweep cleared dirty_since before the delayed morning issue published.
+    rp_a = _seed_plant(monkeypatch, settings, label="behind_cleared", seed_weather=True)
+    rp_a.at(LIVE_SLOT)
+    job_a = pending_slot(rp_a.plant, LIVE_SLOT)
+    rp_a.outage(day0_start, None, recorded_at=edit_at, effect="reduced_capacity", panels_mw=60.0)
+    rp_a.at(sweep_at)
+    reconcile_forecast_updates(sweep_at)
+    rp_a.plant.refresh_from_db()
+    assert rp_a.plant.forecast_updates_dirty_since is None
+
+    rp_a.at(published_at)
+    deliver_method_issue(job_a.pk)
+    rp_a.plant.refresh_from_db()
+    assert rp_a.plant.forecast_updates_dirty_since == published_at
+    assert delivery_health(published_at).counts["overdue_forecast_updates"] == 0
+
+    reconcile_forecast_updates(published_at + timedelta(minutes=1))
+    state_a = ForecastUpdateState.objects.get(plant=rp_a.plant, call_scope="ahead")
+    assert state_a.due_since == published_at
+    assert (
+        delivery_health(published_at + timedelta(minutes=1)).counts["overdue_forecast_updates"] == 0
+    )
+    assert (
+        delivery_health(published_at + timedelta(minutes=31)).counts["overdue_forecast_updates"]
+        == 1
+    )
+
+    # Clear plant A's work so plant B's health count is isolated.
+    rp_a.at(published_at + timedelta(minutes=2))
+    for open_state in ForecastUpdateState.objects.filter(plant=rp_a.plant):
+        deliver_forecast_update(open_state.pk, bypass_admission=True)
+    assert not ForecastUpdateState.objects.filter(plant=rp_a.plant).exists()
+
+    # Order B: dirty_since from edit_at is still set when the delayed morning issue publishes.
+    rp_b = _seed_plant(monkeypatch, settings, label="behind_dirty", seed_weather=False)
+    rp_b.at(LIVE_SLOT)
+    job_b = pending_slot(rp_b.plant, LIVE_SLOT)
+    rp_b.outage(day0_start, None, recorded_at=edit_at, effect="reduced_capacity", panels_mw=60.0)
+    rp_b.at(published_at)
+    deliver_method_issue(job_b.pk)
+
+    reconcile_forecast_updates(published_at + timedelta(minutes=1))
+    state_b = ForecastUpdateState.objects.get(plant=rp_b.plant, call_scope="ahead")
+    assert state_b.due_since == published_at
+    assert (
+        delivery_health(published_at + timedelta(minutes=1)).counts["overdue_forecast_updates"] == 0
+    )
+    assert (
+        delivery_health(published_at + timedelta(minutes=31)).counts["overdue_forecast_updates"]
+        == 1
+    )
+
+
+def test_outstanding_target_keeps_age_across_retry_suspension_requeue_and_unrelated_edit(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from unittest.mock import patch
+
+    from pyracast.orchestration.delivery_health import delivery_health
+    from pyracast.trash import restore_region, trash_region
+
+    rp = _seed_plant(monkeypatch, settings, label="preserve_age", seed_weather=True)
+    rp.morning(LIVE_SLOT)
+    day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+
+    t1 = LIVE_SLOT + timedelta(hours=1)
+    rp.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60.0)
+    rp.at(t1 + timedelta(minutes=1))
+    reconcile_forecast_updates(t1 + timedelta(minutes=1))
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    assert state.due_since == t1
+
+    # 1. Transient retry preserves due_since.
+    retry_at = t1 + timedelta(minutes=10)
+    rp.at(retry_at)
+    with patch("pyracast.method_forecasts.issue.forecast", side_effect=TimeoutError):
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    state.refresh_from_db()
+    assert state.status == ForecastUpdateStatus.RETRY
+    assert state.due_since == t1
+
+    # 2. Unrelated edit + sweep does not make the outstanding target younger.
+    unrelated_at = t1 + timedelta(minutes=15)
+    rp.outage(
+        day0_start + timedelta(hours=2),
+        day0_start + timedelta(hours=3),
+        recorded_at=unrelated_at,
+        effect="unknown",
+    )
+    rp.at(unrelated_at + timedelta(minutes=1))
+    reconcile_forecast_updates(unrelated_at + timedelta(minutes=1))
+    state.refresh_from_db()
+    assert state.due_since == t1
+
+    # 3. Suspension and restoration keep the original age even though restore stamps dirty_since.
+    scope = (WorkspaceMember(rp.system.member), rp.system.tenant.pk, rp.system.region.pk)
+    rp.at(t1 + timedelta(minutes=20))
+    trash_region(*scope)
+    restored_at = t1 + timedelta(minutes=35)
+    rp.at(restored_at)
+    restore_region(*scope)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == restored_at
+    reconcile_forecast_updates(restored_at)
+    state.refresh_from_db()
+    assert state.due_since == t1
+    assert delivery_health(restored_at).counts["overdue_forecast_updates"] == 1
+
+    # 4. Requeue from an expired running lease preserves due_since.
+    claim_at = restored_at + timedelta(minutes=1)
+    rp.at(claim_at)
+    assert _claim_state(state.pk, bypass_admission=True) is not None
+    state.refresh_from_db()
+    assert state.lease_expires_at is not None
+    requeue_at = state.lease_expires_at + timedelta(seconds=5)
+    rp.at(requeue_at)
+    reconcile_forecast_updates(requeue_at)
+    state.refresh_from_db()
+    assert state.status == ForecastUpdateStatus.PENDING
+    assert state.due_since == t1
+
+
+def test_retargeting_to_older_revision_uses_activation_time_in_reconcile_and_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from pyracast.orchestration.delivery_health import delivery_health
+
+    day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    t1 = LIVE_SLOT + timedelta(hours=1)
+    t2 = t1 + timedelta(minutes=5)
+    t3 = t2 + timedelta(minutes=45)
+
+    # Part A: reconciliation retargeting when cancelling a newer outage exposes an older outage.
+    rp_a = _seed_plant(monkeypatch, settings, label="retarget_rec", seed_weather=True)
+    rp_a.morning(LIVE_SLOT)
+    rp_a.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60.0)
+    reconcile_forecast_updates(t1 + timedelta(minutes=1))
+    second_a = rp_a.outage(
+        day0_start, None, recorded_at=t2, effect="reduced_capacity", panels_mw=40.0
+    )
+    reconcile_forecast_updates(t2 + timedelta(minutes=1))
+    state_a = ForecastUpdateState.objects.get(plant=rp_a.plant, call_scope="ahead")
+    assert state_a.due_since == t2
+
+    rp_a.cancel(second_a, t3)
+    rp_a.at(t3 + timedelta(minutes=1))
+    reconcile_forecast_updates(t3 + timedelta(minutes=1))
+    state_a.refresh_from_db()
+    assert state_a.due_since == t3
+    assert delivery_health(t3 + timedelta(minutes=1)).counts["overdue_forecast_updates"] == 0
+    assert delivery_health(t3 + timedelta(minutes=31)).counts["overdue_forecast_updates"] == 1
+
+    rp_a.at(t3 + timedelta(minutes=2))
+    for open_state in ForecastUpdateState.objects.filter(plant=rp_a.plant):
+        deliver_forecast_update(open_state.pk, bypass_admission=True)
+    assert not ForecastUpdateState.objects.filter(plant=rp_a.plant).exists()
+
+    # Part B: worker retargeting applies the exact same rule in _reschedule_stale.
+    rp_b = _seed_plant(monkeypatch, settings, label="retarget_worker", seed_weather=False)
+    rp_b.morning(LIVE_SLOT)
+    rp_b.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60.0)
+    reconcile_forecast_updates(t1 + timedelta(minutes=1))
+    second_b = rp_b.outage(
+        day0_start, None, recorded_at=t2, effect="reduced_capacity", panels_mw=40.0
+    )
+    reconcile_forecast_updates(t2 + timedelta(minutes=1))
+    rp_b.at(t2 + timedelta(minutes=2))
+    for today_state in ForecastUpdateState.objects.filter(plant=rp_b.plant, call_scope="today"):
+        deliver_forecast_update(today_state.pk, bypass_admission=True)
+    state_b = ForecastUpdateState.objects.get(plant=rp_b.plant, call_scope="ahead")
+    assert state_b.due_since == t2
+
+    real_forecast = issue_mod.forecast
+    cancelled = False
+
+    def cancel_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
+        nonlocal cancelled
+        result = real_forecast(version, inputs)
+        if not cancelled:
+            cancelled = True
+            rp_b.cancel(second_b, t3)
+            rp_b.at(t3 + timedelta(seconds=5))
+        return result
+
+    rp_b.at(t3 - timedelta(seconds=5))
+    with monkeypatch.context() as mp:
+        mp.setattr(issue_mod, "forecast", cancel_during_fit)
+        deliver_forecast_update(state_b.pk, bypass_admission=True)
+
+    assert not MethodIssueVersion.objects.filter(
+        plant=rp_b.plant, issue=rp_b.issue_on(FIRST)
+    ).exists()
+    state_b.refresh_from_db()
+    assert state_b.status == ForecastUpdateStatus.PENDING
+    assert state_b.attempts == 0
+    assert state_b.due_since == t3
+    assert delivery_health(t3 + timedelta(minutes=1)).counts["overdue_forecast_updates"] == 0
+    assert delivery_health(t3 + timedelta(minutes=31)).counts["overdue_forecast_updates"] == 1
+    # A following sweep clears dirty_since and preserves the retargeted state's due_since.
+    rp_b.at(t3 + timedelta(minutes=2))
+    reconcile_forecast_updates(t3 + timedelta(minutes=2))
+    state_b.refresh_from_db()
+    assert state_b.due_since == t3
+    assert delivery_health(t3 + timedelta(minutes=2)).counts["overdue_forecast_updates"] == 0
+    assert delivery_health(t3 + timedelta(minutes=31)).counts["overdue_forecast_updates"] == 1

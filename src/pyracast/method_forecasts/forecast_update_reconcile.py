@@ -39,6 +39,7 @@ from .forecast_update_scope import (
     RefusedCall,
     assess_plant_calls,
     eligible_live_issues,
+    target_due_since,
 )
 from .runtime import lock_plant_for_forecast
 
@@ -177,7 +178,7 @@ def _apply_target(
     row: ForecastUpdateState,
     item: DueCall | RefusedCall,
     now: datetime,
-    dirty: datetime,
+    dirty: datetime | None,
 ) -> None:
     refused = isinstance(item, RefusedCall)
     pairs = (
@@ -192,7 +193,11 @@ def _apply_target(
         return
     if not same or refused:
         if not same:
-            row.due_since = item.due_since or dirty
+            row.due_since = target_due_since(
+                item.due_since,
+                activation_at=dirty,
+                fallback=now,
+            )
         row.target_call_fingerprint = item.target_call_fingerprint
         row.target_issues = pairs
         row.attempts = 0
@@ -277,7 +282,7 @@ def _apply_page(
                 )
                 for pk, day in item.issue_dates
             )
-        _apply_target(row, item, now, plant.forecast_updates_dirty_since or now)
+        _apply_target(row, item, now, plant.forecast_updates_dirty_since)
         if row.pk:
             update.append(row)
     if remove:

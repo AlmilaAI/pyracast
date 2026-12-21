@@ -717,6 +717,17 @@ def _target_due_since(
     return max(candidates) if candidates else None
 
 
+def target_due_since(
+    revision_due_since: datetime | None,
+    *,
+    activation_at: datetime | None,
+    fallback: datetime,
+) -> datetime:
+    """Return when a newly discovered or retargeted forecast update obligation starts."""
+    candidates = [moment for moment in (revision_due_since, activation_at) if moment is not None]
+    return max(candidates) if candidates else fallback
+
+
 def _validate_call_evidence(call_issues: Sequence[MethodIssue]) -> tuple[RecordedCall, ...]:
     validated: list[RecordedCall] = []
     for row in call_issues:
@@ -1203,6 +1214,8 @@ def _evaluate_call(
         layouts_cache=layouts_cache,
         inc_revs_cache=inc_revs_cache,
     )
+    if derived_due_since is not None:
+        derived_due_since = max(derived_due_since, max(row.issued_at for row in call_issues))
     return (
         DueCall(
             call_key=key,
