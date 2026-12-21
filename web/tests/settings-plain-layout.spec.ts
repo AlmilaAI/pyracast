@@ -108,17 +108,32 @@ test("Settings opens Forecast email first with one-line deliveries, native time 
         }),
     ).toHaveCount(0);
 
-    await page.getByText("Forecast email history").click();
-    await expect(page.locator("table")).toHaveCount(0);
-    await expect(
-        page.getByText("The email service could not be reached."),
-    ).toBeVisible();
-    const firstRow = page.locator("li details", {
-        has: page.getByText("Sent", { exact: true }),
+    const historyPanel = page.locator("details.panel", {
+        has: page.locator("summary", { hasText: "Forecast email history" }),
     });
-    await expect(firstRow.getByText("owner@example.com")).toBeHidden();
-    await firstRow.locator("summary").click();
-    await expect(firstRow.getByText("owner@example.com")).toBeVisible();
+    await historyPanel.locator("> summary").click();
+    await expect(page.locator("table")).toHaveCount(0);
+    const items = historyPanel.locator("ul > li");
+    await expect(items).toHaveCount(2);
+    const sentItem = items.nth(0);
+    const failedItem = items.nth(1);
+    const sentSummary = sentItem.locator("details > summary");
+    const failedSummary = failedItem.locator("details > summary");
+    await expect(sentSummary).toContainText("1 Jun 2026, 09:00");
+    await expect(sentSummary).toContainText("Sent");
+    await expect(sentItem).not.toContainText("08:45");
+    await expect(sentItem).not.toContainText("09:01");
+    await expect(sentItem).not.toContainText(
+        "The email service could not be reached.",
+    );
+    await expect(failedSummary).toContainText("2 Jun 2026, 09:00");
+    await expect(failedSummary).toContainText("Not sent");
+    await expect(
+        failedItem.getByText("The email service could not be reached."),
+    ).toBeVisible();
+    await expect(sentItem.getByText("owner@example.com")).toBeHidden();
+    await sentSummary.click();
+    await expect(sentItem.getByText("owner@example.com")).toBeVisible();
 });
 
 test("Technical details includes location row, forecast period, registration mounting labels and omits absent equipment", async ({
@@ -187,14 +202,17 @@ test("Technical details includes location row, forecast period, registration mou
     await expect(
         page.getByRole("heading", { name: "Technical details" }),
     ).toHaveClass(/sr-only/);
-    await expect(page.getByText("Location 36.9°; 30.7°")).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Location", exact: true }),
+    ).toHaveClass(/sr-only/);
+    await expect(page.getByText("Location 36.9°, 30.7°")).toBeVisible();
     await expect(
         page.getByText("Location change approved on", { exact: false }),
     ).toHaveCount(0);
     await page.getByRole("button", { name: "Change", exact: true }).click();
     await expect(
         page.getByText(
-            "Forecasts stop until Pyracast approves the new location.",
+            "Forecasts continue here while the request waits; once the move is approved, the plant returns to review at the new location.",
         ),
     ).toBeVisible();
     await expect(
@@ -205,7 +223,10 @@ test("Technical details includes location row, forecast period, registration mou
         page.getByRole("heading", { name: "Forecast period" }),
     ).toBeVisible();
     await expect(
-        page.getByRole("radio", { name: "Sun-tracking" }),
+        page.getByRole("radio", { name: "On land, sun-tracking" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("radio", { name: "On land, fixed" }),
     ).toBeVisible();
     await expect(page.getByText("Storage on site")).toHaveCount(0);
     await expect(page.getByText("Other generation on site")).toHaveCount(0);
@@ -236,10 +257,12 @@ test("Licence and sales shows only product-read fields and a plain empty state",
     ).toHaveCount(0);
     await expect(page.getByLabel("Connection power (MW)")).toHaveCount(0);
     await expect(page.getByLabel("Sales or support scheme")).toHaveCount(0);
-    await expect(page.getByLabel("Grid connection level")).toHaveCount(0);
+    await expect(page.getByLabel("Grid connection level")).toBeVisible();
 
     await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
     await expect(page.getByLabel("Call letter reference")).toHaveCount(0);
+    await expect(page.locator(".field-static")).toContainText("Distribution");
+    await expect(page.locator(".field-static")).toContainText("Assumed");
     await expect(
         page.getByRole("group", {
             name: "Feeds a consumer at the same connection point?",

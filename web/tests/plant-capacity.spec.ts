@@ -1223,7 +1223,7 @@ for (const role of [
             }),
         );
         await page.goto(settings);
-        await expect(page.getByText(/Location 36\.9°; 30\.7°/)).toBeVisible();
+        await expect(page.getByText(/Location 36\.9°, 30\.7°/)).toBeVisible();
         await expect
             .soft(page.getByRole("button", { name: "Change", exact: true }))
             .toHaveCount(0);
@@ -1249,7 +1249,7 @@ test("a suspended administrator with no pending request reads Location without a
 }) => {
     await mockCapacity(page, { blocked: true });
     await page.goto(settings);
-    await expect(page.getByText("Location 36.9°; 30.7°")).toBeVisible();
+    await expect(page.getByText("Location 36.9°, 30.7°")).toBeVisible();
     await expect(
         page.getByRole("button", { name: "Change", exact: true }),
     ).toHaveCount(0);

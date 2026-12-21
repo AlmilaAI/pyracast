@@ -551,7 +551,7 @@ test("a customer manages one plant site through the real API", async ({
         "10:00",
     );
     await expect(reminders.getByText("On", { exact: true })).toBeVisible();
-    await expect(savedReminders).toContainText("1 / 5");
+    await expect(savedReminders).toContainText("1 recipient (at most 5)");
     await expect(savedReminders).toContainText("Bcc: 1 recipient");
     await page
         .getByLabel("Email address 1", { exact: true })
@@ -567,7 +567,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByLabel("Email address 2", { exact: true }),
     ).toHaveValue("forecast-two@example.test");
-    await expect(savedReminders).toContainText("2 / 5");
+    await expect(savedReminders).toContainText("2 recipients (at most 5)");
     await expect(savedReminders).toContainText("Bcc: 2 recipients");
     await expect(
         savedReminders.getByText(
@@ -621,6 +621,9 @@ test("a customer manages one plant site through the real API", async ({
     await page.getByRole("button", { name: /Browser plant/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page
         .getByRole("button", { name: "Delete plant", exact: true })
         .click();
     const siteDeleted = page.waitForResponse(
@@ -665,7 +668,10 @@ test("a customer manages one plant site through the real API", async ({
         .fill(process.env.BROWSER_HISTORY_DATE!);
     await expect(firstHour).toContainText("1.25");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("radio", { name: "Fixed" }).check();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page.getByRole("radio", { name: "On land, fixed" }).check();
     await page.getByLabel("Production start date").fill("2024-12-31");
     await page.getByLabel("Inverter capacity (MW AC, optional)").fill("100");
     const configurationSaved = page.waitForResponse(
@@ -677,13 +683,66 @@ test("a customer manages one plant site through the real API", async ({
     expect((await configurationSaved).ok()).toBeTruthy();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByRole("radio", { name: "Fixed" })).toBeChecked();
+    await expect(
+        page.getByRole("radio", { name: "On land, fixed" }),
+    ).toBeChecked();
     await expect(page.getByLabel("Production start date")).toHaveValue(
         "2024-12-31",
     );
     await expect(
         page.getByLabel("Inverter capacity (MW AC, optional)"),
     ).toHaveValue("100");
+    const seededRegime = await page.evaluate(async (url) => {
+        const session = await (await fetch("/api/session/")).json();
+        const response = await fetch(`${url}regime/`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": session.csrf_token,
+            },
+            body: JSON.stringify({
+                operation: "correct",
+                revision: 1,
+                entry: 1,
+                first_day: "2024-12-31",
+                licence_kind: "licensed",
+                licence_power_mwe: 50,
+                seller: "aggregator",
+                aggregator_name: "Sun Aggregator",
+                scheme: "yekdem",
+                scheme_version: "CB7189",
+                grid_level: "transmission",
+            }),
+        });
+        return { status: response.status, body: await response.json() };
+    }, plantUrl);
+    expect(seededRegime.status).toBe(200);
+    await page.reload();
+    await page
+        .getByRole("button", { name: "Licence and sales", exact: true })
+        .click();
+    await page.getByRole("button", { name: "Fix this entry" }).click();
+    await page.getByLabel("Applies from").fill("2024-12-30");
+    await page.getByRole("button", { name: "Save licence and sales" }).click();
+    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
+    const readBack = await page.evaluate(
+        async ({ tId, rId }) => {
+            const sites = await (
+                await fetch(`/api/tenants/${tId}/sites/`)
+            ).json();
+            return sites.results.find((site: { id: number }) => site.id === rId)
+                ?.plant?.regime?.rows?.[0];
+        },
+        { tId: tenantId, rId: createdPlant.region_id },
+    );
+    expect(readBack).toMatchObject({
+        first_day: "2024-12-30",
+        licence_power_mwe: 50,
+        aggregator_name: "Sun Aggregator",
+        scheme: "yekdem",
+        scheme_version: "CB7189",
+        grid_level: "transmission",
+    });
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Comparison", exact: true }).click();
     await expect(

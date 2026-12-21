@@ -926,6 +926,9 @@ details + .toolbar {
 .reminder-send-time > .recipient-row {
     margin-bottom: 0;
 }
+.reminder-send-time > .recipient-row .field {
+    flex: 0 1 11rem;
+}
 .reminder-update-line {
     margin: var(--space-1) 0 0;
 }
@@ -933,6 +936,12 @@ details + .toolbar {
     margin-top: var(--space-4);
     padding-top: var(--space-4);
     border-top: 1px solid var(--line);
+}
+.location-setting-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-3);
 }
 .location-request-form {
     margin-top: var(--space-3);
@@ -2362,7 +2371,8 @@ details details {
     vertical-align: baseline;
 }
 .review-technical-details {
-    margin-top: var(--space-2);
+    margin-top: 0;
+    border-top: 0;
 }
 .review-technical-body {
     padding-top: var(--space-2);
@@ -2383,6 +2393,9 @@ details details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 var(--space-7);
     margin: 0 0 var(--space-6);
+}
+.review-block > .review-grid {
+    margin-bottom: 0;
 }
 .panel > form + .review-grid {
     margin-top: var(--space-5);

@@ -68,12 +68,20 @@ async function expectEmailOff(page: Page) {
     await expect(line(email, "Recipients")).toHaveCount(0);
 }
 
-const panelHeading = (page: Page) =>
-    page.getByRole("heading", {
-        name: "Forecast email",
-        exact: true,
-        level: 2,
-    });
+const activeTab = (page: Page) =>
+    page
+        .getByRole("navigation", { name: "Plant settings", exact: true })
+        .getByRole("button", { name: "Forecast email", exact: true });
+
+async function expectVisibleFocusOnTab(page: Page) {
+    const tab = activeTab(page);
+    await expect(tab).toBeFocused();
+    await expect(tab).toBeVisible();
+    const box = await tab.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThan(20);
+    expect(box!.height).toBeGreaterThan(20);
+}
 const heading = (page: Page) =>
     page.getByRole("heading", { name: "Who sees what", exact: true });
 const savedView = (page: Page) => heading(page).locator("xpath=..");
@@ -1599,7 +1607,7 @@ for (const [difference, spelled] of [
     });
 
 for (const cause of ["a member departs", "the address becomes typed"])
-    test(`when ${cause}, focus on a removed member control moves to the panel heading`, async ({
+    test(`when ${cause}, focus on a removed member control moves to the visible Forecast email tab`, async ({
         page,
     }) => {
         const { depart } = await reminderApi(page, {
@@ -1625,12 +1633,12 @@ for (const cause of ["a member departs", "the address becomes typed"])
             await expect(
                 page.getByRole("listitem").filter({ hasText: MEMBER }),
             ).toContainText("Set under Other addresses");
-        await expect(panelHeading(page)).toBeFocused();
+        await expectVisibleFocusOnTab(page);
         await expect(time(page, 1)).toHaveValue("09:00");
     });
 
 for (const reviewing of [false, true])
-    test(`a save answered after administration was lost and regained leaves the later draft${reviewing ? " and its closed review's draft, with focus on the panel heading" : ", the outcome line and focus"} alone and reads again`, async ({
+    test(`a save answered after administration was lost and regained leaves the later draft${reviewing ? " and its closed review's draft, with focus on the active Forecast email tab" : ", the outcome line and focus"} alone and reads again`, async ({
         page,
     }) => {
         let revoked = false;
@@ -1689,7 +1697,8 @@ for (const reviewing of [false, true])
         await expect(time(page, 1)).toHaveValue("10:00");
         await expect(line(page, SAVED_LINE)).toHaveCount(0);
         await expect(dialog(page)).toHaveCount(0);
-        await expect(reviewing ? panelHeading(page) : language).toBeFocused();
+        if (reviewing) await expectVisibleFocusOnTab(page);
+        else await expect(language).toBeFocused();
     });
 
 async function reviewThenDrop(
@@ -2424,7 +2433,7 @@ test("a newer administrator read with another placement during a held save, then
     await expect(retryButton(page)).toHaveCount(0);
 });
 
-test("focus on Forecast email history goes to the panel heading when a loss discards the read", async ({
+test("focus on Forecast email history goes to the visible Forecast email tab when a loss discards the read", async ({
     page,
 }) => {
     let revoked = false;
@@ -2444,7 +2453,7 @@ test("focus on Forecast email history goes to the panel heading when a loss disc
     revoked = true;
     await refetch(page);
     await expectEmailOff(page);
-    await expect(panelHeading(page)).toBeFocused();
+    await expectVisibleFocusOnTab(page);
 });
 
 test("the review takes focus, states its rule, marks an address outside the workspace, confines the keyboard to its own controls, returns focus to Save on Escape and fits a narrow screen", async ({

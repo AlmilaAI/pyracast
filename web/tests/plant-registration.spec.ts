@@ -3037,7 +3037,7 @@ for (const language of ["en", "tr"] as const) {
                 .getByText(tr ? "Henüz bilinmiyor" : "Not known yet", {
                     exact: true,
                 }),
-        ).toBeVisible();
+        ).toHaveCount(0);
         const pendingLine = tr
             ? "Şebekeye veriş sınırı bilinmiyor"
             : "Export limit not known";

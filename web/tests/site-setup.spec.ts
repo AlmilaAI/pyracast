@@ -996,7 +996,7 @@ test("the plant CSV is offered with the technical details", async ({
     expect(header).toContain('"Panel capacity (MWp)"');
     expect(row).toContain('"East array"');
     expect(row).toContain(",5,4,4,");
-    await expect(page.getByText("36.9°; 30.7°")).toBeVisible();
+    await expect(page.getByText("36.9°, 30.7°")).toBeVisible();
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
         .click();
@@ -1908,7 +1908,7 @@ test("a viewer sees the current location without coordinate editors", async ({
     await mockApi(page);
     await asViewer(page);
     await page.goto("/app/w/1/plants/11/settings/?view=configuration");
-    await expect(page.getByText("36.9°; 30.7°")).toBeVisible();
+    await expect(page.getByText("36.9°, 30.7°")).toBeVisible();
     await expect(
         page.getByRole("button", { name: "Change", exact: true }),
     ).toHaveCount(0);

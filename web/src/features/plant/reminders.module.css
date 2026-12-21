@@ -31,19 +31,24 @@
     margin-bottom: var(--space-3);
 }
 .deliveries {
-    margin: var(--space-3) 0 0;
+    margin: var(--space-1) 0 0;
     padding: 0;
     list-style: none;
 }
 .deliveryItem {
-    padding: var(--space-2-5) 0;
+    padding: var(--space-2) 0;
     border-bottom: 1px solid var(--line);
 }
 .deliveryItem:last-child {
     border-bottom: 0;
 }
-.deliveryRow {
+.deliveryItem > .deliveryRow {
     min-width: 0;
+    margin: 0;
+    border-top: 0;
+}
+.deliveryItem > .deliveryRow[open] > .deliverySummary {
+    margin-bottom: 0;
 }
 .deliverySummary {
     display: flex;

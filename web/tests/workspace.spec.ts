@@ -191,7 +191,7 @@ test("technical details validate, save and clear inverter capacity", async ({
     await page
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
-    await page.getByRole("radio", { name: "Fixed" }).check();
+    await page.getByRole("radio", { name: "On land, fixed" }).check();
     const inverter = page.getByLabel("Inverter capacity (MW AC, optional)");
     await inverter.fill("4,2.5");
     await page.getByRole("button", { name: "Save technical details" }).click();
@@ -214,7 +214,7 @@ test("technical details validate, save and clear inverter capacity", async ({
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
     await expect(inverter).toHaveValue("4.25");
-    await page.getByRole("radio", { name: "Sun-tracking" }).check();
+    await page.getByRole("radio", { name: "On land, sun-tracking" }).check();
     await inverter.fill("");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(2);

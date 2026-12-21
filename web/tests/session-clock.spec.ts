@@ -67,6 +67,9 @@ async function openSettingsForm(page: Page) {
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await page.getByLabel(inverterCapacity).fill("6.25");
 }
 
@@ -387,6 +390,9 @@ test("a cached workspace list shown again keeps a set cover", async ({
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await expect(page.getByLabel(inverterCapacity)).toBeVisible();
     await page.getByRole("button", { name: "Account", exact: true }).click();
     await expect(page).toHaveURL("/app/account/");

@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { Region, RegionScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { useApiQuery, useRefresh } from "@/lib/api/query";
@@ -30,14 +30,26 @@ export function RegionSettings({
 }) {
     const t = useTranslations("RegionSettings");
     const format = useFormat();
+    const headingId = useId();
+    const formId = useId();
     const requests = useApiQuery(requestsPath, { path: scope });
     const [editingRevision, setEditingRevision] = useState<number | null>(null);
+    const [submittingRevision, setSubmittingRevision] = useState<number | null>(
+        null,
+    );
     const latest = requests.data?.results[0];
     const pending = latest?.status === "pending";
-    const editing = editable && !pending && editingRevision === region.revision;
+    const submitting = submittingRevision === region.revision;
+    const editing =
+        editable &&
+        !pending &&
+        (editingRevision === region.revision || submitting);
     return (
-        <div className="location-setting">
-            <div className="review-value-row">
+        <section className="location-setting" aria-labelledby={headingId}>
+            <h3 id={headingId} className="sr-only">
+                {t("plantLocation")}
+            </h3>
+            <div className="location-setting-row">
                 <span>
                     {t("currentLocation", {
                         latitude: format.recorded(region.latitude),
@@ -49,6 +61,8 @@ export function RegionSettings({
                         type="button"
                         className="text-button"
                         aria-expanded={editing}
+                        aria-controls={formId}
+                        disabled={submitting}
                         onClick={() =>
                             setEditingRevision(editing ? null : region.revision)
                         }
@@ -74,13 +88,22 @@ export function RegionSettings({
                                     forecastsStopped={forecastsStopped}
                                 />
                             )}
-                            {editing && (
-                                <div className="location-request-form">
+                            {editable && (
+                                <div
+                                    id={formId}
+                                    className="location-request-form"
+                                    hidden={!editing}
+                                >
                                     <p className="fine">{t("approvalHelp")}</p>
                                     <LocationRequestForm
                                         key={region.revision}
                                         region={region}
                                         scope={scope}
+                                        onPendingChange={(busy) =>
+                                            setSubmittingRevision(
+                                                busy ? region.revision : null,
+                                            )
+                                        }
                                     />
                                 </div>
                             )}
@@ -88,16 +111,18 @@ export function RegionSettings({
                     )
                 }
             </Resource>
-        </div>
+        </section>
     );
 }
 
 function LocationRequestForm({
     region,
     scope,
+    onPendingChange,
 }: {
     region: Region;
     scope: RegionScope;
+    onPendingChange: (busy: boolean) => void;
 }) {
     const t = useTranslations("RegionSettings");
     const refresh = useRefresh();
@@ -105,22 +130,34 @@ function LocationRequestForm({
         <ActionForm
             submit={t("submitLocationRequest")}
             onSubmit={async (data) => {
-                await api.post(requestsPath, {
-                    path: scope,
-                    body: {
-                        latitude: coordinateValue(
-                            "latitude",
-                            formText(data, "latitude"),
-                        ),
-                        longitude: coordinateValue(
-                            "longitude",
-                            formText(data, "longitude"),
-                        ),
-                        reason: formText(data, "reason"),
-                        expected_revision: region.revision,
-                    },
-                });
-                return () => refresh.workspace(scope.tenant_id);
+                onPendingChange(true);
+                try {
+                    await api.post(requestsPath, {
+                        path: scope,
+                        body: {
+                            latitude: coordinateValue(
+                                "latitude",
+                                formText(data, "latitude"),
+                            ),
+                            longitude: coordinateValue(
+                                "longitude",
+                                formText(data, "longitude"),
+                            ),
+                            reason: formText(data, "reason"),
+                            expected_revision: region.revision,
+                        },
+                    });
+                    return async () => {
+                        try {
+                            await refresh.workspace(scope.tenant_id);
+                        } finally {
+                            onPendingChange(false);
+                        }
+                    };
+                } catch (error) {
+                    onPendingChange(false);
+                    throw error;
+                }
             }}
         >
             <div className="form-grid">

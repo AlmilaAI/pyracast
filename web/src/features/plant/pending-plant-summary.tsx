@@ -202,13 +202,12 @@ export function PendingPlantSummary({
                 s.inverter_capacity_mw,
             );
         }
-        const limitNode = withAssumed(
-            lim == null ? t("notKnownYet") : formatPower(lim),
-            s.export_limit_mw,
-        );
-        if (s.export_limit_mw !== "assumed" && (isLicensed || isAllGrid))
-            rowValues.permitted_power = limitNode;
-        else rowValues.export_limit = limitNode;
+        if (lim != null) {
+            const limitNode = withAssumed(formatPower(lim), s.export_limit_mw);
+            if (s.export_limit_mw !== "assumed" && (isLicensed || isAllGrid))
+                rowValues.permitted_power = limitNode;
+            else rowValues.export_limit = limitNode;
+        }
         if (isOwnSite)
             rowValues.surplus = onboarding(
                 `surplusOption.${lim === 0 ? "no" : lim === null ? "not_sure" : "yes"}`,

@@ -527,6 +527,10 @@ for (const width of [320, 390, 768, 1440]) {
         await page
             .getByRole("button", { name: "Settings", exact: true })
             .click();
+        await page
+            .getByRole("button", { name: "Technical details", exact: true })
+            .click();
+        await expect(page.getByLabel("Plant name")).toBeVisible();
         await fits(page, "Plant configuration", audit);
         await page.screenshot({
             path: testInfo.outputPath("plant-settings.png"),

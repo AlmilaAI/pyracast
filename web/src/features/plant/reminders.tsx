@@ -90,6 +90,7 @@ function ReminderView({ answer }: { answer: Answer }) {
 type ReminderProps = {
     scope: RegionScope;
     region: Region;
+    focusFallback?: RefObject<HTMLButtonElement | null>;
 };
 
 export function Reminders(props: ReminderProps) {
@@ -213,14 +214,13 @@ function OutcomeLine({
     );
 }
 
-function ReminderSettings({ scope, region }: ReminderProps) {
+function ReminderSettings({ scope, region, focusFallback }: ReminderProps) {
     const t = useTranslations("Reminders");
     const headingId = useId();
     const resource = useApiQuery(PATH, { path: scope });
     const refresh = useRefresh();
     const { manage } = useWorkspaceCapabilities();
     const [panel, setPanel] = useState(START);
-    const heading = useRef<HTMLHeadingElement>(null);
     const line = useRef<HTMLParagraphElement>(null);
     const focused = useRef<EventTarget | null>(null);
     const answer = resource.data;
@@ -247,7 +247,7 @@ function ReminderSettings({ scope, region }: ReminderProps) {
             !focused.current.isConnected &&
             document.activeElement === document.body
         )
-            heading.current?.focus();
+            focusFallback?.current?.focus();
     });
     const desk: Desk = {
         panel,
@@ -294,12 +294,7 @@ function ReminderSettings({ scope, region }: ReminderProps) {
             }}
         >
             <section className="panel" aria-labelledby={headingId}>
-                <h2
-                    id={headingId}
-                    className={`sr-only ${styles.focusable}`}
-                    tabIndex={-1}
-                    ref={heading}
-                >
+                <h2 id={headingId} className="sr-only">
                     {t("emailReminders")}
                 </h2>
                 {answer && (

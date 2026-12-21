@@ -38,7 +38,7 @@ test("renames a plant without changing its location", async ({ page }) => {
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect(page.getByRole("heading", { name: "New name" })).toBeVisible();
     await expect(
-        page.getByText("Location 36.9\u00b0; 30.7\u00b0", {
+        page.getByText("Location 36.9\u00b0, 30.7\u00b0", {
             exact: true,
         }),
     ).toBeVisible();
@@ -115,7 +115,7 @@ test("requests a location change and preserves the current location", async ({
         .getByRole("button", { name: "Send for approval", exact: true })
         .click();
     await expect(page.getByText("Requested location: 37°, 31°")).toBeVisible();
-    await expect(page.getByText("Location 36.9°; 30.7°")).toBeVisible();
+    await expect(page.getByText("Location 36.9°, 30.7°")).toBeVisible();
     await expect(page.getByText("In review", { exact: true })).toBeVisible();
     expect(
         await page.evaluate(
@@ -278,7 +278,7 @@ test("a direct move of a never-approved plant refills the form with the stored l
         latitude: 37.123457,
         longitude: 30.7,
     });
-    await expect(page.getByText("Location 37.123457°; 30.7°")).toBeVisible();
+    await expect(page.getByText("Location 37.123457°, 30.7°")).toBeVisible();
     await page.getByRole("button", { name: "Change", exact: true }).click();
     await expect(page.getByLabel("Latitude (°)")).toHaveValue("37.123457");
     await expect(page.getByLabel("Reason (optional)")).toHaveValue("");
@@ -338,7 +338,7 @@ for (const item of stoppedForecasts)
         await page.getByRole("button", { name: "Change", exact: true }).click();
         await expect(
             page.getByText(
-                "Forecasts stop until Pyracast approves the new location.",
+                "Forecasts continue here while the request waits; once the move is approved, the plant returns to review at the new location.",
             ),
         ).toBeVisible();
     });
@@ -417,4 +417,74 @@ test("a rejected plant shows its reason and is sent for approval again", async (
             exact: false,
         }),
     ).toHaveCount(0);
+});
+
+test("collapsing the location form keeps draft and leave guard and disables toggle while submitting", async ({
+    page,
+}) => {
+    await mockApi(page);
+    let releaseSubmit!: () => void;
+    const submitReached = new Promise<void>((resolve) => {
+        let pending = false;
+        void page.route("**/location-change-requests/", async (route) => {
+            if (route.request().method() === "POST") {
+                resolve();
+                await new Promise<void>((done) => {
+                    releaseSubmit = done;
+                });
+                pending = true;
+                return route.fulfill({ json: pendingRequest });
+            }
+            return route.fulfill({
+                json: paged(pending ? [pendingRequest] : []),
+            });
+        });
+    });
+
+    await openLocationSettings(page);
+    const locationSection = page.getByRole("region", {
+        name: "Location",
+        exact: true,
+    });
+    await expect(
+        locationSection.getByRole("heading", { name: "Location", exact: true }),
+    ).toHaveClass(/sr-only/);
+
+    const toggle = locationSection.getByRole("button", {
+        name: "Change",
+        exact: true,
+    });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await page.getByLabel("Latitude (°)").fill("37.25");
+    await page.getByLabel("Reason (optional)").fill("Moved fence");
+
+    // Collapsing keeps draft, reason and leave guard mounted.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByLabel("Latitude (°)")).toBeHidden();
+    const dialogType = new Promise<string>((resolve) => {
+        page.once("dialog", (dialog) => {
+            resolve(dialog.type());
+            void dialog.dismiss();
+        });
+    });
+    await page.getByRole("button", { name: "Forecast", exact: true }).click();
+    expect(await dialogType).toBe("beforeunload");
+    await expect(page).toHaveURL(/\/settings\/\?view=configuration$/);
+
+    await toggle.click();
+    await expect(page.getByLabel("Latitude (°)")).toHaveValue("37.25");
+    await expect(page.getByLabel("Reason (optional)")).toHaveValue(
+        "Moved fence",
+    );
+
+    // While submitting, the toggle is disabled and cannot collapse or discard the request.
+    await page
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await submitReached;
+    await expect(toggle).toBeDisabled();
+    releaseSubmit();
+    await expect(page.getByText("Requested location: 37°, 31°")).toBeVisible();
 });

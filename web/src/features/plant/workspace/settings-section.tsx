@@ -2,7 +2,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError } from "@/lib/api/errors";
@@ -94,6 +94,7 @@ export function SettingsSection({
         configuration: t("technicalDetails"),
         sales: t("sales"),
     };
+    const activeViewRef = useRef<HTMLButtonElement>(null);
     const commonProps = { plant, scope, onSaved, onChanged };
     return (
         <>
@@ -101,6 +102,7 @@ export function SettingsSection({
                 label={t("plantSettings")}
                 views={plantViews.settings.map((name) => [name, labels[name]])}
                 current={view}
+                activeRef={activeViewRef}
                 onSelect={(next) => show({ view: next })}
             />
             <fieldset
@@ -168,7 +170,11 @@ export function SettingsSection({
                         editable={editable}
                     />
                 ) : (
-                    <Reminders scope={scope} region={region} />
+                    <Reminders
+                        scope={scope}
+                        region={region}
+                        focusFallback={activeViewRef}
+                    />
                 )}
             </fieldset>
             {canManage && view === "configuration" && (
