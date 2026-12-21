@@ -247,8 +247,9 @@ def test_outage_day_candidate_and_version_scoring_stays_batched_as_days_grow(
     assert len(picked_2) == 2
     for offset in range(-6, 0):
         day = local_day(offset)
-        assert picked_6[day].issue is not None
-        assert picked_6[day].issue.pk == winners[day]
+        picked_issue = picked_6[day].issue
+        assert picked_issue is not None
+        assert picked_issue.pk == winners[day]
         assert picked_6[day].version is not None
     assert len(chosen_q6) == len(chosen_q2), (
         f"chosen_days queries grew from {len(chosen_q2)} (2 outage days) "

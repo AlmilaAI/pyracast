@@ -224,12 +224,12 @@ def test_changed_version_committed_before_cutoff_wins_head_to_head_in_api_and_wo
     daily_rows = list(wb["Daily comparison"].iter_rows(min_row=2, values_only=True))
     assert len(daily_rows) == 2
     # Daily rows: Pyracast hourly MAE (1.0) < Plan hourly MAE (5.0), Forecast time populated.
-    clean_headers = [cell.value for cell in wb["Daily comparison"][1]]
+    clean_headers = [str(cell.value or "") for cell in wb["Daily comparison"][1]]
     pyracast_mae_col = next(
-        idx for idx, h in enumerate(clean_headers) if h and "Pyracast average hourly error" in h
+        idx for idx, h in enumerate(clean_headers) if "Pyracast average hourly error" in h
     )
     plan_mae_col = next(
-        idx for idx, h in enumerate(clean_headers) if h and "Plant plan average hourly error" in h
+        idx for idx, h in enumerate(clean_headers) if "Plant plan average hourly error" in h
     )
     forecast_time_col = next(idx for idx, h in enumerate(clean_headers) if h == "Forecast time")
     assert daily_rows[0][pyracast_mae_col] == pytest.approx(1.0)
@@ -240,15 +240,13 @@ def test_changed_version_committed_before_cutoff_wins_head_to_head_in_api_and_wo
     assert daily_rows[1][forecast_time_col] is not None
 
     hourly_sheet = wb["Hourly comparison"]
-    hourly_headers = [cell.value for cell in hourly_sheet[1]]
-    pyracast_col = next(
-        idx for idx, h in enumerate(hourly_headers) if h and h.startswith("Pyracast (")
-    )
+    hourly_headers = [str(cell.value or "") for cell in hourly_sheet[1]]
+    pyracast_col = next(idx for idx, h in enumerate(hourly_headers) if h.startswith("Pyracast ("))
     pyracast_diff_col = next(
-        idx for idx, h in enumerate(hourly_headers) if h and "Pyracast" in h and "actual" in h
+        idx for idx, h in enumerate(hourly_headers) if "Pyracast" in h and "actual" in h
     )
     plan_diff_col = next(
-        idx for idx, h in enumerate(hourly_headers) if h and "Plan" in h and "actual" in h
+        idx for idx, h in enumerate(hourly_headers) if "Plan" in h and "actual" in h
     )
     hourly_rows = list(hourly_sheet.iter_rows(min_row=2, values_only=True))
     versioned_daylight = [row for row in hourly_rows if row[pyracast_col] == pytest.approx(21.0)]

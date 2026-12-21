@@ -411,6 +411,7 @@ def test_dirty_past_day_with_prior_versions_keeps_coherent_versions_while_new_up
     rp.outage(start, end, recorded_at=t2, effect="reduced_capacity", panels_mw=40)
     rp.plant.refresh_from_db()
     pending = due_call_keys(rp.plant, t2, target_dates=(target,))
+    assert isinstance(pending, dict)
     assert pending
     assert all(value == "pending" for value in pending.values())
     options = issue_options(

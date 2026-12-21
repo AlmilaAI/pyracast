@@ -351,20 +351,21 @@ def test_confirmation_and_authorization_matrix_across_roles_support_foreign_stal
         assert resp.json()["code"] != ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
 
     prop_idem = str(uuid4())
-    prop_long = {
+    prop_values: dict[str, object] = {
+        "kind": "panels",
+        "title": "Viewer long drop",
+        "notes": "",
+        "starts_at": long_start,
+        "ends_at": None,
+        "effect": "reduced_capacity",
+        "stations_out": [],
+        "available_dc_mw": 55.0,
+    }
+    prop_long: dict[str, object] = {
         "action": "create",
         "idempotency_key": prop_idem,
         "reason": "Observed long drop",
-        "values": {
-            "kind": "panels",
-            "title": "Viewer long drop",
-            "notes": "",
-            "starts_at": long_start,
-            "ends_at": None,
-            "effect": "reduced_capacity",
-            "stations_out": [],
-            "available_dc_mw": 55.0,
-        },
+        "values": prop_values,
     }
     prop_409 = viewer_client.post(_proposal_url(read), prop_long, content_type="application/json")
     assert prop_409.status_code == 409
@@ -374,7 +375,7 @@ def test_confirmation_and_authorization_matrix_across_roles_support_foreign_stal
     # Reusing prop_idem with a shortened range proves the 409 did not consume the key.
     prop_short = {
         **prop_long,
-        "values": {**prop_long["values"], "starts_at": short_start},
+        "values": {**prop_values, "starts_at": short_start},
     }
     prop_short_ok = viewer_client.post(
         _proposal_url(read), prop_short, content_type="application/json"
