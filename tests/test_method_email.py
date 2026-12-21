@@ -395,6 +395,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": 1,
+            "expected_return_on": None,
         },
         {
             "effect": "stations_out",
@@ -402,6 +403,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": 1,
+            "expected_return_on": None,
         },
         {
             "effect": "reduced_capacity",
@@ -409,6 +411,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             "question": "still_so",
             "panels_mwp": 80.0,
             "stations_out_count": None,
+            "expected_return_on": None,
         },
     ]
     message = build_message(delivery)
@@ -1092,6 +1095,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": 1,
+            "expected_return_on": None,
         },
         {
             "effect": "stations_out",
@@ -1099,6 +1103,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": 2,
+            "expected_return_on": None,
         },
         {
             "effect": "reduced_capacity",
@@ -1106,6 +1111,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "question": "still_so",
             "panels_mwp": 122.0,
             "stations_out_count": None,
+            "expected_return_on": None,
         },
     ]
     for prompt_row in stored_losses:
@@ -1115,6 +1121,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "question",
             "panels_mwp",
             "stations_out_count",
+            "expected_return_on",
         }
 
     # Control: the exact same delivery with all three losses answered (resting) just before mail.

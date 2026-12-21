@@ -1,6 +1,6 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from math import isfinite
 from typing import Any
 from uuid import UUID
@@ -10,6 +10,8 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.db.models.functions import Coalesce
 from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
@@ -39,7 +41,12 @@ from pyracast.incidents.open_losses import (
     evaluate_open_loss_question,
     is_open_partial,
 )
-from pyracast.plants.capacity import capacity_rows, current_capacity, with_latest_capacity
+from pyracast.plants.capacity import (
+    capacity_rows,
+    current_capacity,
+    local_day,
+    with_latest_capacity,
+)
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.incident_policy import incident_period
 from pyracast.plants.models import Plant
@@ -62,6 +69,9 @@ def _snapshot(row: PlantIncident) -> dict[str, object]:
         "notes": row.notes,
         "starts_at": row.starts_at.isoformat(),
         "ends_at": row.ends_at.isoformat() if row.ends_at else None,
+        "expected_return_on": row.expected_return_on.isoformat()
+        if row.expected_return_on
+        else None,
         "effect": row.effect,
         "stations_out": list(row.stations_out),
         "available_dc_mw": row.available_dc_mw,
@@ -128,6 +138,7 @@ INCIDENT_VALUES = frozenset(
         "notes",
         "starts_at",
         "ends_at",
+        "expected_return_on",
         "effect",
         "stations_out",
         "available_dc_mw",
@@ -137,12 +148,70 @@ CAPACITY_REQUIRED = _("Enter the panel capacity still in service, or choose Effe
 STATIONS_REQUIRED = _("Choose the stations that are out.")
 
 
+def normalize_incident_values(values: Mapping[str, Any]) -> dict[str, Any]:
+    normalized = dict(values)
+    normalized.setdefault("expected_return_on", None)
+    return normalized
+
+
+def _is_calendar_day(value: object) -> bool:
+    return isinstance(value, date) and not isinstance(value, datetime)
+
+
+def _validate_expected_return_on(values: Mapping[str, Any]) -> None:
+    expected = values["expected_return_on"]
+    if expected is None:
+        return
+    if not _is_calendar_day(expected):
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="expected_return_on")
+    if values["effect"] not in PARTIAL_EFFECTS or values["ends_at"] is not None:
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="expected_return_on")
+
+
+def _check_expected_return_on(
+    plant: Plant,
+    values: Mapping[str, Any],
+    *,
+    row: PlantIncident | None,
+    previous_revision: int | None,
+    previous_expected: date | None,
+) -> None:
+    expected: date | None = values["expected_return_on"]
+    if expected is None:
+        return
+    if expected <= local_day(values["starts_at"], plant.region.timezone):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Choose a day after the first day out."),
+            field="expected_return_on",
+        )
+    if row is None or previous_revision is None or previous_expected is None:
+        return
+    latest_answer = (
+        OpenLossAnswer.objects.filter(revision__incident=row, revision__revision=previous_revision)
+        .order_by("-answered_on", "-pk")
+        .first()
+    )
+    if (
+        latest_answer is not None
+        and latest_answer.answered_on >= previous_expected
+        and expected <= latest_answer.answered_on
+    ):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            gettext("Choose a day after %(date)s, or leave this blank.")
+            % {"date": date_format(latest_answer.answered_on, "j F Y")},
+            field="expected_return_on",
+        )
+
+
 def _validate(values: dict[str, Any], now: datetime) -> None:
     if values.keys() != INCIDENT_VALUES:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED)
     _validate_period(values["starts_at"], values["ends_at"], now)
     _validate_text(values)
     _validate_effect(values)
+    _validate_expected_return_on(values)
 
 
 def _validate_period(start: datetime, end: datetime | None, now: datetime) -> None:
@@ -257,14 +326,22 @@ def _replay(
 ) -> PlantIncident | None:
     if key is None:
         return None
-    asked = PlantIncident(plant=plant, created_by=actor, idempotency_key=key, **values)
+    normalized = normalize_incident_values(values)
+    if normalized.keys() != INCIDENT_VALUES:
+        return None
+    expected = normalized["expected_return_on"]
+    if expected is not None and not _is_calendar_day(expected):
+        return None
+    asked = PlantIncident(plant=plant, created_by=actor, idempotency_key=key, **normalized)
     previous = PlantIncident.objects.filter(
         **{name: getattr(asked, name) for name in CREATE_KEY_FIELDS}
     ).first()
     if previous is None:
         return None
     created = previous.revisions.get(revision=1).snapshot
-    if any(created[name] != value for name, value in _snapshot(asked).items() if name in values):
+    if any(
+        created.get(name) != value for name, value in _snapshot(asked).items() if name in normalized
+    ):
         raise ConflictError(ErrorCode.IDEMPOTENCY_KEY_REUSED)
     return previous
 
@@ -289,6 +366,9 @@ def prepare_incident(
     values: dict[str, Any],
     lock: bool = True,
 ) -> PlantIncident:
+    values = normalize_incident_values(values)
+    previous_revision: int | None = None
+    previous_expected: date | None = None
     if incident_id is None:
         configuration = plant.current_configuration
         if configuration is None:
@@ -308,6 +388,8 @@ def prepare_incident(
             raise StaleIncidentError(row)
         if row.cancelled_at is not None:
             raise DomainError(ErrorCode.INCIDENT_CLOSED)
+        previous_revision = row.revision
+        previous_expected = row.expected_return_on
         configuration = (
             plant.current_configuration
             if values.get("ends_at") is None
@@ -319,6 +401,13 @@ def prepare_incident(
         row.revision += 1
         row.updated_by = actor
     _validate(values, timezone.now())
+    _check_expected_return_on(
+        plant,
+        values,
+        row=None if incident_id is None else row,
+        previous_revision=previous_revision,
+        previous_expected=previous_expected,
+    )
     for name, value in values.items():
         setattr(row, name, value)
     if row.effect in WHOLE_PLANT_EFFECTS and _overlapping(plant, row, values).exists():
@@ -405,6 +494,7 @@ def prepare_incident_finish(
         _validate_end(row.starts_at, ends_at, now)
         row.ends_at = ends_at
         _check_partial(plant, row)
+    row.expected_return_on = None
     row.revision += 1
     row.updated_by = actor
     return row
@@ -479,6 +569,7 @@ def record_open_loss_answer(
             answered_on=today,
         )
         answered_state = evaluate_open_loss_question(
+            expected_return_on=row.expected_return_on,
             latest_answer_on=answer.answered_on,
             latest_answer_id=answer.pk,
             today=today,

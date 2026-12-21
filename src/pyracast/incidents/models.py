@@ -64,6 +64,7 @@ class PlantIncident(models.Model):
     notes = models.CharField(max_length=2000, blank=True)
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField(null=True)
+    expected_return_on = models.DateField(null=True)
     effect = models.CharField(max_length=20, choices=OutageEffect)
     # Station numbers within the station count of the capacity row, ascending and distinct.
     stations_out = ArrayField(models.PositiveSmallIntegerField(), default=list)
@@ -102,6 +103,11 @@ class PlantIncident(models.Model):
             choices_check("kind", IncidentKind),
             choices_check("effect", OutageEffect),
             models.CheckConstraint(condition=effect_shape(), name="%(class)s_effect_shape_chk"),
+            models.CheckConstraint(
+                condition=Q(expected_return_on__isnull=True)
+                | Q(cancelled_at__isnull=True, ends_at__isnull=True, effect__in=PARTIAL_EFFECTS),
+                name="%(class)s_expected_return_chk",
+            ),
         )
 
 

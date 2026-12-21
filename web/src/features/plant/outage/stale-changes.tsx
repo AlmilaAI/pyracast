@@ -19,6 +19,7 @@ const FIELD_LABELS = {
     title: "incidentTitle",
     starts_at: "startedAt",
     ends_at: "resolvedAt",
+    expected_return_on: "expectedBackOnLabel",
     effect: "capacityImpact",
     stations_out: "stationsLegend",
     available_dc_mw: "availablePanelDCCapacityMW",
@@ -52,6 +53,10 @@ export function StaleChanges({
             return outage.ends_at
                 ? format.time(outage.ends_at, timezone)
                 : proposals("ongoing");
+        if (field === "expected_return_on")
+            return outage.expected_return_on
+                ? format.day(outage.expected_return_on)
+                : MISSING;
         if (field === "title" || field === "notes")
             return outage[field] || MISSING;
         if (field === "effect") return label("OutageEffect", outage.effect);

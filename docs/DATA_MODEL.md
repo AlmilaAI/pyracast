@@ -1605,6 +1605,7 @@ erDiagram
         uuid idempotency_key "nullable"
         varchar_20 effect
         smallint_array stations_out
+        date expected_return_on "nullable"
     }
     auth_user ||--o{ incidents_incidentrevision : "actor_id"
     incidents_plantincident ||--o{ incidents_incidentrevision : "incident_id"
@@ -1679,6 +1680,7 @@ erDiagram
 - `plantincident_effect_chk`: `CHECK ("effect" IN ('plant_stopped', 'stations_out', 'reduced_capacity', 'unknown'))`
 - `plantincident_effect_shape_chk`: `CHECK ((("effect" = 'stations_out' AND NOT ("stations_out" = '{}'::smallint[]) AND "available_dc_mw" IS NULL) OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" > 0.0 AND "available_dc_mw" IS NOT NULL AND "available_dc_mw" < 'Infinity'::float8 AND "effect" = 'reduced_capacity') OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" IS NULL AND "effect" IN ('plant_stopped', 'unknown'))))`
 - `plantincident_ends_at_chk`: `CHECK (("ends_at" IS NULL OR "ends_at" > ("starts_at")))`
+- `plantincident_expected_return_chk`: `CHECK (("expected_return_on" IS NULL OR ("cancelled_at" IS NULL AND "effect" IN ('stations_out', 'reduced_capacity') AND "ends_at" IS NULL)))`
 - `plantincident_id_plant_uniq`: `UNIQUE ("id", "plant_id")`
 - `plantincident_idempotency_key_uniq`: `UNIQUE ("plant_id", "created_by_id", "idempotency_key")`
 - `plantincident_kind_chk`: `CHECK ("kind" IN ('inverter', 'panels', 'grid', 'other', 'multiple'))`
@@ -4086,6 +4088,7 @@ erDiagram
         bigint request_id FK, UK "references change_requests_changerequest.id"
         varchar_20 effect
         smallint_array stations_out
+        date expected_return_on "nullable"
     }
     change_requests_productionchangeitem {
         bigint id PK
@@ -4132,6 +4135,7 @@ erDiagram
 - `incidentchange_effect_chk`: `CHECK ("effect" IN ('', 'plant_stopped', 'stations_out', 'reduced_capacity', 'unknown'))`
 - `incidentchange_effect_shape_chk`: `CHECK ((("action" IN ('resolve', 'cancel') AND "available_dc_mw" IS NULL AND "effect" = '' AND "stations_out" = '{}'::smallint[]) OR ("action" IN ('create', 'update') AND (("effect" = 'stations_out' AND NOT ("stations_out" = '{}'::smallint[]) AND "available_dc_mw" IS NULL) OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" > 0.0 AND "available_dc_mw" IS NOT NULL AND "available_dc_mw" < 'Infinity'::float8 AND "effect" = 'reduced_capacity') OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" IS NULL AND "effect" IN ('plant_stopped', 'unknown'))))))`
 - `incidentchange_ends_at_chk`: `CHECK (("starts_at" IS NULL OR "ends_at" IS NULL OR "ends_at" > ("starts_at")))`
+- `incidentchange_expected_return_chk`: `CHECK (("expected_return_on" IS NULL OR ("action" IN ('create', 'update') AND "effect" IN ('stations_out', 'reduced_capacity') AND "ends_at" IS NULL)))`
 - `incidentchange_kind_chk`: `CHECK ("kind" IN ('', 'inverter', 'panels', 'grid', 'other', 'multiple'))`
 - `incidentchange_resolution_chk`: `CHECK ((NOT ("action" = 'resolve') OR "ends_at" IS NOT NULL))`
 - `incidentchange_target_chk`: `CHECK ((("action" = 'create' AND "expected_revision" IS NULL AND "incident_id" IS NULL) OR ("action" IN ('update', 'resolve', 'cancel') AND "expected_revision" >= 1 AND "expected_revision" IS NOT NULL AND "incident_id" IS NOT NULL)))`

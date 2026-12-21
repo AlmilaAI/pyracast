@@ -204,6 +204,7 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
             "question": "still_so",
             "panels_mwp": 122.0,
             "stations_out_count": None,
+            "expected_return_on": None,
         }
     ]
     for language, line, prompt in (

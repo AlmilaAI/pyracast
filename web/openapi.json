@@ -9904,6 +9904,11 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "expected_return_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
                     "effect": {
                         "$ref": "#/components/schemas/OutageEffectEnum"
                     },
@@ -10043,6 +10048,11 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "expected_return_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
                     "effect": {
                         "$ref": "#/components/schemas/OutageEffectEnum"
                     },
@@ -10094,6 +10104,11 @@
                     "ends_at": {
                         "type": "string",
                         "format": "date-time",
+                        "nullable": true
+                    },
+                    "expected_return_on": {
+                        "type": "string",
+                        "format": "date",
                         "nullable": true
                     },
                     "effect": {
@@ -10159,6 +10174,12 @@
                         "format": "date-time",
                         "readOnly": true,
                         "nullable": true
+                    },
+                    "expected_return_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
                     },
                     "effect": {
                         "allOf": [
@@ -10244,6 +10265,7 @@
                     "declared_configuration_id",
                     "effect",
                     "ends_at",
+                    "expected_return_on",
                     "id",
                     "kind",
                     "notes",
@@ -10297,6 +10319,12 @@
                         "format": "date-time",
                         "readOnly": true,
                         "nullable": true
+                    },
+                    "expected_return_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
                     },
                     "effect": {
                         "allOf": [
@@ -10357,6 +10385,7 @@
                     "declared_configuration_id",
                     "effect",
                     "ends_at",
+                    "expected_return_on",
                     "id",
                     "kind",
                     "notes",
@@ -10471,6 +10500,11 @@
                     "ends_at": {
                         "type": "string",
                         "format": "date-time",
+                        "nullable": true
+                    },
+                    "expected_return_on": {
+                        "type": "string",
+                        "format": "date",
                         "nullable": true
                     },
                     "effect": {
@@ -11215,9 +11249,9 @@
                 "description": "* `valid` - Valid\n* `outage` - Outage\n* `curtailed` - Curtailed\n* `invalid` - Invalid"
             },
             "OpenLossQuestionKindEnum": {
-                "enum": ["still_so"],
+                "enum": ["still_so", "expected_return"],
                 "type": "string",
-                "description": "* `still_so` - Still so"
+                "description": "* `still_so` - Still so\n* `expected_return` - Expected return"
             },
             "OutageCandidate": {
                 "type": "object",
@@ -11403,6 +11437,11 @@
                     "ends_at": {
                         "type": "string",
                         "format": "date-time",
+                        "nullable": true
+                    },
+                    "expected_return_on": {
+                        "type": "string",
+                        "format": "date",
                         "nullable": true
                     },
                     "effect": {

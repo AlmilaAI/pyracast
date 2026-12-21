@@ -187,6 +187,7 @@ test("an administrator checks evidence and records an edited, open outage", asyn
                 notes: "",
                 starts_at: "2026-07-14T06:00:00.000Z",
                 ends_at: null,
+                expected_return_on: null,
                 effect: "plant_stopped",
                 stations_out: [],
                 available_dc_mw: null,
@@ -316,6 +317,7 @@ test("an administrator records a possible outage with the default type and unkno
         notes: "",
         starts_at: "2026-07-13T07:00:00.000Z",
         ends_at: null,
+        expected_return_on: null,
         effect: "unknown",
         stations_out: [],
         available_dc_mw: null,
@@ -1719,3 +1721,134 @@ for (const language of ["en", "tr"] as const) {
         );
     });
 }
+
+test("confirming an ongoing candidate as partial offers an optional expected return day and hides it when ended or full", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    const outages: Schemas["IncidentListOutput"][] = [];
+    await serveOutages(page, outages);
+    let rows = [sustained];
+    const submitted: Schemas["OutageCandidateConfirm"][] = [];
+    await serveCandidates(page, () => candidatePage(rows));
+    await page.route(
+        "**/plants/21/outage-candidates/2/confirm/",
+        async (route) => {
+            const values = route
+                .request()
+                .postDataJSON() as Schemas["OutageCandidateConfirm"];
+            submitted.push(values);
+            const openPartial =
+                values.ends_at == null &&
+                (values.effect === "reduced_capacity" ||
+                    values.effect === "stations_out");
+            outages.push({
+                ...activeOutage,
+                kind: values.kind,
+                title: values.title,
+                starts_at: values.starts_at,
+                ends_at: values.ends_at ?? null,
+                expected_return_on: values.expected_return_on ?? null,
+                effect: values.effect,
+                stations_out: values.stations_out ?? [],
+                available_dc_mw: values.available_dc_mw ?? null,
+                open_loss_question: openPartial ? "still_so" : null,
+                open_loss_next_ask_on: null,
+                open_loss_answer_id: null,
+            });
+            rows = [
+                {
+                    ...sustained,
+                    revision: 2,
+                    review_status: "confirmed",
+                    incident_id: activeOutage.id,
+                    reviewed_at: now.toISOString(),
+                },
+            ];
+            await route.fulfill({ json: answer("OutageCandidate", rows[0]!) });
+        },
+    );
+    await openPlant(page, "Outages");
+
+    const candidate = article(page, "Possible sustained underproduction");
+    await candidate
+        .getByRole("button", { name: "Review", exact: true })
+        .click();
+    await candidate
+        .getByRole("button", { name: "Confirm as outage", exact: true })
+        .click();
+    const form = candidate.getByRole("region", { name: "Confirm as outage" });
+    const effect = form.getByLabel("Effect");
+    const expectedField = form.getByLabel("Expected back on (if known)", {
+        exact: true,
+    });
+    // Wait for the candidate confirmation form and its effect field before checking absence.
+    await expect(form).toBeVisible();
+    await expect(effect).toHaveValue("unknown");
+    await expect(expectedField).toHaveCount(0);
+
+    // Shown for ongoing partial effect with its own help line; hides when end date is filled and restores draft when cleared.
+    await effect.selectOption("reduced_capacity");
+    await expect(expectedField).toBeVisible();
+    await expect(expectedField).toHaveAttribute("min", "2026-07-14");
+    await expect(expectedField).not.toHaveAttribute("max");
+    await expect(expectedField).toHaveAccessibleDescription(
+        "We ask on this day whether it is back. Forecasts count the loss until the return is recorded.",
+    );
+    await expectedField.fill("2026-12-20");
+
+    const backField = form.getByLabel("Back in service on (optional)", {
+        exact: true,
+    });
+    await backField.fill("2026-11-09");
+    await expect(expectedField).toHaveCount(0);
+    await backField.fill("");
+    await expect(expectedField).toHaveValue("2026-12-20");
+
+    await effect.selectOption("plant_stopped");
+    await expect(expectedField).toHaveCount(0);
+    await effect.selectOption("reduced_capacity");
+    await expect(expectedField).toHaveValue("2026-12-20");
+
+    await form.getByLabel("Panel capacity still in service (MWp)").fill("4");
+    await form
+        .getByRole("button", { name: "Record outage", exact: true })
+        .click();
+    await expect(
+        page.getByText("Outage recorded from candidate."),
+    ).toBeFocused();
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toMatchObject({
+        effect: "reduced_capacity",
+        ends_at: null,
+        expected_return_on: "2026-12-20",
+        available_dc_mw: 4,
+    });
+    const questionsRegion = page.getByRole("region", {
+        name: "Open loss records",
+        exact: true,
+    });
+    await expect(
+        questionsRegion.getByText(
+            "Panel capacity in service is recorded as 4 MWp since 13 Jul 2026. Still so?",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    const recordCard = page
+        .locator("article.provenance")
+        .filter({ hasText: "Expected back on: 20 Dec 2026" });
+    await expect(recordCard).toBeVisible();
+    await expect(
+        recordCard.getByRole("button", { name: "Edit outage", exact: true }),
+    ).toBeVisible();
+    await expect(
+        recordCard.getByRole("button", {
+            name: "Back in service",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+    await expect(recordCard.getByText(/^Confirmed as still so\./)).toHaveCount(
+        0,
+    );
+});

@@ -176,6 +176,14 @@ function ReturnForm({
             setConfirming(false);
         }
     }
+    const minDay = dayAfter(first);
+    const defaultReturn =
+        row.open_loss_question === "expected_return" &&
+        row.expected_return_on &&
+        row.expected_return_on >= minDay &&
+        row.expected_return_on <= today
+            ? row.expected_return_on
+            : today;
     return (
         <>
             {confirmError != null && <WriteFailure error={confirmError} />}
@@ -222,8 +230,8 @@ function ReturnForm({
                     label={t("backInServiceOn")}
                     name="ends_at"
                     type="date"
-                    defaultValue={today}
-                    min={dayAfter(first)}
+                    defaultValue={defaultReturn}
+                    min={minDay}
                     max={today}
                     required
                 />
@@ -256,7 +264,11 @@ type LossNotice = {
     title: string;
     fromAnswer?: boolean;
 };
-type ConfirmedVisit = { revision: number; question: OpenLossQuestion };
+type ConfirmedVisit = {
+    revision: number;
+    question: OpenLossQuestion;
+    expectedReturnOn: string | null;
+};
 type LossActivity =
     | { kind: "idle"; updated?: LossNotice }
     | ({ kind: "checking"; retryError?: CheckFailure } & CheckTarget)
@@ -341,25 +353,35 @@ function useReturnReceipt(
 
 function formatLossQuestion(
     row: OutageRow,
-    day: string,
+    questionKind: OpenLossQuestion,
+    since: string,
     t: ReturnType<typeof useTranslations<"OpenLosses">>,
     format: ReturnType<typeof useFormat>,
     units: ReturnType<typeof usePlantUnits>,
 ) {
+    const state =
+        row.effect === "stations_out"
+            ? t("stationsState", {
+                  numbers: row.stations_out.join(", "),
+                  count: row.stations_out.length,
+                  since,
+              })
+            : t("panelsState", {
+                  panels: format.recordedQuantityScaled(
+                      row.available_dc_mw,
+                      units.dc_power,
+                      units.scale,
+                  ),
+                  since,
+              });
+    if (questionKind === "expected_return" && row.expected_return_on)
+        return t("expectedReturnQuestion", {
+            state,
+            day: format.day(row.expected_return_on).replaceAll(" ", "\u00a0"),
+        });
     return row.effect === "stations_out"
-        ? t("stationsQuestion", {
-              numbers: row.stations_out.join(", "),
-              count: row.stations_out.length,
-              day,
-          })
-        : t("panelsQuestion", {
-              panels: format.recordedQuantityScaled(
-                  row.available_dc_mw,
-                  units.dc_power,
-                  units.scale,
-              ),
-              day,
-          });
+        ? t("stillOutQuestion", { state })
+        : t("stillSoQuestion", { state });
 }
 
 export function OpenLossCheck({
@@ -491,6 +513,9 @@ export function OpenLossCheck({
         announce(answerText);
     }, [announce, answerReceipt, answerText]);
 
+    const answerLabel = (question: OpenLossQuestion) =>
+        t(question === "expected_return" ? "notYet" : "stillSo");
+
     function start(next: LossActivity) {
         onStart?.();
         setOutcome(null);
@@ -580,9 +605,15 @@ export function OpenLossCheck({
                         ...target,
                         source: "write",
                         text:
-                            error instanceof NetworkError
-                                ? t("unreachable")
-                                : message(error),
+                            error instanceof UnconfirmedError
+                                ? t("unconfirmed", {
+                                      action: answerLabel(question),
+                                  })
+                                : error instanceof NetworkError
+                                  ? t("unreachable", {
+                                        action: answerLabel(question),
+                                    })
+                                  : message(error),
                         updatedAt: resource.updatedAt,
                         attempt: (retryError?.attempt ?? 0) + 1,
                     },
@@ -623,7 +654,8 @@ export function OpenLossCheck({
             }
             if (
                 current.revision !== row.revision ||
-                current.open_loss_question !== question
+                current.open_loss_question !== question ||
+                current.expected_return_on !== row.expected_return_on
             ) {
                 setActivity({
                     kind: "idle",
@@ -637,7 +669,11 @@ export function OpenLossCheck({
             }
             setConfirmed((previous) => ({
                 ...previous,
-                [row.id]: { revision: row.revision, question },
+                [row.id]: {
+                    revision: row.revision,
+                    question,
+                    expectedReturnOn: row.expected_return_on,
+                },
             }));
             setActivity(idle);
         } catch (error) {
@@ -655,7 +691,9 @@ export function OpenLossCheck({
                     source: "read",
                     text:
                         error instanceof NetworkError
-                            ? t("unreachable")
+                            ? t("unreachable", {
+                                  action: answerLabel(question),
+                              })
                             : message(error),
                     updatedAt: resource.updatedAt,
                     attempt: (retryError?.attempt ?? 0) + 1,
@@ -716,12 +754,16 @@ export function OpenLossCheck({
         const rowError = failure?.rowId === row.id ? failure : null;
         const first = toPlantInput(row.starts_at, timezone).slice(0, 10);
         const day = format.day(first).replaceAll(" ", "\u00a0");
-        const question = formatLossQuestion(row, day, t, format, units);
+        const question =
+            upper?.kind === "question"
+                ? formatLossQuestion(row, upper.question, day, t, format, units)
+                : "";
         const canReturn = partialReturnOpen(row.starts_at, timezone, today);
         const isConfirmed =
             upper?.kind === "question" &&
             confirmed[row.id]?.revision === row.revision &&
-            confirmed[row.id]?.question === upper.question;
+            confirmed[row.id]?.question === upper.question &&
+            confirmed[row.id]?.expectedReturnOn === row.expected_return_on;
         const showReturn =
             upper?.kind === "question" &&
             !upper.returnHeld &&
@@ -786,7 +828,7 @@ export function OpenLossCheck({
                                 }
                                 onClick={() => void verify(row, upper.question)}
                             >
-                                {t("stillSo")}
+                                {answerLabel(upper.question)}
                             </button>
                         )}
                         {showReturn &&

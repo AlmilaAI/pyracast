@@ -1893,7 +1893,14 @@ AMOUNT = "An amount, a count or a currency code."
 STATION = "A station number within the path's plant's own station count."
 FILE = "The name and digest of the caller's own file."
 CAPABILITY = "The token is a capability for its bearer: tests/test_invitation_{}.py."
-INCIDENT_VALUES = ("/title", "/notes", "/starts_at", "/ends_at", "/stations_out/*")
+INCIDENT_VALUES = (
+    "/title",
+    "/notes",
+    "/starts_at",
+    "/ends_at",
+    "/expected_return_on",
+    "/stations_out/*",
+)
 PLANT_VALUES = (
     "/name",
     "/mount_other",

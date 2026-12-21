@@ -2143,6 +2143,8 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            /** Format: date */
+            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
@@ -2187,6 +2189,8 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            /** Format: date */
+            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
@@ -2205,6 +2209,8 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            /** Format: date */
+            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
@@ -2229,6 +2235,8 @@ export interface components {
             readonly starts_at: string;
             /** Format: date-time */
             readonly ends_at: string | null;
+            /** Format: date */
+            readonly expected_return_on: string | null;
             readonly effect: components["schemas"]["OutageEffectEnum"];
             readonly stations_out: number[];
             /** Format: double */
@@ -2261,6 +2269,8 @@ export interface components {
             readonly starts_at: string;
             /** Format: date-time */
             readonly ends_at: string | null;
+            /** Format: date */
+            readonly expected_return_on: string | null;
             readonly effect: components["schemas"]["OutageEffectEnum"];
             readonly stations_out: number[];
             /** Format: double */
@@ -2314,6 +2324,8 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            /** Format: date */
+            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
@@ -2675,9 +2687,10 @@ export interface components {
         ObservationQualityEnum: "valid" | "outage" | "curtailed" | "invalid";
         /**
          * @description * `still_so` - Still so
+         *     * `expected_return` - Expected return
          * @enum {string}
          */
-        OpenLossQuestionKindEnum: "still_so";
+        OpenLossQuestionKindEnum: "still_so" | "expected_return";
         OutageCandidate: {
             readonly id: number;
             readonly revision: number;
@@ -2726,6 +2739,8 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
+            /** Format: date */
+            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */

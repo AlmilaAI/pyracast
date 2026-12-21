@@ -62,6 +62,9 @@ class IncidentInput(InputSerializer):
     notes = serializers.CharField(max_length=2000, allow_blank=True, default="")
     starts_at = AwareDateTime()
     ends_at = AwareDateTime(allow_null=True, default=None)
+    expected_return_on = serializers.DateField(
+        allow_null=True, default=None, input_formats=["iso-8601"]
+    )
     effect = serializers.ChoiceField(choices=OutageEffect.choices)
     stations_out = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=MOST_INVERTER_STATIONS),
@@ -112,8 +115,21 @@ class _OptionalForecastUpdateField(serializers.Field[Any, Any, Any, Any]):
 
 class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
     declared_configuration_id = serializers.IntegerField()
+    expected_return_on = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     forecast_update = _OptionalForecastUpdateField(required=False, allow_null=True)
+
+    @extend_schema_field(serializers.DateField(allow_null=True))
+    def get_expected_return_on(self, obj: PlantIncident) -> str | None:
+        states: dict[int, OpenLossQuestionState] | None = self.context.get("open_loss_states")
+        if states is not None:
+            state = states.get(obj.pk)
+            return (
+                None
+                if state is None or state.expected_return_on is None
+                else state.expected_return_on.isoformat()
+            )
+        return None if obj.expected_return_on is None else obj.expected_return_on.isoformat()
 
     @extend_schema_field(serializers.ChoiceField(choices=IncidentStatus.choices))
     def get_status(self, obj: PlantIncident) -> str:
@@ -131,6 +147,7 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
             "notes",
             "starts_at",
             "ends_at",
+            "expected_return_on",
             "effect",
             "stations_out",
             "available_dc_mw",

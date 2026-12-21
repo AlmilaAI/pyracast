@@ -9,7 +9,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
 from pyracast.incidents.models import OutageEffect
-from pyracast.incidents.open_losses import OpenLossPrompt
+from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind
 from pyracast.notifications.formats import (
     day_text,
     energy_number,
@@ -126,6 +126,12 @@ def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
 
 def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
     state = _loss_state(prompt, units)
+    if prompt.question == OpenLossQuestionKind.EXPECTED_RETURN:
+        if prompt.expected_return_on is None:
+            raise ValueError("Invalid expected-return open-loss prompt.")
+        return _(
+            "%(state)s. %(expected_day)s was given as the expected return. Is it back in service?"
+        ) % {"state": state, "expected_day": since_day_text(prompt.expected_return_on)}
     if prompt.effect == OutageEffect.STATIONS_OUT:
         return _("%(state)s. Still out?") % {"state": state}
     return _("%(state)s. Still so?") % {"state": state}
