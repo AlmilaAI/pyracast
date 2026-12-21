@@ -1254,3 +1254,42 @@ def test_location_change_hiding_later_sibling_keeps_recorded_horizon_in_fingerpr
     assert day2_rev_id in when_second_hidden.incident_revision_ids
     assert when_second_hidden.incident_revision_ids == when_both_past.incident_revision_ids
     assert when_second_hidden.target_call_fingerprint == when_both_past.target_call_fingerprint
+
+
+def test_revert_during_fit_while_plant_is_dirty_refunds_claim_for_sweep_cleanup(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts import issue as issue_mod
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    t1 = LIVE_SLOT + HOUR
+    loss = rp.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(t1)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+
+    t2 = t1 + timedelta(minutes=1)
+    real_forecast = issue_mod.forecast
+
+    def cancel_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
+        result = real_forecast(version, inputs)
+        rp.cancel(loss, t2)
+        return result
+
+    with monkeypatch.context() as mp:
+        mp.setattr(issue_mod, "forecast", cancel_during_fit)
+        deliver_forecast_update(state.pk, bypass_admission=True)
+
+    assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+    state.refresh_from_db()
+    assert state.status == ForecastUpdateStatus.PENDING
+    assert state.attempts == 0
+    assert state.lease_token is None
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == t2
+
+    reconcile_forecast_updates(t2)
+    assert not ForecastUpdateState.objects.filter(pk=state.pk).exists()
+    rp.plant.refresh_from_db()
+    assert type(rp.plant).objects.get(pk=rp.plant.pk).forecast_updates_dirty_since is None
