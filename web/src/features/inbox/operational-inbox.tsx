@@ -229,7 +229,7 @@ export function OperationalInbox({
                 </div>
             )}
             <InboxPage
-                key={`${effectiveScope}:${page}`}
+                key={`${effectiveScope}:${page}:${linked !== undefined ? "linked" : "list"}`}
                 tenantId={tenant.id}
                 scope={effectiveScope}
                 page={page}

@@ -2113,9 +2113,25 @@ for (const language of ["en", "tr"] as const) {
                 can_review: role === "admin",
                 can_withdraw: role === "viewer",
             };
-            await page.route("**/api/tenants/1/change-requests/?*", (route) =>
-                route.fulfill({ json: paged([request]) }),
-            );
+            const decided = {
+                ...proposal(8),
+                plant_name: plantName,
+                status: "approved" as const,
+                reviewed_by: { name: "Admin User" },
+                closed_at: "2026-11-09T13:00:00Z",
+                can_review: false,
+                can_withdraw: false,
+            };
+            await page.route("**/api/tenants/1/change-requests/?*", (route) => {
+                const scope = new URL(route.request().url()).searchParams.get(
+                    "scope",
+                );
+                if (scope === "history")
+                    return route.fulfill({ json: paged([decided]) });
+                if (scope === "mine")
+                    return route.fulfill({ json: paged([request, decided]) });
+                return route.fulfill({ json: paged([request]) });
+            });
             await page.route("**/api/tenants/1/change-requests/7/", (route) =>
                 route.fulfill({ json: request }),
             );
@@ -2204,14 +2220,16 @@ for (const language of ["en", "tr"] as const) {
                 .getByRole("button", { name: words.inbox, exact: true })
                 .click();
             await expect(page).toHaveURL("/app/w/1/inbox/");
-            const card = main.getByRole("article");
+            const card = main.getByRole("article").filter({
+                has: page.locator('button[aria-controls="request-7"]'),
+            });
             const plantLabel = card.getByText(plantName, { exact: true });
             await expectOriginalCase(plantLabel, plantName);
             await expect(plantLabel).toHaveCSS("letter-spacing", "normal");
             const pending = core.Enums.ChangeRequestStatus.pending;
-            await expectOriginalCase(
-                card.getByText(pending, { exact: true }),
-                pending,
+            await expect(card.locator(".tag")).toHaveCount(0);
+            await expect(card.getByText(pending, { exact: true })).toHaveCount(
+                0,
             );
             if (role === "admin") {
                 await expect(
@@ -2256,6 +2274,16 @@ for (const language of ["en", "tr"] as const) {
                         ),
                 });
             }
+            if (role === "admin") {
+                await page
+                    .getByRole("button", { name: words.history, exact: true })
+                    .click();
+            }
+            const decidedCard = main.getByRole("article").filter({
+                has: page.locator('button[aria-controls="request-8"]'),
+            });
+            const approved = core.Enums.ChangeRequestStatus.approved;
+            await expectOriginalCase(decidedCard.locator(".tag"), approved);
         });
 }
 
