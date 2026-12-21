@@ -28,7 +28,7 @@ def deliver_notification(delivery_id: int) -> None:
     eligible = requested_mail(hold.archive_last_mail_id) if hold else None
     if claim_and_send_one_urgent_mail(now, eligible) or hold:
         return
-    process_notification(delivery_id, now)
+    process_notification(delivery_id, datetime.now(UTC))
 
 
 def deliver_outbound_mail(mail_id: int) -> None:

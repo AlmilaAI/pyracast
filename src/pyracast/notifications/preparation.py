@@ -182,15 +182,21 @@ def _overlay_matches(
     issue: MethodIssue,
     stored_revision_ids: list[int],
     now: datetime,
+    *,
+    live_overlays: Sequence[IncidentEvidence] | None = None,
 ) -> bool:
     configuration = cast(PlantConfiguration, issue.configuration)
     day_start, day_end = local_day_bounds(issue.target_date, configuration.timezone)
-    live_overlays = overlay_records(plant_id, day_start, day_end, now)
-    live_ids = sorted(dict.fromkeys(row.revision_id for row in live_overlays))
+    overlays = (
+        overlay_records(plant_id, day_start, day_end, now)
+        if live_overlays is None
+        else live_overlays
+    )
+    live_ids = sorted(dict.fromkeys(row.revision_id for row in overlays))
     stored_sorted = sorted(dict.fromkeys(stored_revision_ids))
     if live_ids == stored_sorted:
         return True
-    if not stored_sorted or not live_overlays:
+    if not stored_sorted or not overlays:
         return False
     try:
         stored_overlays = pinned_incidents(plant_id, stored_sorted)
@@ -198,12 +204,11 @@ def _overlay_matches(
         return False
     return effective_overlay_signature(
         stored_overlays, day_start, day_end
-    ) == effective_overlay_signature(live_overlays, day_start, day_end)
+    ) == effective_overlay_signature(overlays, day_start, day_end)
 
 
-def _day_matches_live(
+def _day_identity_matches(
     *,
-    plant_id: int,
     live_issue: MethodIssue | None,
     live_version: MethodIssueVersion | None,
     live_status: str,
@@ -212,7 +217,6 @@ def _day_matches_live(
     stored_overlay_ids: list[int] | None,
     stored_served_minutes: int | None,
     stored_status: str,
-    now: datetime,
 ) -> bool:
     live_issue_id = live_issue.pk if live_issue is not None else None
     live_version_id = live_version.pk if live_version is not None else None
@@ -231,9 +235,7 @@ def _day_matches_live(
         served_minutes, _ = select_interval_payload(source.payloads, stored_served_minutes)
     except KeyError, TypeError, ValueError:
         return False
-    if served_minutes != stored_served_minutes:
-        return False
-    return _overlay_matches(plant_id, live_issue, stored_overlay_ids, now)
+    return served_minutes == stored_served_minutes
 
 
 def delivery_matches_live(
@@ -283,8 +285,7 @@ def delivery_matches_live(
         update_statuses.get(tomorrow, "") if tomorrow_issue is not None else ""
     )
 
-    if not _day_matches_live(
-        plant_id=plant.pk,
+    if not _day_identity_matches(
         live_issue=tomorrow_issue,
         live_version=tomorrow_version,
         live_status=effective_tomorrow_status,
@@ -293,11 +294,9 @@ def delivery_matches_live(
         stored_overlay_ids=delivery.tomorrow_overlay_revision_ids,
         stored_served_minutes=delivery.tomorrow_served_minutes,
         stored_status=delivery.tomorrow_update_status,
-        now=now,
     ):
         return False
-    return _day_matches_live(
-        plant_id=plant.pk,
+    if not _day_identity_matches(
         live_issue=effective_today_issue,
         live_version=effective_today_version,
         live_status=effective_today_status,
@@ -306,7 +305,39 @@ def delivery_matches_live(
         stored_overlay_ids=delivery.today_overlay_revision_ids,
         stored_served_minutes=delivery.today_served_minutes,
         stored_status=delivery.today_update_status,
-        now=now,
+    ):
+        return False
+
+    overlay_checks: list[tuple[MethodIssue, list[int], datetime, datetime]] = []
+    for live_issue, stored_overlay_ids in (
+        (tomorrow_issue, delivery.tomorrow_overlay_revision_ids),
+        (effective_today_issue, delivery.today_overlay_revision_ids),
+    ):
+        if live_issue is not None:
+            configuration = cast(PlantConfiguration, live_issue.configuration)
+            day_start, day_end = local_day_bounds(live_issue.target_date, configuration.timezone)
+            overlay_checks.append(
+                (live_issue, cast(list[int], stored_overlay_ids), day_start, day_end)
+            )
+    if not overlay_checks:
+        return True
+    batched_overlays = overlay_records(
+        plant.pk,
+        min(start for _, _, start, _ in overlay_checks),
+        max(end for _, _, _, end in overlay_checks),
+        now,
+    )
+    return all(
+        _overlay_matches(
+            plant.pk,
+            live_issue,
+            stored_overlay_ids,
+            now,
+            live_overlays=tuple(
+                row for row in batched_overlays if row.overlaps(day_start, day_end)
+            ),
+        )
+        for live_issue, stored_overlay_ids, day_start, day_end in overlay_checks
     )
 
 
@@ -383,15 +414,13 @@ def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) ->
     """Never loads the stored message."""
     if delivery.status not in _WAITING_STATUSES or not may_wait(delivery, now):
         return False
-    has_prepared = NotificationDelivery.objects.filter(
-        pk=delivery.pk, prepared_message__isnull=False
-    ).exists()
-    if (
-        has_prepared
-        and NotificationDelivery.objects.filter(
-            pk=delivery.pk, prepared_message__format=PreparedMessageFormat.PLAIN
-        ).exists()
-    ):
+    prepared = list(
+        NotificationDelivery.objects.filter(
+            pk=delivery.pk, prepared_message__isnull=False
+        ).values_list("prepared_message__format", flat=True)[:1]
+    )
+    has_prepared = bool(prepared)
+    if has_prepared and prepared[0] == PreparedMessageFormat.PLAIN:
         return False
     plant = report_plant(delivery)
     if plant is None:
@@ -399,8 +428,7 @@ def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) ->
     morning_wait = (not has_prepared) and method_waiting(delivery, plant.pk, now)
     update_wait = False
     if not morning_wait or delivery.forecast_update_waited_at is None:
-        days = published_days(delivery, plant.pk, now)
-        update_wait = safe_forecast_update_waiting(delivery, plant, days, now)
+        update_wait = safe_forecast_update_waiting(delivery, plant, None, now)
     if not (morning_wait or update_wait):
         return False
     delivery.available_at = next_check(delivery, now)
@@ -561,15 +589,12 @@ def _freeze(
     prepared: PreparedForecast,
     prepared_at: datetime,
 ) -> None:
-    delivery.snapshot = None
-    delivery.method_issue = prepared.issue
     has_tomorrow = prepared.issue is not None
-    delivery.method_issue_version = prepared.issue_version if has_tomorrow else None
-    delivery.tomorrow_overlay_revision_ids = (
-        prepared.tomorrow_overlay_revision_ids if has_tomorrow else None
-    )
-    delivery.tomorrow_served_minutes = prepared.tomorrow_served_minutes if has_tomorrow else None
-    delivery.tomorrow_update_status = prepared.tomorrow_update_status if has_tomorrow else ""
+    method_issue = prepared.issue
+    method_issue_version = prepared.issue_version if has_tomorrow else None
+    tomorrow_overlay_revision_ids = prepared.tomorrow_overlay_revision_ids if has_tomorrow else None
+    tomorrow_served_minutes = prepared.tomorrow_served_minutes if has_tomorrow else None
+    tomorrow_update_status = prepared.tomorrow_update_status if has_tomorrow else ""
     context = prepared.context
     loss_prompt = _prepare_loss_prompt(delivery, context)
     if loss_prompt is None:
@@ -587,32 +612,44 @@ def _freeze(
     with translation.override(delivery.language):
         frozen_due_line = due_line(delivery)
     has_today = bool(message.attachments) and prepared.today_issue is not None
-    delivery.today_issue = prepared.today_issue if has_today else None
-    delivery.today_issue_version = prepared.today_issue_version if has_today else None
-    delivery.today_overlay_revision_ids = prepared.today_overlay_revision_ids if has_today else None
-    delivery.today_served_minutes = prepared.today_served_minutes if has_today else None
-    delivery.today_update_status = prepared.today_update_status if has_today else ""
+    today_issue = prepared.today_issue if has_today else None
+    today_issue_version = prepared.today_issue_version if has_today else None
+    today_overlay_revision_ids = prepared.today_overlay_revision_ids if has_today else None
+    today_served_minutes = prepared.today_served_minutes if has_today else None
+    today_update_status = prepared.today_update_status if has_today else ""
     payload: dict[str, object] = dict(message_payload(message))
     payload["report_context"] = context
     payload["due_line"] = frozen_due_line
-    delivery.prepared_message = payload
-    delivery.forecast_kind = prepared.kind
-    delivery.forecast_complete = report_summary(normal).get("energy_mwh") is not None
-    delivery.prepared_at = prepared_at
+    forecast_complete = report_summary(normal).get("energy_mwh") is not None
     NotificationDelivery.objects.filter(_proven_unsent_filter(delivery), pk=delivery.pk).update(
         snapshot=None,
-        method_issue=delivery.method_issue,
-        today_issue=delivery.today_issue,
-        method_issue_version=delivery.method_issue_version,
-        today_issue_version=delivery.today_issue_version,
-        today_overlay_revision_ids=delivery.today_overlay_revision_ids,
-        tomorrow_overlay_revision_ids=delivery.tomorrow_overlay_revision_ids,
-        today_served_minutes=delivery.today_served_minutes,
-        tomorrow_served_minutes=delivery.tomorrow_served_minutes,
-        today_update_status=delivery.today_update_status,
-        tomorrow_update_status=delivery.tomorrow_update_status,
+        method_issue=method_issue,
+        today_issue=today_issue,
+        method_issue_version=method_issue_version,
+        today_issue_version=today_issue_version,
+        today_overlay_revision_ids=today_overlay_revision_ids,
+        tomorrow_overlay_revision_ids=tomorrow_overlay_revision_ids,
+        today_served_minutes=today_served_minutes,
+        tomorrow_served_minutes=tomorrow_served_minutes,
+        today_update_status=today_update_status,
+        tomorrow_update_status=tomorrow_update_status,
         prepared_message=payload,
-        forecast_kind=delivery.forecast_kind,
-        forecast_complete=delivery.forecast_complete,
+        forecast_kind=prepared.kind,
+        forecast_complete=forecast_complete,
         prepared_at=prepared_at,
     )
+    delivery.snapshot = None
+    delivery.method_issue = method_issue
+    delivery.today_issue = today_issue
+    delivery.method_issue_version = method_issue_version
+    delivery.today_issue_version = today_issue_version
+    delivery.today_overlay_revision_ids = today_overlay_revision_ids
+    delivery.tomorrow_overlay_revision_ids = tomorrow_overlay_revision_ids
+    delivery.today_served_minutes = today_served_minutes
+    delivery.tomorrow_served_minutes = tomorrow_served_minutes
+    delivery.today_update_status = today_update_status
+    delivery.tomorrow_update_status = tomorrow_update_status
+    delivery.prepared_message = payload
+    delivery.forecast_kind = prepared.kind
+    delivery.forecast_complete = forecast_complete
+    delivery.prepared_at = prepared_at

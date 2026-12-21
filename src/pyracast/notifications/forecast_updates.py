@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import cast
 
-from django.db import DatabaseError
+from django.db import InterfaceError, connection, transaction
 from django.db.models import Q
 
 from pyracast.background.failures import log_failure
@@ -15,6 +15,7 @@ from pyracast.method_forecasts.forecast_update_scope import (
     call_key_for_issue,
 )
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
+from pyracast.notifications.reminder_slot import published_days
 from pyracast.notifications.send_window import may_wait, wait_cutoff
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued
@@ -29,6 +30,20 @@ from pyracast.plants.models import (
 logger = logging.getLogger(__name__)
 FORECAST_UPDATE_CHECK_FAILED = "notification_forecast_update_check_failed"
 FORECAST_UPDATE_STATUS_FAILED = "notification_forecast_update_status_failed"
+_OPEN_WAIT_STATUSES = (
+    ForecastUpdateStatus.PENDING,
+    ForecastUpdateStatus.RUNNING,
+    ForecastUpdateStatus.RETRY,
+)
+
+
+def _transaction_unusable() -> bool:
+    return (
+        connection.closed_in_transaction
+        or connection.needs_rollback
+        or connection.connection is None
+        or not connection.is_usable()
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +111,8 @@ def _assess_days(
     days: Mapping[date, Chosen | Issued],
     now: datetime,
     effective_deadline: datetime | None,
+    *,
+    preloaded_states: Mapping[CallKey, ForecastUpdateState] | None = None,
 ) -> dict[date, _CallState]:
     day_entries: dict[date, tuple[int, CallKey]] = {}
     for target_date, selected in days.items():
@@ -108,7 +125,11 @@ def _assess_days(
         return {}
 
     selected_keys = tuple(dict.fromkeys(key for _, key in day_entries.values()))
-    states = _state_rows_by_key(plant.pk, selected_keys)
+    states = (
+        preloaded_states
+        if preloaded_states is not None
+        else _state_rows_by_key(plant.pk, selected_keys)
+    )
     by_key: dict[CallKey, _CallState] = {}
 
     if not plant_is_update_eligible(plant):
@@ -187,14 +208,43 @@ def forecast_update_statuses(
 def safe_forecast_update_waiting(
     delivery: NotificationDelivery,
     plant: Plant,
-    days: Mapping[date, Chosen | Issued],
+    days: Mapping[date, Chosen | Issued] | None,
     now: datetime,
 ) -> bool:
+    if not may_wait(delivery, now) or not plant_is_update_eligible(plant):
+        return False
     try:
-        return forecast_update_waiting(delivery, plant, days, now)
-    except DatabaseError:
-        raise
+        with transaction.atomic():
+            preloaded: dict[CallKey, ForecastUpdateState] | None = None
+            if days is None:
+                if plant.forecast_updates_dirty_since is None:
+                    preloaded = {
+                        CallKey(row.reference_at, row.slot_at, row.call_scope): row
+                        for row in ForecastUpdateState.objects.filter(
+                            plant_id=plant.pk, status__in=_OPEN_WAIT_STATUSES
+                        )
+                    }
+                    if not preloaded:
+                        return False
+                resolved_days: Mapping[date, Chosen | Issued] = published_days(
+                    delivery, plant.pk, now
+                )
+            else:
+                resolved_days = days
+            effective_deadline = min(delivery.preparation_deadline, wait_cutoff(delivery))
+            return any(
+                state.waits
+                for state in _assess_days(
+                    plant,
+                    resolved_days,
+                    now,
+                    effective_deadline,
+                    preloaded_states=preloaded,
+                ).values()
+            )
     except Exception as error:
+        if isinstance(error, InterfaceError) or _transaction_unusable():
+            raise
         log_failure(
             logger,
             FORECAST_UPDATE_CHECK_FAILED,
@@ -211,13 +261,16 @@ def safe_forecast_update_statuses(
     days: Mapping[date, Chosen | Issued],
     now: datetime,
 ) -> dict[date, str]:
-    if plant is None:
+    if plant is None or not any(
+        selected.issue is not None and selected.issue.pk is not None for selected in days.values()
+    ):
         return {}
     try:
-        return forecast_update_statuses(plant, days, now)
-    except DatabaseError:
-        raise
+        with transaction.atomic():
+            return forecast_update_statuses(plant, days, now)
     except Exception as error:
+        if isinstance(error, InterfaceError) or _transaction_unusable():
+            raise
         log_failure(
             logger,
             FORECAST_UPDATE_STATUS_FAILED,

@@ -8,12 +8,20 @@ from pyracast.local_time import local_slot
 from pyracast.plants.models import ImpactMailStatus, WithdrawalIssueImpact
 
 from .eligibility import revision_can_notify
-from .models import NotificationDelivery, ReminderSchedule
+from .models import NotificationDelivery, PreparedMessageFormat, ReminderSchedule
 from .models import NotificationDeliveryStatus as Status
 from .reminder_slot import published_days, slot_days, upcoming_slot_issues
 
-OPEN = (Status.PENDING, Status.RETRY, Status.SENDING, Status.UNCERTAIN)
 DAY = timedelta(days=1)
+_DEFINITELY_UNSENT = Q(status__in=(Status.PENDING, Status.RETRY)) | Q(
+    status=Status.SENDING, transmit_started_at__isnull=True
+)
+_PLAIN_FREEZE = Q(prepared_message__format=PreparedMessageFormat.PLAIN)
+_KEPT_OPEN = (
+    Q(status=Status.UNCERTAIN)
+    | Q(status=Status.SENDING, transmit_started_at__isnull=False)
+    | (_DEFINITELY_UNSENT & _PLAIN_FREEZE)
+)
 
 
 def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
@@ -28,9 +36,12 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
     if not schedule:
         return False
     deliveries = NotificationDelivery.objects.filter(schedule=schedule)
-    for delivery in deliveries.filter(
-        status__in=OPEN, prepared_at=None, region_revision=region.approved_revision
-    ):
+    replaceable = (
+        deliveries.defer("prepared_message")
+        .filter(_DEFINITELY_UNSENT, region_revision=region.approved_revision)
+        .filter(Q(prepared_message__isnull=True) | ~_PLAIN_FREEZE)
+    )
+    for delivery in replaceable:
         if row.target_date in slot_days(delivery):
             selected = published_days(delivery, row.plant_id, now).get(row.target_date)
             if (
@@ -62,7 +73,8 @@ def live_issue_mail_statuses(
     result: dict[int, ImpactMailStatus] = {}
     ids = {row.recorded_issue_id for row in impacts}
     links = NotificationDelivery.objects.filter(
-        Q(method_issue_id__in=ids) | Q(today_issue_id__in=ids), status__in=(*OPEN, Status.SENT)
+        Q(method_issue_id__in=ids) | Q(today_issue_id__in=ids),
+        Q(status=Status.SENT) | _KEPT_OPEN,
     )
     for tomorrow, today, status in links.values_list("method_issue_id", "today_issue_id", "status"):
         for pk in (tomorrow, today):

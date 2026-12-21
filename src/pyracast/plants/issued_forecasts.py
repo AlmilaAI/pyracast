@@ -72,10 +72,6 @@ _COMPARISON_FIGURE_FIELDS = (
 class Issued:
     issue: MethodIssue
 
-    @property
-    def capacity(self) -> Row:
-        return capacity_for_issue(self.issue)
-
 
 class _IssueSummary(TypedDict):
     daylight: object
@@ -118,10 +114,6 @@ def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
 def capacity_rows_for_issue(issue: MethodIssue) -> tuple[Row, ...]:
     held = getattr(issue, "pinned_rows", None)
     return capacity_rows(issue.capacity) if held is None else decode_capacity_rows(held)
-
-
-def capacity_for_issue(issue: MethodIssue) -> Row:
-    return covering(capacity_rows_for_issue(issue), issue.target_date)
 
 
 def capacity_rows_for_source(

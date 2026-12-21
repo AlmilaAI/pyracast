@@ -22,7 +22,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.recipients import recipient_key
-from pyracast.notifications.reminder_slot import method_waiting, published_days
+from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.report_data import ReportDay
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.plants.models import Plant
@@ -95,9 +95,8 @@ class Command(BaseCommand):
             available_at=slot,
             preparation_deadline=slot + PREPARATION_GRACE,
         )
-        days = published_days(delivery, plant.pk, now)
         if method_waiting(delivery, plant.pk, now) or safe_forecast_update_waiting(
-            delivery, plant, days, now
+            delivery, plant, None, now
         ):
             self.stdout.write("The scheduled forecast update is still pending.")
         prepared_at = min(now, delivery.preparation_deadline)
