@@ -164,16 +164,16 @@ test("workspace administrator saves forecast interval on active and pending plan
         initialInterval: 60,
     });
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     const panel = page.locator("section.panel").filter({
-        has: page.getByRole("heading", { name: "Forecast interval" }),
+        has: page.getByRole("heading", { name: "Forecast period" }),
     });
     await expect(panel).toBeVisible();
     // No notice or explanatory paragraph inside the panel, and the select's label is screen-reader-only so the heading names it once.
     await expect(panel.locator(".notice, .field-hint")).toHaveCount(0);
     await expect(panel.locator("label")).toHaveClass(/\bsr-only\b/);
 
-    const select = panel.getByLabel("Forecast interval");
+    const select = panel.getByLabel("Forecast period");
     await expect(select).toHaveValue("60");
     await expect(select.locator("option")).toHaveText(["Hourly", "15-minute"]);
 
@@ -211,13 +211,13 @@ test("forecast interval setting appears on pending plants without parameters in 
         initialInterval: 60,
     });
 
-    await page.goto("/app/w/1/plants/11/settings/");
-    const panel = page
-        .locator("section.panel")
-        .filter({ has: page.getByRole("heading", { name: "Tahmin aralığı" }) });
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
+    const panel = page.locator("section.panel").filter({
+        has: page.getByRole("heading", { name: "Tahmin periyodu" }),
+    });
     await expect(panel).toBeVisible();
     await expect(panel.locator("label")).toHaveClass(/\bsr-only\b/);
-    const select = panel.getByLabel("Tahmin aralığı");
+    const select = panel.getByLabel("Tahmin periyodu");
     await expect(select.locator("option")).toHaveText([
         "Saatlik",
         "15 dakikalık",
@@ -237,11 +237,11 @@ test("viewer and suspended plant see forecast interval as one row inside Technic
         { role: "admin" as const, suspended: true, language: "tr" as const },
     ]) {
         await setupSettings(page, { ...opts, initialInterval: 15 });
-        await page.goto("/app/w/1/plants/11/settings/");
+        await page.goto("/app/w/1/plants/11/settings/?view=configuration");
         const techHeading =
             opts.language === "en" ? "Technical details" : "Teknik bilgiler";
         const intervalLabel =
-            opts.language === "en" ? "Forecast interval" : "Tahmin aralığı";
+            opts.language === "en" ? "Forecast period" : "Tahmin periyodu";
         const expectedValue =
             opts.language === "en" ? "15-minute" : "15 dakikalık";
 
@@ -277,11 +277,11 @@ test("settings draft rebases on save, discards superseded drafts for good, and c
         initialInterval: 60,
     });
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     const panel = page.locator("section.panel").filter({
-        has: page.getByRole("heading", { name: "Forecast interval" }),
+        has: page.getByRole("heading", { name: "Forecast period" }),
     });
-    const select = panel.getByLabel("Forecast interval");
+    const select = panel.getByLabel("Forecast period");
     await expect(select).toHaveValue("60");
 
     // 1. Save 60 -> 15 and wait for Saved.
@@ -390,11 +390,11 @@ async function setupControlledIntervalSettings(page: Page) {
         },
     );
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     const panel = page.locator("section.panel").filter({
-        has: page.getByRole("heading", { name: "Forecast interval" }),
+        has: page.getByRole("heading", { name: "Forecast period" }),
     });
-    const select = panel.getByLabel("Forecast interval");
+    const select = panel.getByLabel("Forecast period");
     await expect(select).toHaveValue("60");
 
     // Hold a pre-save /sites/ read (60) so it answers after the save while the post-save refresh fails (503).
@@ -609,11 +609,14 @@ for (const direction of [
         await page
             .getByRole("button", { name: "Settings", exact: true })
             .click();
+        await page
+            .getByRole("button", { name: "Technical details", exact: true })
+            .click();
         const panel = page.locator("section.panel").filter({
-            has: page.getByRole("heading", { name: "Forecast interval" }),
+            has: page.getByRole("heading", { name: "Forecast period" }),
         });
         await panel
-            .getByLabel("Forecast interval")
+            .getByLabel("Forecast period")
             .selectOption(String(direction.to));
         await panel.getByRole("button", { name: "Save", exact: true }).click();
         await expect(panel.locator(".form-status")).toHaveText("Saved.");

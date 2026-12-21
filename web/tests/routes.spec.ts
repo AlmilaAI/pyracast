@@ -51,7 +51,18 @@ test("every application screen has one address built in one place", () => {
             date: "2026-11-18",
             view: "reminders",
         }),
-    ).toBe("/app/w/5/plants/11/settings/?view=reminders");
+    ).toBe("/app/w/5/plants/11/settings/");
+    expect(
+        routes.plant(5, 11, "settings", {
+            date: "2026-11-18",
+            view: "configuration",
+        }),
+    ).toBe("/app/w/5/plants/11/settings/?view=configuration");
+    expect(
+        routes.plant(5, 11, "settings", {
+            view: "location",
+        }),
+    ).toBe("/app/w/5/plants/11/settings/");
     expect(
         routes.plant(5, 11, "settings", {
             view: "sales",
@@ -99,10 +110,15 @@ test("a plant address keeps only a valid date and a view of its section", () => 
     expect(
         plantAddress("settings", query("date=2026-11-18&view=reminders")),
     ).toEqual({ view: "reminders" });
+    expect(plantAddress("settings", query("view=configuration"))).toEqual({
+        view: "configuration",
+    });
+    expect(plantAddress("settings", query("view=location"))).toEqual({});
     expect(plantAddress("settings", query("view=sales"))).toEqual({
         view: "sales",
     });
     expect(plantAddress("settings", query("view=collection"))).toEqual({});
+    expect(plantView("settings", {})).toBe("reminders");
 });
 
 test("forecast choices belong to Forecast and accept Best or a positive id", () => {
@@ -191,8 +207,10 @@ test("only Comparison keeps a valid hourly day in its address", () => {
 
 test("a plant view falls back to the first view of its section", () => {
     expect(plantView("production", { view: "comparison" })).toBe("comparison");
-    expect(plantView("settings", {})).toBe("configuration");
-    expect(plantView("settings", { view: "reminders" })).toBe("reminders");
+    expect(plantView("settings", {})).toBe("reminders");
+    expect(plantView("settings", { view: "configuration" })).toBe(
+        "configuration",
+    );
 });
 
 test("one parser reads the entry query and the social callback", () => {

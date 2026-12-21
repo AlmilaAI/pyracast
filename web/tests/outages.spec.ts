@@ -2298,7 +2298,7 @@ for (const role of ["admin", "viewer"] as const)
         if (role === "admin") {
             await expect(missing).toHaveAttribute(
                 "href",
-                "/app/w/1/plants/11/settings/",
+                "/app/w/1/plants/11/settings/?view=configuration",
             );
             await expect(viewer).toHaveCount(0);
         } else {

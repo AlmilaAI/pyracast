@@ -143,6 +143,9 @@ test("one plant request saves location and technical details before approval", a
     ])
         await expect(page.getByText(removed)).toHaveCount(0);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await expect(page.getByText(/Panel capacity 130\u00a0MWp/)).toBeVisible();
     await expect(page.getByText("Capacity and mounting guide")).toHaveCount(0);
     expect(writes).toBe(1);
@@ -180,7 +183,10 @@ test("technical details validate, save and clear inverter capacity", async ({
     await page.getByRole("button", { name: "Import a file" }).click();
     await expect(page.locator("#production-import input")).toHaveCount(1);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("radio", { name: "Fixed" }).check();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page.getByRole("radio", { name: "On land, fixed" }).check();
     const inverter = page.getByLabel("Inverter capacity (MW AC, optional)");
     await inverter.fill("4,2.5");
     await page.getByRole("button", { name: "Save technical details" }).click();
@@ -199,8 +205,11 @@ test("technical details validate, save and clear inverter capacity", async ({
         inverter_capacity_mw: 4.25,
     });
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await expect(inverter).toHaveValue("4.25");
-    await page.getByRole("radio", { name: "Single-axis tracking" }).check();
+    await page.getByRole("radio", { name: "On land, sun-tracking" }).check();
     await inverter.fill("");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(2);
@@ -731,6 +740,9 @@ test("mock contract: saves cached forecast reminders without provider queries", 
     });
     await expect(
         page.getByText("At most 10 a day.", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Add time", exact: true }),
     ).toBeVisible();
 });
 test("mock contract: visible API error, empty state and accessible mobile layout", async ({
@@ -1076,6 +1088,9 @@ test.describe("recycle bin restore in Europe/Istanbul", () => {
             .click();
         await page
             .getByRole("button", { name: "Settings", exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: "Technical details", exact: true })
             .click();
         await page
             .getByRole("button", { name: "Delete plant", exact: true })

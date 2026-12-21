@@ -152,6 +152,9 @@ test("viewer reads shared settings without write controls or requests", async ({
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await expect(
         page.getByRole("heading", { name: "Technical details" }),
     ).toBeVisible();
@@ -172,7 +175,7 @@ test("viewer reads shared settings without write controls or requests", async ({
         }),
     });
     const eic = details.locator("dl div").filter({
-        has: page.locator("dt").filter({ hasText: /^Registered plant$/ }),
+        has: page.locator("dt").filter({ hasText: /^EIC code$/ }),
     });
     await expect(eic.locator("dt + dd")).toHaveText("Not set");
     const inverter = page.locator("dl div").filter({
@@ -259,7 +262,7 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
             ]),
         }),
     );
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     const details = page.locator("section").filter({
         has: page.getByRole("heading", {
             name: "Teknik bilgiler",
@@ -267,15 +270,13 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
         }),
     });
     await expect(
-        details.locator("dl dt").filter({ hasText: /^Kayıtlı santral$/ }),
+        details.locator("dl dt").filter({ hasText: /^EIC kodu$/ }),
     ).toHaveCount(1);
     await expect(
         details
             .locator("dl div")
             .filter({
-                has: page
-                    .locator("dt")
-                    .filter({ hasText: /^Kayıtlı santral$/ }),
+                has: page.locator("dt").filter({ hasText: /^EIC kodu$/ }),
             })
             .locator("dt + dd"),
     ).toHaveText("40W000000001234A");

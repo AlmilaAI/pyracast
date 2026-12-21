@@ -16,7 +16,7 @@ type LayoutArray = Schemas["CapacityArrayOutput"];
 type LayoutStation = Schemas["CapacityStationOutput"];
 type LayoutRow = Schemas["CapacityRowOutput"];
 
-const settingsPath = "/app/w/1/plants/11/settings/";
+const settingsPath = "/app/w/1/plants/11/settings/?view=configuration";
 
 const emptyStorage: LayoutRow["storage"] = {
     present: null,
@@ -273,8 +273,8 @@ for (const language of ["en", "tr"] as const) {
 
         await expect(layout.locator(".capacity-layout-note")).toHaveText(
             tr
-                ? "Varsayılan diye işaretli değerler bizim tahminimizdir. Sizinkiler farklıysa Pyracast'e yazın: info@pyracast.app"
-                : "Values marked assumed are our estimates. If yours differ, write to Pyracast: info@pyracast.app",
+                ? "Varsayılan değerler farklıysa bize yazın: info@pyracast.app"
+                : "If an assumed value is wrong, write to us: info@pyracast.app",
         );
 
         const disclosure = layout.locator("details");

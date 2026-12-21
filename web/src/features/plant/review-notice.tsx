@@ -21,38 +21,42 @@ export function ReviewNotice({
     if (region.status === "approved" || region.status === "pending")
         return null;
     const rejected = region.status === "rejected";
+    const reason = region.review_reason;
     return (
         <Notice>
             <p>
                 {rejected
-                    ? t("rejectedNotice")
+                    ? canManage
+                        ? reason
+                            ? t("rejectedResubmitWithReason", { reason })
+                            : t("rejectedResubmit")
+                        : reason
+                          ? t("rejectedWithReason", { reason })
+                          : t("rejectedNotice")
                     : t("approvalStatus", { contact: contactEmail })}
             </p>
-            {region.review_reason && <p>{region.review_reason}</p>}
+            {!rejected && reason && <p>{reason}</p>}
             {rejected && canManage && (
-                <>
-                    <p>{t("resubmitHelp")}</p>
-                    <AsyncButton
-                        success={t("resubmitted")}
-                        onClick={async () => {
-                            await api.post(
-                                "/api/tenants/{tenant_id}/regions/{region_id}/resubmit/",
-                                {
-                                    path: {
-                                        tenant_id: scope.tenant_id,
-                                        region_id: scope.region_id,
-                                    },
-                                    body: {
-                                        expected_revision: region.revision,
-                                    },
+                <AsyncButton
+                    success={t("resubmitted")}
+                    onClick={async () => {
+                        await api.post(
+                            "/api/tenants/{tenant_id}/regions/{region_id}/resubmit/",
+                            {
+                                path: {
+                                    tenant_id: scope.tenant_id,
+                                    region_id: scope.region_id,
                                 },
-                            );
-                            await refresh.workspace(scope.tenant_id);
-                        }}
-                    >
-                        {t("resubmit")}
-                    </AsyncButton>
-                </>
+                                body: {
+                                    expected_revision: region.revision,
+                                },
+                            },
+                        );
+                        await refresh.workspace(scope.tenant_id);
+                    }}
+                >
+                    {t("resubmit")}
+                </AsyncButton>
             )}
         </Notice>
     );

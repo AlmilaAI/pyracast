@@ -512,33 +512,9 @@
             "none": "Kimse — tamamı tesiste tüketiliyor",
             "other": "Diğer"
         },
-        "SchemeKind": {
-            "market": "Serbest piyasa",
-            "yekdem": "YEKDEM",
-            "yeka": "YEKA",
-            "unlicensed_purchase": "Lisanssız ihtiyaç fazlası alımı",
-            "other": "Diğer"
-        },
         "GridLevel": {
             "transmission": "İletim (TEİAŞ)",
             "distribution": "Dağıtım"
-        },
-        "SubscriberGroup": {
-            "industrial": "Sanayi",
-            "public_private_services": "Kamu ve özel hizmetler (ticarethane)",
-            "agricultural": "Tarımsal faaliyetler",
-            "residential": "Mesken",
-            "lighting": "Aydınlatma",
-            "other": "Diğer"
-        },
-        "VoltageLevel": {
-            "low": "Alçak gerilim (AG)",
-            "medium": "Orta gerilim (OG)",
-            "high": "Yüksek gerilim (YG)"
-        },
-        "TariffTimeStructure": {
-            "single_rate": "Tek zamanlı",
-            "time_of_use": "Üç zamanlı"
         },
         "ValueSource": {
             "declared": "Beyan edildi",

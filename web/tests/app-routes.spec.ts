@@ -95,11 +95,13 @@ test("refresh and Back keep the production day and the plant sub-views", async (
     await expect(day).toHaveValue("2026-11-10");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
-        .getByRole("button", { name: "Forecast email", exact: true })
+        .getByRole("button", { name: "Technical details", exact: true })
         .click();
-    await expect(page).toHaveURL("/app/w/1/plants/11/settings/?view=reminders");
+    await expect(page).toHaveURL(
+        "/app/w/1/plants/11/settings/?view=configuration",
+    );
     await page.reload();
-    await current("Forecast email");
+    await current("Technical details");
 });
 
 test("the workspace lives in the address and survives a reload", async ({

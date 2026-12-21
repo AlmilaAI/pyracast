@@ -1094,11 +1094,14 @@ for (const direction of [
         await page
             .getByRole("button", { name: "Settings", exact: true })
             .click();
+        await page
+            .getByRole("button", { name: "Technical details", exact: true })
+            .click();
         const panel = page.locator("section.panel").filter({
-            has: page.getByRole("heading", { name: "Forecast interval" }),
+            has: page.getByRole("heading", { name: "Forecast period" }),
         });
         await panel
-            .getByLabel("Forecast interval")
+            .getByLabel("Forecast period")
             .selectOption(String(direction.to));
         await panel.getByRole("button", { name: "Save", exact: true }).click();
         await expect(panel.locator(".form-status")).toHaveText("Saved.");

@@ -332,7 +332,6 @@ function RecipientSection({
         (change) =>
             update((now) => ({ ...now, rows: change(now.rows ?? form.rows) })),
     );
-    const otherAddressesHintId = `${prefix}-other-addresses-hint`;
     const added = new Map(
         addresses.added.map((item) => [identity(item.address), item]),
     );
@@ -377,7 +376,7 @@ function RecipientSection({
             : visible && control.sent,
     );
     return (
-        <fieldset className="reminder-recipients">
+        <fieldset className={styles.fieldset}>
             <legend>{t("emailRecipients")}</legend>
             <CheckboxField
                 label={t("hideRecipients")}
@@ -450,13 +449,8 @@ function RecipientSection({
                     )}
                 </details>
             )}
-            <fieldset aria-describedby={otherAddressesHintId}>
-                <legend className="recipient-label">
-                    {t("otherAddresses")}
-                </legend>
-                <p className="fine" id={otherAddressesHintId}>
-                    {t("sharedAddressHint")}
-                </p>
+            <fieldset>
+                <legend>{t("otherAddresses")}</legend>
                 {form.rows.map((row, index) => {
                     const id = `${prefix}-${row.id}`;
                     const key = typedIdentity(row.text);
@@ -466,7 +460,7 @@ function RecipientSection({
                     const pending = visible && !!key && !item;
                     return (
                         <div className={styles.entry} key={row.id}>
-                            <div className="recipient-row">
+                            <div className={styles.row}>
                                 <label className="field" htmlFor={id}>
                                     {t("emailAddress", { index: index + 1 })}
                                     <input
@@ -614,9 +608,11 @@ export function ReminderEditor({
     }, [dropped]);
 
     const submit = async () => {
-        const submission = prepareReminderSubmission(answer, addresses, draft);
-        if (!submission) throw new DisplayError(t("invalidSendTime"));
-        const { body, draft: sent } = submission;
+        const { body, draft: sent } = prepareReminderSubmission(
+            answer,
+            addresses,
+            draft,
+        );
         desk.change((now) => ({
             ...now,
             draft: now.draft === draft ? sent : now.draft,

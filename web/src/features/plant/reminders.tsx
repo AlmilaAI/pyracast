@@ -1,6 +1,5 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { ScrollRegion } from "@/ui/scroll-region";
 import dynamic from "next/dynamic";
 import {
     useEffect,
@@ -12,7 +11,6 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { Region, RegionScope } from "@/lib/api";
-import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { useApiQuery, useRefresh } from "@/lib/api/query";
 import { Resource } from "@/ui/resource";
@@ -92,6 +90,7 @@ function ReminderView({ answer }: { answer: Answer }) {
 type ReminderProps = {
     scope: RegionScope;
     region: Region;
+    focusFallback?: RefObject<HTMLButtonElement | null>;
 };
 
 export function Reminders(props: ReminderProps) {
@@ -140,62 +139,45 @@ function DeliveryHistory({
         <details className="panel">
             <summary>{t("recentDeliveries")}</summary>
             {deliveries.length ? (
-                <ScrollRegion label={t("recentForecastEmailDeliveries")}>
-                    <table>
-                        <caption className="sr-only">
-                            {t("recentForecastEmailDeliveries")}
-                        </caption>
-                        <thead>
-                            <tr>
-                                <th>{t("scheduled")}</th>
-                                <th>{t("emailRecipients")}</th>
-                                <th>{t("status")}</th>
-                                <th>{t("collected")}</th>
-                                <th>{t("sent")}</th>
-                                <th>{t("details")}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {deliveries.map((row) => (
-                                <tr key={row.id}>
-                                    <td>{time(row.scheduled_for)}</td>
-                                    <td className="delivery-recipients">
-                                        <DeliveryRecipients
-                                            delivery={row}
-                                            addresses={addresses}
-                                        />
-                                    </td>
-                                    <td>
-                                        <StatusTag
-                                            group="NotificationDeliveryStatus"
-                                            value={row.status}
-                                        />
-                                        {row.forecast_status &&
-                                            row.forecast_status !==
-                                                "current" && (
-                                                <div className="fine">
-                                                    {label(
-                                                        "PreparedMessageKind",
-                                                        row.forecast_status,
-                                                    )}
-                                                </div>
-                                            )}
-                                    </td>
-                                    <td>{time(row.collected_at)}</td>
-                                    <td>{time(row.sent_at)}</td>
-                                    <td>
-                                        {row.last_error
-                                            ? label(
-                                                  "NotificationDeliveryError",
-                                                  row.last_error,
-                                              )
-                                            : MISSING}
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </ScrollRegion>
+                <ul className={styles.deliveries}>
+                    {deliveries.map((row) => (
+                        <li key={row.id}>
+                            <details>
+                                <summary>
+                                    <span>{time(row.scheduled_for)}</span>
+                                    <span aria-hidden="true"> · </span>
+                                    <StatusTag
+                                        group="NotificationDeliveryStatus"
+                                        value={row.status}
+                                    />
+                                </summary>
+                                <div>
+                                    <DeliveryRecipients
+                                        delivery={row}
+                                        addresses={addresses}
+                                    />
+                                </div>
+                            </details>
+                            {row.forecast_status &&
+                                row.forecast_status !== "current" && (
+                                    <p className="fine">
+                                        {label(
+                                            "PreparedMessageKind",
+                                            row.forecast_status,
+                                        )}
+                                    </p>
+                                )}
+                            {row.last_error && (
+                                <p className="fine">
+                                    {label(
+                                        "NotificationDeliveryError",
+                                        row.last_error,
+                                    )}
+                                </p>
+                            )}
+                        </li>
+                    ))}
+                </ul>
             ) : (
                 <p>{t("noDeliveriesYet")}</p>
             )}
@@ -230,14 +212,13 @@ function OutcomeLine({
     );
 }
 
-function ReminderSettings({ scope, region }: ReminderProps) {
+function ReminderSettings({ scope, region, focusFallback }: ReminderProps) {
     const t = useTranslations("Reminders");
     const headingId = useId();
     const resource = useApiQuery(PATH, { path: scope });
     const refresh = useRefresh();
     const { manage } = useWorkspaceCapabilities();
     const [panel, setPanel] = useState(START);
-    const heading = useRef<HTMLHeadingElement>(null);
     const line = useRef<HTMLParagraphElement>(null);
     const focused = useRef<EventTarget | null>(null);
     const answer = resource.data;
@@ -264,7 +245,7 @@ function ReminderSettings({ scope, region }: ReminderProps) {
             !focused.current.isConnected &&
             document.activeElement === document.body
         )
-            heading.current?.focus();
+            focusFallback?.current?.focus();
     });
     const desk: Desk = {
         panel,
@@ -311,21 +292,14 @@ function ReminderSettings({ scope, region }: ReminderProps) {
             }}
         >
             <section className="panel" aria-labelledby={headingId}>
-                <div className="section-heading">
-                    <div>
-                        <h2
-                            id={headingId}
-                            className={styles.focusable}
-                            tabIndex={-1}
-                            ref={heading}
-                        >
-                            {t("emailReminders")}
-                        </h2>
-                    </div>
-                    {answer && (
+                <h2 id={headingId} className="sr-only">
+                    {t("emailReminders")}
+                </h2>
+                {answer && (
+                    <div className={styles.stateRow}>
                         <StatusTag group="ReminderState" value={answer.state} />
-                    )}
-                </div>
+                    </div>
+                )}
                 <div aria-live="polite">
                     <OutcomeLine
                         outcome={panel.outcome}

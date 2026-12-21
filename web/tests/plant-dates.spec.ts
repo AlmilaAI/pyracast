@@ -291,7 +291,7 @@ for (const language of ["en", "tr"] as const) {
 
 const codeTexts = {
     en: {
-        label: "Market (EIC) code",
+        label: "EIC code",
         hint: "Needed for meter readings; if you do not have it, add it later in Settings → Technical details.",
         length: "Enter 16 characters.",
         mistyped:
@@ -300,7 +300,7 @@ const codeTexts = {
             "This code does not start with 40W. Compare it with the code in your plant's market registration.",
     },
     tr: {
-        label: "Piyasa (EIC) kodu",
+        label: "EIC kodu",
         hint: "Sayaç verileri için gerekir; elinizde yoksa sonra Ayarlar → Teknik bilgiler bölümünden ekleyebilirsiniz.",
         length: "16 karakter girin.",
         mistyped:

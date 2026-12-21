@@ -178,14 +178,13 @@ for (const role of ["admin", "viewer"] as const) {
                 language === "en"
                     ? "Forecast email history"
                     : "Tahmin e-postası geçmişi";
-            await page
-                .getByText(history, { exact: true })
-                .filter({ visible: true })
-                .click();
-            const rows = page
-                .getByRole("table", { name: history })
-                .getByRole("row");
-            const savedRow = rows.nth(1);
+            const historyPanel = page.locator("details.panel", {
+                has: page.locator("summary", { hasText: history }),
+            });
+            await historyPanel.locator("> summary").click();
+            const items = historyPanel.locator("ul > li");
+            const savedRow = items.nth(0);
+            const currentRow = items.nth(1);
             const sentence =
                 language === "en"
                     ? "Newer forecast data was not available."
@@ -194,15 +193,17 @@ for (const role of ["admin", "viewer"] as const) {
             await expect(
                 savedRow.getByText(sentence, { exact: true }),
             ).toHaveCount(1);
-            await expect(savedRow.getByRole("cell").nth(2)).toContainText(
-                sentence,
+            await expect(savedRow.locator("details > summary")).toContainText(
+                language === "en" ? "1 Jan 2026, 08:00" : "1 Ocak 2026, 08:00",
             );
-            await expect(savedRow.getByRole("cell").nth(3)).toHaveText(
-                language === "en" ? "1 Jan 2026, 07:50" : "1 Ocak 2026, 07:50",
-            );
-            await expect(rows.nth(2).getByRole("cell").nth(2)).toHaveText(
+            await expect(savedRow.locator("details > summary")).toContainText(
                 language === "en" ? "Sent" : "Gönderildi",
             );
+            await expect(savedRow).not.toContainText("07:50");
+            await expect(currentRow.locator("details > summary")).toContainText(
+                language === "en" ? "Sent" : "Gönderildi",
+            );
+            await expect(currentRow).not.toContainText(sentence);
         });
     }
 }
@@ -471,16 +472,13 @@ for (const role of ["admin", "viewer"] as const) {
                 `/app/w/1/plants/${region.id}/settings/?view=reminders`,
             );
             const text = RESTORED[language];
-            await page
-                .getByText(text.history, { exact: true })
-                .filter({ visible: true })
-                .click();
-            const row = page
-                .getByRole("table", { name: text.history })
-                .getByRole("row")
-                .nth(1);
-
+            const historyPanel = page.locator("details.panel", {
+                has: page.locator("summary", { hasText: text.history }),
+            });
+            await historyPanel.locator("> summary").click();
+            const row = historyPanel.locator("ul > li").nth(0);
             await expect(row).toContainText(text.reason);
+            await row.locator("details > summary").click();
             await expect(row).toContainText(text.recipients);
             await expect(row).not.toContainText(user.email);
         });

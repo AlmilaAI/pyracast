@@ -18,12 +18,36 @@
     font-weight: 600;
 }
 .summary dd,
-.summary ul {
+.summary ul,
+.deliveries details {
     margin: 0;
+}
+.summary ul,
+.deliveries {
+    padding: 0;
+    list-style: none;
 }
 .summary ul {
     display: grid;
     gap: var(--space-2);
-    padding: 0;
-    list-style: none;
+}
+.stateRow {
+    margin-bottom: var(--space-3);
+}
+.deliveries {
+    margin: var(--space-1) 0 0;
+}
+.deliveries > li:first-child details {
+    border-top: 0;
+}
+.deliveries summary {
+    font-weight: 500;
+}
+.deliveries details > div {
+    margin: var(--space-1) 0 var(--space-2) var(--space-4);
+    overflow-wrap: anywhere;
+    font-size: 14px;
+}
+.deliveries p {
+    margin: 0 0 var(--space-2);
 }
