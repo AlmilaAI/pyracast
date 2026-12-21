@@ -422,7 +422,6 @@ for (const language of ["en", "tr"] as const) {
         const hintText = tr
             ? "Bu değeri değiştirirseniz istasyonların AC değerleri silinir."
             : "Saving a different value clears the stations' AC values.";
-        const equivalentText = tr ? "= 2.500\u00a0kW AC" : "= 2,500\u00a0kW AC";
 
         const withAcRow: LayoutRow = {
             entry: 1,
@@ -461,9 +460,7 @@ for (const language of ["en", "tr"] as const) {
                 : "Inverter capacity (MW AC, optional)",
             { exact: true },
         );
-        await expect(acInput).toHaveAccessibleDescription(
-            `${hintText} ${equivalentText}`,
-        );
+        await expect(acInput).toHaveAccessibleDescription(hintText);
 
         await capacity.getByRole("button", { name: /MWp/ }).click();
         const stationInput = capacity.getByLabel(
@@ -505,7 +502,7 @@ for (const language of ["en", "tr"] as const) {
         await page.goto(settingsPath);
 
         await expect(capacity.locator(".capacity-layout")).toBeVisible();
-        await expect(acInput).toHaveAccessibleDescription(equivalentText);
+        await expect(acInput).toHaveAccessibleDescription("");
         await capacity.getByRole("button", { name: /MWp/ }).click();
         await expect(stationInput).toHaveAccessibleDescription("");
     });

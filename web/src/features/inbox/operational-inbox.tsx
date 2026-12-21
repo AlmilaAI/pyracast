@@ -389,8 +389,22 @@ function InboxPage({
                                 </time>
                             </p>
                             <Triage item={item} />
+                            {isOpen && (
+                                <RequestDetail
+                                    key={item.id}
+                                    id={item.id}
+                                    tenantId={tenantId}
+                                    heading="h3"
+                                    focusHeading={focusDetail}
+                                    onChanged={onChanged}
+                                />
+                            )}
                             <button
-                                className="button secondary"
+                                className={
+                                    isOpen
+                                        ? "button secondary inbox-close"
+                                        : "button secondary"
+                                }
                                 aria-expanded={isOpen}
                                 aria-controls={`request-${item.id}`}
                                 onClick={() =>
@@ -407,16 +421,6 @@ function InboxPage({
                             >
                                 {isOpen ? t("close") : t("details")}
                             </button>
-                            {isOpen && (
-                                <RequestDetail
-                                    key={item.id}
-                                    id={item.id}
-                                    tenantId={tenantId}
-                                    heading="h3"
-                                    focusHeading={focusDetail}
-                                    onChanged={onChanged}
-                                />
-                            )}
                         </article>
                     );
                 })}
@@ -865,6 +869,7 @@ function RequestDetail({
                             <ActionForm
                                 permitted={!pending}
                                 submit={t("reject")}
+                                variant="secondary"
                                 unsaved={rejection !== ""}
                                 attempt={
                                     lost?.action === "reject"

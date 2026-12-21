@@ -35,7 +35,6 @@ import { sameDisplayUnits, usePlantUnits } from "@/ui/plant-units";
 import {
     ThousandsDotWarning,
     thousandsDotText,
-    useEquivalentHint,
 } from "@/ui/thousands-dot-warning";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -477,18 +476,6 @@ function TechnicalDetails({
                   confirmed: null,
                   dotIssue: null,
               };
-    const invDotPending = ambiguousThousandsDot(
-        invState.text,
-        inputUnits.scale,
-        initialInverter,
-        invState.confirmed,
-        locale,
-    );
-    const invEquivalent = useEquivalentHint(
-        decimalValue(invState.text),
-        inputUnits.ac_power,
-        invDotPending !== null,
-    );
     const acTargetRow =
         plant.capacity.rows.find((row) => row.state === "current") ??
         plant.capacity.rows[0];
@@ -626,10 +613,7 @@ function TechnicalDetails({
                         hint={
                             stationAcWarning
                                 ? labels("stationAcClearedHint")
-                                : invEquivalent
-                        }
-                        secondaryHint={
-                            stationAcWarning ? invEquivalent : undefined
+                                : undefined
                         }
                         onChange={(event) => {
                             const control = event.currentTarget;

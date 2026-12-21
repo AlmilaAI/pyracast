@@ -3414,7 +3414,8 @@ details details {
 .incident-proposal-values dd {
     margin: var(--space-1) 0 0;
 }
-.inbox-detail > .button {
+.inbox-detail > .button,
+.inbox-close {
     margin-top: var(--space-4);
 }
 .inbox-decisions {
