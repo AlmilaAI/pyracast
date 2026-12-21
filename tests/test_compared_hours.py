@@ -204,6 +204,7 @@ def test_rounding_helpers_respect_custom_display_quantum() -> None:
 
     from pyracast.plants.compared_hours import (
         ComparedHour,
+        _forecast,
         rounded_mean,
         rounded_mwh,
         rounded_sum,
@@ -214,6 +215,8 @@ def test_rounding_helpers_respect_custom_display_quantum() -> None:
     assert rounded_mwh(0.4564, quantum=kwh_quantum) == 0.456
     assert rounded_mwh(0.4565, quantum=kwh_quantum) == 0.457
     assert rounded_mwh(0.02435, quantum=tenth_kwh_quantum) == 0.0244
+    assert _forecast(10**310) is None
+    assert _forecast(float("inf")) is None
     assert rounded_mean([0.001, 0.002], quantum=kwh_quantum) == 0.002
     assert rounded_sum([0.001, 0.002, 0.003], quantum=kwh_quantum) == 0.006
     hour = ComparedHour(_at(9), _at(10), 0.456, 0.452, False)

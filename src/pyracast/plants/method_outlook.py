@@ -268,7 +268,10 @@ def method_outlook(
 ) -> dict[str, Any]:
     require_resolution(resolution_minutes)
     if issue is None:
-        return missing_forecast(plant, target_date, now)
+        missing = missing_forecast(plant, target_date, now)
+        if selection is not None and selection.options:
+            missing["selection"] = selection
+        return missing
     extra_flags: list[str] = []
     if past:
         extra_flags.append("archived_forecast")

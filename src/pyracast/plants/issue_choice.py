@@ -23,6 +23,7 @@ from pyracast.forecasts.selection import (
     live_selection,
     manual_selection,
     timed_selection,
+    update_time,
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import actual_interval_decimal, common_interval_minutes
@@ -166,6 +167,22 @@ def scored_day_actuals(
     return actuals
 
 
+def eligible_selection_pool(
+    pool: tuple[ForecastOption, ...],
+    *,
+    day: Day,
+    forecast_id: int | None,
+    at: time | None,
+    zone: tzinfo,
+) -> tuple[ForecastOption, ...]:
+    """Candidates that may compete for `day`, `forecast_id`, and `at`."""
+    if day != "past" or forecast_id is not None:
+        return pool
+    if at is not None:
+        return tuple(option for option in pool if update_time(option, zone) == at)
+    return tuple(option for option in pool if option.day_ahead)
+
+
 def day_selection_resolution(
     plant_interval_minutes: int,
     production: NativeProductionDay | None,
@@ -206,7 +223,6 @@ def choose(
     scored_actuals: IntervalEnergies | None,
     at: time | None,
     zone: tzinfo,
-    plan_day: bool = False,
 ) -> ForecastSelection:
     if forecast_id is not None:
         return _chosen_forecast(options, forecast_id)
@@ -216,7 +232,7 @@ def choose(
         return live_selection(options, options[:1])
     if mode == "best":
         return best_selection(options, scored_actuals)
-    return automatic_selection(options, scored_actuals, allow_non_day_ahead_fallback=not plan_day)
+    return automatic_selection(options, scored_actuals)
 
 
 def _regime_rows_for_plant(
@@ -245,6 +261,7 @@ def _select_past_and_live_days(
     | Callable[[], Collection[tuple[datetime, datetime, str]]],
     has_incidents_out: list[bool] | None,
     retrospective_only: bool,
+    retrospective_rows_out: dict[int, MethodIssue] | None = None,
 ) -> tuple[dict[date, ForecastSelection], dict[date, int | None]]:
     zone_name = plant.region.timezone
     zone = ZoneInfo(zone_name)
@@ -291,17 +308,23 @@ def _select_past_and_live_days(
         extra_pending_calls=extra_pending_calls,
         has_incidents_expr=has_incident_revisions(plant.pk, now),
         has_incidents_out=has_incidents,
+        retrospective_rows_out=retrospective_rows_out,
     )
     if has_incidents_out is not None and has_incidents:
         has_incidents_out.append(has_incidents[0])
 
     def selection_pool(target: date) -> tuple[ForecastOption, ...]:
         all_opts = available.get(target, ())
-        if target >= today or forecast_id is not None or target not in plan_days:
-            return all_opts
-        if at is not None and at >= PLAN_SUBMISSION_TIME:
-            return all_opts
-        return pre_deadline.get(target, ())
+        use_all = (
+            target >= today
+            or forecast_id is not None
+            or target not in plan_days
+            or (at is not None and at >= PLAN_SUBMISSION_TIME)
+        )
+        base = all_opts if use_all else pre_deadline.get(target, ())
+        return eligible_selection_pool(
+            base, day=day_of(target, today), forecast_id=forecast_id, at=at, zone=zone
+        )
 
     scoring_days = [
         day
@@ -391,7 +414,6 @@ def _select_past_and_live_days(
                 scored_actuals=scored_actuals,
                 at=None,
                 zone=zone,
-                plan_day=plan_day,
             )
             selection = ForecastSelection(picked.mode, picked.rule, picked.forecast_id, all_opts)
         else:
@@ -403,7 +425,6 @@ def _select_past_and_live_days(
                 scored_actuals=None,
                 at=at,
                 zone=zone,
-                plan_day=plan_day,
             )
             selection = ForecastSelection(picked.mode, picked.rule, picked.forecast_id, all_opts)
         selected[target] = selection
@@ -485,6 +506,7 @@ def chosen_retrospective_day(
     today = plant_today(plant, now)
     if target_date >= today:
         return None
+    retrospective_rows: dict[int, MethodIssue] = {}
     selected, _ = _select_past_and_live_days(
         plant,
         [target_date],
@@ -500,8 +522,9 @@ def chosen_retrospective_day(
         extra_pending_calls=(),
         has_incidents_out=None,
         retrospective_only=True,
+        retrospective_rows_out=retrospective_rows,
     )
     selection = selected.get(target_date)
     if selection is None or selection.forecast_id is None:
         return None
-    return issues_by_id(plant.pk, {selection.forecast_id}).get(selection.forecast_id)
+    return retrospective_rows.get(selection.forecast_id)

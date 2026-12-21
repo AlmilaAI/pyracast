@@ -115,9 +115,15 @@ def test_both_morning_emails_and_customer_reads_agree_on_the_issued_day(
 
     monkeypatch.setattr(timezone, "now", lambda: clock(1, 10))
     (comparison,) = series_reads.compare(offset, offset)
-    assert datetime.fromisoformat(comparison["issue"]["slot_at"]) == today.slot_at
-    assert comparison["status"] == "matched"
-    assert comparison["predicted_energy_mwh"] == expected_total
-    assert comparison["error_mwh"] == (
-        comparison["predicted_energy_mwh"] - comparison["measured_energy_mwh"]
+    assert datetime.fromisoformat(comparison["forecast_slot_at"]) == today.slot_at
+    assert comparison["reason"] is None
+    assert comparison["compared_intervals"] == len(comparison["hours"]) > 0
+    expected_by_start = dict(expected)
+    for row in comparison["hours"]:
+        assert row["forecast_energy_mwh"] == expected_by_start[datetime.fromisoformat(row["start"])]
+    assert comparison["forecast_error_total_mwh"] == pytest.approx(
+        sum(
+            abs(row["forecast_energy_mwh"] - row["actual_energy_mwh"])
+            for row in comparison["hours"]
+        )
     )

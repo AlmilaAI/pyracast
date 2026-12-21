@@ -55,20 +55,19 @@ def day_total(result: Mapping[str, Any]) -> float | None:
     return float(energy) if shown and energy is not None else None
 
 
-def is_day_ahead(fetched_at: datetime, previous_sunrise: datetime, *, by_approval: bool) -> bool:
-    return not by_approval and fetched_at >= previous_sunrise
+def is_day_ahead(slot_at: datetime | None, target_date: date, zone: tzinfo) -> bool:
+    if slot_at is None:
+        return False
+    return slot_at.astimezone(zone).date() >= target_date - timedelta(days=1)
 
 
 def automatic_selection(
     options: tuple[ForecastOption, ...],
     scored_actuals: IntervalEnergies | None,
-    *,
-    allow_non_day_ahead_fallback: bool = True,
 ) -> ForecastSelection:
     eligible = tuple(option for option in options if option.day_ahead)
     if not eligible:
-        shown = _newest(options) if allow_non_day_ahead_fallback else None
-        return _selection("auto", options, "latest", shown)
+        return _selection("auto", options, "latest", None)
     if not scored_actuals:
         return _selection("auto", options, "latest", _newest(eligible))
     rule, closest = _closest(eligible, scored_actuals)
@@ -78,10 +77,12 @@ def automatic_selection(
 def best_selection(
     options: tuple[ForecastOption, ...], scored_actuals: IntervalEnergies | None
 ) -> ForecastSelection:
-    """A past day's best forecast: every saved option competes; ties break to newest."""
+    eligible = tuple(option for option in options if option.day_ahead)
+    if not eligible:
+        return _selection("best", options, "latest", None)
     if not scored_actuals:
-        return _selection("best", options, "latest", _newest(options))
-    rule, closest = _closest(options, scored_actuals)
+        return _selection("best", options, "latest", _newest(eligible))
+    rule, closest = _closest(eligible, scored_actuals)
     return _selection("best", options, rule, closest)
 
 

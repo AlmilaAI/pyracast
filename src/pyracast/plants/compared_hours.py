@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, localcontext
 from itertools import pairwise
 from math import fsum, isfinite
-from typing import TYPE_CHECKING, Any, overload
+from typing import TYPE_CHECKING, Any
 
 from pyracast.energy import ENERGY_ROUNDING
 from pyracast.plants.intervals import require_forecast_interval, tile_exact
@@ -60,24 +60,27 @@ def _is_large(value: float | Decimal) -> bool:
     return abs(value) >= _LARGE_DECIMAL if isinstance(value, Decimal) else abs(value) >= 1e15
 
 
-@overload
-def rounded_mwh(value: float | Decimal, *, quantum: Decimal = _HUNDREDTH) -> float: ...
-
-
-@overload
-def rounded_mwh(value: None, *, quantum: Decimal = _HUNDREDTH) -> None: ...
-
-
 def rounded_mwh(value: float | Decimal | None, *, quantum: Decimal = _HUNDREDTH) -> float | None:
     if value is None:
         return None
-    if not isinstance(value, Decimal):
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            return None
+        if abs(value) >= _LARGE_DECIMAL:
+            out = float(value)
+            return out if isfinite(out) else None
+        numeric = value
+    else:
+        if not isfinite(value):
+            return None
         if abs(value) >= 1e15:
-            return value
-        value = Decimal(repr(value))
-    elif abs(value) >= _LARGE_DECIMAL:
-        return float(value)
-    rounded = value.quantize(quantum, rounding=ENERGY_ROUNDING)
+            return float(value)
+        numeric = Decimal(repr(value))
+    exponent = quantum.as_tuple().exponent
+    places = -exponent if isinstance(exponent, int) and exponent < 0 else 0
+    with localcontext() as context:
+        context.prec = max(context.prec, 20 + places)
+        rounded = numeric.quantize(quantum, rounding=ENERGY_ROUNDING)
     return float(rounded) if rounded else 0.0
 
 
@@ -154,8 +157,12 @@ def _actual(
 
 
 def _forecast(value: object) -> float | None:
-    if isinstance(value, int | float) and not isinstance(value, bool) and isfinite(value):
-        return float(value)
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        try:
+            numeric = float(value)
+        except OverflowError:
+            return None
+        return numeric if isfinite(numeric) else None
     return None
 
 

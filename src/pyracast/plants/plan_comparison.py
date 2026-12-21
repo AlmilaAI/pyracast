@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Literal, get_args
 
 from pyracast.energy import ENERGY_ROUNDING
@@ -14,8 +14,17 @@ COMPARISON_SIDES: tuple[str, ...] = get_args(ComparisonSide.__value__)
 PLAN_COMPARISON_STATES: tuple[str, ...] = get_args(PlanComparisonState.__value__)
 
 
+_LARGE_DECIMAL = Decimal("1e15")
+
+
 def rounded_decimal(value: Decimal, *, quantum: Decimal) -> Decimal:
-    rounded = value.quantize(quantum, rounding=ENERGY_ROUNDING)
+    if not value.is_finite() or abs(value) >= _LARGE_DECIMAL:
+        return value
+    exponent = quantum.as_tuple().exponent
+    places = -exponent if isinstance(exponent, int) and exponent < 0 else 0
+    with localcontext() as context:
+        context.prec = max(context.prec, 20 + places)
+        rounded = value.quantize(quantum, rounding=ENERGY_ROUNDING)
     return rounded if rounded else Decimal(0).quantize(quantum)
 
 

@@ -2,6 +2,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
+from math import isfinite
 from typing import cast
 from zoneinfo import ZoneInfo
 
@@ -103,6 +104,13 @@ def _coverage_label(data: ComparisonResult, *, is_quarter: bool) -> str:
     return label
 
 
+def _finite_scaled(units: DisplayUnits, value: Decimal | None) -> Decimal | None:
+    scaled = units.scale_decimal_mwh(value)
+    if scaled is None or not scaled.is_finite() or not isfinite(float(scaled)):
+        return None
+    return scaled
+
+
 def _summary_rows(
     data: ComparisonResult, units: DisplayUnits, *, is_quarter: bool
 ) -> tuple[tuple[str, Decimal | str | None, str], ...]:
@@ -120,12 +128,12 @@ def _summary_rows(
         (_("Coverage"), _coverage_label(data, is_quarter=is_quarter), ""),
         (
             _("Pyracast \u2014 Total (%(unit)s)") % energy_unit,
-            units.scale_decimal_mwh(data.forecast_error_total_mwh),
+            _finite_scaled(units, data.forecast_error_total_mwh),
             summary_format,
         ),
         (
             _("Pyracast \u2014 Average (%(unit)s)") % energy_unit,
-            units.scale_decimal_mwh(data.forecast_error_average_mwh),
+            _finite_scaled(units, data.forecast_error_average_mwh),
             summary_format,
         ),
     ]
@@ -135,8 +143,8 @@ def _summary_rows(
             plan_average: Decimal | str | None = _("After 15:30")
             plan_format = ""
         elif data.plan_state == "paired":
-            plan_total = units.scale_decimal_mwh(data.plan_error_total_mwh)
-            plan_average = units.scale_decimal_mwh(data.plan_error_average_mwh)
+            plan_total = _finite_scaled(units, data.plan_error_total_mwh)
+            plan_average = _finite_scaled(units, data.plan_error_average_mwh)
             plan_format = summary_format
         else:
             plan_total = None
@@ -202,16 +210,15 @@ def _day_columns(
 def _day_rows(
     data: ComparisonResult, zone: ZoneInfo, units: DisplayUnits, *, show_plan_columns: bool
 ) -> Iterator[tuple[Value, ...]]:
-    scale = units.scale_decimal_mwh
     for day in data.days:
         plan_cell: tuple[Value, ...] = (
-            (scale(day.plan_error_total_mwh),) if show_plan_columns else ()
+            (_finite_scaled(units, day.plan_error_total_mwh),) if show_plan_columns else ()
         )
         yield (
             day.date,
             _forecast_time(day, zone),
             day.compared_intervals,
-            scale(day.forecast_error_total_mwh),
+            _finite_scaled(units, day.forecast_error_total_mwh),
             *plan_cell,
             _("Yes") if day.provisional_production != "none" else None,
             _reason_label(day.reason),
@@ -245,7 +252,6 @@ def _interval_columns(units: DisplayUnits, *, show_plan_columns: bool) -> tuple[
 def _interval_rows(
     data: ComparisonResult, zone: ZoneInfo, units: DisplayUnits, *, show_plan_columns: bool
 ) -> Iterator[tuple[Value, ...]]:
-    scale = units.scale_decimal_mwh
     for day in data.days:
         slot = _forecast_time(day, zone)
         for hour in day.hours:
@@ -254,8 +260,8 @@ def _interval_rows(
             crosses_transition = start.utcoffset() != end.utcoffset()
             plan_cells: tuple[Value, ...] = (
                 (
-                    scale(hour.planned_energy_mwh),
-                    scale(hour.plan_error_mwh) if hour.scored else None,
+                    _finite_scaled(units, hour.planned_energy_mwh),
+                    _finite_scaled(units, hour.plan_error_mwh) if hour.scored else None,
                 )
                 if show_plan_columns
                 else ()
@@ -263,9 +269,9 @@ def _interval_rows(
             yield (
                 _moment_cell(start, show_offset=crosses_transition),
                 _moment_cell(end, show_offset=crosses_transition),
-                scale(hour.actual_energy_mwh),
-                scale(hour.forecast_energy_mwh),
-                scale(hour.forecast_error_mwh) if hour.scored else None,
+                _finite_scaled(units, hour.actual_energy_mwh),
+                _finite_scaled(units, hour.forecast_energy_mwh),
+                _finite_scaled(units, hour.forecast_error_mwh) if hour.scored else None,
                 *plan_cells,
                 _("Yes") if hour.outage else None,
                 _("Yes") if hour.provisional_production else None,

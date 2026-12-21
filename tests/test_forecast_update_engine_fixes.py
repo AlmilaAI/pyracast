@@ -187,7 +187,12 @@ def test_return_to_earlier_state_appends_third_version_across_forecast_and_compa
         f"{base}/performance/",
         {"start_date": FIRST.isoformat(), "end_date": FIRST.isoformat()},
     ).json()
-    assert comp["days"][0]["predicted_energy_mwh"] == pytest.approx(180.0)
+    assert comp["days"][0]["reason"] is None
+    assert sum(
+        h["forecast_energy_mwh"]
+        for h in comp["days"][0]["hours"]
+        if h["forecast_energy_mwh"] is not None
+    ) == pytest.approx(180.0)
 
 
 def test_settled_refusal_survives_unrelated_edit_and_keys_by_day_fingerprint(

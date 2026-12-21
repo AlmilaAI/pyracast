@@ -46,15 +46,15 @@ from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_f
 from pyracast.plants.issue_choice import (
     choose,
     day_selection_resolution,
+    eligible_selection_pool,
     options_at_resolution,
     scored_day_actuals,
 )
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
     issue_options,
-    versions_by_id,
 )
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.models import MethodIssueVersion, Plant, PlantConfiguration
 from pyracast.plants.plan_comparison import (
     ComparisonSide,
     PlanComparisonState,
@@ -342,9 +342,9 @@ def production_comparison(
             else ()
         )
         has_incidents: list[bool] = []
-        has_live: list[bool] = []
         pre_deadline: dict[date, tuple[ForecastOption, ...]] = {}
         quarter_intervals: dict[tuple[int, int | None], IntervalEnergies] = {}
+        versions: dict[int, MethodIssueVersion] = {}
         available = issue_options(
             plant.pk,
             all_dates,
@@ -358,10 +358,10 @@ def production_comparison(
             extra_pending_calls=lazy_pending,
             has_incidents_expr=has_incident_revisions(plant.pk, now),
             has_incidents_out=has_incidents,
-            has_live_out=has_live,
+            versions_out=versions,
         )
         overlays_by_day: dict[date, tuple[IncidentEvidence, ...]] = {}
-        if production.days and has_live and has_live[0] and has_incidents and has_incidents[0]:
+        if production.days and has_incidents and has_incidents[0]:
             range_start, _ = local_day_bounds(production.days[0].date, zone_name)
             _, range_end = local_day_bounds(production.days[-1].date, zone_name)
             all_overlays = overlay_records(plant.pk, range_start, range_end, now)
@@ -384,7 +384,10 @@ def production_comparison(
         all_opts = available.get(day, ())
         plan_day = day in plan_days
         linked_day = day in linked_days
-        pool = pre_deadline.get(day, ()) if (plan_day and not is_late_request) else all_opts
+        raw_pool = pre_deadline.get(day, ()) if (plan_day and not is_late_request) else all_opts
+        pool = eligible_selection_pool(
+            raw_pool, day="past", forecast_id=None, at=forecast_time, zone=zone
+        )
         pools_by_day[day] = pool
         excluded_spans = tuple((row.starts_at, row.ends_at) for row in overlays_by_day.get(day, ()))
         sel_res = day_selection_resolution(
@@ -400,7 +403,6 @@ def production_comparison(
                 scored_actuals=None,
                 at=forecast_time,
                 zone=zone,
-                plan_day=plan_day,
             ).forecast_id
         else:
             scored_actuals = scored_day_actuals(
@@ -419,7 +421,6 @@ def production_comparison(
                 scored_actuals=scored_actuals,
                 at=None,
                 zone=zone,
-                plan_day=plan_day,
             ).forecast_id
         if picked_id is not None:
             selected_options[day] = next(opt for opt in pool if opt.forecast_id == picked_id)
@@ -429,8 +430,6 @@ def production_comparison(
         {opt.forecast_id for opt in selected_options.values()},
         with_overlay_fields=bool(overlays_by_day),
     )
-    ver_ids = {opt.version_id for opt in selected_options.values() if opt.version_id is not None}
-    versions = versions_by_id(plant.pk, ver_ids) if ver_ids else {}
     figures: dict[date, Figure] = {
         day: comparison_figure(
             issues[opt.forecast_id],
@@ -985,7 +984,7 @@ def _uncompared_reason(
                 return DayReason.NO_FORECAST_BEFORE_1530
             return DayReason.NO_FORECAST_AT_TIME
         return DayReason.INVALID_FORECAST_DATA
-    if not all_opts:
+    if not any(opt.day_ahead for opt in all_opts):
         return DayReason.FORECAST_NOT_AVAILABLE
     if plan_day and not pool:
         return DayReason.NO_FORECAST_BEFORE_1530

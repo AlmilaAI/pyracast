@@ -498,7 +498,7 @@ def test_automatic_comparison_scores_the_closest_day_ahead_forecast(
         (None, 21, 40, 1),
         (20, 20, 20.000000001, 1),
         (0, 1, 40, 0),
-        (20, None, None, 2),
+        (20, None, None, None),
         (20, None, 55, 1),
     ],
     ids=["older-closer", "no-meter", "watt-hour-tie", "zero-meter", "older-only", "one-day-ahead"],
@@ -508,12 +508,12 @@ def test_automatic_comparison_scores_the_forecast_shown_for_the_day(
     measured: float | None,
     older: float | None,
     newer: float | None,
-    expected: int,
+    expected: int | None,
 ) -> None:
     read = series_reads
     if measured is not None:
         _meter_daylight(read, -1, measured)
-    totals = (older, newer, 22 if expected == 2 else 0)
+    totals = (older, newer, 22 if expected is None else 0)
     slots = (_slot(-2, 8), _slot(-2, 9), _slot(-3, 9))
     for slot, total, delay in zip(slots, totals, (67, 0, 0), strict=True):
         if total is not None:
@@ -522,6 +522,14 @@ def test_automatic_comparison_scores_the_forecast_shown_for_the_day(
     [compared] = read.compare(-1, -1)
     forecast = read.forecast(-1)["issue"]
     saved_day = days_by_date(read)[local_day(-1).isoformat()]
+    if expected is None:
+        assert forecast is None
+        assert saved_day["issue"] is None
+        assert compared["forecast_slot_at"] is None
+        assert compared["reason"] == "forecast_not_available"
+        assert compared["compared_intervals"] == 0
+        assert compared["forecast_error_total_mwh"] is None
+        return
     total = totals[expected]
     assert total is not None
     assert datetime.fromisoformat(forecast["slot_at"]) == slots[expected]
@@ -619,16 +627,23 @@ def test_automatic_comparison_scores_the_closest_estimate_and_matches_forecast_r
     )
 
 
-def test_automatic_comparison_scores_the_same_older_fallback_as_the_forecast_read(
+def test_automatic_comparison_and_forecast_do_not_fall_back_to_older_forecast(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
     _meter_day(read, -1, 20)
     older = _issue(read, -1, _slot(-3, 9), 22)
     [compared] = read.compare(-1, -1)
-    assert datetime.fromisoformat(compared["forecast_slot_at"]) == older.slot_at
+    assert compared["forecast_slot_at"] is None
+    assert compared["reason"] == "forecast_not_available"
+    assert compared["compared_intervals"] == 0
     forecast = read.forecast(-1)
-    assert datetime.fromisoformat(forecast["issue"]["slot_at"]) == older.slot_at
+    assert forecast["issue"] is None
+    assert forecast["result"] is None
+    assert forecast["selection"]["forecast_id"] is None
+    assert [opt["forecast_id"] for opt in forecast["selection"]["options"]] == [older.pk]
+    manual = read.forecast(-1, forecast_id=older.pk)
+    assert datetime.fromisoformat(manual["issue"]["slot_at"]) == older.slot_at
 
 
 def test_a_day_without_production_does_not_count_in_comparison(series_reads: SeriesReads) -> None:

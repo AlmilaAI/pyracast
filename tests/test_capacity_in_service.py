@@ -324,7 +324,8 @@ def test_a_late_entry_applies_from_the_faults_first_day_like_one_entered_that_da
     earlier, _ = released_morning(late, monkeypatch, settings, day_ahead)
     monkeypatch.setattr(timezone, "now", lambda: MORNING - 2 * MINUTE)
     scored = comparison(late, scored_day)
-    assert [day["status"] for day in scored] == ["matched"]
+    assert [day["reason"] for day in scored] == [None]
+    assert all(day["compared_intervals"] > 0 for day in scored)
     issued_before = frozen(late, earlier)
     record_outage(late, monkeypatch, MORNING - MINUTE, **outage)
     late_issues, (entered_late, *_) = released_morning(late, monkeypatch, settings, MORNING)
