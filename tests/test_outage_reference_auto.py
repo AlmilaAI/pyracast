@@ -20,6 +20,7 @@ from pyracast.incidents.detection_state import (
     OutageReferenceDecision,
     OutageReferenceSource,
     OutageReferenceUnresolvedReason,
+    detection_status,
 )
 from pyracast.incidents.models import OutageCandidate
 from pyracast.incidents.operations import create_incident
@@ -1766,7 +1767,8 @@ def test_capacity_edit_changing_reference_models_or_fixing_unsupported_invalidat
     assert page["data_status"] == DetectionDataStatus.REFERENCE_UNVERIFIED
     assert page["results"] == []
     assert page["processed_through"] is None
-    assert page["last_usable_at"] is None
+    assert "last_usable_at" not in page
+    assert detection_status(decided.plant)["last_usable_at"] is None
     confirm_response = decided.client.post(
         f"{decided.candidates_url}{candidate.pk}/confirm/",
         {
@@ -2176,7 +2178,8 @@ def test_unsupported_configuration_across_scope_change_resets_detector_and_bound
     page = _candidates_response(harness.client, harness.candidates_url)
     assert page["data_status"] == DetectionDataStatus.UNSUPPORTED_CONFIGURATION
     assert page["processed_through"] is None
-    assert page["last_usable_at"] is None
+    assert "last_usable_at" not in page
+    assert detection_status(harness.plant)["last_usable_at"] is None
 
     # Now make cfg2 supported and record a same-series decision for cfg2:
     # must NOT inherit cfg1's fitted baseline.

@@ -75,7 +75,12 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 .table-scroll:focus-visible,
-.capacity-row:focus {
+.capacity-row:focus,
+:is(
+    .onboarding-step-heading,
+    .plant-identity h1,
+    .outage-candidate :is(h4, h5)
+):focus-visible {
     outline: 3px solid var(--amber-684);
     outline-offset: 3px;
 }
@@ -737,31 +742,37 @@ details + .toolbar {
     border-radius: var(--radius);
 }
 
-.outage-candidate > h4 {
-    margin: 0 0 var(--space-3);
+.outage-candidate :is(h4, h5) {
+    margin: 0 0 var(--space-2-5);
+}
+
+.outage-candidate h5 {
+    font-size: 15px;
 }
 
 .outage-candidate .section-heading {
     margin-bottom: var(--space-4);
 }
 
-.outage-candidate .pending-approval,
-.provenance .pending-approval {
+:is(.outage-candidate, .provenance) .pending-approval {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
 }
 
-.outage-candidate + .fine,
-.outage-candidate .button-group + form {
+:is(.outage-candidate, .provenance) .button-group + form {
     margin-top: var(--space-3);
+}
+
+.outage-candidates ~ h3.fine {
+    margin-top: 0;
 }
 
 .candidate-facts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
     gap: var(--space-3) var(--space-4);
-    margin: 0 0 var(--space-4);
+    margin: 0 0 var(--space-3);
 }
 
 .candidate-facts dt {
@@ -775,8 +786,12 @@ details + .toolbar {
     overflow-wrap: anywhere;
 }
 
-.evidence-facts,
-.candidate-review {
+.outage-candidate > p:not(.fine) {
+    margin: 0 0 var(--space-4);
+    color: var(--ink);
+}
+
+.outage-candidate section {
     margin-top: var(--space-4);
 }
 
@@ -1661,17 +1676,6 @@ details[open] > summary {
 details details {
     margin-top: var(--space-2);
 }
-.csv-example {
-    padding: var(--space-3-5);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--neutral-33);
-    max-width: 100%;
-    overflow: auto;
-    max-height: 340px;
-    font-size: 11px;
-    line-height: 1.6;
-}
 .provenance {
     min-width: 0;
     border-top: 1px solid var(--line);
@@ -1683,9 +1687,6 @@ details details {
 .provenance p {
     margin: var(--space-1-5) 0 var(--space-2-5);
     font-size: 12px;
-}
-.provenance .stats {
-    margin-top: var(--space-3);
 }
 .production-table {
     min-width: 0;
@@ -2150,14 +2151,12 @@ details details {
     line-height: 1.3;
     overflow-wrap: break-word;
 }
-.onboarding-step-heading:focus:not(:focus-visible),
-.plant-identity h1:focus:not(:focus-visible) {
+:is(
+        .onboarding-step-heading,
+        .plant-identity h1,
+        .outage-candidate :is(h4, h5)
+    ):focus:not(:focus-visible) {
     outline: none;
-}
-.onboarding-step-heading:focus-visible,
-.plant-identity h1:focus-visible {
-    outline: 3px solid var(--amber-684);
-    outline-offset: 3px;
 }
 .onboarding-fieldset,
 .choice-cards,

@@ -18,6 +18,7 @@ from pyracast.background.failures import (
     isolate,
     log_failure,
     publish_after,
+    published_count,
 )
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
@@ -99,7 +100,7 @@ def _schedule_enrolled(now: datetime) -> None:
         .distinct("plant_id")
     )
     isolate(
-        enrolled.iterator(),
+        list(enrolled),
         partial(_schedule, now=now),
         logger=logger,
         event="method_plant_failed",
@@ -147,7 +148,7 @@ def _schedule_shadow(now: datetime) -> None:
             .distinct("plant_id")
         )
         isolate(
-            enrolled.iterator(),
+            list(enrolled),
             partial(_schedule_shadow_slot, slot=slot, now=now),
             logger=logger,
             event="method_shadow_plant_failed",
@@ -419,9 +420,10 @@ def dispatch_method_issues(
                 partial(schedule, now), partial(pending, now), target, logger=logger, phase="method"
             )
         except ItemsFailedError as error:
-            published += error.published or 0
+            published += published_count(error) or 0
             failures.append(f"method_{group}_failed:{error.count}")
         except Exception as error:
+            published += published_count(error) or 0
             failures.append(type(error).__name__)
             log_failure(logger, "method_publish_failed", error, group=group)
             close_old_connections()

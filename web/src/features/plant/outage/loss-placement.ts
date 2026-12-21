@@ -25,7 +25,6 @@ type Placement = {
     card: {
         showResolveAction: boolean;
         link: ApprovalLink | null;
-        restingUntil: string | null;
     };
 };
 
@@ -52,12 +51,9 @@ export function openLossPlacement(
             card: {
                 showResolveAction: row.status === "active",
                 link,
-                restingUntil: null,
             },
         };
 
-    const restingUntil =
-        row.open_loss_question == null ? row.open_loss_next_ask_on : null;
     const pending = propose ? row.pending_return_request_id : null;
     if (pending != null) {
         const dual = hasCard && general != null && general !== pending;
@@ -72,7 +68,6 @@ export function openLossPlacement(
             card: {
                 showResolveAction: false,
                 link: dual ? { requestId: general, purpose: "other" } : null,
-                restingUntil,
             },
         };
     }
@@ -87,7 +82,6 @@ export function openLossPlacement(
                     today,
                 ),
                 link,
-                restingUntil,
             },
         };
 
@@ -98,7 +92,7 @@ export function openLossPlacement(
             link,
             returnHeld: !!link,
         },
-        card: { showResolveAction: false, link: null, restingUntil: null },
+        card: { showResolveAction: false, link: null },
     };
 }
 

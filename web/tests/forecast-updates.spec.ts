@@ -1107,10 +1107,9 @@ test.describe("Forecast update copy and offline contracts", () => {
         await page.goto(`${plantPath}/outages/`);
 
         // 1. OpenLossCheck ReturnForm >31-day confirmation, Edit date, failure retry and past-range receipt link.
-        const lossesRegion = page.getByRole("region", {
-            name: "Open loss records",
-            exact: true,
-        });
+        const lossesRegion = page
+            .locator("article.provenance")
+            .filter({ hasText: "Long panel drop" });
         await lossesRegion
             .getByRole("button", { name: "Back in service", exact: true })
             .click();

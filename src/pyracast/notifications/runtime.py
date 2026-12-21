@@ -7,7 +7,13 @@ from django.db.models import Q
 from dramatiq import Actor
 
 from pyracast.accounts.models import OutboundMail
-from pyracast.background.failures import ItemsFailedError, publish_after, queue_full
+from pyracast.background.failures import (
+    ItemsFailedError,
+    publish_after,
+    published_count,
+    queue_full,
+    record_published,
+)
 from pyracast.forecasts.models import RestoreHold
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.outbox import (
@@ -73,7 +79,13 @@ def dispatch_notifications(
             published.append(step())
         except ItemsFailedError as error:
             failed += error.count
-            published.append(error.published)
+            published.append(published_count(error))
+        except Exception as error:
+            published.append(published_count(error))
+            record_published(
+                error, None if None in published else sum(count or 0 for count in published)
+            )
+            raise
     total = sum(count or 0 for count in published)
     if failed:
         summed = ItemsFailedError(failed)

@@ -1584,7 +1584,13 @@ test("an edit of a resolved outage lost after it was applied is advised and save
             status: "resolved",
             ends_at: "2026-11-09T10:00:00Z",
         },
-        { ...activeOutage, id: 52, title: "Grid fault" },
+        {
+            ...activeOutage,
+            id: 52,
+            title: "Grid fault",
+            effect: "reduced_capacity",
+            available_dc_mw: 3,
+        },
     ]);
     await openPlant(page, "Outages");
     await outageCard(page)
