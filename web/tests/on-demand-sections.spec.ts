@@ -398,14 +398,14 @@ test("a language hand-off shows no other language before the wanted catalogue ar
     });
     await turkish.reached;
     await expect(
-        page.getByRole("heading", { name: "Create workspace" }),
+        page.getByRole("heading", { name: "Create account" }),
     ).toHaveCount(0);
     await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
     turkish.release();
     await expect(
-        page.getByRole("heading", { name: "Çalışma alanı oluştur" }),
+        page.getByRole("heading", { name: "Hesap oluştur" }),
     ).toBeVisible();
-    expect(await seenHeadings(page)).not.toContain("Create workspace");
+    expect(await seenHeadings(page)).not.toContain("Create account");
     expect((await Promise.all(bodies)).some(englishCatalogue)).toBe(false);
 });
 
@@ -420,14 +420,14 @@ test("a language hand-off whose catalogue cannot be loaded offers the retry that
         "Bir sorun oluştu. Tekrar deneyin.",
     );
     await expect(
-        page.getByRole("heading", { name: "Create workspace" }),
+        page.getByRole("heading", { name: "Create account" }),
     ).toHaveCount(0);
     turkish.release();
     await page
         .getByRole("button", { name: "Tekrar dene", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Çalışma alanı oluştur" }),
+        page.getByRole("heading", { name: "Hesap oluştur" }),
     ).toBeVisible();
 });
 
@@ -503,6 +503,10 @@ test("a language chosen before signing in whose catalogue arrives afterwards is 
         page.getByRole("heading", { name: "Plants", exact: true }),
     ).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page.getByRole("button", { name: "Account", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Account", exact: true }),
+    ).toBeVisible();
     // The account's own choice waits on the same held catalogue, so it is sent after anything the
     // sign-in screen's choice could still send.
     await page.getByLabel("Language", { exact: true }).selectOption("tr");
@@ -511,7 +515,7 @@ test("a language chosen before signing in whose catalogue arrives afterwards is 
     ).toBeVisible();
     turkish.release();
     await expect(
-        page.getByRole("heading", { name: "Santraller", exact: true }),
+        page.getByRole("heading", { name: "Hesap", exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Kaydediliyor…")).toHaveCount(0);
     expect(written).toEqual(["account:tr"]);
@@ -609,9 +613,9 @@ test("a language whose catalogue cannot be loaded keeps the workspace in its lan
     await mockApi(page);
     const written = languageWrites(page);
     await interceptScript(page, turkishCatalogue, "aborted");
-    await page.goto("/app/");
+    await page.goto("/app/account/");
     await expect(
-        page.getByRole("heading", { name: "Plants", exact: true }),
+        page.getByRole("heading", { name: "Account", exact: true }),
     ).toBeVisible();
     await page.getByLabel("Language", { exact: true }).selectOption("tr");
     await expect(
@@ -627,7 +631,7 @@ test("a language whose catalogue cannot be loaded keeps the workspace in its lan
     );
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(
-        page.getByRole("heading", { name: "Plants", exact: true }),
+        page.getByRole("heading", { name: "Account", exact: true }),
     ).toBeVisible();
     expect(written).toEqual([]);
 });
@@ -663,9 +667,9 @@ test("a language save refused after the session ended reports nothing on the scr
             json: errorBody("server_error", "Something went wrong. Try again."),
         });
     });
-    await page.goto("/app/");
+    await page.goto("/app/account/");
     await expect(
-        page.getByRole("heading", { name: "Plants", exact: true }),
+        page.getByRole("heading", { name: "Account", exact: true }),
     ).toBeVisible();
     await other.goto("/blank");
     await page.getByLabel("Language", { exact: true }).selectOption("tr");
@@ -695,9 +699,9 @@ test("a language whose catalogue is still loading when the session ends elsewher
     const account = await mockApi(page);
     const written = languageWrites(page);
     const turkish = await interceptScript(page, turkishCatalogue, "held");
-    await page.goto("/app/");
+    await page.goto("/app/account/");
     await expect(
-        page.getByRole("heading", { name: "Plants", exact: true }),
+        page.getByRole("heading", { name: "Account", exact: true }),
     ).toBeVisible();
     await markDocument(page);
     await page.getByLabel("Language", { exact: true }).selectOption("tr");

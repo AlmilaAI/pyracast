@@ -51,13 +51,13 @@ test.skip(
 const minute = 60_000;
 const setting = {
     en: {
-        label: "Open figures without a connection",
-        hint: "Your figures are kept on this device, where anyone using this browser can read them without signing in until you sign out or turn this off.",
+        label: "Keep the latest figures on this device (open offline)",
+        hint: "Anyone using this browser can see them without signing in until you sign out.",
         heading: "Account",
     },
     tr: {
-        label: "Değerleri bağlantı olmadan aç",
-        hint: "Değerleriniz bu cihazda saklanır; bu tarayıcıyı kullanan herkes, siz çıkış yapana veya bunu kapatana kadar onları giriş yapmadan okuyabilir.",
+        label: "Son değerleri bu cihazda sakla (internetsiz açılır)",
+        hint: "Bu tarayıcıyı kullanan herkes, siz çıkış yapana kadar bunları giriş yapmadan görebilir.",
         heading: "Hesap",
     },
 } as const;
@@ -1585,7 +1585,7 @@ for (const [path, sentences] of [
         "/privacy/",
         [
             "Anyone who can open that browser on that device can read them without signing in.",
-            "You can turn this off there in the account settings, under Open figures without a connection; a note that it is off then stays on that device.",
+            "You can turn this off there in the account settings, under Keep the latest figures on this device (open offline); a note that it is off then stays on that device.",
             "After 90 days without a sign-in on that device they are no longer shown",
         ],
     ],
@@ -1593,7 +1593,7 @@ for (const [path, sentences] of [
         "/tr/privacy/",
         [
             "O cihazda o tarayıcıyı açabilen herkes bu değerleri giriş yapmadan okuyabilir.",
-            "Bunu o cihazda hesap ayarlarındaki Değerleri bağlantı olmadan aç seçeneğiyle kapatabilirsiniz; kapalı olduğunu belirten bir not o cihazda kalır.",
+            "Bunu o cihazda hesap ayarlarındaki Son değerleri bu cihazda sakla (internetsiz açılır) seçeneğiyle kapatabilirsiniz; kapalı olduğunu belirten bir not o cihazda kalır.",
             "O cihazda 90 gün boyunca giriş yapılmazsa değerler artık gösterilmez",
         ],
     ],

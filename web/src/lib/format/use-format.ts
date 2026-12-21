@@ -23,12 +23,17 @@ import {
     type UnitScale,
 } from "./number";
 import {
+    daysZoneDiffers,
     daysZoneLabel,
     deviceZone,
     formatClock,
     formatDate,
     formatDay,
+    formatPlantClock,
+    formatPlantTime,
+    formatShortDate,
     formatShortDay,
+    formatShortTime,
     formatTime,
     formatUpdateTime,
     formatZonedClock,
@@ -99,11 +104,23 @@ export function useFormat() {
                 formatZonedTime(locale, value, timeZone),
             zonedClock: (value: Instant, timeZone: string) =>
                 formatZonedClock(value, timeZone),
-            // Workspace and account events are read in the device zone, so they name its offset.
+            plantTime: (value: Instant, timeZone: string) =>
+                formatPlantTime(locale, value, timeZone),
+            plantClock: (value: Instant, timeZone: string) =>
+                formatPlantClock(value, timeZone),
+            // Workspace and account events are read in the device's own clock without repeating its offset.
             deviceTime: (value: Instant) =>
-                formatZonedTime(locale, value, deviceZone()),
+                formatTime(locale, value, deviceZone()),
+            deviceDate: (value: Instant) =>
+                formatDate(locale, value, deviceZone(), "long"),
+            deviceShortDate: (value: Instant) =>
+                formatShortDate(locale, value, deviceZone()),
+            deviceShortTime: (value: Instant) =>
+                formatShortTime(locale, value, deviceZone()),
             zone: (timeZone: string, days?: PlantDays) =>
                 days ? daysZoneLabel(timeZone, days) : zoneLabel(timeZone),
+            zoneDiffers: (timeZone: string, days?: PlantDays) =>
+                daysZoneDiffers(timeZone, deviceZone(), days),
             intervals: (
                 timeZone: string,
                 intervals: Iterable<IntervalBounds>,

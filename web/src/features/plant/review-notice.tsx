@@ -18,14 +18,8 @@ export function ReviewNotice({
     const t = useTranslations("PlantWorkspace");
     const refresh = useRefresh();
     const canManage = useCanManageWorkspace();
-    if (region.status === "approved") return null;
-    if (region.status === "pending")
-        return (
-            <Notice>
-                <p>{t("awaitingApproval")}</p>
-                {canManage && <p>{t("stillEditable")}</p>}
-            </Notice>
-        );
+    if (region.status === "approved" || region.status === "pending")
+        return null;
     const rejected = region.status === "rejected";
     return (
         <Notice>

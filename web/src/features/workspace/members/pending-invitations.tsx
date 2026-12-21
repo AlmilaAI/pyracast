@@ -7,14 +7,13 @@ import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { AsyncButton } from "@/ui/form";
 import { Resource } from "@/ui/resource";
-import { StatusTag, useLabel } from "@/ui/vocabulary";
+import { StatusTag } from "@/ui/vocabulary";
 
 type Invitation = components["schemas"]["InvitationOutput"];
 
 export function PendingInvitations({ tenantId }: { tenantId: number }) {
     const t = useTranslations("WorkspaceMembers");
     const format = useFormat();
-    const label = useLabel();
     const refresh = useRefresh();
     const [acting, setActing] = useState(false);
     const invitations = useApiQuery("/api/tenants/{tenant_id}/invitations/", {
@@ -36,42 +35,46 @@ export function PendingInvitations({ tenantId }: { tenantId: number }) {
             }
         }
     }
+    if (invitations.data && invitations.data.invitations.length === 0)
+        return null;
     return (
         <section className="panel narrow">
             <h2>{t("pending")}</h2>
             <Resource resource={invitations} loading={t("loading")}>
-                {({ invitations: rows }) =>
-                    rows.length ? (
-                        <ul className="member-list">
-                            {rows.map((invitation) => (
+                {({ invitations: rows }) => (
+                    <ul className="member-list">
+                        {rows.map((invitation) => {
+                            const undelivered =
+                                invitation.delivery_status === "failed" ||
+                                invitation.delivery_status === "uncertain";
+                            return (
                                 <li
                                     key={invitation.id}
                                     className="workspace-member"
                                 >
                                     <span>
                                         <span>{invitation.email}</span>
-                                        <StatusTag
-                                            group="InvitationState"
-                                            value={invitation.state}
-                                        />
+                                        {invitation.state !== "pending" && (
+                                            <StatusTag
+                                                group="InvitationState"
+                                                value={invitation.state}
+                                            />
+                                        )}
+                                        {undelivered && (
+                                            <StatusTag
+                                                group="NotificationDeliveryStatus"
+                                                value={
+                                                    invitation.delivery_status
+                                                }
+                                            />
+                                        )}
                                         <small className="field-hint">
-                                            {label(
-                                                "WorkspaceRole",
-                                                invitation.role,
-                                            )}{" "}
-                                            ·{" "}
-                                            {t("sentOn", {
-                                                date: format.deviceTime(
-                                                    invitation.created_at,
-                                                ),
-                                            })}{" "}
-                                            ·{" "}
                                             {t(
                                                 invitation.state === "pending"
                                                     ? "expiresOn"
                                                     : "expiredOn",
                                                 {
-                                                    date: format.deviceTime(
+                                                    date: format.deviceShortDate(
                                                         invitation.expires_at,
                                                     ),
                                                 },
@@ -133,12 +136,10 @@ export function PendingInvitations({ tenantId }: { tenantId: number }) {
                                         </AsyncButton>
                                     </div>
                                 </li>
-                            ))}
-                        </ul>
-                    ) : (
-                        <p>{t("noInvitations")}</p>
-                    )
-                }
+                            );
+                        })}
+                    </ul>
+                )}
             </Resource>
         </section>
     );

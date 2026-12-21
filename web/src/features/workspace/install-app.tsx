@@ -8,13 +8,17 @@ export function InstallApp() {
     if (option.kind === "unavailable") return null;
     if (option.kind === "prompt")
         return (
-            <button
-                type="button"
-                className="text-button install-app"
-                onClick={() => void promptInstall(option.event).catch(() => {})}
-            >
-                {t("install")}
-            </button>
+            <section className="panel narrow">
+                <button
+                    type="button"
+                    className="button secondary install-app"
+                    onClick={() =>
+                        void promptInstall(option.event).catch(() => {})
+                    }
+                >
+                    {t("install")}
+                </button>
+            </section>
         );
     const steps = {
         browserMenu: t("browserMenu"),
@@ -22,9 +26,11 @@ export function InstallApp() {
         dock: t("dock"),
     };
     return (
-        <details className="install-app">
-            <summary>{t("install")}</summary>
-            <p>{steps[option.steps]}</p>
-        </details>
+        <section className="panel narrow">
+            <details className="account-disclosure install-app">
+                <summary>{t("install")}</summary>
+                <p>{steps[option.steps]}</p>
+            </details>
+        </section>
     );
 }

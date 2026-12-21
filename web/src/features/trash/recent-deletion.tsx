@@ -61,7 +61,7 @@ export function DeletedNotice({ tenant }: { tenant: number }) {
     const refresh = useRefresh();
     const { outcome, set } = useContext(RecentDeletion);
     const deleted = outcome.kind === "deleted" && outcome.tenant === tenant;
-    const { regions: trash, workspace, plantLabel } = useTrash(tenant, deleted);
+    const { regions: trash, plantLabel } = useTrash(tenant, deleted);
     const rows = trash.data?.results;
     const row = deleted
         ? rows?.find((item) => item.id === outcome.region)
@@ -88,18 +88,14 @@ export function DeletedNotice({ tenant }: { tenant: number }) {
     if (outcome.kind === "restored")
         return (
             <div className="notice" style={{ overflowWrap: "anywhere" }}>
-                <p role="status">{t("restored", { plant, workspace })}</p>
+                <p role="status">{t("restored", { plant })}</p>
                 {dismiss}
             </div>
         );
     // The status holds only the sentence, so the Undo button's failure alert is not inside it.
     return (
         <div className="notice" style={{ overflowWrap: "anywhere" }}>
-            <BinEntry
-                plant={plant}
-                workspace={workspace}
-                deadline={row?.purge_after}
-            />
+            <BinEntry plant={plant} deadline={row?.purge_after} />
             {row?.restore_blocker && (
                 <p role="alert">{t(`blockers.${row.restore_blocker}`)}</p>
             )}

@@ -653,7 +653,8 @@ test("a rejected social signup email keeps an explicit sign-in and link path", a
     await page.goto("/app/?social_callback=1");
     await page.getByLabel("Company name").fill("Sunfield Energy");
     await page
-        .getByRole("button", { name: "Create workspace", exact: true })
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
         .click();
     await expect(page.locator("form").getByRole("alert")).toContainText(
         "This email is already in use.",
@@ -1317,7 +1318,8 @@ test("a provider sign-in that ends at email verification leaves a later password
     );
     await page.getByLabel("Company name").fill("Sunfield Energy");
     await page
-        .getByRole("button", { name: "Create workspace", exact: true })
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
         .click();
     await page.getByLabel("Email code").fill("123456");
     await page

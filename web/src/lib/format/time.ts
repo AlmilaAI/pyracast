@@ -142,9 +142,40 @@ export function formatDate(
     locale: string,
     value: Instant,
     timeZone: string,
+    month?: "short" | "long",
 ): string {
     const date = instant(value);
-    return date ? calendarDate(locale, date, timeZone) : MISSING;
+    return date ? calendarDate(locale, date, timeZone, month) : MISSING;
+}
+
+export function formatShortDate(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    today?: string,
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    const referenceDay = today ?? plantDay(timeZone);
+    const { year } = wallClock(date, timeZone);
+    return calendarDate(
+        locale,
+        date,
+        timeZone,
+        "long",
+        String(year) !== referenceDay.slice(0, 4),
+    );
+}
+
+export function formatShortTime(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    today?: string,
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    return `${formatShortDate(locale, date, timeZone, today)}, ${clockOf(date, timeZone)}`;
 }
 
 export function formatClock(value: Instant, timeZone: string): string {
@@ -193,6 +224,51 @@ export function formatZonedTime(
 export function formatZonedClock(value: Instant, timeZone: string): string {
     const date = instant(value);
     return date ? zoned(clockOf(date, timeZone), date, timeZone) : MISSING;
+}
+
+export function zoneDiffersFrom(
+    timeZone: string,
+    otherZone: string,
+    at: Date = new Date(),
+): boolean {
+    return zoneLabel(timeZone, at) !== zoneLabel(otherZone, at);
+}
+
+export function daysZoneDiffers(
+    timeZone: string,
+    otherZone: string,
+    days?: PlantDays,
+): boolean {
+    return days
+        ? daysZoneLabel(timeZone, days) !== daysZoneLabel(otherZone, days)
+        : zoneDiffersFrom(timeZone, otherZone);
+}
+
+export function formatPlantTime(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    viewerZone: string = deviceZone(),
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    const text = formatTime(locale, date, timeZone);
+    return zoneDiffersFrom(timeZone, viewerZone, date)
+        ? zoned(text, date, timeZone)
+        : text;
+}
+
+export function formatPlantClock(
+    value: Instant,
+    timeZone: string,
+    viewerZone: string = deviceZone(),
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    const text = clockOf(date, timeZone);
+    return zoneDiffersFrom(timeZone, viewerZone, date)
+        ? zoned(text, date, timeZone)
+        : text;
 }
 
 // ISO 8601 on the plant's wall clock with its UTC offset: the form exports write and the import reads.

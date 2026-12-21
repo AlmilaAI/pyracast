@@ -188,18 +188,23 @@ export function PlantWorkspace({
                 )}
                 <div className="page-heading plant-identity">
                     <div>
-                        <p className="eyebrow">{t("solarPlant")}</p>
                         <h1 ref={headingRef} tabIndex={-1}>
                             {currentName}
                         </h1>
                     </div>
-                    <div className="button-group">
-                        <StatusTag group="RegionStatus" value={status} />
-                    </div>
+                    {status !== "approved" && (
+                        <div className="button-group">
+                            <StatusTag group="RegionStatus" value={status} />
+                        </div>
+                    )}
                 </div>
-                <p className="fine plant-time">
-                    {t("plantTime", { zone: format.zone(timezone, shownDays) })}
-                </p>
+                {format.zoneDiffers(timezone, shownDays) && (
+                    <p className="fine plant-time">
+                        {t("plantTime", {
+                            zone: format.zone(timezone, shownDays),
+                        })}
+                    </p>
+                )}
                 <PlantConnectionNotice />
                 <ReviewNotice region={region} scope={scope} />
                 <ViewNav

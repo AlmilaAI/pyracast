@@ -262,20 +262,20 @@ for (const first of ["resend", "cancel"] as const)
             await expect(region).toHaveText(
                 "A new invitation is being sent to late@example.test.",
             );
-            await expect(
-                page
-                    .locator(".workspace-member", {
-                        hasText: "late@example.test",
-                    })
-                    .getByText("Pending", { exact: true }),
-            ).toBeVisible();
+            const row = page.locator(".workspace-member", {
+                hasText: "late@example.test",
+            });
+            await expect(row).toContainText("Valid until");
+            await expect(row.locator(".tag")).toHaveCount(0);
             await expect(cancel).toBeEnabled();
             expect(rows.map((row) => [row.id, row.state])).toEqual([
                 [4, "pending"],
             ]);
         } else {
             await expect(region).toHaveText("Invitation withdrawn.");
-            await expect(page.getByText("No open invitations.")).toBeVisible();
+            await expect(
+                page.getByRole("heading", { name: "Invitations", exact: true }),
+            ).toHaveCount(0);
             expect(rows).toEqual([]);
         }
         expect(writes).toEqual([first]);

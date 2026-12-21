@@ -23,10 +23,14 @@ test("account language survives sign-in from another browser without a preferenc
             exact: true,
         }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Account", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Account", exact: true }),
+    ).toBeVisible();
     await page.getByLabel("Language", { exact: true }).selectOption("tr");
     await expect(
         page.getByRole("heading", {
-            name: "Santraller",
+            name: "Hesap",
             exact: true,
         }),
     ).toBeVisible();
@@ -67,6 +71,7 @@ test("account language survives sign-in from another browser without a preferenc
             /<html lang="tr"/,
         );
         await fresh.reload();
+        await fresh.getByRole("button", { name: "Hesap", exact: true }).click();
         await expect(fresh.getByLabel("Dil", { exact: true })).toHaveValue(
             "tr",
         );
@@ -75,7 +80,7 @@ test("account language survives sign-in from another browser without a preferenc
         await page.getByLabel("Dil", { exact: true }).selectOption("en");
         await expect(
             page.getByRole("heading", {
-                name: "Plants",
+                name: "Account",
                 exact: true,
             }),
         ).toBeVisible();

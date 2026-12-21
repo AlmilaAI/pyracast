@@ -364,13 +364,22 @@ test("a list cached in another language before the clock was moved back leaves a
     const noon = new Date("2026-11-20T12:00:00Z");
     await page.clock.setSystemTime(noon);
     await openSettingsForm(page);
+    await page.getByRole("button", { name: "Account", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Account", level: 1 }),
+    ).toBeVisible();
     await page.clock.setSystemTime(new Date(noon.getTime() - 60 * 60_000));
     const listed = page.waitForResponse("**/api/tenants/");
     await chooseLanguage(page, "Language", "tr");
     expect((await listed).ok()).toBe(true);
     await page.clock.setSystemTime(new Date(noon.getTime() - 59 * 60_000));
     await chooseLanguage(page, "Dil", "en");
-    await expect(page.getByLabel(inverterCapacity)).toBeVisible();
+    await page.getByRole("button", { name: /Plants/ }).click();
+    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const field = page.getByLabel(inverterCapacity);
+    await expect(field).toBeVisible();
+    await field.fill("6.25");
     server.failing = true;
     const failed = page.waitForResponse("**/api/session/");
     await focusWindow(page);

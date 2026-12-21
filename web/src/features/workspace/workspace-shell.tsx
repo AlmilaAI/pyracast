@@ -19,7 +19,6 @@ import { useFormat } from "@/lib/format/use-format";
 import { workspaceLabel } from "@/lib/identity";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
-import { contactEmail } from "@/lib/public-metadata";
 import { keys } from "@/lib/api/keys";
 import {
     answerSentAt,
@@ -38,7 +37,7 @@ import {
 } from "@/lib/session-client";
 import { Brand } from "@/ui/brand";
 import { AppLink } from "@/ui/app-link";
-import { LanguageSelect } from "@/ui/language-select";
+import { LanguageUnavailableNotice } from "@/ui/language-select";
 import { Empty, Notice, RefreshFailed } from "@/ui/ui";
 import { capabilities, WorkspaceCapabilities } from "@/ui/workspace-access";
 import {
@@ -47,7 +46,6 @@ import {
 } from "@/features/saved/saved-figures";
 import { ReplaceDocument } from "@/features/session/replace-document";
 import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
-import { InstallApp } from "./install-app";
 import { SupportWorkspace } from "./support-workspace";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
 import type { PaginatedTenantList } from "./workspace-opening";
@@ -93,6 +91,8 @@ export function useWorkspaceMembership() {
 export function useNavigating() {
     return useWorkspaceContext().navigating;
 }
+
+const NEW_WORKSPACE = "new";
 
 function switchTarget(screen: Screen, tenant: Tenant) {
     if (screen === "inbox") return routes.inbox(tenant.id);
@@ -224,7 +224,6 @@ function Shell({
     const workspace = tenant
         ? { tenant, tenantLabel: workspaceLabel(rows, tenant, t("workspace")) }
         : undefined;
-    const tenantLabel = workspace?.tenantLabel;
     const refresh = useRefresh();
     const [creatingWorkspace, setCreatingWorkspace] = useState(false);
     const canManage = tenant?.role === "admin";
@@ -262,16 +261,6 @@ function Shell({
         className: active ? "active" : "",
         "aria-current": active ? ("page" as const) : undefined,
     });
-    const title =
-        screen === "trash"
-            ? t("recycleBin")
-            : screen === "members"
-              ? t("members")
-              : screen === "inbox"
-                ? t("inbox")
-                : screen === "account"
-                  ? t("accountSettings")
-                  : t("overview");
     return (
         <div className="shell">
             <a
@@ -302,7 +291,14 @@ function Shell({
                                 </span>
                                 <select
                                     value={tenant?.id ?? ""}
+                                    disabled={navigating}
                                     onChange={(event) => {
+                                        if (
+                                            event.target.value === NEW_WORKSPACE
+                                        ) {
+                                            setCreatingWorkspace(true);
+                                            return;
+                                        }
                                         const next = rows.find(
                                             (row) =>
                                                 row.id ===
@@ -326,23 +322,13 @@ function Shell({
                                             )}
                                         </option>
                                     ))}
+                                    <option value={NEW_WORKSPACE}>
+                                        {t("newWorkspaceOption")}
+                                    </option>
                                 </select>
                             </label>
-                            <button
-                                type="button"
-                                className="workspace-new"
-                                disabled={navigating}
-                                onClick={() => setCreatingWorkspace(true)}
-                            >
-                                {t("newWorkspace")}
-                            </button>
                         </div>
                     </>
-                )}
-                {tenant?.role === "viewer" && (
-                    <p className="workspace-label workspace-readonly">
-                        {t("readOnly")}
-                    </p>
                 )}
                 <nav aria-label={t("navigation")}>
                     {!visit && user.can_admin && (
@@ -413,7 +399,6 @@ function Shell({
                         </button>
                     )}
                 </nav>
-                <LanguageSelect />
                 <div className="user-box">
                     <div className="avatar">
                         {user.username.slice(0, 1).toUpperCase()}
@@ -429,16 +414,8 @@ function Shell({
                         ↪
                     </button>
                 </div>
-                {!visit && <InstallApp />}
             </aside>
             <div className="main-wrap">
-                <header className="topbar">
-                    <span>
-                        {t("workspace")} <span className="separator">/</span>{" "}
-                        <strong>{title}</strong>
-                    </span>
-                    <span className="topbar-label">{tenantLabel}</span>
-                </header>
                 <main
                     id="main"
                     tabIndex={-1}
@@ -449,6 +426,7 @@ function Shell({
                     {session.expires_at && (
                         <SessionEndingSoon expiresAt={session.expires_at} />
                     )}
+                    {screen !== "account" && <LanguageUnavailableNotice />}
                     {changed && <Notice>{errors("sessionChanged")}</Notice>}
                     <RefreshFailed resource={tenants} />
                     <WorkspaceCapabilities
@@ -514,9 +492,7 @@ function Shell({
                                             )
                                         }
                                     >
-                                        {t("contactAdmin", {
-                                            contact: contactEmail,
-                                        })}
+                                        {t("contactAdmin")}
                                     </Empty>
                                 ) : (
                                     <Notice error>
@@ -553,7 +529,7 @@ function SessionEndingSoon({ expiresAt }: { expiresAt: string }) {
     return (
         <Notice>
             {t("sessionEndingSoon", {
-                time: format.zonedClock(expiresAt, deviceZone()),
+                time: format.clock(expiresAt, deviceZone()),
             })}
         </Notice>
     );

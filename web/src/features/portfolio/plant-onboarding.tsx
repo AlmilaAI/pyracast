@@ -249,11 +249,7 @@ export function PlantOnboarding({
     const deadlineId = useId();
     const dashboard = useTranslations("Dashboard");
     const bin = useTranslations("RecycleBin");
-    const { regions, workspace, plantLabel } = useTrash(
-        tenant,
-        !existing,
-        false,
-    );
+    const { regions, plantLabel } = useTrash(tenant, !existing, false);
     const config = useTranslations("PlantConfiguration");
     const coord = useTranslations("CoordinateField");
     const decision = useTranslations("PlantWorkspace");
@@ -1193,7 +1189,6 @@ export function PlantOnboarding({
                 >
                     <BinEntry
                         plant={offer.label}
-                        workspace={workspace}
                         deadline={offer.row.purge_after}
                         headingId={offerHeadingId}
                         deadlineId={deadlineId}

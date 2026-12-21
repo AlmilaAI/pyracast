@@ -32,7 +32,11 @@ import {
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
-import { balanceGroupPeriodLabel } from "../balance-group-period";
+import {
+    balanceGroupPeriodLabel,
+    endsBeforeFromLastDay,
+    lastDayFromEndsBefore,
+} from "../balance-group-period";
 
 type Schemas = components["schemas"];
 type MarketParticipant = Schemas["MarketParticipantOutput"];
@@ -46,7 +50,7 @@ type PeriodDraft = {
     mode: "add" | "correct";
     membership_id?: number;
     starts_on: string;
-    ends_before: string;
+    last_day: string;
     group_name: string;
     group_code: string;
     damping_pct: string;
@@ -116,7 +120,6 @@ export function MarketParticipantSection({ tenantId }: { tenantId: number }) {
     return (
         <section id="market-participant" className="panel narrow">
             <h2>{t("title")}</h2>
-            <p className="fine">{t("sharedNote")}</p>
             <Resource resource={participant} loading={t("loading")}>
                 {(server) => (
                     <ParticipantBody
@@ -205,7 +208,7 @@ function ParticipantBody({
             mode: "correct",
             membership_id: bg.id,
             starts_on: bg.starts_on,
-            ends_before: bg.ends_before ?? "",
+            last_day: lastDayFromEndsBefore(bg.ends_before),
             group_name: bg.group_name ?? "",
             group_code: bg.group_code ?? "",
             damping_pct: editableDecimal(bg.damping_pct),
@@ -395,7 +398,7 @@ function ParticipantBody({
                         ? { membership_id: periodDraft.membership_id }
                         : {}),
                     starts_on: periodDraft.starts_on,
-                    ends_before: optionalText(periodDraft.ends_before),
+                    ends_before: endsBeforeFromLastDay(periodDraft.last_day),
                     group_name: optionalText(periodDraft.group_name),
                     group_code: optionalText(periodDraft.group_code),
                     damping_pct: damping,
@@ -593,7 +596,7 @@ function ParticipantBody({
                                 setPeriodDraft({
                                     mode: "add",
                                     starts_on: "",
-                                    ends_before: "",
+                                    last_day: "",
                                     group_name: "",
                                     group_code: "",
                                     damping_pct: "",
@@ -663,11 +666,10 @@ function ParticipantBody({
                                         label={t("endsBefore")}
                                         name="ends_before"
                                         type="date"
-                                        value={periodDraft.ends_before}
+                                        value={periodDraft.last_day}
                                         onChange={(e) =>
                                             updateDraft({
-                                                ends_before:
-                                                    e.currentTarget.value,
+                                                last_day: e.currentTarget.value,
                                             })
                                         }
                                     />

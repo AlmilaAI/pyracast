@@ -23,10 +23,8 @@ type HomeCopy = {
     forecast: string;
     actual: string;
     chartNote: string;
-    productEyebrow: string;
     productTitle: string;
     features: readonly { title: string; text: string }[];
-    startEyebrow: string;
     startTitle: string;
     startText: string;
     updated: string;

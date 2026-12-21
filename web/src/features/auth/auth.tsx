@@ -227,9 +227,7 @@ export function Auth({
         };
     }, []);
 
-    const createLabel = invitationToken
-        ? t("createAccount")
-        : t("createCompany");
+    const createLabel = t("createAccount");
     if (completing) return <LaunchCard />;
     const titles: Record<Mode, string> = {
         login: t("welcome"),
@@ -298,13 +296,7 @@ export function Auth({
                         />
                     ) : (
                         <>
-                            {passkeyMfa ? (
-                                codeMfa && (
-                                    <p>{passkeys("verifyDescription")}</p>
-                                )
-                            ) : (
-                                <StageGuide mode={mode} address={address} />
-                            )}
+                            <StageGuide mode={mode} address={address} />
                             {passkeySupported &&
                                 (passkeyLogin || passkeyMfa) && (
                                     <PasskeySignIn

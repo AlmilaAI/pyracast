@@ -157,7 +157,6 @@ export function HomePage({ language }: { language: PublicLanguage }) {
                     aria-labelledby="product-title"
                 >
                     <div className={styles.productHeading}>
-                        <p className={styles.eyebrow}>{copy.productEyebrow}</p>
                         <h2 id="product-title">{copy.productTitle}</h2>
                     </div>
                     <div className={styles.featureList}>
@@ -187,9 +186,6 @@ export function HomePage({ language }: { language: PublicLanguage }) {
                 >
                     <div className={styles.startInner}>
                         <div className={styles.startHeading}>
-                            <p className={styles.eyebrow}>
-                                {copy.startEyebrow}
-                            </p>
                             <h2 id="start-title">{copy.startTitle}</h2>
                         </div>
                         <div className={styles.startAction}>

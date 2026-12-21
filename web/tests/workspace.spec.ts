@@ -133,12 +133,7 @@ test("one plant request saves location and technical details before approval", a
         page.getByRole("heading", { name: "New solar park" }),
     ).toBeVisible();
     await expect(
-        page.getByText(/Waiting for approval by Pyracast/),
-    ).toBeVisible();
-    await expect(
-        page.getByText(
-            "You can still change the technical details and the location.",
-        ),
+        page.locator(".plant-identity .tag", { hasText: "In review" }),
     ).toBeVisible();
     await expect(page.getByLabel("Forecast date")).toHaveCount(0);
     for (const removed of [
@@ -1083,7 +1078,7 @@ test("recycle bin confirms deletion and restores a plant site with associated da
         name: "Delete East array?",
     });
     await expect(confirmation).toContainText("30 days");
-    await expect(confirmation).toContainText("deleted permanently");
+    await expect(confirmation).toContainText("deleted for good");
     await confirmation
         .getByRole("button", { name: "Cancel", exact: true })
         .click();
@@ -1101,10 +1096,10 @@ test("recycle bin confirms deletion and restores a plant site with associated da
         page.getByRole("button", { name: new RegExp(entity.name) }),
     ).toHaveCount(0);
     await page
-        .getByRole("button", { name: "Recycle bin", exact: true })
+        .getByRole("button", { name: "Deleted plants", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Recycle bin", exact: true }),
+        page.getByRole("heading", { name: "Deleted plants", exact: true }),
     ).toBeVisible();
     const row = page.getByRole("listitem").filter({
         has: page.getByRole("button", {
@@ -1112,9 +1107,7 @@ test("recycle bin confirms deletion and restores a plant site with associated da
             exact: true,
         }),
     });
-    await expect(
-        row.locator('time[datetime="2026-12-10T12:00:00Z"]'),
-    ).toBeVisible();
+    await expect(row).toContainText(/Can be restored until.*2026/);
     await row
         .getByRole("button", {
             name: `Restore ${entity.name}`,
@@ -1122,7 +1115,7 @@ test("recycle bin confirms deletion and restores a plant site with associated da
         })
         .click();
     await expect(
-        page.getByText(`${entity.name} in Sunfield Energy (#1) restored.`, {
+        page.getByText(`${entity.name} restored.`, {
             exact: true,
         }),
     ).toBeVisible();
@@ -1165,7 +1158,7 @@ test("recycle bin disables expired records", async ({ page }) => {
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: "Recycle bin", exact: true })
+        .getByRole("button", { name: "Deleted plants", exact: true })
         .click();
     await expect(
         page.getByRole("button", {
@@ -1221,7 +1214,7 @@ test("a failed reload after a restore keeps the remaining plants until a retry l
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: "Recycle bin", exact: true })
+        .getByRole("button", { name: "Deleted plants", exact: true })
         .click();
     await page
         .getByRole("button", { name: "Restore Deleted plant 91", exact: true })
@@ -1308,7 +1301,7 @@ test("recycle bin ignores a prior workspace response and restores only in the se
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: "Recycle bin", exact: true })
+        .getByRole("button", { name: "Deleted plants", exact: true })
         .click();
     await firstRequest;
     await page.getByRole("combobox", { name: /Workspace/ }).selectOption("2");
@@ -1332,12 +1325,9 @@ test("recycle bin ignores a prior workspace response and restores only in the se
         })
         .click();
     await expect(
-        page.getByText(
-            "Second workspace deleted region in Second workspace (#2) restored.",
-            {
-                exact: true,
-            },
-        ),
+        page.getByText("Second workspace deleted region restored.", {
+            exact: true,
+        }),
     ).toBeVisible();
 });
 

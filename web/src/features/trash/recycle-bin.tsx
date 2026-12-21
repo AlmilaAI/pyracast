@@ -25,9 +25,7 @@ type Restore =
 export function RecycleBin({ tenant }: { tenant: number }) {
     const t = useTranslations("RecycleBin");
     const dashboard = useTranslations("Dashboard");
-    const { regions, workspace, plantLabel: label } = useTrash(tenant);
-    const place = useTranslations("PlantOnboarding");
-    const column = useTranslations("CsvFile.columns");
+    const { regions, plantLabel: label } = useTrash(tenant);
     const manage = useCanManageWorkspace();
     usePageTitle(dashboard("recycleBin"));
     const format = useFormat();
@@ -67,12 +65,6 @@ export function RecycleBin({ tenant }: { tenant: number }) {
             <div className="page-heading">
                 <div>
                     <h1>{dashboard("recycleBin")}</h1>
-                    <p style={{ overflowWrap: "anywhere" }}>
-                        <bdi>{workspace}</bdi>
-                    </p>
-                    <p>
-                        {t("retentionHelp")} {t("restoreHelp")}
-                    </p>
                 </div>
             </div>
             {restore.kind === "failed" && (
@@ -85,7 +77,6 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                     <p>
                         {t("restored", {
                             plant: plantLabel(restore.row),
-                            workspace,
                         })}
                     </p>
                     <button
@@ -100,7 +91,6 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                 </Notice>
             )}
             <section className="panel">
-                <h2>{t("deletedPlants")}</h2>
                 <Resource
                     resource={regions}
                     loading={t("loadingDeletedPlants")}
@@ -109,73 +99,24 @@ export function RecycleBin({ tenant }: { tenant: number }) {
                         rows.length ? (
                             <ul
                                 className="trash-list"
-                                aria-label={t("deletedPlants")}
+                                aria-label={dashboard("recycleBin")}
                             >
                                 {rows.map((row) => (
                                     <li className="trash-item" key={row.id}>
                                         <div>
-                                            <h3>
+                                            <h2>
                                                 <bdi>{plantLabel(row)}</bdi>
-                                            </h3>
-                                            <dl
-                                                className="trash-meta"
+                                            </h2>
+                                            <p
+                                                className="fine trash-meta"
                                                 id={`bin-${row.id}`}
                                             >
-                                                <div className="sr-only">
-                                                    <dt>
-                                                        {column("workspace")}
-                                                    </dt>
-                                                    <dd>{workspace}</dd>
-                                                </div>
-                                                <div>
-                                                    <dt>{place("location")}</dt>
-                                                    <dd>
-                                                        {place(
-                                                            "coordinatePair",
-                                                            {
-                                                                latitude:
-                                                                    format.recorded(
-                                                                        row.latitude,
-                                                                    ),
-                                                                longitude:
-                                                                    format.recorded(
-                                                                        row.longitude,
-                                                                    ),
-                                                            },
-                                                        )}
-                                                    </dd>
-                                                </div>
-                                                <div>
-                                                    <dt>{t("deleted")}</dt>
-                                                    <dd>
-                                                        <time
-                                                            dateTime={
-                                                                row.deleted_at
-                                                            }
-                                                        >
-                                                            {format.deviceTime(
-                                                                row.deleted_at,
-                                                            )}
-                                                        </time>
-                                                    </dd>
-                                                </div>
-                                                <div>
-                                                    <dt>
-                                                        {t("permanentDeletion")}
-                                                    </dt>
-                                                    <dd>
-                                                        <time
-                                                            dateTime={
-                                                                row.purge_after
-                                                            }
-                                                        >
-                                                            {format.deviceTime(
-                                                                row.purge_after,
-                                                            )}
-                                                        </time>
-                                                    </dd>
-                                                </div>
-                                            </dl>
+                                                {t("restoreUntil", {
+                                                    date: format.deviceDate(
+                                                        row.purge_after,
+                                                    ),
+                                                })}
+                                            </p>
                                         </div>
                                         {manage && (
                                             <div>

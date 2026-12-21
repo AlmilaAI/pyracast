@@ -71,26 +71,26 @@ test("a Turkish public signup applies guest language before showing the form and
     const requested = page.waitForRequest("**/api/session/language/");
     await page.goto("/tr/");
     await page
-        .getByRole("link", { name: "Çalışma alanı oluştur", exact: true })
+        .getByRole("link", { name: "Hesap oluştur", exact: true })
         .first()
         .click();
     await requested;
     await expect(
-        page.getByRole("heading", { name: "Create workspace" }),
+        page.getByRole("heading", { name: "Create account" }),
     ).toHaveCount(0);
     await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
     release();
     await expect(
-        page.getByRole("heading", { name: "Çalışma alanı oluştur" }),
+        page.getByRole("heading", { name: "Hesap oluştur" }),
     ).toBeVisible();
     await expect(page).toHaveURL("/app/?signup=1");
     await page.getByLabel("Dil", { exact: true }).selectOption("en");
     await expect(
-        page.getByRole("heading", { name: "Create workspace" }),
+        page.getByRole("heading", { name: "Create account" }),
     ).toBeVisible();
     await page.reload();
     await expect(
-        page.getByRole("heading", { name: "Create workspace" }),
+        page.getByRole("heading", { name: "Create account" }),
     ).toBeVisible();
 });
 
@@ -158,13 +158,13 @@ for (const outcome of ["success", "failure"] as const) {
             window.history.replaceState(null, "", "/app/?language=en&signup=1"),
         );
         await expect(
-            page.getByRole("heading", { name: "Create workspace" }),
+            page.getByRole("heading", { name: "Create account" }),
         ).toBeVisible();
         const finished = page.waitForResponse("**/api/session/language/");
         release();
         await finished;
         await expect(
-            page.getByRole("heading", { name: "Create workspace" }),
+            page.getByRole("heading", { name: "Create account" }),
         ).toBeVisible();
         await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
         await expect(page).toHaveURL("/app/?signup=1");
@@ -189,7 +189,7 @@ test("failed public language selection offers a retry in the session language be
     await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(
-        page.getByRole("heading", { name: "Çalışma alanı oluştur" }),
+        page.getByRole("heading", { name: "Hesap oluştur" }),
     ).toBeVisible();
     expect(attempts).toBe(2);
 });
@@ -225,7 +225,7 @@ test("focus reads wait while the language hand-off is pending or failed", async 
     await focus();
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(
-        page.getByRole("heading", { name: "Çalışma alanı oluştur" }),
+        page.getByRole("heading", { name: "Hesap oluştur" }),
     ).toBeVisible();
     expect(attempts).toBe(2);
     expect(reads).toBe(initial);
@@ -254,12 +254,12 @@ test("a resolved account language overrides the browser and stale cookie without
         page.getByRole("heading", { name: "Santraller" }),
     ).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");
-    await expect(page.getByLabel("Dil", { exact: true })).toHaveValue("tr");
     const headings = await page.evaluate(
         () => (window as unknown as { seenHeadings: string[] }).seenHeadings,
     );
     expect(headings).not.toContain("Plants");
     await page.getByRole("button", { name: "Hesap", exact: true }).click();
+    await expect(page.getByLabel("Dil", { exact: true })).toHaveValue("tr");
     await expect(
         page.getByRole("heading", { name: "İki adımlı doğrulama" }),
     ).toBeVisible();
@@ -356,9 +356,11 @@ test("Turkish mobile navigation remains accessible without horizontal overflow",
     await expect(
         page.getByRole("heading", { name: "Santraller" }),
     ).toBeVisible();
-    await expect(page.getByLabel("Dil", { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("combobox", { name: "Çalışma alanı" }),
+    ).toBeVisible();
     const selector = await page
-        .getByLabel("Dil", { exact: true })
+        .getByRole("combobox", { name: "Çalışma alanı" })
         .boundingBox();
     const signOut = await page
         .getByRole("button", { name: "Çıkış yap", exact: true })
@@ -462,12 +464,6 @@ test("a count in a sentence is grouped as the language groups numbers", () => {
             "2.391 santralden 1.284 tanesi gösteriliyor",
         ],
         [
-            "Dashboard.needAttention",
-            { attention: 1284 },
-            "1,284 plants need action.",
-            "1.284 santralde işlem gerekiyor.",
-        ],
-        [
             "Security.recoveryCount",
             { unused: 1284, total: 2391 },
             "1,284 of 2,391 recovery codes unused.",
@@ -507,14 +503,14 @@ test("a count in a sentence is grouped as the language groups numbers", () => {
         [
             "WorkspaceMembers.reminderLimitWarning",
             count,
-            "1,284 plants send their forecast email to all members and are at the recipient limit. A new member pauses that email until recipients are removed.",
-            "1.284 santralin tahmin e-postası tüm üyelere gidiyor ve alıcı sınırına ulaştı. Yeni bir üye eklenirse, alıcı sayısı azaltılana kadar bu e-posta duraklatılır.",
+            "The forecast email of 1,284 plants is at its recipient limit. Adding a member stops it.",
+            "1.284 santralin tahmin e-postası alıcı sınırında. Yeni üye eklerseniz bu e-posta durur.",
         ],
         [
             "ChangeRequests.pendingContext",
             count,
-            "Your change requests waiting for approval: 1,284. See them in the Inbox.",
-            "Onay bekleyen değişiklik talepleriniz: 1.284. Gelen kutusunda görebilirsiniz.",
+            "You have 1,284 requests awaiting approval",
+            "Onay bekleyen 1.284 talebiniz var",
         ],
     ];
     const translators = {
@@ -554,6 +550,16 @@ test("Turkish plant search and capacity formatting follow the selected language"
                         },
                     },
                 },
+                ...Array.from({ length: 8 }, (_, index) => ({
+                    ...region,
+                    id: 30 + index,
+                    name: `Güney ${index + 1}`,
+                    plant: {
+                        ...plant,
+                        id: 40 + index,
+                        name: `Güney ${index + 1}`,
+                    },
+                })),
             ]),
         }),
     );
@@ -586,7 +592,13 @@ test("coded forecast errors are explained in the selected language", async ({
         "Seçilen veri bu tarih için yok. Başka bir tarih seçin.",
     );
     await expect(failure.getByRole("button")).toHaveText("Tekrar dene");
+    await page.getByRole("button", { name: "Hesap", exact: true }).click();
     await page.getByLabel("Dil", { exact: true }).selectOption("en");
+    await expect(
+        page.getByRole("heading", { name: "Account", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /Plants/ }).click();
+    await page.getByRole("button", { name: /East array/ }).click();
     await expect(failure.locator("p")).toHaveText(
         "The selected data is not available for this date. Choose another date.",
     );
@@ -596,15 +608,11 @@ test("coded forecast errors are explained in the selected language", async ({
 test.describe("the session end notice", () => {
     test.use({ timezoneId: "Europe/Istanbul" });
     for (const [language, heading, notice] of [
-        [
-            "en",
-            "Plants",
-            "Automatic sign-out at 22:00 (UTC+3). Save your work.",
-        ],
+        ["en", "Plants", "Automatic sign-out at 22:00. Save your work."],
         [
             "tr",
             "Santraller",
-            "Otomatik çıkış saati: 22:00 (UTC+3). Çalışmanızı kaydedin.",
+            "Otomatik çıkış saati: 22:00. Çalışmanızı kaydedin.",
         ],
     ] as const) {
         test(`appears five minutes before the session ends in ${language}`, async ({
