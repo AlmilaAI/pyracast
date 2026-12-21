@@ -20,7 +20,7 @@ const NAME_B = "Beta Solar GES";
 const LONG_NAME =
     "Anatolian Photovoltaic Generation And Grid Integration Facility Incorporated Company Limited";
 const CONTACT = "info@pyracast.app";
-const SETTINGS_URL = "/app/w/1/plants/11/settings/";
+const SETTINGS_URL = "/app/w/1/plants/11/settings/?view=configuration";
 const CODE_PATH = "/api/tenants/1/regions/11/plants/21/code/";
 
 type MockConnection =
@@ -70,7 +70,7 @@ const TEXT = {
         switchConnection: "Confirm switch",
         cancel: "Cancel",
         retry: "Try again",
-        readOnlyLabel: "Registered plant",
+        readOnlyLabel: "EIC code",
         connected: (name: string, code: string) =>
             `Registered plant: ${name} · ${code}`,
         firstFound: (name: string, code: string) =>
@@ -112,7 +112,7 @@ const TEXT = {
         switchConnection: "Değişikliği onayla",
         cancel: "Vazgeç",
         retry: "Tekrar dene",
-        readOnlyLabel: "Kayıtlı santral",
+        readOnlyLabel: "EIC kodu",
         connected: (name: string, code: string) =>
             `Kayıtlı santral: ${name} · ${code}`,
         firstFound: (name: string, code: string) =>

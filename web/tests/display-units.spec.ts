@@ -1162,7 +1162,7 @@ for (const { language, width, height } of MATRIX) {
             return route.fallback();
         });
 
-        await page.goto("/app/w/1/plants/11/settings/");
+        await page.goto("/app/w/1/plants/11/settings/?view=configuration");
         await expect(page.getByText("700\u00a0kW AC")).toBeVisible();
         const invInput = page.getByLabel(
             tr
@@ -1230,7 +1230,7 @@ for (const { language, width, height } of MATRIX) {
             return route.fulfill({ json: livePlant });
         });
 
-        await page.goto("/app/w/1/plants/11/settings/");
+        await page.goto("/app/w/1/plants/11/settings/?view=configuration");
         await page
             .getByRole("button", {
                 name: tr
@@ -1312,85 +1312,6 @@ for (const { language, width, height } of MATRIX) {
                 export_limit_mw: 0.6,
             }),
         ]);
-    });
-
-    test(`P7 Settings licence and sales refuses ambiguous 1.200 and renders conflict diff in kW (${language}, ${width}px, D10)`, async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width, height });
-        let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
-        await setupPlantApi(page, { language, getPlant: () => livePlant });
-        let regimeCalls = 0;
-
-        await page.route("**/api/**/regime/", (route) => {
-            regimeCalls += 1;
-            if (regimeCalls === 1) {
-                livePlant = {
-                    ...ROOF_800_PLANT,
-                    regime: {
-                        revision: 2,
-                        rows: [
-                            {
-                                ...ROOF_800_PLANT.regime!.rows![0]!,
-                                connection_power_mw: 0.8,
-                            },
-                        ],
-                    },
-                };
-                return route.fulfill({
-                    status: 409,
-                    json: {
-                        ...errorBody("regime_entry_changed", "Regime changed."),
-                        current: livePlant,
-                    },
-                });
-            }
-            return route.fulfill({ json: livePlant });
-        });
-
-        await page.goto("/app/w/1/plants/11/settings/?view=sales");
-        await expect(
-            page.getByText(tr ? "Bağlantı gücü (kW)" : "Connection power (kW)"),
-        ).toBeVisible();
-        await expect(page.getByText("600\u00a0kW")).toBeVisible();
-        await expectNoHorizontalOverflow(page);
-
-        await page
-            .getByRole("button", {
-                name: tr ? "Bu kaydı düzelt" : "Fix this entry",
-            })
-            .click();
-        const connInput = page.getByLabel(
-            tr ? "Bağlantı gücü (kW)" : "Connection power (kW)",
-        );
-        await expect(connInput).toHaveValue("600");
-        await expect(
-            page.getByText(tr ? "= 0,6\u00a0MW" : "= 0.6\u00a0MW"),
-        ).toBeVisible();
-
-        const saveBtn = page.getByRole("button", {
-            name: tr
-                ? "Lisans ve satış bilgilerini kaydet"
-                : "Save licence and sales",
-        });
-        await connInput.fill("1.200");
-        await saveBtn.click();
-        await expect(page.locator(".field-dot-warning")).toContainText(
-            tr
-                ? /1\.200 içindeki noktayı kontrol edin/
-                : /Check the dot in 1\.200: remove it for 1200 kW/,
-        );
-        expect(regimeCalls).toBe(0);
-
-        await connInput.fill("650");
-        await saveBtn.click();
-        await expect(
-            page.getByText(
-                tr
-                    ? "Bağlantı gücü (kW): 600 → 800"
-                    : "Connection power (kW): 600 → 800",
-            ),
-        ).toBeVisible();
     });
 }
 
@@ -1674,7 +1595,7 @@ test("P11b mid-edit regime switch keeps open Settings power edit bound to MW (D1
         return route.fallback();
     });
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     const invInput = page.getByLabel("Inverter capacity (MW AC, optional)");
     await invInput.fill("0.8");
 
@@ -1906,7 +1827,7 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
         return route.fulfill({ json: livePlant });
     });
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await page.getByRole("button", { name: "Add a change" }).click();
     await page.getByLabel("Grid export limit (MW)").fill("0.55");
     await page.getByLabel("Applies from").fill("2026-01-01");
@@ -1989,7 +1910,7 @@ test("R2 in-force layout formats derived array capacities at server policy preci
     };
     await setupPlantApi(page, { language: "en", getPlant: () => livePlant });
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await expect(page.getByText(/0\.0075\u00a0MWp/)).toBeVisible();
     await expect(page.getByText(/0\.0225\u00a0MWp/)).toBeVisible();
     await expect(page.getByText(/0\.008\u00a0MWp/)).toHaveCount(0);

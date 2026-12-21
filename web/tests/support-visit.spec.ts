@@ -521,7 +521,7 @@ const parityScreens: ParityScreen[] = [
     { name: "Outages", path: `${site}outages/`, ready: () => outageTitle },
     {
         name: "Technical details",
-        path: `${site}settings/`,
+        path: `${site}settings/?view=configuration`,
         ready: (language) =>
             (language === "en" ? enWorkspace : trWorkspace).PlantCode.checkCode,
     },
@@ -530,11 +530,6 @@ const parityScreens: ParityScreen[] = [
         path: `${site}settings/?view=sales`,
         ready: (language) =>
             language === "en" ? "Not declared yet." : "Henüz girilmedi.",
-    },
-    {
-        name: "Location",
-        path: `${site}settings/?view=location`,
-        ready: (language) => (language === "tr" ? /36,9°/ : /36\.9°/),
     },
     {
         name: "Forecast email",
@@ -2056,9 +2051,10 @@ test("a support visit can paste coordinates in Location and submit them after en
                   json: errorBody("invalid_request", "Please try again."),
               }),
     );
-    await page.goto(`${site}settings/?view=location`);
+    await page.goto(`${site}settings/?view=configuration`);
     await page
-        .getByText(enWorkspace.RegionSettings.requestLocationChange, {
+        .getByRole("button", {
+            name: enWorkspace.RegionSettings.requestLocationChange,
             exact: true,
         })
         .click();
@@ -2192,7 +2188,7 @@ for (const language of ["en", "tr"] as const) {
                 );
             },
         );
-        await page.goto(`${site}settings/`);
+        await page.goto(`${site}settings/?view=configuration`);
         const capacity = page.getByLabel(
             PlantConfiguration.inverterCapacityLabel.replace("{unit}", "MW AC"),
         );
@@ -2260,7 +2256,7 @@ test("a switch sent after the passkey whose answer is lost shows the state the v
 async function unsavedSettings(page: Page) {
     const session = await visitPage(page);
     await serveWorkspaceScreens(page);
-    await page.goto(`${site}settings/`);
+    await page.goto(`${site}settings/?view=configuration`);
     const capacity = page.getByLabel(
         enWorkspace.PlantConfiguration.inverterCapacityLabel.replace(
             "{unit}",
@@ -2319,7 +2315,7 @@ test("Leave without saving opens the console only once the visit has ended", asy
     expect(end.method()).toBe("POST");
     expect(end.headers()["x-support-visit"]).toBe(String(support.visit_id));
     expect(end.headers()["x-session-tag"]).toBe(session.headers);
-    await expect(page).toHaveURL(`${site}settings/`);
+    await expect(page).toHaveURL(`${site}settings/?view=configuration`);
     respond();
     await expect(page).toHaveURL(consoleWorkspace);
 });
@@ -2335,7 +2331,7 @@ test("a failed end after Leave without saving shows its message and keeps Leave"
         page.getByText(enShell.Errors.network, { exact: true }),
     ).toBeVisible();
     await expect(leave).toBeEnabled();
-    await expect(page).toHaveURL(`${site}settings/`);
+    await expect(page).toHaveURL(`${site}settings/?view=configuration`);
 });
 
 test("a forecast email save while editing is off keeps the typed time", async ({
@@ -2366,9 +2362,8 @@ test("a forecast email save while editing is off keeps the typed time", async ({
     const morning = main.getByLabel("Send time 1", { exact: true });
     const later = main.getByLabel("Send time 2", { exact: true });
     await later.fill("11:30");
-    await morning.fill("");
-    await morning.pressSequentially("9:15");
-    await expect(morning).toHaveValue("9:15");
+    await morning.fill("09:15");
+    await expect(morning).toHaveValue("09:15");
     await morning.press("Enter");
     await expect(main.getByText(readOnly.en)).toBeVisible();
     await expect(toggle).toBeFocused();

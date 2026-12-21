@@ -1,7 +1,5 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
-import { flushSync } from "react-dom";
 import { sendsPreviousDay } from "./email-update";
 import { parseSendTime, type Row } from "./reminder-draft";
 import { RemoveReminderRow, useReminderRows } from "./reminder-rows";
@@ -19,46 +17,17 @@ export function DeliveryTimes({
 }) {
     const t = useTranslations("Reminders");
     const { prefix, setText, remove, append } = useReminderRows(rows, change);
-    const [invalidRows, setInvalidRows] = useState<number[]>([]);
-    const correction = t("invalidSendTime");
-    const exampleId = `${prefix}-example`;
-    const clearInvalidRow = (id: number) =>
-        setInvalidRows((now) =>
-            now.includes(id) ? now.filter((failed) => failed !== id) : now,
-        );
     return (
-        <fieldset
-            className="reminder-recipients"
-            onInvalid={(event) => {
-                event.preventDefault();
-                const first =
-                    event.currentTarget.querySelector<HTMLInputElement>(
-                        "input:invalid",
-                    );
-                if (event.target !== first) return;
-                const failed = rows
-                    .filter((row) => parseSendTime(row.text) === null)
-                    .map((row) => row.id);
-                flushSync(() => setInvalidRows(failed));
-                first.focus();
-            }}
-        >
+        <fieldset className="reminder-recipients">
             <legend>{t("deliveryTimes")}</legend>
-            <p className="field-hint" id={exampleId}>
-                {t("sendTimeExample")}
-            </p>
             {rows.map((row, index) => {
                 const id = `${prefix}-${row.id}`;
                 const time = parseSendTime(row.text);
-                const invalid = time === null;
-                const error = invalid && invalidRows.includes(row.id);
                 const yesterday =
                     time && morning && sendsPreviousDay(time, morning);
-                const note = error
-                    ? correction
-                    : yesterday
-                      ? t("sendsForecastMadeYesterday")
-                      : undefined;
+                const note = yesterday
+                    ? t("sendsForecastMadeYesterday")
+                    : undefined;
                 const noteId = `${id}-note`;
                 return (
                     <div className="reminder-send-time" key={row.id}>
@@ -67,35 +36,16 @@ export function DeliveryTimes({
                                 {t("deliveryTime", { index: index + 1 })}
                                 <input
                                     id={id}
-                                    type="text"
-                                    autoComplete="off"
+                                    type="time"
+                                    step={60}
                                     name="times"
                                     value={row.text}
-                                    aria-invalid={error || undefined}
-                                    aria-describedby={
-                                        note
-                                            ? `${exampleId} ${noteId}`
-                                            : exampleId
-                                    }
-                                    ref={(input) => {
-                                        input?.setCustomValidity(
-                                            invalid ? correction : "",
-                                        );
-                                    }}
+                                    aria-describedby={note ? noteId : undefined}
                                     onChange={(event) => {
-                                        const text = event.currentTarget.value;
-                                        if (
-                                            error &&
-                                            parseSendTime(text) !== null
-                                        )
-                                            clearInvalidRow(row.id);
-                                        setText(row.id, text);
-                                    }}
-                                    onBlur={(event) => {
-                                        const text = event.currentTarget.value;
-                                        const committed = parseSendTime(text);
-                                        if (committed && committed !== text)
-                                            setText(row.id, committed);
+                                        setText(
+                                            row.id,
+                                            event.currentTarget.value,
+                                        );
                                     }}
                                 />
                             </label>
@@ -104,16 +54,13 @@ export function DeliveryTimes({
                                     label={t("removeDeliveryTime", {
                                         index: index + 1,
                                     })}
-                                    onRemove={() => {
-                                        clearInvalidRow(row.id);
-                                        remove(row, index);
-                                    }}
+                                    onRemove={() => remove(row, index)}
                                 />
                             )}
                         </div>
                         {note && (
                             <p
-                                className={`${error ? "field-error" : "field-hint"} reminder-update-line`}
+                                className="field-hint reminder-update-line"
                                 id={noteId}
                             >
                                 {note}
@@ -122,7 +69,7 @@ export function DeliveryTimes({
                     </div>
                 );
             })}
-            {rows.length < limit && (
+            {rows.length < limit ? (
                 <button
                     type="button"
                     className="button secondary"
@@ -130,8 +77,9 @@ export function DeliveryTimes({
                 >
                     {t("addTime")}
                 </button>
+            ) : (
+                <p className="fine">{t("dailyLimit", { limit })}</p>
             )}
-            <span className="fine"> {t("dailyLimit", { limit })}</span>
         </fieldset>
     );
 }

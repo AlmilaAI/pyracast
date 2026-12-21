@@ -332,7 +332,6 @@ function RecipientSection({
         (change) =>
             update((now) => ({ ...now, rows: change(now.rows ?? form.rows) })),
     );
-    const otherAddressesHintId = `${prefix}-other-addresses-hint`;
     const added = new Map(
         addresses.added.map((item) => [identity(item.address), item]),
     );
@@ -450,13 +449,10 @@ function RecipientSection({
                     )}
                 </details>
             )}
-            <fieldset aria-describedby={otherAddressesHintId}>
+            <fieldset>
                 <legend className="recipient-label">
                     {t("otherAddresses")}
                 </legend>
-                <p className="fine" id={otherAddressesHintId}>
-                    {t("sharedAddressHint")}
-                </p>
                 {form.rows.map((row, index) => {
                     const id = `${prefix}-${row.id}`;
                     const key = typedIdentity(row.text);
@@ -614,9 +610,11 @@ export function ReminderEditor({
     }, [dropped]);
 
     const submit = async () => {
-        const submission = prepareReminderSubmission(answer, addresses, draft);
-        if (!submission) throw new DisplayError(t("invalidSendTime"));
-        const { body, draft: sent } = submission;
+        const { body, draft: sent } = prepareReminderSubmission(
+            answer,
+            addresses,
+            draft,
+        );
         desk.change((now) => ({
             ...now,
             draft: now.draft === draft ? sent : now.draft,

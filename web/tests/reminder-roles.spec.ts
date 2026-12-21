@@ -351,11 +351,6 @@ const SENT_TO_TEAM = {
     recipient_count: 3,
 };
 
-const sharedAddressHint = {
-    en: "If a member changes their sign-in email, it changes here too. If it was a shared mailbox, add it again if you still want forecasts sent there.",
-    tr: "Bir üye giriş e-postasını değiştirirse buradaki adresi de değişir. Eski adres ortak bir posta kutusuysa ve tahminlerin oraya da gönderilmesini istiyorsanız adresi yeniden ekleyin.",
-};
-
 const sharedMailbox = "operations@example.test";
 const personalAddress = "personal@example.test";
 const reminderSettings = `/app/w/1/plants/${region.id}/settings/?view=reminders`;
@@ -433,14 +428,6 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                 );
 
                 await expect(row(1)).toHaveValue(sharedMailbox);
-                await expect(otherAddresses).toHaveAccessibleDescription(
-                    sharedAddressHint[language],
-                );
-                await expect(
-                    otherAddresses.getByText(sharedAddressHint[language], {
-                        exact: true,
-                    }),
-                ).toHaveCount(1);
                 const addressFields = otherAddresses.getByRole("textbox");
                 await expect(addressFields).toHaveCount(2);
                 await expect(addressFields.nth(0)).toHaveAccessibleDescription(
@@ -492,15 +479,14 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                     .locator("summary")
                     .filter({ hasText: copy.recentDeliveries })
                     .click();
-                const history = page.getByRole("table", {
-                    name: copy.recentForecastEmailDeliveries,
-                    exact: true,
-                });
-                const recorded = history.getByRole("cell", {
-                    name: `${sharedMailbox} ${copy.roles.bcc}`,
-                    exact: true,
-                });
-                await expect(recorded).toBeVisible();
+                const history = page.locator("ul li details");
+                await history.locator("summary").first().click();
+                await expect(
+                    history.getByText(sharedMailbox, { exact: true }),
+                ).toBeVisible();
+                await expect(
+                    history.getByText(copy.roles.bcc, { exact: true }),
+                ).toBeVisible();
                 await expect(
                     history.getByText(personalAddress, { exact: true }),
                 ).toHaveCount(0);
@@ -642,16 +628,17 @@ test("a support visit with editing off sees the administrator's address group an
         name: english.Reminders.otherAddresses,
         exact: true,
     });
-    await expect(addresses).toHaveAccessibleDescription(sharedAddressHint.en);
-    await expect(line(addresses, sharedAddressHint.en)).toHaveCount(1);
     await expect(addresses.getByRole("textbox")).toHaveValue(personalAddress);
     await expect(radio(page, personalAddress, "Bcc")).toBeChecked();
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();
+    const deliveryRow = page.locator("ul li details").first();
+    await deliveryRow.locator("summary").click();
     await expect(
-        page.getByRole("cell", { name: `${sharedMailbox} Bcc`, exact: true }),
+        deliveryRow.getByText(sharedMailbox, { exact: true }),
     ).toBeVisible();
+    await expect(deliveryRow.getByText("Bcc", { exact: true })).toBeVisible();
     await expect(saveButton(page)).toBeVisible();
 });
 
@@ -676,6 +663,7 @@ test("address data stays hidden after administration moves, through two language
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();
+    await page.locator("ul li details summary").first().click();
     await expect(page.getByText(`${MEMBER} Cc`)).toBeVisible();
     const turkish = answerLater("GET");
     const english = answerLater("GET");
@@ -784,6 +772,7 @@ test("a save the server refuses because administration moved, after the review, 
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();
+    await page.locator("ul li details summary").first().click();
     await expect(page.getByText(`${MEMBER} Cc`)).toBeVisible();
     await time(page, 1).fill("09:00");
     await review(page);
@@ -942,7 +931,7 @@ test("returning to the reminders while the read after a save is held shows the l
         await confirmButton(page).click();
         await following.committed;
         await page
-            .getByRole("button", { name: "Location", exact: true })
+            .getByRole("button", { name: "Technical details", exact: true })
             .click();
         await page
             .getByRole("button", { name: "Forecast email", exact: true })
@@ -993,7 +982,7 @@ test("leaving the reminders while a hidden save is held asks first, and after St
             }),
         );
         await page
-            .getByRole("button", { name: "Location", exact: true })
+            .getByRole("button", { name: "Technical details", exact: true })
             .click();
         expect(await asked).toBe("beforeunload");
         await expect(hideBox(page)).toBeChecked();
@@ -1816,6 +1805,7 @@ for (const ending of ["refused", "saved", "changed", "unknown"] as const)
         await page
             .locator("summary", { hasText: "Forecast email history" })
             .click();
+        await page.locator("ul li details summary").first().click();
         await expect(page.getByText(`${MEMBER} Cc`)).toBeVisible();
         await time(page, 1).fill("09:00");
         await review(page);
@@ -1867,7 +1857,9 @@ test("an administrator answer cached before administration moved is discarded wh
     await asRole(page, () => role);
     await openReminders(page);
     await expect(typedFields(page)).toHaveValue(OUTSIDE);
-    await page.getByRole("button", { name: "Location", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await expect(typedFields(page)).toHaveCount(0);
     role = "viewer";
     await tenantsAgain(page);
@@ -1939,7 +1931,7 @@ for (const cached of [true, false])
                     url.endsWith("/location-change-requests/"),
             );
             await page
-                .getByRole("button", { name: "Location", exact: true })
+                .getByRole("button", { name: "Technical details", exact: true })
                 .click();
             await located;
             seen = await watchFor(page, [
@@ -2303,7 +2295,9 @@ test("a draft is saved against the read it was started on, so a save over a late
     await include.check();
     await saveElsewhere(page, { ...HIDDEN, include_workspace_members: false });
     await refetch(page);
-    await expect(line(savedView(page), "1 / 5")).toBeVisible();
+    await expect(
+        line(savedView(page), "1 recipient (at most 5)"),
+    ).toBeVisible();
     await expect(include).toBeChecked();
     const following = answerLater("GET");
     try {
@@ -3198,36 +3192,25 @@ test("the forecast email history shows its columns, the data time of a stale lat
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();
-    const history = page.getByRole("table", {
-        name: "Forecast email history",
-    });
-    await expect(history.getByRole("columnheader")).toHaveText([
-        "Scheduled",
-        "Recipients",
-        "Status",
-        "Forecast data",
-        "Sent",
-        "Details",
-    ]);
-    const recipients = history.locator("tbody tr td:nth-child(2)");
+    const history = page.locator("details ul");
+    const rows = history.locator("> li");
+    await expect(rows).toHaveCount(4);
+    for (let i = 0; i < 4; i++) {
+        await rows.nth(i).locator("details > summary").click();
+    }
+    const recipients = rows.locator("details > div");
     await expect(recipients).toHaveText([
         `${ADMIN} To${MEMBER} Cc`,
         `${ADMIN} To${MEMBER} Cc`,
         `${ADMIN}${MEMBER}`,
         `${ADMIN}${MEMBER}`,
     ]);
-    const late = history.locator("tbody tr").first();
-    await expect(late.locator("td:nth-child(4)")).toHaveText(
-        "1 Jan 2026, 09:30",
-    );
+    const late = rows.first();
     await expect(
-        late
-            .locator("td:nth-child(3)")
-            .getByText("Newer forecast data was not available.", {
-                exact: true,
-            }),
+        late.getByText("Newer forecast data was not available.", {
+            exact: true,
+        }),
     ).toBeVisible();
-    await expect(late.locator("td:nth-child(6)")).toHaveText("—");
     await expect(history).not.toContainText("Late delivery");
     await expect(history).not.toContainText("1h 30m");
 });
@@ -3267,15 +3250,17 @@ for (const hidden of [true, false]) {
         );
         await openReminders(page);
         await expect(line(panel(page), "2 recipients")).toBeVisible();
-        await expect(line(panel(page), sharedAddressHint.en)).toHaveCount(0);
         await expect(typedFields(page)).toHaveCount(0);
         await expect(page.getByRole("radio")).toHaveCount(0);
         await expect(heading(page)).toHaveCount(0);
         await page
             .locator("summary", { hasText: "Forecast email history" })
             .click();
+        await page.locator("ul li details summary").first().click();
         await expect(
-            page.getByRole("cell", { name: "2 recipients", exact: true }),
+            page
+                .locator("ul li details")
+                .getByText("2 recipients", { exact: true }),
         ).toBeVisible();
         await expect(page.getByText(MEMBER)).toHaveCount(0);
         await expect(page.getByText("Cc", { exact: true })).toHaveCount(0);

@@ -325,10 +325,10 @@ for (const language of ["en", "tr"] as const) {
                     "comparison source choices",
                 )
                 .toBe(0);
-            await page.goto(`${plantPath}/settings/`);
+            await page.goto(`${plantPath}/settings/?view=configuration`);
             await expect(
                 page.getByRole("heading", { name: workspace.technicalDetails }),
-            ).toBeVisible();
+            ).toBeAttached();
             await expect(
                 page.getByText(
                     language === "tr"

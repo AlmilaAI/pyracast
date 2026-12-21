@@ -57,7 +57,7 @@ const added: Row = {
     inverter_station_count: null,
     state: "past",
 };
-const settings = "/app/w/1/plants/11/settings/";
+const settings = "/app/w/1/plants/11/settings/?view=configuration";
 const refusal = "Check the highlighted values and try again.";
 const deleted =
     "This change was deleted meanwhile. You can save your values as a new change.";
@@ -1175,21 +1175,21 @@ test("a location change sends coordinates and shows the server's latitude refusa
             }),
         });
     });
-    await page.goto(`${settings}?view=location`);
-    await page.getByText("Change location", { exact: true }).click();
+    await page.goto(settings);
+    await page.getByRole("button", { name: "Change", exact: true }).click();
     const latitude = page.getByLabel(/^Latitude/);
     await expect(latitude).toBeVisible();
     await expect
         .soft(
             page.getByText(
-                "If Pyracast approves the move, forecasts stop until the plant is approved at its new location.",
+                "Forecasts stop until Pyracast approves the new location.",
             ),
         )
         .toBeVisible();
     await expect(page.getByLabel("Time zone")).toHaveCount(0);
     await latitude.fill("37");
     await page
-        .getByRole("button", { name: "Send location change to Pyracast" })
+        .getByRole("button", { name: "Send for approval", exact: true })
         .click();
     await expect(page.locator(".field-error").getByText(message)).toBeVisible();
     expect(bodies).toEqual([
@@ -1222,10 +1222,10 @@ for (const role of [
                 ]),
             }),
         );
-        await page.goto(`${settings}?view=location`);
-        await expect(page.getByText(/Current location: 36.9/)).toBeVisible();
+        await page.goto(settings);
+        await expect(page.getByText(/Location 36\.9°; 30\.7°/)).toBeVisible();
         await expect
-            .soft(page.getByText("Change location", { exact: true }))
+            .soft(page.getByRole("button", { name: "Change", exact: true }))
             .toHaveCount(0);
         await expect
             .soft(page.getByText("Requested location: 37°, 31°"))
@@ -1248,12 +1248,10 @@ test("a suspended administrator with no pending request reads Location without a
     page,
 }) => {
     await mockCapacity(page, { blocked: true });
-    await page.goto(`${settings}?view=location`);
+    await page.goto(settings);
+    await expect(page.getByText("Location 36.9°; 30.7°")).toBeVisible();
     await expect(
-        page.getByText("Current location: 36.9°, 30.7°"),
-    ).toBeVisible();
-    await expect(
-        page.getByText("Change location", { exact: true }),
+        page.getByRole("button", { name: "Change", exact: true }),
     ).toHaveCount(0);
     await expect(page.getByLabel(/^Latitude/)).toHaveCount(0);
 });
@@ -1271,8 +1269,7 @@ test("Turkish capacity and Location inputs prefill editable decimal commas", asy
     await expect(page.getByLabel("Şebekeye veriş sınırı (MW)")).toHaveValue(
         "100",
     );
-    await page.goto(`${settings}?view=location`);
-    await page.getByText("Konumu değiştir", { exact: true }).click();
+    await page.getByRole("button", { name: "Değiştir", exact: true }).click();
     await expect.soft(page.getByLabel(/^Enlem/)).toHaveValue("36,9000");
     await expect.soft(page.getByLabel(/^Boylam/)).toHaveValue("30,7000");
 });
@@ -1721,8 +1718,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Şebekeye veriş sınırı Ayarlar → Teknik bilgiler bölümünden girilene kadar tahmin yapılamaz."
-                    : "No forecasts until you enter the grid export limit in Settings → Technical details.",
+                    ? "Şebekeye veriş sınırı girilene kadar tahmin yapılamaz."
+                    : "No forecasts until you enter the grid export limit.",
             ),
         ).toBeVisible();
 

@@ -90,10 +90,9 @@ export function SettingsSection({
     const editable = canManage && !region.edit_blocked_reason;
     const intervalEditable = canWrite && !region.edit_blocked_reason;
     const labels = {
+        reminders: t("emailReminders"),
         configuration: t("technicalDetails"),
         sales: t("sales"),
-        location: t("location"),
-        reminders: t("emailReminders"),
     };
     const commonProps = { plant, scope, onSaved, onChanged };
     return (
@@ -113,6 +112,7 @@ export function SettingsSection({
                     <>
                         <PlantConfiguration
                             {...commonProps}
+                            region={region}
                             blocked={
                                 canManage ? region.edit_blocked_reason : null
                             }
@@ -166,16 +166,6 @@ export function SettingsSection({
                         region={region}
                         timezone={timezone}
                         editable={editable}
-                    />
-                ) : view === "location" ? (
-                    <RegionSettings
-                        region={region}
-                        scope={scope}
-                        editable={editable}
-                        forecastsStopped={
-                            region.status === "pending" &&
-                            !!plant.current_configuration
-                        }
                     />
                 ) : (
                     <Reminders scope={scope} region={region} />
@@ -354,6 +344,7 @@ function ForecastIntervalSection({
 
 function PlantConfiguration({
     plant,
+    region,
     scope,
     blocked,
     editable,
@@ -363,6 +354,7 @@ function PlantConfiguration({
     onChanged,
 }: {
     plant: Plant;
+    region: Site;
     scope: PlantScope;
     blocked: Site["edit_blocked_reason"];
     editable: boolean;
@@ -381,7 +373,7 @@ function PlantConfiguration({
         showForecastInterval && (!plant.parameters || editable);
     return (
         <section className="panel">
-            <h2>{t("technicalDetails")}</h2>
+            <h2 className="sr-only">{t("technicalDetails")}</h2>
             {blocked && <Notice>{label("PlantEditBlock", blocked)}</Notice>}
             {plant.parameters ? (
                 editable ? (
@@ -405,6 +397,14 @@ function PlantConfiguration({
             ) : (
                 <Notice>{t("approvalDetailsRequired")}</Notice>
             )}
+            <RegionSettings
+                region={region}
+                scope={scope}
+                editable={editable}
+                forecastsStopped={
+                    region.status === "pending" && !!plant.current_configuration
+                }
+            />
             {standaloneIntervalRow && (
                 <dl className="review-grid">
                     <div>
@@ -694,7 +694,7 @@ function RecordedDetails({
         [t("plantName"), plant.name],
         [t("productionStart"), format.longDay(parameters.production_start)],
         [
-            t("registeredPlant"),
+            t("eicCode"),
             code
                 ? code.registered_name
                     ? `${code.registered_name} · ${code.code}`

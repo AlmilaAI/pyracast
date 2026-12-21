@@ -1,5 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
+import { useState } from "react";
 import type { Region, RegionScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { useApiQuery, useRefresh } from "@/lib/api/query";
@@ -29,71 +30,65 @@ export function RegionSettings({
 }) {
     const t = useTranslations("RegionSettings");
     const format = useFormat();
-    return (
-        <section className="panel">
-            <h2>{t("plantLocation")}</h2>
-            <p>
-                {t("currentLocation", {
-                    latitude: format.recorded(region.latitude),
-                    longitude: format.recorded(region.longitude),
-                })}
-            </p>
-            <LocationRequests
-                region={region}
-                scope={scope}
-                forecastsStopped={forecastsStopped}
-                editable={editable}
-            />
-        </section>
-    );
-}
-
-function LocationRequests({
-    region,
-    scope,
-    forecastsStopped,
-    editable,
-}: {
-    region: Region;
-    scope: RegionScope;
-    forecastsStopped: boolean;
-    editable: boolean;
-}) {
-    const t = useTranslations("RegionSettings");
     const requests = useApiQuery(requestsPath, { path: scope });
+    const [editingRevision, setEditingRevision] = useState<number | null>(null);
+    const latest = requests.data?.results[0];
+    const pending = latest?.status === "pending";
+    const editing = editable && !pending && editingRevision === region.revision;
     return (
-        <Resource resource={requests} loading={t("loadingRequests")}>
-            {({ results: [latest] }) =>
-                latest?.status === "pending" ? (
-                    <PendingRequest
-                        request={latest}
-                        scope={scope}
-                        editable={editable}
-                    />
-                ) : (
-                    <>
-                        {latest && (
-                            <Outcome
-                                request={latest}
-                                timezone={region.timezone}
-                                forecastsStopped={forecastsStopped}
-                            />
-                        )}
-                        {editable && (
-                            <details>
-                                <summary>{t("requestLocationChange")}</summary>
-                                <p>{t("approvalHelp")}</p>
-                                <LocationRequestForm
-                                    key={region.revision}
-                                    region={region}
-                                    scope={scope}
+        <div className="location-setting">
+            <div className="review-value-row">
+                <span>
+                    {t("currentLocation", {
+                        latitude: format.recorded(region.latitude),
+                        longitude: format.recorded(region.longitude),
+                    })}
+                </span>
+                {editable && requests.data && !pending && (
+                    <button
+                        type="button"
+                        className="text-button"
+                        aria-expanded={editing}
+                        onClick={() =>
+                            setEditingRevision(editing ? null : region.revision)
+                        }
+                    >
+                        {t("requestLocationChange")}
+                    </button>
+                )}
+            </div>
+            <Resource resource={requests} loading={t("loadingRequests")}>
+                {({ results: [row] }) =>
+                    row?.status === "pending" ? (
+                        <PendingRequest
+                            request={row}
+                            scope={scope}
+                            editable={editable}
+                        />
+                    ) : (
+                        <>
+                            {row && (
+                                <Outcome
+                                    request={row}
+                                    timezone={region.timezone}
+                                    forecastsStopped={forecastsStopped}
                                 />
-                            </details>
-                        )}
-                    </>
-                )
-            }
-        </Resource>
+                            )}
+                            {editing && (
+                                <div className="location-request-form">
+                                    <p className="fine">{t("approvalHelp")}</p>
+                                    <LocationRequestForm
+                                        key={region.revision}
+                                        region={region}
+                                        scope={scope}
+                                    />
+                                </div>
+                            )}
+                        </>
+                    )
+                }
+            </Resource>
+        </div>
     );
 }
 
@@ -160,19 +155,19 @@ function Outcome({
 }) {
     const t = useTranslations("RegionSettings");
     const format = useFormat();
+    if (
+        request.status === "withdrawn" ||
+        (request.status === "approved" && !forecastsStopped)
+    )
+        return null;
     const date = format.date(request.reviewed_at, timezone);
     return (
         <div role="status">
             <p>
                 {request.status === "approved"
-                    ? t("latestApproved", { date })
-                    : request.status === "rejected"
-                      ? t("latestRejected", { date })
-                      : t("latestWithdrawn", { date })}
+                    ? t("forecastsStopped")
+                    : t("latestRejected", { date })}
             </p>
-            {request.status === "approved" && forecastsStopped && (
-                <p>{t("forecastsStopped")}</p>
-            )}
             {request.decision_reason && (
                 <p>{t("decisionNote", { reason: request.decision_reason })}</p>
             )}

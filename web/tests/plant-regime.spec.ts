@@ -332,13 +332,7 @@ async function assertDoubledEditorLayout(page: Page) {
                 ratios: [] as number[],
                 problems: ["missing editor"],
             };
-        const sampleSelectors = [
-            "label",
-            "legend",
-            "input",
-            "select",
-            "button",
-        ] as const;
+        const sampleSelectors = ["label", "legend", "input", "button"] as const;
         const samples = sampleSelectors.map((sel) => {
             const el = Array.from(
                 editor.querySelectorAll<HTMLElement>(sel),
@@ -466,7 +460,7 @@ for (const [language, copy] of [
             page.getByRole("button", { name: copy.tab, exact: true }),
         ).toBeVisible();
         await expect(page.getByText(copy.notDeclared)).toBeVisible();
-        await expect(page.getByText(copy.help)).toBeVisible();
+        await expect(page.getByText(copy.help)).toHaveCount(0);
         // Undeclared plant must never be labelled licensed or unlicensed.
         await expect(
             page.getByRole("radio", { name: copy.licensed, exact: true }),
@@ -485,7 +479,7 @@ for (const [language, copy] of [
             page.getByRole("radio", { name: copy.incumbent, exact: true }),
         ).toHaveCount(0);
 
-        // Choose licensed -> only licensed sellers shown, no consumer/call-letter inputs.
+        // Choose licensed -> only licensed sellers shown, no consumer inputs.
         await page
             .getByRole("radio", { name: copy.licensed, exact: true })
             .check();
@@ -500,14 +494,14 @@ for (const [language, copy] of [
             await expect(page.getByText("Şirketimiz")).toHaveCount(0);
         }
 
-        // Choose aggregator -> currency prefilled to TRY, sends null when fee is blank.
+        // Choose aggregator -> hidden commercial fields stay absent.
         await page
             .getByRole("radio", { name: copy.aggregator, exact: true })
             .check();
-        await expect(page.getByLabel(copy.currency)).toHaveValue("TRY");
-        await expect(page.getByLabel(copy.fee)).toHaveValue("");
+        await expect(page.getByLabel(copy.currency)).toHaveCount(0);
+        await expect(page.getByLabel(copy.fee)).toHaveCount(0);
 
-        // Switch to unlicensed -> incompatible seller cleared, consumer question shown first in consumers part.
+        // Switch to unlicensed -> incompatible seller cleared, consumer question shown.
         await page
             .getByRole("radio", { name: copy.unlicensed, exact: true })
             .check();
@@ -518,12 +512,11 @@ for (const [language, copy] of [
             page.getByRole("radio", { name: copy.incumbent, exact: true }),
         ).toBeVisible();
         await expect(page.getByText(copy.feedsConsumer)).toBeVisible();
-        // Consumption site button hidden until "Yes" is selected.
         await expect(
             page.getByRole("button", { name: copy.addSite }),
         ).toHaveCount(0);
 
-        // Switch back to licensed + aggregator and submit with blank fee -> seller_fee_currency sent as null.
+        // Switch back to licensed + aggregator and submit.
         await page
             .getByRole("radio", { name: copy.licensed, exact: true })
             .check();
@@ -538,13 +531,11 @@ for (const [language, copy] of [
             first_day: "2025-10-01",
             licence_kind: "licensed",
             seller: "aggregator",
-            seller_fee_per_mwh: null,
-            seller_fee_currency: null,
         });
     });
 }
 
-test("unlicensed plant shows Assumed badge, derived 10-year phase, consumption sites, and read-only viewer state", async ({
+test("unlicensed plant shows product-read fields and read-only viewer state", async ({
     page,
 }) => {
     await setupWorkspace(page, {
@@ -560,18 +551,18 @@ test("unlicensed plant shows Assumed badge, derived 10-year phase, consumption s
         },
     });
     await page.goto(SALES_URL);
-    await expect(page.getByText("Unlicensed surplus purchase")).toBeVisible();
-    await expect(page.getByText("YEKDEM")).toHaveCount(0);
-    await expect(page.getByText("Assumed")).toBeVisible();
+    await expect(page.getByText("Unlicensed", { exact: true })).toBeVisible();
     await expect(
-        page.getByText("Within 10-year purchase period"),
+        page.getByText("Incumbent supplier", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByText("Main Factory")).toBeVisible();
-    await expect(page.getByText("Warehouse")).toBeVisible();
-    // Connection power 0 renders as 0, not "Not set"; unknown contract power renders "Not set".
-    await expect(page.getByText("0 MW")).toBeVisible();
-    await expect(page.getByText("Not set").first()).toBeVisible();
-    // Unlicensed plant omits the workspace participant card (V6) and viewer sees no edit buttons.
+    await expect(page.getByText("Yes", { exact: true })).toBeVisible();
+    // Hidden fields stay absent from the card.
+    await expect(page.getByText("Unlicensed surplus purchase")).toHaveCount(0);
+    await expect(page.getByText("Within 10-year purchase period")).toHaveCount(
+        0,
+    );
+    await expect(page.getByText("Main Factory")).toHaveCount(0);
+    // Unlicensed plant omits the workspace participant card and viewer sees no edit buttons.
     await expect(page.getByText("Factory Solar Co")).toHaveCount(0);
     await expect(
         page.getByRole("link", { name: "Edit", exact: true }),
@@ -581,28 +572,6 @@ test("unlicensed plant shows Assumed badge, derived 10-year phase, consumption s
     ).toHaveCount(0);
     await expect(
         page.getByRole("button", { name: "Fix this entry" }),
-    ).toHaveCount(0);
-});
-
-test("unlicensed plant after 10-year purchase period displays Turkish post-period label without participant card", async ({
-    page,
-}) => {
-    const postTenRow: MockRegimeRow = {
-        ...unlicensedRow,
-        purchase_start: "2014-06-01",
-    };
-    await setupWorkspace(page, {
-        language: "tr",
-        role: "admin",
-        regime: { revision: 1, rows: [postTenRow] },
-    });
-    await page.goto(SALES_URL);
-    await expect(
-        page.getByText("Lisanssız ihtiyaç fazlası alımı"),
-    ).toBeVisible();
-    await expect(page.getByText("10 yıllık alım dönemi sonrası")).toBeVisible();
-    await expect(
-        page.getByRole("link", { name: "Düzenle", exact: true }),
     ).toHaveCount(0);
 });
 
@@ -853,40 +822,16 @@ test("read-only support visit surfaces 403 on Settings regime save", async ({
 test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard reach", async ({
     page,
 }) => {
-    const richUnlicensed: MockRegimeRow = {
-        ...unlicensedRow,
-        consumption_sites: [
-            {
-                position: 1,
-                name: "Main Factory Cold Storage",
-                contract_power_kw: 2500,
-                same_metering_point: true,
-                subscriber_group: "other",
-                subscriber_group_other: "Cold storage facility",
-                voltage_level: "medium",
-                tariff_time_structure: "time_of_use",
-                meter_code: "MTR-9001",
-                field_sources: {
-                    name: "declared",
-                    contract_power_kw: "declared",
-                    same_metering_point: "declared",
-                    subscriber_group: "declared",
-                    subscriber_group_other: "declared",
-                    voltage_level: "declared",
-                    tariff_time_structure: "declared",
-                    meter_code: "declared",
-                },
-            },
-        ],
-    };
     await setupWorkspace(page, {
         language: "en",
         role: "admin",
-        regime: { revision: 1, rows: [richUnlicensed] },
+        regime: { revision: 1, rows: [unlicensedRow] },
     });
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(SALES_URL);
-    await expect(page.getByText("Unlicensed surplus purchase")).toBeVisible();
+    await expect(
+        page.getByText("Incumbent supplier", { exact: true }),
+    ).toBeVisible();
 
     const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
@@ -894,7 +839,6 @@ test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard
     expect(overflow).toBe(false);
     expect(await accessibilityViolations(page)).toEqual([]);
 
-    // Restore Add -> Enter -> Cancel -> focus-on-Add check beside the populated-editor scenarios.
     const addBtn = page.getByRole("button", { name: "Add dated change" });
     await addBtn.focus();
     await expect(addBtn).toBeFocused();
@@ -904,23 +848,20 @@ test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(addBtn).toBeFocused();
 
-    // Keyboard open populated unlicensed consumer editor.
     const editBtn = page.getByRole("button", { name: "Fix this entry" });
     await editBtn.focus();
     await expect(editBtn).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page.getByLabel("Site name")).toBeVisible();
-    await expect(page.getByLabel("Subscriber group description")).toBeVisible();
-    await expect(page.getByLabel("Meter code")).toBeVisible();
+    await expect(
+        page.getByRole("radio", { name: "Unlicensed", exact: true }),
+    ).toBeChecked();
     expect(await accessibilityViolations(page)).toEqual([]);
 
-    // 200% text scale at 320px truly doubles controls/labels with zero overflow or clipped controls.
     await assertDoubledEditorLayout(page);
 
-    // Keyboard traversal reaches conditional consumer-site controls and Save.
     const reached = new Set<string>();
     await page.getByLabel("Applies from").focus();
-    for (let step = 0; step < 80; step++) {
+    for (let step = 0; step < 40; step++) {
         const active = await page.evaluate(() => {
             const el = document.activeElement as HTMLElement | null;
             return el?.getAttribute("name") || el?.textContent?.trim() || "";
@@ -929,32 +870,22 @@ test("Licence and sales passes axe, 320px reflow, 200% text scaling and keyboard
         if (active === "Save licence and sales") break;
         await page.keyboard.press("Tab");
     }
-    expect(reached.has("consumption_sites.0.name")).toBe(true);
-    expect(reached.has("consumption_sites.0.subscriber_group_other")).toBe(
-        true,
-    );
-    expect(reached.has("consumption_sites.0.meter_code")).toBe(true);
-    expect(reached.has("Remove site")).toBe(true);
+    expect(reached.has("licence_kind")).toBe(true);
+    expect(reached.has("seller")).toBe(true);
+    expect(reached.has("feeds_consumer_at_connection_point")).toBe(true);
     expect(reached.has("Save licence and sales")).toBe(true);
 
-    // Escape closes by keyboard and returns focus cleanly to Fix this entry.
     await page.keyboard.press("Escape");
     await expect(editBtn).toBeFocused();
 });
 
-test("editor enforces locale decimals, currency select, scheme gating, required seller_other and 409 conflict reload", async ({
+test("editor enforces required seller_other, 409 conflict reload and leave guard", async ({
     page,
 }) => {
-    const decimalRow: MockRegimeRow = {
-        ...licensedRow,
-        imbalance_cost_share_pct: "4.9000",
-        seller_fee_per_mwh: "0.000000",
-        seller_fee_currency: "TRY",
-    };
     await setupWorkspace(page, {
         language: "tr",
         role: "admin",
-        regime: { revision: 1, rows: [decimalRow] },
+        regime: { revision: 1, rows: [licensedRow] },
     });
     const posted: Record<string, unknown>[] = [];
     let attempt = 0;
@@ -973,7 +904,7 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
                         ...plant,
                         regime: {
                             revision: 2,
-                            rows: [{ ...decimalRow, connection_power_mw: 135 }],
+                            rows: [{ ...licensedRow, first_day: "2026-02-01" }],
                         },
                     },
                 },
@@ -986,8 +917,8 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
                     revision: 3,
                     rows: [
                         {
-                            ...decimalRow,
-                            connection_power_mw: 135,
+                            ...licensedRow,
+                            first_day: "2026-02-01",
                             warnings: ["aggregator_over_100_mw"],
                         },
                     ],
@@ -1001,34 +932,7 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
         .getByRole("button", { name: "Bu kaydı düzelt", exact: true })
         .click();
 
-    // R2/V7: locale shortest decimals (4,9 and 0) and currency select.
-    await expect(page.getByLabel("Dengesizlik maliyeti payı (%)")).toHaveValue(
-        "4,9",
-    );
-    await expect(page.getByLabel("MWh başına ücret")).toHaveValue("0");
-    const currency = page.getByRole("combobox", { name: "Para birimi" });
-    await expect(currency).toHaveValue("TRY");
-    await expect(currency.locator("option")).toHaveText(["TRY", "EUR", "USD"]);
-
-    // S2/V1: scheme_version, scheme_ends_on and has_scheme_addition hidden under market.
-    await page
-        .getByLabel("Satış veya destek mekanizması")
-        .selectOption("market");
-    await expect(page.getByLabel("Destek dönemi")).toHaveCount(0);
-    await expect(page.getByLabel("Destek bitiş tarihi")).toHaveCount(0);
-    await expect(
-        page.getByLabel("Yerli katkı veya ek destek var mı?"),
-    ).toHaveCount(0);
-    await page
-        .getByLabel("Satış veya destek mekanizması")
-        .selectOption("yekdem");
-    await expect(page.getByLabel("Destek dönemi")).toBeVisible();
-    await expect(page.getByLabel("Destek bitiş tarihi")).toBeVisible();
-    await expect(
-        page.getByLabel("Yerli katkı veya ek destek var mı?"),
-    ).toBeVisible();
-
-    // S5/S6: seller=other with blank seller_other blocked client-side in focused FormAlert.
+    // seller=other with blank seller_other blocked client-side in focused FormAlert.
     await page.getByRole("radio", { name: "Diğer", exact: true }).check();
     await page
         .getByRole("button", { name: "Lisans ve satış bilgilerini kaydet" })
@@ -1038,31 +942,32 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
     await expect(alert).toContainText("Elektriği satan (diğer)");
     expect(posted).toHaveLength(0);
 
-    // S1/R4: 409 reloads row with updated connection_power_mw=135 and lists ChangedFields.
+    // 409 reloads row with updated first_day and lists ChangedFields.
     await page.getByRole("radio", { name: "Toplayıcı", exact: true }).check();
     await page
         .getByRole("button", { name: "Lisans ve satış bilgilerini kaydet" })
         .click();
     await expect(alert).toBeFocused();
-    await expect(alert).toContainText("120");
-    await expect(alert).toContainText("135");
-    await expect(page.getByLabel("Bağlantı gücü (MW)")).toHaveValue("135");
+    await expect(alert).toContainText("1 Ocak 2026");
+    await expect(alert).toContainText("1 Şubat 2026");
+    await expect(page.getByLabel("Geçerlilik başlangıcı")).toHaveValue(
+        "2026-02-01",
+    );
 
-    // Retry submits revision 2 with reloaded connection_power_mw 135 (no silent overwrite)
-    // and announces warning receipt.
+    // Retry submits revision 2 with reloaded first_day and announces warning receipt.
     await page
         .getByRole("button", { name: "Lisans ve satış bilgilerini kaydet" })
         .click();
     await expect.poll(() => posted.length).toBe(2);
     expect(posted[1]).toMatchObject({
         revision: 2,
-        connection_power_mw: 135,
+        first_day: "2026-02-01",
     });
     await expect(page.locator(".capacity-receipt")).toContainText(
         "Kaydedildi. Aşağıdaki uyarıları inceleyin.",
     );
 
-    // S6 leave guard + S1 deleted-row 409: dirty editor guards navigation and disables save when deleted.
+    // Leave guard + deleted-row 409: dirty editor guards navigation and disables save when deleted.
     await page.route("**/plants/21/regime/", (route) =>
         route.fulfill({
             status: 409,
@@ -1074,7 +979,7 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
                     ...plant,
                     regime: {
                         revision: 4,
-                        rows: [{ ...decimalRow, entry: 99 }],
+                        rows: [{ ...licensedRow, entry: 99 }],
                     },
                 },
             },
@@ -1089,7 +994,7 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
         return ev.defaultPrevented;
     });
     expect(asksBefore).toBe(false);
-    await page.getByLabel("Bağlantı gücü (MW)").fill("140");
+    await page.getByLabel("Geçerlilik başlangıcı").fill("2026-03-01");
     const asksAfter = await page.evaluate(() => {
         const ev = new Event("beforeunload", { cancelable: true });
         window.dispatchEvent(ev);
@@ -1107,7 +1012,7 @@ test("editor enforces locale decimals, currency select, scheme gating, required 
     await page.getByRole("button", { name: "Vazgeç", exact: true }).click();
 });
 
-test("viewer on undeclared plant sees viewer copy and omits participant card", async ({
+test("viewer on undeclared plant sees plain empty state and omits participant card", async ({
     page,
 }) => {
     await setupWorkspace(page, {
@@ -1116,7 +1021,10 @@ test("viewer on undeclared plant sees viewer copy and omits participant card", a
         regime: null,
     });
     await page.goto(SALES_URL);
-    await expect(page.getByText(/An administrator records/)).toBeVisible();
+    await expect(
+        page.getByText("Not declared yet.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/An administrator records/)).toHaveCount(0);
     await expect(
         page.getByRole("heading", {
             name: "Company market registration and balance group",
@@ -1189,7 +1097,7 @@ test("admin on licensed plant shows non-underlined Edit link and amber warnings 
     await expect(page.locator('.notice.warning[role="status"]')).toHaveCount(0);
 });
 
-test("unlicensed admin defaults, consumer auto-open, Derived tag, and scheme=other phase gating", async ({
+test("unlicensed admin defaults set consumer presence when seller is none and omit Derived tag", async ({
     page,
 }) => {
     await setupWorkspace(page, {
@@ -1197,16 +1105,7 @@ test("unlicensed admin defaults, consumer auto-open, Derived tag, and scheme=oth
         role: "admin",
         regime: {
             revision: 1,
-            rows: [
-                {
-                    ...unlicensedRow,
-                    grid_level: "transmission",
-                    field_sources: {
-                        ...unlicensedRow.field_sources,
-                        grid_level: "declared",
-                    },
-                },
-            ],
+            rows: [unlicensedRow],
         },
     });
     const postedUnlicensed: Record<string, unknown>[] = [];
@@ -1220,8 +1119,8 @@ test("unlicensed admin defaults, consumer auto-open, Derived tag, and scheme=oth
                     rows: [
                         {
                             ...unlicensedRow,
-                            scheme: "other",
-                            scheme_other: "Custom",
+                            seller: "none",
+                            feeds_consumer_at_connection_point: true,
                         },
                     ],
                 },
@@ -1234,38 +1133,26 @@ test("unlicensed admin defaults, consumer auto-open, Derived tag, and scheme=oth
             name: "Company market registration and balance group",
         }),
     ).toHaveCount(0);
-    await expect(page.getByText("Derived", { exact: true })).toBeVisible();
-    await expect(page.getByText("Contract power: 2,500 kW")).toBeVisible();
+    await expect(page.getByText("Derived", { exact: true })).toHaveCount(0);
     await expect(
         page.getByText("Licence status", { exact: true }),
     ).toBeVisible();
 
-    // V3, V5, V9, S7: Add dated change -> Unlicensed inherits transmission, prefills unlicensed_purchase, seller=none opens site row, blank auto-opened row saves cleanly as [].
     await page.getByRole("button", { name: "Add dated change" }).click();
     await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
-    await expect(page.getByLabel("Sales or support scheme")).toHaveValue(
-        "unlicensed_purchase",
-    );
-    await expect(
-        page.locator(".field-static").getByText("Transmission"),
-    ).toBeVisible();
     await expect(
         page.getByRole("radio", { name: "Not known", exact: true }),
     ).toBeVisible();
     await page
         .getByRole("radio", { name: "Nobody — all used on site", exact: true })
         .check();
-    await expect(page.getByLabel("Site name")).toBeVisible();
     await page.getByRole("button", { name: "Save licence and sales" }).click();
     await expect.poll(() => postedUnlicensed.length).toBe(1);
     expect(postedUnlicensed[0]).toMatchObject({
         licence_kind: "unlicensed",
         seller: "none",
-        scheme: "unlicensed_purchase",
         feeds_consumer_at_connection_point: true,
-        consumption_sites: [],
     });
-    // S7: scheme=other hides 10-year purchase period even though purchase_start is populated.
     await expect(page.getByText("Within 10-year purchase period")).toHaveCount(
         0,
     );
@@ -1564,12 +1451,6 @@ test("dated regime history supports deletion, conflict/error handling, and plann
     await expect(page.getByText("Planned", { exact: true })).toBeVisible();
     await expect(page.getByText("Past", { exact: true })).toBeVisible();
     await expect(page.getByText(/Bilateral Buyer/)).toBeVisible();
-    await expect(page.getByText(/Local panels/)).toBeVisible();
-    await expect(
-        page.getByText(
-            /Within 10-year purchase period \(until 28 February 2030\)/,
-        ),
-    ).toBeVisible();
     await expect(page.getByText("Bounded DSG")).toBeVisible();
     await expect(
         page.getByText("1 January 2026 – 30 December 2026"),
@@ -1694,7 +1575,7 @@ test("suspended region shows edit-blocked notice and hides regime edit controls"
     await expect(page.locator(".notice").first()).toBeVisible();
 });
 
-test("suspended undeclared plant shows administrator help text and hides Add button", async ({
+test("suspended undeclared plant shows plain empty state and hides Add button", async ({
     page,
 }) => {
     await setupWorkspace(page, {
@@ -1706,17 +1587,20 @@ test("suspended undeclared plant shows administrator help text and hides Add but
     await page.goto(SALES_URL);
     await expect(page.locator(".notice").first()).toBeVisible();
     await expect(
+        page.getByText("Not declared yet.", { exact: true }),
+    ).toBeVisible();
+    await expect(
         page.getByText(
             "Record your plant's licence status, who sells its electricity and its support terms. Forecasts do not wait for this.",
         ),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(page.getByText(/An administrator records/)).toHaveCount(0);
     await expect(
         page.getByRole("button", { name: "Add licence and sales" }),
     ).toHaveCount(0);
 });
 
-test("unlicensed editor edits consumption sites, tri-state consumer presence, Escape cancel, validation focus, 409 diff, and latestPlant revision", async ({
+test("unlicensed editor edits tri-state consumer presence, Escape cancel, 409 diff, and latestPlant revision", async ({
     page,
 }) => {
     const state = await setupWorkspace(page, {
@@ -1733,13 +1617,7 @@ test("unlicensed editor edits consumption sites, tri-state consumer presence, Es
         if (submitCount === 1) {
             const changed: MockRegimeRow = {
                 ...unlicensedRow,
-                connection_power_mw: null,
-                imbalance_cost_share_pct: "3.5000",
-                scheme: null,
-                scheme_ends_on: "2034-01-01",
-                grid_level: null,
                 feeds_consumer_at_connection_point: false,
-                consumption_sites: [],
             };
             return route.fulfill({
                 status: 409,
@@ -1756,21 +1634,9 @@ test("unlicensed editor edits consumption sites, tri-state consumer presence, Es
         }
         const savedRow: MockRegimeRow = {
             ...unlicensedRow,
+            seller: "other",
+            seller_other: "Cold Storage Co",
             feeds_consumer_at_connection_point: true,
-            consumption_sites: [
-                {
-                    position: 1,
-                    name: "Cold Storage",
-                    contract_power_kw: 750,
-                    same_metering_point: true,
-                    subscriber_group: "other",
-                    subscriber_group_other: "Freezone",
-                    voltage_level: "high",
-                    tariff_time_structure: "single_rate",
-                    meter_code: "MTR-42",
-                    field_sources: { name: "declared" },
-                },
-            ],
         };
         return route.fulfill({
             json: {
@@ -1785,92 +1651,45 @@ test("unlicensed editor edits consumption sites, tri-state consumer presence, Es
         .getByRole("button", { name: "Fix this entry", exact: true })
         .click();
     // Escape cancels open editor cleanly when focus is inside the editor.
-    const firstSiteName = page.getByLabel("Site name").first();
-    await expect(firstSiteName).toHaveValue("Main Factory");
-    await firstSiteName.focus();
+    const appliesFrom = page.getByLabel("Applies from");
+    await appliesFrom.focus();
     await page.keyboard.press("Escape");
-    await expect(page.getByLabel("Site name")).toHaveCount(0);
+    await expect(page.getByLabel("Applies from")).toHaveCount(0);
 
     await page
         .getByRole("button", { name: "Fix this entry", exact: true })
         .click();
     // Tri-state feeds_consumer_at_connection_point toggling.
     await page.getByRole("radio", { name: "No", exact: true }).check();
-    await expect(page.getByLabel("Site name")).toHaveCount(0);
     await page.getByRole("radio", { name: "Not known", exact: true }).check();
     await page.getByRole("radio", { name: "Yes", exact: true }).check();
-    await expect(page.getByLabel("Site name")).toHaveCount(2);
 
-    // Add a third site, remove Warehouse (2nd), fill all site inputs including subscriber_group=other.
-    await page.getByRole("button", { name: "Add consumption site" }).click();
-    await expect(page.getByLabel("Site name")).toHaveCount(3);
-    await page
-        .getByRole("button", { name: "Remove site", exact: true })
-        .nth(1)
-        .click();
-    await expect(page.getByLabel("Site name")).toHaveCount(2);
-
-    await page.getByLabel("Site name").nth(1).fill("Cold Storage");
-    await page.getByLabel("Contract power (kW)").nth(1).fill("bad-kw");
-    await page.getByLabel("Same metering point?").nth(1).selectOption("no");
-    await page.getByLabel("Subscriber group").nth(1).selectOption("other");
-    await page.getByLabel("Subscriber group description").fill("Freezone");
-    await page.getByLabel("Voltage level").nth(1).selectOption("high");
-    await page
-        .getByLabel("Tariff time structure")
-        .nth(1)
-        .selectOption("single_rate");
-    await page.getByLabel("Meter code").nth(1).fill("MTR-42");
-
-    // Client parseNum failure shows alert; clicking error link focuses the invalid input.
+    // 409 diff covers feeds_consumer_at_connection_point, reloads with feeds=No.
     await page.getByRole("button", { name: "Save licence and sales" }).click();
     const alert = page.locator("main").getByRole("alert");
     await expect(alert).toBeFocused();
-    await alert.getByRole("button").first().click();
-    await expect(page.getByLabel("Contract power (kW)").nth(1)).toBeFocused();
-    expect(posted).toHaveLength(0);
-
-    // Fix number -> 409 diff covers nullable fields & consumption_sites count, reloads with feeds=No.
-    await page.getByLabel("Contract power (kW)").nth(1).fill("750");
-    await page.getByRole("button", { name: "Save licence and sales" }).click();
-    await expect(alert).toBeFocused();
-    await expect(alert).toContainText("Associated consumption sites");
+    await expect(alert).toContainText("Consumer at connection point");
     await expect(
         page.getByRole("radio", { name: "No", exact: true }),
     ).toBeChecked();
 
-    // Selecting Yes with empty sites auto-opens one row; fill and save.
+    await page.getByRole("radio", { name: "Other", exact: true }).check();
+    await page
+        .getByLabel("Who sells the electricity (other)")
+        .fill("Cold Storage Co");
     await page.getByRole("radio", { name: "Yes", exact: true }).check();
-    await page.getByLabel("Site name").fill("Cold Storage");
-    await page.getByLabel("Contract power (kW)").fill("750");
-    await page.getByLabel("Same metering point?").selectOption("yes");
-    await page.getByLabel("Subscriber group").selectOption("other");
-    await page.getByLabel("Subscriber group description").fill("Freezone");
-    await page.getByLabel("Voltage level").selectOption("high");
-    await page.getByLabel("Tariff time structure").selectOption("single_rate");
-    await page.getByLabel("Meter code").fill("MTR-42");
     await page.getByRole("button", { name: "Save licence and sales" }).click();
 
     await expect.poll(() => posted.length).toBe(2);
     expect(posted[1]).toMatchObject({
         revision: 2,
+        seller: "other",
+        seller_other: "Cold Storage Co",
         feeds_consumer_at_connection_point: true,
-        consumption_sites: [
-            {
-                name: "Cold Storage",
-                contract_power_kw: 750,
-                same_metering_point: true,
-                subscriber_group: "other",
-                subscriber_group_other: "Freezone",
-                voltage_level: "high",
-                tariff_time_structure: "single_rate",
-                meter_code: "MTR-42",
-            },
-        ],
     });
-    await expect(page.getByText(/Freezone/)).toBeVisible();
+    await expect(page.getByText(/Cold Storage Co/)).toBeVisible();
 
-    // Stale /sites/ refresh (revision 2 < saved revision 3) keeps Cold Storage; newer revision 4 replaces it.
+    // Stale /sites/ refresh (revision 2 < saved revision 3) keeps Cold Storage Co; newer revision 4 replaces it.
     state.setPlant({
         ...state.getPlant(),
         regime: { revision: 2, rows: [unlicensedRow] },
@@ -1878,7 +1697,7 @@ test("unlicensed editor edits consumption sites, tri-state consumer presence, Es
     const staleRefresh = page.waitForResponse("**/api/tenants/1/sites/");
     await page.clock.fastForward(120_000);
     await (await staleRefresh).finished();
-    await expect(page.getByText("Cold Storage")).toBeVisible();
+    await expect(page.getByText(/Cold Storage Co/)).toBeVisible();
     state.setPlant({
         ...state.getPlant(),
         regime: {
@@ -1886,7 +1705,8 @@ test("unlicensed editor edits consumption sites, tri-state consumer presence, Es
             rows: [
                 {
                     ...unlicensedRow,
-                    call_letter_reference: "CM-2026-99",
+                    seller: "other",
+                    seller_other: "Updated Buyer Co",
                 },
             ],
         },
@@ -1894,27 +1714,24 @@ test("unlicensed editor edits consumption sites, tri-state consumer presence, Es
     const newerRefresh = page.waitForResponse("**/api/tenants/1/sites/");
     await page.clock.fastForward(120_000);
     await (await newerRefresh).finished();
-    await expect(page.getByText("CM-2026-99")).toBeVisible();
+    await expect(page.getByText(/Updated Buyer Co/)).toBeVisible();
 });
 
-test("licensed editor covers radio error focus, decimal validation, custom currency, scheme details, and add-mode conflict", async ({
+test("licensed editor covers radio error focus, seller_other, and add-mode conflict", async ({
     page,
 }) => {
-    const gbpRow: MockRegimeRow = {
+    const otherRow: MockRegimeRow = {
         ...licensedRow,
         seller: "other",
         aggregator_name: null,
         aggregator_code: null,
         seller_other: "Partner Co",
-        seller_fee_currency: "GBP",
-        imbalance_cost_share_pct: "2.5000",
-        seller_fee_per_mwh: "10.000000",
         warnings: [],
     };
     const state = await setupWorkspace(page, {
         language: "en",
         role: "admin",
-        regime: { revision: 1, rows: [gbpRow] },
+        regime: { revision: 1, rows: [otherRow] },
     });
     const posted: Record<string, unknown>[] = [];
     let attempt = 0;
@@ -1945,7 +1762,7 @@ test("licensed editor covers radio error focus, decimal validation, custom curre
                     message: "Licence and sales changed elsewhere.",
                     current: {
                         ...state.getPlant(),
-                        regime: { revision: 2, rows: [gbpRow] },
+                        regime: { revision: 2, rows: [otherRow] },
                     },
                 },
             });
@@ -1959,23 +1776,14 @@ test("licensed editor covers radio error focus, decimal validation, custom curre
         return route.fulfill({
             json: {
                 ...state.getPlant(),
-                regime: { revision: 3, rows: [gbpRow] },
+                regime: { revision: 3, rows: [otherRow] },
             },
         });
     });
 
     await page.goto(SALES_URL);
 
-    // Custom non-standard currency (GBP) is preserved in the select options when correcting.
-    await page
-        .getByRole("button", { name: "Fix this entry", exact: true })
-        .click();
-    await expect(page.getByRole("combobox", { name: "Currency" })).toHaveValue(
-        "GBP",
-    );
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-
-    // Add dated change (no existing unlicensed row) -> submit blank -> 400 licence_kind error on RadioGroup & RadioNodeList focus.
+    // Add dated change -> submit blank -> 400 licence_kind error on RadioGroup & focus.
     await page.getByRole("button", { name: "Add dated change" }).click();
     await page.getByRole("button", { name: "Save licence and sales" }).click();
     const alert = page.locator("main").getByRole("alert");
@@ -1990,39 +1798,12 @@ test("licensed editor covers radio error focus, decimal validation, custom curre
         page.getByRole("radio", { name: "Licensed", exact: true }),
     ).toBeFocused();
 
-    // Fill licensed + other seller with invalid decimals -> client parseDec & parseNum errors.
+    // Fill licensed + other seller -> 409 add-mode, 503, then 200.
     await page.getByRole("radio", { name: "Licensed", exact: true }).check();
     await page.getByRole("radio", { name: "Other", exact: true }).check();
     await page
         .getByLabel("Who sells the electricity (other)")
         .fill("Direct Buyer");
-    await page.getByLabel("Imbalance cost share (%)").fill("bad-dec");
-    await page.getByLabel("Fee per MWh").fill("also-bad");
-    await page.getByLabel("Licensed electrical power (MWe)").fill("bad-num");
-    await page.getByLabel("Licensed mechanical power (MWm)").fill("bad-num");
-    await page.getByRole("button", { name: "Save licence and sales" }).click();
-    await expect(alert).toBeFocused();
-    expect(posted).toHaveLength(1);
-
-    // Fix numbers, pick EUR, scheme=other + addition=yes + grid_level=distribution -> 409 add-mode, 503, then 200.
-    await page.getByLabel("Imbalance cost share (%)").fill("5.5");
-    await page.getByLabel("Fee per MWh").fill("12.5");
-    await page.getByRole("combobox", { name: "Currency" }).selectOption("EUR");
-    await page.getByLabel("Licensed electrical power (MWe)").fill("50");
-    await page.getByLabel("Licensed mechanical power (MWm)").fill("60");
-    await page.getByLabel("Sales or support scheme").selectOption("other");
-    await page.getByLabel("Scheme description").fill("Temporary");
-    await page.getByLabel("Sales or support scheme").selectOption("");
-    await expect(page.getByLabel("Scheme description")).toHaveCount(0);
-    await page.getByLabel("Sales or support scheme").selectOption("other");
-    await page.getByLabel("Scheme description").fill("Bilateral");
-    await page.getByLabel("Scheme version").fill("v2");
-    await page
-        .getByLabel("Domestic parts or other addition")
-        .selectOption("yes");
-    await page.getByLabel("Addition details").fill("Local inverter");
-    await page.getByLabel("Scheme end date").fill("2032-12-31");
-    await page.getByLabel("Grid connection level").selectOption("distribution");
 
     await page.getByRole("button", { name: "Save licence and sales" }).click();
     await expect(alert).toContainText("Licence and sales changed elsewhere.");
@@ -2035,16 +1816,6 @@ test("licensed editor covers radio error focus, decimal validation, custom curre
         revision: 2,
         seller: "other",
         seller_other: "Direct Buyer",
-        imbalance_cost_share_pct: "5.5",
-        seller_fee_per_mwh: "12.5",
-        seller_fee_currency: "EUR",
-        scheme: "other",
-        scheme_other: "Bilateral",
-        scheme_version: "v2",
-        has_scheme_addition: true,
-        scheme_addition: "Local inverter",
-        scheme_ends_on: "2032-12-31",
-        grid_level: "distribution",
     });
 });
 
@@ -2768,197 +2539,6 @@ test("members page preserves dirty company draft across membership saves and fla
     await expect(nameInput).toHaveValue("Remote Co");
 });
 
-test("dated editor previews effective-date unlicensed grid level on backdated add", async ({
-    page,
-}) => {
-    const janDist: MockRegimeRow = {
-        ...unlicensedRow,
-        entry: 1,
-        first_day: "2026-01-01",
-        state: "past",
-        grid_level: "distribution",
-        field_sources: {
-            ...unlicensedRow.field_sources,
-            grid_level: "assumed",
-        },
-    };
-    const julTrans: MockRegimeRow = {
-        ...unlicensedRow,
-        entry: 2,
-        first_day: "2026-07-01",
-        state: "current",
-        grid_level: "transmission",
-        field_sources: {
-            ...unlicensedRow.field_sources,
-            grid_level: "declared",
-        },
-    };
-    const state = await setupWorkspace(page, {
-        language: "en",
-        role: "admin",
-        regime: { revision: 2, rows: [julTrans, janDist] },
-    });
-    await page.route("**/plants/21/regime/", (route) => {
-        const saved: MockRegimeRow = {
-            ...unlicensedRow,
-            entry: 3,
-            first_day: "2026-03-01",
-            state: "past",
-            grid_level: "distribution",
-            field_sources: {
-                ...unlicensedRow.field_sources,
-                grid_level: "assumed",
-            },
-        };
-        const next = {
-            ...state.getPlant(),
-            regime: { revision: 3, rows: [julTrans, saved, janDist] },
-        };
-        state.setPlant(next);
-        return route.fulfill({ json: next });
-    });
-
-    await page.goto(SALES_URL);
-    await page.getByRole("button", { name: "Add dated change" }).click();
-    await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
-
-    await page.getByLabel("Applies from").fill("2026-03-01");
-    await expect(page.locator(".field-static")).toContainText("Distribution");
-    await expect(page.locator(".field-static")).toContainText("Assumed");
-
-    await page.getByLabel("Applies from").fill("2026-08-01");
-    await expect(page.locator(".field-static")).toContainText("Transmission");
-    await expect(page.locator(".field-static")).not.toContainText("Assumed");
-
-    await page.getByLabel("Applies from").fill("2026-03-01");
-    await expect(page.locator(".field-static")).toContainText("Distribution");
-    await page
-        .getByRole("radio", { name: "Incumbent supplier", exact: true })
-        .check();
-    await page.getByRole("button", { name: "Save licence and sales" }).click();
-    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
-    const marchCard = page
-        .locator("article.capacity-layout")
-        .filter({ hasText: "1 March 2026" });
-    await expect(marchCard).toContainText("Distribution");
-    await expect(marchCard).toContainText("Assumed");
-});
-
-test("dated editor previews inherited unlicensed grid level when correcting licensed row to unlicensed", async ({
-    page,
-}) => {
-    const janUnlicensed: MockRegimeRow = {
-        ...unlicensedRow,
-        entry: 1,
-        first_day: "2026-01-01",
-        state: "past",
-        grid_level: "transmission",
-        field_sources: {
-            ...unlicensedRow.field_sources,
-            grid_level: "declared",
-        },
-    };
-    const marLicensed: MockRegimeRow = {
-        ...licensedRow,
-        entry: 2,
-        first_day: "2026-03-01",
-        state: "current",
-        grid_level: "distribution",
-        field_sources: {
-            ...licensedRow.field_sources,
-            grid_level: "declared",
-        },
-        warnings: [],
-    };
-    const state = await setupWorkspace(page, {
-        language: "en",
-        role: "admin",
-        regime: { revision: 2, rows: [marLicensed, janUnlicensed] },
-    });
-    await page.route("**/plants/21/regime/", (route) => {
-        const saved: MockRegimeRow = {
-            ...unlicensedRow,
-            entry: 2,
-            first_day: "2026-03-01",
-            state: "current",
-            grid_level: "transmission",
-            field_sources: {
-                ...unlicensedRow.field_sources,
-                grid_level: "declared",
-            },
-        };
-        const next = {
-            ...state.getPlant(),
-            regime: { revision: 3, rows: [saved, janUnlicensed] },
-        };
-        state.setPlant(next);
-        return route.fulfill({ json: next });
-    });
-
-    await page.goto(SALES_URL);
-    await page
-        .locator("article.capacity-layout")
-        .first()
-        .getByRole("button", { name: "Fix this entry" })
-        .click();
-    await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
-    await expect(page.locator(".field-static")).toContainText("Transmission");
-    await expect(page.locator(".field-static")).not.toContainText("Assumed");
-    await page
-        .getByRole("radio", { name: "Incumbent supplier", exact: true })
-        .check();
-    await page.getByRole("button", { name: "Save licence and sales" }).click();
-    await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
-    const savedCard = page.locator("article.capacity-layout").first();
-    await expect(savedCard).toContainText("Transmission");
-    await expect(savedCard).not.toContainText("Assumed");
-});
-
-test("settings distinguishes before, within and after 10-year purchase period boundaries", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(new Date("2026-06-01T09:00:00Z"));
-    const upcomingRow: MockRegimeRow = {
-        ...unlicensedRow,
-        entry: 3,
-        first_day: "2026-06-02",
-        state: "planned",
-        purchase_start: "2026-06-02",
-    };
-    const startDayRow: MockRegimeRow = {
-        ...unlicensedRow,
-        entry: 2,
-        first_day: "2026-06-01",
-        state: "current",
-        purchase_start: "2026-06-01",
-    };
-    const anniversaryRow: MockRegimeRow = {
-        ...unlicensedRow,
-        entry: 1,
-        first_day: "2016-06-01",
-        state: "past",
-        purchase_start: "2016-06-01",
-    };
-    await setupWorkspace(page, {
-        language: "en",
-        role: "viewer",
-        regime: {
-            revision: 3,
-            rows: [upcomingRow, startDayRow, anniversaryRow],
-        },
-    });
-    await page.goto(SALES_URL);
-    await expect(
-        page.getByText("Before 10-year purchase period (starts 2 June 2026)"),
-    ).toBeVisible();
-    await expect(
-        page.getByText("Within 10-year purchase period (until 1 June 2036)"),
-    ).toBeVisible();
-    await expect(
-        page.getByText("After 10-year purchase period (ended 1 June 2026)"),
-    ).toBeVisible();
-});
-
 test("delete confirmation sends captured revision across background poll and closes on 409", async ({
     page,
 }) => {
@@ -3050,21 +2630,13 @@ test("delete confirmation sends captured revision across background poll and clo
     );
 });
 
-test("320px and 200% text resize keep populated licensed commercial editor unclipped and keyboard navigable", async ({
+test("320px and 200% text resize keep populated licensed editor unclipped and keyboard navigable", async ({
     page,
 }) => {
     const richLicensed: MockRegimeRow = {
         ...licensedRow,
-        aggregator_name: "Anatolia Aggregator Energy Trading",
-        aggregator_code: "AGG-2026-TR",
-        imbalance_cost_share_pct: "15.5000",
-        seller_fee_per_mwh: "12.500000",
-        seller_fee_currency: "TRY",
-        scheme: "yekdem",
-        scheme_version: "2021-v2",
-        has_scheme_addition: true,
-        scheme_addition: "Domestic inverter and mounting",
-        scheme_ends_on: "2031-12-31",
+        seller: "other",
+        seller_other: "Anatolia Energy Trading",
     };
     await setupWorkspace(page, {
         language: "en",
@@ -3073,14 +2645,14 @@ test("320px and 200% text resize keep populated licensed commercial editor uncli
     });
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(SALES_URL);
-    await expect(page.getByText("YEKDEM")).toBeVisible();
+    await expect(page.getByText(/Anatolia Energy Trading/)).toBeVisible();
 
     const editBtn = page.getByRole("button", { name: "Fix this entry" });
     await editBtn.focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByLabel("Aggregator name")).toBeVisible();
-    await expect(page.getByLabel("Fee per MWh")).toBeVisible();
-    await expect(page.getByLabel("Addition details")).toBeVisible();
+    await expect(
+        page.getByLabel("Who sells the electricity (other)"),
+    ).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
 
     await assertDoubledEditorLayout(page);
@@ -3088,7 +2660,7 @@ test("320px and 200% text resize keep populated licensed commercial editor uncli
     const reached = new Set<string>();
     const firstInput = page.getByLabel("Applies from");
     await firstInput.focus();
-    for (let step = 0; step < 80; step++) {
+    for (let step = 0; step < 40; step++) {
         const active = await page.evaluate(() => {
             const el = document.activeElement as HTMLElement | null;
             return el?.getAttribute("name") || el?.textContent?.trim() || "";
@@ -3097,10 +2669,7 @@ test("320px and 200% text resize keep populated licensed commercial editor uncli
         if (active === "Save licence and sales") break;
         await page.keyboard.press("Tab");
     }
-    expect(reached.has("aggregator_name")).toBe(true);
-    expect(reached.has("seller_fee_per_mwh")).toBe(true);
-    expect(reached.has("seller_fee_currency")).toBe(true);
-    expect(reached.has("scheme_addition")).toBe(true);
+    expect(reached.has("seller_other")).toBe(true);
     expect(reached.has("Save licence and sales")).toBe(true);
 
     await page.keyboard.press("Escape");

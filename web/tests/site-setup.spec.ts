@@ -60,14 +60,14 @@ const roleWords = {
     en: {
         unfinished:
             "The workspace administrator needs to finish adding this plant.",
-        refused: "Pyracast did not approve this plant.",
-        correct: "send the plant for approval again",
+        refused: "Pyracast did not approve this plant",
+        correct: "send it for approval again",
         decided: "Decision of",
     },
     tr: {
         unfinished:
             "Santral kaydını çalışma alanı yöneticisinin tamamlaması gerekiyor.",
-        refused: "Pyracast bu santrali onaylamadı.",
+        refused: "Pyracast bu santrali onaylamadı",
         correct: "yeniden onaya gönderin",
         decided: "tarihli karar",
     },
@@ -313,16 +313,8 @@ test("finishing a plant that Pyracast did not approve shows the reason and asks 
     await page.goto("/app/w/1/plants/13/forecast/");
     const section = page.locator("section.onboarding");
     await expect(
-        section.getByText("Pyracast did not approve this plant.", {
-            exact: true,
-        }),
-    ).toBeVisible();
-    await expect(
-        section.getByText("The coordinates point to the sea.", { exact: true }),
-    ).toBeVisible();
-    await expect(
         section.getByText(
-            "Correct the details and send the plant for approval again.",
+            "Pyracast did not approve this plant: The coordinates point to the sea. Correct it and send it for approval again.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -378,7 +370,7 @@ test("finishing a plant Pyracast did not approve saves its technical details and
             "After saving, choose Send for approval again on the plant page.",
             { exact: true },
         ),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await expect(
         wizard.getByText(
             "Pyracast checks the plant; forecasts start after approval.",
@@ -392,7 +384,7 @@ test("finishing a plant Pyracast did not approve saves its technical details and
         .click();
 
     const notice = page.getByRole("status").filter({
-        hasText: "Pyracast did not approve this plant.",
+        hasText: "Pyracast did not approve this plant:",
     });
     await expect(notice).toContainText(
         "The declared capacity does not match the licence.",
@@ -949,7 +941,7 @@ test("a suspended plant shows its technical details read-only with the reason", 
             attention: "suspended",
         },
     ]);
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await expect(
         page.getByText(
             "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
@@ -969,10 +961,10 @@ test("a suspended plant shows its technical details read-only with the reason", 
             exact: true,
         }),
     });
-    await expect(details.locator("dl dt")).toContainText(["Registered plant"]);
+    await expect(details.locator("dl dt")).toContainText(["EIC code"]);
     const optional = details.locator("dl div").filter({
         has: page.locator("dt").filter({
-            hasText: /^Registered plant$/,
+            hasText: /^EIC code$/,
         }),
     });
     await expect(optional.locator("dt + dd")).toHaveText(["Not set"]);
@@ -988,7 +980,7 @@ test("the plant CSV is offered with the technical details", async ({
     page,
 }) => {
     await mockApi(page);
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await expect(
         page.getByRole("button", { name: "Download technical details (CSV)" }),
     ).toBeVisible();
@@ -1004,8 +996,10 @@ test("the plant CSV is offered with the technical details", async ({
     expect(header).toContain('"Panel capacity (MWp)"');
     expect(row).toContain('"East array"');
     expect(row).toContain(",5,4,4,");
-    await page.getByRole("button", { name: "Location", exact: true }).click();
-    await expect(page.getByText("Current location:")).toBeVisible();
+    await expect(page.getByText("36.9°; 30.7°")).toBeVisible();
+    await page
+        .getByRole("button", { name: "Forecast email", exact: true })
+        .click();
     await expect(
         page.getByRole("button", { name: "Download technical details (CSV)" }),
     ).toHaveCount(0);
@@ -1311,7 +1305,7 @@ for (const language of ["en", "tr"] as const)
             await expect(card).toBeVisible();
             await expect(card).not.toContainText(labels.attention);
 
-            await page.goto("/app/w/1/plants/11/settings/");
+            await page.goto("/app/w/1/plants/11/settings/?view=configuration");
             await expect(
                 page.getByRole("heading", {
                     name: labels.heading,
@@ -1354,8 +1348,8 @@ const labels = {
         submit: "Send for approval",
         mounting: /On land, sun-tracking/,
         start: "When did the plant start producing?",
-        requestChange: "Change location",
-        submitRequest: "Send location change to Pyracast",
+        requestChange: "Change",
+        submitRequest: "Send for approval",
     },
     tr: {
         addPlant: "Santral ekle",
@@ -1370,8 +1364,8 @@ const labels = {
         submit: "Onaya gönder",
         mounting: /Arazide, güneşi izleyen/,
         start: "Santral ne zaman üretime başladı?",
-        requestChange: "Konumu değiştir",
-        submitRequest: "Konum değişikliğini Pyracast'e gönder",
+        requestChange: "Değiştir",
+        submitRequest: "Onaya gönder",
     },
 } as const;
 
@@ -1503,9 +1497,14 @@ for (const language of ["en", "tr"] as const)
                         },
                     );
                     await page.goto(
-                        "/app/w/1/plants/11/settings/?view=location",
+                        "/app/w/1/plants/11/settings/?view=configuration",
                     );
-                    await page.getByText(text.requestChange).click();
+                    await page
+                        .getByRole("button", {
+                            name: text.requestChange,
+                            exact: true,
+                        })
+                        .click();
                     const latitude = page.getByLabel(text.latitude);
                     const longitude = page.getByLabel(text.longitude);
                     await expect(latitude).toHaveAttribute(
@@ -1606,8 +1605,15 @@ for (const screen of ["wizard", "location request"] as const) {
                     .getByRole("button", { name: text.addPlant, exact: true })
                     .click();
             } else {
-                await page.goto("/app/w/1/plants/11/settings/?view=location");
-                await page.getByText(text.requestChange).click();
+                await page.goto(
+                    "/app/w/1/plants/11/settings/?view=configuration",
+                );
+                await page
+                    .getByRole("button", {
+                        name: text.requestChange,
+                        exact: true,
+                    })
+                    .click();
             }
             const latitude = page.getByLabel(text.latitude);
             const longitude = page.getByLabel(text.longitude);
@@ -1901,12 +1907,10 @@ test("a viewer sees the current location without coordinate editors", async ({
 }) => {
     await mockApi(page);
     await asViewer(page);
-    await page.goto("/app/w/1/plants/11/settings/?view=location");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
+    await expect(page.getByText("36.9°; 30.7°")).toBeVisible();
     await expect(
-        page.getByText("Current location:", { exact: false }),
-    ).toBeVisible();
-    await expect(
-        page.getByText("Change location", { exact: true }),
+        page.getByRole("button", { name: "Change", exact: true }),
     ).toHaveCount(0);
     await expect(page.getByLabel("Latitude (°)")).toHaveCount(0);
     await expect(page.getByLabel("Longitude (°)")).toHaveCount(0);

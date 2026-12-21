@@ -25,7 +25,6 @@ function prepareSendTimes(rows: Row[]) {
     const committed: Row[] = [];
     for (const row of rows) {
         const time = parseSendTime(row.text);
-        if (time === null) return null;
         if (time) times.push(time);
         committed.push(
             time && time !== row.text ? { ...row, text: time } : row,
@@ -86,7 +85,6 @@ export function prepareReminderSubmission(
 ) {
     const form = formOf(answer, draft);
     const schedule = prepareSendTimes(form.times);
-    if (schedule === null) return null;
     const base = (edited(draft) ? draft.base : undefined) ?? answer;
     const controls = controlsOf(addresses, form);
     const address_roles: NonNullable<Body["address_roles"]> = [];

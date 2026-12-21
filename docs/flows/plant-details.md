@@ -26,12 +26,11 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   thermal fields), stations, inline storage, other generation and per-field provenance (`assumed`/`derived`)
   form one dated list saved whole as an immutable revision. Forecast issues, past-day requests and calibrations
   pin their revision.
-- Workspace administrators manage dated rows via `POST /plants/{id}/capacity/`, keeping a `0` export limit
-  read-only while allowing an unknown (`null`) export limit to be replaced with a positive number (leaving it
-  blank preserves `null`), and preserving declared arrays, storage, other generation and stations (if a
-  station-count or AC edit breaks a full station-AC sum, per-station AC clears while names, makes and total
-  stand). Whenever a workspace edit changes `export_limit_mw` or `inverter_capacity_mw`, that key is dropped
-  from the row's `assumed` provenance. All roles read the in-force layout under Capacity.
+- Workspace administrators manage dated rows via `POST /plants/{id}/capacity/`, keeping `0` export limits
+  read-only, allowing unknown (`null`) export limits to be replaced with a positive number, and preserving
+  declared arrays, storage, other generation and stations (breaking a full station-AC sum clears per-station AC
+  only). Editing `export_limit_mw` or `inverter_capacity_mw` drops its `assumed` provenance. All roles read the
+  in-force layout under Capacity.
 - Platform administrators declare any row's layout on `/admin/plants/<region_id>/capacity/<entry>/layout/`
   (`DeclareLayout`), converting per-array DC powers via Hamilton largest-remainder (`dc_share` `derived`).
   `first_day` and `dc_capacity_mw` stay read-only there (before first approval, edit row 1 on Edit plant).
@@ -46,12 +45,13 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   consumption sites form a dated list saved whole as an immutable `PlantRegime` revision with `declared`,
   `derived` or `assumed` provenance per field.
 - Workspace administrators manage dated rows via `POST /plants/{id}/regime/`; all roles read them under
-  Settings **Licence and sales**, with commercial terms and management warnings redacted for workspace viewers.
-  Existing plants stay undeclared until saved.
-- Unlicensed grid level defaults to `distribution` (`assumed`) and only platform administrators may change it
-  on the console. Unlicensed plants ask whether the plant feeds a consumer at its connection point and allow
-  consumption sites only when yes; licensed plants store neither sites nor unlicensed dates.
-- The 10-year unlicensed purchase phase derives from `purchase_start` when the scheme is `unlicensed_purchase`;
+  Settings **Licence and sales** (sub-tabs: **Forecast email**, **Technical details** with the location row,
+  and **Licence and sales**). Settings shows only fields read by the product (`first_day`, `licence_kind`,
+  `seller`/`seller_other`, and unlicensed `feeds_consumer_at_connection_point`); models, API and console review
+  keep all fields, redacting commercial terms and warnings for viewers. Existing plants stay undeclared until saved.
+- Unlicensed grid level defaults to `distribution` (`assumed`); only platform staff change it on the console.
+  Unlicensed rows record consumer presence and allow consumption sites only when yes; licensed rows store neither
+  sites nor unlicensed dates. The 10-year purchase phase derives from `purchase_start` for `unlicensed_purchase`;
   regulatory warnings compute on read without blocking saves.
 - Each workspace holds one `MarketParticipant` and non-overlapping dated `BalanceGroupMembership` periods on
   the Members page, summarized under Settings **Licence and sales** for licensed plants. A workspace spanning

@@ -27,3 +27,47 @@
     padding: 0;
     list-style: none;
 }
+.stateRow {
+    margin-bottom: var(--space-3);
+}
+.deliveries {
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    list-style: none;
+}
+.deliveryItem {
+    padding: var(--space-2-5) 0;
+    border-bottom: 1px solid var(--line);
+}
+.deliveryItem:last-child {
+    border-bottom: 0;
+}
+.deliveryRow {
+    min-width: 0;
+}
+.deliverySummary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-height: 44px;
+    cursor: pointer;
+    font-weight: 500;
+}
+.deliverySummary::before {
+    content: "›";
+    flex-shrink: 0;
+    font-size: 18px;
+    line-height: 1;
+}
+.deliveryRow[open] > .deliverySummary::before {
+    transform: rotate(90deg);
+}
+.deliveryRecipients {
+    margin: var(--space-2) 0 0 var(--space-4);
+    overflow-wrap: anywhere;
+    font-size: 14px;
+}
+.deliveryNote {
+    margin: var(--space-1) 0 0;
+}

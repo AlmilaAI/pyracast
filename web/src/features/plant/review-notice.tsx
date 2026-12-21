@@ -27,17 +27,20 @@ export function ReviewNotice({
             </Notice>
         );
     const rejected = region.status === "rejected";
-    return (
-        <Notice>
-            <p>
-                {rejected
-                    ? t("rejectedNotice")
-                    : t("approvalStatus", { contact: contactEmail })}
-            </p>
-            {region.review_reason && <p>{region.review_reason}</p>}
-            {rejected && canManage && (
-                <>
-                    <p>{t("resubmitHelp")}</p>
+    if (rejected) {
+        const message = canManage
+            ? region.review_reason
+                ? t("rejectedResubmitWithReason", {
+                      reason: region.review_reason,
+                  })
+                : t("rejectedResubmit")
+            : region.review_reason
+              ? t("rejectedWithReason", { reason: region.review_reason })
+              : t("rejectedNotice");
+        return (
+            <Notice>
+                <p>{message}</p>
+                {canManage && (
                     <AsyncButton
                         success={t("resubmitted")}
                         onClick={async () => {
@@ -58,8 +61,14 @@ export function ReviewNotice({
                     >
                         {t("resubmit")}
                     </AsyncButton>
-                </>
-            )}
+                )}
+            </Notice>
+        );
+    }
+    return (
+        <Notice>
+            <p>{t("approvalStatus", { contact: contactEmail })}</p>
+            {region.review_reason && <p>{region.review_reason}</p>}
         </Notice>
     );
 }

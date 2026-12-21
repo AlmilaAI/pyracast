@@ -1684,9 +1684,9 @@ test("a saved-figures refresh that mounts after forecast_interval_minutes change
         }),
     );
     const requests = await serveDays(page);
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await expect(plantHeading(page)).toBeVisible();
-    await expect(page.getByLabel("Forecast interval")).toHaveValue("15");
+    await expect(page.getByLabel("Forecast period")).toHaveValue("15");
 
     // Mount the saved-figures refresh only after /sites/ already carries 15-minute interval.
     await page.evaluate(() =>
@@ -1743,7 +1743,7 @@ test("a /days/ response started before a /sites/ forecast_interval_minutes chang
         );
     });
 
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await expect(plantHeading(page)).toBeVisible();
     await daysStarted;
 
@@ -1753,7 +1753,7 @@ test("a /days/ response started before a /sites/ forecast_interval_minutes chang
     await expect
         .poll(() =>
             page
-                .getByLabel("Forecast interval")
+                .getByLabel("Forecast period")
                 .inputValue()
                 .catch(() => ""),
         )

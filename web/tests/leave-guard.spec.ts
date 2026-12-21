@@ -191,6 +191,9 @@ test("a changed plant settings form asks until it is saved", async ({
         }),
     );
     await openPlant(page, "Settings");
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await page.getByLabel("Plant name").fill("New name");
     expect(await asks(page)).toBe(true);
     await page.getByRole("button", { name: "Save technical details" }).click();
@@ -225,13 +228,15 @@ test("a changed location form asks until it is submitted", async ({ page }) => {
     await signIn(page);
     await requestLocation(page);
     await openPlant(page, "Settings");
-    await page.getByRole("button", { name: "Location", exact: true }).click();
-    await page.getByText("Change location", { exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page.getByRole("button", { name: "Change", exact: true }).click();
     await page.getByLabel("Latitude (°)").fill("37");
     expect(await asks(page)).toBe(true);
     await page.getByLabel("Longitude (°)").fill("31");
     await page
-        .getByRole("button", { name: "Send location change to Pyracast" })
+        .getByRole("button", { name: "Send for approval", exact: true })
         .click();
     await expect(page.getByText("Requested location: 37°, 31°")).toBeVisible();
     expect(await asks(page)).toBe(false);
@@ -414,6 +419,9 @@ test("plant settings whose save was answered while their follow-up reads run ask
     const reads = await holdWorkspaceReads(page);
     await openPlant(page);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await page.getByLabel("Plant name").fill("New name");
     await markDocument(page);
     reads.arm();

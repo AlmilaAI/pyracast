@@ -31,12 +31,14 @@ test("renames a plant without changing its location", async ({ page }) => {
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
     await page.getByLabel("Plant name").fill("New name");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect(page.getByRole("heading", { name: "New name" })).toBeVisible();
-    await page.getByRole("button", { name: "Location", exact: true }).click();
     await expect(
-        page.getByText("Current location: 36.9\u00b0, 30.7\u00b0", {
+        page.getByText("Location 36.9\u00b0; 30.7\u00b0", {
             exact: true,
         }),
     ).toBeVisible();
@@ -97,23 +99,23 @@ test("requests a location change and preserves the current location", async ({
         .click();
     await expect(page.getByLabel("Forecast date")).toBeVisible();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Location", exact: true }).click();
-    await page.getByText("Change location", { exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page.getByRole("button", { name: "Change", exact: true }).click();
     await page.getByLabel("Latitude (°)").fill("37");
     await page.getByLabel("Longitude (°)").fill("31");
     await page.getByLabel("Reason (optional)").fill("Move");
     await page
-        .getByRole("button", { name: "Send location change to Pyracast" })
+        .getByRole("button", { name: "Send for approval", exact: true })
         .click();
     await expect(page.getByText("Please try again.")).toBeVisible();
     await expect(page.getByLabel("Latitude (°)")).toHaveValue("37");
     await page
-        .getByRole("button", { name: "Send location change to Pyracast" })
+        .getByRole("button", { name: "Send for approval", exact: true })
         .click();
     await expect(page.getByText("Requested location: 37°, 31°")).toBeVisible();
-    await expect(
-        page.getByText("Current location: 36.9°, 30.7°"),
-    ).toBeVisible();
+    await expect(page.getByText("Location 36.9°; 30.7°")).toBeVisible();
     await expect(page.getByText("In review", { exact: true })).toBeVisible();
     expect(
         await page.evaluate(
@@ -159,11 +161,13 @@ test("a failed reload after a location request keeps the form until a retry show
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Location", exact: true }).click();
-    await page.getByText("Change location", { exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
+    await page.getByRole("button", { name: "Change", exact: true }).click();
     await page.getByLabel("Latitude (°)").fill("37");
     await page
-        .getByRole("button", { name: "Send location change to Pyracast" })
+        .getByRole("button", { name: "Send for approval", exact: true })
         .click();
     const notice = page
         .getByRole("alert")
@@ -197,7 +201,9 @@ async function openLocationSettings(page: Page) {
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Location", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Technical details", exact: true })
+        .click();
 }
 
 test("withdraws a pending location request and offers the form again", async ({
@@ -224,12 +230,10 @@ test("withdraws a pending location request and offers the form again", async ({
     await openLocationSettings(page);
     await expect(page.getByText("Requested location: 37°, 31°")).toBeVisible();
     await page.getByRole("button", { name: "Withdraw", exact: true }).click();
+    await expect(page.getByText("Requested location: 37°, 31°")).toHaveCount(0);
+    await page.getByRole("button", { name: "Change", exact: true }).click();
     await expect(
-        page.getByText("Location change withdrawn on 2 Jan 2026."),
-    ).toBeVisible();
-    await page.getByText("Change location", { exact: true }).click();
-    await expect(
-        page.getByRole("button", { name: "Send location change to Pyracast" }),
+        page.getByRole("button", { name: "Send for approval", exact: true }),
     ).toBeVisible();
 });
 
@@ -257,7 +261,7 @@ test("a direct move of a never-approved plant refills the form with the stored l
         await route.fulfill({ status: 201, json: moved });
     });
     await openLocationSettings(page);
-    await page.getByText("Change location", { exact: true }).click();
+    await page.getByRole("button", { name: "Change", exact: true }).click();
     const latitude = page.getByLabel("Latitude (°)");
     await latitude.selectText();
     expect(await paste(latitude, "37.1234567")).toBe(true);
@@ -268,15 +272,14 @@ test("a direct move of a never-approved plant refills the form with the stored l
             request.url().endsWith("/location-change-requests/"),
     );
     await page
-        .getByRole("button", { name: "Send location change to Pyracast" })
+        .getByRole("button", { name: "Send for approval", exact: true })
         .click();
     expect((await posted).postDataJSON()).toMatchObject({
         latitude: 37.123457,
         longitude: 30.7,
     });
-    await expect(
-        page.getByText("Location change approved on 2 Jan 2026."),
-    ).toBeVisible();
+    await expect(page.getByText("Location 37.123457°; 30.7°")).toBeVisible();
+    await page.getByRole("button", { name: "Change", exact: true }).click();
     await expect(page.getByLabel("Latitude (°)")).toHaveValue("37.123457");
     await expect(page.getByLabel("Reason (optional)")).toHaveValue("");
 });
@@ -328,24 +331,19 @@ for (const item of stoppedForecasts)
         );
         await openLocationSettings(page);
         await expect(
-            page.getByText("Location change approved on 3 Jan 2026.", {
-                exact: true,
-            }),
-        ).toBeVisible();
-        await expect(
             page.getByText(
                 "Forecasts stop until Pyracast approves the plant at its new location.",
             ),
         ).toHaveCount(item.stopped ? 1 : 0);
-        await page.getByText("Change location", { exact: true }).click();
+        await page.getByRole("button", { name: "Change", exact: true }).click();
         await expect(
             page.getByText(
-                "If Pyracast approves the move, forecasts stop until the plant is approved at its new location.",
+                "Forecasts stop until Pyracast approves the new location.",
             ),
         ).toBeVisible();
     });
 
-test("shows the operator's decision and note on the latest request", async ({
+test("shows the operator's decision and note on a rejected location request", async ({
     page,
 }) => {
     await mockApi(page);
@@ -355,21 +353,22 @@ test("shows the operator's decision and note on the latest request", async ({
                 {
                     ...pendingRequest,
                     id: 2,
-                    status: "approved",
+                    status: "rejected",
                     reviewed_at: "2026-01-03T00:00:00Z",
-                    decision_reason: "Matches the grid connection record",
+                    decision_reason:
+                        "Coordinates are outside the plant boundary",
                 },
             ]),
         }),
     );
     await openLocationSettings(page);
     await expect(
-        page.getByText("Location change approved on 3 Jan 2026.", {
+        page.getByText("Location change rejected on 3 Jan 2026.", {
             exact: true,
         }),
     ).toBeVisible();
     await expect(
-        page.getByText("Note: Matches the grid connection record"),
+        page.getByText("Note: Coordinates are outside the plant boundary"),
     ).toBeVisible();
 });
 
@@ -403,14 +402,9 @@ test("a rejected plant shows its reason and is sent for approval again", async (
     await page.getByRole("button", { name: /East array/ }).click();
 
     const notice = page.getByRole("status").filter({
-        hasText: "Pyracast did not approve this plant.",
+        hasText:
+            "Pyracast did not approve this plant: The declared capacity does not match the licence. Correct it and send it for approval again.",
     });
-    await expect(notice).toContainText(
-        "The declared capacity does not match the licence.",
-    );
-    await expect(notice).toContainText(
-        "Correct the details and send the plant for approval again.",
-    );
     await notice
         .getByRole("button", { name: "Send for approval again" })
         .click();
@@ -419,6 +413,8 @@ test("a rejected plant shows its reason and is sent for approval again", async (
         page.getByText("Waiting for approval by Pyracast.", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByText("Pyracast did not approve this plant."),
+        page.getByText("Pyracast did not approve this plant:", {
+            exact: false,
+        }),
     ).toHaveCount(0);
 });

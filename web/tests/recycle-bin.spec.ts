@@ -116,7 +116,7 @@ test("a failed move to the recycle bin moves the focus to its reason", async ({
             ? route.fulfill({ status: 503, json: busy })
             : route.fallback(),
     );
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await page
         .getByRole("button", { name: "Delete plant", exact: true })
         .press("Enter");
@@ -131,7 +131,7 @@ test("cancelling the move to the recycle bin returns the focus to Delete plant",
     page,
 }) => {
     await mockApi(page);
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     const deletePlant = page.getByRole("button", {
         name: "Delete plant",
         exact: true,
@@ -160,7 +160,7 @@ test("a failed delete keeps the confirmation open with the reason and lets the p
             ),
         });
     });
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await page
         .getByRole("button", { name: "Delete plant", exact: true })
         .click();
@@ -185,7 +185,7 @@ test("undo after a delete restores the plant on the portfolio", async ({
     await mockApi(page);
     const state = { deleted: false };
     await bin(page, state);
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await page
         .getByRole("button", { name: "Delete plant", exact: true })
         .click();
@@ -206,7 +206,7 @@ test("undo after a delete restores the plant on the portfolio", async ({
 });
 
 async function deleteFromSettings(page: Page) {
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await page
         .getByRole("button", { name: "Delete plant", exact: true })
         .click();
@@ -330,7 +330,7 @@ test("deletion names the workspace and plant and undo reads the extended deadlin
             ),
         });
     });
-    await page.goto("/app/w/1/plants/11/settings/");
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await page
         .getByRole("button", { name: "Delete plant", exact: true })
         .press("Enter");

@@ -285,7 +285,9 @@ export function Outages({
         ? {
               rows: capacity.rows,
               capacityHref: direct
-                  ? routes.plant(scope.tenant_id, scope.region_id, "settings")
+                  ? routes.plant(scope.tenant_id, scope.region_id, "settings", {
+                        view: "configuration",
+                    })
                   : null,
           }
         : undefined;
