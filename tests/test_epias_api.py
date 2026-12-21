@@ -47,13 +47,13 @@ def test_production_source_reports_connection_without_exposing_the_saved_archive
         f"/api/tenants/{plant.region.tenant_id}/regions/{plant.region_id}"
         f"/plants/{plant.pk}/production-source/"
     )
-    assert client.get(url).json() == {"connected": True, "update_failed": False}
+    assert client.get(url).json() == {"update_failed": False}
 
     console, operator = verified_admin()
     snapshot = archive_source(connection, "realtime_generation", {0: "0", 1: None})
     assert not ProductionObservation.objects.exists()
     assert get_epias_status(plant.pk, access=Platform(operator)).archived_days == 1
-    assert client.get(url).json() == {"connected": True, "update_failed": False}
+    assert client.get(url).json() == {"update_failed": False}
 
     response = console.post(
         reverse("admin:workspace_plant", args=(plant.region_id,)),
@@ -63,7 +63,7 @@ def test_production_source_reports_connection_without_exposing_the_saved_archive
         },
     )
     assert response.status_code == 302, response.content
-    assert client.get(url).json() == {"connected": False, "update_failed": False}
+    assert client.get(url).json() == {"update_failed": False}
     assert get_epias_status(plant.pk, access=Platform(operator)).archived_days == 1
     assert EpiasSnapshot.objects.filter(pk=snapshot.pk).exists()
 
@@ -292,7 +292,7 @@ def test_production_source_reports_only_connection_and_latest_daily_update(
                 headers.update(support_headers(visitor, visit))
             answer = client.get(url, headers=headers)
             assert answer.status_code == 200, answer.content
-            assert answer.json() == {"connected": connected, "update_failed": update_failed}
+            assert answer.json() == {"update_failed": update_failed}
             assert all(type(value) is bool for value in answer.json().values())
 
 

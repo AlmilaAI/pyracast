@@ -4,18 +4,16 @@ Customers read issued forecasts in Forecast and score them against measured prod
 `src/pyracast/plants/` serves both. They see only the forecast method's issues, never Solcast.
 
 ## Which issue a day shows
-- Forecast and saved days report capacity, limit, meter point, history window and
-  `latest_usable_production_day` (plain line, or warning notice with the Production import link when the
-  reader can write to a file-upload plant older than `METER_LAG_DAYS + 3` days); retrospective estimates
-  flag later settings.
+- Forecast and saved days report basis and `latest_usable_production_day` (shown on Forecast only in the stale
+  warning with the upload link for writers on file-upload plants older than `METER_LAG_DAYS + 3` days);
+  retrospective estimates flag later settings.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location) in one read-only snapshot without provider calls.
-- Missing current or future forecasts show ordered prerequisites; layout reasons name the row's start date.
-  Customers see measured history counts with the local check date or that history is being gathered. Missing
-  past days keep their unavailable state.
-- Today and future days keep `live_selection` over all current live options (including intraday and same-day
-  updates) and show update state (`Updating`, `Updated`, or failure text); only scheduled retries send
-  `Retry-After`.
+- Missing current or future forecasts show ordered prerequisites; layout reasons name the start date, and
+  history notices show measured day progress. Missing past days stay unavailable.
+- Today and later keep `live_selection` over all live options (including intraday and same-day updates) and
+  show update state (`Updating`, `Updated`, or failure text with displayed forecast time); only scheduled
+  retries send `Retry-After`.
 - Past days (`D < plant today`) in Comparison, Forecast online (`src/pyracast/plants/history.py`), saved days
   (`src/pyracast/plants/plant_days.py`) and `best_selection` share day-before interval-error selection
   (`src/pyracast/forecasts/selection.py`, `src/pyracast/plants/issue_choice.py`): only day-before forecasts
@@ -29,13 +27,14 @@ Customers read issued forecasts in Forecast and score them against measured prod
   15:30 (Comparison reports `no_forecast_before_1530`; Forecast online and saved days stay unavailable).
   Before the plant's first live day, pre-15:30 retrospective runs compete unmarked on Comparison and Forecast
   online; saved days stay live-only.
-- Committed `MethodIssueVersion` rows apply once a day's candidates are coherent (except past plan days, which
-  take the latest version committed before 15:30); full and unknown-effect outages overlay at read time on
-  every horizon, while `as_issued=true` returns the immutable `MethodIssue` and frozen scenario. Past days
-  show an as-of toggle only when displayed precision changes.
-- Pinned capacity and outage revisions show in-service stations and panel capacity before full outages, with
-  the uninterrupted start date when within coverage (with losses only if every open loss began that day).
-  Unpinned, damaged or mismatched issues omit the line and log damage.
+- Committed `MethodIssueVersion` rows apply once coherent (past plan days take the latest before 15:30); full
+  and unknown-effect outages overlay at read time, while `as_issued=true` returns the immutable `MethodIssue`
+  and frozen scenario. Past days show an as-of toggle only when displayed precision changes. Forecast keeps one
+  series for unknown-effect outages (retaining full-stop zeros, omitting incomplete totals) with an outage
+  link, and leads full-outage pairs with the stop-included figure.
+- Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
+  start date when covered (with losses only if all open losses began that day); Forecast shows it only during
+  a loss, omits the basis line, and logs damaged/mismatched issues.
 - Today and later, [open loss questions](outage-management.md) follow current records; failed checks keep the
   forecast visible. Stored-data damage is logged: discovery omits damaged rows; decoding answers 400
   `calculation_out_of_range`.

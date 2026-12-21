@@ -50,6 +50,16 @@ def test_corrections_retain_export_precision_and_only_remove_the_formula_guard()
     }
 
 
+def test_turkish_curtailed_label_parses_on_reimport() -> None:
+    result = review(
+        "Ba\u015flang\u0131\u00e7;Biti\u015f;Ger\u00e7ekle\u015fen (kWh);Durum;Kaynak\r\n"
+        "2026-05-01 10:00;2026-05-01 11:00;1234,56;K\u0131s\u0131ld\u0131;Girilen\r\n".encode(),
+    )
+    assert [(r.energy_mwh, r.quality) for r in result.rows] == [
+        (Decimal("1.234560"), "curtailed"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("value", "reason"),
     [

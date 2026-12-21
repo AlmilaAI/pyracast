@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
+import { AppLink } from "@/ui/app-link";
 import { CsvDownload } from "@/ui/csv-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { plantDay } from "@/lib/format/time";
@@ -12,12 +13,11 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { useFormat } from "@/lib/format/use-format";
 import { DayFigureNotice, DayTotal } from "./day-total";
-import {
-    LatestUsableProductionLine,
-    LatestUsableProductionNotice,
-} from "./latest-usable-production";
+import { AssumedPlantState } from "./forecast-basis";
+import { LatestUsableProductionNotice } from "./latest-usable-production";
 import {
     dayFigure,
+    displayedForecastVersion,
     shownForecastTime,
     type ForecastResult,
     type OutageScenario,
@@ -35,11 +35,23 @@ export function ForecastHeading({
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
+    const plant = useExportPlant();
+    const today = plantDay(plant.timezone);
+    const day = date ? format.weekdayDay(date) : "";
+    const dayLabel = !date
+        ? ""
+        : date === plantDay(plant.timezone, 1)
+          ? t("dayTomorrow", { day })
+          : date === today
+            ? t("dayToday", { day })
+            : date === plantDay(plant.timezone, -1)
+              ? t("dayYesterday", { day })
+              : format.weekdayDay(date, today);
     return (
         <div className="section-heading">
             <div>
                 <h2>{t("electrical_generation")}</h2>
-                <p className="fine">{date && format.day(date)}</p>
+                <p className="fine">{dayLabel}</p>
                 {children}
             </div>
             {actions}
@@ -70,30 +82,37 @@ export function ForecastSummary({
     const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const plant = useExportPlant();
-    const { manage, write } = useWorkspaceCapabilities();
+    const { manage } = useWorkspaceCapabilities();
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
     const collected = shownForecastTime(forecast);
     const today = plantDay(plant.timezone);
     const isPast = forecast.date < today;
-    const update = forecast.forecast_update;
-    const whenIssued = forecast.issue?.slot_at
-        ? format.updateTime(forecast.issue.slot_at, plant.timezone, today)
-        : null;
-    const whenUpdated = update?.updated_at
-        ? format.updateTime(update.updated_at, plant.timezone, today)
-        : null;
-    const whenFailed = whenUpdated ?? whenIssued;
-    const showingAsIssued = Boolean(update?.showing_as_issued && whenIssued);
-    const showsAsIssuedLink = Boolean(
-        update?.as_issued_available && onToggleAsIssued && whenIssued,
-    );
-    const latestUsableProductionDay =
-        forecast.forecast_basis?.latest_usable_production_day;
-    const importHref =
-        write && productionFromFiles
-            ? `${routes.plant(plant.tenantId, plant.regionId, "production")}#production-import`
-            : undefined;
+    const version = displayedForecastVersion(forecast, {
+        isPast,
+        retrying,
+        canToggleAsIssued: Boolean(onToggleAsIssued),
+    });
+    const formatWhen = (at: string) =>
+        format.updateTime(at, plant.timezone, today);
+    const totals = (
+        names
+            ? [
+                  { label: names.with, value: affected.energy },
+                  { label: names.without, value: figure.energy },
+              ]
+            : [
+                  {
+                      label: t("estimated_energy"),
+                      value: scenario ? affected.energy : figure.energy,
+                  },
+              ]
+    ).filter((item) => item.value != null);
+    const unknownId = (
+        scenario?.incidents?.find((item) => item.effect_unknown) ??
+        scenario?.incidents?.[0]
+    )?.id;
+    const outagesHref = `${routes.plant(plant.tenantId, plant.regionId, "outages")}${typeof unknownId === "number" ? `#outage-${unknownId}` : ""}`;
     return (
         <>
             <ForecastHeading
@@ -114,85 +133,109 @@ export function ForecastSummary({
                     </div>
                 }
             >
-                {forecast.freshness === "stale" && (
-                    <p className="fine">{freshness("stale")}</p>
-                )}
-                {showingAsIssued && whenIssued ? (
+                {version.time.kind === "as_issued" && (
                     <p className="fine">
-                        {t("asIssuedHeading", { when: whenIssued })}
+                        {t("asIssuedHeading", {
+                            when: formatWhen(version.time.at),
+                        })}
                     </p>
-                ) : (
-                    collected &&
-                    !showsAsIssuedLink && (
-                        <p className="fine">
-                            {t("collected_at", {
-                                time: format.time(collected, plant.timezone),
-                            })}
-                        </p>
-                    )
                 )}
-                {!isPast && update?.state === "updating" && (
+                {version.time.kind === "collected" && (
+                    <p className="fine">
+                        {t("collected_at", {
+                            time: formatWhen(version.time.at),
+                        })}
+                    </p>
+                )}
+                {(version.time.kind === "updated" || version.updating) && (
                     <div className="tags">
-                        <Tag tone="neutral">{t("updating")}</Tag>
+                        {version.time.kind === "updated" && (
+                            <Tag tone="success">
+                                {t("updatedAt", {
+                                    when: formatWhen(version.time.at),
+                                })}
+                            </Tag>
+                        )}
+                        {version.updating && (
+                            <Tag tone="neutral">{t("updating")}</Tag>
+                        )}
                     </div>
                 )}
-                {!isPast &&
-                    update?.state === "updated" &&
-                    !update.showing_as_issued &&
-                    whenUpdated && (
-                        <div className="tags">
-                            <Tag tone="success">
-                                {t("updatedAt", { when: whenUpdated })}
-                            </Tag>
-                        </div>
-                    )}
-                {showsAsIssuedLink && update && whenIssued && (
+                {version.asIssuedToggle && onToggleAsIssued && (
                     <p className="fine">
                         <button
                             type="button"
                             className="text-button"
                             onClick={onToggleAsIssued}
                         >
-                            {update.showing_as_issued
+                            {version.asIssuedToggle.showingAsIssued
                                 ? t("showCurrent")
-                                : t("showAsIssued", { when: whenIssued })}
+                                : t("showAsIssued", {
+                                      when: formatWhen(
+                                          version.asIssuedToggle.at,
+                                      ),
+                                  })}
                         </button>
                     </p>
                 )}
-                <LatestUsableProductionLine
-                    forecastDate={forecast.date}
-                    latestUsableDay={latestUsableProductionDay}
-                />
+                {forecast.assumed_state && (
+                    <AssumedPlantState
+                        state={forecast.assumed_state}
+                        forecastDate={forecast.date}
+                    />
+                )}
             </ForecastHeading>
+            {forecast.freshness === "stale" && (
+                <Notice warning>{freshness("stale")}</Notice>
+            )}
             <LatestUsableProductionNotice
                 forecastDate={forecast.date}
-                latestUsableDay={latestUsableProductionDay}
-                importHref={importHref}
+                latestUsableDay={
+                    forecast.forecast_basis?.latest_usable_production_day
+                }
+                productionFromFiles={productionFromFiles}
             />
-            {!isPast && update?.state === "failed" && whenFailed && (
+            {version.time.kind === "warning" && (
                 <Notice warning>
-                    {t(retrying ? "updateRetrying" : "updateFailed", {
-                        when: whenFailed,
-                    })}
+                    {t(
+                        version.time.retrying
+                            ? "updateRetrying"
+                            : "updateFailed",
+                        {
+                            when: formatWhen(version.time.at),
+                        },
+                    )}
                 </Notice>
             )}
             {scenario?.status === "unknown_impact" && (
                 <Notice>
-                    {[t("unknownImpact"), manage && t("outageHelp")]
-                        .filter(Boolean)
-                        .join(" ")}
+                    {t("unknownImpact")}
+                    {manage && (
+                        <>
+                            {" "}
+                            {t.rich("outageHelp", {
+                                record: (chunks) => (
+                                    <AppLink href={outagesHref}>
+                                        {chunks}
+                                    </AppLink>
+                                ),
+                            })}
+                        </>
+                    )}
                 </Notice>
             )}
             <DayFigureNotice {...figure} />
-            <div className="stats forecast-stats">
-                <DayTotal
-                    label={names?.without ?? t("estimated_energy")}
-                    value={figure.energy}
-                />
-                {names && (
-                    <DayTotal label={names.with} value={affected.energy} />
-                )}
-            </div>
+            {totals.length > 0 && (
+                <div className="stats forecast-stats">
+                    {totals.map((item) => (
+                        <DayTotal
+                            key={item.label}
+                            label={item.label}
+                            value={item.value}
+                        />
+                    ))}
+                </div>
+            )}
         </>
     );
 }

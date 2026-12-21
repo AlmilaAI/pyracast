@@ -85,7 +85,7 @@ def test_admin_without_membership_connects_and_tenants_keep_isolated_status_read
     assert PlantEvent.objects.get(plant=plant, action="epias_connected").actor_id == actor.pk
     job = EpiasCollectionJob.objects.filter(connection=linked).latest("target_date")
     assert run_admitted_epias_job(job.pk, fetch=day_data)
-    assert member.get(source).json() == {"connected": True, "update_failed": False}
+    assert member.get(source).json() == {"update_failed": False}
     outsider = User.objects.create_user("other-member")
     Membership.objects.create(user=outsider, tenant=Tenant.objects.create(name="Other"))
     foreign = Client()
@@ -94,5 +94,5 @@ def test_admin_without_membership_connects_and_tenants_keep_isolated_status_read
         assert viewer.get(source).status_code == 403
     disconnect(plant, actor)
     assert PlantEvent.objects.get(plant=plant, action="epias_disconnected").actor_id == actor.pk
-    assert member.get(source).json() == {"connected": False, "update_failed": False}
+    assert member.get(source).json() == {"update_failed": False}
     assert job.epiassnapshot_set.count() == 1

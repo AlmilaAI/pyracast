@@ -1,8 +1,11 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
+import { routes } from "@/lib/routes";
 import { AppLink } from "@/ui/app-link";
+import { useExportPlant } from "@/ui/export-plant";
 import { Notice } from "@/ui/ui";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
 // Matches METER_LAG_DAYS (2) + 3 in src/pyracast/forecast_method/levels.py.
 export const LATEST_USABLE_PRODUCTION_WARNING_DAYS = 5;
@@ -38,45 +41,28 @@ export function isLatestUsableProductionStale(
     return (target - latest) / DAY_MS > LATEST_USABLE_PRODUCTION_WARNING_DAYS;
 }
 
-export function LatestUsableProductionLine({
-    forecastDate,
-    latestUsableDay,
-}: {
-    forecastDate: string;
-    latestUsableDay: string | null | undefined;
-}) {
-    const t = useTranslations("Forecast");
-    const format = useFormat();
-    if (
-        !latestUsableDay ||
-        isLatestUsableProductionStale(forecastDate, latestUsableDay)
-    )
-        return null;
-    return (
-        <p className="fine" data-latest-usable-production="current">
-            {t("latestUsableProduction", {
-                day: format.day(latestUsableDay),
-            })}
-        </p>
-    );
-}
-
 export function LatestUsableProductionNotice({
     forecastDate,
     latestUsableDay,
-    importHref,
+    productionFromFiles,
 }: {
     forecastDate: string;
     latestUsableDay: string | null | undefined;
-    importHref?: string;
+    productionFromFiles?: boolean;
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
+    const plant = useExportPlant();
+    const { write } = useWorkspaceCapabilities();
     if (
         !latestUsableDay ||
         !isLatestUsableProductionStale(forecastDate, latestUsableDay)
     )
         return null;
+    const importHref =
+        write && productionFromFiles
+            ? `${routes.plant(plant.tenantId, plant.regionId, "production")}#production-import`
+            : undefined;
     return (
         <div data-latest-usable-production="warning">
             <Notice warning>

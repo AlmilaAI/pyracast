@@ -43,17 +43,22 @@ const wallClockFormat = (timeZone: string) =>
             }),
     );
 
+const isLongMonth = (locale: string) =>
+    LONG_MONTH_LANGUAGES.has(new Intl.Locale(locale).language);
+
 // Built from parts: the en-GB short September is "Sept" in current ICU data.
 const calendarFormat = (
     locale: string,
     timeZone: string,
     month: "short" | "long",
+    weekday?: "long",
 ) =>
     formatter(
-        `calendar ${locale} ${timeZone} ${month}`,
+        `calendar ${locale} ${timeZone} ${month} ${weekday ?? ""}`,
         () =>
             new Intl.DateTimeFormat(locale, {
                 timeZone,
+                weekday,
                 day: "numeric",
                 month,
                 year: "numeric",
@@ -80,11 +85,7 @@ function calendarDate(
     locale: string,
     at: Date,
     timeZone: string,
-    month: "short" | "long" = LONG_MONTH_LANGUAGES.has(
-        new Intl.Locale(locale).language,
-    )
-        ? "long"
-        : "short",
+    month: "short" | "long" = isLongMonth(locale) ? "long" : "short",
     year = true,
 ): string {
     const parts = calendarFormat(locale, timeZone, month).formatToParts(at);
@@ -102,9 +103,27 @@ function zoned(text: string, at: Date, timeZone: string): string {
     return `${text} (${zoneLabel(timeZone, at)})`;
 }
 
-export function formatDayMonth(locale: string, day: string): string {
-    const date = instant(`${day}T00:00:00Z`);
-    return date ? calendarDate(locale, date, "UTC", "long", false) : MISSING;
+export function formatWeekdayDay(
+    locale: string,
+    day: string,
+    referenceDay?: string,
+): string {
+    const date = isoDay(day);
+    if (!date) return MISSING;
+    const withYear = Boolean(
+        referenceDay &&
+        isoDay(referenceDay) &&
+        day.slice(0, 4) !== referenceDay.slice(0, 4),
+    );
+    const parts = calendarFormat(locale, "UTC", "long", "long").formatToParts(
+        date,
+    );
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+        parts.find((item) => item.type === type)?.value;
+    const base = `${part("day")} ${part("month")}${withYear ? ` ${part("year")}` : ""}`;
+    return isLongMonth(locale)
+        ? `${base} ${part("weekday")}`
+        : `${part("weekday")} ${base}`;
 }
 
 function isoDay(day: string): Date | null {
@@ -124,6 +143,7 @@ export function formatShortDay(
     locale: string,
     day: string,
     referenceDay: string,
+    month?: "short" | "long",
 ): string {
     const date = isoDay(day);
     const reference = isoDay(referenceDay);
@@ -132,7 +152,7 @@ export function formatShortDay(
               locale,
               date,
               "UTC",
-              undefined,
+              month,
               day.slice(0, 4) !== referenceDay.slice(0, 4),
           )
         : MISSING;
@@ -251,17 +271,6 @@ export function formatUpdateTime(
     return `${calendarDate(locale, date, timeZone, "short", !sameYear)}, ${clockOf(date, timeZone)}`;
 }
 
-export function formatZonedTime(
-    locale: string,
-    value: Instant,
-    timeZone: string,
-): string {
-    const date = instant(value);
-    return date
-        ? zoned(formatTime(locale, date, timeZone), date, timeZone)
-        : MISSING;
-}
-
 export function formatZonedClock(value: Instant, timeZone: string): string {
     const date = instant(value);
     return date ? zoned(clockOf(date, timeZone), date, timeZone) : MISSING;
@@ -283,20 +292,6 @@ export function daysZoneDiffers(
     return days
         ? daysZoneLabel(timeZone, days) !== daysZoneLabel(otherZone, days)
         : zoneDiffersFrom(timeZone, otherZone);
-}
-
-export function formatPlantTime(
-    locale: string,
-    value: Instant,
-    timeZone: string,
-    viewerZone: string = deviceZone(),
-): string {
-    const date = instant(value);
-    if (!date) return MISSING;
-    const text = formatTime(locale, date, timeZone);
-    return zoneDiffersFrom(timeZone, viewerZone, date)
-        ? zoned(text, date, timeZone)
-        : text;
 }
 
 export function formatShortPlantTime(

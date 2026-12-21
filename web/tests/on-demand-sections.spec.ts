@@ -141,7 +141,10 @@ const sections = [
         before: [],
         open: "Production",
         shown: (page: Page) =>
-            page.getByRole("button", { name: "Import a file", exact: true }),
+            page.getByRole("button", {
+                name: "Upload production file",
+                exact: true,
+            }),
     },
     {
         name: "performance view",
@@ -759,7 +762,9 @@ test("opening Production reads import status before a file is chosen", async ({
             reads.push(request.method());
     });
     await page.goto("/app/w/1/plants/11/production/");
-    const trigger = page.getByRole("button", { name: "Import a file" });
+    const trigger = page.getByRole("button", {
+        name: "Upload production file",
+    });
     await expect(trigger).toBeVisible();
     expect(reads).toEqual(["GET"]);
     await trigger.click();
@@ -837,4 +842,18 @@ test("the open-loss prompt loads on demand on Forecast while Outages stays separ
     await expect(
         page.getByText("This page could not be displayed"),
     ).toHaveCount(0);
+});
+
+test("a failed on-demand section stays on the error screen until the reader reloads", async ({
+    page,
+}) => {
+    await openForecast(page);
+    await page.route(chunks, (route) => route.abort("internetdisconnected"));
+    await tab(page, "Outages").click();
+    await expect(
+        page.getByRole("heading", { name: "This page could not be displayed" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Reload page", exact: true }),
+    ).toBeVisible();
 });

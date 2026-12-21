@@ -853,3 +853,75 @@ test("public home start text and sign-up heading omit workspace wording and dupl
     await page.goto("/app/?signup=1");
     await expect(page.locator("h1#auth-title")).toHaveClass(/\bsr-only\b/);
 });
+
+test("inbox shows zoned short times when a pending request crosses a daylight-saving shift", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-10-26T12:00:00Z") });
+    await mockApi(page);
+    const summary = {
+        id: 51,
+        kind: "incident" as const,
+        status: "pending" as const,
+        plant_id: 10,
+        plant_name: "Berlin array",
+        timezone: "Europe/Berlin",
+        proposed_by: { id: 2, name: "Selin Kaya" },
+        former_member: false,
+        reviewed_by: null,
+        created_at: "2026-10-25T09:30:00Z",
+        decided_at: null,
+        unread: false,
+        period_start: "2026-10-25T00:00:00Z",
+        period_end: "2026-10-25T03:00:00Z",
+        item_count: 1,
+        incident_action: "create" as const,
+        incident_title: "Autumn clock shift outage",
+        can_review: true,
+        can_withdraw: false,
+    };
+    const detail = {
+        ...summary,
+        reason: "Night grid trip",
+        decision_reason: "",
+        review_fingerprint: "fp-51",
+        conflict: null,
+        production_items: [],
+        incident: {
+            action: "create" as const,
+            incident_id: null,
+            ends_at: "2026-10-25T03:00:00Z",
+            before: null,
+            values: {
+                title: "Autumn clock shift outage",
+                kind: "grid" as const,
+                starts_at: "2026-10-25T00:00:00Z",
+                ends_at: "2026-10-25T03:00:00Z",
+                expected_return_on: null,
+                effect: "plant_stopped" as const,
+                stations_out: [],
+                available_dc_mw: null,
+                notes: "",
+            },
+        },
+    };
+    await page.route("**/api/tenants/1/change-requests/?*", (route) =>
+        route.fulfill({
+            json: answer("PaginatedChangeRequestSummaryOutputList", {
+                count: 1,
+                next: null,
+                previous: null,
+                results: [summary],
+            }),
+        }),
+    );
+    await page.route("**/api/tenants/1/change-requests/51/", (route) =>
+        route.fulfill({ json: answer("ChangeRequestOutput", detail) }),
+    );
+
+    await page.goto("/app/w/1/inbox/");
+    const card = page.locator("article.inbox-card");
+    await expect(card).toContainText(
+        "25 Oct, 02:00 (UTC+2) – 25 Oct, 04:00 (UTC+1)",
+    );
+});

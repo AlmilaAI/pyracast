@@ -21,7 +21,6 @@ import {
     formatDate,
     formatDay,
     formatPlantClock,
-    formatPlantTime,
     formatRestoreDeadline,
     formatShortDate,
     formatShortDay,
@@ -29,8 +28,8 @@ import {
     formatShortTime,
     formatShortZonedTime,
     formatTime,
+    formatWeekdayDay,
     formatZonedClock,
-    formatZonedTime,
     fromPlantInput,
     intervalClock,
     localHourBounds,
@@ -178,12 +177,33 @@ test("a day reads with the short English or the full Turkish month", () => {
 test("a short day omits the year in the same year and keeps it across a year boundary", () => {
     expect(formatShortDay("en", "2026-12-21", "2026-12-14")).toBe("21 Dec");
     expect(formatShortDay("tr", "2026-12-21", "2026-12-14")).toBe("21 Aralık");
+    expect(formatShortDay("tr", "2026-12-07", "2026-12-22", "short")).toBe(
+        "7 Ara",
+    );
     expect(formatShortDay("en", "2027-01-04", "2026-12-28")).toBe("4 Jan 2027");
     expect(formatShortDay("tr", "2027-01-04", "2026-12-28")).toBe(
         "4 Ocak 2027",
     );
     expect(formatShortDay("en", "26.11.2026", "2026-12-14")).toBe(MISSING);
     expect(formatShortDay("en", "2026-12-21", "bad")).toBe(MISSING);
+});
+
+test("a weekday day pairs the weekday, day and full month for each language", () => {
+    expect(formatWeekdayDay("tr", "2026-12-22")).toBe("22 Aralık Salı");
+    expect(formatWeekdayDay("en", "2026-12-22")).toBe("Tuesday 22 December");
+    expect(formatWeekdayDay("tr", "2026-12-18", "2026-12-21")).toBe(
+        "18 Aralık Cuma",
+    );
+    expect(formatWeekdayDay("en", "2026-12-18", "2026-12-21")).toBe(
+        "Friday 18 December",
+    );
+    expect(formatWeekdayDay("tr", "2025-12-18", "2026-12-21")).toBe(
+        "18 Aralık 2025 Perşembe",
+    );
+    expect(formatWeekdayDay("en", "2025-12-18", "2026-12-21")).toBe(
+        "Thursday 18 December 2025",
+    );
+    expect(formatWeekdayDay("en", "bad")).toBe(MISSING);
 });
 
 test("the date of an instant is the calendar date in the given zone", () => {
@@ -214,23 +234,13 @@ test("a time joins the date and the clock as the forecast email does", () => {
     expect(formatTime("en", undefined, "UTC")).toBe(MISSING);
 });
 
-test("a zoned time names the offset of its own instant", () => {
-    expect(
-        formatZonedTime("tr", "2026-11-26T13:02:00Z", "Europe/Istanbul"),
-    ).toBe("26 Kasım 2026, 16:02 (UTC+3)");
-    expect(formatZonedTime("en", "2026-03-29T00:30:00Z", "Europe/Berlin")).toBe(
-        "29 Mar 2026, 01:30 (UTC+1)",
-    );
-    expect(formatZonedTime("en", "2026-03-29T01:30:00Z", "Europe/Berlin")).toBe(
-        "29 Mar 2026, 03:30 (UTC+2)",
-    );
+test("a zoned clock names the offset of its own instant", () => {
     expect(formatZonedClock("2026-10-25T00:30:00Z", "Europe/Berlin")).toBe(
         "02:30 (UTC+2)",
     );
     expect(formatZonedClock("2026-10-25T01:30:00Z", "Europe/Berlin")).toBe(
         "02:30 (UTC+1)",
     );
-    expect(formatZonedTime("en", null, "UTC")).toBe(MISSING);
     expect(formatZonedClock(null, "UTC")).toBe(MISSING);
 });
 
@@ -493,18 +503,7 @@ test("localHourBounds floors an instant to its plant-local hour across non-integ
     expect(localHourBounds(null, "UTC")).toBeNull();
 });
 
-test("plant time and clock include the offset only when the plant zone differs from the viewer zone", () => {
-    expect(
-        formatPlantTime(
-            "tr",
-            "2026-12-15T09:30:00Z",
-            "Europe/Istanbul",
-            "Europe/Istanbul",
-        ),
-    ).toBe("15 Aralık 2026, 12:30");
-    expect(
-        formatPlantTime("en", "2026-12-15T09:30:00Z", "Europe/Istanbul", "UTC"),
-    ).toBe("15 Dec 2026, 12:30 (UTC+3)");
+test("plant clock includes the offset only when the plant zone differs from the viewer zone", () => {
     expect(
         formatPlantClock(
             "2026-12-15T09:30:00Z",
@@ -515,7 +514,6 @@ test("plant time and clock include the offset only when the plant zone differs f
     expect(
         formatPlantClock("2026-12-15T09:30:00Z", "Europe/Istanbul", "UTC"),
     ).toBe("12:30 (UTC+3)");
-    expect(formatPlantTime("en", null, "Europe/Istanbul", "UTC")).toBe(MISSING);
     expect(formatPlantClock(null, "Europe/Istanbul", "UTC")).toBe(MISSING);
     expect(
         zoneDiffersFrom(

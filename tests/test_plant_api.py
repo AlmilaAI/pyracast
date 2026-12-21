@@ -24,7 +24,11 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.serializers import AwareDateTime
 from pyracast.regions.models import Region
-from tests.support.browser import issue_forecast_days, seed_forecast_days
+from tests.support.browser import (
+    issue_forecast_days,
+    seed_forecast_days,
+    seeded_hourly_rows,
+)
 from tests.support.domain import make_system, plant_today
 from tests.support.method_issues import capacity_of
 from tests.support.plant_api import setup_plant
@@ -494,3 +498,83 @@ def test_plant_creation_requires_regime_answers_and_accepts_optional_feeds_consu
     assert row["seller"] == "incumbent_supplier"
     assert row["feeds_consumer_at_connection_point"] is False
     assert row["field_sources"]["feeds_consumer_at_connection_point"] == "declared"
+
+
+def test_browser_seeded_forecast_reads_without_faults_or_malformed_evidence(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    system = make_system()
+    days = seed_forecast_days(system)
+    client = Client()
+    client.force_login(system.member)
+    base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/"
+    created = client.post(
+        base,
+        {
+            "name": "Browser plant",
+            "mount_card": "tracker",
+            "dc_capacity_mw": 130,
+            "permitted_power_mw": 100,
+            "production_start": "2025-01-01",
+            "licence_choice": "licensed",
+            "seller": "self",
+            "site_equipment": "none",
+        },
+        content_type="application/json",
+    )
+    assert created.status_code == 201, created.content
+    plant = Plant.objects.select_related("current_configuration").get(pk=created.json()["id"])
+    issue_forecast_days(plant, days, system.admin)
+
+    assert seeded_hourly_rows(system.binding, days.target) == 12
+    assert seeded_hourly_rows(system.binding, days.today) == 24
+
+    with caplog.at_level("WARNING"):
+        for target_day in (days.target, days.today):
+            response = client.get(
+                f"{base}{plant.pk}/forecast/",
+                {"date": target_day.isoformat(), "resolution_minutes": "60"},
+            )
+            assert response.status_code == 200, response.content
+            body = response.json()
+            assert body["assumed_state"] is not None
+            assert body["assumed_state"]["whole_plant"] is True
+            assert body["assumed_state"]["panels_mwp"] == 130
+            assert (body["forecast_update"] or {}).get("state") != "failed"
+
+        outage_start = timezone.now() - timedelta(minutes=10)
+        reported = client.post(
+            f"{base}{plant.pk}/outages/",
+            {
+                "kind": "inverter",
+                "title": "Browser inverter outage",
+                "starts_at": outage_start.isoformat(),
+                "effect": "plant_stopped",
+            },
+            content_type="application/json",
+        )
+        assert reported.status_code == 201, reported.content
+        outage = reported.json()
+        ended = client.post(
+            f"{base}{plant.pk}/outages/{outage['id']}/resolve/",
+            {
+                "ends_at": (outage_start + timedelta(minutes=5)).isoformat(),
+                "expected_revision": outage["revision"],
+            },
+            content_type="application/json",
+        )
+        assert ended.status_code == 200, ended.content
+
+        for target_day in (days.target, days.today):
+            response = client.get(
+                f"{base}{plant.pk}/forecast/",
+                {"date": target_day.isoformat(), "resolution_minutes": "60"},
+            )
+            assert response.status_code == 200, response.content
+            body = response.json()
+            assert body["assumed_state"] is not None
+            assert (body["forecast_update"] or {}).get("state") != "failed"
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert not any("forecast_read_fault" in msg for msg in messages), messages
+    assert not any("forecast_update_malformed_evidence" in msg for msg in messages), messages

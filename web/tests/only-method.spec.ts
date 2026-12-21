@@ -184,14 +184,14 @@ test("an irradiance address opens generation and a date change drops the view", 
     const date = page.getByLabel("Forecast date");
     await expect(date).toHaveValue(methodDate);
     const panel = page.locator("section.panel");
-    await expect(panel.getByRole("heading")).toBeVisible();
+    await expect(panel.getByRole("heading", { level: 2 })).toBeVisible();
     expect
-        .soft(await panel.getByRole("heading").textContent())
-        .toBe("Generation forecast");
+        .soft(await panel.getByRole("heading", { level: 2 }).textContent())
+        .toBe("Production forecast");
     expect
         .soft(
             await panel
-                .getByRole("img", { name: "Average power (MW)" })
+                .getByRole("img", { name: "Production through the day" })
                 .count(),
         )
         .toBe(1);

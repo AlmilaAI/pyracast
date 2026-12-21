@@ -484,8 +484,8 @@ test("a count in a sentence is grouped as the language groups numbers", () => {
         [
             "ProductionImport.success.written",
             { written: 1284 },
-            "Imported 1,284 values",
-            "1.284 değer içe aktarıldı",
+            "Uploaded 1,284 values",
+            "1.284 değer yüklendi",
         ],
         [
             "ProductionImport.success.unchanged",

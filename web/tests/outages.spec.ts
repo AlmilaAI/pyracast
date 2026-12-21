@@ -736,24 +736,39 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
         ),
     ).toHaveCount(0);
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
-    await expect(page.locator("section.panel").getByRole("status")).toHaveText(
+    const notice = page.locator("section.panel").getByRole("status");
+    await expect(notice).toHaveText(
         "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
     );
-    await expect(
-        page.locator(".stat").getByText("Without outage", { exact: true }),
-    ).toBeVisible();
+    const outageLink = notice.getByRole("link", { name: "outage record" });
+    await expect(outageLink).toHaveAttribute(
+        "href",
+        `/app/w/1/plants/11/outages/#outage-${state.incident()!.id}`,
+    );
+    await expect(page.locator(".stat")).toHaveCount(0);
     await expect(page.getByText(/full outage/i)).toHaveCount(0);
-    await expect(
-        page.getByRole("columnheader", {
-            name: "With outage (MWh)",
-            exact: true,
-        }),
-    ).toBeVisible();
+    await expect(page.getByRole("table").getByRole("columnheader")).toHaveText([
+        "Time",
+        "Forecast (MWh)",
+    ]);
     const intervalValues = page.getByRole("table").locator(".interval-value");
-    await expect(intervalValues).toHaveText(["2.000", "—"]);
+    await expect(intervalValues).toHaveText(["—"]);
     await expect(
         page.getByRole("table").getByRole("cell", { name: /No value\./ }),
     ).toHaveCount(1);
+
+    // Following the link opens the Outages tab and focuses the outage card's heading.
+    await outageLink.click();
+    await expect(page).toHaveURL(
+        new RegExp(
+            `/app/w/1/plants/11/outages/#outage-${state.incident()!.id}$`,
+        ),
+    );
+    const cardHeading = page.locator(
+        `#outage-${state.incident()!.id} h3[data-fragment-target]`,
+    );
+    await expect(cardHeading).toBeVisible();
+    await expect(cardHeading).toBeFocused();
 });
 
 test("a record of stations out shows no second figure and no notice on the forecast", async ({
@@ -2843,4 +2858,62 @@ test("outages tab hides empty CSV download, keeps heading sr-only, merges partia
             .locator(".form-footer")
             .getByRole("button", { name: "Close", exact: true }),
     ).toBeVisible();
+});
+
+test("outage card toggles cancel disclosure closed and validates resolution end time", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const createForm = page.getByRole("region", { name: "Report outage" });
+    await createForm.getByLabel("Title").fill("Inverter trip");
+    await createForm
+        .getByLabel("Start", { exact: true })
+        .fill("2026-11-11T11:00");
+    await createForm.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Inverter trip", exact: true }),
+    ).toBeVisible();
+
+    const card = page.locator(`#outage-${state.incident()!.id}`);
+    const cancelSummary = card.locator("details > summary");
+    await cancelSummary.click();
+    await expect(
+        card.getByRole("button", {
+            name: "Mark as entered in error",
+            exact: true,
+        }),
+    ).toBeVisible();
+    await cancelSummary.click();
+    await expect(
+        card.getByRole("button", {
+            name: "Mark as entered in error",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+
+    await card.getByRole("button", { name: "End outage", exact: true }).click();
+    const resolveForm = card.locator("form");
+    const endedInput = resolveForm.getByLabel("End", { exact: true });
+    await resolveForm.evaluate((form: HTMLFormElement) => {
+        form.noValidate = true;
+    });
+    await endedInput.fill("");
+    await resolveForm
+        .getByRole("button", { name: "End outage", exact: true })
+        .click();
+    await expect(card.locator(".notice.error")).toContainText(
+        "Choose the end time.",
+    );
+
+    await endedInput.fill("2026-11-11T09:00");
+    await resolveForm
+        .getByRole("button", { name: "End outage", exact: true })
+        .click();
+    await expect(card.locator(".notice.error")).toContainText(
+        "Choose an end after the start.",
+    );
 });

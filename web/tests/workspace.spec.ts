@@ -32,7 +32,7 @@ test("mock contract: signs in with CSRF, selects region, and signs out", async (
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
-        page.getByText("No forecast data for this day.", { exact: true }),
+        page.getByText("No forecast for this day.", { exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(
@@ -181,7 +181,7 @@ test("technical details validate, save and clear inverter capacity", async ({
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
-    await page.getByRole("button", { name: "Import a file" }).click();
+    await page.getByRole("button", { name: "Upload production file" }).click();
     await expect(page.locator("#production-import input")).toHaveCount(1);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
@@ -241,7 +241,7 @@ test("a day without plant configuration shows the empty forecast", async ({
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
-        page.getByText("No forecast data for this day.", { exact: true }),
+        page.getByText("No forecast for this day.", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText("Choose a later date.", { exact: true }),
@@ -255,7 +255,7 @@ test("an invalid production file can be replaced before the upload", async ({
     await mockApi(page);
     await serveImport(page);
     await page.goto("/app/w/1/plants/11/production/");
-    await page.getByRole("button", { name: "Import a file" }).click();
+    await page.getByRole("button", { name: "Upload production file" }).click();
     const input = page.locator("#production-import input");
     for (const [name, error] of [
         ["old.xls", "Old .xls files"],
@@ -279,12 +279,12 @@ test("an invalid production file can be replaced before the upload", async ({
         buffer: Buffer.from("Start,End,MW"),
     });
     await expect(
-        page.getByRole("button", { name: "Confirm import" }),
+        page.getByRole("button", { name: "Confirm upload" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect(page.getByText("Import cancelled.")).toBeVisible();
+    await expect(page.getByText("Upload cancelled.")).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Import a file" }),
+        page.getByRole("button", { name: "Upload production file" }),
     ).toBeVisible();
 });
 
@@ -309,7 +309,7 @@ test("an open plant forecast refreshes after new data arrives", async ({
     );
     await page.goto("/app/w/1/plants/11/forecast/");
     await expect(
-        page.getByText("No forecast data for this day.", { exact: true }),
+        page.getByText("No forecast for this day.", { exact: true }),
     ).toBeVisible();
     available = true;
     await page.clock.fastForward(30_000);
@@ -516,7 +516,7 @@ test("the outgoing production view's disclosures stay closed while the compariso
     const button = await openPlant(page, "production/");
     const importer = page.locator("#production-import");
     await expect(
-        importer.getByRole("button", { name: "Import a file" }),
+        importer.getByRole("button", { name: "Upload production file" }),
     ).toBeVisible();
     const comparison = await holdNavigation(page, "production");
     await button("Comparison").click();
@@ -575,20 +575,20 @@ test("a forecast recovers from a read failure through an empty day", async ({
     answer = "empty";
     await panel.getByRole("button", { name: "Try again" }).click();
     await expect(
-        panel.getByRole("heading", { name: "Generation forecast", level: 2 }),
+        panel.getByRole("heading", { name: "Production forecast", level: 2 }),
     ).toBeVisible();
     await expect(panel.locator(".section-heading")).toContainText(
-        "27 Mar 2026",
+        "Yesterday, Friday 27 March",
     );
     await expect(
         panel
             .locator("p")
-            .getByText("No forecast data for this day.", { exact: true }),
+            .getByText("No forecast for this day.", { exact: true }),
     ).toBeVisible();
     answer = "forecast";
     await page.clock.fastForward(30_000);
     await expect(
-        panel.getByRole("heading", { name: "Generation forecast" }),
+        panel.getByRole("heading", { name: "Production forecast" }),
     ).toBeVisible();
 });
 
@@ -841,7 +841,7 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await expect(page.getByText(/^Forecast data: /)).toBeVisible();
+    await expect(page.getByText(/^Forecast made at /)).toBeVisible();
     await expect(page.getByText(/synthetic fixture/)).toHaveCount(0);
     await expect(
         page.getByRole("cell", {
@@ -1670,7 +1670,7 @@ test("a finished import persists until dismissed and downloads its refused rows 
     });
     await page.goto("/app/w/1/plants/11/production/");
     const result = page.locator("#production-import");
-    await expect(result).toContainText("Imported 1,200 values");
+    await expect(result).toContainText("Uploaded 1,200 values");
     await expect(result).toContainText("1 refused: Unreadable value (1)");
     await expect(result).not.toContainText("unchanged");
     const download = page.waitForEvent("download");
@@ -1681,20 +1681,20 @@ test("a finished import persists until dismissed and downloads its refused rows 
     await result.getByRole("button", { name: "Dismiss" }).click();
     await page.reload();
     await expect(
-        result.getByRole("button", { name: "Import a file" }),
+        result.getByRole("button", { name: "Upload production file" }),
     ).toBeVisible();
-    await expect(result).not.toContainText("Imported");
+    await expect(result).not.toContainText("Uploaded");
     id++;
     state = "expired";
     await page.reload();
     await expect(result).toContainText(
-        "The import expired after 24 hours. Upload the file again.",
+        "The upload expired after 24 hours. Upload the file again.",
     );
     id++;
     state = "stopped";
     await page.reload();
     await expect(result).toContainText(
-        "Plant settings changed, so this import stopped. Upload the file again.",
+        "Plant settings changed, so this upload stopped. Upload the file again.",
     );
 });
 
@@ -1730,18 +1730,18 @@ test("a stale import confirmation shows the terminal settings change after refre
     });
     await page.goto("/app/w/1/plants/11/production/");
     const panel = page.locator("#production-import");
-    await panel.getByRole("button", { name: "Import a file" }).click();
+    await panel.getByRole("button", { name: "Upload production file" }).click();
     await panel.locator("input[type=file]").setInputFiles({
         name: "energy.csv",
         mimeType: "text/csv",
         buffer: Buffer.from("Start,End,MW"),
     });
-    await panel.getByRole("button", { name: "Confirm import" }).click();
+    await panel.getByRole("button", { name: "Confirm upload" }).click();
     await expect(panel).toContainText(
-        "Plant settings changed, so this import stopped. Upload the file again.",
+        "Plant settings changed, so this upload stopped. Upload the file again.",
     );
     await expect(panel).not.toContainText("The review changed.");
     await expect(
-        panel.getByRole("button", { name: "Confirm import" }),
+        panel.getByRole("button", { name: "Confirm upload" }),
     ).toHaveCount(0);
 });

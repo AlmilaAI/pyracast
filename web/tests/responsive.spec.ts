@@ -25,7 +25,6 @@ async function setup(page: Page) {
     await page.route("**/production-source/", (route) =>
         route.fulfill({
             json: answer("ProductionSourceOutput", {
-                connected: false,
                 update_failed: false,
             }),
         }),
@@ -363,19 +362,19 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByRole("heading", {
                 level: 2,
-                name: tr ? "Üretim tahmini" : "Generation forecast",
+                name: tr ? "Üretim tahmini" : "Production forecast",
             }),
         ).toBeVisible();
         await expect(panel.locator(".section-heading")).toContainText(
-            tr ? "11 Kasım 2026" : "11 Nov 2026",
+            tr ? "Dün, 11 Kasım Çarşamba" : "Yesterday, Wednesday 11 November",
         );
         await expect(
             panel
                 .locator("p")
                 .getByText(
                     tr
-                        ? "Bu gün için tahmin verisi yok."
-                        : "No forecast data for this day.",
+                        ? "Bu gün için tahmin yok."
+                        : "No forecast for this day.",
                     { exact: true },
                 ),
         ).toBeVisible();
@@ -397,7 +396,7 @@ for (const width of [320, 390, 768, 1440]) {
             );
             await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
             const chart = page.getByRole("img", {
-                name: tr ? "Ortalama güç (MW)" : "Average power (MW)",
+                name: tr ? "Gün içi üretim" : "Production through the day",
             });
             await expect(chart).toBeVisible();
             await fits(page, "Forecast", width === 390);
@@ -497,9 +496,12 @@ for (const width of [320, 390, 768, 1440]) {
             .getByRole("button", { name: "Forecast", exact: true })
             .click();
         await page
-            .getByRole("img", { name: "Average power (MW)", exact: true })
+            .getByRole("img", {
+                name: "Production through the day",
+                exact: true,
+            })
             .waitFor();
-        await expect(page.getByText(/^Forecast data: /)).toBeVisible();
+        await expect(page.getByText(/^Forecast made at /)).toBeVisible();
         await fits(page, "Plant forecast", audit);
         await page.screenshot({
             path: testInfo.outputPath("forecast.png"),
@@ -563,11 +565,7 @@ for (const width of [320, 390, 768, 1440]) {
                         .getByLabel("Day", { exact: true })
                         .boundingBox();
                     expect(dayBounds!.width).toBeGreaterThanOrEqual(160);
-                    for (const name of [
-                        "Previous day",
-                        "Next day",
-                        "Refresh",
-                    ]) {
+                    for (const name of ["Previous day", "Next day"]) {
                         const bounds = await page
                             .getByRole("button", { name, exact: true })
                             .boundingBox();
@@ -584,13 +582,13 @@ for (const width of [320, 390, 768, 1440]) {
                     }),
                 ).toBeVisible();
                 await expect(
-                    table.getByText("Real-time", { exact: true }),
+                    table.getByText("Provisional", { exact: true }),
                 ).toBeVisible();
                 await expect(
                     table.getByText("Corrected", { exact: true }),
                 ).toBeVisible();
                 await expect(
-                    table.getByText("Meter reading: 1.000 MWh", {
+                    table.getByText("Meter: 1.000", {
                         exact: true,
                     }),
                 ).toBeVisible();
@@ -619,7 +617,7 @@ for (const width of [320, 390, 768, 1440]) {
                     .getByRole("button", { name: "Cancel", exact: true })
                     .click();
                 const choose = page.getByRole("button", {
-                    name: "Import a file",
+                    name: "Upload production file",
                     exact: true,
                 });
                 await expect(choose).toBeVisible();
@@ -634,9 +632,6 @@ for (const width of [320, 390, 768, 1440]) {
                     ),
                 });
                 const preview = page.locator(".import-review");
-                await expect(
-                    preview.getByText("1.2 MW", { exact: true }),
-                ).toBeVisible();
                 await expect(preview.getByText(/2400 kWh/)).toBeVisible();
                 expect(
                     await preview.evaluate(
@@ -655,9 +650,6 @@ for (const width of [320, 390, 768, 1440]) {
                         element.getBoundingClientRect().top - offset - 16,
                     );
                 });
-                await expect(
-                    preview.getByText("1.2 MW", { exact: true }),
-                ).toBeInViewport();
                 await expect(preview.getByText(/2400 kWh/)).toBeInViewport();
                 await page.screenshot({
                     path: testInfo.outputPath("production-import.png"),

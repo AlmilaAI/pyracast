@@ -59,35 +59,86 @@ export function shownForecastTime(
     );
 }
 
-export function fullDayIntervals(
-    rows: Interval[],
-    start: unknown,
-    end: unknown,
-): Interval[] {
-    if (typeof start !== "string" || typeof end !== "string") return rows;
-    let cursor = Date.parse(start);
-    const stop = Date.parse(end);
-    if (!Number.isFinite(cursor) || !Number.isFinite(stop) || stop <= cursor)
-        return rows;
-    const result: Interval[] = [];
-    for (const row of rows) {
-        const begin = Date.parse(row.start);
-        if (begin > cursor)
-            result.push({
-                start: new Date(cursor).toISOString(),
-                end: row.start,
-                quality_flags: ["missing_source_interval"],
-            });
-        result.push(row);
-        cursor = Math.max(cursor, Date.parse(row.end));
+type DisplayedForecastTime =
+    | { kind: "warning"; at: string; retrying: boolean }
+    | { kind: "as_issued"; at: string }
+    | { kind: "updated"; at: string }
+    | { kind: "collected"; at: string }
+    | { kind: "none" };
+
+type DisplayedForecastVersion = {
+    time: DisplayedForecastTime;
+    updating: boolean;
+    asIssuedToggle: { showingAsIssued: boolean; at: string } | null;
+};
+
+export function displayedForecastVersion(
+    forecast: Pick<Forecast, "issue" | "selection" | "forecast_update">,
+    {
+        isPast,
+        retrying,
+        canToggleAsIssued,
+    }: {
+        isPast: boolean;
+        retrying: boolean;
+        canToggleAsIssued: boolean;
+    },
+): DisplayedForecastVersion {
+    const update = forecast.forecast_update;
+    const collected = shownForecastTime(forecast);
+    const issuedAt = forecast.issue?.slot_at ?? null;
+    const updatedAt = update?.updated_at ?? null;
+    const asIssuedToggle =
+        update?.as_issued_available && canToggleAsIssued && issuedAt
+            ? {
+                  showingAsIssued: Boolean(update.showing_as_issued),
+                  at: issuedAt,
+              }
+            : null;
+    const updating = Boolean(!isPast && update?.state === "updating");
+    let time: DisplayedForecastTime = { kind: "none" };
+    // A failed-update warning exclusively owns the displayed time, including the as-issued case.
+    if (!isPast && update?.state === "failed") {
+        const at = updatedAt ?? issuedAt ?? collected;
+        if (at) time = { kind: "warning", at, retrying };
+        return { time, updating: false, asIssuedToggle };
     }
-    if (cursor < stop)
-        result.push({
-            start: new Date(cursor).toISOString(),
-            end,
-            quality_flags: ["missing_source_interval"],
-        });
-    return result;
+    if (update?.showing_as_issued && issuedAt)
+        time = { kind: "as_issued", at: issuedAt };
+    else if (
+        !isPast &&
+        (update?.state === "updated" || update?.state === "updating") &&
+        updatedAt
+    )
+        time = { kind: "updated", at: updatedAt };
+    else if (collected && !asIssuedToggle)
+        time = { kind: "collected", at: collected };
+    return { time, updating, asIssuedToggle };
+}
+
+function projectAffectedInterval(row: Interval): Interval {
+    return {
+        start: row.start,
+        end: row.end,
+        mean_power_mw: row.affected_mean_power_mw ?? null,
+        energy_mwh: row.affected_energy_mwh ?? null,
+        quality_flags: row.affected_quality_flags ?? row.quality_flags,
+    };
+}
+
+export function singleSeriesScenarioRows(rows: Interval[]): Interval[] {
+    return rows.map(projectAffectedInterval);
+}
+
+export function singleSeriesScenarioGroups(
+    groups: QuarterHourGroup[],
+): QuarterHourGroup[] {
+    return groups.map((group) => ({
+        ...group,
+        rows: group.rows.map(projectAffectedInterval),
+        energy_mwh: group.affected_energy_mwh,
+        affected_energy_mwh: null,
+    }));
 }
 
 const QUARTER_MS = 15 * 60_000;
@@ -199,7 +250,6 @@ function fillQuarterHourSlots(
 
 export function quarterHourGroups(
     rows: Interval[],
-    showFullDay: boolean,
     day: {
         date: string;
         timezone: string;
@@ -257,7 +307,6 @@ export function quarterHourGroups(
             defaultOpen: hourHasProduction(filled, hasPositiveForecast),
         };
     });
-    if (showFullDay) return groups;
     const positive = dataIntervalRange(groups, (group) => group.defaultOpen);
     return positive.length
         ? positive
@@ -266,12 +315,7 @@ export function quarterHourGroups(
           );
 }
 
-export function chartIntervals(
-    rows: Interval[],
-    showFullDay: boolean,
-    day: Pick<RetrospectiveValue, "start" | "end">,
-): Interval[] {
-    if (showFullDay) return fullDayIntervals(rows, day.start, day.end);
+export function chartIntervals(rows: Interval[]): Interval[] {
     const positive = dataIntervalRange(
         rows,
         (row) => typeof row.mean_power_mw === "number" && row.mean_power_mw > 0,

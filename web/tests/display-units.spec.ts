@@ -304,7 +304,9 @@ for (const { language, width, height } of MATRIX) {
             page.getByText(tr ? "3.457\u00a0kWh" : "3,457\u00a0kWh"),
         ).toBeVisible();
         await expect(
-            page.getByText(tr ? "Ortalama güç (kW)" : "Average power (kW)"),
+            page.getByText(
+                tr ? "Gün içi üretim" : "Production through the day",
+            ),
         ).toBeVisible();
         const table = page.getByRole("table", {
             name: tr ? "Saatlik değerler" : "Hourly values",
@@ -362,7 +364,9 @@ for (const language of ["en", "tr"] as const) {
             page.getByText(tr ? "136,8\u00a0kWh" : "136.8\u00a0kWh"),
         ).toBeVisible();
         await expect(
-            page.getByText(tr ? "Ortalama güç (kW)" : "Average power (kW)"),
+            page.getByText(
+                tr ? "Gün içi üretim" : "Production through the day",
+            ),
         ).toBeVisible();
         await expectNoHorizontalOverflow(page);
         const normalMaxHeight = await page.evaluate(() => {
@@ -615,11 +619,7 @@ for (const { language, width, height } of MATRIX) {
             page.getByText(tr ? "Gerçekleşen (kWh)" : "Actual (kWh)"),
         ).toBeVisible();
         await expect(
-            page.getByText(
-                tr
-                    ? "Sayaç değeri: 120\u00a0kWh"
-                    : "Meter reading: 120\u00a0kWh",
-            ),
+            page.getByText(tr ? "Sayaç: 120" : "Meter: 120"),
         ).toBeVisible();
         await expectNoHorizontalOverflow(page);
 
@@ -746,7 +746,7 @@ for (const { language, width, height } of MATRIX) {
         await serveImport(page, undefined, { units: unlicensed800KwUnits });
         await page
             .getByRole("button", {
-                name: tr ? "Dosya içe aktar" : "Import a file",
+                name: tr ? "Üretim dosyası yükle" : "Upload production file",
             })
             .click();
         await page.locator('input[type="file"]').setInputFiles({
@@ -2375,7 +2375,7 @@ for (const language of ["en", "tr"] as const) {
             "3,647.047",
         );
         await expect(page.locator(".production-original")).toContainText(
-            "123\u00a0kWh",
+            tr ? "Sayaç: 123" : "Meter: 123",
         );
         await expect(page.locator(".production-original")).not.toContainText(
             "123.4",

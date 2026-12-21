@@ -1396,7 +1396,6 @@
       "/api/tenants/1/regions/1/plants/1/production-source/": [
         200,
         {
-          "connected": true,
           "update_failed": false
         }
       ],
@@ -1904,8 +1903,6 @@
               "written": 0
             },
             "review": {
-              "capacity_max_mw": 100.0,
-              "capacity_min_mw": 100.0,
               "column": "MW",
               "column_options": [
                 {
@@ -1918,7 +1915,6 @@
                   "unit_choices": []
                 }
               ],
-              "daylight_rest_zeroed": 0,
               "duplicates": 0,
               "file_unit": "MW",
               "frozen_invalid": 0,
@@ -1926,7 +1922,6 @@
               "incomplete_hours": 24,
               "interval_minutes": 60,
               "measurement_basis": "net_export",
-              "night_zeroed": 0,
               "period": {
                 "days": 1,
                 "first_day": "2026-11-09",
@@ -1942,9 +1937,7 @@
               "timestamp_edge": "",
               "timezone": "Europe/Istanbul",
               "unchanged": 0,
-              "warnings": [
-                "sun_check_skipped"
-              ],
+              "warnings": [],
               "writable": 0
             },
             "review_version": 1,
@@ -1989,8 +1982,6 @@
             "written": 0
           },
           "review": {
-            "capacity_max_mw": 100.0,
-            "capacity_min_mw": 100.0,
             "column": "MW",
             "column_options": [
               {
@@ -2003,7 +1994,6 @@
                 "unit_choices": []
               }
             ],
-            "daylight_rest_zeroed": 0,
             "duplicates": 0,
             "file_unit": "MW",
             "frozen_invalid": 0,
@@ -2011,7 +2001,6 @@
             "incomplete_hours": 24,
             "interval_minutes": 60,
             "measurement_basis": "net_export",
-            "night_zeroed": 0,
             "period": {
               "days": 1,
               "first_day": "2026-11-09",
@@ -2027,9 +2016,7 @@
             "timestamp_edge": "",
             "timezone": "Europe/Istanbul",
             "unchanged": 0,
-            "warnings": [
-              "sun_check_skipped"
-            ],
+            "warnings": [],
             "writable": 0
           },
           "review_version": 1,
@@ -3850,7 +3837,6 @@
       "/api/tenants/1/regions/1/plants/1/production-source/": [
         200,
         {
-          "connected": true,
           "update_failed": false
         }
       ],

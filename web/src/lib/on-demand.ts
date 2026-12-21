@@ -26,14 +26,23 @@ export function recovery(error: unknown, retry: () => void) {
     return error instanceof SectionUnavailable ? reloadPage : retry;
 }
 
+export function revealElement(
+    element: HTMLElement | null,
+    block: ScrollLogicalPosition = "start",
+): boolean {
+    if (!element) return false;
+    element.scrollIntoView({ block });
+    element.focus({ preventScroll: true });
+    return true;
+}
+
 export function focusFragmentTarget(id: string): boolean {
     if (window.location.hash !== `#${id}`) return false;
     const section = document.getElementById(id);
     if (!section) return false;
     const element =
-        section.querySelector<HTMLElement>("button.button:not(.secondary)") ??
-        section;
-    element.scrollIntoView({ block: "center" });
-    element.focus({ preventScroll: true });
-    return true;
+        section.querySelector<HTMLElement>(
+            "[data-fragment-target], button.button:not(.secondary)",
+        ) ?? section;
+    return revealElement(element, "center");
 }

@@ -18,12 +18,32 @@ export type ForecastInterval = {
     affected_quality_flags?: string[];
 };
 
+function TimeSpan({
+    start,
+    end,
+    formatTime,
+}: {
+    start: string;
+    end: string;
+    formatTime: (value: string) => string;
+}) {
+    return (
+        <>
+            <time dateTime={start}>{formatTime(start)}</time>
+            {"–"}
+            <time dateTime={end}>{formatTime(end)}</time>
+        </>
+    );
+}
+
 function IntervalValue({
     value,
     power,
+    showPower,
 }: {
     value: number | null | undefined;
     power?: number | null;
+    showPower?: boolean;
 }) {
     const t = useTranslations("ForecastIntervals");
     const format = useFormat();
@@ -37,30 +57,50 @@ function IntervalValue({
             {value == null && (
                 <span className="sr-only">{t("data_unavailable")}</span>
             )}
-            <span className="sr-only">
-                {power == null
-                    ? t("_average_power_unavailable")
-                    : t("average_power", {
-                          power: format.summary(power, units),
-                          unit: units.power,
-                      })}
-            </span>
+            {showPower && (
+                <span className="sr-only">
+                    {power == null
+                        ? t("_average_power_unavailable")
+                        : t("average_power", {
+                              power: format.summary(power, units),
+                              unit: units.power,
+                          })}
+                </span>
+            )}
         </>
     );
 }
 
-function HourTotalValue({ value }: { value: number | null | undefined }) {
-    const t = useTranslations("ForecastIntervals");
-    const format = useFormat();
-    const units = usePlantUnits();
-
+function IntervalCells({
+    row,
+    hasScenario,
+}: {
+    row: ForecastInterval;
+    hasScenario: boolean;
+}) {
     return (
         <>
-            <span className="interval-value">
-                {value == null ? MISSING : format.hourly(value, units)}
-            </span>
-            {value == null && (
-                <span className="sr-only">{t("data_unavailable")}</span>
+            <td>
+                <IntervalValue
+                    showPower
+                    value={
+                        hasScenario ? row.affected_energy_mwh : row.energy_mwh
+                    }
+                    power={
+                        hasScenario
+                            ? row.affected_mean_power_mw
+                            : row.mean_power_mw
+                    }
+                />
+            </td>
+            {hasScenario && (
+                <td>
+                    <IntervalValue
+                        showPower
+                        value={row.energy_mwh}
+                        power={row.mean_power_mw}
+                    />
+                </td>
             )}
         </>
     );
@@ -71,7 +111,6 @@ export function ForecastIntervals({
     hourGroups,
     resetKey,
     names,
-    valueLabel,
     label,
     formatTime,
 }: {
@@ -79,7 +118,6 @@ export function ForecastIntervals({
     hourGroups?: QuarterHourGroup[];
     resetKey?: string;
     names?: ScenarioNames | null;
-    valueLabel?: string;
     label: string;
     formatTime: (value: string) => string;
 }) {
@@ -118,23 +156,29 @@ export function ForecastIntervals({
             ),
         );
     return (
-        <details className="interval-details" open>
-            <summary>{label}</summary>
+        <div className="interval-section">
+            <h3>{label}</h3>
             <ScrollRegion label={label}>
-                <table className="forecast-interval-table">
+                <table
+                    className={
+                        names
+                            ? "forecast-interval-table has-scenario"
+                            : "forecast-interval-table"
+                    }
+                >
                     <caption className="sr-only">{label}</caption>
                     <thead>
                         <tr>
                             <th scope="col">{t("time_interval")}</th>
                             <th scope="col">
-                                {names?.without ?? valueLabel ?? t("forecast")}{" "}
+                                {names?.with ?? t("forecast")}{" "}
                                 <span className="interval-unit">
                                     ({units.energy})
                                 </span>
                             </th>
                             {names && (
                                 <th scope="col">
-                                    {names.with}{" "}
+                                    {names.without}{" "}
                                     <span className="interval-unit">
                                         ({units.energy})
                                     </span>
@@ -176,38 +220,32 @@ export function ForecastIntervals({
                                                           {open ? "▾" : "▸"}
                                                       </span>
                                                       <span>
-                                                          <time
-                                                              dateTime={
+                                                          <TimeSpan
+                                                              start={
                                                                   group.start
                                                               }
-                                                          >
-                                                              {formatTime(
-                                                                  group.start,
-                                                              )}
-                                                          </time>
-                                                          {"–"}
-                                                          <time
-                                                              dateTime={
-                                                                  group.end
+                                                              end={group.end}
+                                                              formatTime={
+                                                                  formatTime
                                                               }
-                                                          >
-                                                              {formatTime(
-                                                                  group.end,
-                                                              )}
-                                                          </time>
+                                                          />
                                                       </span>
                                                   </button>
                                               </th>
                                               <td>
-                                                  <HourTotalValue
-                                                      value={group.energy_mwh}
+                                                  <IntervalValue
+                                                      value={
+                                                          names
+                                                              ? group.affected_energy_mwh
+                                                              : group.energy_mwh
+                                                      }
                                                   />
                                               </td>
                                               {names && (
                                                   <td>
-                                                      <HourTotalValue
+                                                      <IntervalValue
                                                           value={
-                                                              group.affected_energy_mwh
+                                                              group.energy_mwh
                                                           }
                                                       />
                                                   </td>
@@ -222,48 +260,22 @@ export function ForecastIntervals({
                                                           className="forecast-quarter-row"
                                                       >
                                                           <th scope="row">
-                                                              <time
-                                                                  dateTime={
+                                                              <TimeSpan
+                                                                  start={
                                                                       row.start
                                                                   }
-                                                              >
-                                                                  {formatTime(
-                                                                      row.start,
-                                                                  )}
-                                                              </time>
-                                                              {"–"}
-                                                              <time
-                                                                  dateTime={
-                                                                      row.end
-                                                                  }
-                                                              >
-                                                                  {formatTime(
-                                                                      row.end,
-                                                                  )}
-                                                              </time>
-                                                          </th>
-                                                          <td>
-                                                              <IntervalValue
-                                                                  value={
-                                                                      row.energy_mwh
-                                                                  }
-                                                                  power={
-                                                                      row.mean_power_mw
+                                                                  end={row.end}
+                                                                  formatTime={
+                                                                      formatTime
                                                                   }
                                                               />
-                                                          </td>
-                                                          {names && (
-                                                              <td>
-                                                                  <IntervalValue
-                                                                      value={
-                                                                          row.affected_energy_mwh
-                                                                      }
-                                                                      power={
-                                                                          row.affected_mean_power_mw
-                                                                      }
-                                                                  />
-                                                              </td>
-                                                          )}
+                                                          </th>
+                                                          <IntervalCells
+                                                              row={row}
+                                                              hasScenario={Boolean(
+                                                                  names,
+                                                              )}
+                                                          />
                                                       </tr>
                                                   ),
                                               )}
@@ -273,32 +285,16 @@ export function ForecastIntervals({
                             : rows.map((row) => (
                                   <tr key={row.start}>
                                       <td>
-                                          <time dateTime={row.start}>
-                                              {formatTime(row.start)}
-                                          </time>
-                                          {"–"}
-                                          <time dateTime={row.end}>
-                                              {formatTime(row.end)}
-                                          </time>
-                                      </td>
-                                      <td>
-                                          <IntervalValue
-                                              value={row.energy_mwh}
-                                              power={row.mean_power_mw}
+                                          <TimeSpan
+                                              start={row.start}
+                                              end={row.end}
+                                              formatTime={formatTime}
                                           />
                                       </td>
-                                      {names && (
-                                          <td>
-                                              <IntervalValue
-                                                  value={
-                                                      row.affected_energy_mwh
-                                                  }
-                                                  power={
-                                                      row.affected_mean_power_mw
-                                                  }
-                                              />
-                                          </td>
-                                      )}
+                                      <IntervalCells
+                                          row={row}
+                                          hasScenario={Boolean(names)}
+                                      />
                                   </tr>
                               ))}
                     </tbody>
@@ -307,6 +303,6 @@ export function ForecastIntervals({
             {missing && (
                 <p className="fine">{t("_data_unavailable_not_zero")}</p>
             )}
-        </details>
+        </div>
     );
 }

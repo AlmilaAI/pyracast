@@ -1726,8 +1726,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Şebekeye veriş sınırını girin; tahminler bunu bekler."
-                    : "Enter the grid export limit; forecasts wait for it.",
+                    ? "Tahmin için Ayarlar → Teknik bilgiler bölümünden şebekeye veriş sınırını girin."
+                    : "Enter the grid export limit in Settings → Technical details to get forecasts.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -1801,8 +1801,8 @@ for (const language of ["en", "tr"] as const) {
         ];
         currentReason = "missing_inverter_capacity";
         const actionable = tr
-            ? "Bu ölçüm noktası için inverter gücünü girin; tahminler bunu bekler."
-            : "Enter the inverter capacity for this meter point; forecasts wait for it.";
+            ? "Tahmin için Ayarlar → Teknik bilgiler bölümünden inverter gücünü girin."
+            : "Enter the inverter capacity in Settings → Technical details to get forecasts.";
         const readonly = tr
             ? "Çalışma alanı yöneticisi inverter gücünü girene kadar tahminler bekler."
             : "Forecasts wait until the workspace administrator enters the inverter capacity.";
@@ -1915,8 +1915,8 @@ for (const language of ["en", "tr"] as const) {
             ? "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor."
             : "Forecasts are not yet available while the grid export limit is below the inverter capacity.";
         const actionableUnknown = tr
-            ? "Şebekeye veriş sınırını girin; tahminler bunu bekler."
-            : "Enter the grid export limit; forecasts wait for it.";
+            ? "Tahmin için Ayarlar → Teknik bilgiler bölümünden şebekeye veriş sınırını girin."
+            : "Enter the grid export limit in Settings → Technical details to get forecasts.";
         const readonlyUnknown = tr
             ? "Çalışma alanı yöneticisi şebekeye veriş sınırını girene kadar tahminler bekler."
             : "Forecasts wait until the workspace administrator enters the grid export limit.";
@@ -1976,7 +1976,7 @@ test("capacity warnings stay with their dated row", async ({ page }) => {
         ".capacity-rows .capacity-layout-forecast-notice",
     );
     await expect(warnings).toHaveText([
-        "Enter the grid export limit; forecasts wait for it.",
+        "Enter the grid export limit in Settings → Technical details to get forecasts.",
         "Forecasts wait until Pyracast records the direction your fixed panels face.",
     ]);
     await expect(
@@ -2013,7 +2013,9 @@ test("capacity keeps past and current blockers under the corresponding dates", a
     await expect(warnings).toHaveCount(2);
     await expect(
         page.locator(".capacity-row + .capacity-layout-forecast-notice"),
-    ).toHaveText("Enter the grid export limit; forecasts wait for it.");
+    ).toHaveText(
+        "Enter the grid export limit in Settings → Technical details to get forecasts.",
+    );
     await expect(
         warnings.filter({
             hasText:

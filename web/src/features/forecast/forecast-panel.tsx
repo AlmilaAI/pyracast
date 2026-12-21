@@ -4,14 +4,12 @@ import { formatForecastReason } from "@/features/plant/forecast-notice";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { useLocale, useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
-import { CheckboxField } from "@/ui/form";
 import {
     ForecastIntervals,
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
-import { ForecastBasisLine } from "./panel/forecast-basis";
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
@@ -20,6 +18,8 @@ import {
     quarterHourGroups,
     scenarioIntervals,
     shownDay,
+    singleSeriesScenarioGroups,
+    singleSeriesScenarioRows,
     type ScenarioNames,
 } from "./panel/model";
 
@@ -43,7 +43,6 @@ export function ForecastPanel({
     const canWrite = useWorkspaceCapabilities().write;
     const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
-    const [showFullDay, setShowFullDay] = useState(false);
     const day = shownDay(forecast);
     if (day.kind === "none")
         return (
@@ -76,22 +75,31 @@ export function ForecastPanel({
     const figure = day.kind === "issued" ? day.result : day.value;
     const scenario =
         day.kind === "issued" ? (forecast.outage_scenario ?? null) : null;
-    const explanation = day.kind === "issued" ? forecast : day.value;
-    const affectedRows: Interval[] = scenario?.result.intervals ?? [];
+    const isUnknown = scenario?.status === "unknown_impact";
     const intervals: Interval[] = figure.intervals ?? [];
-    const allRows = scenarioIntervals(intervals, scenario && affectedRows);
+    const exportRows = scenarioIntervals(
+        intervals,
+        scenario && (scenario.result.intervals ?? []),
+    );
+    const allRows = scenario ? exportRows : intervals;
     const isQuarter = figure.resolution_minutes === 15;
-    const hourGroups = isQuarter
-        ? quarterHourGroups(allRows, showFullDay, {
+    const rawHourGroups = isQuarter
+        ? quarterHourGroups(allRows, {
               date: forecast.date,
               timezone: forecast.timezone,
               start: figure.start,
               end: figure.end,
           })
         : undefined;
+    const hourGroups =
+        isUnknown && rawHourGroups
+            ? singleSeriesScenarioGroups(rawHourGroups)
+            : rawHourGroups;
     const rows = hourGroups
         ? hourGroups.flatMap((group) => group.rows)
-        : chartIntervals(allRows, showFullDay, figure);
+        : isUnknown
+          ? singleSeriesScenarioRows(chartIntervals(allRows))
+          : chartIntervals(allRows);
     const timeBounds: Array<readonly [string, string]> = isQuarter
         ? [
               ...(typeof figure.start === "string" &&
@@ -106,12 +114,14 @@ export function ForecastPanel({
         : rows.map((row) => [row.start, row.end] as const);
     const time = format.intervals(forecast.timezone, timeBounds);
     const resetKey = `${forecast.plant_id}|${forecast.date}|${day.kind}|${forecast.issue?.slot_at ?? ""}`;
-    // An estimated scenario holds only declared full outages, so its pair of figures names the full outage.
-    const names: ScenarioNames | null = !scenario
-        ? null
-        : scenario.status === "estimated"
-          ? { without: t("without_full_outage"), with: t("with_full_outage") }
-          : { without: t("normal_capacity"), with: t("with_outages_title") };
+    // Only a full-outage estimate yields a second figure; an unknown-impact outage stays a single figure with its notice.
+    const names: ScenarioNames | null =
+        scenario?.status === "estimated"
+            ? {
+                  without: t("without_full_outage"),
+                  with: t("with_full_outage"),
+              }
+            : null;
     return (
         <>
             {day.kind === "issued" ? (
@@ -122,7 +132,7 @@ export function ForecastPanel({
                     result={day.result}
                     scenario={scenario}
                     names={names}
-                    rows={allRows}
+                    rows={exportRows}
                     onToggleAsIssued={onToggleAsIssued}
                 />
             ) : (
@@ -134,11 +144,6 @@ export function ForecastPanel({
                 />
             )}
             {afterSummary}
-            <CheckboxField
-                label={t("show_full_day")}
-                checked={showFullDay}
-                onChange={setShowFullDay}
-            />
             {rows.length > 0 && (
                 <ForecastChart
                     rows={rows}
@@ -148,22 +153,12 @@ export function ForecastPanel({
                     time={time}
                 />
             )}
-            <ForecastBasisLine
-                basis={explanation.forecast_basis}
-                state={explanation.assumed_state}
-                stopped={scenario?.status === "estimated"}
-            />
             {rows.length > 0 && (
                 <ForecastIntervals
                     rows={rows}
                     hourGroups={hourGroups}
                     resetKey={resetKey}
                     names={names}
-                    valueLabel={
-                        day.kind === "retrospective"
-                            ? t("model_forecast")
-                            : undefined
-                    }
                     label={isQuarter ? t("quarter_values") : t("hourly_values")}
                     formatTime={time}
                 />

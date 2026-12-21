@@ -9754,39 +9754,9 @@
                     "required_meter_days": {
                         "type": "integer",
                         "minimum": 0
-                    },
-                    "meter_hours": {
-                        "type": "integer",
-                        "minimum": 0
-                    },
-                    "required_meter_hours": {
-                        "type": "integer",
-                        "minimum": 0
-                    },
-                    "daylight_hours": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "nullable": true
-                    },
-                    "required_daylight_hours": {
-                        "type": "integer",
-                        "minimum": 0
-                    },
-                    "as_of": {
-                        "type": "string",
-                        "format": "date"
                     }
                 },
-                "required": [
-                    "as_of",
-                    "basis",
-                    "daylight_hours",
-                    "meter_days",
-                    "meter_hours",
-                    "required_daylight_hours",
-                    "required_meter_days",
-                    "required_meter_hours"
-                ]
+                "required": ["basis", "meter_days", "required_meter_days"]
             },
             "ImportAnswersInput": {
                 "type": "object",
@@ -13685,14 +13655,11 @@
             "ProductionSourceOutput": {
                 "type": "object",
                 "properties": {
-                    "connected": {
-                        "type": "boolean"
-                    },
                     "update_failed": {
                         "type": "boolean"
                     }
                 },
-                "required": ["connected", "update_failed"]
+                "required": ["update_failed"]
             },
             "ProductionValueOutput": {
                 "type": "object",

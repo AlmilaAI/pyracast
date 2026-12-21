@@ -12,7 +12,6 @@ from pyracast.plants.models import Plant
 
 
 class ProductionSourceOutput(serializers.Serializer[ProductionSource]):
-    connected = serializers.BooleanField()
     update_failed = serializers.BooleanField()
 
 

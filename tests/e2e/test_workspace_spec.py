@@ -23,6 +23,7 @@ from tests.support.browser import (
     seed_accounts,
     seed_forecast_days,
     seed_other_workspace,
+    seeded_hourly_rows,
 )
 from tests.support.domain import NOW, FakeAdapter
 from tests.support.gateway import Gateway
@@ -64,6 +65,8 @@ def test_a_member_configures_plants_production_and_forecast_mail(
         BROWSER_NOW=days.now.isoformat(),
         BROWSER_DATE=days.target.isoformat(),
         BROWSER_TODAY=days.today.isoformat(),
+        BROWSER_DATE_ROWS=str(seeded_hourly_rows(system.binding, days.target)),
+        BROWSER_TODAY_ROWS=str(seeded_hourly_rows(system.binding, days.today)),
         BROWSER_HISTORY_DATE=days.history.isoformat(),
         BROWSER_OTHER_TENANT=str(other.tenant.pk),
         BROWSER_OTHER_REGION=str(other.region.pk),

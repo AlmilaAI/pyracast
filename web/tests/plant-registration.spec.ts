@@ -887,8 +887,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından bir üretim dosyası aktarın."
-                    : "No production data yet. After approval, import a production file on the Production screen.",
+                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
+                    : "No production data yet. After approval, upload a production file on the Production screen.",
             ),
         ).toBeVisible();
     });
@@ -2037,8 +2037,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından bir üretim dosyası aktarın."
-                    : "No production data yet. After approval, import a production file on the Production screen.",
+                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
+                    : "No production data yet. After approval, upload a production file on the Production screen.",
             ),
         ).toBeVisible();
     });
@@ -2490,8 +2490,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bu ölçüm noktası için inverter gücünü girin; tahminler bunu bekler."
-                    : "Enter the inverter capacity for this meter point; forecasts wait for it.",
+                    ? "Tahmin için Ayarlar → Teknik bilgiler bölümünden inverter gücünü girin."
+                    : "Enter the inverter capacity in Settings → Technical details to get forecasts.",
             ),
         ).toHaveCount(0);
         await expect(page.locator(".review-not-known-list")).toHaveCount(0);
@@ -2499,8 +2499,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından bir üretim dosyası aktarın."
-                    : "No production data yet. After approval, import a production file on the Production screen.",
+                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
+                    : "No production data yet. After approval, upload a production file on the Production screen.",
             ),
         ).toBeVisible();
         // Notice Change opens Size step at the connection agreement power question.
