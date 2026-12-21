@@ -13,6 +13,7 @@ import { ApiError, displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
 import { useApiQuery } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
+import { focusFragmentTarget } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -504,9 +505,6 @@ export function ProductionImport({
     const storageKey = `pyracast.dismissedImport.${scope.plant_id}`;
     const [hidden, setHidden] = useState(() => dismissed(storageKey));
     const picker = useRef<HTMLInputElement>(null);
-    const section = useRef<HTMLDivElement>(null);
-    const trigger = useRef<HTMLButtonElement>(null);
-    const pendingHash = useRef(true);
     const [action, setAction] = useState<Action>({ kind: "idle" });
     const reading = useApiQuery(importsPath, { path: scope });
     const { active, latest } = reading.data ?? {};
@@ -519,29 +517,7 @@ export function ProductionImport({
     );
     const polling = Boolean(active && active.status !== "review" && !working);
     useEffect(() => {
-        const focusImport = () => {
-            if (window.location.hash !== "#production-import") return;
-            const target = trigger.current ?? section.current;
-            target?.scrollIntoView({ block: "center" });
-            target?.focus({ preventScroll: true });
-            pendingHash.current = false;
-        };
-        const onHash = () => {
-            if (window.location.hash === "#production-import") {
-                pendingHash.current = true;
-                focusImport();
-            }
-        };
-        if (
-            pendingHash.current &&
-            window.location.hash === "#production-import"
-        ) {
-            if (reading.loading)
-                section.current?.scrollIntoView({ block: "center" });
-            else focusImport();
-        }
-        window.addEventListener("hashchange", onHash);
-        return () => window.removeEventListener("hashchange", onHash);
+        if (!reading.loading) focusFragmentTarget("production-import");
     }, [reading.loading]);
     useEffect(() => {
         if (!polling) return;
@@ -676,7 +652,6 @@ export function ProductionImport({
     );
     return (
         <div
-            ref={section}
             tabIndex={-1}
             className="production-import"
             id="production-import"
@@ -755,7 +730,6 @@ export function ProductionImport({
             {write && current && !active && reading.data && !working && (
                 <>
                     <button
-                        ref={trigger}
                         type="button"
                         className="button"
                         aria-describedby="import-hint import-requirements"
