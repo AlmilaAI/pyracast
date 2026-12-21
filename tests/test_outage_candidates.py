@@ -15,7 +15,7 @@ from pytest_django.fixtures import DjangoAssertNumQueries
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.incidents.candidates import Interval, pending_intervals_as_of, sync_signals
-from pyracast.incidents.detection_state import OutageDetectionScan
+from pyracast.incidents.detection_state import OutageDetectionScan, detection_status
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateEvidence
 from pyracast.metering.models import EpiasConnectionRevision
@@ -152,6 +152,7 @@ def test_current_meter_scope_controls_scan_status_without_hiding_old_candidates(
         before = client.get(path).json()
     assert before["data_status"] == "available"
     assert "last_usable_at" not in before
+    assert detection_status(plant)["last_usable_at"] == NOW - HOUR
 
     connection.revision += 1
     connection.provider_plant_id += 1
@@ -165,6 +166,7 @@ def test_current_meter_scope_controls_scan_status_without_hiding_old_candidates(
     assert "incidents_outagedetectionscan" in meter_query
     assert after["data_status"] == "reference_unverified"
     assert "last_usable_at" not in after
+    assert detection_status(plant)["last_usable_at"] is None
     assert after["evaluated_at"] is None
     assert after["processed_through"] is None
     assert after["results"] == before["results"]

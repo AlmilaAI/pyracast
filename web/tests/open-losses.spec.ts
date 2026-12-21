@@ -841,7 +841,18 @@ test("Outages asks about a loss on the next page in Turkish inside its card firs
     await expect(
         firstCard.getByRole("heading", { name: panel.title, exact: true }),
     ).toBeVisible();
-    await expect(firstCard).toContainText(
+    await expect(
+        firstCard.getByText("Devrede kalan panel gücü: 122\u00a0MWp", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        firstCard.getByText("Hâlâ böyle mi?", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        firstCard.getByRole("button", { name: "Hâlâ böyle", exact: true }),
+    ).toBeVisible();
+    await expect(firstCard).not.toContainText(
         "devredeki panel gücü 122 MWp olarak kayıtlı",
     );
     await expect(firstCard).not.toContainText(cutoff.tr);

@@ -95,7 +95,13 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
         status = detection_status(plant)
         page = cast(list[OutageCandidate], self.paginate_queryset(_review_order(plant)))
         response = self.get_paginated_response(OutageCandidateOutput(page, many=True).data)
-        response.data.update(status)
+        response.data.update(
+            {
+                "data_status": status["data_status"],
+                "evaluated_at": status["evaluated_at"],
+                "processed_through": status["processed_through"],
+            }
+        )
         return response
 
 

@@ -195,6 +195,7 @@ def current_scan(plant: Plant) -> models.QuerySet[OutageDetectionScan]:
 class DetectionStatus(TypedDict):
     data_status: str
     evaluated_at: datetime | None
+    last_usable_at: datetime | None
     processed_through: date | None
 
 
@@ -209,6 +210,7 @@ def detection_status(plant: Plant) -> DetectionStatus:
             "restart_owed_from",
             "data_status",
             "evaluated_at",
+            "last_usable_at",
             "processed_through",
         )
         .first()
@@ -217,6 +219,7 @@ def detection_status(plant: Plant) -> DetectionStatus:
         return DetectionStatus(
             data_status=row["data_status"],
             evaluated_at=row["evaluated_at"],
+            last_usable_at=row["last_usable_at"],
             processed_through=row["processed_through"],
         )
     if row is not None and row["restart_owed_from"] is not None:
@@ -225,7 +228,9 @@ def detection_status(plant: Plant) -> DetectionStatus:
         status = DetectionDataStatus.UNSUPPORTED_CONFIGURATION
     else:
         status = DetectionDataStatus.REFERENCE_UNVERIFIED
-    return DetectionStatus(data_status=status, evaluated_at=None, processed_through=None)
+    return DetectionStatus(
+        data_status=status, evaluated_at=None, last_usable_at=None, processed_through=None
+    )
 
 
 class OutageReferenceSource(models.TextChoices):
