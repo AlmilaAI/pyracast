@@ -8,8 +8,26 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-msgid "15-minute comparison"
-msgstr "15 dakikalık karşılaştırma"
+msgid "%(count)d hour"
+msgid_plural "%(count)d hours"
+msgstr[0] "%(count)d saat"
+msgstr[1] "%(count)d saat"
+
+msgid "%(count)d quarter hour"
+msgid_plural "%(count)d quarter hours"
+msgstr[0] "%(count)d çeyrek saat"
+msgstr[1] "%(count)d çeyrek saat"
+
+msgid "%(days)d day"
+msgid_plural "%(days)d days"
+msgstr[0] "%(days)d gün"
+msgstr[1] "%(days)d gün"
+
+msgid "%(days)d of %(requested)d days"
+msgstr "%(days)d/%(requested)d gün"
+
+msgid "15 minutes"
+msgstr "15 dakika"
 
 msgid "A battery"
 msgstr "Batarya"
@@ -31,6 +49,9 @@ msgstr "Gerçekleşen (%(unit)s)"
 
 msgid "After 10-year purchase period (ended %(date)s)"
 msgstr "10 yıllık alım dönemi sonrası (%(date)s tarihinde bitti)"
+
+msgid "After 15:30"
+msgstr "15:30 sonrası"
 
 msgid "Aggregator"
 msgstr "Toplayıcı"
@@ -58,9 +79,6 @@ msgstr ""
 "Başka bir dengeden sorumlu grup dönemi bu tarihlerin bir kısmını zaten "
 "kapsıyor. Başlangıç veya bitiş tarihini değiştirin."
 
-msgid "Applies to"
-msgstr "Kapsam"
-
 msgid "Array direction not declared"
 msgstr "Dizi yönü beyan edilmedi"
 
@@ -79,9 +97,6 @@ msgstr "Otomatik kalibrasyon açıldı"
 msgid "Automatic calibration skipped"
 msgstr "Otomatik kalibrasyon atlandı"
 
-msgid "Automatic plan comparison requires First KGÜP."
-msgstr "Otomatik plan karşılaştırması için İlk KGÜP gerekir."
-
 msgid "Balance group"
 msgstr "Dengeden sorumlu grup"
 
@@ -93,9 +108,6 @@ msgstr "10 yıllık alım dönemi öncesi (%(date)s tarihinde başlar)"
 
 msgid "Both"
 msgstr "İkisi de"
-
-msgid "Calculation time"
-msgstr "Hesaplama zamanı"
 
 msgid "Calibration activated"
 msgstr "Kalibrasyon etkinleştirildi"
@@ -201,8 +213,11 @@ msgstr "Şirket piyasa kaydı kaydedildi"
 msgid "Company name in EPİAŞ"
 msgstr "EPİAŞ'taki şirket adı"
 
-msgid "Comparison cutoff"
-msgstr "Karşılaştırma kesiti"
+msgid "Compared hours"
+msgstr "Karşılaştırılan saat"
+
+msgid "Compared quarter hours"
+msgstr "Karşılaştırılan çeyrek saat"
 
 msgid "Connection agreement date"
 msgstr "Bağlantı anlaşması tarihi"
@@ -216,14 +231,17 @@ msgstr "Tüketim tesisleri"
 msgid "Correct grid level"
 msgstr "Şebeke seviyesini düzelt"
 
-msgid "Currency"
-msgstr "Para birimi"
+msgid "Coverage"
+msgstr "Kapsam"
 
 msgid "DC-coupled"
 msgstr "DC bağlı"
 
-msgid "Daily comparison"
-msgstr "Günlük karşılaştırma"
+msgid "Data unusable"
+msgstr "Veri kullanılamıyor"
+
+msgid "Days"
+msgstr "Günler"
 
 msgid "Declared"
 msgstr "Beyan edilen"
@@ -239,13 +257,6 @@ msgstr "Enerjiyi kimin sattığını bir cümleyle açıklayın."
 
 msgid "Describe who sells the electricity."
 msgstr "Elektriği kimin sattığını açıklayın."
-
-msgid ""
-"Deviation requires a verified common metering basis and all three hourly "
-"values."
-msgstr ""
-"Sapma hesabı için ölçüm esasının eşleşmesi ve üç saatlik değerin de "
-"bulunması gerekir."
 
 msgid "Directional costs require a grid delivery plan."
 msgstr "Eksik ve fazla üretim maliyetleri için şebekeye veriş planı gerekir."
@@ -366,9 +377,6 @@ msgstr[1] "En fazla %(decimals)d ondalık basamak girin."
 msgid "Enter values only for intervals that have already ended."
 msgstr "Yalnızca bitmiş aralıklar için değer girin."
 
-msgid "Estimated cost reduction"
-msgstr "Tahmini maliyet azalması"
-
 msgid "Evidence recorded."
 msgstr "Belge kaydedildi."
 
@@ -387,21 +395,9 @@ msgstr "MWh başına ücret"
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
 
-msgid "First KGÜP"
-msgstr "İlk KGÜP"
-
-msgid "First KGÜP (%(unit)s)"
-msgstr "İlk KGÜP (%(unit)s)"
-
-msgid "First KGÜP simulation"
-msgstr "İlk KGÜP simülasyonu"
-
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
-
-msgid "Forecast basis"
-msgstr "Tahmin temeli"
 
 msgid "Forecast interval changed"
 msgstr "Tahmin aralığı değiştirildi"
@@ -409,14 +405,8 @@ msgstr "Tahmin aralığı değiştirildi"
 msgid "Forecast interval saved"
 msgstr "Tahmin aralığı kaydedildi"
 
-msgid "Forecast publication time"
-msgstr "Tahmin yayın zamanı"
-
 msgid "Forecast time"
 msgstr "Tahmin saati"
-
-msgid "Forecast type"
-msgstr "Tahmin türü"
 
 msgid "Freestanding"
 msgstr "Açık raf"
@@ -440,20 +430,8 @@ msgstr "Arazi"
 msgid "High voltage"
 msgstr "Yüksek gerilim"
 
-msgid "History from"
-msgstr "Geçmiş başlangıcı"
-
-msgid "History through"
-msgstr "Geçmiş sonu"
-
-msgid "Hour starting"
-msgstr "Saat başlangıcı"
-
-msgid "Hourly comparison"
-msgstr "Saatlik karşılaştırma"
-
-msgid "Hours compared"
-msgstr "Karşılaştırılan saat"
+msgid "Hours"
+msgstr "Saatler"
 
 msgid "How is the plant built?"
 msgstr "Santral nasıl kurulu?"
@@ -487,9 +465,6 @@ msgstr "Sanayi"
 msgid "Insulated"
 msgstr "Yalıtımlı"
 
-msgid "Inverter capacity"
-msgstr "İnverter gücü"
-
 msgid "Inverter capacity is not known for this inverter-output meter."
 msgstr "Bu inverter çıkışı ölçümü için inverter gücü bilinmiyor."
 
@@ -506,8 +481,20 @@ msgstr ""
 "Sahada enerji depolama (batarya) ya da başka üretim (rüzgâr, kojenerasyon) "
 "var mı?"
 
-msgid "Issued"
-msgstr "Yayımlanan"
+msgid "KGÜP (%(unit)s)"
+msgstr "KGÜP (%(unit)s)"
+
+msgid "KGÜP error (%(unit)s)"
+msgstr "KGÜP hata (%(unit)s)"
+
+msgid "KGÜP — Average (%(unit)s)"
+msgstr "KGÜP — Ortalama (%(unit)s)"
+
+msgid "KGÜP — Total (%(unit)s)"
+msgstr "KGÜP — Toplam (%(unit)s)"
+
+msgid "KGÜP − actual (%(unit)s)"
+msgstr "KGÜP − gerçekleşen (%(unit)s)"
 
 msgid "Licence and connection evidence"
 msgstr "Lisans ve bağlantı belgeleri"
@@ -543,9 +530,6 @@ msgstr "Lisanslı"
 msgid "Lighting"
 msgstr "Aydınlatma"
 
-msgid "Limit basis"
-msgstr "Sınır kaynağı"
-
 msgid "Low voltage"
 msgstr "Alçak gerilim"
 
@@ -558,26 +542,26 @@ msgstr "Piyasa"
 msgid "Market (EIC) code"
 msgstr "Piyasa (EIC) kodu"
 
-msgid "Measured history days"
-msgstr "Ölçümlü geçmiş günü"
-
 msgid "Medium voltage"
 msgstr "Orta gerilim"
 
 msgid "Meter code"
 msgstr "Sayaç kodu"
 
-msgid "Model forecast"
-msgstr "Model tahmini"
-
-msgid "Model forecast (settings assumed)"
-msgstr "Model tahmini (ayarlar varsayıldı)"
-
 msgid "Mounting type not supported."
 msgstr "Montaj türü desteklenmiyor."
 
 msgid "No documentary evidence recorded yet."
 msgstr "Henüz belge kaydı yapılmadı."
+
+msgid "No forecast"
+msgstr "Tahmin yok"
+
+msgid "No forecast at this time"
+msgstr "Bu saatte tahmin yok"
+
+msgid "No forecast before 15:30"
+msgstr "15:30 öncesi tahmin yok"
 
 msgid "Nobody — all used on site"
 msgstr "Kimse — tamamı tesiste tüketiliyor"
@@ -630,21 +614,20 @@ msgstr "Diğer"
 msgid "Other generation shares the net-export meter."
 msgstr "Şebekeye veriş sayacını paylaşan başka üretim bulunuyor."
 
+msgid "Outage"
+msgstr "Kesinti"
+
+msgid "Outage effect unknown"
+msgstr "Kesinti etkisi bilinmiyor"
+
 msgid "Outage history rechecked"
 msgstr "Kesinti geçmişi yeniden kontrol edildi"
-
-#, python-format
-msgid "Panel capacity (%(unit)s)"
-msgstr "Panel gücü (%(unit)s)"
 
 msgid "Panel direction applies only to roof or fixed ground arrays."
 msgstr "Panel yönü yalnızca çatı veya arazide sabit diziler için geçerlidir."
 
 msgid "Panel power is over 1,000 MWp."
 msgstr "Panel gücü 1.000 MWp'nin üzerinde."
-
-msgid "Plan comparison"
-msgstr "Plan karşılaştırması"
 
 msgid "Plan link checked again"
 msgstr "Plan bağlantısı yeniden doğrulandı"
@@ -658,29 +641,11 @@ msgstr "Plan bağlantısı kaldırıldı"
 msgid "Plan link started"
 msgstr "Plan bağlantısı başladı"
 
-msgid "Plan simulation"
-msgstr "Plan simülasyonu"
-
-msgid "Plan submission time"
-msgstr "Plan bildirim zamanı"
-
-msgid "Plan − actual (%(unit)s)"
-msgstr "Plan − gerçekleşen (%(unit)s)"
-
 msgid "Plant code changed"
 msgstr "Santral kodu değiştirildi"
 
 msgid "Plant code removed"
 msgstr "Santral kodu kaldırıldı"
-
-msgid "Plant plan (%(unit)s)"
-msgstr "Santral planı (%(unit)s)"
-
-msgid "Plant plan (KGÜP), %(unit)s"
-msgstr "Santral planı (KGÜP), %(unit)s"
-
-msgid "Plant plan average hourly error (%(unit)s)"
-msgstr "Santral planı ortalama saatlik hata (%(unit)s)"
 
 msgid "Platform"
 msgstr "Platform"
@@ -688,12 +653,14 @@ msgstr "Platform"
 msgid "Power in licence or connection agreement (MW, optional)"
 msgstr "Lisans veya bağlantı anlaşmasındaki güç (MW, isteğe bağlı)"
 
-#, python-format
-msgid "Power limit (%(unit)s)"
-msgstr "Güç sınırı (%(unit)s)"
-
 msgid "Production changed"
 msgstr "Üretim değişti"
+
+msgid "Production missing"
+msgstr "Üretim eksik"
+
+msgid "Production not in yet"
+msgstr "Üretim henüz gelmedi"
 
 msgid "Provider connection"
 msgstr "Sağlayıcı bağlantısı"
@@ -710,17 +677,17 @@ msgstr "Alım başlangıcı"
 msgid "Pyracast (%(unit)s)"
 msgstr "Pyracast (%(unit)s)"
 
-msgid "Pyracast average 15-minute error (%(unit)s)"
-msgstr "Pyracast ortalama 15 dakikalık hata (%(unit)s)"
+msgid "Pyracast error (%(unit)s)"
+msgstr "Pyracast hata (%(unit)s)"
 
-msgid "Pyracast average hourly error (%(unit)s)"
-msgstr "Pyracast ortalama saatlik hata (%(unit)s)"
+msgid "Pyracast — Average (%(unit)s)"
+msgstr "Pyracast — Ortalama (%(unit)s)"
+
+msgid "Pyracast — Total (%(unit)s)"
+msgstr "Pyracast — Toplam (%(unit)s)"
 
 msgid "Pyracast − actual (%(unit)s)"
 msgstr "Pyracast − gerçekleşen (%(unit)s)"
-
-msgid "Quarter hours compared"
-msgstr "Karşılaştırılan çeyrek saat"
 
 msgid "Record evidence"
 msgstr "Belge kaydet"
@@ -731,9 +698,6 @@ msgid ""
 msgstr ""
 "Onaylamadan önce incelediğiniz lisans veya bağlantı belgesini kaydedin ya da"
 " santralin piyasa kodunu doğrulayın."
-
-msgid "Reduction in deviation (%(unit)s)"
-msgstr "Sapmadaki azalma (%(unit)s)"
 
 msgid "Residential"
 msgstr "Mesken"
@@ -773,12 +737,6 @@ msgstr "Ayrı ölçüm noktası"
 
 msgid "Several directions"
 msgstr "Birkaç yöne"
-
-msgid "Simulated forecast (%(unit)s)"
-msgstr "Simülasyon tahmini (%(unit)s)"
-
-msgid "Simulation calculated on %(moment)s."
-msgstr "Simülasyon %(moment)s tarihinde hesaplandı."
 
 msgid "Single-axis tracker"
 msgstr "Tek eksenli takip"
@@ -825,9 +783,6 @@ msgstr "Sahada depolama veya başka üretim desteklenmiyor"
 
 msgid "Submission saved"
 msgstr "Başvuru kaydedildi"
-
-msgid "Submitted plan"
-msgstr "Bildirilen plan"
 
 msgid "Support scheme"
 msgstr "Destek mekanizması"
@@ -936,9 +891,6 @@ msgstr "Lisanssız, enerjinin tamamı şebekeye veriliyor"
 
 msgid "Unlicensed, its own site uses the energy first"
 msgstr "Lisanssız, enerjiyi önce kendi tesisi kullanıyor"
-
-msgid "Uses plant settings approved after the forecast time."
-msgstr "Tahmin saatinden sonra onaylanan santral ayarları kullanıldı."
 
 msgid "West"
 msgstr "Batı"

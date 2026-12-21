@@ -252,20 +252,6 @@ export function formatSigned(
     }).replace("-", "−");
 }
 
-export function formatSignedSummary(
-    locale: string,
-    value: unknown,
-    units: SummaryPolicy,
-): string {
-    if (typeof value !== "number" || !Number.isFinite(value)) return MISSING;
-    return decimalText(locale, scaleDecimalText(value, units.scale), {
-        minimumFractionDigits: units.summary_decimals,
-        maximumFractionDigits: units.summary_decimals,
-        signDisplay: "exceptZero",
-        roundingMode: ENERGY_ROUNDING_MODE,
-    }).replace("-", "−");
-}
-
 export function formatSignedHourly(
     locale: string,
     value: unknown,

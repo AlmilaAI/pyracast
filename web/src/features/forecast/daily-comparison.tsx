@@ -1,21 +1,36 @@
 import { useTranslations } from "next-intl";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+    useId,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { ComparisonDate } from "./comparison-date";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
-import {
-    hasComparisonValues,
-    headToHead,
-    hourlyScores,
-    type ComparisonDayData,
-    type ComparisonVerdict,
-    type Performance,
-} from "./comparison-figures";
+import type { ComparisonDayData, Performance } from "./comparison-figures";
 
 const PAGE_SIZE = 30;
+const SPLIT_VIEW_QUERY = "(min-width: 1200px)";
+const WIDE_COLUMNS_QUERY = "(min-width: 600px)";
+const SERVER_FALSE = () => false;
+
+function subscribeQuery(query: string, listener: () => void) {
+    const media = window.matchMedia(query);
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+}
+
+const subscribeSplit = (listener: () => void) =>
+    subscribeQuery(SPLIT_VIEW_QUERY, listener);
+const isSplit = () => window.matchMedia(SPLIT_VIEW_QUERY).matches;
+const subscribeWide = (listener: () => void) =>
+    subscribeQuery(WIDE_COLUMNS_QUERY, listener);
+const isWide = () => window.matchMedia(WIDE_COLUMNS_QUERY).matches;
 
 function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
     if (focus) heading?.focus({ preventScroll: true });
@@ -27,126 +42,184 @@ function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
 
 export function DailyComparison({
     data,
-    hasPlan,
     caption,
-    mixedProvisional,
-    showDayReason,
     selectedDay,
     onChooseDay,
+    onCloseDay,
 }: {
     data: Performance;
-    hasPlan: boolean;
     caption: string;
-    mixedProvisional: boolean;
-    showDayReason: boolean;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
+    onCloseDay: () => void;
 }) {
     const t = useTranslations("ForecastPerformance");
+    const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
     const units = usePlantUnits();
     const reason = useComparisonReason();
     const tableId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
-    const reveal = useRef<{ day: string; focus: boolean }>(null);
-    const rowButton = useRef<HTMLButtonElement>(null);
-    const [override, setOverride] = useState<{ day: string; page: number }>();
-    const [rowFocus, setRowFocus] = useState(false);
-    const days = data.days.filter(hasComparisonValues).toReversed();
+    const reveal = useRef<{ day: string; focus: boolean } | null>(null);
+    const lastClosed = useRef<string | null>(null);
+    const rowButtons = useRef<Map<string, HTMLButtonElement>>(new Map());
+    const [pageOverride, setPageOverride] = useState<{
+        selected: string | undefined;
+        page: number;
+    }>();
+
+    const splitView = useSyncExternalStore(
+        subscribeSplit,
+        isSplit,
+        SERVER_FALSE,
+    );
+    const wideColumns = useSyncExternalStore(
+        subscribeWide,
+        isWide,
+        SERVER_FALSE,
+    );
+    const days = data.days.toReversed();
+    const openableDays = days.filter((day) => day.hours.length > 0);
+    const explicitSelected = selectedDay
+        ? openableDays.find((day) => day.date === selectedDay)
+        : undefined;
     const selected =
-        days.find((day) => day.date === selectedDay) ??
-        days.find((day) => day.status === "matched") ??
-        days.find((day) => day.matched_intervals > 0) ??
-        days[0];
-    const selectedIndex = selected ? days.indexOf(selected) : 0;
-    const selectedPage = Math.floor(selectedIndex / PAGE_SIZE);
+        explicitSelected ??
+        openableDays.find((day) => day.compared_intervals > 0) ??
+        openableDays[0];
+    const detailPresented = splitView || explicitSelected != null;
+    const openableIndex = selected ? openableDays.indexOf(selected) : -1;
+    const selectedListIndex = selected ? days.indexOf(selected) : 0;
+    const selectedPage = Math.floor(selectedListIndex / PAGE_SIZE);
     const pageCount = Math.ceil(days.length / PAGE_SIZE);
     const page =
-        override && selected?.date === override.day
-            ? Math.min(override.page, pageCount - 1)
+        pageOverride && pageOverride.selected === selectedDay
+            ? Math.min(pageOverride.page, Math.max(0, pageCount - 1))
             : selectedPage;
     const offset = page * PAGE_SIZE;
     const end = Math.min(offset + PAGE_SIZE, days.length);
-    const date = selected?.date;
+    const activeDate = detailPresented ? selected?.date : undefined;
+
     useLayoutEffect(() => {
         const request = reveal.current;
-        if (request && request.day === date) {
+        if (request && request.day === selectedDay) {
             reveal.current = null;
             revealHeading(heading.current, request.focus);
         }
-    }, [date]);
-    useLayoutEffect(() => {
-        if (rowFocus && rowButton.current) {
-            rowButton.current.focus();
-        }
-    }, [rowFocus, page]);
-    if (!selected) return null;
+    }, [selectedDay, activeDate]);
 
-    const includeYear = days.some(
-        ({ date }) => date.slice(0, 4) !== selected.date.slice(0, 4),
+    useLayoutEffect(() => {
+        if (selectedDay === undefined && lastClosed.current) {
+            const target = rowButtons.current.get(lastClosed.current);
+            if (target) {
+                lastClosed.current = null;
+                target.focus();
+            }
+        }
+    }, [selectedDay, page]);
+
+    const showPlanColumns =
+        data.plan_state === "paired" || data.plan_state === "missing";
+    const firstDay = days[0];
+    const includeYear =
+        firstDay != null &&
+        days.length > 1 &&
+        days.some(({ date }) => date.slice(0, 4) !== firstDay.date.slice(0, 4));
+    const label = t("days_heading", { unit: units.energy });
+    const countHeader = t(
+        data.comparison_interval_minutes === 15
+            ? "quarters_column"
+            : wideColumns
+              ? "hours_compared_column"
+              : "hours_column",
     );
-    const label = t("daily_values");
-    const result = (outcome: ComparisonVerdict | null) =>
-        outcome
-            ? t("closer_value", {
-                  closer: outcome.closer,
-                  margin:
-                      outcome.closer === "equal"
-                          ? ""
-                          : format.summary(outcome.margin_mwh, units),
-              })
-            : MISSING;
+
     function choose(day: string, focusHeading = true) {
-        setOverride(undefined);
-        setRowFocus(false);
-        if (day === date) revealHeading(heading.current, focusHeading);
-        else reveal.current = { day, focus: focusHeading };
+        lastClosed.current = null;
+        setPageOverride(undefined);
+        if (day === selectedDay) {
+            revealHeading(heading.current, focusHeading);
+        } else {
+            reveal.current = { day, focus: focusHeading };
+        }
         onChooseDay(day);
     }
-    function showPage(page: number) {
-        if (!selected || page < 0 || page >= pageCount) return;
-        setRowFocus(false);
-        setOverride({ day: selected.date, page });
+
+    function showPage(nextPage: number) {
+        if (nextPage < 0 || nextPage >= pageCount) return;
+        setPageOverride({ selected: selectedDay, page: nextPage });
     }
+
     function step(direction: -1 | 1) {
-        const index = selectedIndex + direction;
-        const day = days[index];
-        if (day)
+        const nextIndex = openableIndex + direction;
+        const nextDay = openableDays[nextIndex];
+        if (nextDay) {
             choose(
-                day.date,
-                index + direction < 0 || index + direction >= days.length,
+                nextDay.date,
+                nextIndex + direction < 0 ||
+                    nextIndex + direction >= openableDays.length,
             );
-    }
-    function backToDays() {
-        if (page === selectedPage) rowButton.current?.focus();
-        else {
-            setOverride(undefined);
-            setRowFocus(true);
         }
     }
-    function values(day: ComparisonDayData) {
-        const score = hourlyScores(day);
-        const hourly = hasPlan
-            ? result(score.verdict)
-            : format.summary(score.forecast, units);
-        const daily = hasPlan
-            ? result(
-                  headToHead(day)
-                      ? (day.plan_comparison?.daily_verdict ?? null)
-                      : null,
-              )
-            : format.signedSummary(day.error_mwh, units);
-        const waiting =
-            day.reason === "production_not_in_yet" ? reason(day.reason) : null;
-        if (day.reason && hourly === MISSING && daily === MISSING)
-            return <td colSpan={2}>{reason(day.reason)}</td>;
+
+    function backToDays(day: ComparisonDayData) {
+        lastClosed.current = day.date;
+        const closedPage = Math.floor(days.indexOf(day) / PAGE_SIZE);
+        setPageOverride({ selected: undefined, page: closedPage });
+        onCloseDay();
+    }
+
+    function errorValue(value: number | null, marked: boolean) {
+        if (value == null) {
+            return (
+                <>
+                    <span aria-hidden="true">{MISSING}</span>
+                    <span className="sr-only">
+                        {interval("data_unavailable")}
+                    </span>
+                </>
+            );
+        }
+        const formatted = format.summary(value, units);
+        return marked ? (
+            <strong>
+                {formatted}
+                <span className="sr-only"> {t("lower_error")}</span>
+            </strong>
+        ) : (
+            formatted
+        );
+    }
+
+    function rowCells(day: ComparisonDayData) {
+        if (day.compared_intervals === 0) {
+            return (
+                <td colSpan={showPlanColumns ? 3 : 2} className="fine">
+                    {reason(day.reason)}
+                </td>
+            );
+        }
         return (
             <>
-                <td>{hourly === MISSING && waiting ? waiting : hourly}</td>
-                <td>{daily === MISSING && waiting ? waiting : daily}</td>
+                <td>{format.recorded(day.compared_intervals)}</td>
+                <td>
+                    {errorValue(
+                        day.forecast_error_total_mwh,
+                        day.lower_error === "forecast",
+                    )}
+                </td>
+                {showPlanColumns && (
+                    <td>
+                        {errorValue(
+                            day.plan_error_total_mwh,
+                            day.lower_error === "plan",
+                        )}
+                    </td>
+                )}
             </>
         );
     }
+
     return (
         <div className="comparison-daily-layout">
             <section className="comparison-list">
@@ -195,58 +268,74 @@ export function DailyComparison({
                         <thead>
                             <tr>
                                 <th scope="col">{t("date")}</th>
-                                <th scope="col">
-                                    {t(
-                                        hasPlan
-                                            ? "closer_hour_column"
-                                            : data.comparison_interval_minutes ===
-                                                15
-                                              ? "quarter_error_mw"
-                                              : "hourly_error_mw",
-                                        { unit: units.power },
-                                    )}
-                                </th>
-                                <th scope="col">
-                                    {t(
-                                        hasPlan
-                                            ? "closer_day_column"
-                                            : "forecast_difference_mwh",
-                                        { unit: units.energy },
-                                    )}
-                                </th>
+                                <th scope="col">{countHeader}</th>
+                                <th scope="col">{t("pyracast")}</th>
+                                {showPlanColumns && (
+                                    <th scope="col">{t("kgup")}</th>
+                                )}
                             </tr>
                         </thead>
                         <tbody>
                             {days.slice(offset, end).map((day) => {
-                                const active = day.date === selected.date;
+                                const openable = day.hours.length > 0;
+                                const active =
+                                    openable && day.date === activeDate;
+                                const provisional =
+                                    !data.all_provisional &&
+                                    day.provisional_production !== "none";
                                 return (
                                     <tr key={day.date}>
                                         <th scope="row">
-                                            <button
-                                                type="button"
-                                                className="comparison-date-button"
-                                                ref={
-                                                    active
-                                                        ? rowButton
-                                                        : undefined
-                                                }
-                                                aria-current={
-                                                    active ? "true" : undefined
-                                                }
-                                                onClick={() => choose(day.date)}
-                                            >
-                                                <ComparisonDate
-                                                    date={day.date}
-                                                    includeYear={includeYear}
-                                                    provisional={
-                                                        mixedProvisional &&
-                                                        day.provisional_production !==
-                                                            "none"
+                                            {openable ? (
+                                                <button
+                                                    type="button"
+                                                    className="comparison-date-button"
+                                                    ref={(el) => {
+                                                        if (el) {
+                                                            rowButtons.current.set(
+                                                                day.date,
+                                                                el,
+                                                            );
+                                                        } else {
+                                                            rowButtons.current.delete(
+                                                                day.date,
+                                                            );
+                                                        }
+                                                    }}
+                                                    aria-current={
+                                                        active
+                                                            ? "true"
+                                                            : undefined
                                                     }
-                                                />
-                                            </button>
+                                                    onClick={() =>
+                                                        choose(day.date)
+                                                    }
+                                                >
+                                                    <ComparisonDate
+                                                        date={day.date}
+                                                        includeYear={
+                                                            includeYear
+                                                        }
+                                                        provisional={
+                                                            provisional
+                                                        }
+                                                    />
+                                                </button>
+                                            ) : (
+                                                <span className="comparison-date-plain">
+                                                    <ComparisonDate
+                                                        date={day.date}
+                                                        includeYear={
+                                                            includeYear
+                                                        }
+                                                        provisional={
+                                                            provisional
+                                                        }
+                                                    />
+                                                </span>
+                                            )}
                                         </th>
-                                        {values(day)}
+                                        {rowCells(day)}
                                     </tr>
                                 );
                             })}
@@ -254,23 +343,27 @@ export function DailyComparison({
                     </table>
                 </ScrollRegion>
             </section>
-            <ComparisonDay
-                day={selected}
-                hasPlan={hasPlan}
-                timezone={data.timezone}
-                provisional={
-                    mixedProvisional &&
-                    selected.provisional_production !== "none"
-                }
-                heading={heading}
-                navigation={{
-                    previous: selectedIndex < days.length - 1,
-                    next: selectedIndex > 0,
-                    step,
-                    back: backToDays,
-                }}
-                showReason={showDayReason}
-            />
+            {detailPresented && selected && (
+                <ComparisonDay
+                    day={selected}
+                    intervalMinutes={data.comparison_interval_minutes}
+                    timezone={data.timezone}
+                    heading={heading}
+                    inRange
+                    navigation={
+                        splitView
+                            ? undefined
+                            : {
+                                  previous:
+                                      openableIndex >= 0 &&
+                                      openableIndex < openableDays.length - 1,
+                                  next: openableIndex > 0,
+                                  step,
+                                  back: () => backToDays(selected),
+                              }
+                    }
+                />
+            )}
         </div>
     );
 }

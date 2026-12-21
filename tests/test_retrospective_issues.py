@@ -149,13 +149,9 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
         assert {day: row.issue for day, row in issued.items()} == {first: live}
         published = {}
         for day in (first, last):
-            selection = chosen_days(
-                series_reads.plant, day, day, now=NOW, production=lambda _: None
-            )[day]
+            selection = chosen_days(series_reads.plant, day, day, now=NOW)[day]
             published[day] = selection.issue
-        selections = chosen_days(
-            series_reads.plant, first, last, now=NOW, production=lambda _: None
-        )
+        selections = chosen_days(series_reads.plant, first, last, now=NOW)
         ranged = {day: selection.issue for day, selection in selections.items()}
         expected = {first: live, last: None}
         assert (published, ranged) == (expected, expected)
@@ -167,7 +163,7 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
     django_assert_num_queries: DjangoAssertNumQueries,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.plants.issued_forecasts import retrospective_days
+    from pyracast.plants.issued_forecasts import issue_options
     from pyracast.plants.models import MethodIssueOrigin
 
     expected = {}
@@ -211,12 +207,39 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
     sibling_reads.retrospective(-7, LATE)
 
     plant_id = series_reads.plant.pk
+    expected_ids = {day: row.pk for day, row in expected.items()}
     with django_assert_num_queries(1):
-        assert retrospective_days(plant_id, local_day(-7), local_day(-2), local_day(0)) == expected
+        found = issue_options(
+            plant_id,
+            [local_day(offset) for offset in range(-7, -1)],
+            known_by=NOW + timedelta(days=3),
+            today=local_day(0),
+            include_retrospective=True,
+            retrospective_only=True,
+        )
+        assert {day: opts[0].forecast_id for day, opts in found.items()} == expected_ids
     with django_assert_num_queries(1):
-        assert retrospective_days(plant_id, local_day(-7), local_day(1), local_day(0)) == expected
+        found_wide = issue_options(
+            plant_id,
+            [local_day(offset) for offset in range(-7, 2)],
+            known_by=NOW + timedelta(days=3),
+            today=local_day(0),
+            include_retrospective=True,
+            retrospective_only=True,
+        )
+        assert {day: opts[0].forecast_id for day, opts in found_wide.items()} == expected_ids
     with django_assert_num_queries(1):
-        assert retrospective_days(plant_id, local_day(0), local_day(1), local_day(0)) == {}
+        assert (
+            issue_options(
+                plant_id,
+                [local_day(0), local_day(1)],
+                known_by=NOW + timedelta(days=3),
+                today=local_day(0),
+                include_retrospective=True,
+                retrospective_only=True,
+            )
+            == {}
+        )
 
 
 def test_status_lists_no_retrospective_issue_under_a_live_job(series_reads: SeriesReads) -> None:
@@ -251,7 +274,7 @@ def test_retrospective_issues_fill_the_history_before_the_first_live_issue(
     for offset in range(-2, 3):
         series_reads.issue(offset)
     day = local_day(-3)
-    selection = chosen_days(series_reads.plant, day, day, now=NOW, production=lambda _: None)[day]
+    selection = chosen_days(series_reads.plant, day, day, now=NOW)[day]
     assert selection.issue is None
     before = answers(series_reads)
     for offset in range(-10, 0):
@@ -267,7 +290,71 @@ def test_retrospective_issues_fill_the_history_before_the_first_live_issue(
     assert after["days"] == before["days"]
     original = before["comparison"]["forecast"]
     compared = after["comparison"]["forecast"]
-    assert original["matched_days"] == 2
-    assert compared["matched_days"] == 4
+    assert original["compared_days"] == 2
+    assert compared["compared_days"] == 4
     assert compared["days"][-2:] == original["days"][-2:]
-    assert all(day["predicted_energy_mwh"] is not None for day in compared["days"][:-2])
+    assert all(day["forecast_slot_at"] is not None for day in compared["days"][:-2])
+    assert all(day["compared_intervals"] > 0 for day in compared["days"][-4:-2])
+
+
+def test_retrospective_pre_1530_runs_compete_by_hourly_error_unmarked_before_first_live_day(
+    series_reads: SeriesReads,
+) -> None:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from pyracast.plants.models import LicenceKind, RegimeOrigin, SellerKind
+    from pyracast.plants.regime import InitialRegime, declare_initial_regime
+
+    read = series_reads
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF),
+        local_day(-10),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    # First live day is -1; day -2 is strictly before first_live_day.
+    read.issue(-1)
+    read.meter(-1, 0.0, by_hour=dict.fromkeys(range(7, 18), 20.0))
+    read.meter(-2, 0.0, by_hour=dict.fromkeys(range(7, 18), 20.0))
+
+    retro_0950 = read.retrospective(-2, time(9, 50), power_mw=23.0)
+    read.retrospective(-2, time(12, 50), power_mw=25.0)
+    read.retrospective(-2, time(17, 50), power_mw=20.5)
+
+    [compared] = read.compare(-2, -2)
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == retro_0950.slot_at
+    assert compared["compared_intervals"] == 11
+    assert compared["forecast_error_total_mwh"] == pytest.approx(33.0)
+    assert compared["forecast_error_average_mwh"] == pytest.approx(3.0)
+    assert "forecast_basis" not in compared
+    assert "simulated" not in str(compared).lower()
+    assert "assumed" not in str(compared).lower()
+
+    online = read.forecast(-2)
+    assert online["issue"] is None
+    assert online["retrospective"] is not None
+    assert online["retrospective"]["daylight"]["energy_mwh"] == pytest.approx(23.0 * 11)
+    assert all(
+        row["energy_mwh"] == pytest.approx(23.0) for row in online["retrospective"]["intervals"]
+    )
+
+    export = read.client.get(
+        read.path("performance/export"),
+        {"start_date": local_day(-2).isoformat(), "end_date": local_day(-2).isoformat()},
+    )
+    assert export.status_code == 200
+    wb = load_workbook(BytesIO(export.content))
+    assert wb.sheetnames == ["Days", "Hours"]
+    text = " ".join(
+        str(cell)
+        for sheet in wb.worksheets
+        for row in sheet.iter_rows(values_only=True)
+        for cell in row
+        if cell is not None
+    ).lower()
+    assert "simulated" not in text
+    assert "assumed" not in text

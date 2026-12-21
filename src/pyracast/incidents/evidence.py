@@ -1,3 +1,4 @@
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
@@ -191,6 +192,54 @@ def pinned_incidents(plant_id: int, revision_ids: list[int]) -> tuple[IncidentEv
     if len(revisions) != len(revision_ids):
         raise ValueError("Incident revision evidence is missing or belongs to another plant.")
     return tuple(_evidence(revision) for revision in revisions)
+
+
+def incident_evidence(revision: IncidentRevision) -> IncidentEvidence:
+    return _evidence(revision)
+
+
+def plant_incident_revisions(
+    plant_id: int, known_at: datetime
+) -> dict[int, tuple[IncidentRevision, ...]]:
+    """Every outage revision for `plant_id` recorded by `known_at`, ascending by revision."""
+    rows = (
+        IncidentRevision.objects.filter(incident__plant_id=plant_id, created_at__lte=known_at)
+        .select_related("incident")
+        .order_by("incident_id", "revision")
+    )
+    grouped: dict[int, list[IncidentRevision]] = {}
+    for row in rows:
+        grouped.setdefault(row.incident_id, []).append(row)
+    return {incident_id: tuple(revs) for incident_id, revs in grouped.items()}
+
+
+def _is_retired(revision: IncidentRevision, start: datetime) -> bool:
+    incident = revision.incident
+    return revision.revision == incident.revision and (
+        incident.cancelled_at is not None
+        or (incident.ends_at is not None and incident.ends_at <= start)
+    )
+
+
+def select_incidents_from_revisions(
+    revisions_by_incident: Mapping[int, Sequence[IncidentRevision]],
+    start: datetime,
+    end: datetime,
+    known_at: datetime,
+) -> tuple[IncidentEvidence, ...]:
+    """Same contract as `select_incidents`, evaluated over preloaded plant revisions."""
+    _require_aware_range(start, end, known_at)
+    selected: list[IncidentEvidence] = []
+    for incident_id in sorted(revisions_by_incident):
+        latest: IncidentRevision | None = None
+        for rev in revisions_by_incident[incident_id]:
+            if rev.created_at <= known_at:
+                latest = rev
+        if latest is None or _is_retired(latest, start):
+            continue
+        if _active_within(latest, start, end):
+            selected.append(_evidence(latest))
+    return tuple(selected)
 
 
 def select_incidents(

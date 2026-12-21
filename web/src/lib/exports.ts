@@ -261,7 +261,7 @@ function fileTime(value: string | undefined, timeZone: string): string {
     );
 }
 
-type Basis = Schemas["ForecastBasisOutput"];
+type Basis = Schemas["ForecastDayBasisOutput"];
 
 function workspacePlantFilename(
     plant: PlantRef,

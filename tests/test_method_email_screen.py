@@ -36,7 +36,7 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     zone = ZoneInfo(system.region.timezone)
     for index, expected in enumerate((today, tomorrow)):
         target = expected.target_date
-        selection = chosen_days(plant, target, target, now=now, production=lambda _: None)[target]
+        selection = chosen_days(plant, target, target, now=now)[target]
         assert selection.issue == expected
         assert report["days"][index].get("issue_id") == expected.pk
         assert selection.issue.payloads is not None
@@ -77,9 +77,7 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
         preparation_deadline=second_slot + timedelta(minutes=15),
     )
     prepare_without_wait(second, second.preparation_deadline)
-    selection = chosen_days(plant, TOMORROW, TOMORROW, now=second_slot, production=lambda _: None)[
-        TOMORROW
-    ]
+    selection = chosen_days(plant, TOMORROW, TOMORROW, now=second_slot)[TOMORROW]
     assert selection.issue == later
     assert second.prepared_message is not None
     row = second.prepared_message["report_context"]["days"][1]
@@ -130,7 +128,7 @@ def test_an_update_labelled_after_composition_does_not_replace_the_emails_issue(
     )
     newer = issue(facts, TOMORROW, SLOT + timedelta(minutes=5), 90, delay=timedelta(minutes=1))
     now = SLOT + timedelta(minutes=7)
-    selection = chosen_days(plant, TOMORROW, TOMORROW, now=now, production=lambda _: None)[TOMORROW]
+    selection = chosen_days(plant, TOMORROW, TOMORROW, now=now)[TOMORROW]
     assert selection.issue == newer
     prepare_without_wait(delivery, SLOT + timedelta(minutes=4))
     assert delivery.prepared_message is not None

@@ -40,8 +40,6 @@ def test_viewer_reads_the_same_customer_figures_as_the_workspace_admin(
             viewer_figures = viewer_answer.json()
             admin_figures = admin_answer.json()
             assert validate("PerformanceOutput", viewer_figures) == []
-            assert viewer_figures["plan_comparison"].pop("financial_scenario") is None
-            assert admin_figures["plan_comparison"].pop("financial_scenario") is not None
             assert viewer_figures == admin_figures
         else:
             assert viewer_answer.content == admin_answer.content
@@ -105,37 +103,72 @@ def test_the_performance_read_sends_exactly_its_documented_envelope(
     output, day_output = schemas["PerformanceOutput"], schemas["PerformanceDay"]
 
     assert answer.keys() == output["properties"].keys() == set(output["required"])
-    assert answer["matched_days"] == len(answer["days"]) == 2
-    retired = {"relative_error", "daily_energy_difference_ratio", "daily_bias_mwh"}
+    assert answer["compared_days"] == len(answer["days"]) == 2
+    retired = {
+        "relative_error",
+        "daily_energy_difference_ratio",
+        "daily_bias_mwh",
+        "matched_days",
+        "daily_mae_mwh",
+        "interval_mae_mw",
+        "plan_comparison",
+    }
     assert retired.isdisjoint(answer)
     assert retired.isdisjoint(output["properties"])
     assert {
-        "comparison_interval_minutes",
-        "interval_mae_mw",
-        "matched_intervals",
+        "plan_state",
+        "compared_intervals",
+        "forecast_error_total_mwh",
+        "forecast_error_average_mwh",
+        "plan_error_total_mwh",
+        "plan_error_average_mwh",
+        "lower_error",
     } <= day_output["properties"].keys()
     for day in answer["days"]:
         assert set(day_output["required"]) <= day.keys() <= day_output["properties"].keys()
 
 
-def test_comparison_schema_exposes_interval_scores_and_server_verdicts() -> None:
+def test_comparison_schema_exposes_interval_scores_and_plan_states() -> None:
     schemas = json.loads(
         (Path(__file__).resolve().parents[1] / "web" / "openapi.json").read_text(encoding="utf-8")
     )["components"]["schemas"]
     output = schemas["PerformanceOutput"]["properties"]
     day_output = schemas["PerformanceDay"]["properties"]
-    plan_hour = schemas["PlanComparisonHourOutput"]["properties"]
-    plan_day = schemas["PlanComparisonDayOutput"]["properties"]
-    plan_summary = schemas["PlanComparisonOutput"]["properties"]
+    hour_output = schemas["PerformanceHour"]["properties"]
 
-    assert {"comparison_interval_minutes", "interval_mae_mw", "matched_intervals"} <= output.keys()
     assert {
         "comparison_interval_minutes",
-        "interval_mae_mw",
-        "matched_intervals",
+        "compared_days",
+        "compared_intervals",
+        "plan_state",
+        "all_provisional",
+        "forecast_error_total_mwh",
+        "forecast_error_average_mwh",
+        "plan_error_total_mwh",
+        "plan_error_average_mwh",
+        "lower_error",
+    } <= output.keys()
+    assert {
+        "plan_state",
+        "compared_intervals",
+        "forecast_error_total_mwh",
+        "forecast_error_average_mwh",
+        "plan_error_total_mwh",
+        "plan_error_average_mwh",
+        "lower_error",
     } <= day_output.keys()
-    assert {"plan_error_mwh", "forecast_error_mwh", "closer"} <= plan_hour.keys()
-    assert {"hourly_verdict", "daily_verdict"} <= plan_day.keys()
-    assert {"hourly_verdict", "hourly_total_verdict", "daily_verdict"} <= plan_summary.keys()
-    assert "ComparisonCloserEnum" in schemas
-    assert "ComparisonVerdictOutput" in schemas
+    assert {
+        "actual_energy_mwh",
+        "forecast_energy_mwh",
+        "planned_energy_mwh",
+        "forecast_error_mwh",
+        "plan_error_mwh",
+        "lower_error",
+        "outage",
+        "scored",
+    } <= hour_output.keys()
+    assert "ComparisonSideEnum" in schemas
+    assert "PlanComparisonStateEnum" in schemas
+    assert "ComparisonCloserEnum" not in schemas
+    assert "ComparisonVerdictOutput" not in schemas
+    assert "PlanComparisonOutput" not in schemas

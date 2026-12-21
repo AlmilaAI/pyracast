@@ -1,69 +1,71 @@
 # Forecast and Comparison
 
-Customers read the issued forecast per day in Forecast and score it against measured production in
-Comparison; `src/pyracast/plants/` serves both. They see only the forecast method's issues, never Solcast.
+Customers read issued forecasts in Forecast and score them against measured production in Comparison;
+`src/pyracast/plants/` serves both. They see only the forecast method's issues, never Solcast.
 
 ## Which issue a day shows
-- Each forecast reports capacity, limit, meter point and history window from the displayed issue or
-  version's inputs; Forecast and saved days also carry `latest_usable_production_day` (plain line, or warning
-  notice with the Production import link when the reader can write to a file-upload plant and the day is older
-  than `METER_LAG_DAYS + 3` days), while Comparison and mail keep the existing basis fields unchanged.
-  Retrospective estimates flag later settings. Comparison workbooks name workspace and plant, show capacity
-  and limit in plant units unrounded, and add a row when the plan used another issue or version. Comparison
-  calls out differing settings.
+- Forecast and saved days report capacity, limit, meter point, history window and
+  `latest_usable_production_day` (plain line, or warning notice with the Production import link when the
+  reader can write to a file-upload plant older than `METER_LAG_DAYS + 3` days); retrospective estimates
+  flag later settings.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location) in one read-only snapshot without provider calls.
 - Missing current or future forecasts show ordered prerequisites; layout reasons name the row's start date.
   Customers see measured history counts with the local check date or that history is being gathered. Missing
-  past days keep their ordinary message.
-- For past days Automatic picks the day-ahead issue closest to production (newest wins ties; outage days
-  compare scored-hour sums, else newest). Committed `MethodIssueVersion` rows apply once a day's candidates
-  are coherent; full and unknown-effect outages overlay at read time on every horizon, while `as_issued=true`
-  returns the immutable `MethodIssue` and frozen scenario. Today and later show update state (`Updating`,
-  `Updated`, or failure text); past days show only an as-of toggle when displayed precision changes. Labels
-  name full outages when only full outages apply.
-- Past days retain the last coherent figures during updates. Once settled, refused or exhausted
-  candidates leave the competition. If all leave, the original issues compete. On forward days,
-  failures carry the displayed forecast time. Only scheduled retries include a `Retry-After` header.
+  past days keep their unavailable state.
+- Today and future days keep `live_selection` over all current live options (including intraday and same-day
+  updates) and show update state (`Updating`, `Updated`, or failure text); only scheduled retries send
+  `Retry-After`.
+- Past days (`D < plant today`) in Comparison, Forecast online (`src/pyracast/plants/history.py`), saved days
+  (`src/pyracast/plants/plant_days.py`) and `best_selection` share day-before interval-error selection
+  (`src/pyracast/forecasts/selection.py`, `src/pyracast/plants/issue_choice.py`): only day-before forecasts
+  (slot date `>= D − 1` in plant time, before first daylight) covering every scored interval at the eligible
+  pool's single-day resolution compete, ranked by smallest exact `Decimal` absolute energy error sum (1 Wh
+  precision; newest wins ties; intervals never mix; no fallback to older forecasts when none qualifies, while
+  manual reads keep all offered options).
+- Past plan days (`Europe/Istanbul`, licensed on `D` or covered by an official KGÜP link span on `D`;
+  `src/pyracast/plants/plan_source.py`) select and compare hourly (60 minutes) using only day-before forecasts
+  whose update time and committed version precede 15:30 `Europe/Istanbul` on D−1, with no fallback across
+  15:30 (Comparison reports `no_forecast_before_1530`; Forecast online and saved days stay unavailable).
+  Before the plant's first live day, pre-15:30 retrospective runs compete unmarked on Comparison and Forecast
+  online; saved days stay live-only.
+- Committed `MethodIssueVersion` rows apply once a day's candidates are coherent (except past plan days, which
+  take the latest version committed before 15:30); full and unknown-effect outages overlay at read time on
+  every horizon, while `as_issued=true` returns the immutable `MethodIssue` and frozen scenario. Past days
+  show an as-of toggle only when displayed precision changes.
 - Pinned capacity and outage revisions show in-service stations and panel capacity before full outages, with
   the uninterrupted start date when within coverage (with losses only if every open loss began that day).
-  Unpinned, damaged or mismatched issues omit the line (logging damage). Capacity math preserves digests.
+  Unpinned, damaged or mismatched issues omit the line and log damage.
 - Today and later, [open loss questions](outage-management.md) follow current records; failed checks keep the
-  forecast visible.
-- Past days before the first current-basis live issue show estimates ([retrospective-values.md](retrospective-values.md));
-  basis switches keep recorded replays and frozen plan comparisons intact.
-- Stored-data damage is logged: candidate discovery omits damaged rows; decoding answers 400
+  forecast visible. Stored-data damage is logged: discovery omits damaged rows; decoding answers 400
   `calculation_out_of_range`.
 - Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`; explicit
   `15`/`60` works), fall back from `15` to `60` when absent, and render quarter days with gapless charts,
   overlaid outage bars, open hour-grouped tables and per-quarter CSVs.
 
 ## Comparison
-- Days score their in-force figure from unrounded values, rounded once half away from zero at display
-  (`src/pyracast/plants/compared_hours.py`, `src/pyracast/plants/plan_comparison.py`,
-  `src/pyracast/plants/display_units.py`). Intervals overlapped by a recorded full or unknown-effect outage
-  stay visible (`0` for stops) with `scored=false` and empty differences, excluded from interval MAE, plan
-  verdicts and costs; full-day stops omit daily error, and unknown-effect days report `outage_impact_unknown`
-  while scoring unaffected intervals. Totals, differences, MAEs, sums, verdicts and `Daily comparison` use
-  `summary_decimals`; interval cells and sheets use `hourly_decimals`. Zero rounded margins tie everywhere;
-  daily head-to-head verdicts populate only in automatic mode. Forecast CSVs export the shown view at
-  `hourly_decimals` without trailing zeros. `PerformanceOutput` carries `display_units` so stale figures stay
-  hidden.
-- Comparison follows `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`): a 15-minute plant
-  compares at quarters only when the issue has `"15"` and production has quarters, else at hours (summing
-  quarters via `math.fsum` / 1 Wh grid, never splitting); hourly plants always use hours. Mixed ranges score at
-  hours across cards, list and workbook.
-- Viewers see no money values; workspace administrators and support visits see modelled costs.
-- EPİAŞ First KGÜP compares plants in the market zone with confirmed meter basis and matching plant code
-  against a forecast whose in-force version committed by the cutoff in `src/pyracast/plants/plan_source.py`.
-  Outage days score head-to-head verdicts over scored hours only and omit standalone `plan_error_mwh`. Replay
-  uses link, units, meter code, confirmed basis and latest complete edition available then; later edits leave
-  earlier decisions intact. Uncertain history supplies no official total.
-- Contradicted manual links mask automatic links until revoked; newer complete publications without common
-  evidence block earlier totals; code mismatches show without comparison. Live and historical modes use a
-  submitted plan only when the whole range lacks official hours; automatic and official leave gaps empty.
-- Plan comparison stays hourly on screen (a plain-headed section above the quarter table on 15-minute days,
-  never interleaved) and in Excel (separate `First KGÜP` / `Submitted plan` sheet beside `15-minute
-  comparison`, preserving live/retrospective provenance). Market cutoff, submission and forecast times stay
-  distinct; retrieval times and internal versions stay private.
-- A recorded company plan never changes: repeats succeed, missing costs add once, all else conflicts.
+- `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision `ComparisonResult`
+  for JSON (`PerformanceOutput`) and the two-sheet workbook (`src/pyracast/plants/comparison_workbook.py`).
+  Screens and exports report only interval energy errors (`Toplam`/`Total`, `Ortalama`/`Average`) in the
+  plant's energy unit (`MWh` or `kWh`, never `MW`/`kW` or ×4; no daily error, basis lines or modelled costs);
+  viewer, workspace administrator and support visits see identical read-only figures. `PerformanceQuery`
+  accepts only `start_date`, `end_date` and `forecast_time`.
+- Intervals overlapping a full stop or unknown-effect outage stay visible (`outage=true`, `scored=false`,
+  empty differences) and leave scored sums on live and retrospective ranges; partial unknown-effect days with
+  scored intervals compare normally, while full-day stops report `full_outage`. Default range picks the latest
+  of the last 7 days with `compared_intervals > 0` (even with missing hours), else yesterday; a multi-day
+  range where every day has zero comparisons and the same reason collapses to the range line and one notice.
+- With an official KGÜP link (`src/pyracast/metering/official_schedules.py`) and matching basis and plant
+  code, Automatic and pre-15:30 fixed times pair on common non-outage daylight hours (`plan_state="paired"`),
+  setting `lower_error` strictly on shown rounded values (`src/pyracast/plants/plan_comparison.py`). Fixed
+  times `>= 15:30` score the current version (`plan_state="late"`, `"15:30 sonrası"` / `"After 15:30"` on the
+  KGÜP card row) and omit KGÜP columns from list, hourly table and workbook.
+- Unlicensed 15-minute plants without an official link select and compare at 15 minutes when quarter data and
+  `"15"` payloads exist; mixed ranges display at 60 minutes by aggregating each day's chosen forecast.
+- Phones (`< 1200 px`) show multi-day ranges as error card, coverage line and day list without an active mark;
+  tapping an openable day opens the day view and `"← Günler"` / `"← Days"` restores focus. Desktop
+  (`>= 1200 px`) pairs list and day side-by-side without phone navigation buttons. Workbooks have two sheets
+  (`Days`/`Günler`, `Hours`/`Saatler` or `15 minutes`/`15 dakika`) with full-precision `Decimal` cells,
+  display formats and no comments.
+- Company production plans stay immutable via plan import endpoints; operator/lab day-ahead accuracy reads
+  keep their 12:00 cutoff in `src/pyracast/method_forecasts/as_issued_reads.py`.

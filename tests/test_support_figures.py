@@ -1,5 +1,4 @@
-from datetime import time, timedelta
-from decimal import Decimal
+from datetime import datetime, time, timedelta
 from typing import Any
 
 import pytest
@@ -9,8 +8,8 @@ from django.test import Client
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.incidents.operations import save_incident
-from pyracast.method_forecasts.plan_replay import verified_plan_replays
-from pyracast.plants.models import ProductionObservation
+from pyracast.plants.api import OFFICIAL_PLAN_READ
+from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from pyracast.plants.performance import plant_production_comparison
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
@@ -19,6 +18,8 @@ from tests.support.series_reads import (
     SeriesReads,
     company_plan,
     local_day,
+    official_day,
+    official_mapping,
     plan_day_start,
     retrospective_plan_issue,
 )
@@ -83,49 +84,50 @@ def test_a_visit_sees_the_workspace_administrators_forecast(series_reads: Series
             assert all({"title", "notes"}.isdisjoint(incident) for incident in incidents)
 
 
-def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
+def test_a_visit_administrator_and_viewer_see_the_same_comparison_without_costs(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    plan = company_plan(read, -1, {12: 18, 13: 2, 14: 0}, priced=True)
-    read.issue(-1, issued_at=plan.decision_at, power_mw=10)
-    read.issue(-1, issued_at=plan.decision_at + timedelta(minutes=1), power_mw=20)
+    company_plan(read, -1, {12: 18, 13: 2, 14: 0}, priced=True)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy={12: 18, 13: 2, 14: 0})
+    start = plan_day_start(read, -1)
+    read.issue(-1, issued_at=start - 12 * HOUR, power_mw=10)
+    read.issue(-1, issued_at=start - 11 * HOUR, power_mw=20)
     retrospective_plan_issue(read, -1, time(8, 50), power_mw=10)
     read.meter(-1, energy_mwh=8, by_hour={13: 0})
-    start = plan_day_start(read, -1)
     ProductionObservation.objects.filter(plant=read.plant, starts_at=start + 14 * HOUR).delete()
     operator, _ = verified_admin()
     headers = visit_headers(operator, read)
     day = local_day(-1).isoformat()
-    query = {"start_date": day, "end_date": day, "plan_source": "company", "plan_mode": "live"}
+    query = {"start_date": day, "end_date": day}
     path = read.path("performance")
     operator_answer = answer(operator, path, query, headers)
     administrator = answer(read.client, path, query, {})
     assert operator_answer == administrator
     for body in (administrator, operator_answer):
-        comparison = body["days"][0]["plan_comparison"]
-        assert "source_version" not in comparison
+        assert "plan_comparison" not in body
+        assert "plan_comparison" not in body["days"][0]
+        assert "financial_scenario" not in str(body)
         assert "dispatch-sheet-1" not in str(body)
-        assert {"forecast_hourly_error_sum_mwh", "plan_hourly_error_sum_mwh"} <= body[
-            "plan_comparison"
-        ].keys()
-    hours = administrator["days"][0]["plan_comparison"]["hours"]
-    assert [hour["actual_energy_mwh"] for hour in hours] == [8, 0, None]
-    financial = administrator["plan_comparison"]["financial_scenario"]
-    assert financial["status"] == "available"
-    assert Decimal(financial["savings"]).is_finite()
+        assert body["plan_state"] == "paired"
+        assert body["days"][0]["plan_state"] == "paired"
+        assert body["plan_error_total_mwh"] is not None
+        assert body["forecast_error_total_mwh"] is not None
+    hours = {
+        datetime.fromisoformat(hour["start"]): hour for hour in administrator["days"][0]["hours"]
+    }
+    assert [hours[start + idx * HOUR]["actual_energy_mwh"] for idx in (12, 13, 14)] == [
+        8.0,
+        0.0,
+        None,
+    ]
     member = User.objects.create_user(username="viewer")
     Membership.objects.create(user=member, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
     viewer_client = Client()
     viewer_client.force_login(member)
     viewer = answer(viewer_client, path, query, {})
-    assert "source_version" not in viewer["days"][0]["plan_comparison"]
-    assert "dispatch-sheet-1" not in str(viewer)
-    assert viewer["plan_comparison"]["financial_scenario"] is None
-    for hour in viewer["days"][0]["plan_comparison"]["hours"]:
-        assert all(
-            hour[key] is None for key in ("plan_cost", "pyracast_cost", "savings", "currency")
-        )
+    assert viewer == administrator
     membership = Membership.objects.get(user=read.system.member, tenant=read.system.tenant)
     Membership.objects.filter(pk=membership.pk).update(role=WorkspaceRole.VIEWER)
     after_demotion = plant_production_comparison(
@@ -133,10 +135,9 @@ def test_a_visit_sees_administrator_comparison_costs_and_a_viewer_does_not(
         read.system.tenant.pk,
         read.system.region.pk,
         read.plant.pk,
+        official_plan_read=OFFICIAL_PLAN_READ,
         start_date=local_day(-1),
         end_date=local_day(-1),
-        plan_source="company",
-        plan_mode="live",
-        verify_plan_replays=verified_plan_replays,
     )
-    assert after_demotion["plan_comparison"]["financial_scenario"] is None
+    assert after_demotion.days[0].plan_error_total_mwh is not None
+    assert after_demotion.plan_state == "paired"

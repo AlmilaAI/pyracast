@@ -472,7 +472,6 @@ class PlanLinkWorld:
         response = reader.get(
             self.performance_path(),
             {
-                "plan_source": "first_kgup",
                 "start_date": first.isoformat(),
                 "end_date": last.isoformat(),
             },
@@ -480,10 +479,29 @@ class PlanLinkWorld:
         )
         self.clock.at(moment)
         assert response.status_code == 200, response.content
-        return {
-            date.fromisoformat(day["date"]): day["plan_comparison"]
-            for day in response.json()["days"]
-        }
+        result: dict[date, dict[str, Any] | None] = {}
+        for day in response.json()["days"]:
+            day_date = date.fromisoformat(day["date"])
+            noon = next(
+                (
+                    row
+                    for row in day["hours"]
+                    if datetime.fromisoformat(row["start"]).astimezone(MARKET_ZONE).hour == 12
+                ),
+                None,
+            )
+            if noon is None or noon["planned_energy_mwh"] is None:
+                result[day_date] = None
+            else:
+                planned = noon["planned_energy_mwh"]
+                actual = noon["actual_energy_mwh"]
+                result[day_date] = {
+                    "planned_energy_mwh": planned,
+                    "actual_energy_mwh": actual,
+                    "plan_error_mwh": (planned - actual) if actual is not None else None,
+                    "measurement_basis_matches": True,
+                }
+        return result
 
     def plan_differences(
         self,
@@ -503,7 +521,6 @@ class PlanLinkWorld:
         response = _signed_in(member).get(
             self.performance_path("performance/export"),
             {
-                "plan_mode": "automatic",
                 "start_date": FIRST_DAY.isoformat(),
                 "end_date": LAST_DAY.isoformat(),
             },
@@ -512,18 +529,33 @@ class PlanLinkWorld:
         self.clock.at(moment)
         assert response.status_code == 200, response.content
         workbook = load_workbook(BytesIO(response.content))
-        plan, difference = "Plant plan (KGÜP), MWh", "Plan \u2212 actual (MWh)"
-        noon = {
-            row["Start"].date(): (row[plan], row[difference])
-            for row in _sheet_rows(workbook["Hourly comparison"])
-            if row["Start"].time() == time(12)
-        }
-        return {
-            _day_of(row["Date"]): WorkbookPlanDay(
-                row[plan], row[difference], noon.get(_day_of(row["Date"]))
-            )
-            for row in _sheet_rows(workbook["Daily comparison"])
-        }
+        try:
+            hours_rows = _sheet_rows(workbook["Hours"])
+            noon: dict[date, tuple[float | None, float | None]] = {}
+            for row in hours_rows:
+                start = row.get("Start")
+                if isinstance(start, datetime) and start.time() == time(12):
+                    planned = row.get("KGÜP (MWh)")
+                    actual = row.get("Actual (MWh)")
+                    if planned is not None:
+                        diff = (float(planned) - float(actual)) if actual is not None else None
+                        noon[start.date()] = (float(planned), diff)
+            days_sheet = workbook["Days"]
+            all_rows = list(days_sheet.iter_rows(values_only=True))
+            header_idx = next(idx for idx, row in enumerate(all_rows) if row and row[0] == "Date")
+            day_dates = [
+                _day_of(row[0]) for row in all_rows[header_idx + 1 :] if row and row[0] is not None
+            ]
+            return {
+                day: (
+                    WorkbookPlanDay(noon[day][0], noon[day][1], noon[day])
+                    if day in noon
+                    else WorkbookPlanDay(None, None, None)
+                )
+                for day in day_dates
+            }
+        finally:
+            workbook.close()
 
     def other_workspace_plant(self, code: str) -> Plant:
         other = second_workspace(self.system)

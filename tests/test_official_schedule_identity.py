@@ -1873,7 +1873,7 @@ def test_stale_permit_cannot_record_contradiction_from_cached_catalogues(
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_contradicted_manual_link_hides_official_plan_and_keeps_whole_range_company_fallback(
+def test_contradicted_manual_link_hides_official_plan_and_never_falls_back_to_company(
     monkeypatch: pytest.MonkeyPatch, role: str, language: str
 ) -> None:
     read, viewer = _comparison_plant(monkeypatch)
@@ -1885,83 +1885,25 @@ def test_contradicted_manual_link_hides_official_plan_and_keeps_whole_range_comp
     headers = {"Accept-Language": language}
     dates = {"start_date": d1.isoformat(), "end_date": d1.isoformat()}
 
-    for mode in ("live", "historical"):
-        response = client.get(
-            read.path("performance"), dates | {"plan_mode": mode}, headers=headers
-        )
-        assert response.status_code == 200, response.content
-        body = response.json()
-        assert body["plan_comparison"]["source"] == "company"
-        [day] = body["days"]
-        assert day["measured_energy_mwh"] == 192.0
-        assert day["plan_comparison"]["source"] == "company"
-        [noon] = [
-            row
-            for row in day["plan_comparison"]["hours"]
-            if datetime.fromisoformat(row["start"]).astimezone(TIMEZONE).hour == 12
-        ]
-        assert noon["planned_energy_mwh"] == 41.0
-        if role == "viewer":
-            assert (
-                noon["plan_cost"],
-                noon["pyracast_cost"],
-                noon["savings"],
-                noon["currency"],
-            ) == (
-                None,
-                None,
-                None,
-                None,
-            )
-        elif mode == "live":
-            assert noon["plan_cost"] is not None
-            assert noon["currency"] == "TRY"
+    answer = client.get(read.path("performance"), dates, headers=headers)
+    assert answer.status_code == 200, answer.content
+    body = answer.json()
+    assert body["plan_state"] in ("none", "missing")
+    [day] = body["days"]
+    assert day["plan_state"] in ("none", "missing")
+    assert all(row["planned_energy_mwh"] is None for row in day["hours"])
+    assert "41" not in str(body)
+    assert "29" not in str(body)
 
-    export = client.get(
-        read.path("performance/export"), dates | {"plan_mode": "live"}, headers=headers
-    )
+    export = client.get(read.path("performance/export"), dates, headers=headers)
     assert export.status_code == 200, export.content
-    expected_title = "Bildirilen plan" if language == "tr" else "Submitted plan"
-    expected_heading = "Santral plan\u0131 (MWh)" if language == "tr" else "Plant plan (MWh)"
-    official_title = "\u0130lk KGÜP" if language == "tr" else "First KGÜP"
-    workbook = load_workbook(BytesIO(export.content))
+    wb = load_workbook(BytesIO(export.content))
     try:
-        assert expected_title in workbook.sheetnames
-        assert official_title not in workbook.sheetnames
-        sheet = workbook[expected_title]
-        assert sheet["B1"].value == expected_heading
-        rows = list(sheet.values)[1:]
-        assert any(row[1] == 41 for row in rows)
+        assert len(wb.worksheets) == 2
     finally:
-        workbook.close()
+        wb.close()
     assert not _workbook_contains_number(export.content, 29.0)
-
-    for query in (
-        dates | {"plan_mode": "live", "plan_source": "first_kgup"},
-        dates | {"plan_mode": "historical", "plan_source": "first_kgup"},
-        dates | {"plan_mode": "automatic"},
-    ):
-        answer = client.get(read.path("performance"), query, headers=headers)
-        assert answer.status_code == 200, answer.content
-        body = answer.json()
-        assert body["plan_comparison"]["availability"] == "missing_plan"
-        [day] = body["days"]
-        assert day["plan_comparison"] is None
-        assert day["measured_energy_mwh"] == 192.0
-
-        blank_export = client.get(read.path("performance/export"), query, headers=headers)
-        assert blank_export.status_code == 200, blank_export.content
-        wb = load_workbook(BytesIO(blank_export.content))
-        try:
-            assert official_title not in wb.sheetnames
-            assert expected_title not in wb.sheetnames
-            daily_headers = [cell.value for cell in wb.worksheets[0][1]]
-            assert "Plant plan (KGÜP), MWh" not in daily_headers
-            assert "Santral plan\u0131 (KGÜP), MWh" not in daily_headers
-        finally:
-            wb.close()
-        assert not _workbook_contains_number(blank_export.content, 29.0)
-        assert not _workbook_contains_number(blank_export.content, 41.0)
+    assert not _workbook_contains_number(export.content, 41.0)
 
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
@@ -1984,36 +1926,30 @@ def test_contradicted_manual_link_blanks_only_contradicted_day_in_mixed_range(
     client = _client_for(read, viewer, role)
     dates = {"start_date": d0.isoformat(), "end_date": d1.isoformat()}
 
-    for mode in ("live", "historical"):
-        response = client.get(
-            read.path("performance"),
-            dates | {"plan_mode": mode},
-            headers={"Accept-Language": "en"},
-        )
-        assert response.status_code == 200, response.content
-        body = response.json()
-        assert body["plan_comparison"]["source"] == "first_kgup"
-        by_date = {date.fromisoformat(day["date"]): day for day in body["days"]}
-        assert by_date[d0]["plan_comparison"] is not None
-        assert by_date[d0]["plan_comparison"]["planned_energy_mwh"] == 23.0
-        assert by_date[d1]["plan_comparison"] is None
+    response = client.get(read.path("performance"), dates, headers={"Accept-Language": "en"})
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert body["plan_state"] == "paired"
+    by_date = {date.fromisoformat(day["date"]): day for day in body["days"]}
+    assert by_date[d0]["plan_state"] == "paired"
+    assert any(h["planned_energy_mwh"] == 23.0 for h in by_date[d0]["hours"])
+    assert by_date[d1]["plan_state"] == "missing"
+    assert all(h["planned_energy_mwh"] is None for h in by_date[d1]["hours"])
 
-    export = client.get(
-        read.path("performance/export"),
-        dates | {"plan_mode": "live"},
-        headers={"Accept-Language": "en"},
-    )
+    export = client.get(read.path("performance/export"), dates, headers={"Accept-Language": "en"})
     assert export.status_code == 200, export.content
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert "First KGÜP" in wb.sheetnames
-        assert "Submitted plan" not in wb.sheetnames
-        first_kgup_days = {
+        assert wb.sheetnames == ["Days", "Hours"]
+        hours_sheet = wb["Hours"]
+        headers = [str(c.value or "") for c in hours_sheet[1]]
+        kgup_col = headers.index("KGÜP (MWh)")
+        kgup_days = {
             row[0].date()
-            for row in list(wb["First KGÜP"].values)[1:]
-            if isinstance(row[0], datetime)
+            for row in hours_sheet.iter_rows(min_row=2, values_only=True)
+            if isinstance(row[0], datetime) and row[kgup_col] is not None
         }
-        assert first_kgup_days == {d0}
+        assert kgup_days == {d0}
     finally:
         wb.close()
     assert not _workbook_contains_number(export.content, 29.0)
@@ -2045,60 +1981,36 @@ def test_contradicted_manual_link_without_company_plan_is_blank_across_api_workb
     for role in ("admin", "viewer"):
         client = _client_for(read, viewer, role)
         single = {"start_date": d1.isoformat(), "end_date": d1.isoformat()}
-        for mode in ("live", "automatic"):
-            answer = client.get(
-                read.path("performance"),
-                single | {"plan_mode": mode},
-                headers={"Accept-Language": "en"},
-            )
-            assert answer.status_code == 200, answer.content
-            [day] = answer.json()["days"]
-            assert day["plan_comparison"] is None
-            assert day["measured_energy_mwh"] == 192.0
+        answer = client.get(read.path("performance"), single, headers={"Accept-Language": "en"})
+        assert answer.status_code == 200, answer.content
+        [day] = answer.json()["days"]
+        assert day["plan_state"] in ("none", "missing")
+        assert all(h["planned_energy_mwh"] is None for h in day["hours"])
 
-        auto_blank = client.get(
+        blank_export = client.get(
+            read.path("performance/export"), single, headers={"Accept-Language": "en"}
+        )
+        assert blank_export.status_code == 200
+        assert not _workbook_contains_number(blank_export.content, 29.0)
+
+        mixed_export = client.get(
             read.path("performance/export"),
-            single | {"plan_mode": "automatic"},
+            {"start_date": d0.isoformat(), "end_date": d1.isoformat()},
             headers={"Accept-Language": "en"},
         )
-        assert auto_blank.status_code == 200
-        wb = load_workbook(BytesIO(auto_blank.content))
+        assert mixed_export.status_code == 200
+        wb = load_workbook(BytesIO(mixed_export.content))
         try:
-            assert "Plant plan (KGÜP), MWh" not in [
-                cell.value for cell in wb["Daily comparison"][1]
-            ]
-        finally:
-            wb.close()
-
-        live_blank = client.get(
-            read.path("performance/export"),
-            single | {"plan_mode": "live"},
-            headers={"Accept-Language": "en"},
-        )
-        assert live_blank.status_code == 200
-        wb = load_workbook(BytesIO(live_blank.content))
-        try:
-            assert "First KGÜP" not in wb.sheetnames
-        finally:
-            wb.close()
-
-        mixed_auto = client.get(
-            read.path("performance/export"),
-            {"start_date": d0.isoformat(), "end_date": d1.isoformat(), "plan_mode": "automatic"},
-            headers={"Accept-Language": "en"},
-        )
-        assert mixed_auto.status_code == 200
-        wb = load_workbook(BytesIO(mixed_auto.content))
-        try:
-            daily = wb["Daily comparison"]
-            headers = [cell.value for cell in daily[1]]
-            plan_index = headers.index("Plant plan (KGÜP), MWh")
-            by_day = {
-                (row[0].date() if isinstance(row[0], datetime) else row[0]): row[plan_index]
-                for row in list(daily.values)[1:]
+            hours_sheet = wb["Hours"]
+            headers = [str(c.value or "") for c in hours_sheet[1]]
+            kgup_col = headers.index("KGÜP (MWh)")
+            noon_by_day = {
+                row[0].date(): row[kgup_col]
+                for row in hours_sheet.iter_rows(min_row=2, values_only=True)
+                if isinstance(row[0], datetime) and row[0].hour == 12
             }
-            assert by_day[d0] == 23
-            assert by_day[d1] is None
+            assert noon_by_day[d0] == 23
+            assert noon_by_day[d1] is None
         finally:
             wb.close()
 
@@ -2192,14 +2104,18 @@ def test_uncontradicted_manual_link_with_mismatched_plant_code_keeps_plan_withou
     world.look_up()
 
     planned = float(planned_noon(FIRST_DAY))
+    stored_hours = official_schedule_hours(
+        world.plant,
+        market_time(FIRST_DAY, 0),
+        market_time(FIRST_DAY, 0) + timedelta(days=1),
+        known_by=NOW,
+    )
+    noon_stored = next(h for h in stored_hours if h.interval_start == market_time(FIRST_DAY, 12))
+    assert float(noon_stored.planned_mwh) == planned
+    assert noon_stored.matches_meter is False
     for member in (world.system.member, world.viewer):
-        kept = world.comparison(member, first=FIRST_DAY, last=FIRST_DAY)[FIRST_DAY]
-        assert kept is not None
-        assert (kept["planned_energy_mwh"], kept["measurement_basis_matches"]) == (planned, False)
-        assert kept["plan_error_mwh"] is None
-        assert world.workbook_plans(member)[FIRST_DAY] == WorkbookPlanDay(
-            planned, None, (planned, None)
-        )
+        assert world.comparison(member, first=FIRST_DAY, last=FIRST_DAY)[FIRST_DAY] is None
+        assert world.workbook_plans(member)[FIRST_DAY] == WorkbookPlanDay(None, None, None)
 
 
 def test_manual_save_and_collection_follow_dated_plant_catalogue_reassignment(
@@ -2509,63 +2425,32 @@ def test_withheld_plan_uses_company_only_for_wholly_unavailable_ranges_in_api_an
         assert receipt is not None
         assert receipt.outcome == ("coherent" if day == first else "withheld")
     headers = {"Accept-Language": language}
-    for mode in ("live", "historical", "automatic"):
-        if mode == "historical":
-            submitted = "Plan simülasyonu" if language == "tr" else "Plan simulation"
-            official = "İlk KGÜP simülasyonu" if language == "tr" else "First KGÜP simulation"
+    for mixed in (True, False):
+        query = {
+            "start_date": (first if mixed else last).isoformat(),
+            "end_date": last.isoformat(),
+        }
+        response = client.get(read.path("performance"), query, headers=headers)
+        assert response.status_code == 200, response.content
+        body = response.json()
+        by_day = {day["date"]: day for day in body["days"]}
+        assert all(h["planned_energy_mwh"] is None for h in by_day[last.isoformat()]["hours"])
+        if mixed:
+            assert any(h["planned_energy_mwh"] == 23.0 for h in by_day[first.isoformat()]["hours"])
         else:
-            submitted = "Bildirilen plan" if language == "tr" else "Submitted plan"
-            official = "İlk KGÜP" if language == "tr" else "First KGÜP"
-        for mixed, explicit in ((True, False), (False, False), (False, True)):
-            if explicit and mode == "automatic":
-                continue
-            query = {
-                "start_date": (first if mixed else last).isoformat(),
-                "end_date": last.isoformat(),
-                "plan_mode": mode,
-            }
-            if explicit:
-                query["plan_source"] = "first_kgup"
-            response = client.get(read.path("performance"), query, headers=headers)
-            assert response.status_code == 200, response.content
-            body = response.json()
-            plans = {day["date"]: day["plan_comparison"] for day in body["days"]}
-            company = not mixed and not explicit and mode != "automatic"
-            if company:
-                assert plans[last.isoformat()]["source"] == "company"
-            else:
-                assert plans[last.isoformat()] is None
+            assert body["plan_state"] in ("none", "missing")
+        export = client.get(read.path("performance/export"), query, headers=headers)
+        assert export.status_code == 200, export.content
+        with closing(load_workbook(BytesIO(export.content))) as workbook:
+            assert len(workbook.worksheets) == 2
             if mixed:
-                assert plans[first.isoformat()]["planned_energy_mwh"] == 23
-            if not company and not mixed:
-                assert body["plan_comparison"]["availability"] == "missing_plan"
-            export = client.get(read.path("performance/export"), query, headers=headers)
-            assert export.status_code == 200, export.content
-            with closing(load_workbook(BytesIO(export.content))) as workbook:
-                assert (official in workbook.sheetnames) == (mixed and mode != "automatic")
-                assert (submitted in workbook.sheetnames) == company
-                if mixed and mode == "automatic":
-                    daily, hourly, basis = workbook.worksheets
-                    assert "ForecastBasis" in basis.tables
-                    assert {workbook_date(row[0]): row[3] for row in list(daily.values)[1:]} == {
-                        first: 23,
-                        last: None,
-                    }
-                    assert {
-                        workbook_date(row[0])
-                        for row in list(hourly.values)[1:]
-                        if row[4] is not None
-                    } == {first}
-                elif mixed:
-                    assert {
-                        workbook_date(row[0])
-                        for row in list(workbook[official].values)[1:]
-                        if isinstance(row[0], datetime)
-                    } == {first}
-                if company:
-                    assert any(row[1] == 41 for row in workbook[submitted].values)
-                    if role == "viewer":
-                        assert workbook[submitted].max_column == 7
-            for value in (29.0, 58.0):
-                assert not _workbook_contains_number(export.content, value)
-            assert _workbook_contains_number(export.content, 41.0) == company
+                _daily, hourly = workbook.worksheets
+                h_headers = [str(c.value or "") for c in hourly[1]]
+                kgup_col = h_headers.index("KGÜP (MWh)")
+                assert {
+                    workbook_date(row[0])
+                    for row in list(hourly.values)[1:]
+                    if row[kgup_col] is not None
+                } == {first}
+        for value in (29.0, 58.0, 41.0):
+            assert not _workbook_contains_number(export.content, value)

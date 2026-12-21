@@ -15,7 +15,7 @@ def test_comparison_issued_and_unavailable_days_match_the_schema(series_reads: S
     response = series_reads.read(
         "performance", start_date=local_day(-2).isoformat(), end_date=local_day(-1).isoformat()
     )
-    assert response["matched_days"] == 1
+    assert response["compared_days"] == 1
     assert validate("PerformanceOutput", response) == []
 
 
@@ -26,10 +26,12 @@ def test_the_comparison_schema_types_reasons_without_exposing_selection_rules() 
     assert set(reasons) == {
         "forecast_not_available",
         "no_forecast_at_time",
+        "no_forecast_before_1530",
         "invalid_forecast_data",
         "incomplete_or_invalid_day",
         "production_not_in_yet",
         "outage_impact_unknown",
+        "full_outage",
     }
     assert "rule" not in day
 

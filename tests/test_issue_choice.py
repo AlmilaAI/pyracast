@@ -97,7 +97,7 @@ def test_forecast_choices_follow_issued_options_for_every_plant(
     automatic = read.forecast(-1)
     selection(automatic, "auto", "closest_to_production", older, *options)
     selection(
-        read.forecast(-1, selection_mode="best"), "best", "closest_to_production", early, *options
+        read.forecast(-1, selection_mode="best"), "best", "closest_to_production", older, *options
     )
     manual = read.forecast(-1, forecast_id=newer.pk)
     selection(manual, "manual", None, newer, *options)
@@ -110,8 +110,13 @@ def test_forecast_choices_follow_issued_options_for_every_plant(
     default = read.read("performance", start_date=day, end_date=day)
     timed = read.read("performance", start_date=day, end_date=day, forecast_time="09:50")
     assert default["forecast_times"] == timed["forecast_times"] == ["09:50", "08:50"]
-    assert default["days"][0]["issue"] == automatic["issue"]
-    assert timed["days"][0]["issue"] == manual["issue"]
+    assert datetime.fromisoformat(default["days"][0]["forecast_slot_at"]) == datetime.fromisoformat(
+        automatic["issue"]["slot_at"]
+    )
+    assert datetime.fromisoformat(timed["days"][0]["forecast_slot_at"]) == datetime.fromisoformat(
+        manual["issue"]["slot_at"]
+    )
+    assert "issue" not in default["days"][0]
     assert "rule" not in default["days"][0]
     assert timed["forecast_time"] == "09:50"
 
@@ -140,7 +145,9 @@ def test_past_options_observe_the_stored_cutoff(series_reads: SeriesReads) -> No
     selection(auto, "auto", "closest_to_production", same_day, *available)
     selection(best, "best", "closest_to_production", same_day, *available)
     assert days_by_date(read)[local_day(-1).isoformat()]["issue"] == auto["issue"]
-    assert read.compare(-1, -1)[0]["issue"] == best["issue"]
+    assert datetime.fromisoformat(read.compare(-1, -1)[0]["forecast_slot_at"]) == (
+        datetime.fromisoformat(best["issue"]["slot_at"])
+    )
     for issue in late:
         assert_refused(read, -1, issue.pk)
     read.system.region.timezone = "America/Los_Angeles"
@@ -208,8 +215,125 @@ def test_automatic_uses_the_latest_option_without_day_ahead_forecasts(
     read = series_reads
     read.meter(-1, 20)
     close = read.issue(-1, issued_at=local_time(-3, 8, 50), power_mw=20)
+    # A D-2 update slot delayed onto D-1 still belongs to D-2 and is ineligible.
+    delayed_d2 = read.issue(
+        -1, slot_at=local_time(-3, 23, 50), issued_at=local_time(-2, 8, 50), power_mw=20
+    )
     newest = read.issue(-1, issued_at=local_time(-3, 9, 50), power_mw=40)
-    selection(read.forecast(-1), "auto", "latest", newest, newest, close)
+
+    auto = read.forecast(-1)
+    assert auto["issue"] is None
+    assert auto["result"] is None
+    assert auto["unavailable_reason"] == "forecast_unavailable"
+    assert auto["selection"]["forecast_id"] is None
+    assert [opt["forecast_id"] for opt in auto["selection"]["options"]] == [
+        delayed_d2.pk,
+        newest.pk,
+        close.pk,
+    ]
+    best = read.forecast(-1, selection_mode="best")
+    assert best["issue"] is None
+    assert best["selection"]["forecast_id"] is None
+    saved = days_by_date(read)[local_day(-1).isoformat()]
+    assert saved["freshness"] == "missing"
+    assert saved["issue"] is None
+    [comp] = read.compare(-1, -1)
+    assert comp["forecast_slot_at"] is None
+    assert comp["compared_intervals"] == 0
+    assert comp["reason"] == "forecast_not_available"
+    # Explicit manual reads still serve any offered option including D-2.
+    selection(
+        read.forecast(-1, forecast_id=newest.pk), "manual", None, newest, delayed_d2, newest, close
+    )
+
+    # A D-1 slot even before D-1 sunrise is eligible and wins across all three readers.
+    early_d1 = read.issue(-1, issued_at=local_time(-2, 5, 0), power_mw=21)
+    assert read.forecast(-1)["selection"]["forecast_id"] == early_d1.pk
+    assert read.forecast(-1, selection_mode="best")["selection"]["forecast_id"] == early_d1.pk
+    assert datetime.fromisoformat(read.compare(-1, -1)[0]["forecast_slot_at"]) == early_d1.slot_at
+    assert datetime.fromisoformat(
+        days_by_date(read)[local_day(-1).isoformat()]["issue"]["slot_at"]
+    ) == (early_d1.slot_at)
+
+
+def test_quarter_plant_uses_eligible_day_ahead_candidates_for_selection_resolution(
+    series_reads: SeriesReads,
+) -> None:
+    from copy import deepcopy
+    from decimal import Decimal
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.plants.models import ProductionObservation
+
+    read = series_reads
+    read.plant.forecast_interval_minutes = 15
+    read.plant.save(update_fields=("forecast_interval_minutes",))
+    config = read.plant.current_configuration
+    assert config is not None
+    day = local_day(-1)
+    day_start, _ = local_day_bounds(day, config.timezone)
+    quarter = timedelta(minutes=15)
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=read.plant,
+            configuration=config,
+            measurement_basis=config.measurement_basis,
+            code_run=config.code_run,
+            starts_at=day_start + idx * quarter,
+            ends_at=day_start + (idx + 1) * quarter,
+            energy_mwh=Decimal("5.000000") if 7 <= (idx // 4) < 18 else Decimal("0.000000"),
+            quality="valid",
+            source="meter",
+            recorded_by=read.system.member,
+        )
+        for idx in range(96)
+    )
+
+    # Older D-2 issue carries a "15" payload; eligible D-1 issue carries ONLY a "60" payload.
+    d2_quarter = read.issue(-1, issued_at=local_time(-3, 9, 50), power_mw=20.0)
+    assert d2_quarter.payloads is not None
+    hourly_d2 = deepcopy(d2_quarter.payloads["60"])
+    q_payload = deepcopy(hourly_d2)
+    q_payload["resolution_minutes"] = 15
+    q_payload["intervals"] = [
+        {
+            "start": (day_start + idx * quarter).isoformat(),
+            "end": (day_start + (idx + 1) * quarter).isoformat(),
+            "mean_power_mw": 20.0 if 7 <= (idx // 4) < 18 else 0.0,
+            "energy_mwh": 5.0 if 7 <= (idx // 4) < 18 else 0.0,
+            "partial_energy_mwh": 5.0 if 7 <= (idx // 4) < 18 else 0.0,
+            "coverage_fraction": 1.0,
+            "complete": True,
+            "quality_flags": [],
+        }
+        for idx in range(96)
+    ]
+    stored_again(
+        d2_quarter,
+        payloads={"15": q_payload, "60": hourly_d2},
+        outage_scenarios={"15": None, "60": None},
+    )
+
+    d1_hourly = read.issue(-1, issued_at=local_time(-2, 9, 50), power_mw=21.0)
+    assert d1_hourly.payloads is not None
+    stored_again(
+        d1_hourly,
+        payloads={"60": deepcopy(d1_hourly.payloads["60"])},
+        outage_scenarios={"60": None},
+    )
+
+    # Resolution must inspect only the eligible D-1 pool -> 60m, picking d1_hourly everywhere.
+    comp = read.read("performance", start_date=day.isoformat(), end_date=day.isoformat())
+    assert comp["comparison_interval_minutes"] == 60
+    [comp_day] = comp["days"]
+    assert comp_day["reason"] is None
+    assert comp_day["compared_intervals"] == 11
+    assert datetime.fromisoformat(comp_day["forecast_slot_at"]) == d1_hourly.slot_at
+
+    online = read.forecast(-1, resolution=15)
+    assert online["selection"]["forecast_id"] == d1_hourly.pk
+    saved = days_by_date(read)[day.isoformat()]
+    assert datetime.fromisoformat(saved["issue"]["slot_at"]) == d1_hourly.slot_at
 
 
 def test_best_uses_the_newest_eligible_issue_without_a_meter_total(
@@ -338,10 +462,10 @@ def test_comparison_omits_a_damaged_issue_before_an_available_day(
 
     missing, matched = read.compare(-2, -1)
 
-    assert missing["issue"] is None
+    assert missing["forecast_slot_at"] is None
     assert missing["reason"] == "forecast_not_available"
-    assert matched["status"] == "matched"
-    assert matched["issue"]["issued_at"] == issue_time(good)
+    assert matched["reason"] is None
+    assert datetime.fromisoformat(matched["forecast_slot_at"]) == good.slot_at
     assert caplog.text.count(f"step=options record=method_issue:{damaged.pk} ") == 1
 
 
@@ -365,11 +489,16 @@ def test_comparison_omits_a_damaged_issue_between_available_days(
     selection(first_forecast, "auto", "latest", first, first)
     selection(last_forecast, "auto", "latest", last, last)
     assert missing_forecast["issue"] is None
-    assert missing_day["issue"] is None
+    assert missing_day["forecast_slot_at"] is None
     assert missing_day["reason"] == "forecast_not_available"
-    assert first_day["status"] == last_day["status"] == "matched"
-    assert first_day["issue"] == first_forecast["issue"]
-    assert last_day["issue"] == last_forecast["issue"]
+    assert first_day["reason"] is None
+    assert last_day["reason"] is None
+    assert datetime.fromisoformat(first_day["forecast_slot_at"]) == datetime.fromisoformat(
+        first_forecast["issue"]["slot_at"]
+    )
+    assert datetime.fromisoformat(last_day["forecast_slot_at"]) == datetime.fromisoformat(
+        last_forecast["issue"]["slot_at"]
+    )
     assert caplog.text.count(f"step=options record=method_issue:{damaged.pk} ") == 2
 
 
@@ -377,24 +506,35 @@ def test_unreadable_intervals_on_the_pick_do_not_fall_back(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
     read = series_reads
-    read.issue(-1, issued_at=local_time(-2, 8, 50))
+    good = read.issue(-1, issued_at=local_time(-2, 8, 50))
     damaged = read.issue(-1, issued_at=local_time(-2, 9, 50), damage=True)
-    read.meter(-1)
+    # Without actuals, automatic picks newest (damaged) and does not fall back to the older issue.
     refusal = forecast_query(read, -1, resolution_minutes=60)
     assert refusal.status_code == 400
     assert refusal.json()["code"] == "calculation_out_of_range"
     day = days_by_date(read)[local_day(-1).isoformat()]
     assert day["unavailable_reason"] == "calculation_out_of_range"
     assert day["issue"] is None
-    assert read.compare(-1, -1)[0]["reason"] == "invalid_forecast_data"
     assert f"method_issue:{damaged.pk}" in caplog.text
+
+    # Once metered, the damaged candidate has unusable intervals so the sound sibling competes;
+    # a day with only a damaged candidate returns invalid_forecast_data instead of falling back.
+    read.meter(-1)
+    assert read.forecast(-1)["selection"]["forecast_id"] == good.pk
+    manual_refusal = forecast_query(read, -1, forecast_id=damaged.pk, resolution_minutes=60)
+    assert manual_refusal.status_code == 400
+    assert manual_refusal.json()["code"] == "calculation_out_of_range"
+
+    read.meter(-2)
+    read.issue(-2, issued_at=local_time(-3, 9, 50), damage=True)
+    assert read.compare(-2, -2)[0]["reason"] == "invalid_forecast_data"
 
 
 def test_comparison_uses_the_estimate_before_the_first_live_issue(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
-    read.retrospective(-2, time(9, 50))
+    retro = read.retrospective(-2, time(9, 50))
     retrospective = read.retrospective(-1, time(9, 50))
     live = read.issue(-1, issued_at=local_time(-2, 8, 50))
     read.meter(-2)
@@ -402,8 +542,261 @@ def test_comparison_uses_the_estimate_before_the_first_live_issue(
     assert_refused(read, -1, retrospective.pk)
     empty = read.forecast(-2)
     assert empty["issue"] is empty["selection"] is None
+    assert empty["retrospective"] is not None
     estimate, scored = read.compare(-2, -1)
-    assert estimate["issue"] is None
-    assert estimate["status"] == "matched"
-    assert scored["issue"]["issued_at"] == issue_time(live)
+    assert estimate["reason"] is None
+    assert datetime.fromisoformat(estimate["forecast_slot_at"]) == retro.slot_at
+    assert scored["reason"] is None
+    assert datetime.fromisoformat(scored["forecast_slot_at"]) == live.slot_at
     selection(read.forecast(-1), "auto", "latest", live, live)
+
+
+def test_forecast_saved_days_and_comparison_parity_across_plan_and_mixed_quarter_range(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from copy import deepcopy
+    from decimal import Decimal
+
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.plants.models import (
+        LicenceKind,
+        MeasurementBasis,
+        ProductionObservation,
+        RegimeOrigin,
+        SellerKind,
+    )
+    from pyracast.plants.regime import InitialRegime, declare_initial_regime
+    from tests.support.series_reads import official_mapping
+
+    read = series_reads
+    zone = ZoneInfo(read.system.region.timezone)
+    daylight = dict.fromkeys(range(7, 18), 20.0)
+
+    # (a) Plan day: 09:50 has worse day total (+2) but better hourly L1 (2) than 12:50 (day total 0,
+    # hourly L1 10), while 17:50 (hourly L1 0) is after 15:30 -> Comparison, Forecast online & saved
+    # days all pick 09:50.
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF),
+        local_day(-10),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.meter(-1, 0.0, by_hour=daylight)
+    slot_0950 = local_time(-2, 9, 50)
+    issue_0950 = read.issue(
+        -1, issued_at=slot_0950, power_mw=0.0, by_hour=daylight | {10: 21.0, 11: 21.0}
+    )
+    read.issue(
+        -1,
+        issued_at=local_time(-2, 12, 50),
+        power_mw=0.0,
+        by_hour=daylight | {10: 25.0, 11: 15.0},
+    )
+    read.issue(-1, issued_at=local_time(-2, 17, 50), power_mw=0.0, by_hour=daylight)
+
+    [comp_a] = read.compare(-1, -1)
+    online_a = read.forecast(-1)
+    saved_a = days_by_date(read)[local_day(-1).isoformat()]
+    assert datetime.fromisoformat(comp_a["forecast_slot_at"]) == slot_0950
+    assert online_a["selection"]["forecast_id"] == issue_0950.pk
+    assert datetime.fromisoformat(saved_a["issue"]["slot_at"]) == slot_0950
+
+    # Today and tomorrow on the same licensed + linked plant keep live_selection over
+    # post-15:30 and intraday updates on Forecast online and saved days.
+    read.issue(0, issued_at=local_time(-1, 9, 50), power_mw=10.0)
+    today_post_1530 = read.issue(0, issued_at=local_time(-1, 17, 50), power_mw=15.0)
+    today_intraday = read.issue(0, issued_at=local_time(0, 8, 50), power_mw=18.0)
+    read.issue(1, issued_at=local_time(-1, 9, 50), power_mw=11.0)
+    tomorrow_post_1530 = read.issue(1, issued_at=local_time(0, 11, 50), power_mw=16.0)
+
+    today_online = read.forecast(0)
+    tomorrow_online = read.forecast(1)
+    all_saved = days_by_date(read)
+    assert today_online["selection"]["forecast_id"] == today_intraday.pk
+    assert [opt["forecast_id"] for opt in today_online["selection"]["options"]] == [
+        today_intraday.pk,
+        today_post_1530.pk,
+        *[
+            opt["forecast_id"]
+            for opt in today_online["selection"]["options"]
+            if opt["forecast_id"] not in {today_intraday.pk, today_post_1530.pk}
+        ],
+    ]
+    assert datetime.fromisoformat(all_saved[local_day(0).isoformat()]["issue"]["slot_at"]) == (
+        today_intraday.slot_at
+    )
+    assert tomorrow_online["selection"]["forecast_id"] == tomorrow_post_1530.pk
+    assert datetime.fromisoformat(all_saved[local_day(1).isoformat()]["issue"]["slot_at"]) == (
+        tomorrow_post_1530.slot_at
+    )
+
+    # (b) 15-minute unlicensed sibling plant without a plan on a mixed 7-day range (-7..-1)
+    # where -1 is pending (forcing range to 60m): day -2 ranks at 15m everywhere (12:50 wins).
+    sib_plant = sibling_plant(read.system)
+    sib = replace(
+        read,
+        system=replace(read.system, region=sib_plant.region),
+        plant=sib_plant,
+        facts=enroll(read.system, sib_plant, monkeypatch),
+    )
+    sib.plant.forecast_interval_minutes = 15
+    sib.plant.save(update_fields=("forecast_interval_minutes",))
+    declare_initial_regime(
+        sib.system.member,
+        sib.plant,
+        sib.system.region,
+        InitialRegime(
+            licence_kind=LicenceKind.UNLICENSED,
+            seller=SellerKind.INCUMBENT_SUPPLIER,
+            feeds_consumer_at_connection_point=False,
+        ),
+        local_day(-10),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    config = sib.plant.current_configuration
+    assert config is not None
+    day_m2 = local_day(-2)
+    start_m2, _ = local_day_bounds(day_m2, config.timezone)
+    quarter = timedelta(minutes=15)
+    rows = []
+    for idx in range(96):
+        hour_idx = idx // 4
+        val = Decimal("0.002000") if 7 <= hour_idx < 18 else Decimal("0.000000")
+        rows.append(
+            ProductionObservation(
+                plant=sib.plant,
+                configuration=config,
+                measurement_basis=config.measurement_basis,
+                code_run=config.code_run,
+                starts_at=start_m2 + idx * quarter,
+                ends_at=start_m2 + (idx + 1) * quarter,
+                energy_mwh=val,
+                quality="valid",
+                source="meter",
+                recorded_by=sib.system.member,
+            )
+        )
+    ProductionObservation.objects.bulk_create(rows)
+
+    def make_q_issue(clock: time, pattern_kwh: tuple[float, float, float, float]) -> MethodIssue:
+        slot = datetime.combine(local_day(-3), clock, zone)
+        hourly_mwh = sum(pattern_kwh) / 1000.0
+        issue = sib.issue(
+            -2, issued_at=slot, power_mw=0.0, by_hour=dict.fromkeys(range(7, 18), hourly_mwh)
+        )
+        assert issue.payloads is not None
+        hourly = deepcopy(issue.payloads["60"])
+        q_payload = deepcopy(hourly)
+        q_payload["resolution_minutes"] = 15
+        q_payload["intervals"] = [
+            {
+                "start": (start_m2 + idx * quarter).isoformat(),
+                "end": (start_m2 + (idx + 1) * quarter).isoformat(),
+                "mean_power_mw": ((pattern_kwh[idx % 4] / 1000.0) * 4.0)
+                if 7 <= (idx // 4) < 18
+                else 0.0,
+                "energy_mwh": (pattern_kwh[idx % 4] / 1000.0) if 7 <= (idx // 4) < 18 else 0.0,
+                "partial_energy_mwh": (pattern_kwh[idx % 4] / 1000.0)
+                if 7 <= (idx // 4) < 18
+                else 0.0,
+                "coverage_fraction": 1.0,
+                "complete": True,
+                "quality_flags": [],
+            }
+            for idx in range(96)
+        ]
+        stored_again(
+            issue,
+            payloads={"15": q_payload, "60": hourly},
+            outage_scenarios={"15": None, "60": None},
+        )
+        return issue
+
+    # 09:50: [3, 1, 3, 1] kWh -> quarter L1 = 4 kWh/h, hourly/day-total error = 0.
+    make_q_issue(time(9, 50), (3.0, 1.0, 3.0, 1.0))
+    # 12:50: [2.5, 2.5, 2.5, 2.5] kWh -> quarter L1 = 2 kWh/h, hourly/day-total error = 2 kWh/h.
+    issue_1250 = make_q_issue(time(12, 50), (2.5, 2.5, 2.5, 2.5))
+
+    online_m2 = sib.forecast(-2, resolution=15)
+    saved_m2 = days_by_date(sib)[day_m2.isoformat()]
+    single_m2 = sib.read("performance", start_date=day_m2.isoformat(), end_date=day_m2.isoformat())
+    mixed_7d = sib.read(
+        "performance",
+        start_date=local_day(-7).isoformat(),
+        end_date=local_day(-1).isoformat(),
+    )
+    assert single_m2["comparison_interval_minutes"] == 15
+    assert mixed_7d["comparison_interval_minutes"] == 60
+    [mixed_m2] = [d for d in mixed_7d["days"] if d["date"] == day_m2.isoformat()]
+    assert online_m2["selection"]["forecast_id"] == issue_1250.pk
+    assert datetime.fromisoformat(saved_m2["issue"]["slot_at"]) == issue_1250.slot_at
+    assert datetime.fromisoformat(single_m2["days"][0]["forecast_slot_at"]) == issue_1250.slot_at
+    assert datetime.fromisoformat(mixed_m2["forecast_slot_at"]) == issue_1250.slot_at
+    # Mixed 60m display aggregates chosen 12:50 forecast to 60m (10 vs 8 kWh/h -> 2 kWh/h).
+    assert mixed_m2["compared_intervals"] == 11
+    assert mixed_m2["forecast_error_total_mwh"] == pytest.approx(0.022, abs=0.002)
+
+
+def test_chosen_days_and_retrospective_day_edges(series_reads: SeriesReads) -> None:
+    from decimal import Decimal
+
+    from pyracast.plants.api import OFFICIAL_PLAN_READ
+    from pyracast.plants.issue_choice import (
+        chosen_days,
+        chosen_retrospective_day,
+        scored_day_actuals,
+    )
+    from pyracast.plants.models import MeasurementBasis
+    from pyracast.plants.production import NativeProductionDay
+    from tests.support.series_reads import official_day, official_mapping, plan_day_start
+
+    read = series_reads
+    today = local_day(0)
+    yesterday = local_day(-1)
+    assert chosen_days(read.plant, today, yesterday, now=NOW) == {}
+    assert chosen_retrospective_day(read.plant, today, now=NOW) is None
+    assert (
+        scored_day_actuals(
+            NativeProductionDay(yesterday, (), None, False, ()),
+            (),
+            zone_name="Europe/Istanbul",
+            resolution_minutes=60,
+        )
+        == {}
+    )
+
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy={12: Decimal("12")})
+    read.meter(-1, 10)
+    pre_issue = read.issue(-1, issued_at=local_time(-2, 10, 0), power_mw=9)
+    late_issue = read.issue(-1, issued_at=local_time(-2, 16, 0), power_mw=10)
+
+    # Fixed time >= 15:30 on a past plan day uses the full pool and picks the 16:00 forecast.
+    at_late = chosen_days(
+        read.plant,
+        yesterday,
+        yesterday,
+        now=NOW,
+        at=time(16, 0),
+        official_plan_read=OFFICIAL_PLAN_READ,
+    )
+    assert at_late[yesterday].issue == late_issue
+
+    # Preloaded official_plan_hours avoids an extra read and scores on those hours.
+    day_start = plan_day_start(read, -1)
+    loaded_hours = OFFICIAL_PLAN_READ.hours(
+        read.plant, day_start, day_start + timedelta(days=1), known_by=NOW
+    )
+    preloaded = chosen_days(
+        read.plant,
+        yesterday,
+        yesterday,
+        now=NOW,
+        official_plan_read=OFFICIAL_PLAN_READ,
+        official_plan_hours=loaded_hours,
+    )
+    assert preloaded[yesterday].issue == pre_issue

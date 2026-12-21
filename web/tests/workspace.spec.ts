@@ -17,6 +17,7 @@ import {
     tenantRow,
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
+import { comparisonHour } from "./support/forecast-series";
 
 test("mock contract: signs in with CSRF, selects region, and signs out", async ({
     page,
@@ -877,16 +878,19 @@ test("comparison hides the Excel download while a selected range is loading", as
                 start_date: dates[0],
                 end_date: dates[1],
                 comparison_interval_minutes: 60,
-                matched_days: 0,
-                matched_intervals: 0,
-                interval_mae_mw: null,
+                compared_days: 0,
+                compared_intervals: 0,
+                plan_state: "none",
+                all_provisional: false,
+                forecast_error_total_mwh: null,
+                forecast_error_average_mwh: null,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 requested_days: 2,
-
-                daily_mae_mwh: null,
-
                 days: dates.map((date) => ({
                     ...missingPerformanceDay(date),
-                    measured_energy_mwh: 10,
+                    hours: [comparisonHour(date, 11, null, 10)],
                 })),
             }),
         });
@@ -940,33 +944,35 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                 start_date: "2026-11-01",
                 end_date: "2026-11-02",
                 comparison_interval_minutes: 60,
-                matched_days: 1,
-                matched_intervals: 0,
-                interval_mae_mw: null,
+                compared_days: 1,
+                compared_intervals: 1,
+                plan_state: "none",
+                all_provisional: false,
+                forecast_error_total_mwh: 1.5,
+                forecast_error_average_mwh: 1.5,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 requested_days: 2,
-                daily_mae_mwh: 1.5,
-
                 days: [
                     {
                         date: "2026-11-01",
-                        status: "matched",
                         reason: null,
-                        measured_energy_mwh: 10,
-                        predicted_energy_mwh: 8.5,
-                        error_mwh: -1.5,
+                        forecast_slot_at: "2026-10-31T06:00:00Z",
                         provisional_production: "none",
-                        hours: [],
+                        plan_state: "none",
+                        compared_intervals: 1,
+                        forecast_error_total_mwh: 1.5,
+                        forecast_error_average_mwh: 1.5,
+                        plan_error_total_mwh: null,
+                        plan_error_average_mwh: null,
+                        lower_error: null,
+                        hours: [comparisonHour("2026-11-01", 11, 8.5, 10)],
                     },
-                    {
-                        date: "2026-11-02",
-                        status: "missing",
-                        reason: "forecast_not_available",
-                        measured_energy_mwh: null,
-                        predicted_energy_mwh: null,
-                        error_mwh: null,
-                        provisional_production: "none",
-                        hours: [],
-                    },
+                    missingPerformanceDay(
+                        "2026-11-02",
+                        "forecast_not_available",
+                    ),
                 ],
             }),
         });
@@ -981,15 +987,20 @@ test("the forecast comparison shows its metrics, days not compared and the selec
         page.getByRole("heading", { name: "Comparison", exact: true }),
     ).toBeVisible();
 
-    await page.getByText("Days not compared (1)", { exact: true }).click();
     await expect(
-        page.getByText("No forecast to compare: 2 Nov 2026"),
+        page
+            .locator(".comparison-list-table tbody tr")
+            .first()
+            .getByText("No forecast", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".comparison-score").filter({
-            hasText: "Average daily error",
-        }),
-    ).toContainText(/Average daily error.*1.50\s*MWh/s);
+        page
+            .locator(".comparison-score")
+            .filter({
+                hasText: "Hourly error (MWh)",
+            })
+            .first(),
+    ).toContainText(/Hourly error \(MWh\).*1\.50/s);
     await expect(
         page
             .locator("section")
@@ -1015,12 +1026,12 @@ test("the forecast comparison shows its metrics, days not compared and the selec
 
     await expect(
         page
-            .locator(".comparison-totals")
-            .getByRole("cell", { name: "8.50", exact: true }),
+            .locator(".comparison-hours")
+            .getByRole("cell", { name: "8.500", exact: true }),
     ).toBeVisible();
     await expect(
         page.getByRole("heading", {
-            name: "Daily comparison",
+            name: "Days (MWh)",
             exact: true,
         }),
     ).toBeVisible();
@@ -1453,9 +1464,15 @@ test("the plant header names the offset of the day on screen and the present off
                 start_date: "2026-10-11",
                 end_date: "2026-11-09",
                 comparison_interval_minutes: 60,
-                matched_days: 0,
-                matched_intervals: 0,
-                interval_mae_mw: null,
+                compared_days: 0,
+                compared_intervals: 0,
+                plan_state: "none",
+                all_provisional: false,
+                forecast_error_total_mwh: null,
+                forecast_error_average_mwh: null,
+                plan_error_total_mwh: null,
+                plan_error_average_mwh: null,
+                lower_error: null,
                 requested_days: 30,
                 days: Array.from({ length: 30 }, (_, index) =>
                     missingPerformanceDay(

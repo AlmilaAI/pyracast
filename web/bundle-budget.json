@@ -14,15 +14,15 @@
         "OutageCandidates": 10686,
         "ProductionSection": 54839,
         "ProductionImport": 11504,
-        "ForecastPerformance": 28814,
+        "ForecastPerformance": 21554,
         "ReminderEditor": 15352,
         "PlantCode": 7699,
         "RegimeSection": 29417,
         "PlantOnboarding": 43593,
         "NewWorkspaceDialog": 5233,
         "copyState": 7414,
-        "english": 88300,
-        "turkish": 95358
+        "english": 85816,
+        "turkish": 92720
     },
     "otherOnDemand": 40351
 }

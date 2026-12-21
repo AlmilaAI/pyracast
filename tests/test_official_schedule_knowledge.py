@@ -234,18 +234,17 @@ def test_comparison_workbook_and_as_issued_report_keep_plan_and_forecast_cutoffs
         client=provider,
     )
     assert collect_official_schedule(mapping.pk, day, client=provider)
-    before = read.compare(-1, -1, plan_source="first_kgup", plan_mode="live")
-    assert before[0]["plan_comparison"] is not None
+    before = read.compare(-1, -1)
+    assert before[0]["plan_state"] == "missing"
+    assert any(h["planned_energy_mwh"] is not None for h in before[0]["hours"])
     monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
     assert revoke_official_schedule(mapping.pk, actor=read.system.admin)
-    assert read.compare(-1, -1, plan_source="first_kgup")[0]["plan_comparison"] is None
+    assert read.compare(-1, -1)[0]["plan_state"] == "none"
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    assert read.compare(-1, -1, plan_source="first_kgup", plan_mode="live") == before
+    assert read.compare(-1, -1) == before
     query = {
         "start_date": day.isoformat(),
         "end_date": day.isoformat(),
-        "plan_mode": "live",
-        "plan_source": "first_kgup",
     }
     workbook = load_workbook(
         BytesIO(
@@ -254,7 +253,8 @@ def test_comparison_workbook_and_as_issued_report_keep_plan_and_forecast_cutoffs
             ).content
         )
     )
-    assert "First KGÜP" in workbook.sheetnames
+    assert workbook.sheetnames == ["Days", "Hours"]
+    assert "KGÜP (MWh)" in [str(c.value or "") for c in workbook["Hours"][1]]
     workbook.close()
     with read_snapshot():
         old = as_issued_report(read.plant, day, day, NOW).days[0]
