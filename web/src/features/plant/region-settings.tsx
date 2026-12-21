@@ -17,7 +17,16 @@ type LocationRequest = components["schemas"]["LocationChangeOutput"];
 const requestsPath =
     "/api/tenants/{tenant_id}/regions/{region_id}/location-change-requests/";
 
-export function RegionSettings({
+export function RegionSettings(props: {
+    region: Region;
+    scope: RegionScope;
+    forecastsStopped: boolean;
+    editable: boolean;
+}) {
+    return <LocationSetting key={props.region.revision} {...props} />;
+}
+
+function LocationSetting({
     region,
     scope,
     forecastsStopped,
@@ -33,17 +42,11 @@ export function RegionSettings({
     const headingId = useId();
     const formId = useId();
     const requests = useApiQuery(requestsPath, { path: scope });
-    const [editingRevision, setEditingRevision] = useState<number | null>(null);
-    const [submittingRevision, setSubmittingRevision] = useState<number | null>(
-        null,
-    );
-    const latest = requests.data?.results[0];
-    const pending = latest?.status === "pending";
-    const submitting = submittingRevision === region.revision;
-    const editing =
-        editable &&
-        !pending &&
-        (editingRevision === region.revision || submitting);
+    const [open, setOpen] = useState<boolean | null>(null);
+    const [submitting, setSubmitting] = useState(false);
+    const pending = requests.data?.results[0]?.status === "pending";
+    const editing = editable && !pending && (open === true || submitting);
+    const mounted = editable && !pending && (open !== null || submitting);
     return (
         <section className="location-setting" aria-labelledby={headingId}>
             <h3 id={headingId} className="sr-only">
@@ -63,9 +66,7 @@ export function RegionSettings({
                         aria-expanded={editing}
                         aria-controls={formId}
                         disabled={submitting}
-                        onClick={() =>
-                            setEditingRevision(editing ? null : region.revision)
-                        }
+                        onClick={() => setOpen(!editing)}
                     >
                         {t("requestLocationChange")}
                     </button>
@@ -88,7 +89,7 @@ export function RegionSettings({
                                     forecastsStopped={forecastsStopped}
                                 />
                             )}
-                            {editable && (
+                            {mounted && (
                                 <div
                                     id={formId}
                                     className="location-request-form"
@@ -96,14 +97,9 @@ export function RegionSettings({
                                 >
                                     <p className="fine">{t("approvalHelp")}</p>
                                     <LocationRequestForm
-                                        key={region.revision}
                                         region={region}
                                         scope={scope}
-                                        onPendingChange={(busy) =>
-                                            setSubmittingRevision(
-                                                busy ? region.revision : null,
-                                            )
-                                        }
+                                        onPendingChange={setSubmitting}
                                     />
                                 </div>
                             )}

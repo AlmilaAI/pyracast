@@ -141,9 +141,9 @@ function DeliveryHistory({
             {deliveries.length ? (
                 <ul className={styles.deliveries}>
                     {deliveries.map((row) => (
-                        <li key={row.id} className={styles.deliveryItem}>
-                            <details className={styles.deliveryRow}>
-                                <summary className={styles.deliverySummary}>
+                        <li key={row.id}>
+                            <details>
+                                <summary>
                                     <span>{time(row.scheduled_for)}</span>
                                     <span aria-hidden="true"> · </span>
                                     <StatusTag
@@ -151,7 +151,7 @@ function DeliveryHistory({
                                         value={row.status}
                                     />
                                 </summary>
-                                <div className={styles.deliveryRecipients}>
+                                <div>
                                     <DeliveryRecipients
                                         delivery={row}
                                         addresses={addresses}
@@ -160,9 +160,7 @@ function DeliveryHistory({
                             </details>
                             {row.forecast_status &&
                                 row.forecast_status !== "current" && (
-                                    <p
-                                        className={`fine ${styles.deliveryNote}`}
-                                    >
+                                    <p className="fine">
                                         {label(
                                             "PreparedMessageKind",
                                             row.forecast_status,
@@ -170,7 +168,7 @@ function DeliveryHistory({
                                     </p>
                                 )}
                             {row.last_error && (
-                                <p className={`fine ${styles.deliveryNote}`}>
+                                <p className="fine">
                                     {label(
                                         "NotificationDeliveryError",
                                         row.last_error,

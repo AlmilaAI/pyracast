@@ -454,6 +454,7 @@ test("collapsing the location form keeps draft and leave guard and disables togg
         name: "Change",
         exact: true,
     });
+    await expect(locationSection.getByLabel("Latitude (°)")).toHaveCount(0);
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await page.getByLabel("Latitude (°)").fill("37.25");

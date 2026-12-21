@@ -1,3 +1,59 @@
+.fieldset {
+    margin: var(--space-5) 0;
+}
+.fieldset > legend,
+.fieldset fieldset > legend,
+.listHeading,
+.groups dt {
+    font-weight: 600;
+}
+.fieldset > legend,
+.listHeading,
+.identity,
+.groups {
+    font-size: 14px;
+}
+.fieldset fieldset > legend {
+    margin: var(--space-3) 0 var(--space-2);
+    padding: 0;
+    font-size: 13px;
+}
+.row,
+.sendTime {
+    margin-bottom: var(--space-2-5);
+}
+.row {
+    display: flex;
+    align-items: end;
+    gap: var(--space-2);
+}
+.row :global(.field) {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+}
+.row > button {
+    flex-shrink: 0;
+    width: 44px;
+    padding: 0;
+    font-size: 20px;
+}
+.row input {
+    font-size: 16px;
+}
+.sendTime > .row {
+    margin-bottom: 0;
+}
+.sendTime > .row :global(.field) {
+    flex: 0 1 11rem;
+}
+.identity,
+.summary,
+.groups dd,
+.warning,
+.dialog {
+    overflow-wrap: anywhere;
+}
 .members {
     margin: 0 0 var(--space-4);
     padding: 0;
@@ -16,13 +72,9 @@
     flex: 1 1 14rem;
     flex-direction: column;
     min-width: 0;
-    overflow-wrap: anywhere;
-    font-size: 14px;
 }
 .listHeading {
     margin: var(--space-3) 0 var(--space-1-5);
-    font-size: 14px;
-    font-weight: 600;
 }
 .dialog h2:focus-visible {
     outline: 3px solid var(--amber);
@@ -97,7 +149,6 @@
     border: 1px solid var(--line);
     border-radius: 9px;
     background: var(--surface);
-    overflow-wrap: anywhere;
 }
 .summary h3 {
     margin: 0 0 var(--space-2);
@@ -110,15 +161,12 @@
 }
 .groups {
     margin: 0 0 var(--space-2);
-    font-size: 14px;
 }
 .groups dt {
     margin-top: var(--space-1-5);
-    font-weight: 600;
 }
 .groups dd {
     margin: 0 0 var(--space-1) var(--space-3);
-    overflow-wrap: anywhere;
 }
 .outside {
     display: block;
@@ -127,7 +175,6 @@
     font-weight: 550;
 }
 .warning {
-    overflow-wrap: anywhere;
     color: var(--amber-714);
     font-weight: 550;
 }
@@ -140,7 +187,6 @@
     border-radius: 12px;
     background: var(--white);
     color: var(--ink);
-    overflow-wrap: anywhere;
 }
 .dialog h2 {
     margin: 0 0 var(--space-2);

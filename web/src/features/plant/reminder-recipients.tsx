@@ -376,7 +376,7 @@ function RecipientSection({
             : visible && control.sent,
     );
     return (
-        <fieldset className="reminder-recipients">
+        <fieldset className={styles.fieldset}>
             <legend>{t("emailRecipients")}</legend>
             <CheckboxField
                 label={t("hideRecipients")}
@@ -450,9 +450,7 @@ function RecipientSection({
                 </details>
             )}
             <fieldset>
-                <legend className="recipient-label">
-                    {t("otherAddresses")}
-                </legend>
+                <legend>{t("otherAddresses")}</legend>
                 {form.rows.map((row, index) => {
                     const id = `${prefix}-${row.id}`;
                     const key = typedIdentity(row.text);
@@ -462,7 +460,7 @@ function RecipientSection({
                     const pending = visible && !!key && !item;
                     return (
                         <div className={styles.entry} key={row.id}>
-                            <div className="recipient-row">
+                            <div className={styles.row}>
                                 <label className="field" htmlFor={id}>
                                     {t("emailAddress", { index: index + 1 })}
                                     <input

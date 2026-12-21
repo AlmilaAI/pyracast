@@ -27,48 +27,43 @@ export function ReviewNotice({
             </Notice>
         );
     const rejected = region.status === "rejected";
-    if (rejected) {
-        const message = canManage
-            ? region.review_reason
-                ? t("rejectedResubmitWithReason", {
-                      reason: region.review_reason,
-                  })
-                : t("rejectedResubmit")
-            : region.review_reason
-              ? t("rejectedWithReason", { reason: region.review_reason })
-              : t("rejectedNotice");
-        return (
-            <Notice>
-                <p>{message}</p>
-                {canManage && (
-                    <AsyncButton
-                        success={t("resubmitted")}
-                        onClick={async () => {
-                            await api.post(
-                                "/api/tenants/{tenant_id}/regions/{region_id}/resubmit/",
-                                {
-                                    path: {
-                                        tenant_id: scope.tenant_id,
-                                        region_id: scope.region_id,
-                                    },
-                                    body: {
-                                        expected_revision: region.revision,
-                                    },
-                                },
-                            );
-                            await refresh.workspace(scope.tenant_id);
-                        }}
-                    >
-                        {t("resubmit")}
-                    </AsyncButton>
-                )}
-            </Notice>
-        );
-    }
+    const reason = region.review_reason;
     return (
         <Notice>
-            <p>{t("approvalStatus", { contact: contactEmail })}</p>
-            {region.review_reason && <p>{region.review_reason}</p>}
+            <p>
+                {rejected
+                    ? canManage
+                        ? reason
+                            ? t("rejectedResubmitWithReason", { reason })
+                            : t("rejectedResubmit")
+                        : reason
+                          ? t("rejectedWithReason", { reason })
+                          : t("rejectedNotice")
+                    : t("approvalStatus", { contact: contactEmail })}
+            </p>
+            {!rejected && reason && <p>{reason}</p>}
+            {rejected && canManage && (
+                <AsyncButton
+                    success={t("resubmitted")}
+                    onClick={async () => {
+                        await api.post(
+                            "/api/tenants/{tenant_id}/regions/{region_id}/resubmit/",
+                            {
+                                path: {
+                                    tenant_id: scope.tenant_id,
+                                    region_id: scope.region_id,
+                                },
+                                body: {
+                                    expected_revision: region.revision,
+                                },
+                            },
+                        );
+                        await refresh.workspace(scope.tenant_id);
+                    }}
+                >
+                    {t("resubmit")}
+                </AsyncButton>
+            )}
         </Notice>
     );
 }

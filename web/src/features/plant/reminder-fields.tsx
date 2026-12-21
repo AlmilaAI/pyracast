@@ -2,6 +2,7 @@
 import { useTranslations } from "next-intl";
 import { sendsPreviousDay } from "./email-update";
 import { parseSendTime, type Row } from "./reminder-draft";
+import styles from "./reminder-recipients.module.css";
 import { RemoveReminderRow, useReminderRows } from "./reminder-rows";
 
 export function DeliveryTimes({
@@ -18,7 +19,7 @@ export function DeliveryTimes({
     const t = useTranslations("Reminders");
     const { prefix, setText, remove, append } = useReminderRows(rows, change);
     return (
-        <fieldset className="reminder-recipients">
+        <fieldset className={styles.fieldset}>
             <legend>{t("deliveryTimes")}</legend>
             {rows.map((row, index) => {
                 const id = `${prefix}-${row.id}`;
@@ -30,8 +31,8 @@ export function DeliveryTimes({
                     : undefined;
                 const noteId = `${id}-note`;
                 return (
-                    <div className="reminder-send-time" key={row.id}>
-                        <div className="recipient-row">
+                    <div className={styles.sendTime} key={row.id}>
+                        <div className={styles.row}>
                             <label className="field" htmlFor={id}>
                                 {t("deliveryTime", { index: index + 1 })}
                                 <input

@@ -103,37 +103,23 @@ function reasonText(
                     );
                 case "production_file_or_market_code":
                 case null:
-                    return config(
-                        !canWrite
-                            ? "forecastNotice.no_production_data_either_readonly"
-                            : registration
-                              ? "forecastNotice.no_production_data_either_direct"
-                              : "forecastNotice.no_production_data_either",
-                    );
                 case "market_code":
-                    return config(
-                        !canWrite
-                            ? "forecastNotice.no_production_data_market_code_readonly"
-                            : registration
-                              ? "forecastNotice.no_production_data_market_code_direct"
-                              : "forecastNotice.no_production_data_market_code",
-                    );
                 case "market_code_connect":
+                case "market_code_correct": {
+                    const base =
+                        remedy === "production_file_or_market_code" ||
+                        remedy === null
+                            ? "either"
+                            : remedy;
+                    const suffix = !canWrite
+                        ? "_readonly"
+                        : registration
+                          ? "_direct"
+                          : "";
                     return config(
-                        !canWrite
-                            ? "forecastNotice.no_production_data_market_code_connect_readonly"
-                            : registration
-                              ? "forecastNotice.no_production_data_market_code_connect_direct"
-                              : "forecastNotice.no_production_data_market_code_connect",
+                        `forecastNotice.no_production_data_${base}${suffix}`,
                     );
-                case "market_code_correct":
-                    return config(
-                        !canWrite
-                            ? "forecastNotice.no_production_data_market_code_correct_readonly"
-                            : registration
-                              ? "forecastNotice.no_production_data_market_code_correct_direct"
-                              : "forecastNotice.no_production_data_market_code_correct",
-                    );
+                }
                 case "market_code_held":
                     return config(
                         `forecastNotice.no_production_data_${remedy}${canWrite ? "" : "_readonly"}`,

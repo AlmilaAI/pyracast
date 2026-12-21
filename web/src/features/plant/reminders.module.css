@@ -18,61 +18,36 @@
     font-weight: 600;
 }
 .summary dd,
-.summary ul {
+.summary ul,
+.deliveries details {
     margin: 0;
+}
+.summary ul,
+.deliveries {
+    padding: 0;
+    list-style: none;
 }
 .summary ul {
     display: grid;
     gap: var(--space-2);
-    padding: 0;
-    list-style: none;
 }
 .stateRow {
     margin-bottom: var(--space-3);
 }
 .deliveries {
     margin: var(--space-1) 0 0;
-    padding: 0;
-    list-style: none;
 }
-.deliveryItem {
-    padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--line);
-}
-.deliveryItem:last-child {
-    border-bottom: 0;
-}
-.deliveryItem > .deliveryRow {
-    min-width: 0;
-    margin: 0;
+.deliveries > li:first-child details {
     border-top: 0;
 }
-.deliveryItem > .deliveryRow[open] > .deliverySummary {
-    margin-bottom: 0;
-}
-.deliverySummary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1-5);
-    min-height: 44px;
-    cursor: pointer;
+.deliveries summary {
     font-weight: 500;
 }
-.deliverySummary::before {
-    content: "›";
-    flex-shrink: 0;
-    font-size: 18px;
-    line-height: 1;
-}
-.deliveryRow[open] > .deliverySummary::before {
-    transform: rotate(90deg);
-}
-.deliveryRecipients {
-    margin: var(--space-2) 0 0 var(--space-4);
+.deliveries details > div {
+    margin: var(--space-1) 0 var(--space-2) var(--space-4);
     overflow-wrap: anywhere;
     font-size: 14px;
 }
-.deliveryNote {
-    margin: var(--space-1) 0 0;
+.deliveries p {
+    margin: 0 0 var(--space-2);
 }
