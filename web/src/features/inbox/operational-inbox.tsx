@@ -1402,6 +1402,43 @@ const EFFECT_FIELDS = {
     available_dc_mw: "reduced_capacity",
 } as const satisfies Record<string, Effect>;
 
+// Outage fields that forecast calculations read; updates changing only other fields do not change forecasts.
+const FORECAST_FIELDS = [
+    "effect",
+    "starts_at",
+    "ends_at",
+    "stations_out",
+    "available_dc_mw",
+] as const;
+
+function sameForecastValue(
+    field: (typeof FORECAST_FIELDS)[number],
+    left: unknown,
+    right: unknown,
+): boolean {
+    const normalize = (value: unknown) =>
+        (field === "starts_at" || field === "ends_at") &&
+        typeof value === "string"
+            ? Date.parse(value)
+            : Array.isArray(value)
+              ? [...new Set(value.map(Number))].sort((a, b) => a - b).join(",")
+              : (value ?? null);
+    return normalize(left) === normalize(right);
+}
+
+function changesForecast(
+    before: NonNullable<ChangeRequest["incident"]>["before"],
+    proposed: NonNullable<ChangeRequest["incident"]>["values"],
+): boolean {
+    if (!before || !proposed) return true;
+    return FORECAST_FIELDS.some((field) => {
+        const effect = EFFECT_FIELDS[field as keyof typeof EFFECT_FIELDS];
+        if (effect && before.effect !== effect && proposed.effect !== effect)
+            return false;
+        return !sameForecastValue(field, before[field], proposed[field]);
+    });
+}
+
 function IncidentProposal({
     heading: Heading,
     incident,
@@ -1428,12 +1465,20 @@ function IncidentProposal({
         "kind",
         "starts_at",
         "ends_at",
+        "expected_return_on",
         "effect",
         "stations_out",
         "available_dc_mw",
         "notes",
     ] as const;
     const usedBy = (field: (typeof fields)[number]) => {
+        if (field === "expected_return_on")
+            return (
+                isPartial(before?.effect) ||
+                isPartial(proposed?.effect) ||
+                before?.expected_return_on != null ||
+                proposed?.expected_return_on != null
+            );
         const effect = EFFECT_FIELDS[field as keyof typeof EFFECT_FIELDS];
         return (
             !effect || before?.effect === effect || proposed?.effect === effect
@@ -1453,16 +1498,20 @@ function IncidentProposal({
         if (name === "effect") return label("OutageEffect", value as Effect);
         if (name === "starts_at" || name === "ends_at")
             return format.zonedTime(value, timezone);
+        if (name === "expected_return_on") return format.day(value);
         if (name === "kind")
             return label("IncidentKind", value as IncidentKind);
         return value || MISSING;
     };
+    const showsImpact =
+        pending &&
+        (incident.action === "create" ||
+            (incident.action === "update" &&
+                changesForecast(before, proposed)));
     return (
         <section className="proposal-comparison">
             <Heading>{t(incident.action)}</Heading>
-            {pending &&
-                (incident.action === "create" ||
-                    incident.action === "update") &&
+            {showsImpact &&
                 (isPartial(proposed?.effect) ? (
                     <Notice>{t("partialImpact")}</Notice>
                 ) : (
@@ -1474,9 +1523,12 @@ function IncidentProposal({
                 <dl className="incident-proposal-values">
                     {fields.filter(usedBy).map((field) => {
                         const proposedValue =
-                            field === "ends_at" && incident.action === "resolve"
+                            incident.action === "resolve" && field === "ends_at"
                                 ? incident.ends_at
-                                : proposed?.[field];
+                                : incident.action === "resolve" &&
+                                    field === "expected_return_on"
+                                  ? null
+                                  : proposed?.[field];
                         const fieldLabel =
                             field === "starts_at"
                                 ? t("starts")

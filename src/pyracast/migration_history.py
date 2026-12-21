@@ -20,6 +20,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("change_requests", "0004_schema_naming_convention"),
     ("change_requests", "0005_outage_effect"),
     ("change_requests", "0006_production_change_item_decimal_energy"),
+    ("change_requests", "0007_incident_change_expected_return_on"),
     ("connections", "0001_initial"),
     ("connections", "0002_initial"),
     ("connections", "0003_provider_account_and_binding_checks"),
@@ -177,4 +178,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("hosted_weather", "0017_satellite_backfill_usage"),
     ("incidents", "0011_outage_reference_state"),
     ("incidents", "0012_open_loss_answer"),
+    ("incidents", "0013_expected_return_on"),
 )

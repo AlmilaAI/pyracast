@@ -95,6 +95,7 @@ class OpenLossPromptData(TypedDict):
     question: str
     panels_mwp: float | None
     stations_out_count: int | None
+    expected_return_on: str | None
 
 
 def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
@@ -104,6 +105,9 @@ def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
         question=prompt.question.value,
         panels_mwp=prompt.panels_mwp,
         stations_out_count=prompt.stations_out_count,
+        expected_return_on=(
+            prompt.expected_return_on.isoformat() if prompt.expected_return_on is not None else None
+        ),
     )
 
 

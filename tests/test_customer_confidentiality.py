@@ -294,6 +294,7 @@ CUSTOMER_FIELDS = {
     "expected_lower_mwh",
     "expected_mwh",
     "expected_member_set",
+    "expected_return_on",
     "expected_revision",
     "expected_revision_id",
     "expected_revert_token",

@@ -114,8 +114,35 @@ export async function serveProduction(
 export async function openPlant(page: Page, section?: string) {
     await page.goto("/app/");
     await page.getByRole("button", { name: /East array/ }).click();
-    if (section)
-        await page.getByRole("button", { name: section, exact: true }).click();
+    await expect(
+        page.getByRole("heading", { level: 1, name: "East array" }),
+    ).toBeVisible();
+    if (section) {
+        const tab = page.getByRole("button", { name: section, exact: true });
+        await tab.click();
+        await expect(tab).toHaveAttribute("aria-current", "page");
+    }
+    if (!section || section === "Forecast" || section === "Tahmin") {
+        await expect(
+            page.getByLabel(/^(Forecast date|Tahmin tarihi)$/),
+        ).toBeVisible();
+    } else if (section === "Outages" || section === "Kesintiler") {
+        await expect(
+            page.getByRole("heading", { level: 2, name: section, exact: true }),
+        ).toBeVisible();
+    } else if (section === "Production" || section === "Üretim") {
+        await expect(
+            page.getByRole("navigation", {
+                name: /^(Production views|Üretim görünümleri)$/,
+            }),
+        ).toBeVisible();
+    } else if (section === "Settings" || section === "Ayarlar") {
+        await expect(
+            page.getByRole("navigation", {
+                name: /^(Plant settings|Santral ayarları)$/,
+            }),
+        ).toBeVisible();
+    }
 }
 
 export async function loseConnection(page: Page) {
@@ -148,6 +175,7 @@ export const activeOutage: Outage = {
     revision: 1,
     starts_at: "2026-11-09T08:00:00Z",
     ends_at: null,
+    expected_return_on: null,
     effect: "plant_stopped",
     stations_out: [],
     available_dc_mw: null,
@@ -725,6 +753,7 @@ const VALUES = [
     "notes",
     "starts_at",
     "ends_at",
+    "expected_return_on",
     "effect",
     "stations_out",
     "available_dc_mw",

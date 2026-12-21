@@ -135,6 +135,7 @@ def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
         item["question"],
         None if panels is None else float(panels),
         item["stations_out_count"],
+        item.get("expected_return_on"),
     )
 
 
