@@ -29,10 +29,7 @@ test.afterEach(async ({ page }) => {
     await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
-async function holdScriptChunk(
-    page: Page,
-    matches: (body: string) => boolean,
-) {
+async function holdScriptChunk(page: Page, matches: (body: string) => boolean) {
     let reach!: () => void;
     const reached = new Promise<void>((resolve) => {
         reach = resolve;
@@ -590,9 +587,7 @@ test("switching displayed version and retrospective answer updates the shown loc
         "Latest usable production: 19 Dec 2026",
     );
 
-    await page
-        .getByRole("button", { name: /Show the forecast as of/ })
-        .click();
+    await page.getByRole("button", { name: /Show the forecast as of/ }).click();
     const asIssuedWarning = page.locator(
         '[data-latest-usable-production="warning"]',
     );

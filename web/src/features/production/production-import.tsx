@@ -651,11 +651,7 @@ export function ProductionImport({
         </>
     );
     return (
-        <div
-            tabIndex={-1}
-            className="production-import"
-            id="production-import"
-        >
+        <div tabIndex={-1} className="production-import" id="production-import">
             {reading.loading && <p role="status">{t("loading")}</p>}
             {reading.error && (
                 <div role="alert">

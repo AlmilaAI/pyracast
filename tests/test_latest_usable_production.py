@@ -277,12 +277,9 @@ def test_issue_version_uses_its_own_recorded_inputs_for_latest_usable_production
     }
     legacy_version = copy(version)
     legacy_version.incident_revision_ids = []
-    assert (
-        latest_usable_production_day(
-            legacy_issue, version=legacy_version, rows=capacity_rows(version.capacity)
-        )
-        == date(2026, 11, 25)
-    )
+    assert latest_usable_production_day(
+        legacy_issue, version=legacy_version, rows=capacity_rows(version.capacity)
+    ) == date(2026, 11, 25)
 
 
 def test_latest_usable_production_respects_roles_and_tenant_isolation(
@@ -449,9 +446,10 @@ def test_saved_days_read_bounds_queries_and_rows_with_year_of_quarter_hour_produ
     assert saved_by_date[FIRST.isoformat()]["forecast_basis"]["latest_usable_production_day"] == (
         "2026-11-27"
     )
-    assert saved_by_date[(FIRST - DAY).isoformat()]["forecast_basis"][
-        "latest_usable_production_day"
-    ] == "2026-11-26"
+    assert (
+        saved_by_date[(FIRST - DAY).isoformat()]["forecast_basis"]["latest_usable_production_day"]
+        == "2026-11-26"
+    )
     assert query_count <= 95
     # Four distinct cutoffs x bounded newest-first windows plus plant_days' 30-day production slice
     # (2,880 rows) stays far below even one full-year scan (35,040 rows; 177,504 before bounding).

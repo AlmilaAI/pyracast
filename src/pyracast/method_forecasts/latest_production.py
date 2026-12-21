@@ -57,7 +57,9 @@ type _MeterScopeKey = tuple[
     str,
     str,
 ]
-type _WeatherScopeKey = tuple[float, float, str, datetime, datetime, tuple[int, ...], tuple[Member, ...]]
+type _WeatherScopeKey = tuple[
+    float, float, str, datetime, datetime, tuple[int, ...], tuple[Member, ...]
+]
 
 
 @dataclass
@@ -422,7 +424,7 @@ def latest_usable_production_day(
             measured_indices = tuple(
                 index for index, start in enumerate(starts) if start in measured_daylight
             )
-            # Filter members by RunSummary bitmasks first, then load HostedRun rows only for survivors.
+            # Filter members by RunSummary bitmasks first, then load HostedRun rows for survivors.
             survivors: list[tuple[str, tuple[RunSummary, ...]]] = []
             run_ids: list[int] = []
             for member in used:
