@@ -49,8 +49,6 @@
 }
 .identity,
 .summary,
-.groups dd,
-.warning,
 .dialog {
     overflow-wrap: anywhere;
 }
@@ -91,8 +89,6 @@
 }
 .roles {
     display: inline-flex;
-    margin: 0;
-    padding: 0;
     border: 1px solid var(--neutral-251);
     border-radius: 10px;
     background: var(--white);
@@ -168,18 +164,16 @@
 .groups dd {
     margin: 0 0 var(--space-1) var(--space-3);
 }
-.outside {
-    display: block;
-    color: var(--amber-714);
-    font-size: 13px;
-    font-weight: 550;
-}
+.outside,
 .warning {
     color: var(--amber-714);
     font-weight: 550;
 }
+.outside {
+    display: block;
+    font-size: 13px;
+}
 .dialog {
-    box-sizing: border-box;
     width: min(32rem, calc(100vw - 32px));
     max-height: calc(100dvh - 32px);
     padding: var(--space-4) var(--space-5);

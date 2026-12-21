@@ -15,17 +15,17 @@ type Options = {
 };
 
 function progressText(
-    config: Translator,
+    notice: Translator,
     p: NonNullable<ForecastReason["progress"]>,
     { locale }: Options,
 ) {
     const suffix =
         p.meter_hours < p.required_meter_hours
-            ? "gathering_history_meter_hours"
+            ? "meter_hours"
             : p.daylight_hours !== null
-              ? "gathering_history_progress"
-              : "gathering_history_meter_days";
-    return config(`forecastNotice.${suffix}`, {
+              ? "progress"
+              : "meter_days";
+    return notice(`gathering_history_${suffix}`, {
         days: Math.min(p.meter_days, p.required_meter_days),
         requiredDays: p.required_meter_days,
         meterHours: Math.min(p.meter_hours, p.required_meter_hours),
@@ -75,76 +75,61 @@ function powerText(
     });
 }
 
+function noProductionDataKey(
+    reason: ForecastReason,
+    canWrite: boolean,
+    registration: boolean,
+) {
+    const { remedy } = reason;
+    const readonly = canWrite ? "" : "_readonly";
+    switch (remedy) {
+        case "production_file":
+            return `file${readonly || (reason.after_approval ? "_after_approval" : "")}`;
+        case "production_file_or_market_code":
+        case null:
+        case "market_code":
+        case "market_code_connect":
+        case "market_code_correct": {
+            const base =
+                remedy === "production_file_or_market_code" || remedy === null
+                    ? "either"
+                    : remedy;
+            return `${base}${readonly || (registration ? "_direct" : "")}`;
+        }
+        case "market_code_held":
+            return `${remedy}${readonly}`;
+        default:
+            return `${remedy}`;
+    }
+}
+
 function reasonText(
-    config: Translator,
+    notice: Translator,
     onboarding: Translator,
     reason: ForecastReason,
     options: Options,
 ) {
     const { surface, canWrite } = options;
     const registration = surface === "pending" || surface === "registration";
+    const readonly = canWrite ? "" : "_readonly";
     switch (reason.code) {
         case "gathering_history":
             return reason.progress?.basis === "measured"
-                ? progressText(config, reason.progress, options)
-                : config("forecastNotice.gathering_history");
-        case "no_production_data": {
-            const remedy = reason.remedy;
-            switch (remedy) {
-                case "production_file":
-                    if (!canWrite)
-                        return config(
-                            "forecastNotice.no_production_data_file_readonly",
-                        );
-                    return config(
-                        reason.after_approval
-                            ? "forecastNotice.no_production_data_file_after_approval"
-                            : "forecastNotice.no_production_data_file",
-                    );
-                case "production_file_or_market_code":
-                case null:
-                case "market_code":
-                case "market_code_connect":
-                case "market_code_correct": {
-                    const base =
-                        remedy === "production_file_or_market_code" ||
-                        remedy === null
-                            ? "either"
-                            : remedy;
-                    const suffix = !canWrite
-                        ? "_readonly"
-                        : registration
-                          ? "_direct"
-                          : "";
-                    return config(
-                        `forecastNotice.no_production_data_${base}${suffix}`,
-                    );
-                }
-                case "market_code_held":
-                    return config(
-                        `forecastNotice.no_production_data_${remedy}${canWrite ? "" : "_readonly"}`,
-                    );
-                default:
-                    return config(
-                        `forecastNotice.no_production_data_${remedy}`,
-                    );
-            }
-        }
+                ? progressText(notice, reason.progress, options)
+                : notice("gathering_history");
+        case "no_production_data":
+            return notice(
+                `no_production_data_${noProductionDataKey(reason, canWrite, registration)}`,
+            );
         case "missing_inverter_capacity":
             return registration && reason.missing_field !== "inverter_capacity"
                 ? powerText(onboarding, reason, options)
-                : config(
-                      canWrite
-                          ? "forecastNotice.missing_inverter_capacity"
-                          : "forecastNotice.missing_inverter_capacity_readonly",
-                  );
+                : notice(`missing_inverter_capacity${readonly}`);
         case "export_limit_not_known":
             return registration
                 ? powerText(onboarding, reason, options)
-                : config(
-                      canWrite
-                          ? "forecastNotice.unknown_export_limit_settings"
-                          : "forecastNotice.unknown_export_limit_readonly",
+                : notice(
+                      `unknown_export_limit_${canWrite ? "settings" : "readonly"}`,
                   );
         case "unsupported_mounting":
             if (registration && reason.mount_kind === "other")
@@ -155,7 +140,7 @@ function reasonText(
                 return onboarding("zeroExportLimitForecastNotice");
             break;
     }
-    return config(`forecastNotice.${reason.code}`);
+    return notice(reason.code);
 }
 
 export function formatForecastReason(
@@ -164,9 +149,11 @@ export function formatForecastReason(
     reason: ForecastReason,
     options: Options,
 ) {
-    const message = reasonText(config, onboarding, reason, options);
+    const notice: Translator = (key, values) =>
+        config(`forecastNotice.${key}`, values);
+    const message = reasonText(notice, onboarding, reason, options);
     return reason.first_day && !options.omitDatePrefix
-        ? config("forecastNotice.datedStepPrefix", {
+        ? notice("datedStepPrefix", {
               date: formatDay(options.locale, reason.first_day, "long"),
               message,
           })
