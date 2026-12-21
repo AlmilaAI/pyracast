@@ -21,7 +21,48 @@ import { loadScript, SCOPE } from "./support/worker-script";
 
 const WORKER = "../public/app/sw.js";
 const FORECAST_DATE = "2026-12-22";
+const PAST_DATE = "2026-12-15";
 const NOW = "2026-12-21T09:00:00Z";
+const CHUNKS = "**/_next/static/**/*.js";
+
+test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+async function holdScriptChunk(
+    page: Page,
+    matches: (body: string) => boolean,
+) {
+    let reach!: () => void;
+    const reached = new Promise<void>((resolve) => {
+        reach = resolve;
+    });
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve) => {
+        settle = resolve;
+    });
+    let active = true;
+    await page.route(CHUNKS, async (route) => {
+        if (!active) {
+            await route.fallback();
+            return;
+        }
+        const response = await route.fetch();
+        const body = await response.text();
+        if (active && matches(body)) {
+            reach();
+            await settled;
+        }
+        await route.fulfill({ response, body });
+    });
+    return {
+        reached,
+        release: () => {
+            active = false;
+            settle();
+        },
+    };
+}
 
 async function setupApp(
     page: Page,
@@ -30,19 +71,40 @@ async function setupApp(
         language = "en",
         measurementBasis = "ac_generation",
         marketCode = null,
+        supportVisitEditing,
     }: {
         role?: "admin" | "viewer";
         language?: "en" | "tr";
         measurementBasis?: "ac_generation" | "net_export";
         marketCode?: { code: string; registered_name: string } | null;
+        supportVisitEditing?: boolean;
     } = {},
 ) {
     await page.clock.setFixedTime(new Date(NOW));
     const account = await mockApi(page);
-    account.current = accountWith({ language_preference: language });
+    const support = supportVisitEditing !== undefined;
+    account.current = accountWith({
+        language_preference: language,
+        is_platform_account: support,
+        can_admin: support,
+    });
     await page.route("**/api/session/", (route) =>
         route.fulfill({
-            json: { ...sessionIdentity(account.current), language },
+            json: {
+                ...sessionIdentity(account.current),
+                language,
+                ...(support
+                    ? {
+                          support: {
+                              visit_id: 5,
+                              tenant_id: 1,
+                              workspace: "Sunfield Energy",
+                              editing: supportVisitEditing,
+                              ends_at: "2099-01-01T00:00:00Z",
+                          },
+                      }
+                    : {}),
+            },
         }),
     );
     await page.route("**/api/tenants/", (route) =>
@@ -83,12 +145,51 @@ async function setupApp(
     return account;
 }
 
+function basisPayload(
+    latestUsableDay: string | null,
+    {
+        measurementBasis = "ac_generation",
+        simulated = false,
+    }: {
+        measurementBasis?: "ac_generation" | "net_export";
+        simulated?: boolean;
+    } = {},
+) {
+    return {
+        panel_capacity_mwp: 1.2,
+        limit_mw: 1.0,
+        limit_kind:
+            measurementBasis === "ac_generation"
+                ? ("inverter_capacity" as const)
+                : ("export_limit" as const),
+        measurement_basis: measurementBasis,
+        history_from: "2026-06-01",
+        history_through: "2026-12-20",
+        meter_days: 150,
+        simulated,
+        configuration_assumed: simulated ? false : null,
+        latest_usable_production_day: latestUsableDay,
+    };
+}
+
 function forecastWithLatestProduction(
     latestUsableDay: string | null,
     measurementBasis: "ac_generation" | "net_export" = "ac_generation",
+    {
+        date = FORECAST_DATE,
+        forecastUpdate,
+    }: {
+        date?: string;
+        forecastUpdate?: {
+            state: "none" | "updated" | "updating" | "failed";
+            updated_at: string | null;
+            as_issued_available: boolean;
+            showing_as_issued: boolean;
+        };
+    } = {},
 ) {
     return answer("PlantForecastOutput", {
-        date: FORECAST_DATE,
+        date,
         timezone: region.timezone,
         freshness: "fresh",
         issue: {
@@ -96,35 +197,22 @@ function forecastWithLatestProduction(
             issued_at: "2026-12-21T05:45:00Z",
         },
         forecast_reasons: [],
-        forecast_basis: {
-            panel_capacity_mwp: 1.2,
-            limit_mw: 1.0,
-            limit_kind:
-                measurementBasis === "ac_generation"
-                    ? "inverter_capacity"
-                    : "export_limit",
-            measurement_basis: measurementBasis,
-            history_from: "2026-06-01",
-            history_through: "2026-12-20",
-            meter_days: 150,
-            simulated: false,
-            configuration_assumed: null,
-            latest_usable_production_day: latestUsableDay,
-        },
+        forecast_basis: basisPayload(latestUsableDay, { measurementBasis }),
+        ...(forecastUpdate ? { forecast_update: forecastUpdate } : {}),
         result: {
             complete: true,
             energy_mwh: 4.2,
             resolution_minutes: 60,
             intervals: [
                 {
-                    start: `${FORECAST_DATE}T08:00:00Z`,
-                    end: `${FORECAST_DATE}T09:00:00Z`,
+                    start: `${date}T08:00:00Z`,
+                    end: `${date}T09:00:00Z`,
                     mean_power_mw: 2.1,
                     energy_mwh: 2.1,
                 },
                 {
-                    start: `${FORECAST_DATE}T09:00:00Z`,
-                    end: `${FORECAST_DATE}T10:00:00Z`,
+                    start: `${date}T09:00:00Z`,
+                    end: `${date}T10:00:00Z`,
                     mean_power_mw: 2.1,
                     energy_mwh: 2.1,
                 },
@@ -134,12 +222,57 @@ function forecastWithLatestProduction(
     });
 }
 
-async function openForecast(page: Page) {
-    await page.goto(`${plantPath}/forecast/?date=${FORECAST_DATE}`);
+function retrospectiveWithLatestProduction(
+    latestUsableDay: string | null,
+    {
+        date = PAST_DATE,
+        measurementBasis = "ac_generation",
+    }: {
+        date?: string;
+        measurementBasis?: "ac_generation" | "net_export";
+    } = {},
+) {
+    return answer("PlantForecastOutput", {
+        date,
+        timezone: region.timezone,
+        freshness: "fresh",
+        issue: null,
+        forecast_reasons: [],
+        forecast_basis: null,
+        result: null,
+        retrospective: {
+            complete: true,
+            energy_mwh: 3.8,
+            resolution_minutes: 60,
+            assumed_state: null,
+            forecast_basis: basisPayload(latestUsableDay, {
+                measurementBasis,
+                simulated: true,
+            }),
+            intervals: [
+                {
+                    start: `${date}T08:00:00Z`,
+                    end: `${date}T09:00:00Z`,
+                    mean_power_mw: 1.9,
+                    energy_mwh: 1.9,
+                },
+                {
+                    start: `${date}T09:00:00Z`,
+                    end: `${date}T10:00:00Z`,
+                    mean_power_mw: 1.9,
+                    energy_mwh: 1.9,
+                },
+            ],
+        },
+    });
+}
+
+async function openForecast(page: Page, date = FORECAST_DATE) {
+    await page.goto(`${plantPath}/forecast/?date=${date}`);
     await expect(
         page.getByRole("heading", {
             level: 2,
-            name: /Generation forecast|Üretim tahmini/,
+            name: /Generation forecast|Üretim tahmini|Model forecast|Model tahmini/,
         }),
     ).toBeVisible();
 }
@@ -195,18 +328,7 @@ async function savedForecastHtml(
                     partial: false,
                     affected: null,
                     assumed_state: null,
-                    forecast_basis: {
-                        panel_capacity_mwp: 1.2,
-                        limit_mw: 1.0,
-                        limit_kind: "inverter_capacity",
-                        measurement_basis: "ac_generation",
-                        history_from: "2026-06-01",
-                        history_through: "2026-12-20",
-                        meter_days: 150,
-                        simulated: false,
-                        configuration_assumed: null,
-                        latest_usable_production_day: latestUsableDay,
-                    },
+                    forecast_basis: basisPayload(latestUsableDay),
                     rows: [
                         {
                             start: `${FORECAST_DATE}T08:00:00Z`,
@@ -247,12 +369,12 @@ test("latest usable production staleness threshold is strictly greater than 5 da
     );
 });
 
-test("recent production shows a plain fine line in EN and TR and keeps exact 5-day boundary calm", async ({
+test("recent production shows exact localized date in EN and TR and keeps exact 5-day boundary calm", async ({
     page,
 }) => {
-    for (const [language, latestDay, expectedPrefix] of [
-        ["en", "2026-12-17", "Latest usable production:"],
-        ["tr", "2026-12-19", "Son kullanılabilir üretim:"],
+    for (const [language, latestDay, expectedLine] of [
+        ["en", "2026-12-17", "Latest usable production: 17 Dec 2026"],
+        ["tr", "2026-12-19", "Son kullanılabilir üretim: 19 Aralık 2026"],
     ] as const) {
         await setupApp(page, { language });
         await page.route(
@@ -265,14 +387,14 @@ test("recent production shows a plain fine line in EN and TR and keeps exact 5-d
         await openForecast(page);
         const line = page.locator('[data-latest-usable-production="current"]');
         await expect(line).toBeVisible();
-        await expect(line).toContainText(expectedPrefix);
+        await expect(line).toHaveText(expectedLine);
         await expect(
             page.locator('[data-latest-usable-production="warning"]'),
         ).toHaveCount(0);
     }
 });
 
-test("stale production shows warning notice with import link for file-plant admins and hides link for viewers and metered plants", async ({
+test("stale production shows exact localized date and warning notice with role and plant gating", async ({
     page,
 }) => {
     // Workspace admin on file-upload plant (TR)
@@ -291,7 +413,9 @@ test("stale production shows warning notice with import link for file-plant admi
     await openForecast(page);
     const trWarning = page.locator('[data-latest-usable-production="warning"]');
     await expect(trWarning).toBeVisible();
-    await expect(trWarning).toContainText("Son kullanılabilir üretim:");
+    await expect(trWarning).toContainText(
+        "Son kullanılabilir üretim: 1 Aralık 2026",
+    );
     await expect(trWarning).toContainText(
         "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
     );
@@ -328,7 +452,9 @@ test("stale production shows warning notice with import link for file-plant admi
         '[data-latest-usable-production="warning"]',
     );
     await expect(viewerWarning).toBeVisible();
-    await expect(viewerWarning).toContainText("Latest usable production:");
+    await expect(viewerWarning).toContainText(
+        "Latest usable production: 16 Dec 2026",
+    );
     await expect(viewerWarning).toContainText(
         "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
     );
@@ -356,8 +482,186 @@ test("stale production shows warning notice with import link for file-plant admi
         '[data-latest-usable-production="warning"]',
     );
     await expect(meteredWarning).toBeVisible();
+    await expect(meteredWarning).toContainText(
+        "Latest usable production: 1 Dec 2026",
+    );
     await expect(meteredWarning.getByRole("link")).toHaveCount(0);
 });
+
+test("support visits gate the import link on write capability in both forecast and retrospective summaries", async ({
+    page,
+}) => {
+    for (const [editing, expectLink] of [
+        [false, false],
+        [true, true],
+    ] as const) {
+        await setupApp(page, {
+            role: "admin",
+            language: "en",
+            measurementBasis: "ac_generation",
+            marketCode: null,
+            supportVisitEditing: editing,
+        });
+        await page.route(
+            `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+            (route) => {
+                const url = new URL(route.request().url());
+                if (url.searchParams.get("date") === PAST_DATE) {
+                    return route.fulfill({
+                        json: retrospectiveWithLatestProduction("2026-12-03"),
+                    });
+                }
+                return route.fulfill({
+                    json: forecastWithLatestProduction("2026-12-01"),
+                });
+            },
+        );
+
+        // Forecast summary
+        await openForecast(page, FORECAST_DATE);
+        const forecastWarning = page.locator(
+            '[data-latest-usable-production="warning"]',
+        );
+        await expect(forecastWarning).toBeVisible();
+        await expect(forecastWarning).toContainText(
+            "Latest usable production: 1 Dec 2026",
+        );
+        await expect(forecastWarning).toContainText(
+            "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+        );
+        await expect(forecastWarning.getByRole("link")).toHaveCount(
+            expectLink ? 1 : 0,
+        );
+
+        // Retrospective summary
+        await openForecast(page, PAST_DATE);
+        const retroWarning = page.locator(
+            '[data-latest-usable-production="warning"]',
+        );
+        await expect(retroWarning).toBeVisible();
+        await expect(retroWarning).toContainText(
+            "Latest usable production: 3 Dec 2026",
+        );
+        await expect(retroWarning).toContainText(
+            "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+        );
+        await expect(retroWarning.getByRole("link")).toHaveCount(
+            expectLink ? 1 : 0,
+        );
+    }
+});
+
+test("switching displayed version and retrospective answer updates the shown localized date", async ({
+    page,
+}) => {
+    await setupApp(page, { language: "en" });
+    await page.route(
+        `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+        (route) => {
+            const url = new URL(route.request().url());
+            if (url.searchParams.get("date") === PAST_DATE) {
+                return route.fulfill({
+                    json: retrospectiveWithLatestProduction("2026-12-03"),
+                });
+            }
+            const asIssued = url.searchParams.get("as_issued") === "true";
+            return route.fulfill({
+                json: forecastWithLatestProduction(
+                    asIssued ? "2026-12-01" : "2026-12-19",
+                    "ac_generation",
+                    {
+                        forecastUpdate: {
+                            state: "updated",
+                            updated_at: "2026-12-21T07:30:00Z",
+                            as_issued_available: true,
+                            showing_as_issued: asIssued,
+                        },
+                    },
+                ),
+            });
+        },
+    );
+
+    await openForecast(page, FORECAST_DATE);
+    const currentLine = page.locator(
+        '[data-latest-usable-production="current"]',
+    );
+    await expect(currentLine).toHaveText(
+        "Latest usable production: 19 Dec 2026",
+    );
+
+    await page
+        .getByRole("button", { name: /Show the forecast as of/ })
+        .click();
+    const asIssuedWarning = page.locator(
+        '[data-latest-usable-production="warning"]',
+    );
+    await expect(asIssuedWarning).toBeVisible();
+    await expect(asIssuedWarning).toContainText(
+        "Latest usable production: 1 Dec 2026",
+    );
+    await expect(currentLine).toHaveCount(0);
+
+    await openForecast(page, PAST_DATE);
+    const retroWarning = page.locator(
+        '[data-latest-usable-production="warning"]',
+    );
+    await expect(retroWarning).toBeVisible();
+    await expect(retroWarning).toContainText(
+        "Latest usable production: 3 Dec 2026",
+    );
+});
+
+for (const [label, targetDate, payload] of [
+    ["forecast", FORECAST_DATE, forecastWithLatestProduction("2026-12-01")],
+    [
+        "retrospective",
+        PAST_DATE,
+        retrospectiveWithLatestProduction("2026-12-03"),
+    ],
+] as const) {
+    test(`following the ${label} warning link with a delayed import chunk brings the import control into view and focus`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 360 });
+        await setupApp(page, {
+            role: "admin",
+            language: "en",
+            measurementBasis: "ac_generation",
+            marketCode: null,
+        });
+        await page.route(
+            `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+            (route) => route.fulfill({ json: payload }),
+        );
+        await openForecast(page, targetDate);
+
+        const held = await holdScriptChunk(page, (body) =>
+            body.includes('("ProductionImport")'),
+        );
+        const warning = page.locator(
+            '[data-latest-usable-production="warning"]',
+        );
+        const link = warning.getByRole("link", { name: "Import a file" });
+        await expect(link).toBeVisible();
+        await link.click();
+
+        await held.reached;
+        held.release();
+        await expect(page).toHaveURL(
+            new RegExp(
+                `/app/w/1/plants/${region.id}/production/#production-import$`,
+            ),
+        );
+
+        const importButton = page
+            .locator("#production-import")
+            .getByRole("button", { name: "Import a file" });
+        await expect(importButton).toBeVisible();
+        await expect(importButton).toBeInViewport();
+        await expect(importButton).toBeFocused();
+    });
+}
 
 test("missing latest usable production day omits both line and notice", async ({
     page,
@@ -376,7 +680,7 @@ test("missing latest usable production day omits both line and notice", async ({
     ).toHaveCount(0);
 });
 
-test("saved offline forecast renders recent line and stale warning in EN and TR", async () => {
+test("saved offline forecast renders recent line and stale warning with exact localized dates in EN and TR", async () => {
     const enFresh = await savedForecastHtml("en", "2026-12-19");
     expect(enFresh).toContain("Latest usable production: December 19, 2026");
     expect(enFresh).not.toContain(
@@ -390,7 +694,7 @@ test("saved offline forecast renders recent line and stale warning in EN and TR"
     );
 
     const trStale = await savedForecastHtml("tr", "2026-12-01");
-    expect(trStale).toContain("Son kullanılabilir üretim:");
+    expect(trStale).toContain("Son kullanılabilir üretim: 1 Aralık 2026");
     expect(trStale).toContain(
         "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
     );

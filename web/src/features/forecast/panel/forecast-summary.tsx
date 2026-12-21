@@ -70,7 +70,7 @@ export function ForecastSummary({
     const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const plant = useExportPlant();
-    const { manage } = useWorkspaceCapabilities();
+    const { manage, write } = useWorkspaceCapabilities();
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
     const collected = shownForecastTime(forecast);
@@ -91,7 +91,7 @@ export function ForecastSummary({
     const latestUsableProductionDay =
         forecast.forecast_basis?.latest_usable_production_day;
     const importHref =
-        manage && productionFromFiles
+        write && productionFromFiles
             ? `${routes.plant(plant.tenantId, plant.regionId, "production")}#production-import`
             : undefined;
     return (

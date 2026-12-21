@@ -504,6 +504,9 @@ export function ProductionImport({
     const storageKey = `pyracast.dismissedImport.${scope.plant_id}`;
     const [hidden, setHidden] = useState(() => dismissed(storageKey));
     const picker = useRef<HTMLInputElement>(null);
+    const section = useRef<HTMLDivElement>(null);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const pendingHash = useRef(true);
     const [action, setAction] = useState<Action>({ kind: "idle" });
     const reading = useApiQuery(importsPath, { path: scope });
     const { active, latest } = reading.data ?? {};
@@ -515,6 +518,31 @@ export function ProductionImport({
         action.kind,
     );
     const polling = Boolean(active && active.status !== "review" && !working);
+    useEffect(() => {
+        const focusImport = () => {
+            if (window.location.hash !== "#production-import") return;
+            const target = trigger.current ?? section.current;
+            target?.scrollIntoView({ block: "center" });
+            target?.focus({ preventScroll: true });
+            pendingHash.current = false;
+        };
+        const onHash = () => {
+            if (window.location.hash === "#production-import") {
+                pendingHash.current = true;
+                focusImport();
+            }
+        };
+        if (
+            pendingHash.current &&
+            window.location.hash === "#production-import"
+        ) {
+            if (reading.loading)
+                section.current?.scrollIntoView({ block: "center" });
+            else focusImport();
+        }
+        window.addEventListener("hashchange", onHash);
+        return () => window.removeEventListener("hashchange", onHash);
+    }, [reading.loading]);
     useEffect(() => {
         if (!polling) return;
         const timer = setInterval(() => {
@@ -647,7 +675,12 @@ export function ProductionImport({
         </>
     );
     return (
-        <div className="production-import" id="production-import">
+        <div
+            ref={section}
+            tabIndex={-1}
+            className="production-import"
+            id="production-import"
+        >
             {reading.loading && <p role="status">{t("loading")}</p>}
             {reading.error && (
                 <div role="alert">
@@ -722,6 +755,7 @@ export function ProductionImport({
             {write && current && !active && reading.data && !working && (
                 <>
                     <button
+                        ref={trigger}
                         type="button"
                         className="button"
                         aria-describedby="import-hint import-requirements"

@@ -27,12 +27,12 @@ export function RetrospectiveSummary({
     const t = useTranslations("Forecast");
     const format = useFormat();
     const plant = useExportPlant();
-    const { manage } = useWorkspaceCapabilities();
+    const { write } = useWorkspaceCapabilities();
     const figure = dayFigure(value);
     const latestUsableProductionDay =
         value.forecast_basis?.latest_usable_production_day;
     const importHref =
-        manage && productionFromFiles
+        write && productionFromFiles
             ? `${routes.plant(plant.tenantId, plant.regionId, "production")}#production-import`
             : undefined;
     return (
