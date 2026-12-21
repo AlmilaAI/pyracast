@@ -33,7 +33,8 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   mark or a session's "ended" mark refuses the copy, and a copy no signed-in start confirmed within its lifetime
   is emptied. The worker repeats both rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js`
   together.
-- Forecast pages retain the assumed state and issue basis delivered with each saved day. The saved list
+- Forecast pages retain the assumed state, issue basis and committed `updated_at` delivered with each saved
+  day (showing “Updated {when}” on today and later only, never on past days and never “Updating”). The saved list
   and plant heading isolate each name so its writing direction cannot reorder the identifiers.
   Blank names use the saved language's workspace or plant label. Forecast CSVs and comparison
   downloads name the workspace and plant with both local identifiers.

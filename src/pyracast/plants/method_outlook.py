@@ -4,7 +4,9 @@ from datetime import UTC, date, datetime
 from typing import Any, cast
 
 from pyracast.forecasts.faults import decoding, finite_numbers
-from pyracast.forecasts.selection import ForecastSelection
+from pyracast.forecasts.selection import ForecastSelection, day_total
+from pyracast.plants.capacity import Row
+from pyracast.plants.display_units import DisplayUnits, plant_display_units
 from pyracast.plants.forecasting import (
     missing_forecast,
     require_resolution,
@@ -13,13 +15,19 @@ from pyracast.plants.forecasting import (
     stored_scenario,
 )
 from pyracast.plants.incident_forecasts import (
+    IncidentEvidence,
     MethodDayPower,
     incident_scenario,
     issue_power_intervals,
+    overlay_records,
 )
-from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, select_interval_payload
-from pyracast.plants.issued_forecasts import capacity_for_issue, issue_is_stale
-from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
+from pyracast.plants.intervals import (
+    DEFAULT_FORECAST_INTERVAL_MINUTES,
+    plant_forecast_interval,
+    select_interval_payload,
+)
+from pyracast.plants.issued_forecasts import capacity_for_source, issue_is_stale
+from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
 
@@ -30,26 +38,118 @@ class Issue:
     issued_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class IssueFigureSource:
+    issue_id: int
+    slot_at: datetime
+    issued_at: datetime
+    payloads: Any
+    steps: Any
+    outage_scenarios: Any
+    capacity_row: Row | None = None
+    version_id: int | None = None
+
+
+def issue_figure_source(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None = None,
+    *,
+    include_steps: bool = True,
+    include_outage_scenarios: bool = True,
+) -> IssueFigureSource:
+    if version is None:
+        return IssueFigureSource(
+            issue_id=issue.pk,
+            slot_at=issue.slot_at,
+            issued_at=issue.issued_at,
+            payloads=issue.payloads,
+            steps=issue.steps if include_steps else None,
+            outage_scenarios=issue.outage_scenarios if include_outage_scenarios else None,
+        )
+    return IssueFigureSource(
+        issue_id=issue.pk,
+        slot_at=issue.slot_at,
+        issued_at=issue.issued_at,
+        payloads=version.payloads,
+        steps=version.steps if include_steps else None,
+        outage_scenarios=None,
+        version_id=version.pk,
+    )
+
+
+def display_changed(
+    plant: Plant,
+    version: MethodIssueVersion | None,
+    issue: MethodIssue,
+    *,
+    resolution_minutes: int | None = None,
+    today: date | None = None,
+    units: DisplayUnits | None = None,
+) -> bool:
+    """Compare un-overlaid version against immutable issue at plant display precision."""
+    if version is None:
+        return False
+    requested = plant_forecast_interval(plant, resolution_minutes)
+    display = units if units is not None else plant_display_units(plant, today=today)
+    try:
+        served_v, ver_payload = select_interval_payload(version.payloads, requested)
+        served_i, iss_payload = select_interval_payload(issue.payloads, requested)
+        if served_v != served_i:
+            return True
+        ver_result = _validated_result(ver_payload, served_v)
+        iss_result = _validated_result(iss_payload, served_i)
+    except Exception:
+        return True
+    if display.round_summary(day_total(ver_result)) != display.round_summary(day_total(iss_result)):
+        return True
+    v_rows = ver_result.get("intervals") or []
+    i_rows = iss_result.get("intervals") or []
+    if len(v_rows) != len(i_rows):
+        return True
+    for v_row, i_row in zip(v_rows, i_rows, strict=True):
+        if v_row.get("start") != i_row.get("start") or v_row.get("end") != i_row.get("end"):
+            return True
+        if display.round_hourly(stored_figure(v_row.get("energy_mwh"))) != display.round_hourly(
+            stored_figure(i_row.get("energy_mwh"))
+        ):
+            return True
+    return False
+
+
 def past_method_issue(
-    issue: MethodIssue, resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
+    issue: MethodIssue,
+    resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
+    *,
+    version: MethodIssueVersion | None = None,
+    include_frozen_scenario: bool = True,
 ) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
     require_resolution(resolution_minutes)
-    with decoding("method_issue", issue.pk):
-        served_minutes, result, public_issue = _issue_result(issue, resolution_minutes)
-        return result, public_issue, _frozen_scenario(issue.outage_scenarios, served_minutes)
+    decode_frozen = include_frozen_scenario and version is None
+    source = issue_figure_source(
+        issue, version, include_steps=False, include_outage_scenarios=decode_frozen
+    )
+    with decoding("method_issue", source.issue_id):
+        served_minutes, result, public_issue = _issue_result(source, resolution_minutes)
+        scenario = (
+            _frozen_scenario(source.outage_scenarios, served_minutes) if decode_frozen else None
+        )
+        return result, public_issue, scenario
 
 
-def _issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[int, dict[str, Any], Issue]:
-    served_minutes, result = _decode_issue_result(issue, resolution_minutes)
-    return served_minutes, result, Issue(issue.slot_at, issue.issued_at)
+def _issue_result(
+    source: IssueFigureSource, resolution_minutes: int
+) -> tuple[int, dict[str, Any], Issue]:
+    served_minutes, result = _decode_issue_result(source, resolution_minutes)
+    return served_minutes, result, Issue(source.slot_at, source.issued_at)
 
 
 def retrospective_value(
     issue: MethodIssue, resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
 ) -> dict[str, Any]:
     require_resolution(resolution_minutes)
-    with decoding("method_issue", issue.pk):
-        _, result = _decode_issue_result(issue, resolution_minutes)
+    source = issue_figure_source(issue, include_steps=False, include_outage_scenarios=False)
+    with decoding("method_issue", source.issue_id):
+        _, result = _decode_issue_result(source, resolution_minutes)
         return result
 
 
@@ -66,19 +166,21 @@ def _validated_result(raw: object, expected_minutes: int) -> dict[str, Any]:
     return result
 
 
-def _decode_issue_result(issue: MethodIssue, resolution_minutes: int) -> tuple[int, dict[str, Any]]:
-    served_minutes, raw = select_interval_payload(issue.payloads, resolution_minutes)
+def _decode_issue_result(
+    source: IssueFigureSource, resolution_minutes: int
+) -> tuple[int, dict[str, Any]]:
+    served_minutes, raw = select_interval_payload(source.payloads, resolution_minutes)
     result = _validated_result(raw, served_minutes)
     if served_minutes != DEFAULT_FORECAST_INTERVAL_MINUTES:
         _validated_result(
-            cast(dict[str, object], issue.payloads)["60"],
+            cast(dict[str, object], source.payloads)["60"],
             DEFAULT_FORECAST_INTERVAL_MINUTES,
         )
     return served_minutes, result
 
 
 def _current_issue(
-    issue: MethodIssue, resolution_minutes: int
+    source: MethodIssue | IssueFigureSource, resolution_minutes: int
 ) -> tuple[
     int,
     dict[str, Any],
@@ -87,11 +189,56 @@ def _current_issue(
     tuple[PowerInterval, ...],
 ]:
     require_resolution(resolution_minutes)
-    with decoding("method_issue", issue.pk):
-        served_minutes, result, public_issue = _issue_result(issue, resolution_minutes)
-        hourly_steps = _issue_steps(issue.steps)
+    figure = (
+        issue_figure_source(source, include_outage_scenarios=False)
+        if isinstance(source, MethodIssue)
+        else source
+    )
+    with decoding("method_issue", figure.issue_id):
+        served_minutes, result, public_issue = _issue_result(figure, resolution_minutes)
+        hourly_steps = _issue_steps(figure.steps)
         scenario_steps = issue_power_intervals(result, served_minutes, hourly_steps=hourly_steps)
         return served_minutes, result, public_issue, hourly_steps, scenario_steps
+
+
+def overlay_method_figure(
+    plant: Plant,
+    issue: MethodIssue,
+    resolution_minutes: int,
+    now: datetime,
+    overlays: tuple[IncidentEvidence, ...],
+    *,
+    version: MethodIssueVersion | None = None,
+) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
+    source = issue_figure_source(issue, version, include_outage_scenarios=False)
+    served_minutes, stored, public_issue, hourly_steps, scenario_steps = _current_issue(
+        source, resolution_minutes
+    )
+    configuration = cast(PlantConfiguration, issue.configuration)
+    daylight = daylight_window(
+        issue.target_date, configuration.timezone, configuration.latitude, configuration.longitude
+    )
+    power = MethodDayPower(
+        scenario_steps,
+        daylight,
+        capacity_for_source(issue, version),
+        hourly_steps=hourly_steps if served_minutes == 15 else None,
+    )
+    outlook = {
+        "plant_id": plant.pk,
+        "configuration_id": configuration.pk,
+        "result": deepcopy(stored),
+    }
+    scenario = incident_scenario(
+        outlook,
+        issue.target_date,
+        served_minutes,
+        now,
+        method_day=power,
+        configuration=configuration,
+        incidents=overlays,
+    ).scenario
+    return stored, public_issue, scenario
 
 
 def method_outlook(
@@ -103,19 +250,26 @@ def method_outlook(
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     past: bool,
     selection: ForecastSelection | None,
+    version: MethodIssueVersion | None = None,
+    as_issued: bool = False,
+    overlays: tuple[IncidentEvidence, ...] | None = None,
 ) -> dict[str, Any]:
     require_resolution(resolution_minutes)
     if issue is None:
         return missing_forecast(plant, target_date, now)
-    if past:
+    active_version = None if as_issued else version
+    if as_issued:
         stored, public_issue, scenario = past_method_issue(issue, resolution_minutes)
-        live_issue: tuple[int, tuple[PowerInterval, ...], tuple[PowerInterval, ...]] | None = None
+        overlay_source: tuple[int, tuple[PowerInterval, ...], tuple[PowerInterval, ...]] | None = (
+            None
+        )
     else:
         served_minutes, stored, public_issue, hourly_steps, scenario_steps = _current_issue(
-            issue, resolution_minutes
+            issue_figure_source(issue, active_version, include_outage_scenarios=False),
+            resolution_minutes,
         )
         scenario = None
-        live_issue = (served_minutes, hourly_steps, scenario_steps)
+        overlay_source = (served_minutes, hourly_steps, scenario_steps)
     result = deepcopy(stored)
     configuration = cast(PlantConfiguration, issue.configuration)
     if past:
@@ -137,19 +291,30 @@ def method_outlook(
         "issue": public_issue,
         "outage_scenario": scenario,
     }
-    if live_issue is not None:
-        served_minutes, hourly_steps, scenario_steps = live_issue
+    if overlay_source is not None:
+        served_minutes, hourly_steps, scenario_steps = overlay_source
         daylight = daylight_window(
             target_date, configuration.timezone, configuration.latitude, configuration.longitude
         )
         power = MethodDayPower(
             scenario_steps,
             daylight,
-            capacity_for_issue(issue),
+            capacity_for_source(issue, active_version),
             hourly_steps=hourly_steps if served_minutes == 15 else None,
         )
+        incidents = (
+            overlay_records(plant.pk, scenario_steps[0].start, scenario_steps[-1].end, now)
+            if overlays is None
+            else overlays
+        )
         outlook["outage_scenario"] = incident_scenario(
-            outlook, target_date, served_minutes, now, method_day=power
+            outlook,
+            target_date,
+            served_minutes,
+            now,
+            method_day=power,
+            configuration=configuration,
+            incidents=incidents,
         ).scenario
     return outlook
 

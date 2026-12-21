@@ -147,6 +147,8 @@ CUSTOMER_FIELDS = {
     "applied_revision_id",
     "arrays",
     "array_overrides",
+    "as_issued",
+    "as_issued_available",
     "as_of",
     "assumed_state",
     "attention",
@@ -179,6 +181,7 @@ CUSTOMER_FIELDS = {
     "can_withdraw",
     "candidate_id",
     "capacity",
+    "changed_days",
     "changes",
     "charges_from_grid",
     "closed_at",
@@ -191,6 +194,7 @@ CUSTOMER_FIELDS = {
     "configuration",
     "configuration_id",
     "confirm_implausible",
+    "confirm_large_update",
     "conflict",
     "connected",
     "connection",
@@ -306,6 +310,7 @@ CUSTOMER_FIELDS = {
     "fields",
     "file_name",
     "financial_scenario",
+    "first_date",
     "first_day",
     "forecast",
     "forecast_calculated_at",
@@ -320,6 +325,8 @@ CUSTOMER_FIELDS = {
     "forecast_status",
     "forecast_time",
     "forecast_times",
+    "forecast_update",
+    "forecast_update_impact",
     "former_member",
     "freshness",
     "has_usable_password",
@@ -358,6 +365,7 @@ CUSTOMER_FIELDS = {
     "item_count",
     "language",
     "language_preference",
+    "last_date",
     "last_delivery",
     "last_error",
     "last_usable_at",
@@ -509,6 +517,7 @@ CUSTOMER_FIELDS = {
     "scheme_other",
     "scheme_version",
     "scope",
+    "scored",
     "selection",
     "selection_mode",
     "seller",
@@ -519,6 +528,7 @@ CUSTOMER_FIELDS = {
     "session_tag",
     "severity",
     "shortfall_cost_per_mwh",
+    "showing_as_issued",
     "slot_at",
     "slot_scope",
     "source",
@@ -1738,7 +1748,8 @@ def test_forecast_assumptions_and_open_outage_filter_have_a_public_contract() ->
     assert fields["since"]["format"] == "date"
     assert fields["since"]["nullable"]
     assert set(fields) | {"assumed_state"} <= CUSTOMER_FIELDS
-    assert types["IncidentPage"]["properties"]["morning_update"]["type"] == "string"
+    assert "morning_update" not in types["IncidentPage"]["properties"]
+    assert "forecast_update" in forecast
     path = next(path for path in schema["paths"] if path.endswith("/plants/{plant_id}/outages/"))
     params = schema["paths"][path]["get"]["parameters"]
     assert "scope" in {item["name"] for item in params}

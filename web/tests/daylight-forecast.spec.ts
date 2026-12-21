@@ -254,7 +254,7 @@ for (const member of [false, true]) {
         await expect(page.getByRole("status")).toHaveText(
             member
                 ? "Outage impact is unknown."
-                : "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record; the next forecast includes it.",
+                : "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
         );
     });
 }

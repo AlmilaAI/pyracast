@@ -26,6 +26,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, capacity_rows, history_start
+from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY,
@@ -38,10 +39,12 @@ from pyracast.plants.measurements import (
     MeterHourPolicy,
     meter_configuration_snapshot,
     meter_configurations_at,
+    pre_exclusion_meter_evidence,
     select_configuration_meter,
     select_plant_meter,
 )
 from pyracast.plants.models import (
+    MeasurementBasis,
     MethodIssue,
     PlantCapacity,
     PlantFactsValidity,
@@ -327,13 +330,17 @@ def prepare(
     meter_known_by: datetime | None = None,
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
     incident_revision_ids: list[int] | None = None,
+    meter_incident_revision_ids: list[int] | None = None,
     measurement_selection_policy: str = MEASUREMENT_POLICY,
+    max_meter_end: datetime | None = None,
 ) -> Prepared:
     if measurement_selection_policy not in MEASUREMENT_POLICIES:
         raise ValueError("Unknown measurement selection policy")
     slot = site.slot
     first = history_start(site.facts.history_from, site.capacity)
     window = meter_window(site, meter_known_by)
+    if max_meter_end is not None:
+        window = replace(window, end=min(window.end, max_meter_end))
     days = horizons(slot, site.plant.timezone) if target_days is None else target_days
     outages = (
         _outages_read(site, window, days)
@@ -341,6 +348,14 @@ def prepare(
         else pinned_incidents(site.facts.plant_id, incident_revision_ids)
     )
     revision_ids = sorted(row.revision_id for row in outages)
+    meter_revision_ids = (
+        revision_ids
+        if meter_incident_revision_ids is None
+        else sorted(
+            row.revision_id
+            for row in pinned_incidents(site.facts.plant_id, meter_incident_revision_ids)
+        )
+    )
     plant = _plant_in_service(site, outages)
     if snapshot_ids is None and meter_evidence_id_cutoff is None:
         configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
@@ -351,20 +366,24 @@ def prepare(
             site.facts.plant, window.cutoff, evidence_id_cutoff=meter_evidence_id_cutoff
         )
     evidence = MeterEvidence()
-    rows, dropped = select_configuration_meter(
-        configurations,
-        window.start,
-        window.end,
-        window.cutoff,
-        measurement_basis=site.measurement_basis,
-        snapshot_ids=snapshot_ids,
-        evidence_id_cutoff=meter_evidence_id_cutoff,
-        meter_withdrawal_ids=meter_withdrawal_ids,
-        evidence=evidence,
-        incident_revision_ids=revision_ids,
-        meter_policy=meter_policy,
-        policy=measurement_selection_policy,
-    )
+    if window.end <= window.start:
+        rows: list[Measurement] = []
+        dropped = 0
+    else:
+        rows, dropped = select_configuration_meter(
+            configurations,
+            window.start,
+            window.end,
+            window.cutoff,
+            measurement_basis=site.measurement_basis,
+            snapshot_ids=snapshot_ids,
+            evidence_id_cutoff=meter_evidence_id_cutoff,
+            meter_withdrawal_ids=meter_withdrawal_ids,
+            evidence=evidence,
+            incident_revision_ids=meter_revision_ids,
+            meter_policy=meter_policy,
+            policy=measurement_selection_policy,
+        )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
     snapshot = visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
     chosen_ids = chosen_weather_ids(plant, slot, first, days, snapshot)
@@ -392,6 +411,9 @@ def prepare(
         }
         elevations[day][name] = row.elevation_m
     location: Site = plant.site
+    snapshot_pins = evidence.snapshot_ids or {
+        row.snapshot.pk for row in rows if row.snapshot is not None
+    }
     manifest: dict[str, object] = {
         "as_of": as_of.isoformat(),
         "site": {
@@ -402,7 +424,7 @@ def prepare(
         "history_sha256": history_digest(inputs.history),
         "weather_ids": [row.id for row in snapshot],
         "meter_sha256": meter_digest(inputs.meter),
-        "meter_snapshot_ids": sorted({row.snapshot.pk for row in rows if row.snapshot is not None}),
+        "meter_snapshot_ids": sorted(snapshot_pins),
         "incident_revision_ids": revision_ids,
         "facts_sha256": facts_digest(inputs.plant.facts_by_date),
         "layout_sha256": layout_digest(canonical_layout_rows(capacity_rows(site.capacity))),
@@ -411,8 +433,12 @@ def prepare(
     }
     if meter_evidence_id_cutoff is not None:
         manifest["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
-    if evidence.snapshot_ids:
-        manifest["meter_snapshot_ids"] = sorted(evidence.snapshot_ids)
+    if extra := evidence.unpublished_ids - snapshot_pins:
+        manifest["pre_exclusion_snapshot_ids"] = sorted(extra)
+    write_withdrawals = (
+        bool(evidence.snapshot_ids) if snapshot_ids is None else meter_withdrawal_ids is not None
+    )
+    if write_withdrawals:
         manifest["meter_withdrawal_ids"] = sorted(evidence.withdrawal_ids)
     if meter_policy != MeterHourPolicy.WHOLE_HOURS:
         manifest["meter_policy"] = meter_policy.value
@@ -441,8 +467,22 @@ class RecordedCall:
     def window(self) -> MeterWindow:
         return meter_window(self.site, self.meter_known_by)
 
-    def prepare(self, *, incident_revision_ids: list[int] | None = None) -> Prepared:
+    def prepare(
+        self,
+        *,
+        incident_revision_ids: list[int] | None = None,
+        meter_incident_revision_ids: list[int] | None = None,
+        max_meter_end: datetime | None = None,
+    ) -> Prepared:
         """Other revision ids replay a counterfactual; by default the issue's own are read."""
+        effective_max_end = max_meter_end
+        if effective_max_end is None and incident_revision_ids is not None:
+            days = (
+                horizons(self.site.slot, self.site.plant.timezone)
+                if self.target_days is None
+                else self.target_days
+            )
+            effective_max_end = local_day_bounds(min(days), self.site.plant.timezone)[0]
         return prepare(
             self.site,
             self.as_of,
@@ -459,7 +499,9 @@ class RecordedCall:
                 if incident_revision_ids is None
                 else incident_revision_ids
             ),
+            meter_incident_revision_ids=meter_incident_revision_ids,
             measurement_selection_policy=self.measurement_selection_policy,
+            max_meter_end=effective_max_end,
         )
 
 
@@ -501,7 +543,8 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
             row.configuration.measurement_basis if row.configuration is not None else None,
         ),
         datetime.fromisoformat(stored["as_of"]),
-        pinned_ids(stored["meter_snapshot_ids"]),
+        pinned_ids(stored["meter_snapshot_ids"])
+        + pinned_ids(stored.get("pre_exclusion_snapshot_ids", [])),
         pinned_ids(stored["weather_ids"]),
         _recorded_days(stored["target_days"]) if "target_days" in stored else None,
         datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None,
@@ -513,14 +556,102 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
     )
 
 
+def has_complete_pre_exclusion_meter_pin(row: MethodIssue) -> bool:
+    if row.configuration is None or not pins_reads(row.inputs):
+        return False
+    if row.inputs.get("measurement_selection_policy") != MEASUREMENT_POLICY:
+        return False
+    if row.configuration.measurement_basis == MeasurementBasis.AC_GENERATION:
+        return True
+    call = recorded_call(row)
+    window = call.window
+    if window.end <= window.start or window.cutoff <= window.start:
+        return True
+    configurations = meter_configurations_at(
+        row.plant, window.cutoff, evidence_id_cutoff=call.meter_evidence_id_cutoff
+    )
+    expected = pre_exclusion_meter_evidence(
+        configurations,
+        window.start,
+        window.end,
+        window.cutoff,
+        evidence_id_cutoff=call.meter_evidence_id_cutoff,
+        meter_withdrawal_ids=call.meter_withdrawal_ids,
+        policy=call.measurement_selection_policy,
+    )
+    if not (expected.snapshot_ids | expected.unpublished_ids).issubset(call.snapshot_ids):
+        return False
+    return (
+        not expected.withdrawal_ids
+        or set(call.meter_withdrawal_ids or ()) == expected.withdrawal_ids
+    )
+
+
+def _original_stop_revision_ids(row: MethodIssue, call: RecordedCall) -> list[int]:
+    records = (
+        outage_records_known_at(
+            call.site,
+            call.window.cutoff,
+            target_days=call.target_days,
+            meter_known_by=call.meter_known_by,
+        )
+        if call.incident_revision_ids is None
+        else pinned_incidents(row.plant_id, call.incident_revision_ids)
+    )
+    return [record.revision_id for record in records if excludes_meter_hours(record)]
+
+
+def prepare_counterfactual_call(
+    row: MethodIssue,
+    *,
+    capacity: PlantCapacity,
+    incident_revision_ids: list[int],
+    max_meter_end: datetime | None = None,
+) -> tuple[RecordedCall, Prepared]:
+    """Prepare a counterfactual replay using current records, falling back to the union of
+    original and current meter exclusions whenever the issue lacks a complete pre-exclusion pin."""
+    changed = recorded_call(row, capacity=capacity)
+    meter_revision_ids: list[int] | None = None
+    if not has_complete_pre_exclusion_meter_pin(row):
+        original_stops = _original_stop_revision_ids(row, recorded_call(row))
+        meter_revision_ids = sorted({*incident_revision_ids, *original_stops})
+    if meter_revision_ids is None and max_meter_end is None:
+        prepared = changed.prepare(incident_revision_ids=incident_revision_ids)
+    elif meter_revision_ids is None:
+        prepared = changed.prepare(
+            incident_revision_ids=incident_revision_ids,
+            max_meter_end=max_meter_end,
+        )
+    else:
+        prepared = changed.prepare(
+            incident_revision_ids=incident_revision_ids,
+            meter_incident_revision_ids=meter_revision_ids,
+            max_meter_end=max_meter_end,
+        )
+    return changed, prepared
+
+
 def prepare_recorded_issue(
     row: MethodIssue,
     *,
     capacity: PlantCapacity | None = None,
     incident_revision_ids: list[int] | None = None,
+    max_meter_end: datetime | None = None,
 ) -> Prepared:
-    return recorded_call(row, capacity=capacity).prepare(
-        incident_revision_ids=incident_revision_ids
+    call = recorded_call(row, capacity=capacity)
+    effective_max_end = max_meter_end
+    if effective_max_end is None and incident_revision_ids is not None:
+        days = (
+            horizons(call.site.slot, call.site.plant.timezone)
+            if call.target_days is None
+            else call.target_days
+        )
+        effective_max_end = local_day_bounds(
+            min((*days, row.target_date)), call.site.plant.timezone
+        )[0]
+    return call.prepare(
+        incident_revision_ids=incident_revision_ids,
+        max_meter_end=effective_max_end,
     )
 
 
@@ -537,18 +668,25 @@ def outage_records_known_at(
     return _outages_read(site, window, days)
 
 
+def recorded_weather_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
+    return (
+        replay.manifest["weather_ids"] == sorted(pinned_ids(row.inputs["weather_ids"]))
+        and all(
+            run["id"] in row.inputs["weather_ids"] for run in row.inputs["target_runs"].values()
+        )
+        and replay.manifest["history_sha256"] == row.inputs["history_sha256"]
+        and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
+    )
+
+
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
-    digests: list[str] = list(_ISSUE_DIGESTS)
+    digests: list[str] = ["meter_sha256"]
     if pins_reads(row.inputs):
         digests.append("facts_sha256")
     if "layout_sha256" in row.inputs:
         digests.append("layout_sha256")
     return (
-        replay.manifest.get("meter_withdrawal_ids") == row.inputs.get("meter_withdrawal_ids")
-        and replay.manifest["weather_ids"] == sorted(pinned_ids(row.inputs["weather_ids"]))
-        and all(
-            run["id"] in row.inputs["weather_ids"] for run in row.inputs["target_runs"].values()
-        )
+        recorded_weather_inputs_match(row, replay)
+        and replay.manifest.get("meter_withdrawal_ids") == row.inputs.get("meter_withdrawal_ids")
         and all(replay.manifest[key] == row.inputs[key] for key in digests)
-        and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
     )

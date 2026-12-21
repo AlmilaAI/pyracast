@@ -163,6 +163,22 @@ export function formatTime(
         : MISSING;
 }
 
+export function formatUpdateTime(
+    locale: string,
+    value: Instant,
+    timeZone: string,
+    today?: string,
+): string {
+    const date = instant(value);
+    if (!date) return MISSING;
+    const referenceDay = today ?? plantDay(timeZone);
+    const { year, month, day } = wallClock(date, timeZone);
+    const stampDay = `${pad(year, 4)}-${pad(month)}-${pad(day)}`;
+    if (stampDay === referenceDay) return clockOf(date, timeZone);
+    const sameYear = stampDay.slice(0, 4) === referenceDay.slice(0, 4);
+    return `${calendarDate(locale, date, timeZone, "short", !sameYear)}, ${clockOf(date, timeZone)}`;
+}
+
 export function formatZonedTime(
     locale: string,
     value: Instant,

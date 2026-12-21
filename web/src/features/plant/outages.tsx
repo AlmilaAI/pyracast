@@ -14,7 +14,7 @@ import { isPartial } from "@/lib/outages";
 import { CsvDownload } from "@/ui/csv-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
-import { UnconfirmedNotice, type Submitted } from "@/ui/form";
+import { UnconfirmedNotice, WriteFailure, type Submitted } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
 import { useCodeLabel, useLabel, useReceipt } from "@/ui/vocabulary";
@@ -40,6 +40,13 @@ import {
     type ReturnOutcome,
     type Proposal,
 } from "./outage/loss-placement";
+import {
+    ForecastUpdatingReceipt,
+    largeUpdateConfirmation,
+    receiptForecastDate,
+    type ForecastUpdateReceipt,
+    type LargeUpdateConfirmation,
+} from "@/ui/forecast-update-feedback";
 import { LossQuestions } from "./loss-questions";
 import { OutageEditor, type Ceilings } from "./outage/outage-editor";
 
@@ -112,6 +119,14 @@ export function Outages({
     const [returnOutcome, setReturnOutcome] = useState<ReturnOutcome | null>(
         null,
     );
+    const [pendingConfirm, setPendingConfirm] = useState<{
+        impact: LargeUpdateConfirmation;
+        change: OutageChange;
+        key: string;
+    } | null>(null);
+    const [confirmError, setConfirmError] = useState<unknown>(null);
+    const [updateReceipt, setUpdateReceipt] =
+        useState<ForecastUpdateReceipt | null>(null);
     const locked = lossActivity.busy || lossActivity.ownsReadError;
     const resource = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
@@ -160,11 +175,14 @@ export function Outages({
         }
     }
     const configured = configuration?.id ?? null;
-    async function submit(entered: OutageChange): Promise<Submitted> {
+    async function submit(
+        entered: OutageChange,
+        options?: { confirmLargeUpdate?: boolean; reuseKey?: string },
+    ): Promise<Submitted> {
         const next = reduceOutages(screen, {
             type: "send",
             payload: attemptPayload(entered, direct, configured),
-            key: crypto.randomUUID(),
+            key: options?.reuseKey ?? crypto.randomUUID(),
             change: entered,
         });
         const phase = next.workflow?.phase;
@@ -172,14 +190,34 @@ export function Outages({
         setScreen(next);
         const { change, key } = phase.sent;
         setReturnOutcome(null);
+        setUpdateReceipt(null);
+        setConfirmError(null);
         let proposal: Proposal | null;
+        let forecastUpdate: ForecastUpdateReceipt | null;
         try {
             const { submitOutageChange } = await import("./outage/submit");
-            proposal = await submitOutageChange(scope, change, {
+            const result = await submitOutageChange(scope, change, {
                 key,
                 direct,
+                confirmLargeUpdate: options?.confirmLargeUpdate,
             });
+            proposal = result.proposal;
+            forecastUpdate = result.forecastUpdate;
         } catch (error) {
+            const impact = largeUpdateConfirmation(error);
+            if (impact) {
+                const reset = reduceOutages(next, {
+                    type: "sendFailed",
+                    change,
+                    current: null,
+                    error,
+                    direct,
+                });
+                setScreen(reset);
+                setPendingConfirm({ impact, change, key });
+                return;
+            }
+            setPendingConfirm(null);
             const current =
                 change.action === "create"
                     ? null
@@ -193,7 +231,7 @@ export function Outages({
             });
             setScreen(failed);
             if (failed.workflow?.phase.status === "saved")
-                return () => finishSent(change, null);
+                return () => finishSent(change, null, null);
             if (!current) {
                 if (error instanceof UnconfirmedError) void reload();
                 throw error;
@@ -202,15 +240,35 @@ export function Outages({
             void reload();
             throw new DisplayError(t("staleEdit"));
         }
+        setPendingConfirm(null);
         apply({ type: "answered" });
-        return () => finishSent(change, proposal);
+        return () => finishSent(change, proposal, forecastUpdate);
     }
-    async function finishSent(change: OutageChange, proposal: Proposal | null) {
-        const outcome = classifyReturnChange(change, proposal);
+    async function confirmLarge() {
+        if (!pendingConfirm) return;
+        const target = pendingConfirm;
+        setConfirmError(null);
+        try {
+            const follow = await submit(target.change, {
+                confirmLargeUpdate: true,
+                reuseKey: target.key,
+            });
+            await follow?.();
+        } catch (error) {
+            setConfirmError(error);
+        }
+    }
+    async function finishSent(
+        change: OutageChange,
+        proposal: Proposal | null,
+        forecastUpdate: ForecastUpdateReceipt | null,
+    ) {
+        const outcome = classifyReturnChange(change, proposal, forecastUpdate);
         try {
             await reload();
         } finally {
             setReturnOutcome(outcome);
+            setUpdateReceipt(outcome ? null : forecastUpdate);
             apply({
                 type: "sent",
                 receipt: outcome ? null : (proposal?.status ?? null),
@@ -257,10 +315,20 @@ export function Outages({
         workflow?.kind === "resolve" || workflow?.kind === "cancel"
             ? workflow
             : null;
+    function dismissConfirm() {
+        setPendingConfirm(null);
+        setConfirmError(null);
+    }
     function open(target: OutageTarget) {
         if (!derived.acts) return;
         setReturnOutcome(null);
+        setUpdateReceipt(null);
+        dismissConfirm();
         apply({ type: "open", target, live });
+    }
+    function closeWorkflow() {
+        dismissConfirm();
+        apply({ type: "close" });
     }
     const today = plantDay(timezone);
     const card = (outage: OutageRow) => {
@@ -270,6 +338,7 @@ export function Outages({
             timezone,
             today,
         });
+        const cardWorkflow = carded?.outage.id === outage.id ? carded : null;
         const restingNote = placement.card.restingUntil
             ? t("restingUntil", {
                   day: format
@@ -301,10 +370,19 @@ export function Outages({
                     !!configuration &&
                     outage.declared_configuration_id !== configuration.id
                 }
-                workflow={carded?.outage.id === outage.id ? carded : null}
+                workflow={cardWorkflow}
+                largeConfirm={
+                    cardWorkflow ? (pendingConfirm?.impact ?? null) : null
+                }
+                onConfirmLarge={() => void confirmLarge()}
+                onDismissConfirm={dismissConfirm}
+                onFormEdit={dismissConfirm}
                 onOpen={(kind) => open({ kind, outage })}
-                onClose={() => apply({ type: "close" })}
-                onDiscard={() => apply({ type: "discard" })}
+                onClose={closeWorkflow}
+                onDiscard={() => {
+                    dismissConfirm();
+                    apply({ type: "discard" });
+                }}
                 onSubmit={submit}
                 attempt={attempt}
             />
@@ -332,6 +410,18 @@ export function Outages({
             </div>
             <div data-screen-status tabIndex={-1}>
                 {screen.receipt && <Notice>{receipt(screen.receipt)}</Notice>}
+                {updateReceipt && (
+                    <ForecastUpdatingReceipt
+                        receipt={updateReceipt}
+                        forecastHref={routes.plant(
+                            scope.tenant_id,
+                            scope.region_id,
+                            "forecast",
+                            { date: receiptForecastDate(updateReceipt, today) },
+                        )}
+                    />
+                )}
+                {confirmError != null && <WriteFailure error={confirmError} />}
                 {/* The open workflow says the same itself, and the page says it once. */}
                 {unavailable && unavailable !== hold && (
                     <Notice>{unavailable}</Notice>
@@ -343,16 +433,19 @@ export function Outages({
                     outage={
                         editing.kind === "create" ? undefined : editing.outage
                     }
-                    morningUpdate={offer?.morning_update}
                     stale={editing.stale}
                     timezone={timezone}
                     ceilings={ceilings}
                     direct={direct}
                     controls={derived}
                     hold={hold}
+                    largeConfirm={pendingConfirm?.impact ?? null}
+                    onConfirmLarge={() => void confirmLarge()}
+                    onDismissConfirm={dismissConfirm}
+                    onFormEdit={dismissConfirm}
                     onSubmit={submit}
                     attempt={attempt}
-                    onClose={() => apply({ type: "close" })}
+                    onClose={closeWorkflow}
                 />
             )}
             {lost && !editing && !(carded && resource.data) && (
@@ -368,7 +461,10 @@ export function Outages({
                 onActivity={setLossActivity}
                 returnOutcome={returnOutcome}
                 onReturnOutcome={setReturnOutcome}
-                onStart={() => apply({ type: "clearReceipt" })}
+                onStart={() => {
+                    setUpdateReceipt(null);
+                    apply({ type: "clearReceipt" });
+                }}
             />
             <OutageCandidates
                 scope={scope}

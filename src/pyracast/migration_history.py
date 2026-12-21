@@ -162,6 +162,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0036_shadow_method_issues"),
     ("plants", "0037_production_observation_decimal_energy"),
     ("plants", "0038_plant_forecast_interval"),
+    ("plants", "0039_forecast_updates"),
     ("regions", "0001_initial"),
     ("regions", "0002_audit_event_details"),
     ("regions", "0003_schema_naming_convention"),

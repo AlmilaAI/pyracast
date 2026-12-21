@@ -25,10 +25,14 @@ import {
 
 export function ForecastPanel({
     forecast,
+    retrying = false,
     afterSummary,
+    onToggleAsIssued,
 }: {
     forecast: Forecast;
+    retrying?: boolean;
     afterSummary?: ReactNode;
+    onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const locale = useLocale();
@@ -111,10 +115,12 @@ export function ForecastPanel({
             {day.kind === "issued" ? (
                 <ForecastSummary
                     forecast={forecast}
+                    retrying={retrying}
                     result={day.result}
                     scenario={scenario}
                     names={names}
                     rows={allRows}
+                    onToggleAsIssued={onToggleAsIssued}
                 />
             ) : (
                 <RetrospectiveSummary

@@ -16,11 +16,13 @@ from pyracast.plants.compared_hours import (
     rounded_mwh,
     rounded_sum,
 )
-from pyracast.plants.comparison_figure import issued_hourly_forecast
+from pyracast.plants.comparison_figure import in_force_hourly_forecast
+from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
     official_plan_issue_ids,
     plans_with_issue_ids,
+    versions_by_id,
 )
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -121,18 +123,31 @@ def paired_verdict(
 
 
 @dataclass(frozen=True, slots=True)
+class AutomaticPick:
+    forecast_id: int
+    version_id: int | None
+    committed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class AutomaticPlanForecasts:
-    picks: Mapping[date, int]
+    picks: Mapping[date, AutomaticPick]
 
     def select(
-        self, day: date, live: Sequence[int], historical: Sequence[int]
-    ) -> tuple[int | None, Sequence[int]]:
+        self,
+        day: date,
+        live: Sequence[int],
+        historical: Sequence[int],
+        cutoff: datetime,
+    ) -> tuple[int | None, int | None, Sequence[int]]:
         pick = self.picks.get(day)
         if pick is None:
-            return None, ()
-        if pick in live:
-            return pick, ()
-        return None, (pick,) if pick in historical else ()
+            return None, None, ()
+        if pick.forecast_id in live:
+            if pick.committed_at <= cutoff:
+                return pick.forecast_id, pick.version_id, ()
+            return None, None, ()
+        return None, None, (pick.forecast_id,) if pick.forecast_id in historical else ()
 
 
 class PlanComparisonHour(TypedDict):
@@ -146,6 +161,7 @@ class PlanComparisonHour(TypedDict):
     closer: ComparisonCloser | None
     deviation_reduction_mwh: float | None
     provisional_production: bool
+    scored: bool
     plan_cost: Decimal | None
     pyracast_cost: Decimal | None
     savings: Decimal | None
@@ -154,6 +170,7 @@ class PlanComparisonHour(TypedDict):
 
 class PlanComparisonDay(TypedDict):
     forecast_id: int | None
+    forecast_version_id: int | None
     forecast_basis: dict[str, object] | None
     source: PlanSource
     measurement_basis: str | None
@@ -234,6 +251,7 @@ class _Plan:
     cutoff: datetime
     decision: datetime | None = None
     live_issue_id: int | None
+    live_version_id: int | None = None
     historical_issue_ids: Sequence[int]
     amounts: Sequence[_PlanAmount]
 
@@ -253,9 +271,10 @@ class _PlanHour:
     shortfall_cost: Decimal | None
     surplus_cost: Decimal | None
     currency: str | None
+    scored: bool = True
 
     def scenario_hour(self) -> PlanScenarioHour | None:
-        if self.actual is None or self.forecast is None:
+        if not self.scored or self.actual is None or self.forecast is None:
             return None
         return PlanScenarioHour(
             actual_mwh=Decimal(str(self.actual)),
@@ -278,12 +297,12 @@ class _PlanHour:
         plan_cost, pyracast_cost, savings = costs or (None, None, None)
         raw_plan_err = (
             None
-            if not basis_matches or self.actual is None
+            if not self.scored or not basis_matches or self.actual is None
             else self.planned - as_decimal(self.actual)
         )
         raw_forecast_err = (
             None
-            if self.forecast is None or self.actual is None
+            if not self.scored or self.forecast is None or self.actual is None
             else as_decimal(self.forecast) - as_decimal(self.actual)
         )
         raw_reduction = (
@@ -312,6 +331,7 @@ class _PlanHour:
             "closer": verdict["closer"] if verdict is not None else None,
             "deviation_reduction_mwh": rounded_mwh(raw_reduction, quantum=quantum),
             "provisional_production": self.provisional,
+            "scored": self.scored,
             "plan_cost": plan_cost,
             "pyracast_cost": pyracast_cost,
             "savings": savings,
@@ -339,6 +359,7 @@ def _hours(
     *,
     include_actual: bool,
     daylight_only: bool,
+    excluded_spans: Sequence[tuple[datetime, datetime | None]] = (),
 ) -> tuple[_PlanHour, ...]:
     by_start = {row.starts_at.astimezone(UTC): row for row in rows}
     starts = [{"start": start.isoformat(), "end": (start + HOUR).isoformat()} for start in by_start]
@@ -353,8 +374,11 @@ def _hours(
             shortfall_cost=by_start[hour.start].shortfall_cost_per_mwh,
             surplus_cost=by_start[hour.start].surplus_cost_per_mwh,
             currency=by_start[hour.start].currency,
+            scored=hour.scored,
         )
-        for hour in compared_hours(starts, production, daylight_only=daylight_only)
+        for hour in compared_hours(
+            starts, production, daylight_only=daylight_only, excluded_spans=excluded_spans
+        )
     )
 
 
@@ -367,8 +391,10 @@ def _day_report(
     timezone: str,
     *,
     configuration_assumed: bool | None,
+    version_id: int | None = None,
+    has_outage: bool = False,
     quantum: Decimal = _DEFAULT_QUANTUM,
-) -> tuple[PlanComparisonDay, Decimal | None]:
+) -> tuple[PlanComparisonDay, tuple[Decimal | None, Decimal | None]]:
     start, end = local_day_bounds(plan.target_date, timezone)
     plan_starts = sorted(amount.starts_at.astimezone(UTC) for amount in plan.amounts)
     complete = len(plan_starts) * HOUR == end - start and all(
@@ -377,11 +403,28 @@ def _day_report(
     raw_total = (
         sum((amount.energy_mwh for amount in plan.amounts), Decimal(0)) if complete else None
     )
-    raw_plan_error = (
-        None
-        if raw_total is None or not plan.basis_matches or production.total_mwh is None
-        else raw_total - as_decimal(production.total_mwh)
-    )
+    if has_outage:
+        raw_plan_error = None
+        if matched:
+            raw_h2h: tuple[Decimal | None, Decimal | None] = (
+                sum(
+                    (as_decimal(hour.forecast) - as_decimal(hour.actual) for hour in matched),
+                    Decimal(0),
+                ),
+                sum(
+                    (hour.planned - as_decimal(hour.actual) for hour in matched),
+                    Decimal(0),
+                ),
+            )
+        else:
+            raw_h2h = (None, None)
+    else:
+        raw_plan_error = (
+            None
+            if raw_total is None or not plan.basis_matches or production.total_mwh is None
+            else raw_total - as_decimal(production.total_mwh)
+        )
+        raw_h2h = (None, raw_plan_error)
     day_errors = _absolute_errors(matched)
     live = issue is not None and issue.origin == MethodIssueOrigin.LIVE
     return (
@@ -392,6 +435,7 @@ def _day_report(
             "decision_at": plan.decision,
             "comparison_cutoff_at": plan.cutoff,
             "forecast_id": issue.pk if issue else None,
+            "forecast_version_id": version_id if issue and live else None,
             "forecast_basis": None,
             "forecast_slot_at": issue.slot_at if issue else None,
             "forecast_issued_at": issue.issued_at if issue and live else None,
@@ -408,7 +452,7 @@ def _day_report(
             "daily_verdict": None,
             "hours": hours,
         },
-        raw_plan_error,
+        raw_h2h,
     )
 
 
@@ -555,10 +599,10 @@ def _official_plans(
     plans = []
     for day, hours in rows.items():
         live_ids, historical_ids = live.get(day, []), historical.get(day, [])
-        live_id, historical_candidates = (
-            automatic.select(day, live_ids, historical_ids)
+        live_id, live_version_id, historical_candidates = (
+            automatic.select(day, live_ids, historical_ids, cutoffs[day])
             if automatic is not None
-            else (next(iter(live_ids), None), historical_ids)
+            else (next(iter(live_ids), None), None, historical_ids)
         )
         plans.append(
             _Plan(
@@ -568,6 +612,7 @@ def _official_plans(
                 basis_matches=hours[0].matches_plant(plant_basis, production.timezone),
                 cutoff=cutoffs[day],
                 live_issue_id=live_id,
+                live_version_id=live_version_id,
                 historical_issue_ids=historical_candidates,
                 amounts=tuple(_PlanAmount(hour.interval_start, hour.planned_mwh) for hour in hours),
             )
@@ -613,9 +658,15 @@ def plan_comparison(
     include_costs: bool,
     official_read: OfficialPlanRead | None,
     automatic_forecasts: AutomaticPlanForecasts | None,
+    overlays_by_day: Mapping[date, tuple[IncidentEvidence, ...]] | None = None,
     quantum: Decimal = _DEFAULT_QUANTUM,
     hourly_quantum: Decimal | None = None,
-) -> tuple[_PlanSummary, dict[date, PlanComparisonDay], dict[date, Decimal | None]]:
+) -> tuple[
+    _PlanSummary,
+    dict[date, PlanComparisonDay],
+    dict[date, tuple[Decimal | None, Decimal | None]],
+]:
+    day_overlays_map = overlays_by_day or {}
     display_quantum = hourly_quantum if hourly_quantum is not None else quantum
     if mode == "automatic":
         source = "epias_first_kgup"
@@ -634,14 +685,30 @@ def plan_comparison(
     live = {
         plan.target_date: plan.live_issue_id for plan in plans if plan.live_issue_id is not None
     }
+    live_versions = {
+        plan.target_date: plan.live_version_id
+        for plan in plans
+        if plan.live_issue_id is not None and plan.live_version_id is not None
+    }
     if mode == "automatic":
         selected_ids = historical | live
     else:
         selected_ids = live if mode == "live" else historical
-    issues = comparison_issues_by_id(plant.pk, set(selected_ids.values()))
+    has_any_overlays = any(day_overlays_map.get(plan.target_date) for plan in plans)
+    issues = comparison_issues_by_id(
+        plant.pk, set(selected_ids.values()), with_overlay_fields=has_any_overlays
+    )
+    selected_version_ids = {
+        day: live_versions[day]
+        for day, issue_id in selected_ids.items()
+        if day in live_versions and live.get(day) == issue_id
+    }
+    versions = (
+        versions_by_id(plant.pk, set(selected_version_ids.values())) if selected_version_ids else {}
+    )
     production_by_day = {day.date: day for day in production.days}
     reports: dict[date, PlanComparisonDay] = {}
-    raw_plan_errors: dict[date, Decimal | None] = {}
+    raw_h2h_errors: dict[date, tuple[Decimal | None, Decimal | None]] = {}
     all_matched: list[_MatchedHour] = []
     scenario_hours: list[PlanScenarioHour] = []
     provisional_hours = 0
@@ -649,13 +716,27 @@ def plan_comparison(
     for plan in plans:
         issue_id = selected_ids.get(plan.target_date)
         issue = issues.get(issue_id) if issue_id is not None else None
+        version_id = selected_version_ids.get(plan.target_date)
+        version = versions.get(version_id) if version_id is not None else None
         day = production_by_day[plan.target_date]
+        day_overlays = day_overlays_map.get(plan.target_date, ())
+        excluded_spans = tuple((row.starts_at, row.ends_at) for row in day_overlays)
         hours = _hours(
             plan.amounts,
             day,
-            issued_hourly_forecast(issue, context="plan_comparison") if issue is not None else {},
+            in_force_hourly_forecast(
+                issue,
+                context="plan_comparison",
+                version=version,
+                plant=plant,
+                now=now,
+                overlays=day_overlays,
+            )
+            if issue is not None
+            else {},
             include_actual=plan.basis_matches or source == "epias_first_kgup",
             daylight_only=mode == "automatic",
+            excluded_spans=excluded_spans,
         )
         reported_hours = tuple(
             hour.report(
@@ -668,7 +749,7 @@ def plan_comparison(
         matched: list[_MatchedHour] = []
         if plan.basis_matches:
             for hour in hours:
-                if hour.actual is None or hour.forecast is None:
+                if not hour.scored or hour.actual is None or hour.forecast is None:
                     continue
                 matched.append(
                     _MatchedHour(
@@ -687,7 +768,7 @@ def plan_comparison(
             )
         provisional_hours += sum(hour.provisional for hour in matched)
         assumed = verified.get(issue_id, False) if issue_id is not None else None
-        report, raw_plan_error = _day_report(
+        report, raw_h2h = _day_report(
             plan,
             issue,
             reported_hours,
@@ -695,10 +776,12 @@ def plan_comparison(
             day,
             _MARKET_ZONE.key if source == "epias_first_kgup" else production.timezone,
             configuration_assumed=assumed,
+            version_id=version_id,
+            has_outage=bool(day_overlays),
             quantum=quantum,
         )
         reports[day.date] = report
-        raw_plan_errors[day.date] = raw_plan_error
+        raw_h2h_errors[day.date] = raw_h2h
     errors = _absolute_errors(all_matched)
     error_sums = _error_sums(errors, quantum=quantum)
     return (
@@ -733,5 +816,5 @@ def plan_comparison(
             else None,
         },
         reports,
-        raw_plan_errors,
+        raw_h2h_errors,
     )

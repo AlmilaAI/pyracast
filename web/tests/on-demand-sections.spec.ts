@@ -795,7 +795,6 @@ test("the open-loss prompt loads on demand on Forecast while Outages stays separ
                               },
                           ],
                 ),
-                morning_update: "08:40",
             },
         });
     });

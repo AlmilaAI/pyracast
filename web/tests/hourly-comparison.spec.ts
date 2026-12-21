@@ -385,6 +385,7 @@ for (const language of ["en", "tr"] as const) {
                                 predicted_energy_mwh: 1.24,
                                 error_mwh: 0.006,
                                 provisional_production: false,
+                                scored: true,
                             },
                             {
                                 start: "2026-11-11T09:00:00Z",
@@ -393,6 +394,7 @@ for (const language of ["en", "tr"] as const) {
                                 predicted_energy_mwh: 1,
                                 error_mwh: 0,
                                 provisional_production: false,
+                                scored: true,
                             },
                         ],
                         plan_comparison: {
@@ -434,6 +436,7 @@ for (const language of ["en", "tr"] as const) {
                                     forecast_error_mwh: 0.006,
                                     closer: "plan" as const,
                                     provisional_production: false,
+                                    scored: true,
                                     plan_cost: null,
                                     pyracast_cost: null,
                                     savings: null,
@@ -449,6 +452,7 @@ for (const language of ["en", "tr"] as const) {
                                     forecast_error_mwh: 0,
                                     closer: "equal" as const,
                                     provisional_production: false,
+                                    scored: true,
                                     plan_cost: null,
                                     pyracast_cost: null,
                                     savings: null,

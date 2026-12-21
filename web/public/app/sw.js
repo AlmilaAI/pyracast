@@ -84,6 +84,7 @@ const TEXTS = {
             `${active} of ${count} inverter ${count === 1 ? "station" : "stations"} in service`,
         since: (detail, date) => `${detail} since ${date}`,
         forecastData: (time) => `Forecast data: ${time}`,
+        updatedAt: (when) => `Updated ${when}`,
         checkOnline: "Connect to the internet to check this day's forecast.",
         forecastOverdue: "Newer forecast data was not available.",
         reasons: {
@@ -206,6 +207,7 @@ const TEXTS = {
             `${count} inverter istasyonundan ${active} tanesi devrede`,
         since: (detail, date) => `${date} tarihinden beri ${detail}`,
         forecastData: (time) => `Tahmin verisi: ${time}`,
+        updatedAt: (when) => `Güncellendi ${when}`,
         checkOnline:
             "Bu günün tahminini kontrol etmek için internete bağlanın.",
         forecastOverdue: "Daha yeni tahmin verisi alınamadı.",
@@ -936,6 +938,8 @@ const FORECAST_DAY = {
             slot_at: isInstant,
             issued_at: isInstant,
         }),
+    updated_at: (value) =>
+        value === undefined || value === null || isInstant(value),
     total_mwh: isFigure,
     partial: isFlag,
     affected: orNull((affected) =>
@@ -1429,9 +1433,30 @@ function forecastNotes(text, day, format, language, units) {
     return parts;
 }
 
+function formatUpdateWhen(language, zone, stamp, today) {
+    const at = new Date(stamp);
+    const stampDay = localDate(zone)(at);
+    const clock = new Intl.DateTimeFormat(language, {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone: zone,
+    }).format(at);
+    if (stampDay === today) return clock;
+    const sameYear = stampDay.slice(0, 4) === today.slice(0, 4);
+    const day = new Intl.DateTimeFormat(language, {
+        day: "numeric",
+        month: "short",
+        ...(sameYear ? {} : { year: "numeric" }),
+        timeZone: zone,
+    }).format(at);
+    return `${day}, ${clock}`;
+}
+
 function forecastDay(text, plant, day, format, language) {
     const zone = plant.timezone ?? day.timezone;
-    const past = day.date < localDate(zone)(format.now);
+    const today = localDate(zone)(format.now);
+    const past = day.date < today;
     if (day.unavailable_reason !== null) {
         const checked = plant.readOn !== null && plant.readOn > day.date;
         return forecastMark(
@@ -1447,6 +1472,12 @@ function forecastDay(text, plant, day, format, language) {
         ...DATE_TIME,
         timeZone: zone,
     }).format(new Date(day.issue.slot_at));
+    const updatedLine =
+        !past && day.updated_at
+            ? text.updatedAt(
+                  formatUpdateWhen(language, zone, day.updated_at, today),
+              )
+            : "";
     const notes = [
         day.stale_reason !== null ? text.forecastOverdue : "",
         day.affected && day.affected.status !== "estimated"
@@ -1460,7 +1491,7 @@ function forecastDay(text, plant, day, format, language) {
         language,
         plant.displayUnits,
     ).join(" · ");
-    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${basis ? `<p>${escape(basis)}</p>` : ""}</div>
+    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${updatedLine ? `<p>${escape(updatedLine)}</p>` : ""}${basis ? `<p>${escape(basis)}</p>` : ""}</div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
     const affected = day.affected;
     const scenario = affected

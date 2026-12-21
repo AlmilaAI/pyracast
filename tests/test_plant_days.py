@@ -103,6 +103,7 @@ FORECAST_DAY = {
     "partial",
     "affected",
     "rows",
+    "updated_at",
 }
 FORECAST_ROW = {"start", "end", "mwh", "affected_mwh"}
 PRODUCTION_DAY = {"date", "timezone", "daylight_windows", "total_mwh", "complete", "rows"}
@@ -201,6 +202,9 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         "rows": rows
         if any(row["mwh"] is not None or row["affected_mwh"] is not None for row in rows)
         else [],
+        "updated_at": read["forecast_update"]["updated_at"]
+        if read["freshness"] != "archived"
+        else None,
     }
 
 
@@ -517,6 +521,7 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         "partial": False,
         "affected": None,
         "rows": [],
+        "updated_at": None,
     }
     assert empty_past["unavailable_reason"] == "forecast_unavailable"
     assert empty_future["unavailable_reason"] == "forecast_unavailable"

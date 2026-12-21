@@ -19,8 +19,8 @@ from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.inputs import pinned_ids, pins_reads
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.issue_choice import Chosen
-from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_issue
-from pyracast.plants.models import MethodIssue
+from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_source
+from pyracast.plants.models import MethodIssue, MethodIssueVersion
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,25 +84,28 @@ def _uninterrupted_state(
     return replace(state, since=start)
 
 
-def assumed_state_for_issue(issue: MethodIssue) -> AssumedState | None:
+def assumed_state_for_issue(
+    issue: MethodIssue, *, version: MethodIssueVersion | None = None
+) -> AssumedState | None:
     with decoding("method_issue", issue.pk):
-        stored = issue.inputs
+        stored = version.inputs if version is not None else issue.inputs
         if not isinstance(stored, dict):
             raise TypeError("Invalid forecast inputs.")
         if not pins_reads(stored):
             return None
         zone = stored["site"]["timezone"]
         configuration = issue.configuration
+        capacity = version.capacity if version is not None else issue.capacity
         if (
             configuration is None
             or zone != configuration.timezone
             or configuration.plant_id != issue.plant_id
             or issue.facts.plant_id != issue.plant_id
-            or issue.capacity.plant_id != issue.plant_id
+            or capacity.plant_id != issue.plant_id
         ):
             raise ValueError("Inconsistent forecast site.")
         ZoneInfo(zone)
-        rows = capacity_rows_for_issue(issue)
+        rows = capacity_rows_for_source(issue, version)
         if (
             not rows
             or (start := max(issue.facts.history_from, rows[0].first_day)) > issue.target_date
@@ -126,9 +129,11 @@ def assumed_state_for_issue(issue: MethodIssue) -> AssumedState | None:
         return state
 
 
-def safe_assumed_state(issue: MethodIssue) -> AssumedState | None:
+def safe_assumed_state(
+    issue: MethodIssue, *, version: MethodIssueVersion | None = None
+) -> AssumedState | None:
     try:
-        return assumed_state_for_issue(issue)
+        return assumed_state_for_issue(issue, version=version)
     except DamagedStoredDataError as damage:
         log_fault("plant", issue.plant_id, issue.target_date, "assumed_state", damage)
         return None
@@ -137,5 +142,6 @@ def safe_assumed_state(issue: MethodIssue) -> AssumedState | None:
 def assumed_state_payload(forecast: Chosen | Issued) -> dict[str, object] | None:
     if forecast.issue is None:
         return None
-    state = safe_assumed_state(forecast.issue)
+    version = forecast.version if isinstance(forecast, Chosen) else None
+    state = safe_assumed_state(forecast.issue, version=version)
     return state.as_dict() if state else None

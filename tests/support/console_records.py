@@ -26,6 +26,10 @@ from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     ForecastIssuance,
+    ForecastUpdateRefusalReason,
+    IssueVersionReason,
+    MethodIssueRefusal,
+    MethodIssueVersion,
     Plant,
     PlantEventAction,
     ProductionObservation,
@@ -172,7 +176,31 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
         now=NOW,
     )
     result = published_result(system)
-    issue(enroll(system, plant, monkeypatch), TOMORROW, NOW, MARKER_FORECAST / 2)
+    live_issue = issue(enroll(system, plant, monkeypatch), TOMORROW, NOW, MARKER_FORECAST / 2)
+    MethodIssueVersion.objects.create(
+        issue=live_issue,
+        plant=plant,
+        capacity=live_issue.capacity,
+        version_number=1,
+        call_fingerprint="a" * 64,
+        day_fingerprint="b" * 64,
+        incident_revision_ids=[],
+        reason=IssueVersionReason.OUTAGE_RECORD,
+        calculated_at=NOW,
+        committed_at=NOW,
+        inputs={},
+        diagnostics={},
+        payloads=live_issue.payloads,
+        steps=live_issue.steps,
+    )
+    MethodIssueRefusal.objects.create(
+        issue=live_issue,
+        plant=plant,
+        call_fingerprint="c" * 64,
+        day_fingerprint="d" * 64,
+        reason=ForecastUpdateRefusalReason.WEATHER_WITHDRAWN,
+        recorded_at=NOW,
+    )
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert list(delivery.recipient_rows.values_list("address", flat=True)) == [MARKER_RECIPIENT]

@@ -233,6 +233,7 @@ function hour(
         predicted_energy_mwh: forecast,
         error_mwh: actual === null ? null : forecast - actual,
         provisional_production: provisional,
+        scored: true,
     };
 }
 

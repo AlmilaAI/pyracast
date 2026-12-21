@@ -2,6 +2,7 @@ import { useTranslations } from "next-intl";
 import type { Ref } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import { useCodeLabel } from "@/ui/vocabulary";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { headToHead, type ComparisonDayData } from "./comparison-figures";
 import { DayScores } from "./comparison-scores";
 import { ForecastBasisLine } from "./panel/forecast-basis";
@@ -16,10 +17,15 @@ type DayNavigation = {
 
 export function useComparisonReason() {
     const t = useTranslations("ForecastPerformance");
+    const forecastT = useTranslations("Forecast");
     const reasonLabel = useCodeLabel("ForecastPerformance.reasons");
-    return (reason: ComparisonDayData["reason"]) => {
+    const { manage } = useWorkspaceCapabilities();
+    return (reason: ComparisonDayData["reason"], help = false) => {
         const fallback = t("production_or_reference_data_is_unavailable");
-        return reason ? reasonLabel(reason, fallback) : fallback;
+        const label = reason ? reasonLabel(reason, fallback) : fallback;
+        return help && reason === "outage_impact_unknown" && manage
+            ? `${label}. ${forecastT("outageHelp")}`
+            : label;
     };
 }
 
@@ -117,9 +123,12 @@ export function ComparisonDay({
                 !headToHead(day) && (
                     <p className="fine">{t("not_compared_with_plan")}</p>
                 )}
-            {showReason && day.reason && day.matched_intervals === 0 && (
-                <p className="fine">{reason(day.reason)}</p>
-            )}
+            {showReason &&
+                day.reason &&
+                (day.matched_intervals === 0 ||
+                    day.reason === "outage_impact_unknown") && (
+                    <p className="fine">{reason(day.reason, true)}</p>
+                )}
             {(showScores ||
                 (day.reason !== "production_not_in_yet" &&
                     plan?.planned_energy_mwh != null)) && (

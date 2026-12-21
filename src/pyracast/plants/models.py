@@ -1,5 +1,5 @@
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Self
 
@@ -29,7 +29,12 @@ from pyracast.plants.intervals import (
     FORECAST_INTERVAL_MINUTES,
 )
 from pyracast.plants.measurement_policy import V3_MEASUREMENT_POLICY
-from pyracast.regions.models import NAME_MAX_LENGTH, active_region
+from pyracast.regions.models import (
+    NAME_MAX_LENGTH,
+    RegionStatus,
+    active_region,
+    approved_at_current_revision,
+)
 
 
 class MeasurementBasis(models.TextChoices):
@@ -193,6 +198,37 @@ def active_plant(path: str = "") -> Q:
     return active_region(f"{path}region__")
 
 
+def eligible_update_plant(path: str = "") -> Q:
+    return (
+        active_plant(path)
+        & approved_at_current_revision(f"{path}region__")
+        & Q(**{f"{path}current_configuration__isnull": False})
+    )
+
+
+def plant_is_update_eligible(plant: Plant) -> bool:
+    region = plant.region
+    return (
+        region.deleted_at is None
+        and region.status == RegionStatus.APPROVED
+        and region.revision == region.approved_revision
+        and plant.current_configuration_id is not None
+    )
+
+
+def wake_forecast_updates(region_id: int, now: datetime) -> None:
+    Plant.objects.filter(
+        region_id=region_id,
+        forecast_updates_dirty_since__isnull=True,
+        pk__in=MethodIssue.objects.filter(
+            plant__region_id=region_id,
+            origin=MethodIssueOrigin.LIVE,
+            status=MethodIssueStatus.ISSUED,
+            mode="paid",
+        ).values("plant_id"),
+    ).update(forecast_updates_dirty_since=now)
+
+
 class PlantQuerySet[M: Plant = Plant, Row = M](models.QuerySet[M, Row]):
     def active(self) -> Self:
         return self.filter(active_plant())
@@ -220,10 +256,20 @@ class Plant(models.Model):
         default=DEFAULT_FORECAST_INTERVAL_MINUTES,
         db_default=DEFAULT_FORECAST_INTERVAL_MINUTES,
     )
+    forecast_updates_dirty_since = models.DateTimeField(null=True, blank=True)
+    forecast_incident_revision_id = models.PositiveBigIntegerField(null=True, blank=True)
+    forecast_update_progress = models.JSONField(null=True, blank=True)
 
     objects = PlantQuerySet.as_manager()
 
     class Meta:
+        indexes = (
+            models.Index(
+                fields=("forecast_updates_dirty_since",),
+                condition=Q(forecast_updates_dirty_since__isnull=False),
+                name="plant_update_dirty_idx",
+            ),
+        )
         constraints = (
             models.UniqueConstraint(fields=("id", "region"), name="%(class)s_id_region_uniq"),
             models.UniqueConstraint(fields=("region",), name="%(class)s_region_uniq"),
@@ -1306,9 +1352,11 @@ class MethodIssue(models.Model):
 
     class Meta:
         indexes = (
+            models.Index(fields=("plant", "-id"), name="methodissue_observed_idx"),
             models.Index(fields=("plant", "reference_at"), name="methodissue_reference_idx"),
         )
         constraints = (
+            models.UniqueConstraint(fields=("id", "plant"), name="methodissue_id_plant_uniq"),
             models.CheckConstraint(
                 condition=Q(reference_at__lte=F("slot_at")), name="methodissue_reference_chk"
             ),
@@ -1362,6 +1410,236 @@ class MethodIssue(models.Model):
 
     def __str__(self) -> str:
         return f"Forecast issue {self.pk} of plant {self.plant_id}: {self.status}"
+
+
+class IssueVersionReason(models.TextChoices):
+    OUTAGE_RECORD = "outage_record", "Outage record"
+    CAPACITY_RECORD = "capacity_record", "Capacity record"
+
+
+class ForecastUpdateRefusalReason(models.TextChoices):
+    HISTORY_START_CHANGED = "history_start_changed", "History start changed"
+    LAYOUT_INCOMPATIBLE = "layout_incompatible", "Layout incompatible"
+    WEATHER_WITHDRAWN = "weather_withdrawn", "Weather withdrawn"
+    WEATHER_MISSING = "weather_missing", "Weather missing"
+    INPUTS_MISMATCHED = "inputs_mismatched", "Inputs mismatched"
+    INSUFFICIENT_HISTORY = "insufficient_history", "Insufficient history"
+    METHOD_ERROR = "method_error", "Method error"
+
+
+class ForecastUpdateLane(models.TextChoices):
+    FORWARD = "forward", "Forward"
+    BACKGROUND = "background", "Background"
+
+
+class ForecastUpdateCallScope(models.TextChoices):
+    TODAY = "today", "Today"
+    AHEAD = "ahead", "Ahead"
+
+
+class ForecastUpdateStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    RUNNING = "running", "Running"
+    RETRY = "retry", "Retry"
+    REFUSED = "refused", "Refused"
+    FAILED = "failed", "Failed"
+
+
+class MethodIssueVersion(models.Model):
+    issue = models.ForeignKey(MethodIssue, on_delete=models.PROTECT, related_name="versions")
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT, related_name="method_issue_versions")
+    capacity = models.ForeignKey(PlantCapacity, on_delete=models.PROTECT)
+    version_number = models.PositiveIntegerField()
+    call_fingerprint = models.CharField(max_length=64)
+    day_fingerprint = models.CharField(max_length=64)
+    incident_revision_ids = models.JSONField(default=list)
+    reason = models.CharField(max_length=20, choices=IssueVersionReason)
+    calculated_at = models.DateTimeField()
+    committed_at = models.DateTimeField()
+    inputs = models.JSONField(default=dict)
+    diagnostics = models.JSONField(default=dict)
+    payloads = models.JSONField()
+    steps = models.JSONField()
+    stages = models.JSONField(null=True)
+
+    class Meta:
+        indexes = (
+            models.Index(fields=("plant", "-id"), name="methodissueversion_obs_idx"),
+            models.Index(
+                fields=("plant", "issue", "-version_number"),
+                name="methodissueversion_latest_idx",
+            ),
+        )
+        constraints = (
+            models.UniqueConstraint(
+                fields=("issue", "version_number"),
+                name="methodissueversion_issue_version_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(version_number__gte=1),
+                name="methodissueversion_version_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(committed_at__gte=F("calculated_at")),
+                name="methodissueversion_committed_at_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(call_fingerprint__regex=r"^[0-9a-f]{64}$"),
+                name="methodissueversion_call_fp_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(day_fingerprint__regex=r"^[0-9a-f]{64}$"),
+                name="methodissueversion_day_fp_chk",
+            ),
+            models.CheckConstraint(
+                condition=json_shape("incident_revision_ids", "array"),
+                name="methodissueversion_incidents_chk",
+            ),
+            models.CheckConstraint(
+                condition=json_shape("payloads", "object"),
+                name="methodissueversion_payloads_chk",
+            ),
+            models.CheckConstraint(
+                condition=json_shape("steps", "array"),
+                name="methodissueversion_steps_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(stages__isnull=True) | json_shape("stages", "object"),
+                name="methodissueversion_stages_chk",
+            ),
+            choices_check("reason", IssueVersionReason),
+        )
+
+    def __str__(self) -> str:
+        return f"Forecast version {self.version_number} of issue {self.issue_id}"
+
+
+class MethodIssueRefusal(models.Model):
+    issue = models.ForeignKey(MethodIssue, on_delete=models.PROTECT, related_name="refusals")
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT, related_name="method_issue_refusals")
+    call_fingerprint = models.CharField(max_length=64)
+    day_fingerprint = models.CharField(max_length=64)
+    reason = models.CharField(max_length=32, choices=ForecastUpdateRefusalReason)
+    detail = models.CharField(max_length=200, blank=True, default="")
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        indexes = (
+            models.Index(fields=("plant", "-id"), name="methodissuerefusal_obs_idx"),
+            models.Index(
+                fields=("plant", "issue", "-recorded_at"),
+                name="methodissuerefusal_latest_idx",
+            ),
+        )
+        constraints = (
+            models.UniqueConstraint(
+                fields=("issue", "call_fingerprint", "day_fingerprint"),
+                name="methodissuerefusal_issue_call_day_fp_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(call_fingerprint__regex=r"^[0-9a-f]{64}$"),
+                name="methodissuerefusal_call_fp_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(day_fingerprint__regex=r"^[0-9a-f]{64}$"),
+                name="methodissuerefusal_day_fp_chk",
+            ),
+            choices_check("reason", ForecastUpdateRefusalReason),
+        )
+
+    def __str__(self) -> str:
+        return f"Forecast update refusal {self.pk} of issue {self.issue_id}: {self.reason}"
+
+
+class ForecastUpdateState(models.Model):
+    plant = models.ForeignKey(
+        Plant, on_delete=models.PROTECT, related_name="forecast_update_states"
+    )
+    reference_at = models.DateTimeField()
+    slot_at = models.DateTimeField()
+    call_scope = models.CharField(max_length=10, choices=ForecastUpdateCallScope)
+    lane = models.CharField(max_length=16, choices=ForecastUpdateLane)
+    priority_band = models.PositiveSmallIntegerField()
+    focus_date = models.DateField()
+    directly_covered = models.BooleanField(default=True)
+    automatic_candidate = models.BooleanField(default=True)
+    target_call_fingerprint = models.CharField(max_length=64)
+    target_issues = models.JSONField(default=list)
+    due_since = models.DateTimeField()
+    status = models.CharField(
+        max_length=16,
+        choices=ForecastUpdateStatus,
+        default=ForecastUpdateStatus.PENDING,
+    )
+    available_at = models.DateTimeField()
+    dispatched_at = models.DateTimeField(null=True, blank=True)
+    lease_token = models.UUIDField(null=True, blank=True)
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    last_error = models.CharField(max_length=200, blank=True, default="")
+    settled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = (
+            models.Index(
+                fields=(
+                    "lane",
+                    "status",
+                    "priority_band",
+                    "-directly_covered",
+                    "-focus_date",
+                    "due_since",
+                    "id",
+                ),
+                name="forecastupdatestate_due_idx",
+            ),
+            models.Index(
+                fields=("plant", "status"),
+                name="forecastupdatestate_ps_idx",
+            ),
+        )
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "reference_at", "slot_at", "call_scope"),
+                name="forecastupdatestate_call_uniq",
+            ),
+            choices_check("call_scope", ForecastUpdateCallScope),
+            choices_check("lane", ForecastUpdateLane),
+            choices_check("status", ForecastUpdateStatus),
+            lease_check((ForecastUpdateStatus.RUNNING,)),
+            models.CheckConstraint(
+                condition=Q(priority_band__lte=2),
+                name="forecastupdatestate_priority_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(reference_at__lte=F("slot_at")),
+                name="forecastupdatestate_reference_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(target_call_fingerprint__regex=r"^[0-9a-f]{64}$"),
+                name="forecastupdatestate_call_fp_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    status__in=(ForecastUpdateStatus.REFUSED, ForecastUpdateStatus.FAILED),
+                    settled_at__isnull=False,
+                )
+                | Q(
+                    status__in=(
+                        ForecastUpdateStatus.PENDING,
+                        ForecastUpdateStatus.RUNNING,
+                        ForecastUpdateStatus.RETRY,
+                    ),
+                    settled_at__isnull=True,
+                ),
+                name="forecastupdatestate_settled_chk",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return (
+            f"Forecast update {self.pk} of plant {self.plant_id} ({self.call_scope}): {self.status}"
+        )
 
 
 class PlantEvent(models.Model):

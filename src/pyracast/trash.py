@@ -103,7 +103,10 @@ from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
     ForecastIssuance,
+    ForecastUpdateState,
     MethodIssue,
+    MethodIssueRefusal,
+    MethodIssueVersion,
     Plant,
     PlantCapacity,
     PlantCapacityArray,
@@ -125,6 +128,7 @@ from pyracast.plants.models import (
     ProductionObservation,
     PublishedSeries,
     WithdrawalIssueImpact,
+    wake_forecast_updates,
 )
 from pyracast.plants.production_import_jobs import cancel_region_imports
 from pyracast.regions.audit import record_audit
@@ -283,6 +287,7 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         )
         for plant in plants:
             _restore_plant_code(plant, by)
+        wake_forecast_updates(region.pk, now)
         reconcile_subscriptions(now, region_id=region.pk)
         cancel_plant_notices(
             OutboundMail.objects.filter(
@@ -505,6 +510,9 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantIncident.objects.filter(plant=plant), budget)
     _delete(ForecastIssuance.objects.filter(plant=plant), budget)
     _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)
+    _delete(ForecastUpdateState.objects.filter(plant=plant), budget)
+    _delete(MethodIssueRefusal.objects.filter(plant=plant), budget)
+    _delete(MethodIssueVersion.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
     _delete(MethodCheck.objects.filter(job__plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
@@ -663,7 +671,9 @@ def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> 
         region = Region.objects.select_for_update().filter(_purgeable(moment), pk=region_id).first()
         if region is None:
             return None
-        plants = list(Plant.objects.select_for_update().filter(region=region).order_by("pk"))
+        plants = list(
+            Plant.objects.select_for_update().filter(region=region).order_by("pk").only("pk")
+        )
         if region.purge_started_at is None:
             region.purge_started_at = moment
             region.purge_plant_ids = [plant.pk for plant in plants]

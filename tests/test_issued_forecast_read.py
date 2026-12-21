@@ -154,10 +154,12 @@ def test_past_forecast_keeps_its_saved_scenario_and_today_uses_the_open_outage(
     assert past["freshness"] == "archived"
     assert datetime.fromisoformat(past["as_of"]) == issue.cutoff_at
     assert "archived_forecast" in past["result"]["quality_flags"]
+    assert past["outage_scenario"]["result"]["energy_mwh"] == 0
+    past_as_issued = series_reads.forecast(-1, as_issued="true")
     assert issue.outage_scenarios is not None
     frozen = deepcopy(issue.outage_scenarios["60"])
     frozen["result"] = public_result(frozen["result"])
-    assert past["outage_scenario"] == frozen
+    assert past_as_issued["outage_scenario"] == frozen
     today = series_reads.forecast(0)
     assert datetime.fromisoformat(today["issue"]["issued_at"]).date() == local_day(-1)
     assert today["outage_scenario"]["result"]["energy_mwh"] == 0
@@ -427,9 +429,12 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         stored_again(issue)
 
     series_reads.client.raise_request_exception = False
+    query = {"date": local_day(offset).isoformat(), "resolution_minutes": resolution}
+    if frozen:
+        query["as_issued"] = "true"
     response = series_reads.client.get(
         series_reads.path("forecast"),
-        {"date": local_day(offset).isoformat(), "resolution_minutes": resolution},
+        query,
     )
     assert b"open-blend-v2" not in response.content
     assert response.status_code == 400
@@ -450,7 +455,7 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         assert days[local_day(1).isoformat()]["unavailable_reason"] == "calculation_out_of_range"
         assert days[local_day(1).isoformat()]["rows"] == []
         assert days[local_day(2).isoformat()]["issue"] is not None
-    if damaged_window:
+    if damaged_window and not frozen:
         caplog.clear()
         day = days_by_date(series_reads)[local_day(offset).isoformat()]
         assert day["unavailable_reason"] == "calculation_out_of_range"
@@ -465,16 +470,38 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         series_reads.meter(-2)
         series_reads.meter(-1)
         series_reads.issue(-2)
+        # Current comparison and current forecast ignore the unused damaged frozen scenario;
+        # both the damaged-frozen day and its healthy neighbour stay matched.
         comparison = series_reads.read(
             "performance",
             start_date=local_day(-2).isoformat(),
             end_date=local_day(-1).isoformat(),
         )
-        neighbour, damaged = comparison["days"]
-        assert comparison["matched_days"] == 1
+        neighbour, current_day = comparison["days"]
+        assert comparison["matched_days"] == 2
         assert neighbour["status"] == "matched"
-        assert damaged["reason"] == "invalid_forecast_data"
-        assert damaged["predicted_energy_mwh"] is None
+        assert current_day["status"] == "matched"
+        assert current_day["predicted_energy_mwh"] is not None
+        assert current_day["reason"] is None
+
+        current_forecast = series_reads.client.get(
+            series_reads.path("forecast"),
+            {"date": local_day(-1).isoformat(), "resolution_minutes": resolution},
+        )
+        assert current_forecast.status_code == 200
+        assert current_forecast.json()["outage_scenario"] is None
+
+        # The as-issued route still refuses the damaged day (verified above) while keeping
+        # its healthy neighbour readable.
+        healthy_as_issued = series_reads.client.get(
+            series_reads.path("forecast"),
+            {
+                "date": local_day(-2).isoformat(),
+                "resolution_minutes": resolution,
+                "as_issued": "true",
+            },
+        )
+        assert healthy_as_issued.status_code == 200
 
 
 def test_the_forecast_refuses_a_damaged_outage_overlapping_today(
@@ -757,9 +784,12 @@ def test_fallback_never_masks_genuine_stored_data_damage(
         stored_again(issue, payloads={"60": valid_60}, outage_scenarios=[])
 
     caplog.clear()
+    query = {"date": local_day(offset).isoformat(), "resolution_minutes": "15"}
+    if offset < 0:
+        query["as_issued"] = "true"
     response = series_reads.client.get(
         series_reads.path("forecast"),
-        {"date": local_day(offset).isoformat(), "resolution_minutes": "15"},
+        query,
     )
     if damage in {"missing_60", "payloads_not_object"}:
         from pyracast.forecasts.faults import DamagedStoredDataError
@@ -959,9 +989,12 @@ def test_mismatched_stored_resolution_in_payload_or_frozen_scenario_is_damaged(
 
     for asked in queries:
         caplog.clear()
+        query = {"date": local_day(offset).isoformat(), "resolution_minutes": asked}
+        if offset < 0:
+            query["as_issued"] = "true"
         response = series_reads.client.get(
             series_reads.path("forecast"),
-            {"date": local_day(offset).isoformat(), "resolution_minutes": asked},
+            query,
         )
         assert response.status_code == 400, (case, asked, response.content)
         assert response.json()["code"] == "calculation_out_of_range"

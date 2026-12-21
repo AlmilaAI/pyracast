@@ -13,6 +13,10 @@ import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { dayAfter, plantMidnight } from "@/lib/outage-days";
 import { ProposalReason } from "./proposal-reason";
 import { isPartial } from "@/lib/outages";
+import {
+    LargeUpdateConfirmNotice,
+    type LargeUpdateConfirmation,
+} from "@/ui/forecast-update-feedback";
 import type { Outage, OutageChange, OutageControls, Workflow } from "./model";
 import {
     OutageDayField,
@@ -104,6 +108,10 @@ export function OutageCard({
     hold,
     configurationChanged,
     workflow,
+    largeConfirm,
+    onConfirmLarge,
+    onDismissConfirm,
+    onFormEdit,
     onOpen,
     onClose,
     onDiscard,
@@ -125,6 +133,10 @@ export function OutageCard({
     configurationChanged: boolean;
     // The screen's open resolution or cancellation when it belongs to this outage.
     workflow: Workflow | null;
+    largeConfirm?: LargeUpdateConfirmation | null;
+    onConfirmLarge?: () => void;
+    onDismissConfirm?: () => void;
+    onFormEdit?: () => void;
     onOpen: (kind: "update" | "resolve" | "cancel") => void;
     onClose: () => void;
     onDiscard: () => void;
@@ -203,6 +215,10 @@ export function OutageCard({
                     direct={direct}
                     controls={controls}
                     hold={hold}
+                    largeConfirm={largeConfirm}
+                    onConfirmLarge={onConfirmLarge}
+                    onDismissConfirm={onDismissConfirm}
+                    onFormEdit={onFormEdit}
                     onSubmit={onSubmit}
                     attempt={attempt}
                     onClose={onClose}
@@ -235,6 +251,10 @@ export function OutageCard({
                             direct={direct}
                             controls={controls}
                             hold={hold}
+                            largeConfirm={largeConfirm}
+                            onConfirmLarge={onConfirmLarge}
+                            onDismissConfirm={onDismissConfirm}
+                            onFormEdit={onFormEdit}
                             onSubmit={onSubmit}
                             attempt={attempt}
                             onDiscard={onDiscard}
@@ -252,6 +272,10 @@ type FormProps = {
     direct: boolean;
     controls: OutageControls;
     hold: string | null;
+    largeConfirm?: LargeUpdateConfirmation | null;
+    onConfirmLarge?: () => void;
+    onDismissConfirm?: () => void;
+    onFormEdit?: () => void;
     onSubmit: Submit;
     attempt: Repeats | null | undefined;
 };
@@ -262,6 +286,10 @@ function ResolveOutageForm({
     direct,
     controls,
     hold,
+    largeConfirm,
+    onConfirmLarge,
+    onDismissConfirm,
+    onFormEdit,
     onSubmit,
     attempt,
     onClose,
@@ -274,6 +302,7 @@ function ResolveOutageForm({
     useHeldFocus(hold, container, closeButton);
     const { outage, stale } = workflow;
     const partial = isPartial(outage.effect);
+    const submitLabel = direct ? t("saveResolution") : proposals("send");
     const changeOf = (data: FormData): OutageChange => {
         const ends = partial
             ? plantMidnight(data, "ends_at", timezone, t)
@@ -304,12 +333,32 @@ function ResolveOutageForm({
                 />
             )}
             {hold && <Notice>{hold}</Notice>}
+            {largeConfirm && onConfirmLarge && onDismissConfirm && (
+                <LargeUpdateConfirmNotice
+                    impact={largeConfirm}
+                    direct={direct}
+                    submitLabel={submitLabel}
+                    pending={!!controls.pending}
+                    onConfirm={onConfirmLarge}
+                    onEditDate={() => {
+                        onDismissConfirm();
+                        const input =
+                            container.current?.querySelector<HTMLElement>(
+                                'input[name="ends_at"]',
+                            );
+                        input?.focus();
+                    }}
+                />
+            )}
             <ActionForm
                 permitted={controls.editable}
                 pending={controls.pending}
                 success={null}
-                submit={direct ? t("saveResolution") : proposals("send")}
+                variant={largeConfirm ? "secondary" : "primary"}
+                submitDisabled={Boolean(largeConfirm)}
+                submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
+                onEdit={() => onFormEdit?.()}
                 onSubmit={(data) => onSubmit(changeOf(data))}
             >
                 {!direct && <ProposalReason />}
@@ -358,20 +407,26 @@ function CancelOutageForm({
     direct,
     controls,
     hold,
+    largeConfirm,
+    onConfirmLarge,
+    onDismissConfirm,
+    onFormEdit,
     onSubmit,
     attempt,
     onDiscard,
 }: FormProps & { onDiscard: () => void }) {
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
+    const container = useRef<HTMLDivElement>(null);
     const { outage, stale } = workflow;
+    const submitLabel = direct ? t("cancelOutage") : proposals("send");
     const changeOf = (data: FormData): OutageChange => ({
         action: "cancel",
         outage,
         reason: formText(data, "reason"),
     });
     return (
-        <>
+        <div ref={container}>
             {stale && (
                 <StaleChanges
                     stale={stale}
@@ -381,17 +436,37 @@ function CancelOutageForm({
                 />
             )}
             {hold && <Notice>{hold}</Notice>}
+            {largeConfirm && onConfirmLarge && onDismissConfirm && (
+                <LargeUpdateConfirmNotice
+                    impact={largeConfirm}
+                    direct={direct}
+                    submitLabel={submitLabel}
+                    pending={!!controls.pending}
+                    onConfirm={onConfirmLarge}
+                    onEditDate={() => {
+                        onDismissConfirm();
+                        container.current
+                            ?.querySelector<HTMLElement>(
+                                "input, textarea, button",
+                            )
+                            ?.focus();
+                    }}
+                />
+            )}
             <ActionForm
                 permitted={controls.editable}
                 pending={controls.pending}
                 success={null}
-                submit={direct ? t("cancelOutage") : proposals("send")}
+                variant={largeConfirm ? "secondary" : "primary"}
+                submitDisabled={Boolean(largeConfirm)}
+                submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
+                onEdit={() => onFormEdit?.()}
                 onSubmit={(data) => onSubmit(changeOf(data))}
             >
                 {!direct && <ProposalReason />}
                 <CheckboxField label={t("confirmationIncorrect")} required />
             </ActionForm>
-        </>
+        </div>
     );
 }

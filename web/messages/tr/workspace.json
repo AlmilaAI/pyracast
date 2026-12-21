@@ -458,8 +458,8 @@
         "stationsHelp": "Devre dışı olan her istasyonu seçin. Yarısından azıyla çalışan istasyonu devre dışı sayın. İstasyonların büyüklükleri farklıysa bunun yerine Devrede daha az panel gücü seçeneğini seçin.",
         "chooseStations": "Devre dışı olan istasyonları seçin.",
         "firstDayOut": "Devre dışı ilk gün",
-        "backInServiceOptional": "Yeniden devrede olduğu gün (isteğe bağlı)",
-        "backInService": "Yeniden devrede olduğu gün",
+        "backInServiceOptional": "Yeniden devrede olduğu ilk gün (isteğe bağlı)",
+        "backInService": "Yeniden devrede olduğu ilk gün",
         "expectedBackOn": "Beklenen dönüş günü (biliyorsanız)",
         "expectedBackOnHelp": "Bu gün yeniden devrede olup olmadığını sorarız. Dönüş kaydedilene kadar tahminler kaybı hesaba katar.",
         "expectedBackOnLabel": "Beklenen dönüş günü",
@@ -471,9 +471,9 @@
         "stationsLine": "Devre dışı istasyonlar: {numbers}",
         "restingUntil": "Sürdüğü onaylandı. {day} tarihinde yeniden soracağız.",
         "firstDayLine": "{kind} · Devre dışı ilk gün: {day}",
-        "backInServiceLine": " · Yeniden devrede olduğu gün: {day}",
+        "backInServiceLine": " · Yeniden devrede olduğu ilk gün: {day}",
         "chooseFirstDay": "Devre dışı ilk günü seçin.",
-        "chooseBackDay": "Yeniden devrede olduğu günü seçin.",
+        "chooseBackDay": "Yeniden devrede olduğu ilk günü seçin.",
         "backAfterFirstDay": "Devre dışı ilk günden sonraki bir gün seçin.",
         "unknownImpact": "Etkisi bilinmiyor",
         "availablePanelDCCapacityMW": "Devrede kalan panel gücü ({unit})",
@@ -709,7 +709,7 @@
         "conflict": "Bu değişiklik talebi şu anda uygulanamaz.",
         "contextChanged": "Güncel değerler değişti. Onaylamadan önce ayrıntıları yenileyip kontrol edin.",
         "openImpact": "Devam eden bu kesintiyi onaylarsanız tahminler ve tahmin e-postası hemen değişir.",
-        "partialImpact": "Bu kesintiyi onaylarsanız tahminler bir sonraki güncellemeden itibaren değişir.",
+        "partialImpact": "Bu kesintiyi onaylarsanız kapsadığı günlerin tahminleri güncellenir.",
         "ongoing": "Devam ediyor",
         "starts": "Başlangıç",
         "ends": "Bitiş",
@@ -1004,9 +1004,6 @@
         "leaveFailed": "Ziyaretten çıkılamadı",
         "console": "Konsola dön"
     },
-    "OutageTiming": {
-        "cutoffHelp": "Saat {time} ve öncesinde kaydedilen değişiklikler o sabahın tahminine, daha sonra kaydedilenler ertesi sabahın tahminine girer."
-    },
     "OpenLosses": {
         "heading": "Açık kayıp kayıtları",
         "stationsState": "{count, plural, one {{numbers} numaralı inverter istasyonu, {since} tarihinden beri devre dışı.} other {{numbers} numaralı inverter istasyonları, {since} tarihinden beri devre dışı.}}",
@@ -1022,7 +1019,7 @@
         "recordChanged": "Bu kayıt bu arada değişti. Kontrol edip yeniden yanıtlayın.",
         "backInService": "Yeniden devrede",
         "proposeReturn": "Dönüş öner",
-        "backInServiceOn": "Yeniden devrede olduğu gün",
+        "backInServiceOn": "Yeniden devrede olduğu ilk gün",
         "saveReturn": "Dönüşü kaydet",
         "sendProposal": "Öneriyi gönder",
         "unconfirmed": "“{action}” yanıtının kaydedilip kaydedilmediği bilinmiyor. Yeniden göndermeden önce kontrol edin.",
@@ -1033,5 +1030,13 @@
         "returnFromTomorrow": "Bugünden itibaren kaydedildi. Dönüşünü yarından itibaren bildirebilirsiniz.",
         "viewerApprovalHelp": "Öneriler, bir çalışma alanı yöneticisi onayladığında hesaba katılır.",
         "invalidReturn": "Geçerli bir dönüş günü seçin."
+    },
+    "ForecastUpdates": {
+        "largeUpdateConfirm": "Bu değişiklik {first}–{last} arasında {count, number} günün tahminini değiştirecek.",
+        "largeUpdateConfirmProposal": "Onaylanırsa bu değişiklik {first}–{last} arasında {count, number} günün tahminini günceller.",
+        "editDate": "Tarihi düzelt",
+        "forecastsUpdatingRange": "{first}–{last} tahminleri güncelleniyor.",
+        "forecastUpdatingDay": "{day} tahmini güncelleniyor.",
+        "viewForecast": "Tahmini göster"
     }
 }

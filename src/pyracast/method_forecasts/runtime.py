@@ -8,7 +8,7 @@ from typing import TypedDict, cast
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Exists, Subquery
+from django.db.models import Exists, Q, Subquery
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
@@ -25,6 +25,7 @@ from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, MorningOpportunity
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.hosted_weather.selection import summaries, summary
+from pyracast.incidents.models import IncidentRevision
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.capacity import capacity_rows, latest_capacity
@@ -155,6 +156,15 @@ class Scope:
                 .filter(plant=plant)
                 .order_by("-revision")
             )
+            latest_cap = PlantCapacity.objects.filter(plant_id=self.plant_id).order_by("-revision")
+            newer_inc = (
+                IncidentRevision.objects.filter(incident__plant_id=self.plant_id)
+                .filter(
+                    Q(pk__gt=lease.claimed_incident_revision_id)
+                    | Q(created_at__gt=lease.job.slot_at)
+                )
+                .order_by("-pk")
+            )
             verified = jobs.annotate(
                 current_facts_id=Subquery(current_facts.values("pk")[:1]),
                 withdrawn=Exists(
@@ -162,6 +172,10 @@ class Scope:
                         run_id__in=attempt.weather_ids, withdrawn_at__lte=now
                     )
                 ),
+                latest_cap_revision=Subquery(latest_cap.values("revision")[:1]),
+                latest_cap_recorded_at=Subquery(latest_cap.values("recorded_at")[:1]),
+                newer_inc_id=Subquery(newer_inc.values("pk")[:1]),
+                newer_inc_at=Subquery(newer_inc.values("created_at")[:1]),
             ).get(pk=self.job_id)
             if owns(verified, lease.token, SlotStatus.RUNNING, now) and (
                 verified.withdrawn or verified.current_facts_id != lease.facts.pk
@@ -169,7 +183,12 @@ class Scope:
                 raise WeatherChangedError(current_facts.first())
             verified.plant = plant
             return verified
-        job = jobs.get(pk=self.job_id)
+        latest_inc = IncidentRevision.objects.filter(incident__plant_id=self.plant_id).order_by(
+            "-pk"
+        )
+        job = jobs.annotate(latest_incident_revision_id=Subquery(latest_inc.values("pk")[:1])).get(
+            pk=self.job_id
+        )
         job.plant = plant
         return job
 
@@ -185,6 +204,7 @@ class Lease:
     region_revision: int
     started_at: datetime
     check_at: datetime
+    claimed_incident_revision_id: int = 0
 
     def current(self, attempt: CheckAttempt | None = None) -> tuple[MethodSlotJob, datetime] | None:
         job = self.scope.lock((self, attempt) if attempt else None)
@@ -516,6 +536,7 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
             is_internal=internal,
             now=now,
         )
+        claimed_inc_rev = getattr(job, "latest_incident_revision_id", None) or 0
         return Lease(
             scope,
             job,
@@ -526,6 +547,7 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
             region.revision,
             now,
             check_at,
+            claimed_inc_rev,
         )
 
 
@@ -547,13 +569,51 @@ def _held_issues(job: MethodSlotJob) -> list[MethodIssue]:
     )
 
 
+def _wake_forecast_updates_if_behind(
+    job: MethodSlotJob, lease: Lease, rows: list[MethodIssue], now: datetime
+) -> None:
+    """Wake forecast-update reconciliation if live issues published behind newer edits."""
+    live_rows = [
+        row
+        for row in rows
+        if row.origin == MethodIssueOrigin.LIVE
+        and row.status == MethodIssueStatus.ISSUED
+        and row.mode == "paid"
+    ]
+    if not live_rows:
+        return
+    plant_id = lease.job.plant_id
+    wake_at: datetime | None = None
+
+    latest_cap_rev = getattr(job, "latest_cap_revision", None)
+    if latest_cap_rev is not None and any(
+        row.capacity.revision < latest_cap_rev for row in live_rows
+    ):
+        wake_at = getattr(job, "latest_cap_recorded_at", None) or now
+
+    newer_inc_id = getattr(job, "newer_inc_id", None)
+    if newer_inc_id is not None and any(
+        isinstance(row.inputs, dict)
+        and newer_inc_id not in row.inputs.get("incident_revision_ids", ())
+        for row in live_rows
+    ):
+        inc_at = getattr(job, "newer_inc_at", None) or now
+        wake_at = inc_at if wake_at is None else min(wake_at, inc_at)
+
+    if wake_at is not None:
+        Plant.objects.filter(pk=plant_id, forecast_updates_dirty_since__isnull=True).update(
+            forecast_updates_dirty_since=wake_at or now
+        )
+
+
 def _store(lease: Lease, rows: list[MethodIssue], attempt: CheckAttempt) -> None:
     if not rows:
         return
     with transaction.atomic():
         if current := lease.current(attempt):
-            job, _ = current
+            job, now = current
             MethodIssue.objects.bulk_create(rows)
+            _wake_forecast_updates_if_behind(job, lease, rows, now)
             job.check_retry = attempt.record()
             job.save(update_fields=("check_retry",))
             return
@@ -648,6 +708,7 @@ def _finish(
         now = max(now, lease.started_at, attempt.started_at)
         if rows:
             MethodIssue.objects.bulk_create(rows)
+            _wake_forecast_updates_if_behind(job, lease, rows, now)
         if not MethodCheck.objects.filter(job=job, check_at=lease.check_at).exists():
             committed = _committed_issues(job, lease.check_at, attempt.label(job.slot_at))
             MethodCheck.objects.create(

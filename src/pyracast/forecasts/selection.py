@@ -21,6 +21,12 @@ class ForecastOption:
     day_ahead: bool = False
     total_mwh: float | None = None
     slot_at: datetime | None = None
+    version_id: int | None = None
+    committed_at: datetime | None = None
+
+    @property
+    def energy_mwh(self) -> float | None:
+        return self.total_mwh
 
 
 @dataclass(frozen=True)

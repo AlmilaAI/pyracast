@@ -1,6 +1,7 @@
 import { partialReturnOpen } from "@/lib/outage-days";
 import { isPartial } from "@/lib/outages";
 import type { components } from "@/lib/schema";
+import type { ForecastUpdateReceipt } from "@/ui/forecast-update-feedback";
 import type { OutageChange, OutageRow, OutageScreen } from "./model";
 
 export type OpenLossQuestion =
@@ -107,13 +108,14 @@ export type Proposal = {
 };
 
 export type ReturnOutcome = { targetId: number; title: string } & (
-    | { kind: "direct" }
+    | { kind: "direct"; forecastUpdate?: ForecastUpdateReceipt | null }
     | { kind: "proposal"; requestId: number; status: Proposal["status"] }
 );
 
 export function classifyReturnChange(
     change: OutageChange,
     proposal: Proposal | null,
+    forecastUpdate: ForecastUpdateReceipt | null = null,
 ): ReturnOutcome | null {
     if (
         change.action !== "resolve" &&
@@ -132,5 +134,10 @@ export function classifyReturnChange(
             status: proposal.status,
         };
     const title = change.action === "update" ? change.values.title.trim() : "";
-    return { kind: "direct", targetId, title: title || outage.title };
+    return {
+        kind: "direct",
+        targetId,
+        title: title || outage.title,
+        forecastUpdate,
+    };
 }

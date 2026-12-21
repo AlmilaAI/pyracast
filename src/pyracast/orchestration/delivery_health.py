@@ -69,6 +69,7 @@ from pyracast.method_forecasts.background_admission import (
     actionable_production_import,
 )
 from pyracast.method_forecasts.fetching import RunOutcome
+from pyracast.method_forecasts.forecast_update_reconcile import overdue_forecast_update_region_ids
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -234,6 +235,7 @@ class _CompileWindow(Window):
     waiting_step_ids: tuple[int, ...]
     shadow_missing_ids: tuple[int, ...]
     outage_unresolved_ids: tuple[int, ...]
+    overdue_forecast_update_ids: tuple[int, ...]
 
 
 class _InBigIntArray(Expression):
@@ -297,6 +299,15 @@ def _outage_reference_unresolved(window: Window) -> Q:
         window.outage_unresolved_ids
         if isinstance(window, _CompileWindow)
         else current_unresolved_references().keys()
+    )
+    return _regions(ids)
+
+
+def _overdue_forecast_updates(window: Window) -> Q:
+    ids = (
+        window.overdue_forecast_update_ids
+        if isinstance(window, _CompileWindow)
+        else overdue_forecast_update_region_ids(window.now)
     )
     return _regions(ids)
 
@@ -677,6 +688,12 @@ CHECKS: tuple[Check, ...] = (
         _outage_reference_unresolved,
         alarm=False,
     ),
+    Check(
+        "overdue_forecast_updates",
+        "plants",
+        _overdue_forecast_updates,
+        alarm=True,
+    ),
 )
 _BY_KEY = {item.key: item for item in CHECKS}
 
@@ -726,6 +743,7 @@ class _RuntimeInputs:
     waiting_step_ids: list[int]
     shadow_missing_ids: list[int]
     outage_unresolved_ids: list[int]
+    overdue_forecast_update_ids: list[int]
     tomorrow_reference: datetime
     tomorrow_days: Mapping[str, date]
     late_morning_slots: tuple[datetime, ...]
@@ -743,6 +761,7 @@ def _runtime_inputs(
     waiting_step_ids: Collection[int],
     shadow_missing_ids: Collection[int],
     outage_unresolved_ids: Collection[int],
+    overdue_forecast_update_ids: Collection[int],
 ) -> _RuntimeInputs:
     tomorrow_ref = missing_tomorrow_reference(window.now)
     tomorrow_days = {
@@ -775,6 +794,7 @@ def _runtime_inputs(
         waiting_step_ids=list(waiting_step_ids),
         shadow_missing_ids=list(shadow_missing_ids),
         outage_unresolved_ids=list(outage_unresolved_ids),
+        overdue_forecast_update_ids=list(overdue_forecast_update_ids),
         tomorrow_reference=tomorrow_ref,
         tomorrow_days=tomorrow_days,
         late_morning_slots=late_slots,
@@ -836,10 +856,11 @@ def _sentinel_window(index: int, *, hour: int = 12, minute: int = 34) -> _Compil
     return _CompileWindow(
         now,
         lag,
-        (-1000 - 4 * index - 1,),
-        (-1000 - 4 * index - 2,),
-        (-1000 - 4 * index - 3,),
-        (-1000 - 4 * index - 4,),
+        (-1000 - 5 * index - 1,),
+        (-1000 - 5 * index - 2,),
+        (-1000 - 5 * index - 3,),
+        (-1000 - 5 * index - 4,),
+        (-1000 - 5 * index - 5,),
     )
 
 
@@ -881,6 +902,10 @@ def _check_sentinel_derivations(
         (
             list(window.outage_unresolved_ids),
             ("outage_unresolved_ids", lambda r: r.outage_unresolved_ids),
+        ),
+        (
+            list(window.overdue_forecast_update_ids),
+            ("overdue_forecast_update_ids", lambda r: r.overdue_forecast_update_ids),
         ),
     ]
     if item.key == "tomorrow_missing":
@@ -943,6 +968,7 @@ def _expected_dynamic_slots() -> set[str]:
         "waiting_step_ids",
         "shadow_missing_ids",
         "outage_unresolved_ids",
+        "overdue_forecast_update_ids",
         "tomorrow_reference",
         "unreadable_reference",
         "unreadable_window_end",
@@ -1120,6 +1146,7 @@ def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
         waiting.waiting_steps(window.now, unresolved=unresolved).keys(),
         regions_missing_shadow_issue(window.now),
         unresolved.keys(),
+        overdue_forecast_update_region_ids(window.now),
     )
     with connection.cursor() as cursor:
         cursor.execute(compiled.sql, compiled.bind(inputs))

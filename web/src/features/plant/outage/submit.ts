@@ -1,7 +1,14 @@
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
+import type { ForecastUpdateReceipt } from "@/ui/forecast-update-feedback";
 import { contentOf } from "./change";
+import type { Proposal } from "./loss-placement";
 import type { OutageChange } from "./model";
+
+export type SubmitOutageResult = {
+    proposal: Proposal | null;
+    forecastUpdate: ForecastUpdateReceipt | null;
+};
 
 function proposalBody(change: OutageChange) {
     return {
@@ -15,48 +22,85 @@ function proposalBody(change: OutageChange) {
 export async function submitOutageChange(
     scope: PlantScope,
     change: OutageChange,
-    { key, direct }: { key: string; direct: boolean },
-) {
-    if (!direct)
-        return api.post(
+    {
+        key,
+        direct,
+        confirmLargeUpdate = false,
+    }: { key: string; direct: boolean; confirmLargeUpdate?: boolean },
+): Promise<SubmitOutageResult> {
+    const confirm = confirmLargeUpdate ? { confirm_large_update: true } : {};
+    if (!direct) {
+        const proposal = await api.post(
             "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/change-requests/incidents/",
             {
                 path: scope,
-                body: { ...proposalBody(change), idempotency_key: key },
+                body: {
+                    ...proposalBody(change),
+                    ...confirm,
+                    idempotency_key: key,
+                },
             },
         );
+        return { proposal, forecastUpdate: null };
+    }
     if (change.action === "create") {
-        await api.post(
+        const incident = await api.post(
             "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
-            { path: scope, body: { ...change.values, idempotency_key: key } },
+            {
+                path: scope,
+                body: {
+                    ...change.values,
+                    ...confirm,
+                    idempotency_key: key,
+                },
+            },
         );
-        return null;
+        return {
+            proposal: null,
+            forecastUpdate: incident.forecast_update ?? null,
+        };
     }
     const path = { ...scope, incident_id: change.outage.id };
     const expected_revision = change.outage.revision;
-    if (change.action === "update")
-        await api.put(
+    if (change.action === "update") {
+        const incident = await api.put(
             "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/",
             {
                 path,
-                body: { ...change.values, expected_revision },
+                body: { ...change.values, ...confirm, expected_revision },
             },
         );
-    else if (change.action === "resolve")
-        await api.post(
+        return {
+            proposal: null,
+            forecastUpdate: incident.forecast_update ?? null,
+        };
+    }
+    if (change.action === "resolve") {
+        const incident = await api.post(
             "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/resolve/",
             {
                 path,
-                body: { expected_revision, ends_at: change.ends_at },
+                body: {
+                    expected_revision,
+                    ends_at: change.ends_at,
+                    ...confirm,
+                },
             },
         );
-    else
-        await api.post(
-            "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/cancel/",
-            {
-                path,
-                body: { expected_revision },
-            },
-        );
-    return null;
+        return {
+            proposal: null,
+            forecastUpdate: incident.forecast_update ?? null,
+        };
+    }
+    const incident = await api.post(
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/cancel/",
+        {
+            path,
+            body: { expected_revision, ...confirm },
+        },
+    );
+    return {
+        proposal: null,
+        forecastUpdate: incident.forecast_update ?? null,
+    };
 }

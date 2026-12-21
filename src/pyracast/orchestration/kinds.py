@@ -23,6 +23,7 @@ from pyracast.method_forecasts.background_admission import (
     admit_production_import,
     mark_background_served,
 )
+from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
@@ -105,6 +106,12 @@ MORNING_WEATHER = JobKind(
     "collect_morning_weather", "method", deliver_morning_opportunity, priority=10
 )
 METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue, priority=10)
+FORECAST_UPDATE_FORWARD = JobKind(
+    "update_forecast_forward", "method", deliver_forecast_update, priority=20
+)
+FORECAST_UPDATE = JobKind(
+    "update_forecast_background", "retrospective", deliver_forecast_update, priority=75
+)
 RETROSPECTIVE_UNIT = JobKind(
     "compute_retrospective_unit", "retrospective", deliver_retrospective_unit, priority=80
 )
@@ -138,6 +145,8 @@ KINDS = (
     REVALIDATION,
     MORNING_WEATHER,
     METHOD_ISSUE,
+    FORECAST_UPDATE_FORWARD,
+    FORECAST_UPDATE,
     RETROSPECTIVE_UNIT,
     WEATHER_FEED,
     PRODUCTION_IMPORT,

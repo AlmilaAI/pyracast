@@ -178,7 +178,6 @@ async function workspace(
                       ]
                     : [];
             data = answer("IncidentPage", {
-                morning_update: "08:40",
                 results,
                 count: results.length,
                 next: null,
@@ -735,7 +734,7 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
     ).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(page.locator("section.panel").getByRole("status")).toHaveText(
-        "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record; the next forecast includes it.",
+        "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
     );
     await expect(
         page.locator(".stat").getByText("Without outage", { exact: true }),
@@ -1075,8 +1074,7 @@ test("the outage form says how to record faults, stations coming back and the pa
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    const backdate =
-        "Enter the day the fault began, even if it was weeks ago. Changes recorded by 08:40 count in that morning's forecast. Later changes count the next morning.";
+    const backdate = "Enter the day the fault began, even if it was weeks ago.";
     await expect(page.getByText(backdate, { exact: true })).toHaveCount(0);
     await page.getByLabel("Effect").selectOption("stations_out");
     await expect(
@@ -2119,12 +2117,12 @@ const stationWords = {
         option: "Inverter stations out",
         station: (number: number) => `Station ${number}`,
         firstDay: "First day out",
-        backDayOptional: "Back in service on (optional)",
+        backDayOptional: "First day back in service (optional)",
         save: "Save",
         card: (numbers: string) => `Stations out: ${numbers}`,
         end: "Back in service",
         saveReturn: "Save return",
-        backDay: "Back in service on",
+        backDay: "First day back in service",
     },
     tr: {
         outages: "Kesintiler",
@@ -2134,12 +2132,12 @@ const stationWords = {
         option: "İnverter istasyonları devre dışı",
         station: (number: number) => `İstasyon ${number}`,
         firstDay: "Devre dışı ilk gün",
-        backDayOptional: "Yeniden devrede olduğu gün (isteğe bağlı)",
+        backDayOptional: "Yeniden devrede olduğu ilk gün (isteğe bağlı)",
         save: "Kaydet",
         card: (numbers: string) => `Devre dışı istasyonlar: ${numbers}`,
         end: "Yeniden devrede",
         saveReturn: "Dönüşü kaydet",
-        backDay: "Yeniden devrede olduğu gün",
+        backDay: "Yeniden devrede olduğu ilk gün",
     },
 };
 
@@ -2398,7 +2396,7 @@ test("a fault under an earlier capacity row is entered while a later row is plan
     await firstDay.fill("2026-11-03");
     await expect(stations).toHaveCount(28);
     await page
-        .getByLabel("Back in service on (optional)", { exact: true })
+        .getByLabel("First day back in service (optional)", { exact: true })
         .fill("2026-11-05");
     await page
         .getByRole("checkbox", { name: "Station 28", exact: true })
@@ -2486,7 +2484,9 @@ test("changing the effect keeps the period the operator entered", async ({
     await expect(firstDay).toHaveValue("2026-11-03");
     await expect(firstDay).toHaveAttribute("min", "2026-01-01");
     await expect(
-        page.getByLabel("Back in service on (optional)", { exact: true }),
+        page.getByLabel("First day back in service (optional)", {
+            exact: true,
+        }),
     ).toHaveValue("2026-11-05");
     await effect.selectOption({ label: "Full outage" });
     await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
@@ -2633,8 +2633,8 @@ for (const language of ["en", "tr"] as const) {
         // Hiding via end date or effect switch preserves draft when returning to open partial.
         const endField = editor.getByLabel(
             en
-                ? "Back in service on (optional)"
-                : "Yeniden devrede olduğu gün (isteğe bağlı)",
+                ? "First day back in service (optional)"
+                : "Yeniden devrede olduğu ilk gün (isteğe bağlı)",
             { exact: true },
         );
         await endField.fill("2026-11-08");

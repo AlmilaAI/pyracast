@@ -4,65 +4,68 @@ One dispatcher publishes due work to RabbitMQ and workers run it (`src/pyracast/
 `src/pyracast/background/`). Job guarantees: [ARCHITECTURE.md](../ARCHITECTURE.md#background-work);
 lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
-- Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; a failing phase or item
-  never stops others. Phases record failure codes only, never provider messages. Shared admission and
+- Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; one failure never stops
+  others. Phases record failure codes only, never provider messages. Shared admission and
   withdrawal answers evaluate lazily once per cycle after live-work scheduling, invalidate if
   reconciliation writes facts, recovers meter jobs or fails, and recheck before background reservation
   and locked planning writes.
-- During a restore hold, no phase runs; only sign-in codes, reset codes and invitations requested since
-  the restore publish ([backups](host-supervision-and-alerting.md#backups)). An unreadable hold
-  publishes nothing.
-- Full queues pause until drained; work waits in PostgreSQL. Heartbeats renew only after broker
-  answers, so the watchdog restarts the dispatcher during outages.
+- During a restore hold, no phase runs; only sign-in/reset codes and invitations requested since
+  the restore publish ([backups](host-supervision-and-alerting.md#backups)). Unreadable holds
+  publish nothing.
+- Full queues pause until drained; work waits in PostgreSQL. Heartbeats renew after broker answers, so the
+  watchdog restarts the dispatcher during outages.
 - On `method`, `collect_morning_weather` precedes morning jobs; private workers may claim a due
   opportunity first, yielding without spending attempts. `morning_opportunity_open` protects live work
   across background selection, market reservations and claims. Outside live priority, reconciliation
   prunes old sealed or superseded checks. Subordinate `shadow` jobs dispatch at most one per cycle on
   the same actor (ordinary before internal), yielding to morning windows, `live_work_open` and running
   shadow leases, and expire at local midnight.
-- Market dispatch schedules live work before directory updates in bounded workspace batches. Local
-  checks continue during cooldowns and queue saturation. `refresh_market_directory` fetches one list
-  per source behind live work; its lease survives requester departure.
+- Market dispatch runs live work before directory updates in bounded workspace batches; local
+  checks continue during cooldowns and full queues. `refresh_market_directory` fetches one list
+  per source behind live work, keeping its lease if requesters leave.
 - Dispatch publishes pending weather first, then expires claim batches. Unarmed calls refund the
   original month; armed calls keep charges. Point feeds consume each outcome once; quiet passes open
   qualifying feeds and close fulfilled entry work despite holds or limits.
 - Weather candidates skip locked points; account admission runs before dispatch and under lock before
   purchase. Expiry and publication continue during account holds.
-- Background loads (production imports, weather history, initial production, past days) run one at a
-  time, yielding around morning updates and open live work
-  (`src/pyracast/method_forecasts/background_admission.py`).
-- Earlier weather runs at tier 3 after ordinary background work and before internal tasks, rotating
-  points by last turn. Workers recheck live demand and ordinary weather at claim, reservation and send;
-  new priority cancels unsent calls and refunds debits ([earlier weather](weather-extensions.md)).
-- `PRODUCTION_IMPORT` runs on `retrospective`; ordinary imports rank first at tier −1, reserving one
-  slot. Reading and writing claim separately; review holds no worker; imports never buy weather.
-  Completion or post-write interruption requests preparation once.
-- Cancelling a claim fences its worker until lease end. Retention expires uploads after 24 hours across
-  all non-terminal states; terminal jobs clear uploads and keep refused rows for download.
+- Background loads (imports, weather history, initial production, past-day updates, past estimates) run
+  singly behind mornings and live work (`src/pyracast/method_forecasts/background_admission.py`).
+  Forecast updates use three bands with fair rotation (`src/pyracast/accounts/fairness.py`):
+  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind quiet and `live_work_open`) runs
+  band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days), skipping superseded
+  post-cutoff issues; `update_forecast_background` runs band 2 (past days and superseded
+  day-ahead issues, direct before training-only, newest first). The 31-day training tail admits whole
+  calls, so its last call can also update day 32. Replays commit under `lock_plant_for_forecast`,
+  dropping stale work without spending attempts.
+- Earlier weather runs at tier 3 after ordinary work and before internal tasks, rotating by last turn. Workers
+  recheck priority at claim, reservation and send; new priority cancels unsent calls and refunds debits
+  ([earlier weather](weather-extensions.md)).
+- `PRODUCTION_IMPORT` runs on `retrospective` at tier −1; reading and writing claim separately without buying
+  weather, and completion requests preparation once.
+- Cancelling a claim fences its worker until lease end. Retention expires unfinished uploads after 24 hours;
+  terminal jobs clear uploads and keep refused rows.
 - New job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
-  `pyracast.background.deadlines.ACTORS`. Dramatiq never retries: lock loss ends quietly, escaped
-  exceptions dead-letter, and dispatch republishes due work. Time limits activate after `process_boot`
-  (emitted by `worker`); outside development, missing broker URLs error.
-- Equal morning deadlines rotate by workspace, then plant; only committed claims advance turns. Window
-  checks precede catch-up; internal work waits for ordinary work. Morning and market actors share top
-  prefetch priority. The market permit protects deadlines within 30 minutes before rotating peers;
-  claims recheck priority, and reservations or duplicates earn no turn.
-- Background admission probes up to five candidates per group and skips locked rows. Shared weather
-  uses point service time regardless of subscribers. Ordinary imports, preparation and past estimates
-  precede internal tasks; import read and write each count at claim.
-- `uv run --locked python scripts/measure_capacity.py --profile all --json` benchmarks selection,
-  leases and completion on temporary tables without touching live turns or jobs.
+  `pyracast.background.deadlines.ACTORS`. Dramatiq never retries: lock loss ends quietly, escaped exceptions
+  dead-letter, and dispatch republishes due work. Time limits activate after `process_boot` (`worker`);
+  missing broker URLs error outside development.
+- Equal morning deadlines rotate by workspace then plant on committed claims; window checks precede catch-up,
+  and internal work waits for ordinary work. Morning and market actors share top prefetch priority. The market
+  permit protects deadlines within 30 minutes before rotating; claims recheck priority, and reservations or
+  duplicates earn no turn.
+- Background admission probes up to five candidates per group, skips locked rows, uses point service time for
+  shared weather, and ranks ordinary work before internal tasks; import read and write each count at claim.
+- `uv run --locked python scripts/measure_capacity.py --profile all --json` benchmarks selection, leases and
+  completion on temporary tables.
 
 ## Shared meter work
-- The market account admits one public period at a time, even with no current plant. Each claim owns
-  a new generation; sign-in and each data page arm before send. Retries restart at page one.
-  Retained receipts finish interrupted claims without repurchasing.
+- The market account admits one public period at a time, even without a current plant. Each claim owns
+  a new generation; sign-in and each page arm before send, retries restart at page one, and
+  retained receipts finish interrupted claims without repurchasing.
 - Public completion commits before private delivery. Projections recheck plant, configuration,
-  connection revision and active subscription without using a market permit. Priority follows the
-  day's present obligation: yesterday and actionable corrections inside the forecast input window
-  run foreground with the present deadline; every other held day runs as guarded background work,
-  marked per sent message and cleared on send failure, unsuccessful claim, supersede or expiry.
-  Dispatch reconciles missed deliveries from held answers.
+  connection revision and active subscription without using a market permit. Priority follows today's
+  obligation: yesterday and actionable corrections inside the forecast window run foreground with the
+  current deadline; other held days run as guarded background work, marked per send and cleared on send
+  failure, missed claim, supersede or expiry. Dispatch reconciles missed deliveries from held answers.
 
 ## Clock ladder
 

@@ -607,30 +607,45 @@ def test_a_later_outage_record_changes_only_arm_b_and_nothing_is_written(
     assert f" records known at {RECORDS_AT.isoformat()}" in text.splitlines()
 
 
-def test_records_the_recorded_pins_cannot_support_are_reported_unavailable(
+def test_incomplete_recorded_pins_keep_original_stop_exclusions_via_union_fallback(
     replay: ReplayPlant,
 ) -> None:
     replay.register()
-    for day in HISTORY_DAYS:
-        replay.meters(day, kind="realtime_generation", value="20")
+    snaps = {
+        day: replay.meters(day, kind="realtime_generation", value="20") for day in HISTORY_DAYS
+    }
     start = local_hour(HISTORY_DAYS[1], 0)
     known = replay.outage(start, start + 24 * HOUR, recorded_at=LIVE_SLOT - HOUR)
     replay.morning()
+    stopped_snap_id = snaps[HISTORY_DAYS[1]].pk
+    for target in (FIRST, SECOND):
+        legacy = replay.issue_on(target)
+        updated = dict(legacy.inputs)
+        pre_exclusion_snapshot_ids = updated.pop("pre_exclusion_snapshot_ids")
+        assert pre_exclusion_snapshot_ids == [stopped_snap_id]
+        updated["meter_snapshot_ids"] = [
+            sid for sid in updated["meter_snapshot_ids"] if sid != stopped_snap_id
+        ]
+        rewrite(legacy, inputs=updated)
     replay.at(AFTER_SLOT)
     replay.named_runs(MISSED, (Member.ICON_GLOBAL, Member.GFS), AFTER_SLOT)
+    replay.meters(FIRST)
     replay.cancel(known, LATE_RECORD)
     replay.at(READ_AT)
     calls = len(replay.issued_calls)
 
     document = replay.replay_json(FIRST, MISSED, "--records-known-at", RECORDS_AT.isoformat())
 
+    assert document["replay_check"]["equal"] == 2
     first = day_of(document, FIRST)
-    assert first["b"]["status"] == "records_unavailable"
-    assert first["b"]["score"] is None
-    assert unpaired(first)
-    assert day_of(document, SECOND)["b"]["status"] == "records_unavailable"
-    stand_in_a, stand_in_b = replay.issued_calls[-2], replay.issued_calls[-1]
-    assert len(replay.issued_calls) - calls == 4
+    assert first["b"]["status"] == "issued"
+    assert not unpaired(first)
+    assert day_of(document, SECOND)["b"]["status"] == "issued"
+    replayed = replay.issued_calls[calls:]
+    recorded_a, recorded_b = replayed[0], replayed[1]
+    assert history_hours(recorded_a, HISTORY_DAYS[1]) == set()
+    assert history_hours(recorded_b, HISTORY_DAYS[1]) == set()
+    stand_in_a, stand_in_b = replayed[-2], replayed[-1]
     assert history_hours(stand_in_a, HISTORY_DAYS[1]) == set()
     assert history_hours(stand_in_b, HISTORY_DAYS[1])
 
@@ -716,7 +731,7 @@ def test_outage_records_pinned_in_the_manifest_are_arm_as_records(replay: Replay
 
     (day,) = document["days"]
     assert day["inputs"]["outages"] == "pinned"
-    assert day["b"]["status"] == "records_unavailable"
+    assert day["b"]["status"] == "issued"
     assert document["replay_check"]["equal"] == 1
 
 
@@ -736,12 +751,14 @@ def test_an_issue_made_before_read_pins_reads_its_outages_by_receipt_time(
     document = replay.replay_json(FIRST, SECOND, "--records-known-at", RECORDS_AT.isoformat())
 
     assert document["replay_check"] == {"recorded": 2, "equal": 2, "mismatches": []}
-    assert len(replay.issued_calls) - calls == 2
-    assert history_hours(replay.issued_calls[calls], HISTORY_DAYS[1]) == set()
+    replayed = replay.issued_calls[calls:]
+    assert len(replayed) == 4
+    assert history_hours(replayed[0], HISTORY_DAYS[1]) == set()
+    assert history_hours(replayed[1], HISTORY_DAYS[1]) == set()
     for day in document["days"]:
         assert day["inputs"]["outages"] == "receipt_time"
-        assert day["b"]["status"] == "records_unavailable"
-        assert unpaired(day)
+        assert day["b"]["status"] == "issued"
+        assert not unpaired(day)
 
 
 def test_adjacent_outage_records_still_held_at_the_records_time_keep_arm_b_available(

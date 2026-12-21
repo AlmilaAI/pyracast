@@ -35,7 +35,7 @@ def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str)
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
-    assert len(actors) == 18
+    assert len(actors) == 20
     assert actors["collect_morning_weather"].queue_name == "method"
     assert ACTORS["collect_morning_weather"] == ActorBound(LEASE, TIME_LIMIT)
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)
@@ -80,7 +80,9 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
 
         return publish
 
-    def publish_background(actors: Mapping[BackgroundKind, Actor[[int], None]]) -> int:
+    def publish_background(
+        actors: Mapping[BackgroundKind, Actor[[int], None]], **_kwargs: object
+    ) -> int:
         assert set(actors) == set(BackgroundKind)
         received["dispatch_background"] = [actors[kind].actor_name for kind in BackgroundKind]
         return 1
@@ -95,6 +97,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         ("dispatch_collections", PhaseOutcome(published=0)),
         ("dispatch_revalidations", 0),
         ("dispatch_method_issues", PhaseOutcome(published=0)),
+        ("dispatch_forward_forecast_updates", 0),
         ("dispatch_outage_detection", 0),
         ("dispatch_outage_shadow", 0),
         ("dispatch_calibrations", 0),
@@ -139,10 +142,12 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
             "discover_first_kgup",
         ],
         "reconcile": [],
+        "dispatch_forward_forecast_updates": ["update_forecast_forward"],
         "dispatch_background": [
             "import_production_history",
             "deliver_weather_feed",
             "acquire_meter_period",
+            "update_forecast_background",
             "compute_retrospective_unit",
         ],
         "dispatch_outage_detection": ["detect_outages"],

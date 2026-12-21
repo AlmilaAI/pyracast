@@ -75,6 +75,7 @@ def _source_kinds(policy: str) -> list[str]:
 
 @dataclass
 class MeterEvidence:
+    unpublished_ids: set[int] = field(default_factory=set)
     snapshot_ids: set[int] = field(default_factory=set)
     withdrawal_ids: set[int] = field(default_factory=set)
 
@@ -1227,10 +1228,12 @@ def _effective_snapshots(
     )
     publications = {s.meter_publication_id for s in winners if s.meter_publication_id is not None}
     if not publications:
+        if evidence is not None:
+            evidence.unpublished_ids.update(s.pk for s in winners)
         return winners
-    notices = MeterWithdrawal.by_publication(publications, cutoff, pinned_ids)
     if evidence is not None:
         evidence.snapshot_ids.update(s.pk for s in winners)
+    notices = MeterWithdrawal.by_publication(publications, cutoff, pinned_ids)
     affected = {}
     for winner in winners:
         if winner.meter_publication_id is None:
@@ -1291,6 +1294,36 @@ def merge_configuration_provider_hours(
         for row in rows:
             merged[row.starts_at] = row
     return sorted(merged.values(), key=lambda row: row.starts_at)
+
+
+def pre_exclusion_meter_evidence(
+    configurations: Sequence[PlantConfiguration],
+    start: datetime,
+    end: datetime,
+    cutoff: datetime,
+    *,
+    evidence_id_cutoff: int | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    policy: str = MEASUREMENT_POLICY,
+) -> MeterEvidence:
+    evidence = MeterEvidence()
+    net_export = [
+        row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT
+    ]
+    if not net_export or end <= start or cutoff <= start:
+        return evidence
+    _latest_meter_snapshots(
+        net_export,
+        start,
+        end,
+        cutoff,
+        production_snapshot_ids=None,
+        evidence_id_cutoff=evidence_id_cutoff,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        evidence=evidence,
+        policy=policy,
+    )
+    return evidence
 
 
 def select_configuration_provider_hours(

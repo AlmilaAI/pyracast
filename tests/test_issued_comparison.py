@@ -290,23 +290,42 @@ def test_comparison_returns_daylight_errors_for_the_scored_forecast(
     forecast = read.forecast(-1)
     intervals = _daylight_intervals(read, -1, forecast["result"]["intervals"])
     if outage:
+        # Read-time full-stop overlay applies on past days; as_issued=true keeps frozen scenario.
         scenario = _daylight_intervals(read, -1, forecast["outage_scenario"]["result"]["intervals"])
-        assert [row["energy_mwh"] for row in scenario] == [35] * len(intervals)
+        assert [row["energy_mwh"] for row in scenario] == [0.0] * len(intervals)
+        as_issued = read.forecast(-1, as_issued="true")
+        frozen = _daylight_intervals(read, -1, as_issued["outage_scenario"]["result"]["intervals"])
+        assert [row["energy_mwh"] for row in frozen] == [35] * len(intervals)
     answer = _comparison(read, first=-1)
     [day] = answer["days"]
-    assert day["status"] == "matched"
     rows = day["hours"]
     assert len(rows) == len(intervals)
+    if outage:
+        assert day["status"] == "missing"
+        assert day["predicted_energy_mwh"] == 0.0
+        assert day["error_mwh"] is None
+        assert answer["matched_days"] == 0
+        assert answer["matched_intervals"] == 0
+    else:
+        assert day["status"] == "matched"
     for row, interval in zip(rows, intervals, strict=True):
         start = datetime.fromisoformat(row["start"])
         assert start == datetime.fromisoformat(interval["start"])
         assert datetime.fromisoformat(row["end"]) == datetime.fromisoformat(interval["end"])
-        assert row["predicted_energy_mwh"] == interval["energy_mwh"] == pytest.approx(power_mw)
         actual = 0 if start.astimezone(ZONE).hour == 12 else 4
         assert row["measured_energy_mwh"] == actual
-        assert row["error_mwh"] == pytest.approx(power_mw - actual)
-    assert answer["matched_intervals"] == len(intervals)
-    assert answer["interval_mae_mw"] == round(power_mw - 4 + 4 / len(intervals), 2)
+        assert interval["energy_mwh"] == pytest.approx(power_mw)
+        if outage:
+            assert row["scored"] is False
+            assert row["predicted_energy_mwh"] == 0.0
+            assert row["error_mwh"] is None
+        else:
+            assert row["scored"] is True
+            assert row["predicted_energy_mwh"] == interval["energy_mwh"] == pytest.approx(power_mw)
+            assert row["error_mwh"] == pytest.approx(power_mw - actual)
+    if not outage:
+        assert answer["matched_intervals"] == len(intervals)
+        assert answer["interval_mae_mw"] == round(power_mw - 4 + 4 / len(intervals), 2)
 
 
 def test_comparison_omits_hours_for_a_stored_forecast_without_an_interval_start(
@@ -583,18 +602,32 @@ def test_a_day_without_production_does_not_count_in_comparison(series_reads: Ser
     assert answer["days"][0]["reason"] == "production_not_in_yet"
 
 
-def test_comparison_scores_the_forecast_without_the_outage(series_reads: SeriesReads) -> None:
+def test_comparison_scores_the_forecast_with_the_recorded_full_outage(
+    series_reads: SeriesReads,
+) -> None:
     read = series_reads
     _meter_day(read, -1, 20)
     read.outage()
     read.issue(-1, issued_at=_slot(-2, 9), frozen=True)
     [compared] = read.compare(-1, -1)
     automatic = read.forecast(-1)
-    assert (
-        automatic["outage_scenario"]["result"]["daylight"]["energy_mwh"]
-        != (automatic["result"]["daylight"]["energy_mwh"])
-    )
-    assert compared["predicted_energy_mwh"] == automatic["result"]["daylight"]["energy_mwh"]
+    underlying = automatic["result"]["daylight"]["energy_mwh"]
+    assert underlying > 0
+    assert automatic["outage_scenario"]["result"]["daylight"]["energy_mwh"] == 0.0
+    assert automatic["outage_scenario"]["result"]["daylight"]["energy_mwh"] != underlying
+    assert compared["predicted_energy_mwh"] == 0.0
+    assert compared["matched_intervals"] == 0
+    assert compared["error_mwh"] is None
+    assert compared["status"] == "missing"
+    expected_intervals = _daylight_intervals(read, -1, automatic["result"]["intervals"])
+    assert len(compared["hours"]) == len(expected_intervals)
+    for row, interval in zip(compared["hours"], expected_intervals, strict=True):
+        assert datetime.fromisoformat(row["start"]) == datetime.fromisoformat(interval["start"])
+        assert datetime.fromisoformat(row["end"]) == datetime.fromisoformat(interval["end"])
+        assert row["measured_energy_mwh"] == pytest.approx(round(20 / 24, 3))
+        assert row["scored"] is False
+        assert row["predicted_energy_mwh"] == 0.0
+        assert row["error_mwh"] is None
 
 
 def _comparison(read: SeriesReads, first: int = -2, **query: str) -> dict[str, Any]:

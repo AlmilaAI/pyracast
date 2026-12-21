@@ -34,6 +34,7 @@ FORECAST_KEYS = {
     "plant_name",
     "forecast_basis",
     "assumed_state",
+    "forecast_update",
     "forecast_reasons",
     "plant_id",
     "date",
@@ -230,8 +231,20 @@ def test_customer_answers_do_not_change_when_legacy_forecasts_are_stored(
     other_before = _other_answers(read)
     assert all(json.loads(answer)["issue"] is not None for answer in before.values())
     assert json.loads(before[0, 60])["outage_scenario"] is not None
-    assert json.loads(other_before["default_comparison"])["matched_days"] == 1
-    assert json.loads(other_before["performance"])["matched_days"] == 3
+    default_comp = json.loads(other_before["default_comparison"])
+    full_perf = json.loads(other_before["performance"])
+    assert default_comp["matched_days"] == 0
+    assert default_comp["days"][0]["predicted_energy_mwh"] == 0.0
+    assert default_comp["days"][0]["measured_energy_mwh"] is not None
+    assert full_perf["matched_days"] == 0
+    assert (
+        sum(
+            1
+            for day in full_perf["days"]
+            if day["predicted_energy_mwh"] == 0.0 and day["measured_energy_mwh"] is not None
+        )
+        == 3
+    )
 
     _seed_archives(read)
     _record_series(read.system, read.plant, ForecastSeries.SOLCAST, NOW - timedelta(seconds=1))
@@ -417,14 +430,23 @@ def test_forecast_projects_the_public_figure_and_outage(
     assert set(outlook["issue"]) == {"slot_at", "issued_at"}
     _assert_result_keys(outlook["result"])
     scenario = outlook["outage_scenario"]
-    if offset == 1:
+    if offset in (-1, 1):
         assert scenario is None
     else:
         assert set(scenario) == SCENARIO_KEYS
         _assert_result_keys(scenario["result"])
-        assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {
-            35 if offset == -1 else 0
-        }
+        assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {0}
+    if offset == -1:
+        as_issued = series_reads.read(
+            "forecast",
+            date=local_day(offset).isoformat(),
+            resolution_minutes=str(resolution),
+            as_issued="true",
+        )
+        frozen_scenario = as_issued["outage_scenario"]
+        assert set(frozen_scenario) == SCENARIO_KEYS
+        _assert_result_keys(frozen_scenario["result"])
+        assert {row["mean_power_mw"] for row in frozen_scenario["result"]["intervals"]} == {35}
     _assert_public_values(outlook)
 
 

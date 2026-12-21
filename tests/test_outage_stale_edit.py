@@ -189,4 +189,6 @@ def test_outage_status_and_revision_conflicts_are_typed_in_the_schema() -> None:
         assert conflict["content"]["application/json"]["schema"] == {
             "$ref": "#/components/schemas/IncidentConflict"
         }
-    assert sorted(schemas["IncidentConflict"]["required"]) == ["code", "current", "message"]
+    assert sorted(schemas["IncidentConflict"]["required"]) == ["code", "message"]
+    assert "current" in schemas["IncidentConflict"]["properties"]
+    assert "changed_days" in schemas["IncidentConflict"]["properties"]

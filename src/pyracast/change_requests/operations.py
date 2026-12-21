@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal
@@ -48,12 +49,16 @@ from pyracast.change_requests.preparation import (
 )
 from pyracast.energy import ZERO_ENERGY_MWH, quantize_energy_mwh
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import (
     finish_incident,
     lock_incident_plant,
     normalize_incident_values,
     save_incident,
+)
+from pyracast.method_forecasts.forecast_update_impact import (
+    LARGE_UPDATE_CONFIRMATION_THRESHOLD,
+    incident_impact_for_write,
 )
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.models import Plant
@@ -222,6 +227,7 @@ def submit_incident(
     expected_revision: int | None = None,
     values: dict[str, Any] | None = None,
     ends_at: datetime | None = None,
+    confirm_large_update: bool = False,
 ) -> ChangeRequest:
     authority = authorize_change(member, tenant_id, role=WorkspaceRole.VIEWER)
     reason = _reason(reason)
@@ -258,6 +264,13 @@ def submit_incident(
         values=normalized_values,
         ends_at=ends_at,
     )
+    if not confirm_large_update:
+        impact = incident_impact_for_write(plant, prepared, timezone.now())
+        if impact.changed_days > LARGE_UPDATE_CONFIRMATION_THRESHOLD:
+            raise ConflictError(
+                ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED,
+                details=impact.confirmation_details(),
+            )
     request = _create(
         authority,
         plant,
@@ -299,7 +312,12 @@ def _validate(actor: User, request: ChangeRequest, plant: Plant, *, lock: bool =
 
 @transaction.atomic
 def approve_request(
-    access: WorkspaceAccess, tenant_id: int, request_id: int, *, review_fingerprint: str
+    access: WorkspaceAccess,
+    tenant_id: int,
+    request_id: int,
+    *,
+    review_fingerprint: str,
+    on_forecast_update: Callable[[dict[str, object] | None], None] | None = None,
 ) -> ChangeRequest:
     authority = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
     scoped = request_for(authority, request_id)
@@ -330,11 +348,19 @@ def approve_request(
             item.save(update_fields=("applied_observation",))
     else:
         change = request.incident_change
+
+        def record_receipt(locked_plant: Plant, row: PlantIncident) -> None:
+            if on_forecast_update is not None:
+                on_forecast_update(
+                    incident_impact_for_write(locked_plant, row, timezone.now()).receipt()
+                )
+
         if change.action in INCIDENT_EDITS:
             incident = save_incident(
                 *scope,
                 incident_id=change.incident_id,
                 expected_revision=change.expected_revision,
+                check_impact=record_receipt,
                 **incident_values(change),
             )
         else:
@@ -344,6 +370,7 @@ def approve_request(
                 expected_revision=cast(int, change.expected_revision),
                 ends_at=change.ends_at,
                 cancel=change.action == IncidentChangeAction.CANCEL,
+                check_impact=record_receipt,
             )
         change.applied_revision = IncidentRevision.objects.get(
             incident=incident, revision=incident.revision

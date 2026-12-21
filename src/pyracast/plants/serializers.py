@@ -889,6 +889,7 @@ class PerformanceHour(serializers.Serializer[ComparedHour | DisplayedComparedHou
     predicted_energy_mwh = serializers.FloatField(allow_null=True)
     error_mwh = serializers.FloatField(allow_null=True)
     provisional_production = serializers.BooleanField()
+    scored = serializers.BooleanField()
 
 
 class PlanCostOutput(serializers.CharField):
@@ -915,6 +916,7 @@ class PlanComparisonHourOutput(serializers.Serializer[PlanComparisonHour]):
     forecast_error_mwh = serializers.FloatField(allow_null=True)
     closer = serializers.ChoiceField(choices=COMPARISON_CLOSERS, allow_null=True)
     provisional_production = serializers.BooleanField()
+    scored = serializers.BooleanField()
     plan_cost = PlanCostOutput(allow_null=True)
     pyracast_cost = PlanCostOutput(allow_null=True)
     savings = PlanCostOutput(allow_null=True)
@@ -1162,6 +1164,7 @@ class PlantForecastQuery(InputSerializer):
         required=False,
     )
     selection_mode = SingleChoice(choices=REQUESTED_MODES, required=False)
+    as_issued = serializers.BooleanField(default=False)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if "forecast_id" in attrs and "selection_mode" in attrs:
@@ -1352,6 +1355,13 @@ class OutageScenarioField(serializers.JSONField):
         return scenario
 
 
+class ForecastUpdateOutput(serializers.Serializer[dict[str, Any]]):
+    state = serializers.ChoiceField(choices=("none", "updated", "updating", "failed"))
+    updated_at = serializers.DateTimeField(allow_null=True)
+    as_issued_available = serializers.BooleanField()
+    showing_as_issued = serializers.BooleanField()
+
+
 class PlantForecastOutput(SelectedForecastEnvelope):
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
@@ -1359,6 +1369,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     plant_name = serializers.CharField()
     forecast_basis = ForecastBasisOutput(allow_null=True)
     assumed_state = AssumedStateOutput(allow_null=True, default=None)
+    forecast_update = ForecastUpdateOutput()
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()
     as_of = serializers.DateTimeField()
@@ -1398,6 +1409,7 @@ class DayUnavailableReason(models.TextChoices):
 class ForecastDayOutput(ForecastEnvelope):
     assumed_state = AssumedStateOutput(allow_null=True)
     forecast_basis = ForecastBasisOutput(allow_null=True)
+    updated_at = serializers.DateTimeField(allow_null=True)
     daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
     unavailable_reason = serializers.ChoiceField(
         choices=DayUnavailableReason.choices, allow_null=True

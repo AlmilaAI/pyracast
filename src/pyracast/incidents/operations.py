@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from math import isfinite
@@ -8,6 +8,7 @@ from uuid import UUID
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Q, QuerySet
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext
@@ -272,9 +273,19 @@ def _validate_end(start: datetime, end: datetime, now: datetime) -> None:
         raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
 
 
+FORECAST_AFFECTING_INCIDENT_FIELDS = (
+    "starts_at",
+    "ends_at",
+    "cancelled_at",
+    "effect",
+    "stations_out",
+    "available_dc_mw",
+)
+
+
 def _write(plant: Plant, row: PlantIncident, actor: User) -> PlantIncident:
     previous = (
-        PlantIncident.objects.values_list("starts_at", "ends_at", "cancelled_at", "effect").get(
+        PlantIncident.objects.values_list(*FORECAST_AFFECTING_INCIDENT_FIELDS).get(
             pk=row.pk, plant_id=row.plant_id
         )
         if row.pk is not None
@@ -284,20 +295,29 @@ def _write(plant: Plant, row: PlantIncident, actor: User) -> PlantIncident:
         previous is not None and previous[3] in PARTIAL_EFFECTS
     )
     inputs_before = live_detection_inputs(plant.pk) if partial else None
+    current_fields = tuple(getattr(row, field) for field in FORECAST_AFFECTING_INCIDENT_FIELDS)
+    forecast_changed = previous is None or previous != current_fields
     row.save()
-    IncidentRevision.objects.create(
+    revision = IncidentRevision.objects.create(
         incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
     )
+    now = timezone.now()
+    if forecast_changed:
+        Plant.objects.filter(pk=plant.pk).update(
+            forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", now),
+            forecast_incident_revision_id=revision.pk,
+        )
+        plant.forecast_incident_revision_id = revision.pk
+        if plant.forecast_updates_dirty_since is None:
+            plant.forecast_updates_dirty_since = now
     before = incident_period(*previous[:3]) if previous is not None else None
     period_changed = before != incident_period(row.starts_at, row.ends_at, row.cancelled_at)
     if period_changed:
         incidents_changed(row.plant_id)
     if inputs_before is not None:
-        outage_records_changed(
-            plant, inputs_before, live_detection_inputs(plant.pk), timezone.now()
-        )
+        outage_records_changed(plant, inputs_before, live_detection_inputs(plant.pk), now)
     elif period_changed:
-        wake_unverified_scan(plant, timezone.now())
+        wake_unverified_scan(plant, now)
     return row
 
 
@@ -406,6 +426,7 @@ def save_incident(
     expected_revision: int | None = None,
     **values: Any,
 ) -> PlantIncident:
+    check_impact: Callable[[Plant, PlantIncident], None] | None = values.pop("check_impact", None)
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
@@ -416,6 +437,8 @@ def save_incident(
             expected_revision=expected_revision,
             values=values,
         )
+        if check_impact is not None:
+            check_impact(plant, row)
         return _write(plant, row, actor)
 
 
@@ -426,6 +449,7 @@ def create_incident(
     plant_id: int,
     *,
     idempotency_key: UUID | None = None,
+    check_impact: Callable[[Plant, PlantIncident], None] | None = None,
     **values: Any,
 ) -> PlantIncident:
     with transaction.atomic():
@@ -436,6 +460,8 @@ def create_incident(
             return previous
         row = prepare_incident(actor, plant, values=values)
         row.idempotency_key = idempotency_key
+        if check_impact is not None:
+            check_impact(plant, row)
         return _write(plant, row, actor)
 
 
@@ -484,6 +510,7 @@ def finish_incident(
     expected_revision: int,
     ends_at: datetime | None = None,
     cancel: bool = False,
+    check_impact: Callable[[Plant, PlantIncident], None] | None = None,
 ) -> PlantIncident:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
@@ -496,6 +523,8 @@ def finish_incident(
             ends_at=ends_at,
             cancel=cancel,
         )
+        if check_impact is not None:
+            check_impact(plant, row)
         return _write(plant, row, actor)
 
 

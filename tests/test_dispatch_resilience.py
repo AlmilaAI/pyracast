@@ -30,6 +30,7 @@ def no_restore_hold(monkeypatch: pytest.MonkeyPatch) -> None:
 def isolated_outage_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_outage_detection", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_outage_shadow", MagicMock(return_value=0))
+    monkeypatch.setattr(command, "dispatch_forward_forecast_updates", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_background", MagicMock(return_value=0))
     monkeypatch.setattr(command, "reconcile", MagicMock(return_value=PhaseOutcome()))
 
@@ -143,6 +144,7 @@ def mock_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "make_broker", MagicMock())
     stub_actors(monkeypatch)
     monkeypatch.setattr(command, "dispatch_revalidations", MagicMock(return_value=0))
+    monkeypatch.setattr(command, "dispatch_forward_forecast_updates", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_background", MagicMock(return_value=0))
 
 

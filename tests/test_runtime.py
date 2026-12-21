@@ -36,6 +36,10 @@ def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("pyracast.orchestration.dispatcher.record_dispatch_phase", MagicMock())
     monkeypatch.setattr("pyracast.orchestration.dispatcher.dispatch_background", lambda _: 0)
     monkeypatch.setattr(
+        "pyracast.orchestration.dispatcher.dispatch_forward_forecast_updates",
+        MagicMock(return_value=0),
+    )
+    monkeypatch.setattr(
         "pyracast.orchestration.dispatcher.reconcile", MagicMock(return_value=PhaseOutcome())
     )
     monkeypatch.setattr(
@@ -152,8 +156,11 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_method_issues", send_method_issues)
     import_actor = MagicMock()
     retrospective_actor, weather_actor = MagicMock(), MagicMock()
+    forward_update_actor, background_update_actor = MagicMock(), MagicMock()
+    send_forward_updates = MagicMock(return_value=0)
     send_background = MagicMock(return_value=0)
     reconcile = MagicMock(return_value=PhaseOutcome())
+    monkeypatch.setattr(command, "dispatch_forward_forecast_updates", send_forward_updates)
     monkeypatch.setattr(command, "dispatch_background", send_background)
     monkeypatch.setattr(command, "reconcile", reconcile)
     outage_actor, shadow_actor = MagicMock(), MagicMock()
@@ -174,6 +181,8 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         compute_retrospective_unit=lambda _: retrospective_actor,
         import_production_history=lambda _: import_actor,
         deliver_weather_feed=lambda _: weather_actor,
+        update_forecast_forward=lambda _: forward_update_actor,
+        update_forecast_background=lambda _: background_update_actor,
         detect_outages=lambda _: outage_actor,
         evaluate_outage_shadow=lambda _: shadow_actor,
     )
@@ -192,11 +201,13 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert send_epias.call_args.kwargs == {"now": moment, "admission": admission}
     send_method_issues.assert_called_once_with(morning_actor, method_actor, now=moment)
     reconcile.assert_called_once_with(moment, admission=admission)
+    send_forward_updates.assert_called_once_with(forward_update_actor, now=moment)
     send_background.assert_called_once_with(
         {
             BackgroundKind.PRODUCTION_IMPORT: import_actor,
             BackgroundKind.WEATHER: weather_actor,
             BackgroundKind.PRODUCTION: meter_actor,
+            BackgroundKind.FORECAST_UPDATE: background_update_actor,
             BackgroundKind.PAST_DAY: retrospective_actor,
         }
     )

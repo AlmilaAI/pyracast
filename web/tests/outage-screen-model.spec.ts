@@ -1555,6 +1555,18 @@ test("only a return for an active partial loss gets a return receipt", () => {
         kind: "direct",
         title: "Changed",
         targetId: 4,
+        forecastUpdate: null,
+    });
+    const receipt = {
+        changed_days: 3,
+        first_date: "2026-11-08",
+        last_date: "2026-11-10",
+    };
+    expect(classifyReturnChange(ended, null, receipt)).toEqual({
+        kind: "direct",
+        title: "Changed",
+        targetId: 4,
+        forecastUpdate: receipt,
     });
     expect(classifyReturnChange(ended, proposal)).toEqual({
         kind: "proposal",

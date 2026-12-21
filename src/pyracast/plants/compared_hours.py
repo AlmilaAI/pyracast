@@ -20,9 +20,12 @@ class ComparedHour:
     measured_energy_mwh: float | None
     predicted_energy_mwh: float | None
     provisional_production: bool
+    scored: bool = True
 
     @property
     def exact_error_mwh(self) -> Decimal | None:
+        if not self.scored:
+            return None
         actual, forecast = self.measured_energy_mwh, self.predicted_energy_mwh
         if actual is None or forecast is None:
             return None
@@ -57,6 +60,7 @@ class DisplayedComparedHour:
     predicted_energy_mwh: float | None
     error_mwh: float | None
     provisional_production: bool
+    scored: bool = True
 
 
 _HUNDREDTH = Decimal("0.01")
@@ -100,6 +104,7 @@ def display_compared_hour(hour: ComparedHour, *, quantum: Decimal) -> DisplayedC
         predicted_energy_mwh=rounded_mwh(hour.predicted_energy_mwh, quantum=quantum),
         error_mwh=rounded_mwh(hour.exact_error_mwh, quantum=quantum),
         provisional_production=hour.provisional_production,
+        scored=hour.scored,
     )
 
 
@@ -239,6 +244,12 @@ def common_interval_minutes(forecast_minutes: int, slots: Sequence[NativeSlot]) 
     return 15 if durations == {timedelta(minutes=15)} else 60
 
 
+def _overlaps_span(
+    start: datetime, end: datetime, spans: Sequence[tuple[datetime, datetime | None]]
+) -> bool:
+    return any(s_start < end and (s_end is None or s_end > start) for s_start, s_end in spans)
+
+
 def compared_hours(
     intervals: Sequence[Mapping[str, Any]],
     production: NativeProductionDay,
@@ -246,6 +257,7 @@ def compared_hours(
     daylight_only: bool = True,
     resolution_minutes: int = 60,
     target_minutes: int | None = None,
+    excluded_spans: Sequence[tuple[datetime, datetime | None]] = (),
 ) -> tuple[ComparedHour, ...]:
     windows = tuple(
         (begin.astimezone(UTC), finish.astimezone(UTC))
@@ -257,6 +269,10 @@ def compared_hours(
         )
         for slot in production.slots
     )
+    normalized_spans = tuple(
+        (s_start.astimezone(UTC), s_end.astimezone(UTC) if s_end is not None else None)
+        for s_start, s_end in excluded_spans
+    )
     values = forecast_interval_values(intervals, resolution_minutes=resolution_minutes)
     target = common_interval_minutes(resolution_minutes, slots)
     if target_minutes is not None:
@@ -266,7 +282,8 @@ def compared_hours(
     for (start, end), forecast in aggregated.items():
         if not daylight_only or any(begin < end and finish > start for begin, finish in windows):
             actual, provisional = _actual(slots, start, end)
-            hours.append(ComparedHour(start, end, actual, forecast, provisional))
+            scored = not _overlaps_span(start, end, normalized_spans) if normalized_spans else True
+            hours.append(ComparedHour(start, end, actual, forecast, provisional, scored=scored))
     return tuple(hours)
 
 

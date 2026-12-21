@@ -1,28 +1,28 @@
 {
     "tolerancePercent": 1,
     "firstLoad": {
-        "/app": 680379,
-        "/app/w/[tenantId]": 723487,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 838497
+        "/app": 687378,
+        "/app/w/[tenantId]": 726006,
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 844014
     },
     "onDemand": {
-        "PendingPlantSummary": 8189,
-        "Outages": 21775,
-        "OpenLossCheck": 11839,
-        "submitOutageChange": 1212,
-        "OutageCard": 6018,
-        "OutageCandidates": 10645,
-        "ProductionSection": 54644,
+        "PendingPlantSummary": 7418,
+        "Outages": 22765,
+        "OpenLossCheck": 12535,
+        "submitOutageChange": 1543,
+        "OutageCard": 6867,
+        "OutageCandidates": 10686,
+        "ProductionSection": 54839,
         "ProductionImport": 11504,
-        "ForecastPerformance": 28538,
-        "ReminderEditor": 15373,
-        "PlantCode": 7645,
-        "RegimeSection": 29303,
-        "PlantOnboarding": 43165,
+        "ForecastPerformance": 28814,
+        "ReminderEditor": 15352,
+        "PlantCode": 7699,
+        "RegimeSection": 29417,
+        "PlantOnboarding": 43593,
         "NewWorkspaceDialog": 5233,
-        "copyState": 7747,
-        "english": 87548,
-        "turkish": 94618
+        "copyState": 7414,
+        "english": 88068,
+        "turkish": 95131
     },
-    "otherOnDemand": 39574
+    "otherOnDemand": 39862
 }

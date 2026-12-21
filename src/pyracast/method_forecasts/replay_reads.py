@@ -7,7 +7,7 @@ from pyracast.forecast_method.candidates import replay_forecast
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecast_method.method import choose_version
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding
-from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
+from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row, capacity_rows, covering, history_start, latest_capacity
 from pyracast.plants.comparison_figure import (
@@ -15,7 +15,6 @@ from pyracast.plants.comparison_figure import (
     issued_hourly_forecast,
     usable_hourly_figure,
 )
-from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.issued_forecasts import day_ahead_issues
 from pyracast.plants.layout import plant_version
 from pyracast.plants.models import (
@@ -30,12 +29,12 @@ from pyracast.plants.plan_source import DAY_AHEAD_DECISION_RULE, day_ahead_decis
 from .as_issued_reads import SpanTruth, by_hour_start, counted_issue, day_evidence, span_truth
 from .as_issued_scores import CountedIssue, score_day
 from .inputs import (
-    MeterWindow,
     Prepared,
     RecordedCall,
     WeatherSite,
     outage_records_known_at,
     prepare,
+    prepare_counterfactual_call,
     recorded_call,
     recorded_inputs_match,
 )
@@ -187,45 +186,6 @@ def _ids(records: Sequence[IncidentEvidence]) -> list[int]:
     return sorted(row.revision_id for row in records)
 
 
-def _merged(
-    records: Sequence[IncidentEvidence], window: MeterWindow
-) -> list[tuple[datetime, datetime]]:
-    spans: list[tuple[datetime, datetime]] = []
-    for begin, finish in sorted(
-        (max(row.starts_at, window.start), min(row.ends_at or window.end, window.end))
-        for row in records
-        if row.overlaps(window.start, window.end)
-    ):
-        if spans and begin <= spans[-1][1]:
-            spans[-1] = (spans[-1][0], max(spans[-1][1], finish))
-        else:
-            spans.append((begin, finish))
-    return spans
-
-
-def _covers(
-    outer: Sequence[IncidentEvidence], inner: Sequence[IncidentEvidence], window: MeterWindow
-) -> bool:
-    held = _merged(outer, window)
-    return all(
-        any(start <= begin and finish <= end for start, end in held)
-        for begin, finish in _merged(inner, window)
-    )
-
-
-def _stops(records: Sequence[IncidentEvidence]) -> tuple[IncidentEvidence, ...]:
-    return tuple(record for record in records if excludes_meter_hours(record))
-
-
-def _stops_at_slot(row: MethodIssue, call: RecordedCall) -> tuple[IncidentEvidence, ...]:
-    records = (
-        outage_records_known_at(call.site, call.window.cutoff, meter_known_by=call.meter_known_by)
-        if call.incident_revision_ids is None
-        else pinned_incidents(row.plant_id, call.incident_revision_ids)
-    )
-    return _stops(records)
-
-
 def _arm_b_version(span: _Span, default: str) -> str:
     return default if span.arms.candidate is None else span.arms.candidate
 
@@ -244,10 +204,10 @@ def _recorded_counterfactual(
     records = outage_records_known_at(
         changed.site, known_at, target_days=call.target_days, meter_known_by=call.meter_known_by
     )
-    if not _covers(_stops(records), _stops_at_slot(row, call), call.window):
-        return unavailable
     try:
-        prepared = changed.prepare(incident_revision_ids=_ids(records))
+        changed, prepared = prepare_counterfactual_call(
+            row, capacity=capacity, incident_revision_ids=_ids(records)
+        )
     except ValueError as error:
         return _Arm(_METHOD_ERROR, type(error).__name__, capacity, known_at, known_at)
     output = run_arm(_arm_b_version(span, row.version), prepared, changed.site)

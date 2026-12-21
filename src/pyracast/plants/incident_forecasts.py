@@ -5,7 +5,13 @@ from typing import Any, cast
 
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
-from pyracast.incidents.evidence import IncidentEvidence, select_incidents
+from pyracast.incidents.evidence import (
+    IncidentEvidence as IncidentEvidence,
+)
+from pyracast.incidents.evidence import (
+    has_incident_revisions as has_incident_revisions,
+)
+from pyracast.incidents.evidence import select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
 from pyracast.plants.forecasting import (
@@ -238,17 +244,24 @@ def _scenario_envelope(
     }
 
 
+def overlay_records(
+    plant_id: int, start: datetime, end: datetime, known_at: datetime
+) -> tuple[IncidentEvidence, ...]:
+    """Full stops and unknown-effect records overlapping [start, end) known at `known_at`."""
+    return tuple(
+        row
+        for row in select_incidents(plant_id, start, end, known_at)
+        if row.stops_plant or row.effect_unknown
+    )
+
+
 def scenario_records(
     plant_id: int, start: datetime, end: datetime, known_at: datetime
 ) -> tuple[IncidentEvidence, ...]:
     """The stops and records of unknown effect known at `known_at` that make a scenario for
     [start, end): none unless the day is over or one of them is ongoing then. A partial outage
     makes none: the issued forecast already carries it."""
-    incidents = tuple(
-        row
-        for row in select_incidents(plant_id, start, end, known_at)
-        if row.stops_plant or row.effect_unknown
-    )
+    incidents = overlay_records(plant_id, start, end, known_at)
     needed = known_at >= end or any(
         row.starts_at <= known_at and (row.ends_at is None or row.ends_at > known_at)
         for row in incidents

@@ -38,4 +38,5 @@ def test_both_workspace_roles_receive_the_forecast_state_and_outage_clock() -> N
     )
     for role in ("admin", "viewer"):
         assert "assumed_state" in answers[role]["forecast"]
-        assert answers[role]["outages"]["morning_update"] == "08:40"
+        assert "forecast_update" in answers[role]["forecast"]
+        assert "morning_update" not in answers[role]["outages"]

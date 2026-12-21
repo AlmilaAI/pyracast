@@ -105,9 +105,17 @@ from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationRun,
+    ForecastUpdateCallScope,
+    ForecastUpdateLane,
+    ForecastUpdateRefusalReason,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
+    IssueVersionReason,
     MeasurementBasis,
     MethodIssue,
+    MethodIssueRefusal,
     MethodIssueStatus,
+    MethodIssueVersion,
     Plant,
     PlantCapacity,
     PlantCapacityArray,
@@ -863,6 +871,93 @@ def _method_issue(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _method_issue_version(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    system, plant = make_plant(monkeypatch)
+    capacity = capacity_of(plant)
+    issue = MethodIssue.objects.create(
+        plant=plant,
+        capacity=capacity,
+        configuration=plant.current_configuration,
+        facts=enroll(system, plant, monkeypatch),
+        version=VERSION,
+        slot_at=SLOT,
+        reference_at=SLOT,
+        target_date=SLOT.date(),
+        cutoff_at=SLOT,
+        issued_at=SLOT,
+        mode="paid",
+        origin="live",
+        status=MethodIssueStatus.ISSUED,
+        payloads={},
+        steps=[],
+        outage_scenarios={},
+    )
+    return MethodIssueVersion.objects.create(
+        issue=issue,
+        plant=plant,
+        capacity=capacity,
+        version_number=1,
+        call_fingerprint="a" * 64,
+        day_fingerprint="b" * 64,
+        incident_revision_ids=[],
+        reason=IssueVersionReason.OUTAGE_RECORD,
+        calculated_at=SLOT,
+        committed_at=SLOT,
+        inputs={},
+        diagnostics={},
+        payloads={},
+        steps=[],
+    )
+
+
+def _method_issue_refusal(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    system, plant = make_plant(monkeypatch)
+    issue = MethodIssue.objects.create(
+        plant=plant,
+        capacity=capacity_of(plant),
+        configuration=plant.current_configuration,
+        facts=enroll(system, plant, monkeypatch),
+        version=VERSION,
+        slot_at=SLOT,
+        reference_at=SLOT,
+        target_date=SLOT.date(),
+        cutoff_at=SLOT,
+        issued_at=SLOT,
+        mode="paid",
+        origin="live",
+        status=MethodIssueStatus.ISSUED,
+        payloads={},
+        steps=[],
+        outage_scenarios={},
+    )
+    return MethodIssueRefusal.objects.create(
+        issue=issue,
+        plant=plant,
+        call_fingerprint="a" * 64,
+        day_fingerprint="b" * 64,
+        reason=ForecastUpdateRefusalReason.WEATHER_WITHDRAWN,
+        recorded_at=SLOT,
+    )
+
+
+def _forecast_update_state(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    _system, plant = make_plant(monkeypatch)
+    return ForecastUpdateState.objects.create(
+        plant=plant,
+        reference_at=SLOT,
+        slot_at=SLOT,
+        call_scope=ForecastUpdateCallScope.AHEAD,
+        lane=ForecastUpdateLane.FORWARD,
+        priority_band=0,
+        focus_date=SLOT.date(),
+        automatic_candidate=True,
+        target_call_fingerprint="a" * 64,
+        due_since=SLOT,
+        status=ForecastUpdateStatus.PENDING,
+        available_at=SLOT,
+    )
+
+
 def _published_series(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return PublishedSeries.objects.create(
@@ -1154,6 +1249,11 @@ STORED_VOCABULARIES = (
     StoredVocabulary(MethodIssue, "mode", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "origin", _method_issue, published=False),
     StoredVocabulary(MethodIssue, "status", _method_issue, published=False),
+    StoredVocabulary(MethodIssueVersion, "reason", _method_issue_version, published=False),
+    StoredVocabulary(MethodIssueRefusal, "reason", _method_issue_refusal, published=False),
+    StoredVocabulary(ForecastUpdateState, "call_scope", _forecast_update_state, published=False),
+    StoredVocabulary(ForecastUpdateState, "lane", _forecast_update_state, published=False),
+    StoredVocabulary(ForecastUpdateState, "status", _forecast_update_state, published=False),
     StoredVocabulary(PublishedSeries, "series", _published_series, published=False),
     StoredVocabulary(PlantIncident, "kind", _plant_incident),
     StoredVocabulary(PlantIncident, "effect", _plant_incident),
@@ -1730,6 +1830,12 @@ FREE_TEXT = frozenset(
         ("plants.CalibrationRun", "input_sha256"),
         ("plants.CalibrationRun", "dataset_sha256"),
         ("plants.ForecastIssuance", "model_version"),
+        ("plants.MethodIssueVersion", "call_fingerprint"),
+        ("plants.MethodIssueVersion", "day_fingerprint"),
+        ("plants.MethodIssueRefusal", "call_fingerprint"),
+        ("plants.MethodIssueRefusal", "day_fingerprint"),
+        ("plants.MethodIssueRefusal", "detail"),
+        ("plants.ForecastUpdateState", "target_call_fingerprint"),
         ("incidents.PlantIncident", "title"),
         ("incidents.PlantIncident", "notes"),
         ("incidents.OutageCandidate", "algorithm_version"),
@@ -1745,5 +1851,6 @@ FAILURE_CODES = frozenset(
         ("metering.OfficialAttempt", "error_code"),
         ("forecasts.DispatcherStatus", "last_error"),
         ("metering.PlantCodeProposal", "manual_error"),
+        ("plants.ForecastUpdateState", "last_error"),
     }
 )

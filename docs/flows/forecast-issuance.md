@@ -47,10 +47,23 @@ per plant for today and the following two days.
   (`src/pyracast/hosted_weather/completeness.py`) never trigger waits.
 - Buyers share leases and rate limits, persist account refusals until resolved in Settings, and
   compute from held weather; refused requests stop history work while mornings still try fallbacks.
-- Live issues (`origin='live'`) are immutable; [past-day estimates](retrospective-values.md)
+- Live issues (`origin='live'`) stay immutable for mail and as-issued evaluation readers; later outage or
+  capacity changes append `MethodIssueVersion` rows (or `MethodIssueRefusal` rows on permanent refusal) from
+  each live call's recorded weather and pre-exclusion meter inputs without calling weather providers, while
+  bounding same-day replay meters strictly before local midnight. [Past-day estimates](retrospective-values.md)
   (`origin='retrospective'`) replace atomically when plant records change. Both pin facts, capacity,
   weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
-  and outage revisions known at cutoff. Claims and outage/capacity writers share `lock_incident_plant`.
+  and outage revisions known at cutoff. Unpublished winners hidden by exclusions are pinned separately.
+  Replay preserves withdrawal-list presence and restores stopped hours only with verified coverage.
+  Claims and outage/capacity writers share `lock_incident_plant`.
+- The dispatcher rotates through marked plants in bounded pages, newest calls first. Each visit resumes
+  only against unchanged evidence. The mark survives interruptions, damaged current inputs and suspension.
+  Approval, configuration activation and restoration wake existing history. The last verified page clears
+  the mark after cleanup. See `src/pyracast/method_forecasts/forecast_update_reconcile.py`.
+- Replay assesses each call over its own evidence window outside write locks. Completion checks revision,
+  issue, version and refusal identities, eligibility, the leased target and weather withdrawals before
+  writing. A moved target costs no attempt. A timeout on the final attempt excludes only that target's
+  siblings until the target changes. A permanent refusal remains attached to the recorded evidence.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios (with `"15"` omitted on
   legacy archive rows refused by `pyracast.plants.layout.layout_refusal`, and omitted with `"60"`
   unchanged when building it fails, logged as `method_quarter_payload_failed` for issues or
@@ -62,5 +75,5 @@ per plant for today and the following two days.
   select paid live issues on the current basis (screens, stored shadow decisions, retrospective runs
   and frozen comparisons keep their recorded basis).
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or
-  record sets, and fails on drift; run `bash deploy/one-off.sh pyracast replay_forecast_method`
-  outside `api`.
+  record sets, and fails on drift. Run `bash deploy/one-off.sh pyracast replay_forecast_method` outside
+  `api`.

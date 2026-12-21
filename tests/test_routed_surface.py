@@ -198,6 +198,8 @@ RECORD_BROWSER_MODELS = {
     "plants.calibrationactivation",
     "plants.calibrationrun",
     "plants.methodissue",
+    "plants.methodissuerefusal",
+    "plants.methodissueversion",
     "plants.plant",
     "plants.plantconfiguration",
     "plants.plantevent",

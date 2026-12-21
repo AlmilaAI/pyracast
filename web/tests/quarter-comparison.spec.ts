@@ -128,6 +128,7 @@ function deriveQuarterDay(
         predicted_energy_mwh: roundHalfUp(q.forecastMwh, hDec),
         error_mwh: roundHalfUp(q.forecastMwh - q.actualMwh, hDec),
         provisional_production: false,
+        scored: true,
     }));
 
     let planComparison = null;
@@ -214,6 +215,7 @@ function deriveQuarterDay(
                     forecast_error_mwh: roundHalfUp(fErr, hDec),
                     closer,
                     provisional_production: false,
+                    scored: true,
                     plan_cost: null,
                     pyracast_cost: null,
                     savings: null,

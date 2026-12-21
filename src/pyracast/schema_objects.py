@@ -908,6 +908,48 @@ def _immutable(table: str, rows: str, migration: MigrationKey) -> RowTrigger:
 # Raw database objects that Django models cannot declare. Each names the migration that
 # creates it; an object added later belongs to the new migration that creates it, never to an
 # applied one. The catalog test compares this list with the built schema.
+_METHOD_ISSUE_VERSION_GUARD = """
+            BEGIN
+                IF TG_OP = 'UPDATE' THEN
+                    RAISE EXCEPTION 'Stored method issue versions are immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1 FROM plants_methodissue AS parent
+                    WHERE parent.id = NEW.issue_id
+                      AND parent.plant_id = NEW.plant_id
+                      AND parent.origin = 'live'
+                      AND parent.status = 'issued'
+                      AND parent.mode = 'paid'
+                ) THEN
+                    RAISE EXCEPTION 'Method issue versions require a live issued paid parent'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
+_METHOD_ISSUE_REFUSAL_GUARD = """
+            BEGIN
+                IF TG_OP = 'UPDATE' THEN
+                    RAISE EXCEPTION 'Stored method issue refusals are immutable'
+                        USING ERRCODE = '23514';
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1 FROM plants_methodissue AS parent
+                    WHERE parent.id = NEW.issue_id
+                      AND parent.plant_id = NEW.plant_id
+                      AND parent.origin = 'live'
+                      AND parent.status = 'issued'
+                      AND parent.mode = 'paid'
+                ) THEN
+                    RAISE EXCEPTION 'Method issue refusals require a live issued paid parent'
+                        USING ERRCODE = '23514';
+                END IF;
+                RETURN NEW;
+            END;
+            """
+
 SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     # Needed by the GiST exclusion constraints of plants and incidents. Production provisions it
     # administratively (deploy/bootstrap.sql); the migration then skips the statement.
@@ -2208,6 +2250,46 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_balancegroupmembership_identity",
         _BALANCE_GROUP_IDENTITY_GUARD,
         ("plants", "0030_plant_regime"),
+    ),
+    CompositeForeignKey(
+        "methodissueversion_issue_plant_fk",
+        "plants_methodissueversion",
+        ("issue_id", "plant_id"),
+        "plants_methodissue",
+        ("id", "plant_id"),
+        ("plants", "0039_forecast_updates"),
+    ),
+    CompositeForeignKey(
+        "methodissueversion_capacity_plant_fk",
+        "plants_methodissueversion",
+        ("capacity_id", "plant_id"),
+        "plants_plantcapacity",
+        ("id", "plant_id"),
+        ("plants", "0039_forecast_updates"),
+    ),
+    CompositeForeignKey(
+        "methodissuerefusal_issue_plant_fk",
+        "plants_methodissuerefusal",
+        ("issue_id", "plant_id"),
+        "plants_methodissue",
+        ("id", "plant_id"),
+        ("plants", "0039_forecast_updates"),
+    ),
+    RowTrigger(
+        "methodissueversion_guard",
+        "plants_methodissueversion",
+        "BEFORE INSERT OR UPDATE",
+        "guard_methodissueversion",
+        _METHOD_ISSUE_VERSION_GUARD,
+        ("plants", "0039_forecast_updates"),
+    ),
+    RowTrigger(
+        "methodissuerefusal_guard",
+        "plants_methodissuerefusal",
+        "BEFORE INSERT OR UPDATE",
+        "guard_methodissuerefusal",
+        _METHOD_ISSUE_REFUSAL_GUARD,
+        ("plants", "0039_forecast_updates"),
     ),
 )
 

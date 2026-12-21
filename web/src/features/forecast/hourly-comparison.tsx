@@ -19,6 +19,7 @@ type ComparisonRow = {
     plan: number | null;
     planError: number | null;
     closer: ComparisonCloser | null;
+    scored: boolean;
 };
 
 function intervalKey({ start, end }: Pick<ComparisonRow, "start" | "end">) {
@@ -26,30 +27,38 @@ function intervalKey({ start, end }: Pick<ComparisonRow, "start" | "end">) {
 }
 
 function dayRows(day: ComparisonDayData): ComparisonRow[] {
-    return day.hours.map((hour) => ({
-        start: hour.start,
-        end: hour.end,
-        actual: hour.measured_energy_mwh,
-        forecast: hour.predicted_energy_mwh,
-        forecastError: hour.error_mwh,
-        plan: null,
-        planError: null,
-        closer: null,
-    }));
+    return day.hours.map((hour) => {
+        const scored = hour.scored !== false;
+        return {
+            start: hour.start,
+            end: hour.end,
+            actual: hour.measured_energy_mwh,
+            forecast: hour.predicted_energy_mwh,
+            forecastError: scored ? hour.error_mwh : null,
+            plan: null,
+            planError: null,
+            closer: null,
+            scored,
+        };
+    });
 }
 
 function planRows(day: ComparisonDayData): ComparisonRow[] {
     const compare = headToHead(day);
-    return (day.plan_comparison?.hours ?? []).map((plan) => ({
-        start: plan.start,
-        end: plan.end,
-        actual: plan.actual_energy_mwh,
-        forecast: plan.forecast_energy_mwh,
-        forecastError: plan.forecast_error_mwh,
-        plan: plan.planned_energy_mwh,
-        planError: plan.plan_error_mwh,
-        closer: compare ? plan.closer : null,
-    }));
+    return (day.plan_comparison?.hours ?? []).map((plan) => {
+        const scored = plan.scored !== false;
+        return {
+            start: plan.start,
+            end: plan.end,
+            actual: plan.actual_energy_mwh,
+            forecast: plan.forecast_energy_mwh,
+            forecastError: scored ? plan.forecast_error_mwh : null,
+            plan: plan.planned_energy_mwh,
+            planError: scored ? plan.plan_error_mwh : null,
+            closer: compare && scored ? plan.closer : null,
+            scored,
+        };
+    });
 }
 
 function sortRows(rows: ComparisonRow[]) {
@@ -63,11 +72,17 @@ function comparisonHours(day: ComparisonDayData): ComparisonRow[] {
     for (const plan of planRows(day)) {
         const key = intervalKey(plan);
         const hour = hours.get(key);
+        const scored = (hour?.scored ?? true) && plan.scored;
         hours.set(key, {
             ...plan,
+            scored,
             actual: hour?.actual ?? plan.actual,
             forecast: hour?.forecast ?? plan.forecast,
-            forecastError: hour?.forecastError ?? plan.forecastError,
+            forecastError: scored
+                ? (hour?.forecastError ?? plan.forecastError)
+                : null,
+            planError: scored ? plan.planError : null,
+            closer: scored ? plan.closer : null,
         });
     }
     return sortRows([...hours.values()]);
@@ -130,6 +145,9 @@ export function HourlyComparison({
                 row.forecast == null ||
                 (hasPlan && row.plan == null),
         );
+        const hasFullOutage =
+            day.reason !== "outage_impact_unknown" &&
+            rows.some((row) => !row.scored);
         return (
             <>
                 <p className="fine">{t("difference_caption")}</p>
@@ -168,14 +186,14 @@ export function HourlyComparison({
                                     <td>{energy(row.actual)}</td>
                                     {valueCell(
                                         row.forecast,
-                                        row.forecastError,
-                                        row.closer === "forecast",
+                                        row.scored ? row.forecastError : null,
+                                        row.scored && row.closer === "forecast",
                                     )}
                                     {hasPlan &&
                                         valueCell(
                                             row.plan,
-                                            row.planError,
-                                            row.closer === "plan",
+                                            row.scored ? row.planError : null,
+                                            row.scored && row.closer === "plan",
                                         )}
                                 </tr>
                             ))}
@@ -186,6 +204,9 @@ export function HourlyComparison({
                     <p className="fine">
                         {interval("_data_unavailable_not_zero")}
                     </p>
+                )}
+                {hasFullOutage && (
+                    <p className="fine">{t("full_outage_unscored")}</p>
                 )}
             </>
         );
