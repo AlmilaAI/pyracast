@@ -52,7 +52,9 @@ def test_missing_due_job_waits_only_to_fixed_deadline_then_sends_honest_unavaila
     assert isinstance(delivery.prepared_message, dict)
     assert delivery.forecast_kind == "unavailable"
     assert mail.outbox[0].subject == "Site: no forecast for Wed 11 Nov · Tenant"
-    assert "This email contains no figures." in mail.outbox[0].body
+    assert (
+        "The forecast for Wednesday 11 November 2026 could not be prepared." in mail.outbox[0].body
+    )
     assert "Forecast data" not in mail.outbox[0].body
     assert not mail.outbox[0].attachments
 
@@ -308,9 +310,7 @@ def test_a_send_queued_before_an_edit_counts_among_the_days_sends_while_it_can_b
     assert [message.subject for message in mail.outbox] == [
         f"Site: forecast for {day}" for day in subjects
     ]
-    assert [message.attachments[0][0] for message in mail.outbox] == [
-        f"pyracast-w{system.tenant.pk}-tenant-p{system.region.pk}-site{end}" for end in files
-    ]
+    assert [message.attachments[0][0] for message in mail.outbox] == [f"site{end}" for end in files]
 
 
 def test_a_clock_before_the_schedule_took_effect_does_not_make_the_only_send_an_edition(

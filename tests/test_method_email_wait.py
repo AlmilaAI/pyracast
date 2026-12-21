@@ -124,7 +124,7 @@ def test_email_waits_for_the_issue_of_its_update_time(
     assert frozen.method_issue_id == selected.pk
     assert frozen.forecast_kind == "current"
     assert frozen.prepared_message is not None
-    assert "Newer forecast data" not in frozen.prepared_message["body"]
+    assert "The forecast could not be updated." not in frozen.prepared_message["body"]
 
 
 @pytest.mark.parametrize("state", ["failed", "running", "retry", None])
@@ -151,8 +151,8 @@ def test_email_uses_older_issue_when_an_update_will_not_finish_in_time(
     prepare_without_wait(delivery, now)
     assert delivery.forecast_kind == "saved_complete"
     assert delivery.prepared_message is not None
-    assert "Newer forecast data was not available." in delivery.prepared_message["body"]
-    assert "09:00 (UTC+3)" in delivery.prepared_message["body"]
+    assert "The forecast could not be updated." in delivery.prepared_message["body"]
+    assert "09:00" in delivery.prepared_message["body"]
 
 
 def test_email_between_update_times_does_not_wait_for_an_update(
@@ -208,7 +208,7 @@ def test_email_waits_for_the_morning_update_without_spending_an_attempt(
     assert selected.method_issue_id == current.pk
     assert selected.forecast_kind == "current"
     assert selected.prepared_message is not None
-    assert "Newer forecast data" not in selected.prepared_message["body"]
+    assert "The forecast could not be updated." not in selected.prepared_message["body"]
     assert "146.00 MWh" in selected.prepared_message["body"]
 
 
@@ -238,7 +238,7 @@ def test_email_uses_the_saved_issue_when_the_morning_update_is_unavailable(
     assert selected.method_issue_id == older.pk
     assert selected.forecast_kind == "saved_complete"
     assert selected.prepared_message is not None
-    assert "Newer forecast data was not available." in selected.prepared_message["body"]
+    assert "The forecast could not be updated." in selected.prepared_message["body"]
 
 
 @pytest.mark.parametrize("edition_index", [0, 1])

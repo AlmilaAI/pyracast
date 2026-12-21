@@ -454,27 +454,23 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
     ((html, _),) = message.alternatives
     assert isinstance(html, str)
     # 70 * 2h * 1.25 = 175.00 MWh (not 140.00); 55 * 2h * 1.1 = 121.00 MWh (not 110.00)
-    # Revised assumptions & basis come from the committed version: 90 MWp partial, 80 MW limit
-    # (not original 130.48 MWp whole plant or 100 MW limit).
+    # Revised assumptions & basis are checked via API above; mail carries the updated totals,
+    # tomorrow's hourly breakdown, and the open partial-loss question.
     assert "175.00 MWh" in str(message.body)
     assert "121.00 MWh" in str(message.body)
     assert "140.00" not in str(message.body)
     assert "90 MWp" in str(message.body)
-    assert "Grid export limit: 80 MW" in str(message.body)
+    assert "Grid export limit" not in str(message.body)
     assert "whole plant in service" not in str(message.body)
-    assert "Grid export limit: 100 MW" not in str(message.body)
     assert "175.00" in html
     assert "121.00" in html
     assert "90\xa0MWp" in html
-    assert "80\xa0MW" in html
+    assert "Grid export limit" not in html
     assert "whole plant in service" not in html
-    assert "100\xa0MW" not in html
     rows = _workbook_rows(message)
     sheet_text = " ".join(str(cell) for row in rows for cell in row if cell is not None)
-    assert "90\xa0MWp" in sheet_text
-    assert "Grid export limit: 80\xa0MW" in sheet_text
+    assert "Grid export limit" not in sheet_text
     assert "whole plant in service" not in sheet_text
-    assert "Grid export limit: 100\xa0MW" not in sheet_text
     for expected_day, api_payload in ((TODAY, api_today), (TOMORROW, api_tomorrow)):
         day_marker = datetime.combine(expected_day, time.min)
         summary_idx, block_idx = [
@@ -721,16 +717,10 @@ def test_wait_releases_on_commit_or_revert_and_prepared_retry_waits_without_exte
     assert v2_api["assumed_state"]["panels_mwp"] == pytest.approx(40.0)
     assert v2_api["assumed_state"]["whole_plant"] is False
     assert f"{expected_v2_total:.2f} MWh" in str(wire_v2.body)
-    assert "40 MWp" in str(wire_v2.body)
-    assert "50 MWp" not in str(wire_v2.body)
-    assert "60 MWp" not in str(wire_v2.body)
+    assert "Assumes:" not in str(wire_v2.body)
     assert f"{expected_v2_total:.2f}" in v2_html
-    assert "40\xa0MWp" in v2_html
-    assert "50\xa0MWp" not in v2_html
+    assert "Assumes:" not in v2_html
     v2_rows = _workbook_rows(wire_v2)
-    v2_sheet_text = " ".join(str(cell) for row in v2_rows for cell in row if cell is not None)
-    assert "40\xa0MWp" in v2_sheet_text
-    assert "50\xa0MWp" not in v2_sheet_text
     v2_marker = datetime.combine(today_day + DAY, time.min)
     v2_summary_idx, v2_block_idx = [
         idx for idx, row in enumerate(v2_rows) if row and row[0] == v2_marker
@@ -2286,7 +2276,8 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
     assert "125.00" not in str(msg.body)
     assert "100.00" in html
     assert "125.00" not in html
-    assert "Hourly and 15-minute values are in the attached Excel file." in str(msg.body)
+    assert "50.000" in str(msg.body)
+    assert "attached Excel file" not in str(msg.body)
     rows = _workbook_rows(msg)
     day_marker = datetime.combine(dst_day, time.min)
     day_row_indices = [idx for idx, row in enumerate(rows) if row and row[0] == day_marker]

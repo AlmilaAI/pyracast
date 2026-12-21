@@ -2,11 +2,11 @@
 
 {% translate "Workspace invitation" %}
 
-{% blocktranslate %}You are invited to {{ workspace }}.{% endblocktranslate %}
+{% if inviter %}{% blocktranslate %}{{ inviter }} invited you to {{ workspace }}.{% endblocktranslate %}{% else %}{% blocktranslate %}You are invited to {{ workspace }}.{% endblocktranslate %}{% endif %}
 
-{% translate "Invited role" %}: {{ role }}
-{% translate "Invitation expires" %}: {{ expires }}
+{% if role %}{% translate "Role" %}: {{ role }}
+{% endif %}{% translate "Valid until" %}: {{ expires }}
 
-{% blocktranslate %}Sign in or create an account with {{ email }}, then verify your email to accept the invitation.{% endblocktranslate %}
+{% blocktranslate %}To accept, sign in or create an account with {{ email }}.{% endblocktranslate %}
 
-{% translate "Review invitation" %}: {{ action_url }}{% endautoescape %}
+{% translate "Accept invitation" %}: {{ action_url }}{% endautoescape %}

@@ -21,14 +21,8 @@ KEPT_HEADERS = ("Auto-Submitted", "X-Auto-Response-Suppress", "Content-Language"
 ORIGIN = "https://pyracast.example"
 RECIPIENT = "reader@example.com"
 FOOTERS = {
-    "en": (
-        "Forecast email of Kayseri solar park in Footer workspace. The workspace's "
-        "administrators manage who receives it."
-    ),
-    "tr": (
-        "Footer workspace çal\u0131şma alan\u0131ndaki Kayseri solar park santralinin tahmin "
-        "e-postas\u0131. Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler."
-    ),
+    "en": "The workspace administrators choose who receives this email.",
+    "tr": "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler.",
 }
 
 
@@ -83,14 +77,12 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
     subject, sentence, action = {
         "en": (
             "Kayseri solar park: no forecast for Wed 11 Nov",
-            "The forecast for Wednesday 11 November 2026 could not be prepared. This email "
-            "contains no figures.",
+            "The forecast for Wednesday 11 November 2026 could not be prepared.",
             "Open plant in Pyracast:",
         ),
         "tr": (
             "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini haz\u0131rlanamad\u0131",
-            "11 Kas\u0131m 2026 Çarşamba için üretim tahmini haz\u0131rlanamad\u0131. Bu "
-            "e-postada rakam yoktur.",
+            "11 Kas\u0131m 2026 Çarşamba için üretim tahmini haz\u0131rlanamad\u0131.",
             "Santrali Pyracast'te aç:",
         ),
     }[language]

@@ -67,6 +67,16 @@ class MailIdentity(ReportIdentity):
 
 
 def workbook_heading(identity: ReportIdentity, suffix: str = "") -> str:
+    if isinstance(identity, MailIdentity):
+        if not suffix:
+            return f"{identity.mail_plant()} · {identity.mail_workspace()}"
+        id_tag = f" (#{identity.region_id})" if identity.show_plant_id else ""
+        room = (160 - len(suffix) - len(f"{id_tag} · ")) // 2
+        plant = truncate_label(clean_label(identity.plant_name, fallback=_("Plant")), room) + id_tag
+        workspace = truncate_label(
+            clean_label(identity.workspace_name, fallback=_("Workspace")), room
+        )
+        return f"{plant} · {workspace}{suffix}"
     if not suffix:
         return f"{identity.plant_label} · {identity.workspace_label}"
     room = (160 - len(suffix) - len(f" (#{identity.region_id}) ·  (#{identity.tenant_id})")) // 2
@@ -95,6 +105,11 @@ def export_stem(identity: ReportIdentity) -> str:
     workspace = slug_part(identity.workspace_name, fallback="workspace")
     plant = slug_part(identity.plant_name, fallback="plant")
     return f"pyracast-w{identity.tenant_id}-{workspace}-p{identity.region_id}-{plant}"
+
+
+def mail_export_stem(identity: MailIdentity) -> str:
+    plant = slug_part(identity.plant_name, fallback="plant")
+    return f"{plant}-{identity.region_id}" if identity.show_plant_id else plant
 
 
 def limit_label(kind: str) -> str:

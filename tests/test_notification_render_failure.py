@@ -67,7 +67,7 @@ def test_unexpected_render_failure_sends_a_frozen_plain_unavailable_notice(
     assert delivery.status == "sent"
     assert len(messages) == 2
     assert messages[0].body == messages[1].body
-    assert "This email contains no figures." in messages[0].body
+    assert "could not be prepared." in messages[0].body
     assert not messages[0].attachments
     assert delivery.method_issue_id is None
     assert delivery.today_issue_id is None
@@ -80,11 +80,10 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     region = delivery.schedule.region
     notice = (
         "Site\nWorkspace: Tenant\n\n"
-        "The forecast for Wednesday 11 November 2026 could not be prepared. This email contains "
-        "no figures.\n\nOpen plant in Pyracast:\n"
+        "The forecast for Wednesday 11 November 2026 could not be prepared."
+        "\n\nOpen plant in Pyracast:\n"
         f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/forecast/"
-        "\n\n--\nForecast email of Site in Tenant. The workspace's administrators manage who "
-        "receives it."
+        "\n\n--\nThe workspace administrators choose who receives this email."
     )
     load = loader.get_template
 
@@ -768,7 +767,7 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     assert wb_delivery.forecast_kind == "unavailable"
     assert wb_delivery.prepared_message is not None
     assert wb_delivery.prepared_message["format"] == "plain"
-    assert "This email contains no figures." in str(wb_sent[0].body)
+    assert "could not be prepared." in str(wb_sent[0].body)
     assert f"notification_preparation_failed delivery_id={wb_delivery_id}" in caplog.text
     assert "notification_open_loss_prompt_failed" not in caplog.text
     NotificationDelivery.objects.filter(pk=wb_delivery_id).delete()

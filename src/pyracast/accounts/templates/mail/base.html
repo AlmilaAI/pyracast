@@ -25,7 +25,7 @@
   </style>
 </head>
 <body class="mail-page" style="margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;">
-  <div role="article" aria-roledescription="email" aria-label="{% block label %}{% endblock %}" lang="{{ language }}" dir="{% if bidi %}rtl{% else %}ltr{% endif %}">
+  {% block preheader %}{% endblock %}<div role="article" aria-roledescription="email" aria-label="{% block label %}{% endblock %}" lang="{{ language }}" dir="{% if bidi %}rtl{% else %}ltr{% endif %}">
   <table role="presentation" class="mail-page" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background-color:#f9f7f2;">
     <tr><td align="center" style="padding:20px 12px;">
       <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0"><tr><td><![endif]-->

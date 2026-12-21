@@ -26,11 +26,14 @@ def test_report_filenames_distinguish_equal_or_unsafe_names() -> None:
         )
         with translation.override("en"):
             assert comparison_filename(data) == f"{stem}-{day}-{day}-comparison.xlsx"
-        from pyracast.plants.report_identity import ReportIdentity, export_stem
+        from pyracast.plants.report_identity import MailIdentity, ReportIdentity, export_stem
 
         identity = ReportIdentity(key, workspace, key + 20, plant)
         assert export_stem(identity) == stem
-        assert file_name(identity, day, "09:15") == f"{stem}-{day}-0915.xlsx"
+        unique_mail = MailIdentity(key, workspace, key + 20, plant, show_plant_id=False)
+        duplicate_mail = MailIdentity(key, workspace, key + 20, plant, show_plant_id=True)
+        assert file_name(unique_mail, day, "09:15") == f"{site}-{day}-0915.xlsx"
+        assert file_name(duplicate_mail, day, "09:15") == f"{site}-{key + 20}-{day}-0915.xlsx"
         if plant == "Ova🌞GES":
             assert identity.plant_label == f"Ova🌞GES (#{key + 20})"
 

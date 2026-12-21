@@ -10,7 +10,7 @@ from django.core.mail.backends.base import BaseEmailBackend
 from django.db import connection, transaction
 from django.test import override_settings
 from django.urls import reverse
-from django.utils import dateformat, timezone, translation
+from django.utils import timezone
 from django.utils.html import escape
 from psycopg import sql
 
@@ -30,7 +30,6 @@ from pyracast.plants.approval import ReviewDecision
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.regions.models import AuditAction, AuditEvent, Region
 from pyracast.regions.operations import submit_region
-from tests.support.account_mail import TIME_FORMATS, TURKIYE
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter, System, make_system, plant_today
@@ -289,8 +288,13 @@ def test_the_rejection_mail_names_the_plant_reason_and_a_link_from_the_configure
 @pytest.mark.parametrize(
     ("decision", "language", "subject", "sentence"),
     [
-        ("approved", "en", "Kayseri solar park is approved", "approved"),
-        ("approved", "tr", "Kayseri solar park onayland\u0131", "onaylad\u0131"),
+        ("approved", "en", "Kayseri solar park is approved", "Set up the forecast email"),
+        (
+            "approved",
+            "tr",
+            "Kayseri solar park onayland\u0131",
+            "Tahmin e-postas\u0131n\u0131 ayarla",
+        ),
         ("rejected", "en", "Kayseri solar park was not approved", "Reason"),
         ("rejected", "tr", "Kayseri solar park onaylanmad\u0131", "Gerekçe"),
         ("suspended", "en", "Kayseri solar park is suspended", "Reason"),
@@ -459,82 +463,48 @@ def test_a_role_mail_whose_change_record_is_gone_is_not_sent(recorder: type[Reco
     }
 
 
-DECISION_TEXT: dict[tuple[str, str], tuple[str, str, tuple[str, ...], str, str, str]] = {
+DECISION_TEXT: dict[tuple[str, str], tuple[str, str, tuple[str, ...], str, str]] = {
     ("approved", "en"): (
         "Kayseri solar park is approved",
-        "Pyracast approved the plant.",
-        ("Plant: Kayseri solar park", "Workspace: Tenant", "Approved at: {time} (UTC+3)"),
         "",
-        "Open plant",
-        "Email about the workspace Tenant, sent to the people with a role in it.",
+        ("Workspace: Tenant",),
+        "Choose who receives the forecast email and when.",
+        "Set up the forecast email",
     ),
     ("approved", "tr"): (
         "Kayseri solar park onayland\u0131",
-        "Pyracast santrali onaylad\u0131.",
-        (
-            "Santral: Kayseri solar park",
-            "Çal\u0131şma alan\u0131: Tenant",
-            "Onay zaman\u0131: {time} (UTC+3)",
-        ),
         "",
-        "Santrali aç",
-        "Tenant çal\u0131şma alan\u0131yla ilgili e-posta; "
-        "bu çal\u0131şma alan\u0131nda rolü olan kişilere gönderilir.",
+        ("Çal\u0131şma alan\u0131: Tenant",),
+        "Tahmin e-postas\u0131n\u0131n al\u0131c\u0131lar\u0131n\u0131 ve saatlerini belirleyin.",
+        "Tahmin e-postas\u0131n\u0131 ayarla",
     ),
     ("rejected", "en"): (
         "Kayseri solar park was not approved",
-        "Pyracast did not approve the plant.",
-        (
-            "Plant: Kayseri solar park",
-            "Workspace: Tenant",
-            "Decided at: {time} (UTC+3)",
-            f"Reason: {REASON}",
-        ),
+        "",
+        ("Workspace: Tenant", f"Reason: {REASON}"),
         "Correct the details and send the plant for approval again.",
         "Open plant",
-        "Email about the workspace Tenant, sent to the people with a role in it.",
     ),
     ("rejected", "tr"): (
         "Kayseri solar park onaylanmad\u0131",
-        "Pyracast santrali onaylamad\u0131.",
-        (
-            "Santral: Kayseri solar park",
-            "Çal\u0131şma alan\u0131: Tenant",
-            "Karar zaman\u0131: {time} (UTC+3)",
-            f"Gerekçe: {REASON}",
-        ),
+        "",
+        ("Çal\u0131şma alan\u0131: Tenant", f"Gerekçe: {REASON}"),
         "\u0130stenen bilgileri düzeltip santrali yeniden onaya gönderin.",
         "Santrali aç",
-        "Tenant çal\u0131şma alan\u0131yla ilgili e-posta; "
-        "bu çal\u0131şma alan\u0131nda rolü olan kişilere gönderilir.",
     ),
     ("suspended", "en"): (
         "Kayseri solar park is suspended",
-        "Pyracast suspended the plant. Forecasts and forecast emails for it are stopped.",
-        (
-            "Plant: Kayseri solar park",
-            "Workspace: Tenant",
-            "Suspended at: {time} (UTC+3)",
-            f"Reason: {REASON}",
-        ),
+        "Forecasts and forecast emails for the plant are stopped.",
+        ("Workspace: Tenant", f"Reason: {REASON}"),
         "",
         "Open plant",
-        "Email about the workspace Tenant, sent to the people with a role in it.",
     ),
     ("suspended", "tr"): (
         "Kayseri solar park ask\u0131ya al\u0131nd\u0131",
-        "Pyracast santrali ask\u0131ya ald\u0131. "
         "Santralin tahminleri ve tahmin e-postalar\u0131 durduruldu.",
-        (
-            "Santral: Kayseri solar park",
-            "Çal\u0131şma alan\u0131: Tenant",
-            "Ask\u0131ya alma zaman\u0131: {time} (UTC+3)",
-            f"Gerekçe: {REASON}",
-        ),
+        ("Çal\u0131şma alan\u0131: Tenant", f"Gerekçe: {REASON}"),
         "",
         "Santrali aç",
-        "Tenant çal\u0131şma alan\u0131yla ilgili e-posta; "
-        "bu çal\u0131şma alan\u0131nda rolü olan kişilere gönderilir.",
     ),
 }
 
@@ -551,20 +521,22 @@ def assert_in_order(html: str, parts: Sequence[str]) -> None:
 def test_a_decision_mail_lists_the_plant_its_workspace_and_the_plant_time_in_both_parts(
     recorder: type[Recorder], decision: str, language: str
 ) -> None:
-    approved, trigger, action = TRIGGERS[decision]
+    approved, trigger, _action = TRIGGERS[decision]
     system = plant_system(language=language, approved=approved)
     trigger(system)
     assert deliver_mail() == 1
 
     (message,) = recorder.sent
-    event = AuditEvent.objects.filter(action=action).latest("pk")
-    with translation.override(language):
-        time = dateformat.format(event.created_at.astimezone(TURKIYE), TIME_FORMATS[language])
-    heading, sentence, details, next_step, label, footer = DECISION_TEXT[(decision, language)]
-    lines = [line.format(time=time) for line in details]
-    link = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/"
-    parts = [heading, sentence, "\n".join(lines), *([next_step] if next_step else [])]
-    assert message.body == "\n\n".join(["Pyracast", *parts, f"{label}: {link}", footer])
+    heading, sentence, lines, next_step, label = DECISION_TEXT[(decision, language)]
+    path = "settings/?view=reminders" if decision == "approved" else "forecast/"
+    link = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/{path}"
+    parts = [
+        heading,
+        *([sentence] if sentence else []),
+        "\n".join(lines),
+        *([next_step] if next_step else []),
+    ]
+    assert message.body == "\n\n".join(["Pyracast", *parts, f"{label}: {link}"])
     html = str(cast(EmailMultiAlternatives, message).alternatives[0][0])
     assert re.findall(r"<h1[^>]*>(.*?)</h1>", html) == [escape(heading)]
     shown = [escape(line).replace(": ", ":</strong> ", 1) for line in lines]
@@ -572,11 +544,10 @@ def test_a_decision_mail_lists_the_plant_its_workspace_and_the_plant_time_in_bot
         html,
         [
             f">{escape(heading)}</h1>",
-            escape(sentence),
+            *([escape(sentence)] if sentence else []),
             *shown,
             *([escape(next_step)] if next_step else []),
             escape(label),
-            escape(footer),
         ],
     )
 
@@ -592,8 +563,8 @@ def test_a_decision_mail_carries_no_list_header_and_links_the_plant_once_as_text
     wire = message.message()
     assert [name for name in ABSENT_HEADERS if wire[name] is not None] == []
     html = str(cast(EmailMultiAlternatives, message).alternatives[0][0])
-    plant = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/"
-    assert links(html) == [plant]
+    target = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/settings/?view=reminders"
+    assert links(html) == [target]
     assert 'class="mail-button"' not in html
 
 
@@ -610,7 +581,6 @@ def test_the_role_mails_say_which_role_each_person_now_has(recorder: type[Record
             "Pyracast made you the workspace administrator and withdrew the pending invitations. "
             "Check the members and invite again where needed.",
             f"Open members: {ORIGIN}/app/w/{tenant.pk}/members/",
-            "Email about the workspace Role workspace, sent to the people with a role in it.",
         ]
     )
     assert messages["former@example.com"].body == "\n\n".join(
@@ -620,8 +590,6 @@ def test_the_role_mails_say_which_role_each_person_now_has(recorder: type[Record
             "Pyracast çal\u0131şma alan\u0131 yöneticisi rolünü başka bir üyeye devretti. "
             "Art\u0131k çal\u0131şma alan\u0131nda üyesiniz.",
             f"Çal\u0131şma alan\u0131n\u0131 aç: {ORIGIN}/app/w/{tenant.pk}/",
-            "Role workspace çal\u0131şma alan\u0131yla ilgili e-posta; "
-            "bu çal\u0131şma alan\u0131nda rolü olan kişilere gönderilir.",
         ]
     )
 

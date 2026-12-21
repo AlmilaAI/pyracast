@@ -44,7 +44,7 @@ MORNING = SLOT.replace(hour=5, minute=40)
 EARLY_SEND = MORNING - timedelta(minutes=10)
 DISPATCH_LAG = timedelta(seconds=5)
 TOMORROW = SLOT.date() + timedelta(days=1)
-SAVED_FORECAST_LINE = "Newer forecast data was not available."
+SAVED_FORECAST_LINE = "The forecast could not be updated."
 
 
 @pytest.fixture

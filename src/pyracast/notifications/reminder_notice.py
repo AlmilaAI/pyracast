@@ -4,7 +4,6 @@ from zoneinfo import ZoneInfo
 from django.utils.translation import gettext as _
 
 from pyracast.notifications.event_messages import plant_name
-from pyracast.notifications.formats import utc_offset
 from pyracast.notifications.links import outages_url, plant_url
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.reminder_slot import edition
@@ -27,32 +26,20 @@ def reminder_headers(language: str) -> dict[str, str]:
     }
 
 
-def reminder_footer_for(workspace_name: str, plant_name: str) -> str:
-    return _(
-        "Forecast email of %(plant)s in %(workspace)s. The workspace's administrators manage "
-        "who receives it."
-    ) % {"workspace": workspace_name, "plant": plant_name}
-
-
-def reminder_footer(delivery: NotificationDelivery, plant: str) -> str:
-    return reminder_footer_for(delivery.schedule.region.tenant.name, plant)
+def reminder_footer() -> str:
+    return _("The workspace administrators choose who receives this email.")
 
 
 def due_line(delivery: NotificationDelivery) -> str:
     if not is_late(delivery):
         return ""
     local = delivery.scheduled_for.astimezone(ZoneInfo(delivery.schedule.region.timezone))
-    return _("This email was due at %(time)s (%(offset)s).") % {
-        "time": local.strftime("%H:%M"),
-        "offset": utc_offset(local),
-    }
+    return _("Sent late (due at %(time)s).") % {"time": local.strftime("%H:%M")}
 
 
-def forecast_mail(
-    delivery: NotificationDelivery, *, workspace_name: str, plant_name: str
-) -> ForecastMail:
+def forecast_mail(delivery: NotificationDelivery) -> ForecastMail:
     return ForecastMail(
-        footer=reminder_footer_for(workspace_name, plant_name),
+        footer=reminder_footer(),
         plant_url=plant_url(delivery.schedule.region),
         outages_url=outages_url(delivery.schedule.region),
         edition=edition(delivery),
@@ -88,7 +75,7 @@ def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
             plant_url(region),
             "",
             "--",
-            reminder_footer(delivery, name),
+            reminder_footer(),
         )
     )
     return no_forecast_subject(identity, tomorrow, edition(delivery)), body
