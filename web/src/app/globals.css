@@ -82,6 +82,60 @@ textarea:focus-visible,
 .shell {
     min-height: 100dvh;
 }
+.release-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-0-5) var(--space-10);
+    border-bottom: 1px solid var(--green-139);
+    background: var(--neutral-45);
+    color: var(--ink);
+    font-size: 14px;
+}
+.release-notice p {
+    margin: 0;
+    color: inherit;
+    font-weight: 500;
+}
+.release-notice-action {
+    min-height: 44px;
+    min-width: 44px;
+    padding: var(--space-2) var(--space-2-5);
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--success);
+    font-weight: 650;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.release-notice-action:hover {
+    background: var(--neutral-55);
+}
+.release-notice-action:focus-visible {
+    outline-offset: -3px;
+}
+@media (max-width: 1100px) {
+    .release-notice {
+        padding-inline: var(--space-6);
+    }
+}
+@media (max-width: 900px) {
+    html:has(.release-notice) {
+        scroll-padding-top: var(--space-14);
+    }
+    .release-notice {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        justify-content: space-between;
+        padding-inline: var(--space-4);
+    }
+}
 .support-shell {
     min-height: 100dvh;
 }
