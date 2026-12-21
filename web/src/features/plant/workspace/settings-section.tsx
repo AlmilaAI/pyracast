@@ -205,6 +205,44 @@ function conflictPlant(error: unknown, id: number): Plant | null {
         : null;
 }
 
+type ForecastIntervalState =
+    | {
+          status: "synced";
+          base: string;
+          value: string;
+          formKey: number;
+      }
+    | {
+          status: "awaiting";
+          base: string;
+          savedKey: string;
+          value: string;
+          formKey: number;
+      };
+
+function reconcileForecastInterval(
+    state: ForecastIntervalState,
+    serverKey: string,
+    serverValue: string,
+): ForecastIntervalState {
+    if (state.base === serverKey) return state;
+    const expectedKey = state.status === "awaiting" ? state.savedKey : null;
+    if (expectedKey === serverKey) {
+        return {
+            status: "synced",
+            base: serverKey,
+            value: state.value,
+            formKey: state.formKey,
+        };
+    }
+    return {
+        status: "synced",
+        base: serverKey,
+        value: serverValue,
+        formKey: state.formKey + 1,
+    };
+}
+
 function ForecastIntervalSection({
     plant,
     scope,
@@ -219,39 +257,19 @@ function ForecastIntervalSection({
     const t = useTranslations("PlantWorkspace");
     const serverValue = String(plant.forecast_interval_minutes);
     const serverKey = `${plant.id}:${serverValue}`;
-    const [state, setState] = useState<{
-        base: string;
-        pendingKey: string | null;
-        value: string;
-        formKey: number;
-    }>(() => ({
+    const [state, setState] = useState<ForecastIntervalState>(() => ({
+        status: "synced",
         base: serverKey,
-        pendingKey: null,
         value: serverValue,
         formKey: 0,
     }));
-    if (state.base !== serverKey) {
-        if (state.pendingKey === serverKey) {
-            setState({
-                base: serverKey,
-                pendingKey: null,
-                value: serverValue,
-                formKey: state.formKey,
-            });
-        } else {
-            setState({
-                base: serverKey,
-                pendingKey: null,
-                value: serverValue,
-                formKey: state.formKey + 1,
-            });
-        }
-    }
+    const current = reconcileForecastInterval(state, serverKey, serverValue);
+    if (current !== state) setState(current);
     return (
         <section className="panel">
             <h2>{t("forecastInterval")}</h2>
             <ActionForm
-                key={state.formKey}
+                key={current.formKey}
                 submit={t("save")}
                 onSubmit={async (data) => {
                     const interval =
@@ -267,30 +285,24 @@ function ForecastIntervalSection({
                     );
                     const savedValue = String(saved.forecast_interval_minutes);
                     const savedKey = `${saved.id}:${savedValue}`;
-                    setState((current) => ({
-                        ...current,
-                        pendingKey: savedKey,
-                        value: savedValue,
-                    }));
+                    setState((previous) =>
+                        previous.base === savedKey
+                            ? {
+                                  status: "synced",
+                                  base: previous.base,
+                                  value: savedValue,
+                                  formKey: previous.formKey,
+                              }
+                            : {
+                                  status: "awaiting",
+                                  base: previous.base,
+                                  savedKey,
+                                  value: savedValue,
+                                  formKey: previous.formKey,
+                              },
+                    );
                     onSaved(saved);
-                    return async () => {
-                        try {
-                            await onChanged();
-                            setState((current) => ({
-                                ...current,
-                                base: savedKey,
-                                pendingKey: null,
-                                value: savedValue,
-                            }));
-                        } catch (error) {
-                            setState((current) =>
-                                current.pendingKey === savedKey
-                                    ? { ...current, pendingKey: null }
-                                    : current,
-                            );
-                            throw error;
-                        }
-                    };
+                    return onChanged;
                 }}
             >
                 <div className="form-grid">
@@ -298,11 +310,11 @@ function ForecastIntervalSection({
                         label={t("forecastInterval")}
                         hideLabel
                         name="forecast_interval_minutes"
-                        value={state.value}
+                        value={current.value}
                         onChange={(event) => {
                             const nextValue = event.currentTarget.value;
-                            setState((current) => ({
-                                ...current,
+                            setState((previous) => ({
+                                ...previous,
                                 value: nextValue,
                             }));
                         }}
