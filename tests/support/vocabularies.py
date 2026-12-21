@@ -91,6 +91,7 @@ from pyracast.metering.official_schedule_models import (
 )
 from pyracast.notifications.models import (
     DeliveryRecipient,
+    ForecastMailUpdateStatus,
     NotificationDelivery,
     PreparedMessageFormat,
     PreparedMessageKind,
@@ -1014,6 +1015,23 @@ def _prepared_delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return delivery
 
 
+def _issued_delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    from pyracast.notifications.reminder_slot import slot_days
+    from pyracast.notifications.scheduler import enqueue_due
+    from tests.support.method_email import enroll_reminder, issue
+    from tests.support.notifications import SLOT
+
+    system, _ = configured()
+    facts = enroll_reminder(system, monkeypatch)
+    (delivery_id,) = enqueue_due(SLOT)
+    delivery = NotificationDelivery.objects.select_related("schedule__region").get(pk=delivery_id)
+    today, tomorrow = slot_days(delivery)
+    delivery.today_issue = issue(facts, today, delivery.scheduled_for - timedelta(days=1), 50)
+    delivery.method_issue = issue(facts, tomorrow, delivery.scheduled_for - timedelta(hours=1), 60)
+    delivery.save(update_fields=("today_issue", "method_issue"))
+    return delivery
+
+
 def _outage_candidate(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     _, plant = make_plant(monkeypatch)
     start = NOW - timedelta(hours=2)
@@ -1289,6 +1307,20 @@ STORED_VOCABULARIES = (
         enumeration=PreparedMessageFormat,
     ),
     StoredVocabulary(NotificationDelivery, "forecast_kind", _prepared_delivery),
+    StoredVocabulary(
+        NotificationDelivery,
+        "today_update_status",
+        _issued_delivery,
+        published=False,
+        enumeration=ForecastMailUpdateStatus,
+    ),
+    StoredVocabulary(
+        NotificationDelivery,
+        "tomorrow_update_status",
+        _issued_delivery,
+        published=False,
+        enumeration=ForecastMailUpdateStatus,
+    ),
     StoredVocabulary(OutboundMail, "kind", _outbound_mail, published=False),
     StoredVocabulary(OutboundMail, "status", _outbound_mail, published=False),
     StoredVocabulary(OutboundMail, "language", _outbound_mail),

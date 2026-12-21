@@ -260,13 +260,13 @@ def test_trimming_a_sent_forecast_keeps_both_issues_and_the_forecast_kind(
     template = NotificationDelivery.objects.get(pk=delivery_id)
     sent = delivery_at(
         template,
-        CUTOFF - timedelta(hours=1),
+        SLOT + timedelta(minutes=1),
         NotificationDeliveryStatus.SENT,
         today_issue=today,
         method_issue=tomorrow,
     )
 
-    assert trim_rendered_mail(CUTOFF, 1) == 1
+    assert trim_rendered_mail(SLOT + timedelta(hours=1), 1) == 1
     sent.refresh_from_db()
     assert sent.prepared_message is None
     assert sent.today_issue_id == today.pk

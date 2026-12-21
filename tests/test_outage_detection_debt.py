@@ -407,11 +407,8 @@ def test_reviews_wait_for_an_owed_restart_after_its_scope_changes(
     )
 
     assert page["data_status"] == DetectionDataStatus.PENDING
-    assert (page["evaluated_at"], page["last_usable_at"], page["processed_through"]) == (
-        None,
-        None,
-        None,
-    )
+    assert "last_usable_at" not in page
+    assert (page["evaluated_at"], page["processed_through"]) == (None, None)
     assert [row["id"] for row in page["results"]] == [card_9.pk]
     assert refused.status_code == 409, refused.content
     assert OutageCandidate.objects.get(pk=card_9.pk).review_status == "pending"
