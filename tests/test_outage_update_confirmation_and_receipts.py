@@ -2,13 +2,18 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from django.contrib.auth.models import User
 from django.test import Client
 
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.change_requests.models import ChangeRequest
+from pyracast.errors import ErrorCode
 from pyracast.incidents.models import PlantIncident
 from pyracast.irradiance import local_day_bounds
+from tests.support.domain import make_system
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -170,3 +175,265 @@ def test_full_stop_and_unknown_effect_overlay_spans_drive_409_confirmation_witho
         content_type="application/json",
     )
     assert confirmed.status_code == 201, confirmed.content
+
+
+def test_confirmation_and_authorization_matrix_across_roles_support_foreign_stale_and_idempotency(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    zone = read.system.region.timezone
+    for offset in range(-35, 0):
+        day = local_day(offset)
+        day_start, _ = local_day_bounds(day, zone)
+        read.issue(offset, issued_at=day_start - timedelta(hours=15), power_mw=40)
+
+    long_start = local_day_bounds(local_day(-35), zone)[0].isoformat()
+    short_start = local_day_bounds(local_day(-2), zone)[0].isoformat()
+    early_resolve_end = local_day_bounds(local_day(-34), zone)[0].isoformat()
+
+    def create_body(starts_at: str, idem: str, *, confirm: bool = False) -> dict[str, object]:
+        body: dict[str, object] = {
+            "kind": "panels",
+            "title": "Matrix panel loss",
+            "notes": "",
+            "starts_at": starts_at,
+            "ends_at": None,
+            "effect": "reduced_capacity",
+            "stations_out": [],
+            "available_dc_mw": 60.0,
+            "idempotency_key": idem,
+        }
+        if confirm:
+            body["confirm_large_update"] = True
+        return body
+
+    # 1. Admin POST: 409 leaves idempotency_key unconsumed so a shortened range succeeds.
+    idem_short = str(uuid4())
+    refused_create = read.client.post(
+        _outages_url(read), create_body(long_start, idem_short), content_type="application/json"
+    )
+    assert refused_create.status_code == 409
+    assert refused_create.json()["code"] == ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+    assert PlantIncident.objects.filter(plant=read.plant).count() == 0
+
+    shortened_ok = read.client.post(
+        _outages_url(read), create_body(short_start, idem_short), content_type="application/json"
+    )
+    assert shortened_ok.status_code == 201, shortened_ok.content
+
+    # Admin POST: 409 followed by confirm_large_update=True with same key succeeds.
+    idem_long = str(uuid4())
+    refused_long = read.client.post(
+        _outages_url(read), create_body(long_start, idem_long), content_type="application/json"
+    )
+    assert refused_long.status_code == 409
+    assert refused_long.json()["code"] == ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+    created_long = read.client.post(
+        _outages_url(read),
+        create_body(long_start, idem_long, confirm=True),
+        content_type="application/json",
+    )
+    assert created_long.status_code == 201, created_long.content
+    inc_id = created_long.json()["id"]
+    rev = created_long.json()["revision"]
+
+    # 2. Admin PUT: 409 without confirm, 200 with confirm, stale revision wins first.
+    edit_body: dict[str, object] = {
+        "kind": "panels",
+        "title": "Matrix panel loss edited",
+        "notes": "",
+        "starts_at": long_start,
+        "ends_at": None,
+        "effect": "reduced_capacity",
+        "stations_out": [],
+        "available_dc_mw": 55.0,
+        "expected_revision": rev,
+    }
+    put_409 = read.client.put(
+        _outages_url(read, f"{inc_id}/"), edit_body, content_type="application/json"
+    )
+    assert put_409.status_code == 409
+    assert put_409.json()["code"] == ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+
+    put_ok = read.client.put(
+        _outages_url(read, f"{inc_id}/"),
+        {**edit_body, "confirm_large_update": True},
+        content_type="application/json",
+    )
+    assert put_ok.status_code == 200, put_ok.content
+    assert put_ok.json()["forecast_update"]["changed_days"] >= 35
+    rev2 = put_ok.json()["revision"]
+    assert rev2 > rev
+
+    stale_put = read.client.put(
+        _outages_url(read, f"{inc_id}/"),
+        {**edit_body, "expected_revision": rev},
+        content_type="application/json",
+    )
+    assert stale_put.status_code == 409
+    assert stale_put.json()["code"] == ErrorCode.INCIDENT_REVISION_CHANGED
+    assert "current" in stale_put.json()
+
+    stale_resolve = read.client.post(
+        _outages_url(read, f"{inc_id}/resolve/"),
+        {"expected_revision": rev, "ends_at": early_resolve_end},
+        content_type="application/json",
+    )
+    assert stale_resolve.status_code == 409
+    assert stale_resolve.json()["code"] == ErrorCode.INCIDENT_REVISION_CHANGED
+
+    stale_cancel = read.client.post(
+        _outages_url(read, f"{inc_id}/cancel/"),
+        {"expected_revision": rev},
+        content_type="application/json",
+    )
+    assert stale_cancel.status_code == 409
+    assert stale_cancel.json()["code"] == ErrorCode.INCIDENT_REVISION_CHANGED
+
+    # 3. Admin resolve and cancel require 409 confirmation above 31 changed days.
+    # Ending at -34 frees 34 days (-34..-1) -> 409 until confirmed.
+    resolve_409 = read.client.post(
+        _outages_url(read, f"{inc_id}/resolve/"),
+        {"expected_revision": rev2, "ends_at": early_resolve_end},
+        content_type="application/json",
+    )
+    assert resolve_409.status_code == 409
+    assert resolve_409.json()["code"] == ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+    resolve_ok = read.client.post(
+        _outages_url(read, f"{inc_id}/resolve/"),
+        {"expected_revision": rev2, "ends_at": early_resolve_end, "confirm_large_update": True},
+        content_type="application/json",
+    )
+    assert resolve_ok.status_code == 200, resolve_ok.content
+
+    # Create a second ongoing 35-day outage to exercise cancel >31 changed days.
+    cancel_target = read.client.post(
+        _outages_url(read),
+        create_body(long_start, str(uuid4()), confirm=True),
+        content_type="application/json",
+    )
+    assert cancel_target.status_code == 201, cancel_target.content
+    cancel_id = cancel_target.json()["id"]
+    cancel_rev = cancel_target.json()["revision"]
+
+    cancel_409 = read.client.post(
+        _outages_url(read, f"{cancel_id}/cancel/"),
+        {"expected_revision": cancel_rev},
+        content_type="application/json",
+    )
+    assert cancel_409.status_code == 409
+    assert cancel_409.json()["code"] == ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+    cancel_ok = read.client.post(
+        _outages_url(read, f"{cancel_id}/cancel/"),
+        {"expected_revision": cancel_rev, "confirm_large_update": True},
+        content_type="application/json",
+    )
+    assert cancel_ok.status_code == 200, cancel_ok.content
+    rev3 = resolve_ok.json()["revision"]
+
+    # 4. Viewer: direct endpoints return 403; proposal 409 leaves idempotency_key unconsumed.
+    viewer = User.objects.create_user("matrix_viewer")
+    Membership.objects.create(user=viewer, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
+    viewer_client = Client()
+    viewer_client.force_login(viewer)
+    for method, url, body in (
+        ("post", _outages_url(read), create_body(long_start, str(uuid4()))),
+        ("put", _outages_url(read, f"{inc_id}/"), {**edit_body, "expected_revision": rev3}),
+        (
+            "post",
+            _outages_url(read, f"{inc_id}/resolve/"),
+            {"expected_revision": rev3, "ends_at": early_resolve_end},
+        ),
+        ("post", _outages_url(read, f"{inc_id}/cancel/"), {"expected_revision": rev3}),
+    ):
+        resp = getattr(viewer_client, method)(url, body, content_type="application/json")
+        assert resp.status_code == 403, (method, url, resp.status_code, resp.content)
+        assert resp.json()["code"] != ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+
+    prop_idem = str(uuid4())
+    prop_long = {
+        "action": "create",
+        "idempotency_key": prop_idem,
+        "reason": "Observed long drop",
+        "values": {
+            "kind": "panels",
+            "title": "Viewer long drop",
+            "notes": "",
+            "starts_at": long_start,
+            "ends_at": None,
+            "effect": "reduced_capacity",
+            "stations_out": [],
+            "available_dc_mw": 55.0,
+        },
+    }
+    prop_409 = viewer_client.post(_proposal_url(read), prop_long, content_type="application/json")
+    assert prop_409.status_code == 409
+    assert prop_409.json()["code"] == ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+    assert ChangeRequest.objects.filter(plant=read.plant).count() == 0
+
+    # Reusing prop_idem with a shortened range proves the 409 did not consume the key.
+    prop_short = {
+        **prop_long,
+        "values": {**prop_long["values"], "starts_at": short_start},
+    }
+    prop_short_ok = viewer_client.post(
+        _proposal_url(read), prop_short, content_type="application/json"
+    )
+    assert prop_short_ok.status_code == 201, prop_short_ok.content
+
+    # 5. Platform admin without membership receives 403 (never 409) on direct and proposal routes.
+    platform_admin = User.objects.create_user(
+        "matrix_platform_admin", is_staff=True, is_superuser=True
+    )
+    staff_client = Client()
+    staff_client.force_login(platform_admin)
+    for url, body in (
+        (_outages_url(read), create_body(long_start, str(uuid4()))),
+        (_proposal_url(read), {**prop_long, "idempotency_key": str(uuid4())}),
+    ):
+        resp = staff_client.post(url, body, content_type="application/json")
+        assert resp.status_code == 403, (url, resp.status_code, resp.content)
+        assert resp.json()["code"] != ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+
+    # 6. Support visit: read-only returns 403 support_read_only without consuming idempotency_key;
+    #    edit-enabled visit gets 409 confirmation first and succeeds with confirm_large_update=True.
+    op_client, visit = operator_in_visit(read.system.tenant)
+    support_idem = str(uuid4())
+    ro_resp = op_client.post(
+        _outages_url(read),
+        create_body(long_start, support_idem),
+        content_type="application/json",
+        headers=support_headers(op_client, visit),
+    )
+    assert ro_resp.status_code == 403, ro_resp.content
+    assert ro_resp.json()["code"] == ErrorCode.SUPPORT_READ_ONLY
+
+    editing_on(op_client, visit)
+    edit_headers = support_headers(op_client, visit)
+    sup_409 = op_client.post(
+        _outages_url(read),
+        create_body(long_start, support_idem),
+        content_type="application/json",
+        headers=edit_headers,
+    )
+    assert sup_409.status_code == 409, sup_409.content
+    assert sup_409.json()["code"] == ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+    sup_ok = op_client.post(
+        _outages_url(read),
+        create_body(long_start, support_idem, confirm=True),
+        content_type="application/json",
+        headers=edit_headers,
+    )
+    assert sup_ok.status_code == 201, sup_ok.content
+
+    # 7. Foreign workspace admin receives 403/404 (never 409 or impact leak).
+    foreign = make_system(approved=True, label="matrix_foreign")
+    foreign_client = Client()
+    foreign_client.force_login(foreign.member)
+    for url, body in (
+        (_outages_url(read), create_body(long_start, str(uuid4()))),
+        (_proposal_url(read), {**prop_long, "idempotency_key": str(uuid4())}),
+    ):
+        resp = foreign_client.post(url, body, content_type="application/json")
+        assert resp.status_code in (403, 404), (url, resp.status_code, resp.content)
+        assert "changed_days" not in resp.json()

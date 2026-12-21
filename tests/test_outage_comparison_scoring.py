@@ -2,13 +2,17 @@ from datetime import datetime, timedelta
 from io import BytesIO
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.day_reason import DayReason
-from pyracast.plants.models import ProductionObservation
+from pyracast.plants.issue_choice import chosen_days
+from pyracast.plants.models import MethodIssueVersion, ProductionObservation
+from tests.support.domain import NOW
 from tests.support.series_reads import HOUR, SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -187,3 +191,77 @@ def test_quarter_plant_partial_hour_stop_excludes_only_the_overlapped_quarter_an
     assert unscored[0]["predicted_energy_mwh"] == 0.0
     assert unscored[0]["error_mwh"] is None
     assert compared["matched_intervals"] == len(compared["hours"]) - 1
+
+
+def test_outage_day_candidate_and_version_scoring_stays_batched_as_days_grow(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    zone = read.system.region.timezone
+    winners: dict[object, int] = {}
+    for offset in range(-6, 0):
+        day = local_day(offset)
+        start, _ = local_day_bounds(day, zone)
+        read.meter(offset, energy_mwh=20)
+        closer_issue = read.issue(offset, issued_at=start - timedelta(hours=16), power_mw=45)
+        farther_issue = read.issue(offset, issued_at=start - timedelta(hours=15), power_mw=50)
+        winners[day] = closer_issue.pk
+        for idx, (issue, power) in enumerate(((closer_issue, 21.0), (farther_issue, 35.0))):
+            payloads, _, steps = read._payloads(
+                day,
+                slot_at=issue.slot_at,
+                issued_at=issue.issued_at,
+                damage=False,
+                partial=False,
+                frozen=False,
+                power_mw=power,
+            )
+            MethodIssueVersion.objects.create(
+                issue=issue,
+                plant=read.plant,
+                capacity=issue.capacity,
+                version_number=1,
+                call_fingerprint=f"{abs(offset):02d}{idx}" * 21 + "a",
+                day_fingerprint=f"{idx}{abs(offset):02d}" * 21 + "b",
+                incident_revision_ids=[],
+                reason="outage_record",
+                calculated_at=start - timedelta(hours=2),
+                committed_at=start - timedelta(hours=1),
+                inputs=issue.inputs,
+                diagnostics=issue.diagnostics,
+                payloads=payloads,
+                steps=steps,
+                stages=issue.stages,
+            )
+        _save_stop(read, start + 10 * HOUR, start + 12 * HOUR, effect="plant_stopped")
+
+    with CaptureQueriesContext(connection) as chosen_q2:
+        picked_2 = chosen_days(
+            read.plant, local_day(-2), local_day(-1), now=NOW, production=lambda _d: 200.0
+        )
+    with CaptureQueriesContext(connection) as chosen_q6:
+        picked_6 = chosen_days(
+            read.plant, local_day(-6), local_day(-1), now=NOW, production=lambda _d: 200.0
+        )
+
+    assert len(picked_2) == 2
+    for offset in range(-6, 0):
+        day = local_day(offset)
+        assert picked_6[day].issue is not None
+        assert picked_6[day].issue.pk == winners[day]
+        assert picked_6[day].version is not None
+    assert len(chosen_q6) == len(chosen_q2), (
+        f"chosen_days queries grew from {len(chosen_q2)} (2 outage days) "
+        f"to {len(chosen_q6)} (6 outage days)"
+    )
+
+    with CaptureQueriesContext(connection) as api_q2:
+        compared_2 = read.compare(-2, -1)
+    with CaptureQueriesContext(connection) as api_q6:
+        compared_6 = read.compare(-6, -1)
+    assert len(compared_2) == 2
+    assert len(compared_6) == 6
+    assert len(api_q6) == len(api_q2), (
+        f"performance API queries grew from {len(api_q2)} (2 outage days) "
+        f"to {len(api_q6)} (6 outage days)"
+    )

@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from django.conf import LazySettings
@@ -35,6 +35,7 @@ from pyracast.plants.models import (
     ForecastUpdateState,
     ForecastUpdateStatus,
     MethodIssue,
+    MethodIssueVersion,
 )
 from tests.support.forecast_replay import FIRST, HOUR, ReplayPlant, replay_plant
 from tests.support.method_issues import (
@@ -456,3 +457,203 @@ def test_training_tail_admits_the_call_at_day_31_with_its_day_32_sibling(
     state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
     deliver_forecast_update(state.pk, bypass_admission=True)
     assert rp.issue_on(last + timedelta(days=32)).versions.count() == 1
+
+
+def test_real_claims_on_monotonic_clock_serve_all_three_bands_and_respect_admission(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    rp = _seed_plant(monkeypatch, settings, label="monotonic_real", seed_weather=False)
+    clock_at: list[datetime] = []
+
+    def advance(moment: datetime) -> datetime:
+        if clock_at:
+            assert moment > clock_at[-1], f"clock moved backwards: {moment} <= {clock_at[-1]}"
+        clock_at.append(moment)
+        rp.at(moment)
+        return moment
+
+    slot_prev = LIVE_SLOT - timedelta(
+        days=1
+    )  # 2026-11-27 05:40 UTC -> day0 (Nov 28), day1 (Nov 29)
+    slot0 = LIVE_SLOT  # 2026-11-28 05:40 UTC -> day0 (Nov 28), day1 (Nov 29), day2 (Nov 30)
+    slot1 = slot0 + timedelta(days=1)  # 2026-11-29 05:40 UTC -> day1, day2, day3
+    day0 = slot0.date()
+    day1 = slot1.date()
+    day2 = day1 + timedelta(days=1)
+    day3 = day1 + timedelta(days=2)
+
+    rp.named_runs(
+        slot_prev.date(), (Member.ICON_GLOBAL, Member.GFS), slot_prev - timedelta(hours=1)
+    )
+    rp.named_runs(day0, (Member.ICON_GLOBAL, Member.GFS), slot_prev - timedelta(hours=1))
+    rp.named_runs(day1, (Member.ICON_GLOBAL, Member.GFS), slot_prev - timedelta(hours=1))
+    advance(slot_prev)
+    rp.morning(slot_prev)
+
+    rp.named_runs(day2, (Member.ICON_GLOBAL, Member.GFS), slot0 - timedelta(hours=1))
+    advance(slot0)
+    rp.morning(slot0)
+
+    rp.named_runs(day3, (Member.ICON_GLOBAL, Member.GFS), slot1 - timedelta(hours=1))
+    advance(slot1)
+    rp.morning(slot1)
+
+    today_catchup_slot = advance(slot1 + timedelta(minutes=5))
+    slot1_today = MethodIssue.objects.get(plant=rp.plant, slot_at=slot1, target_date=day1)
+    MethodIssue.objects.create(
+        plant=rp.plant,
+        configuration=slot1_today.configuration,
+        capacity=slot1_today.capacity,
+        facts=slot1_today.facts,
+        version=slot1_today.version,
+        slot_at=today_catchup_slot,
+        reference_at=today_catchup_slot,
+        target_date=day1,
+        cutoff_at=slot1_today.cutoff_at,
+        issued_at=today_catchup_slot,
+        mode="paid",
+        origin=slot1_today.origin,
+        status=slot1_today.status,
+        inputs={**slot1_today.inputs, "target_days": [day1.isoformat()]},
+        diagnostics=slot1_today.diagnostics,
+        payloads=slot1_today.payloads,
+        outage_scenarios=slot1_today.outage_scenarios,
+        steps=slot1_today.steps,
+        stages=slot1_today.stages,
+    )
+
+    d2_slot = advance(slot1 + timedelta(minutes=10))
+    slot1_d2 = MethodIssue.objects.get(plant=rp.plant, slot_at=slot1, target_date=day3)
+    MethodIssue.objects.create(
+        plant=rp.plant,
+        configuration=slot1_d2.configuration,
+        capacity=slot1_d2.capacity,
+        facts=slot1_d2.facts,
+        version=slot1_d2.version,
+        slot_at=d2_slot,
+        reference_at=d2_slot,
+        target_date=day3,
+        cutoff_at=slot1_d2.cutoff_at,
+        issued_at=d2_slot,
+        mode="paid",
+        origin=slot1_d2.origin,
+        status=slot1_d2.status,
+        inputs={**slot1_d2.inputs, "target_days": [day3.isoformat()]},
+        diagnostics=slot1_d2.diagnostics,
+        payloads=slot1_d2.payloads,
+        outage_scenarios=slot1_d2.outage_scenarios,
+        steps=slot1_d2.steps,
+        stages=slot1_d2.stages,
+    )
+
+    # Record edits outside the 05:30-06:10 UTC update window so real admission opens cleanly:
+    # - full stop on HISTORY_DAYS[-1] makes tomorrow (Band 0), today (Band 0), D+2 (Band 1) and
+    #   superseded slot0 ahead (Band 2 training-only) due;
+    # - partial outage on day0 directly covers slot_prev ahead (Band 2 direct, older than slot0).
+    edit_at = advance(slot1 + timedelta(hours=3))
+    hist_start, hist_end = local_day_bounds(HISTORY_DAYS[-1], ZONE)
+    rp.outage(hist_start, hist_end, recorded_at=edit_at, effect="plant_stopped")
+
+    day0_start, day0_end = local_day_bounds(day0, ZONE)
+    rp.outage(
+        day0_start,
+        day0_end,
+        recorded_at=advance(edit_at + timedelta(seconds=10)),
+        effect="reduced_capacity",
+        panels_mw=60.0,
+    )
+
+    # Clear unrelated live jobs and weather feeds so real admission evaluates our forecast updates.
+    CollectionJob.objects.update(
+        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
+    )
+    WeatherFeed.objects.all().delete()
+
+    sweep_at = advance(edit_at + timedelta(minutes=1))
+    reconcile_forecast_updates(sweep_at)
+
+    st_tomorrow = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=slot1, call_scope="ahead")
+    st_today = ForecastUpdateState.objects.get(
+        plant=rp.plant, slot_at=today_catchup_slot, call_scope="today"
+    )
+    st_d2 = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=d2_slot, call_scope="ahead")
+    st_past_direct = ForecastUpdateState.objects.get(
+        plant=rp.plant, slot_at=slot_prev, call_scope="ahead"
+    )
+    st_past_training = ForecastUpdateState.objects.get(
+        plant=rp.plant, slot_at=slot0, call_scope="ahead"
+    )
+
+    assert (st_tomorrow.lane, st_tomorrow.priority_band) == (ForecastUpdateLane.FORWARD, 0)
+    assert (st_today.lane, st_today.priority_band) == (ForecastUpdateLane.FORWARD, 0)
+    assert (st_d2.lane, st_d2.priority_band) == (ForecastUpdateLane.FORWARD, 1)
+    assert (
+        st_past_direct.lane,
+        st_past_direct.priority_band,
+        st_past_direct.directly_covered,
+    ) == (ForecastUpdateLane.BACKGROUND, 2, True)
+    assert (
+        st_past_training.lane,
+        st_past_training.priority_band,
+        st_past_training.directly_covered,
+    ) == (ForecastUpdateLane.BACKGROUND, 2, False)
+
+    broker = StubBroker()
+    actors = register_actors(broker)
+    fwd_actor = actors[FORECAST_UPDATE_FORWARD.actor]
+    bg_actors = {BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor]}
+
+    # Forward lane: real dispatch + real deliver_forecast_update (default bypass_admission=False).
+    run_at = sweep_at
+    forward_served: list[int] = []
+    for _ in range(3):
+        run_at = advance(run_at + timedelta(seconds=10))
+        assert dispatch_forward_forecast_updates(fwd_actor, now=run_at) == 1
+        [sent_id] = _pop_sent_state_ids(broker, FORECAST_UPDATE_FORWARD.actor)
+        forward_served.append(sent_id)
+        deliver_forecast_update(sent_id)
+    assert forward_served == [st_tomorrow.pk, st_today.pk, st_d2.pk]
+    assert not ForecastUpdateState.objects.filter(
+        pk__in=(st_tomorrow.pk, st_today.pk, st_d2.pk)
+    ).exists()
+
+    # Background lane (Band 2): real dispatch + real deliver_forecast_update (default admission).
+    background_served: list[int] = []
+    for _ in range(2):
+        run_at = advance(run_at + timedelta(seconds=10))
+        assert dispatch_background(bg_actors, now=run_at) == 1
+        [sent_id] = _pop_sent_state_ids(broker, FORECAST_UPDATE.actor)
+        background_served.append(sent_id)
+        deliver_forecast_update(sent_id)
+    assert background_served == [st_past_direct.pk, st_past_training.pk]
+    assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+    assert MethodIssueVersion.objects.filter(plant=rp.plant).count() >= 5
+
+    # Monotonic advance into next morning's pre-morning quiet window (05:32 UTC) blocks real claim,
+    # then monotonic advance past the update window (06:15 UTC) admits and publishes it.
+    quiet_edit = advance(datetime(2026, 11, 30, 5, 32, tzinfo=UTC))
+    day2_start, _ = local_day_bounds(day2, ZONE)
+    rp.outage(day2_start, None, recorded_at=quiet_edit, effect="reduced_capacity", panels_mw=55.0)
+    quiet_sweep = advance(datetime(2026, 11, 30, 5, 33, tzinfo=UTC))
+    reconcile_forecast_updates(quiet_sweep)
+    quiet_state = ForecastUpdateState.objects.get(
+        plant=rp.plant, slot_at=slot1, call_scope="ahead", lane=ForecastUpdateLane.FORWARD
+    )
+    quiet_try = advance(datetime(2026, 11, 30, 5, 34, tzinfo=UTC))
+    assert dispatch_forward_forecast_updates(fwd_actor, now=quiet_try) == 0
+    deliver_forecast_update(quiet_state.pk)
+    quiet_state.refresh_from_db()
+    assert quiet_state.status == ForecastUpdateStatus.PENDING
+    assert quiet_state.attempts == 0
+
+    after_window = advance(datetime(2026, 11, 30, 6, 15, tzinfo=UTC))
+    assert dispatch_forward_forecast_updates(fwd_actor, now=after_window) == 1
+    [released_id] = _pop_sent_state_ids(broker, FORECAST_UPDATE_FORWARD.actor)
+    assert released_id in {quiet_state.pk} | set(
+        ForecastUpdateState.objects.filter(
+            plant=rp.plant, lane=ForecastUpdateLane.FORWARD
+        ).values_list("pk", flat=True)
+    )
+    deliver_forecast_update(released_id)
+    assert not ForecastUpdateState.objects.filter(pk=released_id).exists()

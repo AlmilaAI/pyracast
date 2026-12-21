@@ -176,6 +176,19 @@ def scored_outage_day_inputs(
     return tuple(scored_options), sum(scored_actuals.values())
 
 
+def _outage_production_days(
+    plant: Plant,
+    first: date,
+    last: date,
+    now: datetime,
+) -> dict[date, NativeProductionDay]:
+    try:
+        prod = native_production_days(plant, first, last, now)
+    except Exception:
+        return {}
+    return {row.date: row for row in prod.days}
+
+
 def _outage_day_distance_inputs(
     plant: Plant,
     target: date,
@@ -184,15 +197,18 @@ def _outage_day_distance_inputs(
     now: datetime,
     *,
     preloaded_intervals: Mapping[tuple[int, int | None], Sequence[Mapping[str, Any]]] | None = None,
+    preloaded_production: Mapping[date, NativeProductionDay] | None = None,
 ) -> tuple[tuple[ForecastOption, ...], float | None]:
-    try:
-        prod = native_production_days(plant, target, target, now)
-    except Exception:
-        return options, None
-    if not prod.days:
+    prod_by_day = (
+        _outage_production_days(plant, target, target, now)
+        if preloaded_production is None
+        else preloaded_production
+    )
+    prod_day = prod_by_day.get(target)
+    if prod_day is None:
         return options, None
     return scored_outage_day_inputs(
-        plant, prod.days[0], options, spans, preloaded_intervals=preloaded_intervals
+        plant, prod_day, options, spans, preloaded_intervals=preloaded_intervals
     )
 
 
@@ -254,6 +270,12 @@ def chosen_days(
                 if day_spans:
                     outage_spans_by_day[target] = day_spans
 
+    outage_prod_by_day = (
+        _outage_production_days(plant, min(outage_spans_by_day), max(outage_spans_by_day), now)
+        if outage_spans_by_day
+        else {}
+    )
+
     selected: dict[date, ForecastSelection] = {}
     chosen_version_ids: dict[date, int | None] = {}
     for target in days:
@@ -274,6 +296,7 @@ def chosen_days(
                     outage_spans_by_day[target],
                     now,
                     preloaded_intervals=intervals_by_key,
+                    preloaded_production=outage_prod_by_day,
                 )
                 picked = choose(
                     scored_opts,
