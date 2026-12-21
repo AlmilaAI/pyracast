@@ -17,7 +17,6 @@
         "access": "Hesaba erişim",
         "signIn": "Giriş yap",
         "createAccount": "Hesap oluştur",
-        "createCompany": "Çalışma alanı oluştur",
         "verifyEmail": "E-postayı doğrula",
         "verifyCode": "Kodu doğrula",
         "sendReset": "E-posta kodu gönder",
@@ -47,12 +46,11 @@
         "resetFailed": "Şifre sıfırlanamadı",
         "passwordHint": "En az 15 karakter kullanın.",
         "guide": {
-            "forgot": "Hesabınızın e-posta adresini girin. Bu adresi kullanan bir hesap varsa Pyracast bu adrese bir e-posta kodu gönderir.",
-            "verify": "{address} adresinin e-postalarını kontrol edin ve e-posta kodunu girin.",
-            "verifyUnknown": "E-postanızı kontrol edin ve e-posta kodunu girin.",
-            "reset": "{address} adresini kullanan bir hesap varsa Pyracast bu adrese bir e-posta kodu gönderir. Kodu girin ve yeni bir şifre belirleyin.",
-            "resetUnknown": "Girdiğiniz adresi kullanan bir hesap varsa Pyracast bu adrese bir e-posta kodu gönderir. Kodu girin ve yeni bir şifre belirleyin.",
-            "mfa": "Doğrulama uygulamanızdaki kodu veya kurtarma kodlarınızdan birini girin."
+            "forgot": "Hesabınızın e-posta adresini girin; size bir kod gönderelim.",
+            "verify": "{address} adresine gelen kodu girin.",
+            "verifyUnknown": "E-postanıza gelen kodu girin.",
+            "reset": "{address} adresine bir kod geldiyse girin ve yeni şifrenizi belirleyin.",
+            "resetUnknown": "Girdiğiniz adrese bir kod geldiyse girin ve yeni şifrenizi belirleyin."
         },
         "leave": {
             "verify": "Başka bir adres kullan",
@@ -80,8 +78,6 @@
         "signIn": "Geçiş anahtarıyla giriş yap",
         "verify": "Geçiş anahtarıyla doğrula",
         "verifyOptions": "Geçiş anahtarıyla veya doğrulama koduyla onaylayın",
-        "verifyDescription": "Geçiş anahtarı, doğrulama uygulamanızdan bir kod veya kurtarma kodu kullanın.",
-        "codeDescription": "Geçiş anahtarınızı oturum açmak veya istendiğinde kimliğinizi doğrulamak için kullanabilirsiniz.",
         "add": "Geçiş anahtarı ekle",
         "added": "Geçiş anahtarı eklendi.",
         "remove": "Geçiş anahtarını kaldır ({name})",
@@ -178,6 +174,7 @@
         "workspace": "Çalışma alanı",
         "noWorkspaces": "Çalışma alanı yok",
         "newWorkspace": "Yeni çalışma alanı",
+        "newWorkspaceOption": "+ Yeni çalışma alanı",
         "newWorkspaceTitle": "Yeni çalışma alanı",
         "newWorkspaceIntro": "Boş açılır ve yöneticisi siz olursunuz.",
         "newWorkspaceName": "Çalışma alanı adı",
@@ -194,7 +191,7 @@
         "navigation": "Ana menü",
         "administration": "Pyracast konsolu",
         "overview": "Santraller",
-        "recycleBin": "Geri dönüşüm kutusu",
+        "recycleBin": "Silinen santraller",
         "supportChanged": "Pyracast destek ekibi en son {time} tarihinde değişiklik yaptı.",
         "account": "Hesap",
         "changeEmail": "E-postayı değiştir",
@@ -209,7 +206,7 @@
         "loadingWorkspaces": "Çalışma alanlarınız yükleniyor…",
         "loadingScreen": "Yükleniyor…",
         "noWorkspace": "Henüz çalışma alanı yok",
-        "contactAdmin": "Kendi çalışma alanınızı açın veya bir çalışma alanı yöneticisinden davet isteyin. Pyracast'e yazın: {contact}",
+        "contactAdmin": "Davet e-postanızdaki bağlantıyı açın veya yeni bir çalışma alanı oluşturun.",
         "addPlant": "Santral ekle",
         "plants": "Santraller",
         "searchPlants": "Santral ara",
@@ -225,7 +222,6 @@
         "differentSearch": "Farklı bir ad veya durum deneyin.",
         "addDetails": "Konumunu ve teknik bilgilerini girin.",
         "members": "Üyeler",
-        "readOnly": "Üye",
         "inbox": "Gelen kutusu",
         "inboxCount": "{count, number}",
         "inboxUnread": "{count, number} okunmamış",
@@ -236,7 +232,7 @@
         "openConsole": "Konsolu aç",
         "pageNotFound": "Sayfa bulunamadı",
         "emailChangeSignsOut": "Yeni adres doğrulandığında diğer cihazlarda çıkış yapılır.",
-        "emailChangeForecastRecipients": "Mevcut adresiniz çalışma alanlarınızdan birinin tahmin e-postası listesindeyse onayladığınızda listedeki adresiniz yeni adresinizle değişir.",
+        "emailChangeForecastRecipients": "Tahmin e-postaları da yeni adresinize gider.",
         "emailCodeSentTo": "{email} adresine gönderilen kodu girin. Kod 10 dakika geçerlidir.",
         "emailCodeResent": "Yeni bir kod gönderildi.",
         "sendCodeAgain": "Kodu yeniden gönder",
@@ -245,10 +241,8 @@
         "emailChangeCancelled": "Adres değişikliği iptal edildi.",
         "emailChanged": "Adresiniz artık {email}.",
         "shownOf": "{total, number} santralden {shown, number} tanesi gösteriliyor",
-        "needAttention": "{attention, number} santralde işlem gerekiyor.",
         "attentionReason": "İşlem gerekiyor: {reason}",
-        "awaitingSetup": "Santral kaydını çalışma alanı yöneticisinin tamamlaması gerekiyor.",
-        "forecastEmailOff": "Tahmin e-postası kapalı",
+        "awaitingSetup": "Yönetici tamamlayacak",
         "forecastEmail": "Tahmin e-postası: {state}"
     },
     "Session": {
@@ -265,8 +259,8 @@
         "dock": "Safari'de Dosya > Dock'a Ekle'yi seçin."
     },
     "KeptFigures": {
-        "label": "Değerleri bağlantı olmadan aç",
-        "hint": "Değerleriniz bu cihazda saklanır; bu tarayıcıyı kullanan herkes, siz çıkış yapana veya bunu kapatana kadar onları giriş yapmadan okuyabilir."
+        "label": "Son değerleri bu cihazda sakla (internetsiz açılır)",
+        "hint": "Bu tarayıcıyı kullanan herkes, siz çıkış yapana kadar bunları giriş yapmadan görebilir."
     },
     "Common": {
         "unexpected": "Bir sorun oluştu. Tekrar deneyin.",

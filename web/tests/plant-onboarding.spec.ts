@@ -401,12 +401,7 @@ for (const section of ["Forecast", "Settings"] as const) {
             .click();
         await page.getByRole("button", { name: "Send for approval" }).click();
         await expect(
-            page.getByText(/Waiting for approval by Pyracast/),
-        ).toBeVisible();
-        await expect(
-            page.getByText(
-                "You can still change the technical details and the location.",
-            ),
+            page.locator(".plant-identity .tag", { hasText: "In review" }),
         ).toBeVisible();
         await expect(
             page.getByText("No forecast data for this day.", { exact: true }),
@@ -424,12 +419,7 @@ for (const section of ["Forecast", "Settings"] as const) {
         }
         approved = true;
         await page.clock.fastForward(120_000);
-        await expect(page.locator(".plant-identity .tag")).toHaveText(
-            "Approved",
-        );
-        await expect(
-            page.getByText(/Waiting for approval by Pyracast/),
-        ).toHaveCount(0);
+        await expect(page.locator(".plant-identity .tag")).toHaveCount(0);
         if (section === "Settings") {
             await expect(
                 page.getByRole("button", { name: "Settings", exact: true }),
@@ -531,9 +521,9 @@ test("an existing location without a plant offers complete setup", async ({
         return route.fulfill({ json: plant });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /Finish adding plant/ }).click();
+    await page.getByRole("button", { name: /Finish adding the plant/ }).click();
     await expect(
-        page.getByRole("heading", { name: "Finish adding plant" }),
+        page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
     await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -559,25 +549,49 @@ test("portfolio filters span all pages and a plant section survives refresh", as
         const second = new URL(route.request().url()).searchParams.has("page");
         return route.fulfill({
             json: {
-                ...paged([
-                    {
-                        ...region,
-                        id: second ? 12 : 11,
-                        name: second ? "West location" : region.name,
-                        status: second ? "pending" : "approved",
-                        plant: {
-                            ...plant,
-                            name: second ? "West plant" : plant.name,
-                        },
-                    },
-                ]),
-                count: 2,
+                ...paged(
+                    second
+                        ? [
+                              {
+                                  ...region,
+                                  id: 12,
+                                  name: "West location",
+                                  status: "pending",
+                                  plant: {
+                                      ...plant,
+                                      id: 22,
+                                      name: "West plant",
+                                  },
+                              },
+                          ]
+                        : [
+                              {
+                                  ...region,
+                                  id: 11,
+                                  name: region.name,
+                                  status: "approved",
+                                  plant,
+                              },
+                              ...Array.from({ length: 7 }, (_, index) => ({
+                                  ...region,
+                                  id: 30 + index,
+                                  name: `South site ${index + 1}`,
+                                  status: "approved",
+                                  plant: {
+                                      ...plant,
+                                      id: 40 + index,
+                                      name: `South plant ${index + 1}`,
+                                  },
+                              })),
+                          ],
+                ),
+                count: 9,
                 next: second ? null : "/api/tenants/1/sites/?page=2",
             },
         });
     });
     await page.goto("/app/");
-    await expect(page.locator(".region-card")).toHaveCount(2);
+    await expect(page.locator(".region-card")).toHaveCount(9);
     await page.getByLabel("Status", { exact: true }).selectOption("pending");
     await expect(page.locator(".region-card")).toHaveCount(1);
     await expect(page.locator(".region-card")).toContainText("West plant");

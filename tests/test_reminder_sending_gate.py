@@ -162,13 +162,16 @@ def test_second_edition_labels_a_saved_forecast(
 
     delivery.refresh_from_db()
     _, message = mail.outbox
-    sentence = "Newer forecast data was not available."
+    sentence = "The forecast could not be updated."
     assert delivery.forecast_kind == "saved_complete"
     assert message.subject.endswith("(10:00 edition)")
     assert sentence in message.body
     assert delivery.prepared_message is not None
     assert sentence in delivery.prepared_message["html"]
-    assert sentence in [cell.value for cell in attached_sheet(message)["A"]]
+    assert any(
+        isinstance(cell.value, str) and cell.value.startswith(sentence)
+        for cell in attached_sheet(message)["A"]
+    )
 
 
 def client_for(user: User) -> Client:

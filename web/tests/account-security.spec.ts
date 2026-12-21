@@ -306,16 +306,8 @@ test("a pending address change resumes after a reload and can be replaced by ano
 });
 
 for (const [language, copy, forecastHint] of [
-    [
-        "en",
-        english.Dashboard,
-        "If your current address is on a forecast email list in one of your workspaces, confirming changes it to your new address on that list.",
-    ],
-    [
-        "tr",
-        turkish.Dashboard,
-        "Mevcut adresiniz çalışma alanlarınızdan birinin tahmin e-postası listesindeyse onayladığınızda listedeki adresiniz yeni adresinizle değişir.",
-    ],
+    ["en", english.Dashboard, "Forecast emails also go to your new address."],
+    ["tr", turkish.Dashboard, "Tahmin e-postaları da yeni adresinize gider."],
 ] as const)
     for (const width of [320, 1280])
         for (const [role, platform] of [

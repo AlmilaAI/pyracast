@@ -2,6 +2,8 @@ import { test, expect, type Page } from "./support/test";
 import { errorBody } from "./support/errors";
 import { mockApi, paged, plant, region, tenantRow } from "./support/workspace";
 
+test.use({ timezoneId: "Europe/Istanbul" });
+
 const binRow = {
     id: region.id,
     name: region.name,
@@ -36,21 +38,20 @@ async function bin(page: Page, state: { deleted: boolean }) {
 test("bin rows are titled with the plant name and a restored plant opens from the notice", async ({
     page,
 }) => {
+    await page.clock.install({ time: new Date("2026-11-15T12:00:00Z") });
     await mockApi(page);
     await bin(page, { deleted: true });
     await page.goto("/app/w/1/trash/");
-    await expect(page.getByText(/Restoring a plant/)).toContainText(
-        "Restoring a plant keeps its settings, production history and forecast history. A new plant at the same location cannot recover them.",
-    );
     const row = page.getByRole("listitem").filter({ hasText: plant.name });
     await expect(row.getByRole("heading", { name: plant.name })).toBeVisible();
     await expect(row).not.toContainText(region.name);
+    await expect(row).toContainText("Can be restored until 10 Dec, 15:00");
     await expect(
         row.getByRole("button", { name: `Restore ${plant.name}` }),
     ).toBeVisible();
     await row.getByRole("button", { name: `Restore ${plant.name}` }).click();
     const notice = page.getByRole("status").filter({
-        hasText: `${plant.name} in Sunfield Energy (#1) restored.`,
+        hasText: `${plant.name} restored.`,
     });
     await expect(notice).toBeVisible();
     await notice.getByRole("button", { name: "Open plant" }).click();
@@ -99,7 +100,7 @@ test("a restored plant's row leaves the focus on the notice that opens it", asyn
         .getByRole("button", { name: `Restore ${plant.name}` })
         .press("Enter");
     const notice = page.getByRole("status").filter({
-        hasText: `${plant.name} in Sunfield Energy (#1) restored.`,
+        hasText: `${plant.name} restored.`,
     });
     await expect(notice).toBeFocused();
     await expect(
@@ -191,7 +192,7 @@ test("undo after a delete restores the plant on the portfolio", async ({
         .click();
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     const notice = page.getByRole("status").filter({
-        hasText: `${plant.name} in Sunfield Energy (#1) is in the recycle bin.`,
+        hasText: `${plant.name} deleted.`,
     });
     await expect(notice).toBeVisible();
     await expect(page.locator(".region-card")).toHaveCount(0);
@@ -199,7 +200,7 @@ test("undo after a delete restores the plant on the portfolio", async ({
     await expect(page.locator(".region-card")).toHaveCount(1);
     await expect(
         page.getByRole("status").filter({
-            hasText: `${plant.name} in Sunfield Energy (#1) restored.`,
+            hasText: `${plant.name} restored.`,
         }),
     ).toBeVisible();
     expect(state.deleted).toBe(false);
@@ -215,7 +216,7 @@ async function deleteFromSettings(page: Page) {
 
 const deletionNotice = (page: Page) =>
     page.getByRole("status").filter({
-        hasText: `${plant.name} in Sunfield Energy (#1) is in the recycle bin.`,
+        hasText: `${plant.name} deleted.`,
     });
 
 test("a failed undo shows its alert outside the deletion's status", async ({
@@ -336,13 +337,13 @@ test("deletion names the workspace and plant and undo reads the extended deadlin
         .press("Enter");
     const confirm = page.getByRole("button", { name: "Delete", exact: true });
     await expect(confirm).toHaveAccessibleDescription(
-        /Sunfield Energy \(#1\).*East array \(#11\).*30 days.*production history.*same location/i,
+        /Sunfield Energy \(#1\).*East array \(#11\).*30 days.*deleted for good/i,
     );
     await confirm.press("Enter");
     const notice = page
         .getByRole("status")
         .filter({ hasText: "East array (#11)" });
-    await expect(notice).toContainText("Sunfield Energy (#1)");
+    await expect(notice).toContainText("East array (#11) deleted.");
     await expect(page.getByText(/Permanent deletion:.*2027/)).toBeVisible();
     const undo = page.getByRole("button", { name: "Undo" });
     await undo.click();
@@ -401,15 +402,16 @@ test("undo still restores the deleted plant when the bin cannot load", async ({
     await undo.click();
     await expect(
         page.getByRole("status").filter({
-            hasText: "East array in Sunfield Energy (#1) restored.",
+            hasText: "East array restored.",
         }),
     ).toBeVisible();
     expect(state.deleted).toBe(false);
 });
 
-test("equally named plants show their coordinates beside the deletion time", async ({
+test("equally named plants are distinguished by id and show until when they can be restored", async ({
     page,
 }) => {
+    await page.clock.install({ time: new Date("2026-11-15T12:00:00Z") });
     await mockApi(page);
     await page.route("**/trash/regions/", (route) =>
         route.fulfill({
@@ -422,5 +424,5 @@ test("equally named plants show their coordinates beside the deletion time", asy
     await page.goto("/app/w/1/trash/");
     await expect(
         page.getByRole("button", { name: "Restore East array (#12)" }),
-    ).toHaveAccessibleDescription(/39\.25.*32\.75/);
+    ).toHaveAccessibleDescription("Can be restored until 10 Dec, 15:00");
 });

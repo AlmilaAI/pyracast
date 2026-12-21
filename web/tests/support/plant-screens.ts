@@ -69,6 +69,9 @@ export async function signIn(
     );
     return {
         language: () => current,
+        changeLanguage: (next: Language) => {
+            current = next;
+        },
         changeRole: (next: Role) => {
             currentRole = next;
         },
@@ -1017,9 +1020,6 @@ export async function reviewRequest(
     });
     await page.goto("/app/");
     await page.getByRole("button", { name: labels.inbox, exact: true }).click();
-    await page
-        .getByRole("button", { name: labels.details, exact: true })
-        .click();
     const detail = page.locator(".inbox-detail");
     const approve = detail.getByRole("button", {
         name: labels.approve,

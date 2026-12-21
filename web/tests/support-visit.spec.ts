@@ -554,7 +554,7 @@ const parityScreens: ParityScreen[] = [
         ready: () => "Verified meter reading",
     },
     {
-        name: "Recycle bin",
+        name: "Deleted plants",
         path: `${workspace}trash/`,
         ready: () => "Retired site",
     },

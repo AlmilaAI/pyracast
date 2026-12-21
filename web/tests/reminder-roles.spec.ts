@@ -254,11 +254,27 @@ async function watchFromStart(page: Page, needles: string[]) {
     return seenOn(page);
 }
 
+const pageLanguages = new WeakMap<Page, (language: "en" | "tr") => void>();
+
 async function speaking(page: Page) {
+    let current: "en" | "tr" = "en";
+    pageLanguages.set(page, (language) => {
+        current = language;
+    });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                user: { ...user, language_preference: current },
+                csrf_token: "signed-token",
+                language: current,
+            },
+        }),
+    );
     await page.route("**/api/session/language/", (route) => {
         const { language } = route.request().postDataJSON() as {
             language: "en" | "tr";
         };
+        current = language;
         return route.fulfill({
             json: {
                 user: { ...user, language_preference: language },
@@ -269,8 +285,13 @@ async function speaking(page: Page) {
     });
 }
 
+async function switchLanguageInPlace(page: Page, language: "en" | "tr") {
+    pageLanguages.get(page)?.(language);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+}
+
 async function speak(page: Page, language: "en" | "tr") {
-    await page.getByLabel(/^(Language|Dil)$/).selectOption(language);
+    await switchLanguageInPlace(page, language);
     await expect(
         page.getByRole("heading", {
             name: language === "en" ? "Forecast email" : "Tahmin e-postası",
@@ -1171,7 +1192,7 @@ test("a newer read stays in the saved view through a language switch whose read 
     const held = answerLater("GET");
     failNext("GET");
     try {
-        await page.getByLabel("Language", { exact: true }).selectOption("tr");
+        await switchLanguageInPlace(page, "tr");
         const request = await held.request;
         const turkish = page
             .getByRole("heading", { name: "Kim neyi görür", exact: true })
@@ -1654,7 +1675,10 @@ for (const reviewing of [false, true])
         await openReminders(page);
         const token = (await caller(page)("GET")).json.member_set;
         const enabled = page.getByLabel("Send forecast email for this plant");
-        const language = page.getByLabel("Language", { exact: true });
+        const outside = page.getByRole("button", {
+            name: "Account",
+            exact: true,
+        });
         await time(page, 1).fill("09:00");
         await review(page);
         const write = answerLater("PUT");
@@ -1682,7 +1706,7 @@ for (const reviewing of [false, true])
             await expect(time(page, 1)).toHaveValue("10:00");
             await enabled.check();
             if (reviewing) await review(page);
-            else await language.focus();
+            else await outside.focus();
             const held = await write.request;
             const answered = answerTo(page, held);
             const reading = nextRequest(page, isRead);
@@ -1698,7 +1722,7 @@ for (const reviewing of [false, true])
         await expect(line(page, SAVED_LINE)).toHaveCount(0);
         await expect(dialog(page)).toHaveCount(0);
         if (reviewing) await expectVisibleFocusOnTab(page);
-        else await expect(language).toBeFocused();
+        else await expect(outside).toBeFocused();
     });
 
 async function reviewThenDrop(
@@ -1951,8 +1975,8 @@ for (const cached of [true, false])
             role = "viewer";
             await tenantsAgain(page);
             await expect(
-                page.locator(".workspace-readonly", { hasText: /^Member$/ }),
-            ).toBeVisible();
+                page.getByRole("button", { name: "Members", exact: true }),
+            ).toHaveCount(0);
             await saveElsewhere(page, {
                 ...SAVED,
                 enabled: true,
@@ -1988,8 +2012,7 @@ for (const cached of [true, false])
         persons[2]!.active = true;
         const switched = nextRequest(
             page,
-            (method, url) =>
-                method === "POST" && url.endsWith("/api/session/language/"),
+            (method, url) => method === "GET" && url.endsWith("/api/session/"),
         );
         const read = nextRequest(page, isRead);
         await speak(page, "tr");

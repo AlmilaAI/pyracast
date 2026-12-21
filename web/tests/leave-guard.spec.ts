@@ -257,7 +257,12 @@ test("a typed rejection reason that a failed and a recovered read of the request
               })
             : route.fallback(),
     );
-    await refresh.click();
+    const failed = page.waitForResponse(/change-requests\/1\/$/);
+    await page.clock.fastForward(3_000);
+    await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
+    );
+    expect((await failed).status()).toBe(404);
     await expect(detail).toContainText("Not found.");
     await expect(reason).toHaveCount(0);
     gone = false;

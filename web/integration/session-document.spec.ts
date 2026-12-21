@@ -29,7 +29,10 @@ test("a sign-in on an open sign-in screen loads a fresh document, and the next a
         page.getByRole("heading", { name: "Plants", exact: true }),
     ).toBeVisible();
     expect(await isMarked(page)).toBe(false);
-    await expect(workspaces(page).locator("option")).toHaveText(["Tenant"]);
+    await expect(workspaces(page).locator("option")).toHaveText([
+        "Tenant",
+        "+ New workspace",
+    ]);
     await expect(page.getByRole("button", { name: /Site/ })).toBeVisible();
 
     await markDocument(page);
@@ -49,6 +52,9 @@ test("a sign-in on an open sign-in screen loads a fresh document, and the next a
     await workspaces(page).selectOption({ label: "Other" });
     await expect(page.getByRole("button", { name: /Private/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /Site/ })).toHaveCount(0);
-    await expect(workspaces(page).locator("option")).toHaveText(["Other"]);
+    await expect(workspaces(page).locator("option")).toHaveText([
+        "Other",
+        "+ New workspace",
+    ]);
     await expect(page.getByText("Tenant", { exact: true })).toHaveCount(0);
 });

@@ -808,7 +808,7 @@ test("members page handles participant 409 conflict reload and balance-group sav
     await page.goto(`${MEMBERS_URL}#market-participant`);
     await expect(
         page.getByRole("heading", {
-            name: "Company market registration and balance group",
+            name: "Market registration",
         }),
     ).toBeVisible();
     await page.getByLabel("Registered company name").fill("Stale Edit");
@@ -1070,7 +1070,7 @@ test("viewer on undeclared plant sees plain empty state and omits participant ca
     await expect(page.getByText(/An administrator records/)).toHaveCount(0);
     await expect(
         page.getByRole("heading", {
-            name: "Company market registration and balance group",
+            name: "Market registration",
         }),
     ).toHaveCount(0);
 });
@@ -1180,7 +1180,7 @@ test("unlicensed admin defaults set consumer presence when seller is none and om
     await page.goto(SALES_URL);
     await expect(
         page.getByRole("heading", {
-            name: "Company market registration and balance group",
+            name: "Market registration",
         }),
     ).toHaveCount(0);
     await expect(page.getByText("Derived", { exact: true })).toHaveCount(0);
@@ -2219,7 +2219,7 @@ test("market participant covers identity save, period editing, damping validatio
         .getByRole("button", { name: "Add balance group period" })
         .click();
     await page.getByLabel("Starts on").fill("2026-06-01");
-    await page.getByLabel("Ends before (optional)").fill("2026-12-31");
+    await page.getByLabel("Last day (optional)").fill("2026-12-30");
     await page.getByLabel("Balance group name (optional)").fill("Beta DSG");
     await page.getByLabel("Balance group code (optional)").fill("DSG-B");
     const dampingInput = page.getByLabel("Damping rate (%) (optional)");
@@ -2548,7 +2548,7 @@ test("members page preserves dirty company draft across membership saves and fla
         .getByRole("button", { name: "Add balance group period" })
         .click();
     await page.getByLabel("Starts on").fill("2026-02-01");
-    await page.getByLabel("Ends before (optional)").fill("2026-02-02");
+    await page.getByLabel("Last day (optional)").fill("2026-02-01");
     await page.getByLabel("Balance group name (optional)").fill("OneDay DSG");
     await page
         .getByRole("button", { name: "Save balance group period" })

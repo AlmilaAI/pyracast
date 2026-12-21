@@ -34,6 +34,7 @@ function cover(page: Page) {
 
 type SessionServer = {
     account: AccountState;
+    language: "en" | "tr";
     failing: boolean;
     reads: number;
 };
@@ -46,6 +47,7 @@ async function signedInOnClock(
     await page.clock.install({ time: start });
     const server: SessionServer = {
         account: await mockApi(page),
+        language: "en",
         failing: false,
         reads: 0,
     };
@@ -57,7 +59,10 @@ async function signedInOnClock(
                   json: errorBody("busy", "The session could not be read."),
               })
             : route.fulfill({
-                  json: sessionAnswer(server.account.current, expiresAt, idle),
+                  json: {
+                      ...sessionAnswer(server.account.current, expiresAt, idle),
+                      language: server.language,
+                  },
               });
     });
     return server;
@@ -343,37 +348,29 @@ test("a workspace-list answer after the clock was moved back lifts the cover", a
     await read;
 });
 
-async function serveLanguageChoice(page: Page, account: AccountState) {
-    await page.route("**/api/session/language/", (route) => {
-        const language = route.request().postDataJSON().language as string;
-        account.current = accountWith({ language_preference: language });
-        return route.fulfill({
-            json: { ...sessionAnswer(account.current, null), language },
-        });
-    });
-}
-
-async function chooseLanguage(page: Page, label: string, language: string) {
-    const saved = page.waitForResponse("**/api/session/language/");
-    await page.getByLabel(label, { exact: true }).selectOption(language);
-    expect((await saved).ok()).toBe(true);
-}
-
 test("a list cached in another language before the clock was moved back leaves a fresh session usable", async ({
     page,
 }) => {
     const server = await signedInOnClock(page);
-    await serveLanguageChoice(page, server.account);
     const noon = new Date("2026-11-20T12:00:00Z");
     await page.clock.setSystemTime(noon);
     await openSettingsForm(page);
     await page.clock.setSystemTime(new Date(noon.getTime() - 60 * 60_000));
+    server.language = "tr";
+    server.account.current = accountWith({ language_preference: "tr" });
     const listed = page.waitForResponse("**/api/tenants/");
-    await chooseLanguage(page, "Language", "tr");
+    await focusWindow(page);
     expect((await listed).ok()).toBe(true);
+    await expect(
+        page.getByLabel("İnverter gücü (MW AC, isteğe bağlı)"),
+    ).toHaveValue("6.25");
     await page.clock.setSystemTime(new Date(noon.getTime() - 59 * 60_000));
-    await chooseLanguage(page, "Dil", "en");
-    await expect(page.getByLabel(inverterCapacity)).toBeVisible();
+    server.language = "en";
+    server.account.current = accountWith({ language_preference: "en" });
+    const back = page.waitForResponse("**/api/session/");
+    await focusWindow(page);
+    expect((await back).ok()).toBe(true);
+    await expect(page.getByLabel(inverterCapacity)).toHaveValue("6.25");
     server.failing = true;
     const failed = page.waitForResponse("**/api/session/");
     await focusWindow(page);

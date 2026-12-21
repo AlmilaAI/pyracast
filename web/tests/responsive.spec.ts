@@ -681,9 +681,9 @@ for (const width of [320, 390, 768, 1440]) {
         ).toBeVisible();
         for (const [button, heading] of [
             ["Account", "Account"],
-            ["Recycle bin", "Recycle bin"],
+            ["Deleted plants", "Deleted plants"],
         ] as const) {
-            if (button === "Recycle bin")
+            if (button === "Deleted plants")
                 await page
                     .getByRole("navigation", { name: "Main navigation" })
                     .getByRole("button", { name: "Plants", exact: true })
@@ -795,7 +795,7 @@ for (const width of [320, 390, 1440]) {
                           members: "Üyeler",
                           account: "Hesap",
                           accountHeading: "Hesap",
-                          trash: "Geri dönüşüm kutusu",
+                          trash: "Silinen santraller",
                           email: "E-posta adresi",
                           invite: "Davet gönder",
                       }
@@ -806,7 +806,7 @@ for (const width of [320, 390, 1440]) {
                           members: "Members",
                           account: "Account",
                           accountHeading: "Account",
-                          trash: "Recycle bin",
+                          trash: "Deleted plants",
                           email: "Email address",
                           invite: "Send invitation",
                       };
@@ -940,13 +940,14 @@ test("mobile viewer retains the read-only indicator and no workspace management 
     );
     await page.goto("/app/");
     await expect(
-        page.locator(".workspace-readonly", { hasText: /^Member$/ }),
+        page.getByRole("heading", { name: "Plants", level: 1 }),
     ).toBeVisible();
+    await expect(page.locator(".workspace-readonly")).toHaveCount(0);
     await expect(
         page.getByRole("button", { name: "Members", exact: true }),
     ).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: "Recycle bin", exact: true }),
+        page.getByRole("button", { name: "Deleted plants", exact: true }),
     ).toHaveCount(0);
     await fits(page, "Read-only portfolio", false);
 });

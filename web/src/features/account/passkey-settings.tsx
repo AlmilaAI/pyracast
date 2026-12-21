@@ -301,7 +301,6 @@ function CustomerPasskeys({
                 <fieldset disabled={acting}>
                     {inventory.keys.length ? (
                         <>
-                            <p>{t("codeDescription")}</p>
                             {!inventory.totp &&
                                 inventory.recovery &&
                                 inventory.keys.length === 1 && (

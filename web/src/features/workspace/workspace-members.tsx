@@ -24,7 +24,6 @@ export function WorkspaceMembers({
         <>
             <div className="page-heading">
                 <div>
-                    <p className="eyebrow name">{tenantLabel}</p>
                     <h1>{t("title")}</h1>
                 </div>
             </div>

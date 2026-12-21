@@ -177,31 +177,43 @@ test("the portfolio marks each plant that needs action and counts what a search 
             edit_blocked_reason: null,
         },
         location,
+        ...Array.from({ length: 6 }, (_, index) => ({
+            ...site,
+            id: 30 + index,
+            name: `South site ${index + 1}`,
+            plant: {
+                ...plant,
+                id: 40 + index,
+                name: `South array ${index + 1}`,
+            },
+            attention: null,
+            edit_blocked_reason: null,
+        })),
     ]);
     await page.goto("/app/");
     const cards = page.locator(".region-card");
-    await expect(cards).toHaveCount(3);
+    await expect(cards).toHaveCount(9);
     await expect(cards.filter({ hasText: "East array" })).not.toContainText(
         "Needs action",
     );
     await expect(cards.filter({ hasText: "West array" })).toContainText(
         "Needs action: Pyracast did not approve this plant.",
     );
-    await expect(cards.filter({ hasText: "North location" })).toContainText(
-        "Needs action: Adding this plant is not finished.",
+    await expect(cards.filter({ hasText: "North location" })).not.toContainText(
+        "Needs action",
     );
-    await expect(
-        page.getByText("2 plants need action.", { exact: true }),
-    ).toBeVisible();
+    await expect(cards.filter({ hasText: "North location" })).toContainText(
+        "Finish adding the plant",
+    );
     await page.getByLabel("Search plants").fill("west");
     await expect(cards).toHaveCount(1);
     await expect(
-        page.getByRole("status").filter({ hasText: "1 of 3" }),
+        page.getByRole("status").filter({ hasText: "1 of 9" }),
     ).toBeVisible();
     await page.getByLabel("Search plants").fill("Antalya solar park");
     await expect(cards).toHaveCount(0);
     await expect(
-        page.getByRole("status").filter({ hasText: "0 of 3" }),
+        page.getByRole("status").filter({ hasText: "0 of 9" }),
     ).toBeVisible();
     await expectEmptyState(page, "No matching plants", 2);
 });
@@ -214,10 +226,8 @@ test("a member sees that an administrator finishes the setup", async ({
     await sites(page, [location]);
     await page.goto("/app/");
     const card = page.getByRole("button", { name: /North location/ });
-    await expect(card).toContainText(
-        "The workspace administrator needs to finish adding this plant.",
-    );
-    await expect(card).not.toContainText("Finish adding plant");
+    await expect(card).toContainText("An administrator will finish it");
+    await expect(card).not.toContainText("Finish adding the plant");
     await card.click();
     await expect(
         page.getByRole("button", { name: "All plants", exact: true }),
@@ -399,7 +409,7 @@ test("finishing a plant Pyracast did not approve saves its technical details and
         .click();
 
     await expect(
-        page.getByText("Waiting for approval by Pyracast.", { exact: true }),
+        page.locator(".plant-identity .tag", { hasText: "In review" }),
     ).toBeVisible();
     await expect(
         page.getByText("Pyracast did not approve this plant."),
@@ -417,9 +427,9 @@ test("complete setup asks only for the technical details and shows the location 
     await mockApi(page);
     await sites(page, [location]);
     await page.goto("/app/");
-    await page.getByRole("button", { name: /Finish adding plant/ }).click();
+    await page.getByRole("button", { name: /Finish adding the plant/ }).click();
     await expect(
-        page.getByRole("heading", { name: "Finish adding plant" }),
+        page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
     await expect(page.getByText("Step 1 of 4")).toBeVisible();
     await expect(page.getByText("36.9°, 30.7°")).toBeVisible();
@@ -533,7 +543,7 @@ for (const status of ["pending", "rejected", "approved"] as const) {
         await expect(wizard).toBeVisible();
         await expect(
             wizard.getByRole("heading", {
-                name: "Finish adding plant",
+                name: "Finish adding the plant",
                 level: 1,
             }),
         ).toBeVisible();
@@ -855,7 +865,7 @@ test("a plant in the recycle bin at the entered location is offered for restore 
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const offer = page.getByRole("group", {
-        name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
+        name: "Old plant deleted.",
     });
     await expect(offer).toContainText(
         "Restoring a plant keeps its settings, production history and forecast history. A new plant at the same location cannot recover them.",
@@ -869,7 +879,7 @@ test("a plant in the recycle bin at the entered location is offered for restore 
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page
         .getByRole("group", {
-            name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
+            name: "Old plant deleted.",
         })
         .getByRole("button", { name: "Restore Old plant" })
         .click();
@@ -1020,15 +1030,8 @@ for (const role of ["admin", "viewer"] as const)
         ]);
         await page.goto("/app/w/1/plants/11/forecast/");
         await expect(
-            page.getByText("Waiting for approval by Pyracast.", {
-                exact: true,
-            }),
+            page.locator(".plant-identity .tag", { hasText: "In review" }),
         ).toBeVisible();
-        await expect(
-            page.getByText(
-                "You can still change the technical details and the location.",
-            ),
-        ).toHaveCount(role === "admin" ? 1 : 0);
         await expect(
             page.getByText("No forecast data for this day."),
         ).toHaveCount(0);
@@ -1181,7 +1184,7 @@ test("a restore through the wizard holds the form and goes nowhere once the wiza
         page.getByRole("button", { name: "Restoring…" }),
     ).toBeDisabled();
     await expect(page.getByLabel("Latitude (°)")).toBeDisabled();
-    await page.getByRole("button", { name: "Recycle bin" }).click();
+    await page.getByRole("button", { name: "Deleted plants" }).click();
     await expect(page).toHaveURL("/app/w/1/trash/");
     release();
     await expect.poll(() => restores).toBe(1);
@@ -1203,10 +1206,10 @@ test("the bin offer names the most recently deleted plant at the place and says 
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const offer = page.getByRole("group", {
-        name: "Newer plant in Sunfield Energy (#1) is in the recycle bin",
+        name: "Newer plant deleted.",
     });
     await expect(offer).toContainText(
-        "1 more plant from this location is in the recycle bin.",
+        "Other plants at this location were deleted.",
     );
     await expect(
         offer.getByRole("button", { name: "Restore Newer plant" }),
@@ -1231,7 +1234,7 @@ test("a blocked location without a plant is opened, not offered for setup", asyn
         "Needs action: Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
     );
     await expect(card).toContainText("Open plant");
-    await expect(card).not.toContainText("Finish adding plant");
+    await expect(card).not.toContainText("Finish adding the plant");
 });
 
 const blockedSettings = {
@@ -1842,7 +1845,7 @@ test("a failed restore in the wizard returns focus to the restore button", async
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     const offer = page.getByRole("group", {
-        name: "Old plant in Sunfield Energy (#1) is in the recycle bin",
+        name: "Old plant deleted.",
     });
     const restore = offer.getByRole("button", { name: "Restore Old plant" });
     await restore.click();
@@ -1951,8 +1954,7 @@ test("registration names the workspace and refreshes a failed restore offer", as
         .getByRole("group")
         .filter({ hasText: "Old plant" })
         .last();
-    await expect(offer).toContainText("Sunfield Energy (#1)");
-    await expect(offer).toContainText("Old plant (#15)");
+    await expect(offer).toContainText("Old plant (#15) deleted.");
     await expect(offer).toContainText(/Permanent deletion:.*2026/);
     await offer.getByRole("button", { name: /Restore/ }).click();
     await expect(offer).toContainText(/Permanent deletion:.*2027/);

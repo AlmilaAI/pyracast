@@ -19,6 +19,10 @@ def outages_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/outages/")
 
 
+def reminders_url(region: Region) -> str:
+    return workspace_url(region.tenant_id, f"plants/{region.pk}/settings/?view=reminders")
+
+
 def forecast_day_url(plant_address: str, day: date) -> str:
     query = {"date": day.isoformat()}
     return f"{plant_address}?{urlencode(query)}"

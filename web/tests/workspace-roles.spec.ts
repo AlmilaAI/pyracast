@@ -59,9 +59,6 @@ test("Turkish workspace roles and invitation labels preserve readable characters
     role = "viewer";
     await page.reload();
     await expect(
-        page.locator(".workspace-readonly", { hasText: /^Üye$/ }),
-    ).toBeVisible();
-    await expect(
         page.getByRole("button", {
             name: "Üyeler",
             exact: true,
@@ -149,7 +146,7 @@ test("viewer reads shared settings without write controls or requests", async ({
     ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Members" })).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: "Recycle bin", exact: true }),
+        page.getByRole("button", { name: "Deleted plants", exact: true }),
     ).toHaveCount(0);
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
@@ -390,9 +387,10 @@ test("workspace administrator invites, sends again and cancels with the server's
     await page
         .getByRole("button", { name: "Send invitation", exact: true })
         .click();
+    await expect(row("viewer@example.test")).toBeVisible();
     await expect(
         row("viewer@example.test").getByText("Pending", { exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await page
         .getByRole("button", { name: "Send invitation", exact: true })
         .click();
@@ -409,8 +407,9 @@ test("workspace administrator invites, sends again and cancels with the server's
         "A new invitation is being sent to late@example.test.",
     );
     await expect(
-        row("late@example.test").getByText("Pending", { exact: true }),
-    ).toBeVisible();
+        row("late@example.test").getByText("Expired", { exact: true }),
+    ).toHaveCount(0);
+    await expect(row("late@example.test")).toBeVisible();
     await page.screenshot({
         path: testInfo.outputPath("members-mobile.png"),
         fullPage: true,

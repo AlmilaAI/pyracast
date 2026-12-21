@@ -410,7 +410,7 @@ test("a rejected plant shows its reason and is sent for approval again", async (
         .click();
 
     await expect(
-        page.getByText("Waiting for approval by Pyracast.", { exact: true }),
+        page.locator(".plant-identity .tag", { hasText: "In review" }),
     ).toBeVisible();
     await expect(
         page.getByText("Pyracast did not approve this plant:", {

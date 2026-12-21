@@ -1,13 +1,11 @@
 {% autoescape off %}Pyracast
 
 {{ title }}
-
+{% if sentence %}
 {{ sentence }}
-{% if details %}
+{% endif %}{% if details %}
 {% for label, value in details %}{{ label }}: {{ value }}
 {% endfor %}{% endif %}{% if next_step %}
 {{ next_step }}
 {% endif %}
-{{ action_label }}: {{ action_url }}
-
-{{ footer }}{% endautoescape %}
+{{ action_label }}: {{ action_url }}{% endautoescape %}

@@ -124,6 +124,10 @@ def device_label(user_agent: str) -> str:
     return browser or system or gettext("an unknown device")
 
 
+def account_moment(moment: datetime) -> str:
+    return moment_text(moment.astimezone(ACCOUNT_ZONE))
+
+
 def mail_time(moment: datetime, zone: ZoneInfo) -> str:
     local = moment.astimezone(zone)
     return f"{moment_text(local)} ({utc_offset(local)})"

@@ -50,11 +50,7 @@ def render_message(
                 prepared_at=prepared_at,
                 report_context=report_context,
                 stale=stale,
-                mail=forecast_mail(
-                    delivery,
-                    workspace_name=cast(str, report_context["workspace_name"]),
-                    plant_name=cast(str, report_context["plant_name"]),
-                ),
+                mail=forecast_mail(delivery),
                 loss_prompt=loss_prompt,
             ),
         )

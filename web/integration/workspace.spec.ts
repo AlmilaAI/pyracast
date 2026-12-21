@@ -60,7 +60,7 @@ test("a customer manages one plant site through the real API", async ({
 
     await page.getByRole("button", { name: /Site/ }).click();
     await expect(
-        page.getByRole("heading", { name: "Finish adding plant" }),
+        page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
     await page.getByLabel("Plant name").fill("Browser plant");
     await page.getByLabel(/On land, sun-tracking/).check();
@@ -641,7 +641,7 @@ test("a customer manages one plant site through the real API", async ({
         page.getByRole("button", { name: /Browser plant/ }),
     ).toHaveCount(0);
     await page
-        .getByRole("button", { name: "Recycle bin", exact: true })
+        .getByRole("button", { name: "Deleted plants", exact: true })
         .click();
     await expect(
         page.getByRole("button", { name: "Restore Browser plant" }),
@@ -652,10 +652,7 @@ test("a customer manages one plant site through the real API", async ({
     });
     await page.getByRole("button", { name: "Restore Browser plant" }).click();
     await expect(
-        page.getByText(
-            `Browser plant in ${workspace} (#${tenantId}) restored.`,
-            { exact: true },
-        ),
+        page.getByText("Browser plant restored.", { exact: true }),
     ).toBeVisible();
     await page
         .getByRole("navigation", { name: "Main navigation" })

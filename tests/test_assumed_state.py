@@ -207,26 +207,22 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
             "expected_return_on": None,
         }
     ]
-    for language, line, prompt in (
+    for language, prompt in (
         (
             "en",
-            "Assumes: 28 of 28 inverter stations and 122 MWp of panel capacity in service",
-            "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?",
+            "Since 7 Dec 2026, 122 MWp of panel capacity in service counted. Still so?",
         ),
         (
             "tr",
-            "Varsay\u0131m: 28 inverter istasyonundan 28 tanesi ve 122 MWp panel gücü devrede",
-            (
-                "7 Aral\u0131k 2026 tarihinden beri devredeki panel gücü 122 MWp olarak "
-                "kay\u0131tl\u0131. Hâlâ böyle mi?"
-            ),
+            "7 Aral\u0131k 2026 itibar\u0131yla 122 MWp panel gücü devrede say\u0131l\u0131yor. "
+            "Hâlâ böyle mi?",
         ),
     ):
         delivery.language = language
         message = render_message(delivery, context, prepared_at=at, stale=False)
         html = unescape(str(message.alternatives[0][0]))
-        assert line in message.body.splitlines()
-        assert f">{line}<" in html.replace("\xa0", " ")
+        assert "Assumes:" not in message.body
+        assert "Varsay\u0131m:" not in message.body
         for body in (message.body, html.replace("\xa0", " ")):
             assert body.count(prompt) == 1
             assert body.count(f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/") == 1
@@ -251,24 +247,25 @@ def test_one_open_station_loss_dates_the_forecast_and_both_mails(
     delivery = scheduled(system, at)
     context = compose(delivery, at).context
     assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] == state
-    for language, line in (
+    for language, prompt in (
         (
             "en",
-            "Assumes: 27 of 28 inverter stations and 125.82 MWp of panel capacity in service "
-            "since 3 Jan 2027",
+            "Since 3 Jan 2027, 1 inverter station out counted. Still so?",
         ),
         (
             "tr",
-            "Varsay\u0131m: 3 Ocak 2027 tarihinden beri 28 inverter istasyonundan 27 tanesi "
-            "ve 125,82 MWp panel gücü devrede",
+            "3 Ocak 2027 itibar\u0131yla 1 inverter istasyonu devre d\u0131ş\u0131 "
+            "say\u0131l\u0131yor. Hâlâ böyle mi?",
         ),
     ):
         delivery.language = language
         message = render_message(delivery, context, prepared_at=at, stale=False)
-        assert line in message.body.splitlines()
+        assert "Assumes:" not in message.body
+        assert "Varsay\u0131m:" not in message.body
+        assert prompt in message.body.splitlines()
         html = unescape(str(message.alternatives[0][0]))
         day = "3 Jan 2027" if language == "en" else "3 Ocak 2027"
-        formatted = line.replace(day, day.replace(" ", "\xa0")).replace(" MWp", "\xa0MWp")
+        formatted = prompt.replace(day, day.replace(" ", "\xa0"))
         assert f">{formatted}<" in html
 
 
@@ -331,16 +328,23 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
     assert shown["outage_scenario"]["status"] == "estimated"
     assert shown["assumed_state"]["whole_plant"]
     delivery = scheduled(system, NOW)
-    for language, prefix, forbidden in (
-        ("en", "Apart from the recorded full outage:", "whole plant in service"),
-        ("tr", "Kay\u0131tl\u0131 tam kesinti d\u0131ş\u0131nda:", "santralin tamam\u0131 devrede"),
+    for language, forbidden in (
+        ("en", ("Apart from the recorded full outage:", "Assumes:", "whole plant in service")),
+        (
+            "tr",
+            (
+                "Kay\u0131tl\u0131 tam kesinti d\u0131ş\u0131nda:",
+                "Varsay\u0131m:",
+                "santralin tamam\u0131 devrede",
+            ),
+        ),
     ):
         delivery.language = language
         text = render_message(
             delivery, compose(delivery, NOW).context, prepared_at=NOW, stale=False
         ).body
-        assert prefix in text
-        assert forbidden not in text
+        for phrase in forbidden:
+            assert phrase not in text
     original_forecast = read.forecast(1, forecast_id=original.pk)
     assert original_forecast["assumed_state"] == whole
     records = [

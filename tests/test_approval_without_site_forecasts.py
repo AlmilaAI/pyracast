@@ -286,8 +286,8 @@ def test_approved_plant_without_site_issues_and_shares_its_morning_forecast(
     (message,) = mail.outbox
     assert message.recipients() == ["forecast@example.com"]
     sheet = attached_sheet(message)
-    assert sheet["C10"].value is not None
-    assert sheet["C11"].value is not None
+    assert sheet["C7"].value is not None
+    assert sheet["C8"].value is not None
 
     viewer = User.objects.create_user(username="forecast-viewer")
     Membership.objects.create(user=viewer, tenant=site_free.tenant, role=WorkspaceRole.VIEWER)
@@ -311,7 +311,7 @@ def test_approved_plant_without_site_issues_and_shares_its_morning_forecast(
     for member in (site_free.member, viewer):
         reader = Client()
         reader.force_login(member)
-        for day, workbook_total in ((FORECAST_DAY, "C11"), (FORECAST_DAY + DAY, "C10")):
+        for day, workbook_total in ((FORECAST_DAY, "C8"), (FORECAST_DAY + DAY, "C7")):
             forecast = reader.get(
                 f"{plant_path}/forecast/", {"date": day.isoformat(), "resolution_minutes": "60"}
             )

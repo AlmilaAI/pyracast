@@ -1485,10 +1485,13 @@ test("P9 operational inbox renders production and reduced-capacity outage propos
     await page.getByRole("button", { name: "Close" }).click();
 
     await page.getByRole("button", { name: "Review details" }).nth(1).click();
-    await expect(
-        page.getByText("Panel capacity still in service (kWp)"),
-    ).toBeVisible();
-    await expect(page.getByText("Requested value: 400")).toBeVisible();
+    const availableCapacity = page
+        .locator("dl.incident-proposal-values > div")
+        .filter({ hasText: "Panel capacity still in service (kWp)" });
+    await expect(availableCapacity.locator("dt")).toHaveText(
+        "Panel capacity still in service (kWp)",
+    );
+    await expect(availableCapacity.locator("dd")).toHaveText("400");
 });
 
 test("P11b mid-edit regime switch keeps open production editor bound to MWh including UnconfirmedError retry (D1)", async ({

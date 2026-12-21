@@ -45,10 +45,6 @@ from tests.support.morning import morning as morning
 from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
-DATA_LINE = {
-    "en": "Forecast data: 3 Dec 2026, 13:00 (UTC+3)",
-    "tr": "Tahmin verisi: 3 Aral\u0131k 2026, 13:00 (UTC+3)",
-}
 
 
 def late_icon(request: httpx.Request) -> httpx.Response:
@@ -96,7 +92,8 @@ def test_reminders_around_a_recovered_morning_select_the_weather_read_by_their_c
         delivery = sent(morning, send)
         assert (delivery.method_issue_id, delivery.forecast_kind) == (recovered.pk, "current")
         assert delivery.prepared_message is not None
-        assert DATA_LINE[language] in delivery.prepared_message["body"]
+        assert "Forecast data:" not in delivery.prepared_message["body"]
+        assert "Tahmin verisi:" not in delivery.prepared_message["body"]
     for send in (early, on_time):
         assert compose(reminder(send), LATE.replace(hour=12)).issue == recovered
     assert len(mail.outbox) == 3

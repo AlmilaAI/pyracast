@@ -15,7 +15,10 @@ test("verified email and a recovery code protect a real browser session", async 
     await page.getByLabel("Company name").fill("Browser security company");
     await page.getByLabel("Email", { exact: true }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Create workspace" }).click();
+    await page
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
+        .click();
     await expect(
         page.getByRole("heading", { name: "Verify your email" }),
     ).toBeVisible();

@@ -227,9 +227,7 @@ export function Auth({
         };
     }, []);
 
-    const createLabel = invitationToken
-        ? t("createAccount")
-        : t("createCompany");
+    const createLabel = t("createAccount");
     if (completing) return <LaunchCard />;
     const titles: Record<Mode, string> = {
         login: t("welcome"),
@@ -272,7 +270,12 @@ export function Auth({
                             </button>
                         </nav>
                     )}
-                    <h1 id="auth-title" ref={headingRef} tabIndex={-1}>
+                    <h1
+                        id="auth-title"
+                        ref={headingRef}
+                        tabIndex={-1}
+                        className={mode === "register" ? "sr-only" : undefined}
+                    >
                         {pending && refusal
                             ? t(`${refusal}.title`)
                             : titles[mode]}
@@ -298,13 +301,7 @@ export function Auth({
                         />
                     ) : (
                         <>
-                            {passkeyMfa ? (
-                                codeMfa && (
-                                    <p>{passkeys("verifyDescription")}</p>
-                                )
-                            ) : (
-                                <StageGuide mode={mode} address={address} />
-                            )}
+                            <StageGuide mode={mode} address={address} />
                             {passkeySupported &&
                                 (passkeyLogin || passkeyMfa) && (
                                     <PasskeySignIn

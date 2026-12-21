@@ -49,10 +49,6 @@ class ReportDay:
     update_as_of: datetime | None = None
 
 
-def quarter_days(report: ForecastReport) -> tuple[ReportDay, ...]:
-    return tuple(day for day in report.days if day.quarter_intervals)
-
-
 @dataclass(frozen=True)
 class ForecastReport(MailIdentity):
     timezone: str
@@ -66,11 +62,6 @@ class ForecastReport(MailIdentity):
     @property
     def unit(self) -> str:
         return self.display_units.energy
-
-    @property
-    def shared_slot_at(self) -> datetime | None:
-        slots = {day.slot_at for day in self.days if day.slot_at is not None}
-        return next(iter(slots)) if len(slots) == 1 else None
 
 
 @dataclass(frozen=True)

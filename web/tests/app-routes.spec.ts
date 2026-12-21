@@ -311,7 +311,7 @@ test("a customer with no memberships can still see how to join a workspace", asy
     ).toBeVisible();
     await expect(
         page.getByText(
-            /Open your own workspace, or ask a workspace administrator to invite you/,
+            /Open the link in your invitation email, or create a new workspace\./,
         ),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Open console" })).toHaveCount(
