@@ -37,8 +37,11 @@ const scoredPlanDay = {
     hours: dayHours,
 };
 
-async function checkWidths(page: Page) {
-    for (const width of [320, 390, 1280]) {
+async function checkWidths(
+    page: Page,
+    widths: readonly number[] = [320, 390, 1280],
+) {
+    for (const width of widths) {
         await page.setViewportSize({ width, height: 844 });
         for (const font of ["", "Arial, Liberation Sans, sans-serif"]) {
             await withFont(page, font || null, async () => {
@@ -47,6 +50,18 @@ async function checkWidths(page: Page) {
                         () => document.documentElement.scrollWidth,
                     ),
                 ).toBeLessThanOrEqual(width);
+                for (const region of await page
+                    .locator(".comparison-results .table-scroll")
+                    .all()) {
+                    if (!(await region.isVisible())) continue;
+                    expect(
+                        await region.evaluate(
+                            (element) =>
+                                element.scrollWidth - element.clientWidth,
+                        ),
+                    ).toBe(0);
+                    await expect(region).not.toHaveAttribute("tabindex", "0");
+                }
             });
         }
     }
@@ -57,6 +72,12 @@ for (const language of ["en", "tr"] as const) {
     const errorTitle = tr ? "Saatlik hata (MWh)" : "Hourly error (MWh)";
     const daysTitle = tr ? "Günler (MWh)" : "Days (MWh)";
     const hoursTitle = tr ? "Saatler (MWh)" : "Hours (MWh)";
+    const smallNumbersNote = tr
+        ? "Küçük sayılar: tahmin − gerçekleşen."
+        : "Small numbers: forecast − actual.";
+    const backLabel = tr ? "← Günler" : "← Days";
+    const previousLabel = tr ? "Önceki gün" : "Previous day";
+    const nextLabel = tr ? "Sonraki gün" : "Next day";
     const lowerError = tr ? "daha az hata" : "lower error";
 
     test(`plan range shows energy error card, coverage line, days table and open hourly comparison in ${language}`, async ({
@@ -142,16 +163,21 @@ for (const language of ["en", "tr"] as const) {
             tr ? "2 gün · 10 saat" : "2 days · 10 hours",
         );
 
-        // Days table: 4 columns (Date, Hours, Pyracast, KGÜP); day 1 bolds Pyracast, day 2 bolds KGÜP.
+        // Days table: 4 columns (Date, Hours compared, Pyracast, KGÜP) on desktop;
+        // day 1 bolds Pyracast, day 2 bolds KGÜP; desktop omits phone nav controls.
         await expect(
             page.getByRole("heading", { name: daysTitle, exact: true }),
         ).toBeVisible();
         const list = page.locator(".comparison-list-table");
         await expect(list.getByRole("columnheader")).toHaveText(
             tr
-                ? ["Tarih", "Saat", "Pyracast", "KGÜP"]
-                : ["Date", "Hours", "Pyracast", "KGÜP"],
+                ? ["Tarih", "Karşılaştırılan saat", "Pyracast", "KGÜP"]
+                : ["Date", "Hours compared", "Pyracast", "KGÜP"],
         );
+        await expect(page.locator(".comparison-day-nav")).toHaveCount(0);
+        await expect(
+            list.locator("tbody button[aria-current='true']"),
+        ).toHaveCount(1);
         const listRows = list.locator("tbody tr");
         await expect(
             listRows.nth(0).locator("td").nth(1).locator("strong"),
@@ -166,10 +192,32 @@ for (const language of ["en", "tr"] as const) {
             listRows.nth(1).locator("td").nth(1).locator("strong"),
         ).toHaveCount(0);
 
-        // Open Hours table on desktop shows 4 columns with difference sub-lines and no prose.
+        // Selecting day 2 (KGÜP wins) highlights the KGÜP row in the day error card (both label and values).
+        await listRows.nth(1).getByRole("button").click();
+        const dayCard = page.locator(".comparison-day .comparison-error-card");
+        await expect(dayCard.locator("tbody tr").nth(0)).not.toHaveClass(
+            /comparison-lower-error/,
+        );
+        await expect(dayCard.locator("tbody tr").nth(1)).toHaveClass(
+            /comparison-lower-error/,
+        );
+        await expect(
+            dayCard.locator("tbody tr").nth(1).locator("th"),
+        ).toHaveCSS("font-weight", "700");
+        await expect(
+            dayCard.locator("tbody tr").nth(1).locator("th .sr-only"),
+        ).toContainText(lowerError);
+        await expect(
+            dayCard.locator("tbody tr").nth(0).locator("th .sr-only"),
+        ).toHaveCount(0);
+
+        // Open Hours table shows 4 columns, one muted note under heading, and no repeated row Difference label.
         await expect(
             page.getByRole("heading", { name: hoursTitle, exact: true }),
         ).toBeVisible();
+        await expect(
+            page.locator(".comparison-hours-section > p.fine"),
+        ).toHaveText(smallNumbersNote);
         const hourly = page.locator(".comparison-hours");
         await expect(hourly.getByRole("columnheader")).toHaveText(
             tr
@@ -177,11 +225,132 @@ for (const language of ["en", "tr"] as const) {
                 : ["Hour", "Actual", "Pyracast", "KGÜP"],
         );
         await expect(
+            hourly.locator("tbody th .comparison-hour-difference"),
+        ).toHaveCount(0);
+        await expect(
             page.getByText(
                 /closer to actual|gerçekleşene.*yakındı|less error|daha az hata\)|Closer on complete days|Average daily error|Day total|\bMW\b/,
             ),
         ).toHaveCount(0);
         await checkWidths(page);
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+
+    test(`large values, inner table widths and phone keyboard traversal stay usable in ${language}`, async ({
+        page,
+    }) => {
+        const thirdDate = "2026-12-01";
+        const largeHours = (d: string) => [
+            comparisonHour(d, 7, 123.456, 100.123, { planned: 110.234 }),
+            comparisonHour(d, 8, 234.567, 200.456, { planned: 245.678 }),
+            comparisonHour(d, 9, 345.678, 320.789, { planned: 310.111 }),
+        ];
+        const days = [thirdDate, previousDate, date].map((d, index) => ({
+            ...scoredPlanDay,
+            date: d,
+            provisional_production: "none" as const,
+            compared_intervals: 12,
+            forecast_error_total_mwh: index === 1 ? 1456.78 : 1234.56,
+            forecast_error_average_mwh: index === 1 ? 121.4 : 102.88,
+            plan_error_total_mwh: index === 1 ? 1123.45 : 1567.89,
+            plan_error_average_mwh: index === 1 ? 93.62 : 130.66,
+            lower_error:
+                index === 1 ? ("plan" as const) : ("forecast" as const),
+            hours: largeHours(d),
+        }));
+        await mockHourlyComparison(page, language, "admin", () => ({
+            ...hourlyComparison(),
+            start_date: thirdDate,
+            end_date: date,
+            requested_days: 3,
+            compared_days: 3,
+            compared_intervals: 36,
+            plan_state: "paired" as const,
+            all_provisional: false,
+            forecast_error_total_mwh: 12345.67,
+            forecast_error_average_mwh: 342.94,
+            plan_error_total_mwh: 11234.56,
+            plan_error_average_mwh: 312.07,
+            lower_error: "plan" as const,
+            days,
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`${comparison}&start=${thirdDate}&end=${date}`);
+
+        // KGÜP wins at range level too (L4) with bold label and shaded row.
+        const rangeCard = page.locator(
+            ".comparison-range-overview .comparison-error-card",
+        );
+        await expect(rangeCard.locator("tbody tr").nth(1)).toHaveClass(
+            /comparison-lower-error/,
+        );
+        await expect(
+            rangeCard.locator("tbody tr").nth(1).locator("th"),
+        ).toHaveCSS("font-weight", "700");
+        await expect(rangeCard.locator("tbody tr").nth(0)).not.toHaveClass(
+            /comparison-lower-error/,
+        );
+
+        // Phone list uses compact count column, zero aria-current, and fits 320 & 390 px without inner scroll.
+        const list = page.locator(".comparison-list-table");
+        await expect(list.getByRole("columnheader")).toHaveText(
+            tr
+                ? ["Tarih", "Saat sayısı", "Pyracast", "KGÜP"]
+                : ["Date", "Hours", "Pyracast", "KGÜP"],
+        );
+        await expect(list.locator("[aria-current]")).toHaveCount(0);
+        await checkWidths(page, [320, 390]);
+
+        // Keyboard traversal: open newest day via Enter, step Previous -> Previous -> Next -> Back.
+        await page.setViewportSize({ width: 390, height: 844 });
+        const rowButtons = list.locator("tbody button");
+        await rowButtons.first().focus();
+        await page.keyboard.press("Enter");
+        const dayHeading = page.locator(".comparison-day-heading h3");
+        await expect(dayHeading).toBeFocused();
+        await checkWidths(page, [320, 390]);
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        const back = page.getByRole("button", { name: backLabel, exact: true });
+        const previous = page.getByRole("button", {
+            name: previousLabel,
+            exact: true,
+        });
+        const next = page.getByRole("button", { name: nextLabel, exact: true });
+
+        await dayHeading.focus();
+        await page.keyboard.press("Tab");
+        await expect(back).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(previous).toBeFocused();
+
+        // Step to middle day: Previous remains available and retains focus.
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(new RegExp(`day=${previousDate}`));
+        await expect(previous).toBeFocused();
+
+        // Step to oldest day: Previous disappears and focus moves to the day heading.
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(new RegExp(`day=${thirdDate}`));
+        await expect(previous).toHaveCount(0);
+        await expect(dayHeading).toBeFocused();
+
+        // Tab to Next and step forward: Next remains available and retains focus.
+        await page.keyboard.press("Tab");
+        await expect(back).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(next).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(page).toHaveURL(new RegExp(`day=${previousDate}`));
+        await expect(next).toBeFocused();
+
+        // Return to list via keyboard: aria-current clears and focus returns to middle day's row button.
+        await back.focus();
+        await page.keyboard.press("Enter");
+        await expect(page).not.toHaveURL(/day=/);
+        await expect(list.locator("[aria-current]")).toHaveCount(0);
+        await expect(rowButtons.nth(1)).toBeFocused();
         expect(await accessibilityViolations(page)).toEqual([]);
     });
 

@@ -18,7 +18,7 @@ const labels = {
         errorTitle: "Hourly error (MWh)",
         hours: "Hours (MWh)",
         days: "Days (MWh)",
-        back: "Back to days",
+        back: "← Days",
         waiting: "Production not in yet",
         noForecast: "No forecast",
         export: "Download Excel",
@@ -26,7 +26,7 @@ const labels = {
         next: "Next day",
         provisional: "Provisional",
         outage: "Outage",
-        difference: "Difference",
+        smallNumbers: "Small numbers: forecast − actual.",
         lowerError: "lower error",
         pyracast: "Pyracast",
         plantPlan: "Plant plan (KGÜP)",
@@ -37,7 +37,7 @@ const labels = {
         errorTitle: "Saatlik hata (MWh)",
         hours: "Saatler (MWh)",
         days: "Günler (MWh)",
-        back: "Günlere dön",
+        back: "← Günler",
         waiting: "Üretim henüz gelmedi",
         noForecast: "Tahmin yok",
         export: "Excel indir",
@@ -45,7 +45,7 @@ const labels = {
         next: "Sonraki gün",
         provisional: "Geçici",
         outage: "Kesinti",
-        difference: "Fark",
+        smallNumbers: "Küçük sayılar: tahmin − gerçekleşen.",
         lowerError: "daha az hata",
         pyracast: "Pyracast",
         plantPlan: "Santral planı (KGÜP)",
@@ -195,10 +195,11 @@ for (const language of ["en", "tr"] as const) {
         });
         const next = page.getByRole("button", { name: copy.next, exact: true });
 
-        // At 390 px range start: range card, coverage, and Days list visible; ComparisonDay hidden.
+        // At 390 px range start: range card, coverage, and Days list visible; ComparisonDay hidden; no aria-current.
         await expect(rangeOverview).toBeVisible();
         await expect(listSection).toBeVisible();
         await expect(daySection).toBeHidden();
+        await expect(listSection.locator("[aria-current]")).toHaveCount(0);
         await expect(
             page.getByRole("heading", { name: copy.days, exact: true }),
         ).toBeVisible();
@@ -265,23 +266,27 @@ for (const language of ["en", "tr"] as const) {
         );
         expect(requests).toHaveLength(initialRequests);
 
-        // Clicking Back to days restores range card & list and moves focus to 9 Nov's row button.
+        // Clicking ← Days restores range card & list, clears aria-current, and moves focus to 9 Nov's row button.
         await back.click();
         await expect(page).not.toHaveURL(/day=/);
         await expect(rangeOverview).toBeVisible();
         await expect(listSection).toBeVisible();
         await expect(daySection).toBeHidden();
+        await expect(listSection.locator("[aria-current]")).toHaveCount(0);
         const nov9Button = page
             .locator(".comparison-list-table tbody button")
             .filter({ hasText: tr ? "9 Kas" : "9 Nov" });
         await expect(nov9Button).toBeFocused();
 
-        // At 1280 px desktop: list and day sit side-by-side and Back to days is hidden.
+        // At 1280 px desktop: list and day sit side-by-side, active day has aria-current, and phone nav is absent.
         await page.setViewportSize({ width: 1280, height: 844 });
         await expect(rangeOverview).toBeVisible();
         await expect(listSection).toBeVisible();
         await expect(daySection).toBeVisible();
-        await expect(back).toBeHidden();
+        await expect(listSection.locator("[aria-current='true']")).toHaveCount(
+            1,
+        );
+        await expect(page.locator(".comparison-day-nav")).toHaveCount(0);
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(1280);
@@ -378,12 +383,16 @@ for (const language of ["en", "tr"] as const) {
                 await listRows.nth(0).getByRole("button").tap();
             }
 
-            // Open hourly table: hours 1-2 have Fark/Difference + diffs; hour 3 has Kesinti/Outage; hour 4 has —.
+            // Open hourly table: one muted note explains small numbers; no repeated Fark/Difference in rows;
+            // hour 3 has Kesinti/Outage; hour 4 has —.
+            await expect(
+                page.locator(".comparison-hours-section > p.fine"),
+            ).toHaveText(copy.smallNumbers);
             const hourRows = page.locator(".comparison-hours tbody tr");
             await expect(hourRows).toHaveCount(4);
             await expect(
                 hourRows.nth(0).locator("th .comparison-hour-difference"),
-            ).toHaveText(copy.difference);
+            ).toHaveCount(0);
             await expect(
                 hourRows.nth(0).locator("td").nth(1).locator("strong"),
             ).toContainText(tr ? "+1,000" : "+1.000");
@@ -413,45 +422,50 @@ for (const language of ["en", "tr"] as const) {
         }
     });
 
-    test(`shows one notice when all days share an empty uncompared reason in ${language}`, async ({
+    test(`shows one notice when all days share an uncompared reason with or without forecast hours in ${language}`, async ({
         page,
     }) => {
-        let singleDay = true;
+        let mode: "single" | "empty-range" | "forecast-hours-range" = "single";
         await mockHourlyComparison(page, language, "viewer", () => {
             const data = hourlyComparison();
             const pending = missingPerformanceDay(
                 methodDate,
                 "production_not_in_yet",
             );
-            return singleDay
-                ? {
-                      ...data,
-                      start_date: methodDate,
-                      end_date: methodDate,
-                      requested_days: 1,
-                      compared_days: 0,
-                      compared_intervals: 0,
-                      forecast_error_total_mwh: null,
-                      forecast_error_average_mwh: null,
-                      days: [pending],
-                  }
-                : {
-                      ...data,
-                      start_date: "2026-11-10",
-                      end_date: methodDate,
-                      requested_days: 2,
-                      compared_days: 0,
-                      compared_intervals: 0,
-                      forecast_error_total_mwh: null,
-                      forecast_error_average_mwh: null,
-                      days: [
-                          missingPerformanceDay(
-                              "2026-11-10",
-                              "production_not_in_yet",
-                          ),
-                          pending,
-                      ],
-                  };
+            if (mode === "single") {
+                return {
+                    ...data,
+                    start_date: methodDate,
+                    end_date: methodDate,
+                    requested_days: 1,
+                    compared_days: 0,
+                    compared_intervals: 0,
+                    forecast_error_total_mwh: null,
+                    forecast_error_average_mwh: null,
+                    days: [pending],
+                };
+            }
+            const withHours = mode === "forecast-hours-range";
+            const buildPending = (d: string) => ({
+                ...missingPerformanceDay(d, "production_not_in_yet"),
+                hours: withHours
+                    ? [
+                          comparisonHour(d, 10, 12.5, null, { scored: false }),
+                          comparisonHour(d, 11, 14.0, null, { scored: false }),
+                      ]
+                    : [],
+            });
+            return {
+                ...data,
+                start_date: "2026-11-10",
+                end_date: methodDate,
+                requested_days: 2,
+                compared_days: 0,
+                compared_intervals: 0,
+                forecast_error_total_mwh: null,
+                forecast_error_average_mwh: null,
+                days: [buildPending("2026-11-10"), buildPending(methodDate)],
+            };
         });
         await page.goto(comparison);
         await expect(page.getByText(copy.waiting, { exact: true })).toHaveCount(
@@ -459,14 +473,19 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(page.locator(".comparison-score")).toHaveCount(0);
 
-        singleDay = false;
-        await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
-        await expect(page.getByText(copy.waiting, { exact: true })).toHaveCount(
-            1,
-        );
-        await expect(
-            page.locator(".comparison-list-table,.comparison-day"),
-        ).toHaveCount(0);
+        for (const nextMode of [
+            "empty-range",
+            "forecast-hours-range",
+        ] as const) {
+            mode = nextMode;
+            await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
+            await expect(
+                page.getByText(copy.waiting, { exact: true }),
+            ).toHaveCount(1);
+            await expect(
+                page.locator(".comparison-list-table,.comparison-day"),
+            ).toHaveCount(0);
+        }
     });
 
     test(`a pending day with plan hours keeps its inline reason when opened in ${language}`, async ({

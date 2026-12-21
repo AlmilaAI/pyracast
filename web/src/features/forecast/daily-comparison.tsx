@@ -1,5 +1,11 @@
 import { useTranslations } from "next-intl";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+    useId,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
@@ -9,6 +15,22 @@ import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import type { ComparisonDayData, Performance } from "./comparison-figures";
 
 const PAGE_SIZE = 30;
+const SPLIT_VIEW_QUERY = "(min-width: 1200px)";
+const WIDE_COLUMNS_QUERY = "(min-width: 600px)";
+const SERVER_FALSE = () => false;
+
+function subscribeQuery(query: string, listener: () => void) {
+    const media = window.matchMedia(query);
+    media.addEventListener("change", listener);
+    return () => media.removeEventListener("change", listener);
+}
+
+const subscribeSplit = (listener: () => void) =>
+    subscribeQuery(SPLIT_VIEW_QUERY, listener);
+const isSplit = () => window.matchMedia(SPLIT_VIEW_QUERY).matches;
+const subscribeWide = (listener: () => void) =>
+    subscribeQuery(WIDE_COLUMNS_QUERY, listener);
+const isWide = () => window.matchMedia(WIDE_COLUMNS_QUERY).matches;
 
 function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
     if (focus) heading?.focus({ preventScroll: true });
@@ -46,6 +68,16 @@ export function DailyComparison({
         page: number;
     }>();
 
+    const splitView = useSyncExternalStore(
+        subscribeSplit,
+        isSplit,
+        SERVER_FALSE,
+    );
+    const wideColumns = useSyncExternalStore(
+        subscribeWide,
+        isWide,
+        SERVER_FALSE,
+    );
     const days = data.days.toReversed();
     const openableDays = days.filter((day) => day.hours.length > 0);
     const explicitSelected = selectedDay
@@ -55,6 +87,7 @@ export function DailyComparison({
         explicitSelected ??
         openableDays.find((day) => day.compared_intervals > 0) ??
         openableDays[0];
+    const detailPresented = splitView || explicitSelected != null;
     const openableIndex = selected ? openableDays.indexOf(selected) : -1;
     const selectedListIndex = selected ? days.indexOf(selected) : 0;
     const selectedPage = Math.floor(selectedListIndex / PAGE_SIZE);
@@ -65,7 +98,7 @@ export function DailyComparison({
             : selectedPage;
     const offset = page * PAGE_SIZE;
     const end = Math.min(offset + PAGE_SIZE, days.length);
-    const activeDate = selected?.date;
+    const activeDate = detailPresented ? selected?.date : undefined;
 
     useLayoutEffect(() => {
         const request = reveal.current;
@@ -96,7 +129,9 @@ export function DailyComparison({
     const countHeader = t(
         data.comparison_interval_minutes === 15
             ? "quarters_column"
-            : "hours_column",
+            : wideColumns
+              ? "hours_compared_column"
+              : "hours_column",
     );
 
     function choose(day: string, focusHeading = true) {
@@ -312,20 +347,25 @@ export function DailyComparison({
                     </table>
                 </ScrollRegion>
             </section>
-            {selected && (
+            {detailPresented && selected && (
                 <ComparisonDay
                     day={selected}
                     intervalMinutes={data.comparison_interval_minutes}
                     timezone={data.timezone}
                     heading={heading}
-                    navigation={{
-                        previous:
-                            openableIndex >= 0 &&
-                            openableIndex < openableDays.length - 1,
-                        next: openableIndex > 0,
-                        step,
-                        back: backToDays,
-                    }}
+                    inRange
+                    navigation={
+                        splitView
+                            ? undefined
+                            : {
+                                  previous:
+                                      openableIndex >= 0 &&
+                                      openableIndex < openableDays.length - 1,
+                                  next: openableIndex > 0,
+                                  step,
+                                  back: backToDays,
+                              }
+                    }
                 />
             )}
         </div>

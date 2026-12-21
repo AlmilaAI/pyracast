@@ -304,9 +304,7 @@ function ComparisonResults({
         firstDay.reason != null &&
         days.every(
             (day) =>
-                day.compared_intervals === 0 &&
-                day.hours.length === 0 &&
-                day.reason === firstDay.reason,
+                day.compared_intervals === 0 && day.reason === firstDay.reason,
         )
             ? reason(firstDay.reason)
             : undefined;

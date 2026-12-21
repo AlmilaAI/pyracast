@@ -25,6 +25,7 @@ export function ComparisonDay({
     intervalMinutes,
     timezone,
     single = false,
+    inRange = false,
     heading,
     navigation,
 }: {
@@ -32,6 +33,7 @@ export function ComparisonDay({
     intervalMinutes: number;
     timezone: string;
     single?: boolean;
+    inRange?: boolean;
     heading?: Ref<HTMLHeadingElement>;
     navigation?: DayNavigation;
 }) {
@@ -45,15 +47,24 @@ export function ComparisonDay({
             <div className="comparison-day-heading">
                 <h3
                     ref={heading}
-                    tabIndex={navigation ? -1 : undefined}
-                    aria-live={navigation ? "polite" : undefined}
+                    tabIndex={inRange ? -1 : undefined}
+                    aria-live={inRange ? "polite" : undefined}
                 >
                     <time dateTime={day.date}>{format.day(day.date)}</time>
                 </h3>
                 {navigation && (
                     <div className="comparison-day-nav">
+                        <button
+                            key="back"
+                            type="button"
+                            className="button secondary comparison-back"
+                            onClick={navigation.back}
+                        >
+                            {t("back_to_days")}
+                        </button>
                         {navigation.previous && (
                             <button
+                                key="previous"
                                 type="button"
                                 className="button secondary"
                                 aria-label={t("previous_day")}
@@ -64,6 +75,7 @@ export function ComparisonDay({
                         )}
                         {navigation.next && (
                             <button
+                                key="next"
                                 type="button"
                                 className="button secondary"
                                 aria-label={t("next_day")}
@@ -72,13 +84,6 @@ export function ComparisonDay({
                                 →
                             </button>
                         )}
-                        <button
-                            type="button"
-                            className="button secondary comparison-back"
-                            onClick={navigation.back}
-                        >
-                            {t("back_to_days")}
-                        </button>
                     </div>
                 )}
                 {day.provisional_production !== "none" && (

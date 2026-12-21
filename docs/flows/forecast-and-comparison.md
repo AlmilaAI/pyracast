@@ -17,10 +17,12 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   updates) and show update state (`Updating`, `Updated`, or failure text); only scheduled retries include
   `Retry-After`.
 - For past days (`D < plant today`), Comparison, Forecast online (`src/pyracast/plants/history.py`), saved
-  days (`src/pyracast/plants/plant_days.py`) and `best_selection` share interval-error selection
-  (`src/pyracast/forecasts/selection.py`, `src/pyracast/plants/issue_choice.py`): only forecasts covering
-  every scored interval at the day's own single-day resolution compete, ranked by the smallest sum of exact
-  `Decimal` absolute energy errors (1 Wh tie precision; newest wins ties; intervals are never mixed).
+  days (`src/pyracast/plants/plant_days.py`) and `best_selection` share day-before interval-error selection
+  (`src/pyracast/forecasts/selection.py`, `src/pyracast/plants/issue_choice.py`): only day-before forecasts
+  (slot date `>= D − 1` in plant time, before first daylight) covering every scored interval at the eligible
+  pool's single-day resolution compete, ranked by the smallest sum of exact `Decimal` absolute energy errors
+  (1 Wh tie precision; newest wins ties; intervals are never mixed; no fallback to older forecasts when none
+  is eligible, while explicit manual reads keep all offered options).
 - On a past plan day (in `Europe/Istanbul`, licensed on delivery date `D` or with an official KGÜP link span
   in force on `D`; `src/pyracast/plants/plan_source.py`), selection and comparison stay hourly (60 minutes)
   and only day-before forecasts whose update time and committed version are strictly before 15:30
@@ -51,9 +53,11 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   see identical read-only figures. `PerformanceQuery` accepts only `start_date`, `end_date` and
   `forecast_time`.
 - Intervals overlapping a full stop or unknown-effect outage stay visible (`outage=true`, `scored=false`,
-  empty differences) and leave scored sums; partial unknown-effect days with remaining scored intervals are
-  compared normally, while full-day stops report `full_outage`. A default range picks the latest day of the
-  last 7 with `compared_intervals > 0` (even when some hours are missing), else yesterday.
+  empty differences) and leave scored sums on both live and retrospective ranges; partial unknown-effect days
+  with remaining scored intervals are compared normally, while full-day stops report `full_outage`. A default
+  range picks the latest day of the last 7 with `compared_intervals > 0` (even when some hours are missing),
+  else yesterday; a multi-day range where every day has zero comparisons and the same reason collapses to the
+  range line and one notice.
 - On days with an official KGÜP link (`src/pyracast/metering/official_schedules.py`) and matching basis and
   plant code, Automatic and fixed times before 15:30 pair on common non-outage daylight hours
   (`plan_state="paired"`), setting `lower_error` strictly on shown rounded values
@@ -62,9 +66,10 @@ Comparison; `src/pyracast/plants/` serves both. They see only the forecast metho
   the list, hourly table and workbook.
 - Unlicensed 15-minute plants without an official link select and compare at 15 minutes when quarter data and
   `"15"` payloads exist; mixed ranges display at 60 minutes by aggregating each day's already-chosen forecast.
-- On phones (`< 1200 px`), a multi-day range shows the error card, coverage line and day list; tapping an
-  openable day opens the day view and `"Günlere dön"` restores focus. Workbooks always have two sheets
-  (`Days`/`Günler` and `Hours`/`Saatler` or `15 minutes`/`15 dakika`) with full-precision `Decimal` cells,
-  display formats and no comments.
+- On phones (`< 1200 px`), a multi-day range shows the error card, coverage line and day list without an
+  active-day mark; tapping an openable day opens the day view and `"← Günler"` / `"← Days"` restores focus.
+  On desktop (`>= 1200 px`), the list and day view sit side-by-side without the phone navigation buttons.
+  Workbooks always have two sheets (`Days`/`Günler` and `Hours`/`Saatler` or `15 minutes`/`15 dakika`) with
+  full-precision `Decimal` cells, display formats and no comments.
 - Company production plans remain immutable via plan import endpoints; operator/lab day-ahead accuracy reads
   keep their 12:00 cutoff in `src/pyracast/method_forecasts/as_issued_reads.py`.

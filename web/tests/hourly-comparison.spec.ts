@@ -18,11 +18,12 @@ const labels = {
         excel: "Download Excel",
         provisional: "Provisional",
         difference: "Difference",
+        smallNumbers: "Small numbers: forecast − actual.",
         outage: "Outage",
         lowerError: "lower error",
         first: "11 Nov 2026",
         second: "10 Nov 2026",
-        back: "Back to days",
+        back: "← Days",
         previous: "Previous day",
     },
     tr: {
@@ -33,11 +34,12 @@ const labels = {
         excel: "Excel indir",
         provisional: "Geçici",
         difference: "Fark",
+        smallNumbers: "Küçük sayılar: tahmin − gerçekleşen.",
         outage: "Kesinti",
         lowerError: "daha az hata",
         first: "11 Kasım 2026",
         second: "10 Kasım 2026",
-        back: "Günlere dön",
+        back: "← Günler",
         previous: "Önceki gün",
     },
 };
@@ -136,12 +138,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(table.locator("caption")).toHaveText(words.second);
             await expect(table.locator("tbody tr")).toHaveCount(3);
             expect(requests).toHaveLength(before);
-            await page.keyboard.press("Tab");
-            await expect(
-                page.getByRole("button", {
-                    name: language === "tr" ? "Sonraki gün" : "Next day",
-                }),
-            ).toBeFocused();
+            await expect(earlier).toHaveAttribute("aria-current", "true");
+            await expect(page.locator(".comparison-day-nav")).toHaveCount(0);
             expect(await accessibilityViolations(page)).toEqual([]);
         });
     }
@@ -419,8 +417,11 @@ for (const language of ["en", "tr"] as const) {
         );
         const firstCells = rows.nth(0).locator("td");
         await expect(
+            page.locator(".comparison-hours-section > p.fine"),
+        ).toHaveText(words.smallNumbers);
+        await expect(
             rows.nth(0).locator("th .comparison-hour-difference"),
-        ).toHaveText(words.difference);
+        ).toHaveCount(0);
         await expect(firstCells.nth(0)).toHaveText(
             language === "en" ? "1.234" : "1,234",
         );

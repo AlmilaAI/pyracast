@@ -24,6 +24,13 @@ export function HourlyComparison({
     const rows = day.hours;
     const showPlanColumns =
         day.plan_state === "paired" || day.plan_state === "missing";
+    const hasSmallDifferences =
+        showPlanColumns &&
+        rows.some(
+            (row) =>
+                row.scored &&
+                (row.forecast_error_mwh != null || row.plan_error_mwh != null),
+        );
     const label = t(
         intervalMinutes === 15 ? "quarters_heading" : "hours_heading",
         { unit: units.energy },
@@ -59,6 +66,9 @@ export function HourlyComparison({
     return (
         <section className="comparison-hours-section">
             <Heading>{label}</Heading>
+            {hasSmallDifferences && (
+                <p className="fine">{t("small_numbers_note")}</p>
+            )}
             <ScrollRegion label={label}>
                 <table className="comparison-values comparison-hours">
                     <caption className="sr-only">
@@ -85,18 +95,11 @@ export function HourlyComparison({
                                     <time dateTime={row.end}>
                                         {clock(row.end)}
                                     </time>
-                                    {showPlanColumns &&
-                                        (row.outage ? (
-                                            <span className="comparison-hour-difference">
-                                                {t("outage")}
-                                            </span>
-                                        ) : (
-                                            row.scored && (
-                                                <span className="comparison-hour-difference">
-                                                    {t("difference")}
-                                                </span>
-                                            )
-                                        ))}
+                                    {showPlanColumns && row.outage && (
+                                        <span className="comparison-hour-difference">
+                                            {t("outage")}
+                                        </span>
+                                    )}
                                 </th>
                                 <td>{energy(row.actual_energy_mwh)}</td>
                                 <td>

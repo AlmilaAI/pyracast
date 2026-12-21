@@ -1387,6 +1387,7 @@ button.capacity-row:hover {
 .comparison-results > p,
 .comparison-range-overview > p,
 .comparison-day > p,
+.comparison-hours-section > p,
 .comparison-score p {
     margin: 0;
 }
@@ -1430,6 +1431,12 @@ button.capacity-row:hover {
 .comparison-lower-error {
     background: var(--teal-65);
     font-weight: 700;
+}
+.comparison-error-card tbody tr.comparison-lower-error th {
+    font-weight: 700;
+}
+.comparison-error-card tbody tr.comparison-lower-error:hover {
+    background: var(--teal-65);
 }
 .comparison-list-table tr {
     position: relative;
@@ -1513,7 +1520,7 @@ button.capacity-row:hover {
         transform: translateY(-50%);
         content: "";
     }
-    .comparison-day-nav .comparison-back {
+    .comparison-day-nav {
         display: none;
     }
 }
@@ -2100,6 +2107,12 @@ details details {
     }
     .comparison-results .comparison-values :is(th, td) {
         padding-inline: var(--space-0-75);
+    }
+}
+@media (width < 380px) {
+    .comparison-results .comparison-values :is(th, td) {
+        padding-inline: var(--space-0-5);
+        font-size: 12px;
     }
 }
 .production-table th,

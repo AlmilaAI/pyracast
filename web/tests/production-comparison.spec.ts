@@ -214,7 +214,12 @@ for (const language of ["en", "tr"] as const) {
                     .toISOString()
                     .slice(0, 10);
                 return {
-                    ...missingPerformanceDay(d, "forecast_not_available"),
+                    ...missingPerformanceDay(
+                        d,
+                        index === 0
+                            ? "incomplete_or_invalid_day"
+                            : "forecast_not_available",
+                    ),
                     hours: [comparisonHour(d, 11, null, 20, { scored: false })],
                 };
             }),
@@ -251,7 +256,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Sonraki gün" : "Next day" })
             .click();
         await page
-            .getByRole("button", { name: tr ? "Günlere dön" : "Back to days" })
+            .getByRole("button", { name: tr ? "← Günler" : "← Days" })
             .click();
         await expect(selectedRow).toBeFocused();
     });
@@ -550,9 +555,7 @@ test("a one-year custom period paginates the daily table without hiding forecast
     await expect(page.locator(".comparison-day-heading")).toContainText(
         "28 Feb 2024, 09:00",
     );
-    await page
-        .getByRole("button", { name: "Back to days", exact: true })
-        .click();
+    await page.getByRole("button", { name: "← Days", exact: true }).click();
     const forecastOnly = table.getByRole("row", { name: /^29 Feb 2024/ });
     await expect(forecastOnly.locator("th,td")).toHaveText([
         "29 Feb 2024",
@@ -808,7 +811,7 @@ test("the two dates and the button sit on one line with the range's limit under 
     expect((await box(limit)).y).toBeGreaterThanOrEqual(line);
 });
 
-test("a range with measured production and no forecast offers Excel and shows inline reasons", async ({
+test("a range with measured production and no forecast offers Excel and shows one uniform reason notice", async ({
     page,
 }) => {
     await mockApi(page);
@@ -850,9 +853,8 @@ test("a range with measured production and no forecast offers Excel and shows in
     await expect(
         comparison.getByRole("button", { name: "Download Excel", exact: true }),
     ).toBeVisible();
-    await expect(
-        comparison.locator(".comparison-list-table tbody tr").first(),
-    ).toContainText("No forecast");
+    await expect(comparison.locator(".comparison-list-table")).toHaveCount(0);
+    await expect(comparison.locator(".notice")).toHaveText("No forecast");
     await expect(comparison.getByText(/^Days not compared\b/)).toHaveCount(0);
 });
 
@@ -1169,7 +1171,7 @@ test("a fully compared range marks only a provisional day", async ({
             name: "9 Nov 2026 – 10 Nov 2026",
         }),
     ).toBeVisible();
-    for (const name of ["Date", "Hours", "Pyracast"])
+    for (const name of ["Date", "Hours compared", "Pyracast"])
         await expect(
             comparison
                 .locator(".comparison-list-table")

@@ -518,7 +518,7 @@ for (const { language, width, height } of MATRIX) {
         await expect(page.getByText("−4").first()).toBeVisible();
 
         const backButton = page.getByRole("button", {
-            name: tr ? "Günlere dön" : "Back to days",
+            name: tr ? "← Günler" : "← Days",
         });
         if (await backButton.isVisible()) await backButton.click();
 
