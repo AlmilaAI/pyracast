@@ -122,6 +122,15 @@ msgstr "Varsayım: %(state)s"
 msgid "Correct the details and send the plant for approval again."
 msgstr "İstenen bilgileri düzeltip santrali yeniden onaya gönderin."
 
+msgctxt "forecast mail update"
+msgid "Could not update."
+msgstr "Güncellenemedi."
+
+#, python-format
+msgctxt "forecast mail update"
+msgid "Could not update. Showing the forecast as of %(when)s."
+msgstr "Güncellenemedi. %(when)s itibarıyla tahmin gösteriliyor."
+
 msgctxt "forecast mail subject day"
 msgid "D j M"
 msgstr "j F l"
@@ -324,6 +333,10 @@ msgstr "Birim"
 msgid "Update outages in Pyracast"
 msgstr "Kesintileri Pyracast'te güncelle"
 
+msgctxt "forecast mail update"
+msgid "Updating"
+msgstr "Güncelleniyor"
+
 msgid "Without full outage (%(unit)s)"
 msgstr "Tam kesinti olmadan (%(unit)s)"
 
@@ -351,6 +364,10 @@ msgstr "j F Y"
 msgctxt "forecast mail time"
 msgid "j M Y, H:i"
 msgstr "j F Y, H:i"
+
+msgctxt "forecast mail update short time"
+msgid "j M, H:i"
+msgstr "j F, H:i"
 
 msgctxt "forecast mail sentence day"
 msgid "l j F Y"

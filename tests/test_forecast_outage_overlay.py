@@ -185,8 +185,8 @@ def _compose_mail_figures(
         {
             "date": day["date"],
             "energy_mwh": day["normal"]["energy_mwh"] if day.get("normal") else None,
-            "outage_scenario": day.get("outage_scenario"),
-            "notes": day.get("notes"),
+            "outage": day.get("outage"),
+            "outage_status": day.get("outage_status"),
         }
         for day in days_raw
     ]
@@ -209,12 +209,17 @@ def test_timely_elapsed_full_stop_matches_late_full_stop_with_daylight_overlay_a
     same_day_read = datetime(2027, 6, 15, 10, 0, tzinfo=UTC)
     next_day_read = datetime(2027, 6, 16, 10, 0, tzinfo=UTC)
 
-    # Morning email for timely and late fixtures at 05:50 UTC must match in composed days
-    # and Excel workbook forecast rows (ignoring plant name header line).
+    # Morning email for timely at 05:50 UTC must already apply the elapsed 03:00-04:30 UTC full
+    # stop and match the same-day Forecast page, while late (no stop recorded yet) has no overlay.
     timely_days, timely_rows = _compose_mail_figures(timely, mail_time)
     late_days, late_rows = _compose_mail_figures(late, mail_time)
-    assert timely_days == late_days
-    assert timely_rows[2:] == late_rows[2:]
+    assert timely_days[0]["energy_mwh"] == late_days[0]["energy_mwh"]
+    assert timely_days[0]["outage"] is not None
+    assert timely_days[0]["outage_status"] == "estimated"
+    assert timely_days[0]["outage"]["energy_mwh"] < timely_days[0]["energy_mwh"]
+    assert late_days[0]["outage"] is None
+    assert late_days[0]["outage_status"] is None
+    assert timely_rows[2:] != late_rows[2:]
 
     # Stored MethodIssue.outage_scenarios stays frozen None for the elapsed 03:00-04:30 stop.
     timely_issue = MethodIssue.objects.get(
@@ -228,12 +233,13 @@ def test_timely_elapsed_full_stop_matches_late_full_stop_with_daylight_overlay_a
     # Record the late full outage the next morning.
     late.outage(stop_start, stop_end, recorded_at=datetime(2027, 6, 16, 9, 0, tzinfo=UTC))
 
-    # Same-day read on timely fixture must already apply the read-time overlay over 03:00-04:30 UTC.
+    # Same-day read on timely fixture must match the morning mail's elapsed-stop overlay.
     same_day_timely = _read_forecast(timely, target, same_day_read)
     assert same_day_timely["outage_scenario"] is not None
     assert same_day_timely["outage_scenario"]["status"] == "estimated"
     assert (
         same_day_timely["outage_scenario"]["result"]["energy_mwh"]
+        == timely_days[0]["outage"]["energy_mwh"]
         < same_day_timely["result"]["energy_mwh"]
     )
 

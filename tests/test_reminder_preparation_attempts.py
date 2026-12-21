@@ -369,7 +369,7 @@ def test_a_plant_renamed_during_composition_keeps_one_name_in_the_email(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    facts = enroll_reminder(system, monkeypatch, name="Old name")
+    facts = enroll_reminder(system, monkeypatch, name="Old name", at=NOW)
     issue(facts, TODAY, SLOT - timedelta(days=1), 40)
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     (delivery_id,) = enqueue_due(SLOT)
