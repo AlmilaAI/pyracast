@@ -8,7 +8,12 @@ import {
 } from "./support/forecast-series";
 import { withFont } from "./support/font";
 import { expect, test } from "./support/test";
-import { missingPerformanceDay } from "./support/workspace";
+import {
+    missingPerformanceDay,
+    paged,
+    plant,
+    region,
+} from "./support/workspace";
 
 test.use({ hasTouch: true });
 
@@ -87,12 +92,12 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.locator(".comparison-day-heading")).toContainText(
             copy.provisional,
         );
-        const card = page.locator(".comparison-error-card");
-        await expect(card.locator("thead tr th")).toHaveText([
-            copy.total,
-            copy.average,
-        ]);
-        await expect(card.locator("thead tr td")).toHaveText([""]);
+        await expect(page.locator(".comparison-error-card")).toHaveCount(0);
+        await expect(page.locator(".comparison-error-summary")).toHaveText(
+            tr
+                ? "Ortalama 3,50 MWh · üretime oranı %26,4"
+                : "Average 3.50 MWh · 26.4% of production",
+        );
         await expect(
             page.getByText(
                 /Day total|Gün toplamı|Days not compared|Karşılaştırılamayan günler|means no value|değer olmadığını gösterir|\bMW\b|\bkW\b/,
@@ -204,11 +209,26 @@ for (const language of ["en", "tr"] as const) {
             page.getByRole("heading", { name: copy.days, exact: true }),
         ).toBeVisible();
         await expect(page.locator(".comparison-coverage")).toHaveText(
-            tr ? "6/7 gün · 12 saat" : "6 of 7 days · 12 hours",
+            tr ? "7 günden 6 gün · 12 saat" : "6 of 7 days · 12 hours",
         );
         await expect(
             page.locator(".comparison-list-table tbody"),
         ).toContainText(copy.noForecast);
+        const listRows = page.locator(".comparison-list-table tbody tr");
+        expect(
+            await listRows
+                .first()
+                .locator("td")
+                .last()
+                .evaluate((el) => getComputedStyle(el, "::after").content),
+        ).toBe('"›"');
+        expect(
+            await listRows
+                .nth(1)
+                .locator("td")
+                .last()
+                .evaluate((el) => getComputedStyle(el, "::after").content),
+        ).toBe("none");
 
         // Zero horizontal overflow on phone range view in both default and Arial fonts.
         for (const font of [null, "Arial, Liberation Sans, sans-serif"]) {
@@ -248,6 +268,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(listSection).toBeHidden();
         await expect(heading).toBeFocused();
         await expect(back).toBeVisible();
+        await expect(back).toHaveText(copy.back);
+        await expect(previous).toHaveText("‹");
         await expect(
             daySection.getByRole("heading", { name: copy.hours, exact: true }),
         ).toBeVisible();
@@ -257,10 +279,11 @@ for (const language of ["en", "tr"] as const) {
         ).toBeLessThanOrEqual(390);
         expect(await accessibilityViolations(page)).toEqual([]);
 
-        // Clicking Previous day (←) skips non-openable 10 Nov and lands on 9 Nov.
+        // Clicking Previous day (‹) skips non-openable 10 Nov and lands on 9 Nov.
         await previous.click();
         await expect(page).toHaveURL(/day=2026-11-09/);
         await expect(next).toBeVisible();
+        await expect(next).toHaveText("›");
         expect(await page.evaluate(() => window.history.length)).toBe(
             initialHistory,
         );
@@ -621,5 +644,134 @@ for (const language of ["en", "tr"] as const) {
         );
         await refreshed;
         await expect(list).toHaveCount(30);
+    });
+
+    test(`no-plan error card shows average with share, omits share on zero production, and collapses never-produced ranges in ${language}`, async ({
+        page,
+    }) => {
+        let mode: "with-share" | "zero-production" | "never-produced" =
+            "with-share";
+        const kwhUnits = {
+            regime: "unlicensed" as const,
+            energy: "kWh" as const,
+            power: "kW" as const,
+            dc_power: "kWp" as const,
+            ac_power: "kW AC" as const,
+            scale: 1000 as const,
+            summary_step: 1,
+            summary_decimals: 0,
+            hourly_step: 1,
+            hourly_decimals: 0,
+        };
+        await mockHourlyComparison(page, language, "admin", () => {
+            const base = hourlyComparison();
+            if (mode === "never-produced") {
+                return {
+                    ...base,
+                    display_units: kwhUnits,
+                    start_date: "2026-11-01",
+                    end_date: methodDate,
+                    requested_days: 2,
+                    compared_days: 0,
+                    compared_intervals: 0,
+                    plan_state: "none" as const,
+                    forecast_error_total_mwh: null,
+                    forecast_error_average_mwh: null,
+                    forecast_error_share: null,
+                    days: [
+                        missingPerformanceDay(
+                            "2026-11-01",
+                            "incomplete_or_invalid_day",
+                        ),
+                        missingPerformanceDay(
+                            methodDate,
+                            "production_not_in_yet",
+                        ),
+                    ],
+                };
+            }
+            const zero = mode === "zero-production";
+            const day = {
+                ...base.days[2]!,
+                plan_state: "none" as const,
+                compared_intervals: 10,
+                forecast_error_total_mwh: 0.05,
+                forecast_error_average_mwh: 0.005,
+                forecast_error_share: zero ? null : 0.031,
+                plan_matches_forecast: null,
+            };
+            return {
+                ...base,
+                display_units: kwhUnits,
+                start_date: "2026-11-10",
+                end_date: methodDate,
+                requested_days: 2,
+                compared_days: 1,
+                compared_intervals: 10,
+                plan_state: "none" as const,
+                forecast_error_total_mwh: 0.05,
+                forecast_error_average_mwh: 0.005,
+                forecast_error_share: zero ? null : 0.031,
+                days: [
+                    missingPerformanceDay(
+                        "2026-11-10",
+                        "production_not_in_yet",
+                    ),
+                    day,
+                ],
+            };
+        });
+        // Match the plant's display_units to kWh so ForecastPerformance renders the kWh card.
+        const kwhPlant = { ...plant, display_units: kwhUnits };
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        ...region,
+                        id: 11,
+                        name: kwhPlant.name,
+                        status: "approved",
+                        plant: kwhPlant,
+                        reminder: null,
+                    },
+                ]),
+            }),
+        );
+        await page.route("**/api/tenants/1/regions/11/plants/", (route) =>
+            route.fulfill({ json: paged([kwhPlant]) }),
+        );
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
+        await expect(page.locator(".comparison-error-card")).toHaveCount(0);
+        await expect(page.locator(".comparison-error-summary")).toHaveText(
+            tr
+                ? "Ortalama 5 kWh · üretime oranı %3,1"
+                : "Average 5 kWh · 3.1% of production",
+        );
+        await expect(page.locator(".comparison-list-table")).toContainText(
+            copy.pyracast,
+        );
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(390);
+        expect(await accessibilityViolations(page)).toEqual([]);
+
+        mode = "zero-production";
+        await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
+        await expect(page.locator(".comparison-error-summary")).toHaveText(
+            tr ? "Ortalama 5 kWh" : "Average 5 kWh",
+        );
+
+        mode = "never-produced";
+        await page.goto(`${comparison}&start=2026-11-01&end=${methodDate}`);
+        await expect(
+            page.getByText(tr ? "Üretim eksik" : "Production missing", {
+                exact: true,
+            }),
+        ).toHaveCount(1);
+        await expect(
+            page.locator(".comparison-list-table,.comparison-score"),
+        ).toHaveCount(0);
     });
 }

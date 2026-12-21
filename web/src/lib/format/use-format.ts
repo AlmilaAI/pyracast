@@ -17,6 +17,7 @@ import {
     formatSigned,
     formatSignedHourly,
     formatSummary,
+    formatSummaryQuantity,
     type HourlyPolicy,
     type SummaryPolicy,
     type UnitScale,
@@ -70,6 +71,10 @@ export function useFormat() {
             ) => formatArrayPower(locale, value, units),
             summary: (value: unknown, units: SummaryPolicy) =>
                 formatSummary(locale, value, units),
+            summaryQuantity: (
+                value: unknown,
+                units: SummaryPolicy & { energy: string },
+            ) => formatSummaryQuantity(locale, value, units),
             hourly: (value: unknown, units: HourlyPolicy) =>
                 formatHourly(locale, value, units),
             hourlyQuantity: (
@@ -80,8 +85,11 @@ export function useFormat() {
                 formatSigned(locale, value, digits),
             signedHourly: (value: unknown, units: HourlyPolicy) =>
                 formatSignedHourly(locale, value, units),
-            percent: (fraction: unknown, digits?: number) =>
-                formatPercent(locale, fraction, digits),
+            percent: (
+                fraction: unknown,
+                maximumDigits?: number,
+                minimumDigits?: number,
+            ) => formatPercent(locale, fraction, maximumDigits, minimumDigits),
             day: (day: string) => formatDay(locale, day),
             longDay: (day: string) => formatDay(locale, day, "long"),
             weekdayDay: (day: string, referenceDay?: string) =>

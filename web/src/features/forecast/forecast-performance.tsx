@@ -17,7 +17,7 @@ import { Notice, ReadFailed } from "@/ui/ui";
 import { useShownDays } from "@/features/plant/shown-days";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import { ComparisonExport } from "./comparison-export";
-import type { Performance } from "./comparison-figures";
+import type { ComparisonDayData, Performance } from "./comparison-figures";
 import { ComparisonPeriod } from "./comparison-period";
 import { ErrorCard } from "./comparison-scores";
 import { DailyComparison } from "./daily-comparison";
@@ -299,15 +299,19 @@ function ComparisonResults({
         end: format.day(data.end_date),
     });
     const firstDay = days[0];
-    const soleReason =
-        firstDay != null &&
-        firstDay.reason != null &&
-        days.every(
-            (day) =>
-                day.compared_intervals === 0 && day.reason === firstDay.reason,
-        )
+    const noProduction = (day: ComparisonDayData) =>
+        day.reason === "incomplete_or_invalid_day" ||
+        day.reason === "production_not_in_yet";
+    const allUncompared =
+        firstDay?.reason != null &&
+        days.every((day) => day.compared_intervals === 0);
+    const soleReason = allUncompared
+        ? days.every((day) => day.reason === firstDay.reason)
             ? reason(firstDay.reason)
-            : undefined;
+            : days.every(noProduction)
+              ? reason("incomplete_or_invalid_day")
+              : undefined
+        : undefined;
     if (soleReason) {
         return (
             <div className="comparison-results">
@@ -357,12 +361,7 @@ function ComparisonResults({
                         <ErrorCard
                             headingLevel="h3"
                             intervalMinutes={data.comparison_interval_minutes}
-                            planState={data.plan_state}
-                            forecastTotal={data.forecast_error_total_mwh}
-                            forecastAverage={data.forecast_error_average_mwh}
-                            planTotal={data.plan_error_total_mwh}
-                            planAverage={data.plan_error_average_mwh}
-                            lowerError={data.lower_error}
+                            source={data}
                         />
                         <p className="fine comparison-coverage">
                             {coverageText}
