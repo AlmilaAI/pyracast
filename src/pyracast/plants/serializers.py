@@ -945,6 +945,12 @@ class ForecastBasisOutput(serializers.Serializer[dict[str, Any]]):
     configuration_assumed = serializers.BooleanField(allow_null=True)
 
 
+class ForecastDayBasisOutput(ForecastBasisOutput):
+    latest_usable_production_day = serializers.DateField(
+        allow_null=True, required=False, default=None
+    )
+
+
 class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):
     forecast_basis = ForecastBasisOutput(allow_null=True)
     source = _ComparisonSourceOutput(choices=tuple(_INTERNAL_PLAN_SOURCES))  # type: ignore[assignment]
@@ -1331,7 +1337,7 @@ class PlantForecastResultField(serializers.JSONField):
 
 class RetrospectiveValueOutput(RetrospectiveOutput):
     assumed_state = AssumedStateOutput(allow_null=True)
-    forecast_basis = ForecastBasisOutput(allow_null=True)
+    forecast_basis = ForecastDayBasisOutput(allow_null=True)
 
 
 @extend_schema_field(RetrospectiveValueOutput(allow_null=True))
@@ -1340,7 +1346,7 @@ class RetrospectiveField(serializers.JSONField):
         result = _project_figure(super().to_representation(value), RETROSPECTIVE_KEYS)
         for key, serializer in (
             ("assumed_state", AssumedStateOutput),
-            ("forecast_basis", ForecastBasisOutput),
+            ("forecast_basis", ForecastDayBasisOutput),
         ):
             item = value.get(key)
             result[key] = serializer(item).data if item else None
@@ -1367,7 +1373,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     workspace_name = serializers.CharField()
     region_id = serializers.IntegerField()
     plant_name = serializers.CharField()
-    forecast_basis = ForecastBasisOutput(allow_null=True)
+    forecast_basis = ForecastDayBasisOutput(allow_null=True)
     assumed_state = AssumedStateOutput(allow_null=True, default=None)
     forecast_update = ForecastUpdateOutput()
     forecast_reasons = ForecastReasonOutput(many=True)
@@ -1408,7 +1414,7 @@ class DayUnavailableReason(models.TextChoices):
 
 class ForecastDayOutput(ForecastEnvelope):
     assumed_state = AssumedStateOutput(allow_null=True)
-    forecast_basis = ForecastBasisOutput(allow_null=True)
+    forecast_basis = ForecastDayBasisOutput(allow_null=True)
     updated_at = serializers.DateTimeField(allow_null=True)
     daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
     unavailable_reason = serializers.ChoiceField(

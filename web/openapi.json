@@ -9418,6 +9418,71 @@
                     "simulated"
                 ]
             },
+            "ForecastDayBasisOutput": {
+                "type": "object",
+                "properties": {
+                    "panel_capacity_mwp": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "limit_kind": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/LimitKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "measurement_basis": {
+                        "$ref": "#/components/schemas/MeasurementBasisEnum"
+                    },
+                    "history_from": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
+                    "history_through": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
+                    "meter_days": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "simulated": {
+                        "type": "boolean"
+                    },
+                    "configuration_assumed": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "latest_usable_production_day": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "configuration_assumed",
+                    "history_from",
+                    "history_through",
+                    "limit_kind",
+                    "limit_mw",
+                    "measurement_basis",
+                    "meter_days",
+                    "panel_capacity_mwp",
+                    "simulated"
+                ]
+            },
             "ForecastDayOutput": {
                 "type": "object",
                 "properties": {
@@ -9464,7 +9529,7 @@
                     "forecast_basis": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ForecastBasisOutput"
+                                "$ref": "#/components/schemas/ForecastDayBasisOutput"
                             }
                         ],
                         "nullable": true
@@ -12791,7 +12856,7 @@
                     "forecast_basis": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ForecastBasisOutput"
+                                "$ref": "#/components/schemas/ForecastDayBasisOutput"
                             }
                         ],
                         "nullable": true
@@ -15586,7 +15651,7 @@
                     "forecast_basis": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ForecastBasisOutput"
+                                "$ref": "#/components/schemas/ForecastDayBasisOutput"
                             }
                         ],
                         "nullable": true

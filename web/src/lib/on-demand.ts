@@ -25,3 +25,15 @@ export function reloadAfter(settled: Promise<unknown>, reload = reloadPage) {
 export function recovery(error: unknown, retry: () => void) {
     return error instanceof SectionUnavailable ? reloadPage : retry;
 }
+
+export function focusFragmentTarget(id: string): boolean {
+    if (window.location.hash !== `#${id}`) return false;
+    const section = document.getElementById(id);
+    if (!section) return false;
+    const element =
+        section.querySelector<HTMLElement>("button.button:not(.secondary)") ??
+        section;
+    element.scrollIntoView({ block: "center" });
+    element.focus({ preventScroll: true });
+    return true;
+}

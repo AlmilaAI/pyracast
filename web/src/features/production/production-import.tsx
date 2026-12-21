@@ -13,6 +13,7 @@ import { ApiError, displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
 import { useApiQuery } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
+import { focusFragmentTarget } from "@/lib/on-demand";
 import { openFilePicker } from "@/lib/release-update";
 import type { components } from "@/lib/schema";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
@@ -517,6 +518,9 @@ export function ProductionImport({
     );
     const polling = Boolean(active && active.status !== "review" && !working);
     useEffect(() => {
+        if (!reading.loading) focusFragmentTarget("production-import");
+    }, [reading.loading]);
+    useEffect(() => {
         if (!polling) return;
         const timer = setInterval(() => {
             if (!document.hidden) reload();
@@ -648,7 +652,7 @@ export function ProductionImport({
         </>
     );
     return (
-        <div className="production-import" id="production-import">
+        <div tabIndex={-1} className="production-import" id="production-import">
             {reading.loading && <p role="status">{t("loading")}</p>}
             {reading.error && (
                 <div role="alert">

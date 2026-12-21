@@ -233,6 +233,12 @@ export function PlantWorkspace({
                                     forecastInterval={
                                         currentPlant.forecast_interval_minutes
                                     }
+                                    productionFromFiles={
+                                        configuration !== null &&
+                                        (configuration.measurement_basis ===
+                                            "ac_generation" ||
+                                            currentPlant.market_code === null)
+                                    }
                                     date={forecastDate}
                                     forecast={address.forecast}
                                     show={show}
