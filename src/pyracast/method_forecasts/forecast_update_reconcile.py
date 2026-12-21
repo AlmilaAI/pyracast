@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from django.db import OperationalError, connection, transaction
 from django.db.models import Case, Exists, F, Max, OuterRef, Q, Value, When, Window
 from django.db.models.functions import RowNumber, TruncDate
+from psycopg import sql
 
 from pyracast.accounts.fairness import advance_turn, rotation
 from pyracast.background.lease import claimable
@@ -378,10 +379,9 @@ def _visits(now: datetime, admission: CycleAdmission | None, deadline: float) ->
     # PostgreSQL runs both statements in one implicit transaction, keeping the idle probe
     # to one round trip and the timeout local to the selection.
     statement, params = selection.query.sql_with_params()
+    query = sql.SQL("SET LOCAL statement_timeout = %s; {}").format(sql.SQL(statement)).as_string()
     with connection.cursor() as cursor:
-        cursor.execute(
-            "SET LOCAL statement_timeout = %s; " + statement, (_remaining(deadline), *params)
-        )
+        cursor.execute(query, (_remaining(deadline), *params))
         cursor.nextset()
         rows = [pk for (pk,) in cursor.fetchall()]
     ids = [pk for pk in rows if pk]

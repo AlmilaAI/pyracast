@@ -671,7 +671,9 @@ def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> 
         region = Region.objects.select_for_update().filter(_purgeable(moment), pk=region_id).first()
         if region is None:
             return None
-        plants = list(Plant.objects.select_for_update().filter(region=region).order_by("pk"))
+        plants = list(
+            Plant.objects.select_for_update().filter(region=region).order_by("pk").only("pk")
+        )
         if region.purge_started_at is None:
             region.purge_started_at = moment
             region.purge_plant_ids = [plant.pk for plant in plants]

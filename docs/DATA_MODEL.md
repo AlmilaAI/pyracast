@@ -1190,7 +1190,6 @@ erDiagram
 
 #### `plants_methodissue`
 
-- `forecast_issue_observed_idx`: `INDEX ("plant_id", "id" DESC)`
 - `methodissue_capacity_plant_fk`: `FOREIGN KEY (capacity_id, plant_id) REFERENCES plants_plantcapacity (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissue_configuration_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissue_facts_plant_fk`: `FOREIGN KEY (facts_id, plant_id) REFERENCES plants_plantmethodfacts (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
@@ -1198,6 +1197,7 @@ erDiagram
 - `methodissue_immutable`: `TRIGGER BEFORE UPDATE FOR EACH ROW EXECUTE FUNCTION refuse_methodissue_update()`
 - `methodissue_issued_at_chk`: `CHECK ("issued_at" >= ("slot_at"))`
 - `methodissue_mode_chk`: `CHECK ("mode" IN ('paid', 'free'))`
+- `methodissue_observed_idx`: `INDEX ("plant_id", "id" DESC)`
 - `methodissue_origin_chk`: `CHECK ("origin" IN ('live', 'retrospective', 'shadow'))`
 - `methodissue_payload_chk`: `CHECK ((("configuration_id" IS NOT NULL AND "outage_scenarios" IS NOT NULL AND "payloads" IS NOT NULL AND "status" = 'issued' AND "steps" IS NOT NULL) OR (NOT ("status" = 'issued') AND "outage_scenarios" IS NULL AND "payloads" IS NULL AND "steps" IS NULL)))`
 - `methodissue_reference_chk`: `CHECK ("reference_at" <= ("slot_at"))`
@@ -1211,18 +1211,17 @@ erDiagram
 
 #### `plants_methodissuerefusal`
 
-- `forecast_refusal_observed_idx`: `INDEX ("plant_id", "id" DESC)`
 - `methodissuerefusal_call_fp_chk`: `CHECK ("call_fingerprint"::text ~ '^[0-9a-f]{64}$')`
 - `methodissuerefusal_day_fp_chk`: `CHECK ("day_fingerprint"::text ~ '^[0-9a-f]{64}$')`
 - `methodissuerefusal_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_methodissuerefusal()`
 - `methodissuerefusal_issue_call_day_fp_uniq`: `UNIQUE ("issue_id", "call_fingerprint", "day_fingerprint")`
 - `methodissuerefusal_issue_plant_fk`: `FOREIGN KEY (issue_id, plant_id) REFERENCES plants_methodissue (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissuerefusal_latest_idx`: `INDEX ("plant_id", "issue_id", "recorded_at" DESC)`
+- `methodissuerefusal_obs_idx`: `INDEX ("plant_id", "id" DESC)`
 - `methodissuerefusal_reason_chk`: `CHECK ("reason" IN ('history_start_changed', 'layout_incompatible', 'weather_withdrawn', 'weather_missing', 'inputs_mismatched', 'insufficient_history', 'method_error'))`
 
 #### `plants_methodissueversion`
 
-- `forecast_version_observed_idx`: `INDEX ("plant_id", "id" DESC)`
 - `methodissueversion_call_fp_chk`: `CHECK ("call_fingerprint"::text ~ '^[0-9a-f]{64}$')`
 - `methodissueversion_capacity_plant_fk`: `FOREIGN KEY (capacity_id, plant_id) REFERENCES plants_plantcapacity (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissueversion_committed_at_chk`: `CHECK ("committed_at" >= ("calculated_at"))`
@@ -1232,6 +1231,7 @@ erDiagram
 - `methodissueversion_issue_plant_fk`: `FOREIGN KEY (issue_id, plant_id) REFERENCES plants_methodissue (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `methodissueversion_issue_version_uniq`: `UNIQUE ("issue_id", "version_number")`
 - `methodissueversion_latest_idx`: `INDEX ("plant_id", "issue_id", "version_number" DESC)`
+- `methodissueversion_obs_idx`: `INDEX ("plant_id", "id" DESC)`
 - `methodissueversion_payloads_chk`: `CHECK (jsonb_typeof("payloads") = 'object')`
 - `methodissueversion_reason_chk`: `CHECK ("reason" IN ('outage_record', 'capacity_record'))`
 - `methodissueversion_stages_chk`: `CHECK (("stages" IS NULL OR jsonb_typeof("stages") = 'object'))`

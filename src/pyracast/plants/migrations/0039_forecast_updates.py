@@ -469,15 +469,15 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name="methodissue",
-            index=models.Index(fields=["plant", "-id"], name="forecast_issue_observed_idx"),
+            index=models.Index(fields=["plant", "-id"], name="methodissue_observed_idx"),
         ),
         migrations.AddIndex(
             model_name="methodissueversion",
-            index=models.Index(fields=["plant", "-id"], name="forecast_version_observed_idx"),
+            index=models.Index(fields=["plant", "-id"], name="methodissueversion_obs_idx"),
         ),
         migrations.AddIndex(
             model_name="methodissuerefusal",
-            index=models.Index(fields=["plant", "-id"], name="forecast_refusal_observed_idx"),
+            index=models.Index(fields=["plant", "-id"], name="methodissuerefusal_obs_idx"),
         ),
         migrations.RunPython(mark_existing_forecasts, migrations.RunPython.noop),
     ]

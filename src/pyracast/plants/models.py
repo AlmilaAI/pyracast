@@ -1352,7 +1352,7 @@ class MethodIssue(models.Model):
 
     class Meta:
         indexes = (
-            models.Index(fields=("plant", "-id"), name="forecast_issue_observed_idx"),
+            models.Index(fields=("plant", "-id"), name="methodissue_observed_idx"),
             models.Index(fields=("plant", "reference_at"), name="methodissue_reference_idx"),
         )
         constraints = (
@@ -1464,7 +1464,7 @@ class MethodIssueVersion(models.Model):
 
     class Meta:
         indexes = (
-            models.Index(fields=("plant", "-id"), name="forecast_version_observed_idx"),
+            models.Index(fields=("plant", "-id"), name="methodissueversion_obs_idx"),
             models.Index(
                 fields=("plant", "issue", "-version_number"),
                 name="methodissueversion_latest_idx",
@@ -1525,7 +1525,7 @@ class MethodIssueRefusal(models.Model):
 
     class Meta:
         indexes = (
-            models.Index(fields=("plant", "-id"), name="forecast_refusal_observed_idx"),
+            models.Index(fields=("plant", "-id"), name="methodissuerefusal_obs_idx"),
             models.Index(
                 fields=("plant", "issue", "-recorded_at"),
                 name="methodissuerefusal_latest_idx",

@@ -383,3 +383,41 @@ def test_past_day_keeps_as_issued_until_refusal_settles_then_excludes_refused_ca
         extra_pending_calls=lambda: due_call_keys(rp.plant, now, target_dates=(target,)),
     )[target]
     assert [option.forecast_id for option in dirty_after_settle] == [y.pk]
+
+
+def test_dirty_past_day_with_prior_versions_keeps_coherent_versions_while_new_update_is_pending(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.irradiance import local_day_bounds
+    from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+    from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
+    from pyracast.method_forecasts.forecast_update_scope import due_call_keys
+    from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
+
+    rp, target, x, y = _make_two_candidates(monkeypatch, settings)
+    start, end = local_day_bounds(target, rp.system.region.timezone)
+    t1 = LIVE_SLOT + timedelta(days=5)
+    rp.outage(start, end, recorded_at=t1, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(t1)
+    rp.at(t1)
+    for state in ForecastUpdateState.objects.filter(plant=rp.plant).order_by("pk"):
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    v1_by_issue = {
+        v.issue_id: v.pk for v in MethodIssueVersion.objects.filter(issue_id__in=(x.pk, y.pk))
+    }
+    assert set(v1_by_issue) == {x.pk, y.pk}
+
+    t2 = t1 + timedelta(hours=1)
+    rp.outage(start, end, recorded_at=t2, effect="reduced_capacity", panels_mw=40)
+    rp.plant.refresh_from_db()
+    pending = due_call_keys(rp.plant, t2, target_dates=(target,))
+    assert pending
+    assert all(value == "pending" for value in pending.values())
+    options = issue_options(
+        rp.plant.pk,
+        [target],
+        known_by=t2,
+        today=t2.date(),
+        extra_pending_calls=lambda: pending,
+    )[target]
+    assert {option.forecast_id: option.version_id for option in options} == v1_by_issue
