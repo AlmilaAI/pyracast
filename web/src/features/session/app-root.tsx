@@ -47,6 +47,7 @@ import { discardAbandonedPlantArrival } from "@/features/portfolio/power-unit-me
 import { clearAllPlantDrafts } from "@/features/portfolio/registration-draft-clear";
 import { openProviderLanding } from "@/features/auth/provider-return";
 import { useLanguageHandoff } from "./language-handoff";
+import { ReleaseNotice } from "./release-notice";
 import { SessionLanguage, useSessionLanguage } from "./session-language";
 import { Notice } from "@/ui/ui";
 
@@ -370,7 +371,10 @@ function Screens({
         <>
             {covered && <SessionUnconfirmed />}
             <div hidden={covered} inert={covered}>
-                <LiveRegion>{children}</LiveRegion>
+                <LiveRegion>
+                    <ReleaseNotice />
+                    {children}
+                </LiveRegion>
             </div>
         </>
     );

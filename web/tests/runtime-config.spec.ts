@@ -59,3 +59,15 @@ test("only a production test build can defer the type check to CI", () => {
         else process.env.CI_WEB_TEST_BUILD = original;
     }
 });
+
+test("build and development phases compute a deterministic web build hash", () => {
+    const prodA = config(PHASE_PRODUCTION_BUILD).env?.NEXT_PUBLIC_APP_BUILD;
+    const prodB = config(PHASE_PRODUCTION_BUILD).env?.NEXT_PUBLIC_APP_BUILD;
+    const dev = config(PHASE_DEVELOPMENT_SERVER).env?.NEXT_PUBLIC_APP_BUILD;
+    expect(prodA).toMatch(/^[0-9a-f]{16}$/);
+    expect(prodB).toBe(prodA);
+    expect(dev).toBe(prodA);
+    expect(
+        config(PHASE_PRODUCTION_SERVER).env?.NEXT_PUBLIC_APP_BUILD,
+    ).toBeUndefined();
+});

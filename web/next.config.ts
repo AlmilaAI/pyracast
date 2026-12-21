@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import type { NextConfig } from "next";
 import {
     PHASE_DEVELOPMENT_SERVER,
@@ -6,10 +9,55 @@ import {
 import createNextIntlPlugin from "next-intl/plugin";
 
 const coverageBuild = process.env.PLAYWRIGHT_COVERAGE === "1";
+const shippedFiles = [
+    "package.json",
+    "package-lock.json",
+    "next.config.ts",
+    "tsconfig.json",
+];
+const shippedDirectories = ["src", "messages", "public"];
+
+function collectShippedFiles(root: string, directory: string, files: string[]) {
+    const absolute = path.join(root, directory);
+    if (!existsSync(absolute)) return;
+    const entries = readdirSync(absolute, { withFileTypes: true }).sort(
+        (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+    );
+    for (const entry of entries) {
+        const relative = `${directory}/${entry.name}`;
+        if (entry.isDirectory()) collectShippedFiles(root, relative, files);
+        else if (entry.isFile()) files.push(relative);
+    }
+}
+
+function webRoot(): string {
+    const cwd = path.resolve();
+    return existsSync(path.join(cwd, "next.config.ts"))
+        ? cwd
+        : path.join(cwd, "web");
+}
+
+function appBuildHash(root = webRoot()): string {
+    const files: string[] = [];
+    for (const file of shippedFiles)
+        if (existsSync(path.join(root, file))) files.push(file);
+    for (const directory of shippedDirectories)
+        collectShippedFiles(root, directory, files);
+    const hash = createHash("sha256");
+    for (const file of files) {
+        const content = readFileSync(path.join(root, file));
+        hash.update(`${file}\0${content.length}\0`);
+        hash.update(content);
+    }
+    return hash.digest("hex").slice(0, 16);
+}
 
 const config = (phase: string): NextConfig => ({
     output: "standalone",
     distDir: process.env.NEXT_DIST_DIR ?? ".next",
+    ...(phase === PHASE_PRODUCTION_BUILD || phase === PHASE_DEVELOPMENT_SERVER
+        ? { env: { NEXT_PUBLIC_APP_BUILD: appBuildHash() } }
+        : {}),
     productionBrowserSourceMaps: coverageBuild,
     typescript: {
         ignoreBuildErrors:

@@ -13,6 +13,7 @@ import { ApiError, displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
 import { useApiQuery } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
+import { openFilePicker } from "@/lib/release-update";
 import type { components } from "@/lib/schema";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -725,7 +726,7 @@ export function ProductionImport({
                         type="button"
                         className="button"
                         aria-describedby="import-hint import-requirements"
-                        onClick={() => picker.current?.click()}
+                        onClick={() => openFilePicker(picker.current)}
                     >
                         {t("choose")}
                     </button>
