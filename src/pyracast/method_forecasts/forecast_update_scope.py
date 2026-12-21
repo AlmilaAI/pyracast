@@ -1175,62 +1175,8 @@ def assess_single_call(
     *,
     today_date: date | None = None,
 ) -> DueCall | None:
-    if not plant_is_update_eligible(plant) or (config := plant.current_configuration) is None:
-        return None
-    measurement_basis = config.measurement_basis
-    current_cap = latest_capacity(plant.pk, as_of=now)
-    if current_cap is None:
-        return None
-    current_cap_rows = capacity_rows(current_cap)
-    zone = plant.region.timezone
-    today = now.astimezone(ZoneInfo(zone)).date() if today_date is None else today_date
-
-    call_issues = eligible_call_issues(plant, key, today=today)
-    if not call_issues:
-        return None
-
-    issue_ids = [row.pk for row in call_issues]
-    latest_version_by_issue = _latest_versions_by_issue(plant, issue_ids)
-    refusals_by_issue: dict[int, set[tuple[str, str]]] = defaultdict(set)
-    for issue_id, call_fp, day_fp in MethodIssueRefusal.objects.filter(
-        plant=plant, issue_id__in=issue_ids
-    ).values_list("issue_id", "call_fingerprint", "day_fingerprint"):
-        refusals_by_issue[issue_id].add((call_fp, day_fp))
-
-    earliest_history = min(
-        min(row.facts.history_from, current_cap_rows[0].first_day) for row in call_issues
-    )
-    latest_target = max(row.target_date for row in call_issues)
-    call_start, _ = local_day_bounds(earliest_history, zone)
-    _, call_end = local_day_bounds(max(latest_target, earliest_history), zone)
-    current_incidents = select_incidents(plant.pk, call_start, call_end, now)
-    current_layouts = effective_layouts_series(current_cap_rows)
-    current_facts = effective_facts_series(
-        current_cap_rows, current_incidents, zone, measurement_basis
-    )
-
-    due_item, _refused_item, _retained = _evaluate_call(
-        plant,
-        key,
-        call_issues,
-        now=now,
-        today=today,
-        zone=zone,
-        measurement_basis=measurement_basis,
-        current_cap=current_cap,
-        current_cap_rows=current_cap_rows,
-        current_incidents=current_incidents,
-        current_layouts=current_layouts,
-        current_facts=current_facts,
-        latest_version_by_issue=latest_version_by_issue,
-        refusals_by_issue=refusals_by_issue,
-        cap_rows_cache={current_cap.pk: current_cap_rows},
-        layouts_cache={current_cap.pk: current_layouts},
-        cap_history_cache={},
-        inc_revs_cache={},
-        revision_cache={row.revision_id: row for row in current_incidents},
-    )
-    return due_item
+    assessment = assess_plant_calls(plant, now, today_date=today_date, call_keys=(key,))
+    return next(iter(assessment.due), None)
 
 
 def assess_plant_calls(
@@ -1239,6 +1185,7 @@ def assess_plant_calls(
     *,
     today_date: date | None = None,
     target_dates: Iterable[date] | None = None,
+    call_keys: Sequence[CallKey] | None = None,
 ) -> PlantAssessment:
     if not plant_is_update_eligible(plant) or (config := plant.current_configuration) is None:
         return PlantAssessment((), (), {})
@@ -1251,13 +1198,19 @@ def assess_plant_calls(
     today = now.astimezone(ZoneInfo(zone)).date() if today_date is None else today_date
 
     base_qs = eligible_live_issues(plant, today=today)
-    if target_dates is not None:
+    pairs: list[tuple[datetime, datetime]] | None
+    if call_keys is not None:
+        pairs = [(key.reference_at, key.slot_at) for key in call_keys]
+    elif target_dates is not None:
         wanted = set(target_dates)
         if not wanted:
             return PlantAssessment((), (), {})
         pairs = list(
             base_qs.filter(target_date__in=wanted).values_list("reference_at", "slot_at").distinct()
         )
+    else:
+        pairs = None
+    if pairs is not None:
         if not pairs:
             return PlantAssessment((), (), {})
         pair_filter = Q()
@@ -1270,6 +1223,8 @@ def assess_plant_calls(
         .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")
         .order_by("reference_at", "slot_at", "target_date", "pk")
     )
+    if call_keys is not None:
+        issues = [row for row in issues if call_key_for_issue(row, zone) in call_keys]
     if not issues:
         return PlantAssessment((), (), {})
 
