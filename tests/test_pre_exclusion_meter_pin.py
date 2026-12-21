@@ -280,6 +280,7 @@ def test_incomplete_pin_uses_union_fallback_and_keeps_current_capacity_in_replay
     for row in list(MethodIssue.objects.filter(plant=rp.plant)):
         updated = dict(row.inputs)
         if legacy_mode == "missing_stopped_snapshot":
+            updated.pop("pre_exclusion_snapshot_ids", None)
             updated["meter_snapshot_ids"] = [
                 sid for sid in updated["meter_snapshot_ids"] if sid != stopped_snap_id
             ]
@@ -337,3 +338,101 @@ def test_incomplete_pin_uses_union_fallback_and_keeps_current_capacity_in_replay
     assert worker_fact.dc_mw == pytest.approx(60.0)
     assert len(history_hours(worker_call, HISTORY_DAYS[0])) == 24
     assert len(history_hours(worker_call, HISTORY_DAYS[1])) == 24
+
+
+@pytest.mark.parametrize(
+    ("withdrawals", "with_snapshot"),
+    [("missing", True), ("empty", True), ("pinned", True), ("missing", False), ("empty", False)],
+)
+def test_replay_keeps_recorded_withdrawal_presence(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, withdrawals: str, with_snapshot: bool
+) -> None:
+    from pyracast.metering.periods import withdraw_meter_edition
+    from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
+
+    rp = replay_plant(monkeypatch, settings)
+    rp.register()
+    pins: list[int] = []
+    if with_snapshot:
+        snap = _create_published_meter(rp, HISTORY_DAYS[0], LIVE_SLOT - 2 * HOUR)
+        if withdrawals == "pinned":
+            edition = MeterEdition.objects.get()
+            notice = withdraw_meter_edition(
+                rp.system.admin.pk,
+                edition_id=edition.pk,
+                expected_content_sha256=edition.content_sha256,
+                starts_at=edition.period_start,
+                ends_at=edition.period_start + HOUR,
+                notice_reference="confirmed",
+                notice_sha256="1" * 64,
+                reason="Cancelled",
+                now=LIVE_SLOT - HOUR,
+            )
+            pins.append(notice.pk)
+    rp.morning()
+    row = rp.issue_on(FIRST)
+    assert row.inputs["meter_snapshot_ids"] == ([snap.pk] if with_snapshot else [])
+    if withdrawals == "missing":
+        row.inputs.pop("meter_withdrawal_ids", None)
+    else:
+        row.inputs["meter_withdrawal_ids"] = pins
+    replay = prepare_recorded_issue(row)
+    assert ("meter_withdrawal_ids" in replay.manifest) == (withdrawals != "missing")
+    assert replay.manifest.get("meter_withdrawal_ids") == row.inputs.get("meter_withdrawal_ids")
+    assert recorded_inputs_match(row, replay)
+
+
+@pytest.mark.parametrize("change", ["cancel", "shorten", "reclassify", "empty"])
+def test_worker_restores_only_original_unpublished_hours(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, change: str
+) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.incidents.operations import save_incident
+    from pyracast.method_forecasts.inputs import prepare_recorded_issue
+
+    rp = replay_plant(monkeypatch, settings)
+    rp.register()
+    day = HISTORY_DAYS[-1]
+    start, end = local_day_bounds(day, ZONE)
+    if change != "empty":
+        snapshot = rp.meters(day, kind="realtime_generation", collected_at=LIVE_SLOT - 2 * HOUR)
+    stop = rp.outage(start, end, recorded_at=LIVE_SLOT - HOUR)
+    rp.morning()
+    row = rp.issue_on(FIRST)
+    assert row.inputs["meter_snapshot_ids"] == []
+    assert "meter_withdrawal_ids" not in row.inputs
+    if change == "empty":
+        assert "pre_exclusion_snapshot_ids" not in row.inputs
+        rp.meters(day, kind="realtime_generation", collected_at=LIVE_SLOT + HOUR)
+    else:
+        assert row.inputs["pre_exclusion_snapshot_ids"] == [snapshot.pk]
+    replay = prepare_recorded_issue(row)
+    assert {**replay.manifest, "target_runs": replay.target_runs[FIRST.isoformat()]} == row.inputs
+    assert not history_hours(replay.inputs, day)
+    now = LIVE_SLOT + 2 * HOUR
+    rp.at(now)
+    if change in {"empty", "cancel"}:
+        rp.cancel(stop, now)
+    else:
+        save_incident(
+            Member(rp.system.member),
+            rp.system.tenant.pk,
+            rp.system.region.pk,
+            rp.plant.pk,
+            incident_id=stop.pk,
+            expected_revision=stop.revision,
+            kind=stop.kind,
+            title=stop.title,
+            notes="",
+            starts_at=start,
+            ends_at=start + 12 * HOUR if change == "shorten" else end,
+            effect="plant_stopped" if change == "shorten" else "unknown",
+            stations_out=[],
+            available_dc_mw=None,
+        )
+    reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    deliver_forecast_update(state.pk, bypass_admission=True)
+    assert MethodIssueVersion.objects.filter(issue=row).count() == 1
+    first = {"shorten": 12, "empty": 24}.get(change, 0)
+    assert history_hours(rp.issued_calls[-1], day) == {start + h * HOUR for h in range(first, 24)}

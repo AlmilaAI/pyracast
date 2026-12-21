@@ -53,7 +53,9 @@ per plant for today and the following two days.
   bounding same-day replay meters strictly before local midnight. [Past-day estimates](retrospective-values.md)
   (`origin='retrospective'`) replace atomically when plant records change. Both pin facts, capacity,
   weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
-  and outage revisions known at cutoff. Claims and outage/capacity writers share `lock_incident_plant`.
+  and outage revisions known at cutoff. Unpublished winners hidden by exclusions are pinned separately.
+  Replay preserves withdrawal-list presence and restores stopped hours only with verified coverage.
+  Claims and outage/capacity writers share `lock_incident_plant`.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios (with `"15"` omitted on
   legacy archive rows refused by `pyracast.plants.layout.layout_refusal`, and omitted with `"60"`
   unchanged when building it fails, logged as `method_quarter_payload_failed` for issues or

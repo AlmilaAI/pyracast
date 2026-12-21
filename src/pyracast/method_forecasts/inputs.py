@@ -411,6 +411,9 @@ def prepare(
         }
         elevations[day][name] = row.elevation_m
     location: Site = plant.site
+    snapshot_pins = evidence.snapshot_ids or {
+        row.snapshot.pk for row in rows if row.snapshot is not None
+    }
     manifest: dict[str, object] = {
         "as_of": as_of.isoformat(),
         "site": {
@@ -421,7 +424,7 @@ def prepare(
         "history_sha256": history_digest(inputs.history),
         "weather_ids": [row.id for row in snapshot],
         "meter_sha256": meter_digest(inputs.meter),
-        "meter_snapshot_ids": sorted({row.snapshot.pk for row in rows if row.snapshot is not None}),
+        "meter_snapshot_ids": sorted(snapshot_pins),
         "incident_revision_ids": revision_ids,
         "facts_sha256": facts_digest(inputs.plant.facts_by_date),
         "layout_sha256": layout_digest(canonical_layout_rows(capacity_rows(site.capacity))),
@@ -430,9 +433,12 @@ def prepare(
     }
     if meter_evidence_id_cutoff is not None:
         manifest["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
-    if evidence.snapshot_ids:
-        manifest["meter_snapshot_ids"] = sorted(evidence.snapshot_ids)
-    if evidence.withdrawal_ids:
+    if extra := evidence.unpublished_ids - snapshot_pins:
+        manifest["pre_exclusion_snapshot_ids"] = sorted(extra)
+    write_withdrawals = (
+        bool(evidence.snapshot_ids) if snapshot_ids is None else meter_withdrawal_ids is not None
+    )
+    if write_withdrawals:
         manifest["meter_withdrawal_ids"] = sorted(evidence.withdrawal_ids)
     if meter_policy != MeterHourPolicy.WHOLE_HOURS:
         manifest["meter_policy"] = meter_policy.value
@@ -537,7 +543,8 @@ def recorded_call(row: MethodIssue, *, capacity: PlantCapacity | None = None) ->
             row.configuration.measurement_basis if row.configuration is not None else None,
         ),
         datetime.fromisoformat(stored["as_of"]),
-        pinned_ids(stored["meter_snapshot_ids"]),
+        pinned_ids(stored["meter_snapshot_ids"])
+        + pinned_ids(stored.get("pre_exclusion_snapshot_ids", [])),
         pinned_ids(stored["weather_ids"]),
         _recorded_days(stored["target_days"]) if "target_days" in stored else None,
         datetime.fromisoformat(stored["meter_known_by"]) if "meter_known_by" in stored else None,
@@ -572,7 +579,7 @@ def has_complete_pre_exclusion_meter_pin(row: MethodIssue) -> bool:
         meter_withdrawal_ids=call.meter_withdrawal_ids,
         policy=call.measurement_selection_policy,
     )
-    if not expected.snapshot_ids.issubset(set(call.snapshot_ids)):
+    if not (expected.snapshot_ids | expected.unpublished_ids).issubset(call.snapshot_ids):
         return False
     return (
         not expected.withdrawal_ids

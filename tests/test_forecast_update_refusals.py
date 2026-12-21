@@ -362,6 +362,7 @@ def test_incomplete_meter_pin_falls_back_to_exclusion_union_and_applies_partial_
     stopped_snap_id = snaps[stop_day].pk
     for row in list(MethodIssue.objects.filter(plant=rp.plant)):
         updated = dict(row.inputs)
+        updated.pop("pre_exclusion_snapshot_ids", None)
         updated["meter_snapshot_ids"] = [
             sid for sid in updated["meter_snapshot_ids"] if sid != stopped_snap_id
         ]

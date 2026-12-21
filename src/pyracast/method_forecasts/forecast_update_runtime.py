@@ -507,9 +507,8 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                         ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
                         "weather_inputs_changed",
                     )
-                if "meter_withdrawal_ids" in target_issue.inputs and (
-                    prepared.manifest.get("meter_withdrawal_ids")
-                    != target_issue.inputs.get("meter_withdrawal_ids")
+                if prepared.manifest.get("meter_withdrawal_ids") != target_issue.inputs.get(
+                    "meter_withdrawal_ids"
                 ):
                     raise _PermanentRefusalError(
                         ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
