@@ -38,21 +38,6 @@ class OutageCandidateReject(RevisionInput):
 @extend_schema_serializer(component_name="OutageCandidate")
 class OutageCandidateOutput(serializers.ModelSerializer[OutageCandidate]):
     incident_id = serializers.IntegerField(allow_null=True, read_only=True)
-    meter_sources = serializers.ListField(
-        source="evidence.meter_sources", child=serializers.CharField(), default=list, read_only=True
-    )
-    comparison_start = serializers.DateTimeField(
-        source="evidence.observed_from", allow_null=True, default=None, read_only=True
-    )
-    comparison_end = serializers.DateTimeField(
-        source="evidence.observed_through", allow_null=True, default=None, read_only=True
-    )
-    compared_hours = serializers.FloatField(
-        source="evidence.compared_hours", allow_null=True, default=None, read_only=True
-    )
-    expected_lower_mwh = serializers.FloatField(
-        source="evidence.expected_lower_mwh", allow_null=True, default=None, read_only=True
-    )
 
     class Meta:
         model = OutageCandidate
@@ -71,12 +56,6 @@ class OutageCandidateOutput(serializers.ModelSerializer[OutageCandidate]):
             "severity",
             "evidence_start",
             "evidence_end",
-            "evaluated_at",
-            "meter_sources",
-            "comparison_start",
-            "comparison_end",
-            "compared_hours",
-            "expected_lower_mwh",
             "incident_id",
             "reviewed_at",
             "decision_reason",
@@ -97,7 +76,6 @@ class OutageCandidatePage(serializers.Serializer[dict[str, Any]]):
     results = OutageCandidateOutput(many=True)
     data_status = serializers.ChoiceField(choices=DetectionDataStatus.choices)
     evaluated_at = serializers.DateTimeField(allow_null=True)
-    last_usable_at = serializers.DateTimeField(allow_null=True)
     processed_through = serializers.DateField(allow_null=True)
 
 
@@ -117,7 +95,13 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
         status = detection_status(plant)
         page = cast(list[OutageCandidate], self.paginate_queryset(_review_order(plant)))
         response = self.get_paginated_response(OutageCandidateOutput(page, many=True).data)
-        response.data.update(status)
+        response.data.update(
+            {
+                "data_status": status["data_status"],
+                "evaluated_at": status["evaluated_at"],
+                "processed_through": status["processed_through"],
+            }
+        )
         return response
 
 
