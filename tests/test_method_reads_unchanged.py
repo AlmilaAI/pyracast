@@ -484,26 +484,70 @@ def test_forecast_email_composition_detects_forbidden_imports_and_model_referenc
     assert not _forecast_email_import_violations(Path("preparation.py"), allowed)
 
 
+def _customer_forecast_choice_violations(relative: Path, tree: ast.AST) -> set[str]:
+    choice_module = "plants.issue_choice"
+    forbidden = {choice_module, "forecasts.selection"}
+    allowed_choice = {f"{choice_module}.Chosen", f"{choice_module}.current_forward_days"}
+    package = ("pyracast", "notifications", *relative.parts[:-1])
+    violations: set[str] = set()
+    for node in ast.walk(tree):
+        direct_choice_import = False
+        if isinstance(node, ast.Import):
+            imports = {alias.name.removeprefix("pyracast.") for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else ()
+            if node.module is not None:
+                base = (*base, node.module)
+            module = ".".join(base)
+            imports = {
+                name.removeprefix("pyracast.")
+                for name in (module, *(f"{module}.{alias.name}" for alias in node.names))
+                if name
+            }
+            direct_choice_import = module == f"pyracast.{choice_module}"
+        else:
+            continue
+        matched = {
+            name
+            for name in imports
+            if any(name == mod or name.startswith(f"{mod}.") for mod in forbidden)
+        }
+        if direct_choice_import:
+            matched -= {choice_module, *allowed_choice}
+        violations.update(matched)
+    return violations
+
+
 def test_notifications_do_not_use_the_customer_forecast_choice() -> None:
     notifications = Path(__file__).resolve().parents[1] / "src" / "pyracast" / "notifications"
-    choice_module = "plants.issue_choice"
-    allowed_choice = {f"{choice_module}.Chosen", f"{choice_module}.current_forward_days"}
     for source in notifications.rglob("*.py"):
-        tree = ast.parse(source.read_bytes(), filename=str(source))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                names = {alias.name.removeprefix("pyracast.") for alias in node.names}
-                assert not (names & {choice_module, "forecasts.selection"}), (source, names)
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                module = node.module.removeprefix("pyracast.")
-                assert module != "forecasts.selection", source
-                if module == choice_module:
-                    imported = {f"{module}.{alias.name}" for alias in node.names}
-                    assert imported <= allowed_choice, (source, imported)
-                else:
-                    assert choice_module not in {
-                        f"{module}.{alias.name}" for alias in node.names
-                    }, source
+        relative = source.relative_to(notifications)
+        violations = _customer_forecast_choice_violations(
+            relative, ast.parse(source.read_bytes(), filename=str(relative))
+        )
+        assert not violations, (relative, violations)
+
+
+def test_notifications_choice_guard_rejects_package_selection_and_other_choice_imports() -> None:
+    for path, source in (
+        (Path("jobs.py"), "from pyracast.forecasts import selection"),
+        (Path("issue_mail_status.py"), "from pyracast.forecasts import selection"),
+        (Path("jobs.py"), "from ..forecasts import selection"),
+        (Path("jobs.py"), "from pyracast.forecasts.selection import select_forecast"),
+        (Path("jobs.py"), "import pyracast.forecasts.selection"),
+        (Path("jobs.py"), "from pyracast.plants import issue_choice"),
+        (Path("jobs.py"), "from ..plants import issue_choice"),
+        (Path("jobs.py"), "from pyracast.plants.issue_choice import chosen_days"),
+        (Path("jobs.py"), "from ..plants.issue_choice import chosen_days"),
+        (Path("jobs.py"), "import pyracast.plants.issue_choice"),
+    ):
+        assert _customer_forecast_choice_violations(path, ast.parse(source)), (path, source)
+
+    for source in (
+        "from pyracast.plants.issue_choice import Chosen, current_forward_days",
+        "from ..plants.issue_choice import Chosen, current_forward_days",
+    ):
+        assert not _customer_forecast_choice_violations(Path("reminder_slot.py"), ast.parse(source))
 
 
 def test_only_the_day_forecast_read_uses_the_past_estimate_selector() -> None:

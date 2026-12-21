@@ -1,3 +1,4 @@
+import time as stdlib_time
 from base64 import b64decode
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +22,7 @@ from psycopg.errors import CheckViolation
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
+from pyracast.accounts.operations import remove_workspace_member
 from pyracast.background.deadlines import HEARTBEAT_LAG
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
@@ -38,15 +40,17 @@ from pyracast.method_forecasts.forecast_update_scope import FORECAST_UPDATE_MAX_
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.notifications import jobs, preparation
 from pyracast.notifications.jobs import LEASE_DURATION, process_notification
-from pyracast.notifications.mail import render_message
+from pyracast.notifications.mail import message_id, render_message
 from pyracast.notifications.models import (
     NotificationDelivery,
+    NotificationDeliveryError,
     NotificationDeliveryStatus,
     PreparedMessageKind,
     ReminderSchedule,
 )
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.preparation import compose, prepare_delivery
+from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import wait_cutoff
@@ -64,6 +68,7 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     MethodIssueVersion,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     PlantMethodFacts,
 )
@@ -91,7 +96,9 @@ from tests.support.method_issues import (
     VERSION,
     capacity_of,
     enrol_capacity,
+    enroll,
 )
+from tests.support.notification_groups import member as workspace_member
 from tests.support.notification_transmission import BACKEND, OpeningBackend
 from tests.support.notifications import (
     SLOT,
@@ -182,14 +189,19 @@ def _commit_version(
     committed_at: datetime,
     version_number: int = 1,
     reason: IssueVersionReason = IssueVersionReason.CAPACITY_RECORD,
+    capacity: PlantCapacity | None = None,
     incident_revision_ids: list[int] | None = None,
     inputs: dict[str, Any] | None = None,
+    limit_mw: float | None = None,
 ) -> MethodIssueVersion:
     payloads, steps = _scaled_payloads(row, factor)
+    if limit_mw is not None:
+        for res_payload in payloads.values():
+            res_payload["limit_mw"] = limit_mw
     return MethodIssueVersion.objects.create(
         issue=row,
         plant_id=row.plant_id,
-        capacity=row.capacity,
+        capacity=row.capacity if capacity is None else capacity,
         version_number=version_number,
         call_fingerprint=f"{version_number:064x}",
         day_fingerprint=f"{version_number + 100:064x}",
@@ -341,13 +353,70 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
         issued_days(plant.pk, TODAY, TOMORROW, known_by=SLOT, slot_until=SLOT)
     assert len(issued_queries) == 1
 
-    # Commit a newer version on the older issue AND a version on the newer issue.
+    # Commit a newer version on the older issue AND a capacity + partial-loss version on the newer
+    # issue whose assumed state and forecast basis visibly differ from the original issue.
     # Even if older_tomorrow has a newer committed_at, newer_tomorrow still wins.
     _commit_version(older_tomorrow, factor=2.0, committed_at=SLOT - timedelta(seconds=5))
-    tomorrow_ver = _commit_version(
-        newer_tomorrow, factor=1.25, committed_at=SLOT - timedelta(minutes=1)
+    revised_cap = enrol_capacity(
+        plant,
+        system.admin,
+        SLOT - timedelta(minutes=3),
+        (Row(1, HISTORY_FROM, 80, 115.0, 28),),
     )
-    today_ver = _commit_version(today_issue, factor=1.1, committed_at=SLOT - timedelta(minutes=1))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=2))
+    loss = save_incident(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="inverter",
+        title="Partial inverter reduction",
+        notes="",
+        starts_at=local_day_bounds(TODAY, zone)[0],
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=90.0,
+    )
+    loss_rev_id = loss.revisions.get().pk
+    assert newer_tomorrow.configuration is not None
+    revised_facts_digest = facts_digest(
+        dated_facts_in_service(
+            capacity_rows(revised_cap),
+            partial_outages(pinned_incidents(plant.pk, [loss_rev_id])),
+            zone,
+            newer_tomorrow.configuration.measurement_basis,
+        )
+    )
+    tomorrow_ver = _commit_version(
+        newer_tomorrow,
+        factor=1.25,
+        committed_at=SLOT - timedelta(minutes=1),
+        reason=IssueVersionReason.OUTAGE_RECORD,
+        capacity=revised_cap,
+        incident_revision_ids=[loss_rev_id],
+        inputs={
+            **deepcopy(newer_tomorrow.inputs),
+            "incident_revision_ids": [loss_rev_id],
+            "facts_sha256": revised_facts_digest,
+        },
+        limit_mw=80.0,
+    )
+    today_ver = _commit_version(
+        today_issue,
+        factor=1.1,
+        committed_at=SLOT - timedelta(minutes=1),
+        reason=IssueVersionReason.OUTAGE_RECORD,
+        capacity=revised_cap,
+        incident_revision_ids=[loss_rev_id],
+        inputs={
+            **deepcopy(today_issue.inputs),
+            "incident_revision_ids": [loss_rev_id],
+            "facts_sha256": revised_facts_digest,
+        },
+        limit_mw=80.0,
+    )
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
 
     with CaptureQueriesContext(connection) as versioned_queries:
         versioned_map = current_forward_days(
@@ -363,20 +432,65 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
     assert versioned_tomorrow.version.pk == tomorrow_ver.pk
     assert versioned_today.version.pk == today_ver.pk
 
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    client = Client()
+    client.force_login(system.member)
+    api_url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/"
+    )
+    api_tomorrow = client.get(
+        api_url, {"date": TOMORROW.isoformat(), "resolution_minutes": "60"}
+    ).json()
+    api_today = client.get(api_url, {"date": TODAY.isoformat(), "resolution_minutes": "60"}).json()
+    assert api_tomorrow["result"]["energy_mwh"] == pytest.approx(175.0)
+    assert api_today["result"]["energy_mwh"] == pytest.approx(121.0)
+    assert api_tomorrow["assumed_state"]["panels_mwp"] == pytest.approx(90.0)
+    assert api_tomorrow["assumed_state"]["whole_plant"] is False
+    assert api_tomorrow["forecast_basis"]["limit_mw"] == pytest.approx(80.0)
+
     assert process_notification(delivery.pk, SLOT)
     (message,) = mail.outbox
     assert isinstance(message, EmailMultiAlternatives)
     ((html, _),) = message.alternatives
+    assert isinstance(html, str)
     # 70 * 2h * 1.25 = 175.00 MWh (not 140.00); 55 * 2h * 1.1 = 121.00 MWh (not 110.00)
+    # Revised assumptions & basis come from the committed version: 90 MWp partial, 80 MW limit
+    # (not original 130.48 MWp whole plant or 100 MW limit).
     assert "175.00 MWh" in str(message.body)
     assert "121.00 MWh" in str(message.body)
     assert "140.00" not in str(message.body)
-    assert "175.00" in str(html)
-    assert "121.00" in str(html)
+    assert "90 MWp" in str(message.body)
+    assert "Grid export limit: 80 MW" in str(message.body)
+    assert "whole plant in service" not in str(message.body)
+    assert "Grid export limit: 100 MW" not in str(message.body)
+    assert "175.00" in html
+    assert "121.00" in html
+    assert "90\xa0MWp" in html
+    assert "80\xa0MW" in html
+    assert "whole plant in service" not in html
+    assert "100\xa0MW" not in html
     rows = _workbook_rows(message)
-    flat_numbers = [cell for row in rows for cell in row if isinstance(cell, int | float)]
-    assert 175.0 in flat_numbers
-    assert 121.0 in flat_numbers
+    sheet_text = " ".join(str(cell) for row in rows for cell in row if cell is not None)
+    assert "90\xa0MWp" in sheet_text
+    assert "Grid export limit: 80\xa0MW" in sheet_text
+    assert "whole plant in service" not in sheet_text
+    assert "Grid export limit: 100\xa0MW" not in sheet_text
+    for expected_day, api_payload in ((TODAY, api_today), (TOMORROW, api_tomorrow)):
+        day_marker = datetime.combine(expected_day, time.min)
+        summary_idx, block_idx = [
+            idx for idx, row in enumerate(rows) if row and row[0] == day_marker
+        ]
+        assert rows[summary_idx][2] == pytest.approx(api_payload["result"]["energy_mwh"])
+        header_idx = next(
+            idx for idx in range(block_idx, len(rows)) if rows[idx] and rows[idx][0] == "From"
+        )
+        expected_hours = [
+            item["energy_mwh"] for item in api_payload["result"]["intervals"] if item["energy_mwh"]
+        ]
+        wb_hours = [
+            rows[idx][2] for idx in range(header_idx + 1, header_idx + 1 + len(expected_hours))
+        ]
+        assert wb_hours == [pytest.approx(val) for val in expected_hours]
     _assert_no_confidential_words(message)
 
     delivery.refresh_from_db()
@@ -585,12 +699,63 @@ def test_wait_releases_on_commit_or_revert_and_prepared_retry_waits_without_exte
     reconcile_forecast_updates(commit2_at)
     for st in ForecastUpdateState.objects.filter(plant=rp.plant):
         deliver_forecast_update(st.pk, bypass_admission=True)
-    assert process_notification(delivery_id, commit2_at + timedelta(seconds=5))
+    send_v2_at = commit2_at + timedelta(seconds=5)
+    rp.at(send_v2_at)
+    assert process_notification(delivery_id, send_v2_at)
     delivery.refresh_from_db()
     assert delivery.status == NotificationDeliveryStatus.SENT
     assert delivery.attempts == 2
     assert delivery.method_issue_version_id != first_ver_id
-    assert len(OpeningBackend.sent) == 1
+    (wire_v2,) = OpeningBackend.sent
+    assert isinstance(wire_v2, EmailMultiAlternatives)
+    ((v2_html, _),) = wire_v2.alternatives
+    assert isinstance(v2_html, str)
+    client = Client()
+    client.force_login(rp.system.member)
+    v2_api = client.get(
+        f"/api/tenants/{rp.system.tenant.pk}/regions/{rp.system.region.pk}"
+        f"/plants/{rp.plant.pk}/forecast/",
+        {"date": (today_day + DAY).isoformat(), "resolution_minutes": "60"},
+    ).json()
+    expected_v2_total = v2_api["result"]["daylight"]["energy_mwh"]
+    assert v2_api["assumed_state"]["panels_mwp"] == pytest.approx(40.0)
+    assert v2_api["assumed_state"]["whole_plant"] is False
+    assert f"{expected_v2_total:.2f} MWh" in str(wire_v2.body)
+    assert "40 MWp" in str(wire_v2.body)
+    assert "50 MWp" not in str(wire_v2.body)
+    assert "60 MWp" not in str(wire_v2.body)
+    assert f"{expected_v2_total:.2f}" in v2_html
+    assert "40\xa0MWp" in v2_html
+    assert "50\xa0MWp" not in v2_html
+    v2_rows = _workbook_rows(wire_v2)
+    v2_sheet_text = " ".join(str(cell) for row in v2_rows for cell in row if cell is not None)
+    assert "40\xa0MWp" in v2_sheet_text
+    assert "50\xa0MWp" not in v2_sheet_text
+    v2_marker = datetime.combine(today_day + DAY, time.min)
+    v2_summary_idx, v2_block_idx = [
+        idx for idx, row in enumerate(v2_rows) if row and row[0] == v2_marker
+    ]
+    assert v2_rows[v2_summary_idx][2] == pytest.approx(expected_v2_total)
+    v2_header_idx = next(
+        idx
+        for idx in range(v2_block_idx, len(v2_rows))
+        if v2_rows[idx] and v2_rows[idx][0] == "From"
+    )
+    api_by_start = {
+        datetime.fromisoformat(item["start"]).astimezone(ISTANBUL).replace(tzinfo=None): item[
+            "energy_mwh"
+        ]
+        for item in v2_api["result"]["intervals"]
+    }
+    wb_checked = 0
+    for idx in range(v2_header_idx + 1, len(v2_rows)):
+        if not v2_rows[idx] or not isinstance(v2_rows[idx][0], datetime):
+            break
+        start_local = cast(datetime, v2_rows[idx][0])
+        assert v2_rows[idx][2] == pytest.approx(api_by_start[start_local])
+        wb_checked += 1
+    assert wb_checked > 0
+    assert any(v2_rows[idx][2] for idx in range(v2_header_idx + 1, v2_header_idx + 1 + wb_checked))
 
 
 # ---------------------------------------------------------------------------
@@ -688,6 +853,8 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
     nowait_checked = Event()
     real_prepare_delivery = prepare_delivery
 
+    refund_snapshot: dict[str, Any] = {}
+
     def paused_prepare_delivery(delivery: NotificationDelivery, now: datetime) -> None:
         in_prepare.set()
         assert nowait_checked.wait(timeout=10)
@@ -700,13 +867,32 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
         try:
             assert in_prepare.wait(timeout=10)
             deliver_forecast_update(ahead_state.pk, bypass_admission=True)
+            after_nowait = ForecastUpdateState.objects.get(pk=ahead_state.pk)
+            refund_snapshot.update(
+                status=after_nowait.status,
+                attempts=after_nowait.attempts,
+                lease_token=after_nowait.lease_token,
+                lease_expires_at=after_nowait.lease_expires_at,
+                last_error=after_nowait.last_error,
+                versions_count=MethodIssueVersion.objects.filter(plant=rp.plant).count(),
+            )
         finally:
             connections.close_all()
             nowait_checked.set()
 
     committed_during_open: list[int] = []
+    pre_smtp_1: dict[str, Any] = {}
 
     def commit_while_smtp_opens() -> None:
+        pre = NotificationDelivery.objects.get(pk=delivery_id)
+        pre_smtp_1.update(
+            prepared_at=pre.prepared_at,
+            transmit_started_at=pre.transmit_started_at,
+            method_issue_version_id=pre.method_issue_version_id,
+            tomorrow_update_status=pre.tomorrow_update_status,
+            message_id=message_id(pre),
+            body=pre.prepared_message["body"] if pre.prepared_message else "",
+        )
         # Advance clock so committed_at <= _mark_transmit's clock.now()
         commit_at = deadline + timedelta(seconds=2)
         rp.at(commit_at)
@@ -727,7 +913,21 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
         assert process_notification(delivery_id, deadline)
         fut.result(timeout=15)
 
-    # Confirm the NOWAIT attempt was refunded (still succeeded on attempt 1 overall, zero errors).
+    # Confirm the NOWAIT attempt was refunded before the second publication ran.
+    assert refund_snapshot == {
+        "status": ForecastUpdateStatus.PENDING,
+        "attempts": 0,
+        "lease_token": None,
+        "lease_expires_at": None,
+        "last_error": "",
+        "versions_count": 0,
+    }
+    assert pre_smtp_1["prepared_at"] is not None
+    assert pre_smtp_1["transmit_started_at"] is None
+    assert pre_smtp_1["method_issue_version_id"] is None
+    assert pre_smtp_1["tomorrow_update_status"] == "updating"
+    assert "Updating" in pre_smtp_1["body"]
+
     assert len(committed_during_open) == 1
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert delivery.status == NotificationDeliveryStatus.SENT
@@ -737,8 +937,13 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
     assert isinstance(wire_msg, EmailMultiAlternatives)
     assert "Updating" not in str(wire_msg.body)
     assert delivery.prepared_message is not None
+    assert str(wire_msg.subject) == delivery.prepared_message["subject"]
     assert str(wire_msg.body) == delivery.prepared_message["body"]
+    assert str(wire_msg.body) != pre_smtp_1["body"]
+    ((wire_html, _),) = wire_msg.alternatives
+    assert wire_html == delivery.prepared_message["html"]
     assert wire_msg.attachments[0][1] == b64decode(delivery.prepared_message["attachment_base64"])
+    assert wire_msg.extra_headers["Message-ID"] == pre_smtp_1["message_id"] == message_id(delivery)
 
     # (b) Overlay-only full stop committed while backend.open() pauses -> _mark_transmit replaces
     # wire message and records new tomorrow_overlay_revision_ids with version unchanged.
@@ -761,8 +966,18 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
     monkeypatch.setattr(jobs, "prepare_delivery", real_prepare_delivery)
     clock[0] = 0.0
     stop_revs: list[int] = []
+    pre_smtp_2: dict[str, Any] = {}
 
     def add_full_stop_during_open() -> None:
+        pre2 = NotificationDelivery.objects.get(pk=delivery2.pk)
+        pre_smtp_2.update(
+            prepared_at=pre2.prepared_at,
+            transmit_started_at=pre2.transmit_started_at,
+            tomorrow_overlay_revision_ids=list(pre2.tomorrow_overlay_revision_ids or []),
+            method_issue_version_id=pre2.method_issue_version_id,
+            message_id=message_id(pre2),
+            body=pre2.prepared_message["body"] if pre2.prepared_message else "",
+        )
         stop_at = slot2 + timedelta(seconds=2)
         clock[0] = 3.0
         stop = rp.outage(
@@ -775,12 +990,28 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
 
     OpeningBackend.action = add_full_stop_during_open
     assert process_notification(delivery2.pk, slot2)
+    assert pre_smtp_2["prepared_at"] is not None
+    assert pre_smtp_2["transmit_started_at"] is None
+    assert pre_smtp_2["tomorrow_overlay_revision_ids"] == []
+    assert pre_smtp_2["method_issue_version_id"] == committed_during_open[0]
+    assert "Includes the recorded full outage." not in pre_smtp_2["body"]
+
     delivery2.refresh_from_db()
     assert delivery2.status == NotificationDeliveryStatus.SENT
     assert delivery2.tomorrow_overlay_revision_ids == stop_revs
     assert delivery2.method_issue_version_id == committed_during_open[0]
+    assert delivery2.prepared_message is not None
     (wire_msg2,) = OpeningBackend.sent
+    assert isinstance(wire_msg2, EmailMultiAlternatives)
     assert "Includes the recorded full outage." in str(wire_msg2.body)
+    assert str(wire_msg2.subject) == delivery2.prepared_message["subject"]
+    assert str(wire_msg2.body) == delivery2.prepared_message["body"]
+    ((wire_html2, _),) = wire_msg2.alternatives
+    assert wire_html2 == delivery2.prepared_message["html"]
+    assert wire_msg2.attachments[0][1] == b64decode(delivery2.prepared_message["attachment_base64"])
+    assert (
+        wire_msg2.extra_headers["Message-ID"] == pre_smtp_2["message_id"] == message_id(delivery2)
+    )
 
 
 def test_mark_transmit_rebuild_error_rolls_back_cleanly_without_setting_marker(
@@ -1057,22 +1288,57 @@ def test_post_marker_immutability_uncertainty_plant_3_and_db_figure_identity_gua
     assert not process_notification(delivery.pk, SLOT + timedelta(minutes=1))
     assert OpeningBackend.sent == []
 
-    # (b) Zero recipients (disabled schedule) sends zero emails even with versions present.
+    # (b) Valid enabled schedule whose effective recipients are removed via a supported transition
+    # records no_recipients and transmits zero emails even with a current version on that plant.
     other_plant = sibling_plant(system)
-    configure_reminders(
+    Region.objects.filter(pk=other_plant.region_id).update(approved_at=SLOT - 2 * DAY)
+    other_plant.refresh_from_db()
+    other_facts = enroll(
+        system,
+        other_plant,
+        monkeypatch,
+        at=MORNING - 2 * DAY,
+        rows=(Row(1, HISTORY_FROM, 100, 130.48, 28),),
+        with_feed=False,
+    )
+    other_issue = _pin_inputs(issue(other_facts, TOMORROW, MORNING, 65), zone)
+    _commit_version(other_issue, factor=1.15, committed_at=SLOT - timedelta(minutes=1))
+    removed_user = workspace_member(system, "removed-recipient@example.com")
+    other_schedule = configure_reminders(
         WorkspaceMember(system.member),
         system.tenant.pk,
         other_plant.region_id,
         expected_member_set=member_set(system.tenant.pk),
-        enabled=False,
-        recipients=[],
-        times=["10:00"],
+        enabled=True,
+        recipients=[removed_user.email],
+        times=["10:00", "11:00"],
         language="en",
         now=SLOT - HOUR,
     )
-    other_ids = enqueue_due(SLOT)
-    assert not NotificationDelivery.objects.filter(schedule__region=other_plant.region).exists()
-    assert not [pk for pk in other_ids if pk != delivery.pk]
+    # Enqueue 10:00 slot while recipient is still active, then remove the member before processing.
+    other_pending_ids = enqueue_due(SLOT)
+    other_pending = NotificationDelivery.objects.get(
+        pk__in=other_pending_ids, schedule=other_schedule, scheduled_for=SLOT
+    )
+    assert other_pending.status == NotificationDeliveryStatus.PENDING
+    remove_workspace_member(WorkspaceMember(system.member), system.tenant.pk, removed_user.pk)
+    other_schedule.refresh_from_db()
+    assert other_schedule.enabled is True
+    assert effective_recipients(other_schedule) == []
+    assert not process_notification(other_pending.pk, SLOT)
+    other_pending.refresh_from_db()
+    assert other_pending.status == NotificationDeliveryStatus.SKIPPED
+    assert other_pending.last_error == NotificationDeliveryError.NO_RECIPIENTS
+    # Enqueuing a new slot (11:00) on the still-enabled schedule also records SKIPPED/no_recipients.
+    other_next_slot = SLOT + HOUR
+    other_next_ids = enqueue_due(other_next_slot)
+    other_skipped = NotificationDelivery.objects.get(
+        pk__in=other_next_ids, schedule=other_schedule, scheduled_for=other_next_slot
+    )
+    assert other_skipped.status == NotificationDeliveryStatus.SKIPPED
+    assert other_skipped.last_error == NotificationDeliveryError.NO_RECIPIENTS
+    assert not process_notification(other_skipped.pk, other_next_slot)
+    assert OpeningBackend.sent == []
 
     # (c) DB guards refuse mismatched version/issue/plant/day/overlay/status writes with 23514.
     other_facts = enroll_reminder(
@@ -1506,20 +1772,31 @@ def test_reverse_lock_order_prepare_blocks_behind_version_commit_and_delivers_ne
     _pin_inputs(issue(facts, TODAY, MORNING - DAY, 55), zone)
     tomorrow_issue = _pin_inputs(issue(facts, TOMORROW, MORNING, 70), zone)
 
+    real_monotonic = stdlib_time.monotonic
     clock = [0.0]
     monkeypatch.setattr(
         "pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: clock[0])
     )
     region_locked = Event()
+    reader_ready = Event()
     claim_done = Event()
     release_writer = Event()
     committed_ids: list[int] = []
+    writer_pid: list[int] = []
+    reader_pid: list[int] = []
+    blocked_by_writer: list[bool] = []
 
     real_prepare = jobs._prepare
 
     def trigger_writer_then_prepare(claim: Any, job_clock: Any) -> Any:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_backend_pid()")
+            pid_row = cursor.fetchone()
+            assert pid_row is not None
+            reader_pid.append(int(pid_row[0]))
         claim_done.set()
         assert region_locked.wait(timeout=10)
+        reader_ready.set()
         return real_prepare(claim, job_clock)
 
     monkeypatch.setattr(jobs, "_prepare", trigger_writer_then_prepare)
@@ -1529,9 +1806,13 @@ def test_reverse_lock_order_prepare_blocks_behind_version_commit_and_delivers_ne
         try:
             assert claim_done.wait(timeout=10)
             with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_backend_pid()")
+                    pid_row = cursor.fetchone()
+                    assert pid_row is not None
+                    writer_pid.append(int(pid_row[0]))
                 Region.objects.select_for_update().get(pk=system.region.pk)
                 region_locked.set()
-                # Hold Region lock briefly while _prepare queues behind it, then commit version.
                 assert release_writer.wait(timeout=10)
                 ver = _commit_version(
                     tomorrow_issue, factor=1.4, committed_at=SLOT + timedelta(seconds=1)
@@ -1539,33 +1820,39 @@ def test_reverse_lock_order_prepare_blocks_behind_version_commit_and_delivers_ne
                 committed_ids.append(ver.pk)
                 clock[0] = 2.0
         finally:
+            region_locked.set()
             connections.close_all()
 
     def release_when_blocked() -> None:
         close_old_connections()
         try:
-            assert region_locked.wait(timeout=10)
-            # Wait until a second backend is waiting on Region lock (or timeout safely).
-            deadline = timezone.now() + timedelta(seconds=5)
-            while timezone.now() < deadline:
+            assert reader_ready.wait(timeout=10)
+            deadline = real_monotonic() + 5.0
+            while real_monotonic() < deadline:
                 with connection.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'tuple'"
-                        " OR wait_event = 'transactionid'"
-                    )
+                    cursor.execute("SELECT pg_blocking_pids(%s)", [reader_pid[0]])
                     row = cursor.fetchone()
-                    if row and row[0] > 0:
+                    if row and row[0] and writer_pid[0] in row[0]:
+                        blocked_by_writer.append(True)
                         break
+                stdlib_time.sleep(0.01)
         finally:
-            connections.close_all()
             release_writer.set()
+            connections.close_all()
 
     with ThreadPoolExecutor(2) as pool:
         f_writer = pool.submit(hold_region_and_commit)
         f_release = pool.submit(release_when_blocked)
-        assert process_notification(delivery.pk, SLOT)
+        try:
+            assert process_notification(delivery.pk, SLOT)
+        finally:
+            claim_done.set()
+            reader_ready.set()
+            release_writer.set()
         f_writer.result(timeout=15)
         f_release.result(timeout=15)
+
+    assert blocked_by_writer == [True]
 
     delivery.refresh_from_db()
     assert delivery.status == NotificationDeliveryStatus.SENT
@@ -1787,6 +2074,7 @@ def test_suspended_plant_and_other_year_timestamp_format_in_failed_note(
     plant.region.refresh_from_db()
 
     # Suspended plant never waits and shows "failed" with full year timestamp!
+    assert preparation.defer_for_morning_forecast(delivery, SLOT) is False
     prepared = compose(delivery, SLOT, plant=plant)
     assert prepared.tomorrow_update_status == "failed"
     day_tomorrow = cast(list[dict[str, Any]], prepared.context["days"])[1]
@@ -1840,6 +2128,7 @@ def test_competing_duplicate_workers_send_at_most_once_with_committed_version(
 @pytest.mark.parametrize("dst_day", [date(2026, 3, 29), date(2026, 10, 25)], ids=["spring", "fall"])
 def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
     dst_day: date,
 ) -> None:
     system, plant, delivery, facts = method_email
@@ -1943,8 +2232,8 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
         status="issued",
         origin=MethodIssueOrigin.LIVE,
         payloads={
-            "60": {**base_payload, "resolution_minutes": 60, "intervals": hourly_rows},
-            "15": {**base_payload, "resolution_minutes": 15, "intervals": quarters},
+            "60": {**deepcopy(base_payload), "resolution_minutes": 60, "intervals": hourly_rows},
+            "15": {**deepcopy(base_payload), "resolution_minutes": 15, "intervals": quarters},
         },
         outage_scenarios={"60": None, "15": None},
         steps=steps,
@@ -1960,6 +2249,16 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
         },
     )
     ver = _commit_version(dst_issue, factor=1.25, committed_at=slot_at - timedelta(minutes=1))
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    monkeypatch.setattr(timezone, "now", lambda: slot_at)
+    client = Client()
+    client.force_login(system.member)
+    api_url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/"
+    )
+    api_15 = client.get(api_url, {"date": dst_day.isoformat(), "resolution_minutes": "15"}).json()
+    api_60 = client.get(api_url, {"date": dst_day.isoformat(), "resolution_minutes": "60"}).json()
+
     dst_delivery = _enqueue_slot(delivery.schedule, slot_at)
     assert process_notification(dst_delivery.pk, slot_at)
     dst_delivery.refresh_from_db()
@@ -1967,24 +2266,61 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
     assert dst_delivery.tomorrow_served_minutes == 15
     (msg,) = mail.outbox
     assert isinstance(msg, EmailMultiAlternatives)
-    # 100.0 * 1.25 = 125.00 MWh total; quarter values sum to 62.500 per daylight hour!
-    assert "125.00 MWh" in str(msg.body)
+    ((html, _),) = msg.alternatives
+    assert isinstance(html, str)
+    # 2 daylight hours at 40 MW * 1.25 = 100.00 MWh total (50 MWh/daylight hour, 12.5 MWh/quarter).
+    assert api_15["result"]["energy_mwh"] == pytest.approx(100.0)
+    assert api_15["result"]["daylight"]["energy_mwh"] == pytest.approx(100.0)
+    assert api_60["result"]["energy_mwh"] == pytest.approx(100.0)
+    assert api_60["result"]["daylight"]["energy_mwh"] == pytest.approx(100.0)
+    assert len(api_60["result"]["intervals"]) == hours_count
+    assert len(api_15["result"]["intervals"]) == hours_count * 4
+    assert [row["energy_mwh"] for row in api_60["result"]["intervals"] if row["energy_mwh"]] == [
+        pytest.approx(50.0),
+        pytest.approx(50.0),
+    ]
+    assert [row["energy_mwh"] for row in api_15["result"]["intervals"] if row["energy_mwh"]] == [
+        pytest.approx(12.5)
+    ] * 8
+    assert "100.00 MWh" in str(msg.body)
+    assert "125.00" not in str(msg.body)
+    assert "100.00" in html
+    assert "125.00" not in html
     assert "Hourly and 15-minute values are in the attached Excel file." in str(msg.body)
     rows = _workbook_rows(msg)
-    assert any(row[0] == "15-minute values" for row in rows)
+    day_marker = datetime.combine(dst_day, time.min)
+    day_row_indices = [idx for idx, row in enumerate(rows) if row and row[0] == day_marker]
+    assert len(day_row_indices) == 3
+    summary_idx, hourly_block_idx, quarter_block_idx = day_row_indices
+    assert rows[summary_idx][2] == pytest.approx(100.0)
+    hourly_header = next(
+        idx for idx in range(hourly_block_idx, len(rows)) if rows[idx] and rows[idx][0] == "From"
+    )
+    hourly_values: list[object] = []
+    for idx in range(hourly_header + 1, len(rows)):
+        if not rows[idx] or not isinstance(rows[idx][0], datetime):
+            break
+        hourly_values.append(rows[idx][2])
+    assert hourly_values == [pytest.approx(50.0), pytest.approx(50.0)]
+    assert any(row and row[0] == "15-minute values" for row in rows[:quarter_block_idx])
+    quarter_header = next(
+        idx for idx in range(quarter_block_idx, len(rows)) if rows[idx] and rows[idx][0] == "From"
+    )
+    quarter_values: list[object] = []
+    for idx in range(quarter_header + 1, len(rows)):
+        if not rows[idx] or not isinstance(rows[idx][0], datetime):
+            break
+        quarter_values.append(rows[idx][2])
+    assert quarter_values == [pytest.approx(12.5)] * 8
 
 
 def test_forecast_update_state_classification_and_database_errors(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from django.db import OperationalError
-
     from pyracast.notifications.forecast_updates import (
         forecast_update_statuses,
         forecast_update_waiting,
-        safe_forecast_update_statuses,
-        safe_forecast_update_waiting,
     )
     from pyracast.plants.issue_choice import Chosen
 
@@ -2038,8 +2374,9 @@ def test_forecast_update_state_classification_and_database_errors(
         due_since=SLOT - timedelta(minutes=2),
     )
 
-    # Active RUNNING lease waits inside the window and reports "updating" at deadline.
+    # Active RUNNING lease waits inside the window, stops at deadline, and reports "updating".
     assert forecast_update_waiting(delivery, plant, days, SLOT) is True
+    assert forecast_update_waiting(delivery, plant, days, delivery.preparation_deadline) is False
     assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "updating"}
 
     # RETRY before deadline waits; RETRY at/after deadline stops waiting; both report "failed".
@@ -2074,16 +2411,6 @@ def test_forecast_update_state_classification_and_database_errors(
     assert forecast_update_waiting(delivery, plant, days, SLOT) is False
     assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "failed"}
 
-    # Database errors propagate instead of being swallowed as non-DB reader faults.
-    def db_down(*args: object, **kwargs: object) -> object:
-        raise OperationalError("database unavailable")
-
-    monkeypatch.setattr(forecast_update_scope, "assess_plant_calls", db_down)
-    with pytest.raises(OperationalError):
-        safe_forecast_update_waiting(delivery, plant, days, SLOT)
-    with pytest.raises(OperationalError):
-        safe_forecast_update_statuses(delivery, plant, days, SLOT)
-
 
 def test_overlay_signature_and_equivalence_edge_cases(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
@@ -2092,7 +2419,7 @@ def test_overlay_signature_and_equivalence_edge_cases(
     from pyracast.incidents.evidence import IncidentEvidence
     from pyracast.incidents.models import OutageEffect
     from pyracast.notifications.preparation import (
-        _day_matches_live,
+        _day_identity_matches,
         _frozen_resolution_minutes,
         _overlay_matches,
         delivery_matches_live,
@@ -2207,8 +2534,7 @@ def test_overlay_signature_and_equivalence_edge_cases(
 
     # Served-minutes mismatch (stored 15 when live payload only serves 60) -> mismatch.
     assert (
-        _day_matches_live(
-            plant_id=plant.pk,
+        _day_identity_matches(
             live_issue=tomorrow_issue,
             live_version=None,
             live_status="",
@@ -2217,18 +2543,33 @@ def test_overlay_signature_and_equivalence_edge_cases(
             stored_overlay_ids=[stop_rev_id],
             stored_served_minutes=15,
             stored_status="",
-            now=SLOT,
         )
         is False
     )
 
-    # Damaged payloads in _day_matches_live and delivery_matches_live trigger rebuild cleanly.
+    # Matching tomorrow with a newly committed today version still fails delivery_matches_live.
+    today_issue = _pin_inputs(issue(facts, TODAY, MORNING - DAY, 55), zone)
+    _commit_version(today_issue, factor=1.1, committed_at=SLOT - timedelta(minutes=1))
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    plant.refresh_from_db()
+    delivery.forecast_kind = PreparedMessageKind.CURRENT
+    delivery.method_issue = tomorrow_issue
+    delivery.tomorrow_overlay_revision_ids = [stop_rev_id]
+    delivery.tomorrow_served_minutes = 60
+    delivery.today_issue = today_issue
+    delivery.today_issue_version = None
+    delivery.today_overlay_revision_ids = [stop_rev_id]
+    delivery.today_served_minutes = 60
+    assert delivery_matches_live(delivery, plant, SLOT) is False
+
+    # Damaged payloads in _day_identity_matches and delivery_matches_live trigger rebuild cleanly.
     broken_payloads: dict[str, object] = {"bad": {}}
+    MethodIssueVersion.objects.filter(issue=today_issue).delete()
     stored_again(tomorrow_issue, payloads=broken_payloads)
+    stored_again(today_issue, payloads=broken_payloads)
     tomorrow_issue.refresh_from_db()
     assert (
-        _day_matches_live(
-            plant_id=plant.pk,
+        _day_identity_matches(
             live_issue=tomorrow_issue,
             live_version=None,
             live_status="",
@@ -2237,7 +2578,6 @@ def test_overlay_signature_and_equivalence_edge_cases(
             stored_overlay_ids=[stop_rev_id],
             stored_served_minutes=60,
             stored_status="",
-            now=SLOT,
         )
         is False
     )
@@ -2402,3 +2742,322 @@ def test_update_status_line_without_timestamp_and_preview_update_warning(
     )
     assert "The scheduled forecast update is still pending." in stdout.getvalue()
     assert len(mail.outbox) == 1
+
+
+def test_recoverable_postgresql_update_read_errors_preserve_figures_and_contracts(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from django.db import InterfaceError
+
+    from pyracast.notifications.forecast_updates import (
+        FORECAST_UPDATE_CHECK_FAILED,
+        FORECAST_UPDATE_STATUS_FAILED,
+        safe_forecast_update_statuses,
+        safe_forecast_update_waiting,
+    )
+    from pyracast.notifications.models import PreparedMessageFormat
+    from pyracast.plants.issue_choice import Chosen
+
+    system, plant, delivery, facts = method_email
+    zone = system.region.timezone
+    enrol_capacity(plant, system.admin, MORNING - 2 * DAY, (Row(1, HISTORY_FROM, 100, 130.48, 28),))
+    _pin_inputs(issue(facts, TODAY, MORNING - DAY, 55), zone)
+    tomorrow_issue = _pin_inputs(issue(facts, TOMORROW, MORNING, 70), zone)
+
+    # (a) Recoverable PostgreSQL error on ForecastUpdateState inside claim/prepare/transmit
+    # rolls back only the nested savepoint and mails figures, workbook and failed note.
+    def fail_update_state_sql(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        if "plants_forecastupdatestate" in sql:
+            return execute("SELECT 1 / 0", None, False, context)
+        return execute(sql, params, many, context)
+
+    caplog.clear()
+    with connection.execute_wrapper(fail_update_state_sql):
+        assert process_notification(delivery.pk, SLOT)
+
+    delivery.refresh_from_db()
+    assert delivery.status == NotificationDeliveryStatus.SENT
+    assert delivery.forecast_kind == PreparedMessageKind.CURRENT
+    assert delivery.prepared_message is not None
+    assert delivery.prepared_message["format"] == PreparedMessageFormat.XLSX
+    assert delivery.tomorrow_update_status == "failed"
+    assert delivery.today_update_status == "failed"
+    assert FORECAST_UPDATE_CHECK_FAILED in caplog.text
+    assert FORECAST_UPDATE_STATUS_FAILED in caplog.text
+    (msg_a,) = mail.outbox
+    assert isinstance(msg_a, EmailMultiAlternatives)
+    assert msg_a.attachments
+    assert "140.00 MWh" in str(msg_a.body)
+    assert "110.00 MWh" in str(msg_a.body)
+    assert "Could not update. Showing the forecast as of 08:40." in str(msg_a.body)
+
+    # (b) Recoverable PostgreSQL error on readiness-only published_days lookup (dirty plant)
+    # skips only the update wait and still mails figures and workbook, not the plain notice.
+    mail.outbox.clear()
+    caplog.clear()
+    Plant.objects.filter(pk=plant.pk).update(
+        forecast_updates_dirty_since=SLOT - timedelta(minutes=2)
+    )
+    slot_b = SLOT + timedelta(minutes=20)
+    delivery_b = _enqueue_slot(delivery.schedule, slot_b)
+    method_issue_reads = [0]
+
+    def fail_first_readiness_issue_read(
+        execute: Any, sql: str, params: Any, many: bool, context: Any
+    ) -> Any:
+        if "plants_methodissue" in sql and method_issue_reads[0] == 0:
+            method_issue_reads[0] += 1
+            return execute("SELECT 1 / 0", None, False, context)
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(fail_first_readiness_issue_read):
+        assert process_notification(delivery_b.pk, slot_b)
+
+    delivery_b.refresh_from_db()
+    assert delivery_b.status == NotificationDeliveryStatus.SENT
+    assert delivery_b.forecast_kind == PreparedMessageKind.CURRENT
+    assert delivery_b.prepared_message is not None
+    assert delivery_b.prepared_message["format"] == PreparedMessageFormat.XLSX
+    assert FORECAST_UPDATE_CHECK_FAILED in caplog.text
+    (msg_b,) = mail.outbox
+    assert isinstance(msg_b, EmailMultiAlternatives)
+    assert msg_b.attachments
+    assert "140.00 MWh" in str(msg_b.body)
+
+    # (c) Existing method-wait failure path stays: SQL error in method_waiting yields plain notice.
+    mail.outbox.clear()
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    slot_c = SLOT + timedelta(minutes=40)
+    delivery_c = _enqueue_slot(delivery.schedule, slot_c)
+
+    def fail_method_slot_job_sql(
+        execute: Any, sql: str, params: Any, many: bool, context: Any
+    ) -> Any:
+        if "method_forecasts_methodslotjob" in sql:
+            return execute("SELECT 1 / 0", None, False, context)
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(fail_method_slot_job_sql):
+        assert process_notification(delivery_c.pk, slot_c)
+
+    delivery_c.refresh_from_db()
+    assert delivery_c.status == NotificationDeliveryStatus.SENT
+    assert delivery_c.forecast_kind == PreparedMessageKind.UNAVAILABLE
+    assert delivery_c.prepared_message is not None
+    assert delivery_c.prepared_message["format"] == PreparedMessageFormat.PLAIN
+    (msg_c,) = mail.outbox
+    assert not msg_c.attachments
+
+    # (d) Errors that leave the connection/transaction unusable still propagate.
+    plant.refresh_from_db()
+    days = {TOMORROW: Chosen(tomorrow_issue, None)}
+
+    def raise_interface_error(*args: object, **kwargs: object) -> object:
+        raise InterfaceError("connection already closed")
+
+    monkeypatch.setattr(forecast_update_scope, "assess_plant_calls", raise_interface_error)
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=SLOT)
+    plant.refresh_from_db()
+    with pytest.raises(InterfaceError):
+        safe_forecast_update_waiting(delivery_c, plant, days, slot_c)
+    with pytest.raises(InterfaceError):
+        safe_forecast_update_statuses(delivery_c, plant, days, slot_c)
+
+
+def test_deliver_notification_actor_samples_clock_after_preflight_before_transmission(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    opening_backend: None,
+) -> None:
+    from pyracast.notifications import runtime
+    from pyracast.notifications.outbox import claim_and_send_one_urgent_mail
+
+    system, plant, delivery, facts = method_email
+    zone = system.region.timezone
+    enrol_capacity(plant, system.admin, MORNING - 2 * DAY, (Row(1, HISTORY_FROM, 100, 130.48, 28),))
+    _pin_inputs(issue(facts, TODAY, MORNING - DAY, 55), zone)
+    tomorrow_issue = _pin_inputs(issue(facts, TOMORROW, MORNING, 70), zone)
+
+    actor_now = [SLOT]
+    mono = [0.0]
+    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _tz=None: actor_now[0]))
+    monkeypatch.setattr(
+        "pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: mono[0])
+    )
+
+    def slow_preflight(now: datetime, eligible: Any) -> bool:
+        result = claim_and_send_one_urgent_mail(now, eligible)
+        # Simulate preflight taking 2 seconds without sleeping.
+        actor_now[0] = SLOT + timedelta(seconds=2)
+        return result
+
+    monkeypatch.setattr(runtime, "claim_and_send_one_urgent_mail", slow_preflight)
+    committed_ids: list[int] = []
+
+    def commit_during_open() -> None:
+        # Advance monotonic clock by 1s inside process_notification:
+        # post-preflight clock is SLOT + 3s >= committed_at (SLOT + 2.5s),
+        # while stale entry clock would only reach SLOT + 1s < committed_at.
+        mono[0] = 1.0
+        ver = _commit_version(
+            tomorrow_issue, factor=1.5, committed_at=SLOT + timedelta(milliseconds=2500)
+        )
+        committed_ids.append(ver.pk)
+
+    OpeningBackend.action = commit_during_open
+    runtime.deliver_notification(delivery.pk)
+
+    delivery.refresh_from_db()
+    assert delivery.status == NotificationDeliveryStatus.SENT
+    assert delivery.method_issue_version_id == committed_ids[0]
+    (wire_msg,) = OpeningBackend.sent
+    assert "210.00 MWh" in str(wire_msg.body)
+
+
+def test_db_guard_rejects_bare_retrospective_wrong_day_and_schedule_or_slot_rewrites(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+) -> None:
+    from tests.support.meter_periods import legacy_staging
+
+    system, plant, delivery, facts = method_email
+    zone = system.region.timezone
+    enrol_capacity(plant, system.admin, MORNING - 2 * DAY, (Row(1, HISTORY_FROM, 100, 130.48, 28),))
+    today_issue = _pin_inputs(issue(facts, TODAY, MORNING - DAY, 55), zone)
+    tomorrow_issue = _pin_inputs(issue(facts, TOMORROW, MORNING, 70), zone)
+    wrong_day_issue = issue(facts, TOMORROW + DAY, MORNING, 50)
+    retro_tomorrow = issue(
+        facts,
+        TOMORROW,
+        MORNING + timedelta(minutes=2),
+        50,
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        cutoff_at=MORNING + timedelta(minutes=2),
+    )
+    retro_today = issue(
+        facts,
+        TODAY,
+        MORNING - DAY + timedelta(minutes=2),
+        50,
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        cutoff_at=MORNING - DAY + timedelta(minutes=2),
+    )
+
+    bare_cases: list[dict[str, Any]] = [
+        {"method_issue": retro_tomorrow},
+        {"today_issue": retro_today},
+        {"method_issue": wrong_day_issue},
+        {"today_issue": tomorrow_issue},
+    ]
+    for idx, overrides in enumerate(bare_cases, start=1):
+        with pytest.raises(IntegrityError) as raised, transaction.atomic():
+            NotificationDelivery.objects.create(
+                schedule=delivery.schedule,
+                scheduled_for=SLOT + timedelta(minutes=idx),
+                available_at=SLOT + timedelta(minutes=idx),
+                preparation_deadline=SLOT + timedelta(minutes=idx + 15),
+                region_revision=delivery.region_revision,
+                **overrides,
+            )
+        assert isinstance(raised.value.__cause__, CheckViolation), overrides
+        assert raised.value.__cause__.sqlstate == "23514"
+
+    # Rewriting only scheduled_for or schedule_id on a linked row cannot bypass validation via D3.
+    linked = NotificationDelivery.objects.create(
+        schedule=delivery.schedule,
+        scheduled_for=SLOT + timedelta(minutes=20),
+        available_at=SLOT + timedelta(minutes=20),
+        preparation_deadline=SLOT + timedelta(minutes=35),
+        region_revision=delivery.region_revision,
+        method_issue=tomorrow_issue,
+        today_issue=today_issue,
+    )
+    with pytest.raises(IntegrityError) as shifted_day, transaction.atomic():
+        NotificationDelivery.objects.filter(pk=linked.pk).update(scheduled_for=SLOT + DAY)
+    assert isinstance(shifted_day.value.__cause__, CheckViolation)
+    assert shifted_day.value.__cause__.sqlstate == "23514"
+
+    other_plant = sibling_plant(system)
+    other_schedule = configure_reminders(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        other_plant.region_id,
+        expected_member_set=member_set(system.tenant.pk),
+        enabled=False,
+        recipients=[],
+        times=["10:00"],
+        language="en",
+        now=SLOT - HOUR,
+    )
+    with pytest.raises(IntegrityError) as moved_schedule, transaction.atomic():
+        NotificationDelivery.objects.filter(pk=linked.pk).update(schedule=other_schedule)
+    assert isinstance(moved_schedule.value.__cause__, CheckViolation)
+    assert moved_schedule.value.__cause__.sqlstate == "23514"
+
+    # A genuinely pre-existing retrospective link still allows unrelated status writes via D3.
+    with legacy_staging(
+        ("notifications_notificationdelivery", "notificationdelivery_figure_identity_guard")
+    ):
+        legacy_row = NotificationDelivery.objects.create(
+            schedule=delivery.schedule,
+            scheduled_for=SLOT + timedelta(minutes=30),
+            available_at=SLOT + timedelta(minutes=30),
+            preparation_deadline=SLOT + timedelta(minutes=45),
+            region_revision=delivery.region_revision,
+            method_issue=retro_tomorrow,
+        )
+    NotificationDelivery.objects.filter(pk=legacy_row.pk).update(
+        status=NotificationDeliveryStatus.CANCELLED
+    )
+    legacy_row.refresh_from_db()
+    assert legacy_row.status == NotificationDeliveryStatus.CANCELLED
+    assert legacy_row.method_issue_id == retro_tomorrow.pk
+
+
+def test_replacement_render_failure_keeps_original_frozen_issue_and_prepared_at(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    opening_backend: None,
+) -> None:
+    from pyracast.notifications.models import PreparedMessageFormat
+
+    system, plant, delivery, facts = method_email
+    zone = system.region.timezone
+    enrol_capacity(plant, system.admin, MORNING - 2 * DAY, (Row(1, HISTORY_FROM, 100, 130.48, 28),))
+    _pin_inputs(issue(facts, TODAY, MORNING - DAY, 55), zone)
+    issue_a = _pin_inputs(issue(facts, TOMORROW, MORNING, 70), zone)
+
+    # Attempt 1 prepares issue A at SLOT and fails SMTP -> RETRY with frozen A at SLOT.
+    def refuse_once(_msg: EmailMessage) -> None:
+        raise NotSentError("Temporary 451")
+
+    OpeningBackend.reply = refuse_once
+    assert not process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == NotificationDeliveryStatus.RETRY
+    assert delivery.method_issue_id == issue_a.pk
+    original_prepared_at = delivery.prepared_at
+    assert original_prepared_at is not None
+
+    # Newer live issue B supersedes A before attempt 2; render_message faults during replacement.
+    retry_at = max(delivery.available_at, SLOT + timedelta(minutes=2))
+    issue_b = _pin_inputs(issue(facts, TOMORROW, SLOT + timedelta(minutes=1), 90), zone)
+    assert issue_b.pk != issue_a.pk
+
+    def fail_render(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("Replacement rendering fault")
+
+    monkeypatch.setattr(preparation, "render_message", fail_render)
+    OpeningBackend.reply = None
+    assert process_notification(delivery.pk, retry_at)
+
+    delivery.refresh_from_db()
+    assert delivery.status == NotificationDeliveryStatus.SENT
+    assert delivery.forecast_kind == PreparedMessageKind.UNAVAILABLE
+    assert delivery.prepared_message is not None
+    assert delivery.prepared_message["format"] == PreparedMessageFormat.PLAIN
+    # Plain fallback keeps the original frozen issue A and original prepared_at, never B.
+    assert delivery.method_issue_id == issue_a.pk
+    assert delivery.prepared_at == original_prepared_at
+    assert delivery.today_issue_id is None
