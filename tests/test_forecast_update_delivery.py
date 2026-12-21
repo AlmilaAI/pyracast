@@ -5,12 +5,15 @@ from threading import Event
 from typing import Any
 
 import pytest
+from django.contrib import admin
 from django.core import mail
 from django.core.mail import EmailMessage
-from django.db import DatabaseError, connections
-from django.utils import timezone
+from django.db import DatabaseError, connection, connections
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone, translation
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.background.clock import Clock
@@ -18,7 +21,14 @@ from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue_basis
 from pyracast.notifications import jobs, update_assessment
 from pyracast.notifications.jobs import process_notification
-from pyracast.notifications.models import NotificationDelivery as Delivery
+from pyracast.notifications.models import (
+    NotificationDelivery as Delivery,
+)
+from pyracast.notifications.models import (
+    NotificationSettings,
+    ReminderSchedule,
+)
+from pyracast.notifications.overview import reminder_overview
 from pyracast.notifications.preparation import ProductionDays, precompute_production
 from pyracast.notifications.presentation import (
     ReportInterval,
@@ -26,20 +36,37 @@ from pyracast.notifications.presentation import (
     figure,
     hourly_decimal_values,
 )
+from pyracast.notifications.recipients import (
+    delivery_addresses,
+    delivery_recipient_count,
+    recipient_key,
+)
 from pyracast.notifications.rendering import ForecastMail, render_forecast_bodies
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.update_delivery import regular_slot_coverage, window_for
+from pyracast.orchestration import restore_hold
 from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.display_units import display_units_for
-from pyracast.plants.models import IssueVersionReason, MethodIssueVersion, PlantMethodFacts
+from pyracast.plants.models import (
+    IssueVersionReason,
+    MethodIssueVersion,
+    PlantConfiguration,
+    PlantMethodFacts,
+)
 from pyracast.plants.plan_source import MarketGate, gate_cutoff, gate_window
+from pyracast.platform_admin.records import NotificationDeliveryAdmin
+from pyracast.regions import operations as region_operations
+from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.review import set_review_status
+from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
 from tests.support.method_email import HOUR, TOMORROW, enroll_reminder, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_groups import group, member
 from tests.support.notification_transmission import OpeningBackend, replying
-from tests.support.notifications import SLOT, configured, save_forecast_schedule
+from tests.support.notifications import SLOT, configured, confirmed_save, save_forecast_schedule
 from tests.support.trash_boundaries import _race_before_region_lock
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -628,3 +655,532 @@ def test_a_stop_across_the_repeated_hour_shows_both_offsets_in_each_body(
     for body in (rendered["body"], rendered["html"]):
         assert body.index("02:00 (UTC+2)") < body.index("02:00 (UTC+1)")
         assert body.count("0.000") == 2
+
+
+def _configure(
+    system: System,
+    addresses: list[str],
+    *,
+    times: tuple[str, ...] = ("10:00",),
+    include: bool = False,
+    enabled: bool = True,
+    now: datetime = NOW,
+) -> ReminderSchedule:
+    return confirmed_save(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        enabled=enabled,
+        recipients=addresses,
+        include_workspace_members=include,
+        hide_recipients=True,
+        times=list(times),
+        language="en",
+        now=now,
+    )
+
+
+def _enroll_moved_facts(
+    system: System, facts: PlantMethodFacts, *, at: datetime
+) -> PlantMethodFacts:
+    assert facts.plant.current_configuration_id is not None
+    PlantConfiguration.objects.filter(pk=facts.plant.current_configuration_id).update(
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+    )
+    return PlantMethodFacts.objects.create(
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        plant=facts.plant,
+        revision=facts.revision + 1,
+        altitude_m=facts.altitude_m,
+        history_from=facts.history_from,
+        recorded_at=at,
+        actor=system.admin,
+        reason="Moved location",
+    )
+
+
+def _move_and_reapprove(
+    system: System,
+    facts: PlantMethodFacts,
+    *,
+    at: datetime,
+    reapprove: bool,
+) -> PlantMethodFacts:
+    system.region.refresh_from_db()
+    region_operations.correct_location(
+        Platform(system.admin),
+        system.region.pk,
+        expected_revision=system.region.revision,
+        latitude=38.5,
+        longitude=35.5,
+        reason="Moved",
+    )
+    system.region.refresh_from_db()
+    if not reapprove:
+        return facts
+    set_review_status(system.region, RegionStatus.APPROVED, now=at)
+    system.region.refresh_from_db()
+    return _enroll_moved_facts(system, facts, at=at)
+
+
+@pytest.mark.parametrize("reapprove", [False, True])
+@pytest.mark.parametrize("phase", ["claim", "transmit"])
+def test_location_edit_and_reapproval_before_regular_send_skip_old_update_promptly(
+    site: tuple[System, PlantMethodFacts],
+    reapprove: bool,
+    phase: str,
+) -> None:
+    system, facts = site
+    row = _pending(facts)
+
+    def revoke_authority() -> None:
+        _move_and_reapprove(system, facts, at=EDIT + 2 * MINUTE, reapprove=reapprove)
+
+    if phase == "claim":
+        revoke_authority()
+        assert not process_notification(row.pk, DUE)
+    else:
+        with replying(lambda _: None) as sent:
+            OpeningBackend.action = revoke_authority
+            try:
+                assert not process_notification(row.pk, DUE)
+            finally:
+                OpeningBackend.action = None
+            assert sent == []
+    row.refresh_from_db()
+    assert (row.status, row.last_error, row.update_decision_reason) == (
+        "skipped",
+        "schedule_or_authority_changed",
+        "",
+    )
+    assert delivery_health(DUE + 10 * MINUTE).counts["overdue_notifications"] == 0
+    assert (
+        delivery_health(gate_cutoff(MarketGate.SALE, TOMORROW) + MINUTE).counts[
+            "missed_notifications"
+        ]
+        == 0
+    )
+
+
+@pytest.mark.parametrize("old_state", ["open", "skipped", "open_unchanged_new"])
+def test_reapproval_after_new_regular_send_skips_old_revision_and_allows_new_update(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    old_state: str,
+) -> None:
+    system, facts = site
+    old_row = _pending(facts)
+    if old_state == "skipped":
+        _move_and_reapprove(system, facts, at=EDIT + 2 * MINUTE, reapprove=False)
+        assert not process_notification(old_row.pk, DUE)
+        old_row.refresh_from_db()
+        assert (old_row.status, old_row.last_error) == ("skipped", "schedule_or_authority_changed")
+        reapproved_at = DUE + MINUTE
+        set_review_status(system.region, RegionStatus.APPROVED, now=reapproved_at)
+        system.region.refresh_from_db()
+        new_facts = _enroll_moved_facts(system, facts, at=reapproved_at)
+        second_slot = SLOT + HOUR
+    else:
+        reapproved_at = EDIT + 2 * MINUTE
+        new_facts = _move_and_reapprove(system, facts, at=reapproved_at, reapprove=True)
+        second_slot = SLOT + 30 * MINUTE
+
+    _configure(
+        system,
+        ["alerts@example.com"],
+        times=("10:00", "11:00" if old_state == "skipped" else "10:30"),
+        now=reapproved_at,
+    )
+    issue(new_facts, TOMORROW, second_slot - 2 * MINUTE, 50)
+    monkeypatch.setattr(timezone, "now", lambda: second_slot)
+    regular_ids = [
+        pk
+        for pk in enqueue_due(second_slot)
+        if Delivery.objects.filter(pk=pk, gate="", region_revision=2).exists()
+    ]
+    assert len(regular_ids) == 1
+    assert process_notification(regular_ids[0], second_slot)
+
+    change_at = second_slot + 5 * MINUTE
+    if old_state != "open_unchanged_new":
+        issue(new_facts, TOMORROW, change_at, 35)
+    monkeypatch.setattr(timezone, "now", lambda: change_at)
+    enqueue_due(change_at)
+
+    old_row.refresh_from_db()
+    assert (old_row.status, old_row.last_error, old_row.update_decision_reason) == (
+        "skipped",
+        "schedule_or_authority_changed",
+        "",
+    )
+    rev2_rows = list(Delivery.objects.filter(gate="sale", region_revision=2))
+    if old_state == "open_unchanged_new":
+        assert rev2_rows == []
+    else:
+        assert len(rev2_rows) == 1
+        new_row = rev2_rows[0]
+        assert new_row.predecessor_id == regular_ids[0]
+        assert process_notification(new_row.pk, new_row.scheduled_for)
+        assert "70.00 MWh" in str(mail.outbox[-1].body)
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "suspended_deferred",
+        "suspended_transmit",
+        "disabled_settings",
+        "disabled_claim",
+        "disabled_transmit",
+    ],
+)
+def test_suspension_and_schedule_switch_off_skip_update_promptly(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    cause: str,
+) -> None:
+    system, facts = site
+    if cause == "suspended_deferred":
+        _configure(system, ["alerts@example.com"], times=("10:00", "11:00"), now=NOW)
+        row = _pending(facts)
+        assert row.update_decision_reason == "deferred_for_regular_slot"
+        decide_review(system.admin, system.region.pk, ReviewDecision.SUSPEND, reason="Paused")
+        assert not process_notification(row.pk, SLOT + HOUR)
+        row.refresh_from_db()
+        assert (row.status, row.last_error, row.update_decision_reason) == (
+            "skipped",
+            "schedule_or_authority_changed",
+            "",
+        )
+        return
+
+    row = _pending(facts)
+    if cause == "disabled_settings":
+        _configure(system, ["alerts@example.com"], enabled=False, now=EDIT + MINUTE)
+        row.refresh_from_db()
+        assert (row.status, row.last_error) == ("cancelled", "cancelled_by_settings_change")
+        return
+
+    if cause == "suspended_transmit":
+
+        def suspend_and_edit() -> None:
+            decide_review(system.admin, system.region.pk, ReviewDecision.SUSPEND, reason="Paused")
+            issue(facts, TOMORROW, DUE, 30)
+
+        with replying(lambda _: None) as sent:
+            OpeningBackend.action = suspend_and_edit
+            try:
+                assert not process_notification(row.pk, DUE)
+            finally:
+                OpeningBackend.action = None
+            assert sent == []
+        row.refresh_from_db()
+        assert (row.status, row.last_error, row.update_decision_reason) == (
+            "skipped",
+            "schedule_or_authority_changed",
+            "",
+        )
+        return
+
+    if cause == "disabled_claim":
+        ReminderSchedule.objects.filter(pk=row.schedule_id).update(enabled=False)
+        monkeypatch.setattr(jobs, "current_assessment_key", lambda *args, **kwargs: None)
+        assert not process_notification(row.pk, DUE)
+        row.refresh_from_db()
+        assert (row.status, row.last_error, row.update_decision_reason) == (
+            "skipped",
+            "cancelled_by_settings_change",
+            "",
+        )
+        return
+
+    with replying(lambda _: None) as sent:
+
+        def disable_before_marker() -> None:
+            ReminderSchedule.objects.filter(pk=row.schedule_id).update(enabled=False)
+            monkeypatch.setattr(jobs, "current_assessment_key", lambda *args, **kwargs: None)
+
+        OpeningBackend.action = disable_before_marker
+        try:
+            assert not process_notification(row.pk, DUE)
+        finally:
+            OpeningBackend.action = None
+        assert sent == []
+    row.refresh_from_db()
+    assert (row.status, row.last_error, row.update_decision_reason) == (
+        "skipped",
+        "cancelled_by_settings_change",
+        "",
+    )
+
+
+@pytest.mark.parametrize("phase", ["claim", "transmit"])
+def test_missing_assessment_under_lock_keeps_deferral_when_authority_holds(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
+    _, facts = site
+    row = _pending(facts)
+    if phase == "claim":
+        monkeypatch.setattr(jobs, "current_assessment_key", lambda *args, **kwargs: None)
+        assert not process_notification(row.pk, DUE)
+        row.refresh_from_db()
+        assert (row.status, row.last_error) == ("pending", "")
+    else:
+        with replying(lambda _: None) as sent:
+            OpeningBackend.action = lambda: monkeypatch.setattr(
+                jobs, "current_assessment_key", lambda *args, **kwargs: None
+            )
+            try:
+                assert not process_notification(row.pk, DUE)
+            finally:
+                OpeningBackend.action = None
+            assert sent == []
+        row.refresh_from_db()
+        assert (row.status, row.last_error) == ("retry", "")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "removed_before_park",
+        "revoked_then_rejoined_before_park",
+        "emptied_before_park",
+        "over_limit_before_park",
+    ],
+)
+def test_parking_on_covering_send_intersects_schedule_and_keeps_revocations(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    system, facts = site
+    remaining = member(system, "remaining@example.com")
+    external = member(system, "external@example.com")
+    _configure(
+        system,
+        [],
+        times=("10:00", "11:00"),
+        include=True,
+        now=NOW,
+    )
+    row = _pending(facts)
+    second_slot = SLOT + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: second_slot)
+    regular_ids = [
+        pk for pk in enqueue_due(second_slot) if Delivery.objects.filter(pk=pk, gate="").exists()
+    ]
+    assert len(regular_ids) == 2
+    second_regular_id = max(regular_ids)
+    assert process_notification(second_regular_id, second_slot)
+
+    park_at = second_slot + MINUTE
+    if case == "removed_before_park":
+        _configure(
+            system,
+            [remaining.email],
+            times=("10:00", "11:00"),
+            include=False,
+            now=park_at,
+        )
+    elif case == "revoked_then_rejoined_before_park":
+        remove_workspace_member(Member(system.member), system.tenant.pk, external.pk)
+        Membership.objects.create(tenant=system.tenant, user=external)
+    elif case == "emptied_before_park":
+        _configure(
+            system,
+            ["other@example.com"],
+            times=("10:00", "11:00"),
+            include=False,
+            now=park_at,
+        )
+    else:
+        NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 1})
+
+    monkeypatch.setattr(timezone, "now", lambda: park_at)
+    enqueue_due(park_at)
+    row.refresh_from_db()
+
+    if case == "emptied_before_park":
+        assert (row.status, row.last_error) == ("skipped", "no_recipients")
+        assert delivery_addresses(row) == []
+        return
+    if case == "over_limit_before_park":
+        assert (row.status, row.last_error) == ("skipped", "recipient_limit_exceeded")
+        assert delivery_addresses(row) == []
+        return
+
+    assert row.predecessor_id == second_regular_id
+    assert delivery_addresses(row) == [remaining.email]
+    if case == "revoked_then_rejoined_before_park":
+        assert row.recipient_rows.filter(key=recipient_key(external.email), revoked=True).exists()
+
+    reopen_at = park_at + 4 * MINUTE
+    issue(facts, TOMORROW, reopen_at, 30)
+    monkeypatch.setattr(timezone, "now", lambda: reopen_at)
+    enqueue_due(reopen_at)
+    row.refresh_from_db()
+    overview = reminder_overview(row.schedule, reopen_at, administrator=True)
+    shown = next(item for item in overview.deliveries if item.id == row.pk)
+    assert shown.recipients == [remaining.email]
+    assert process_notification(row.pk, row.scheduled_for)
+    assert mail.outbox[-1].bcc == [remaining.email]
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["removed_while_parked", "emptied_while_parked", "over_limit_while_parked"],
+)
+def test_unparking_without_predecessor_advance_narrows_and_skips_refused_lists(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    system, facts = site
+    remaining = member(system, "remaining@example.com")
+    member(system, "external@example.com")
+    _configure(
+        system,
+        [],
+        times=("10:00",),
+        include=True,
+        now=NOW,
+    )
+    row = _pending(facts)
+    issue(facts, TOMORROW, EDIT + MINUTE, 50)
+    enqueue_due(EDIT + MINUTE)
+    row.refresh_from_db()
+    assert row.update_decision_reason == "no_longer_material"
+
+    change_at = EDIT + 2 * MINUTE
+    if case == "removed_while_parked":
+        _configure(
+            system,
+            [remaining.email],
+            times=("10:00",),
+            include=False,
+            now=change_at,
+        )
+    elif case == "emptied_while_parked":
+        _configure(
+            system,
+            ["other@example.com"],
+            times=("10:00",),
+            include=False,
+            now=change_at,
+        )
+    else:
+        NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 1})
+
+    reopen_at = EDIT + 3 * MINUTE
+    issue(facts, TOMORROW, reopen_at, 30)
+    monkeypatch.setattr(timezone, "now", lambda: reopen_at)
+    enqueue_due(reopen_at)
+    row.refresh_from_db()
+    if case == "removed_while_parked":
+        assert row.status == "pending"
+        assert delivery_addresses(row) == [remaining.email]
+        overview = reminder_overview(row.schedule, reopen_at, administrator=True)
+        shown = next(item for item in overview.deliveries if item.id == row.pk)
+        assert shown.recipients == [remaining.email]
+    elif case == "emptied_while_parked":
+        assert (row.status, row.last_error) == ("skipped", "no_recipients")
+        assert delivery_addresses(row) == []
+    else:
+        assert (row.status, row.last_error) == ("skipped", "recipient_limit_exceeded")
+
+
+def test_idle_update_sweep_filters_expired_rows_in_sql_and_closes_past_cutoff(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, facts = site
+    _configure(system, ["alerts@example.com"], times=("10:00",), now=SLOT + timedelta(days=1))
+    with CaptureQueriesContext(connection) as idle_queries:
+        assert enqueue_due(DUE) == []
+    delivery_selects = [
+        q["sql"] for q in idle_queries if 'FROM "notifications_notificationdelivery"' in q["sql"]
+    ]
+    assert len(delivery_selects) == 1
+    assert '"cutoff_at" <' in delivery_selects[0]
+
+    _configure(system, ["alerts@example.com"], times=("10:00",), now=NOW)
+    row = _pending(facts)
+    assert row.method_issue_id is None
+    ReminderSchedule.objects.filter(pk=row.schedule_id).update(enabled=False)
+    with CaptureQueriesContext(connection) as pre_cutoff:
+        enqueue_due(DUE)
+    pre_selects = [
+        q["sql"] for q in pre_cutoff if 'FROM "notifications_notificationdelivery"' in q["sql"]
+    ]
+    assert len(pre_selects) == 1
+    assert '"cutoff_at" <' in pre_selects[0]
+
+    after_cutoff = gate_cutoff(MarketGate.SALE, TOMORROW) + timedelta(seconds=1)
+    monkeypatch.setattr(timezone, "now", lambda: after_cutoff)
+    enqueue_due(after_cutoff)
+    row.refresh_from_db()
+    assert row.status == "skipped"
+
+
+def test_non_market_zone_update_closes_at_local_midnight_before_cutoff(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, facts = site
+    (pk,) = enqueue_due(SLOT)
+    assert process_notification(pk, SLOT)
+    plan_open = gate_window(MarketGate.PLAN, TOMORROW).window_start + MINUTE
+    issue(facts, TOMORROW, plan_open, 35)
+    monkeypatch.setattr(timezone, "now", lambda: plan_open)
+    enqueue_due(plan_open)
+    plan_row = Delivery.objects.get(gate="plan")
+    assert plan_row.status == "pending"
+    Region.objects.filter(pk=system.region.pk).update(timezone="Pacific/Auckland")
+    after_local_midnight = gate_cutoff(MarketGate.PLAN, TOMORROW) - timedelta(minutes=80)
+    monkeypatch.setattr(timezone, "now", lambda: after_local_midnight)
+    enqueue_due(after_local_midnight)
+    plan_row.refresh_from_db()
+    assert plan_row.status == "skipped"
+
+
+def test_restored_update_delivery_shows_unknown_recipients_and_overview_loads_reason(
+    site: tuple[System, PlantMethodFacts],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, facts = site
+    (pk,) = enqueue_due(SLOT)
+    assert process_notification(pk, SLOT)
+    issue(facts, TOMORROW, EDIT, 40)
+    at = EDIT + 5 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    hold = restore_hold.hold_after_restore("recovery", at).hold
+    restore_hold.lift(system.admin, hold.recovery, at, at)
+    enqueue_due(at)
+    row = Delivery.objects.get(gate="sale")
+    assert (row.status, row.update_decision_reason, row.last_error) == ("skipped", "restored", "")
+    assert not row.recipient_rows.exists()
+    assert delivery_recipient_count(row) is None
+    assert NotificationDeliveryAdmin(Delivery, admin.site).recipients(row) == "Recipients not known"
+    client, _ = verified_admin()
+    with translation.override("en"):
+        page = client.get(
+            reverse("admin:workspace_plant", args=(system.region.pk,)),
+            HTTP_ACCEPT_LANGUAGE="en",
+        )
+        assert page.status_code == 200
+        assert b"Recipients not known" in page.content
+        assert b"No recipients" not in page.content
+    _configure(system, [], times=("10:00", "11:00"), now=at + MINUTE)
+    enqueue_due(SLOT + HOUR)
+    with CaptureQueriesContext(connection) as overview_queries:
+        overview = reminder_overview(row.schedule, SLOT + HOUR, administrator=True)
+    assert len(overview.deliveries) == 2
+    assert not any(
+        '"update_decision_reason"' in q["sql"]
+        and 'WHERE "notifications_notificationdelivery"."id"' in q["sql"]
+        for q in overview_queries
+    )
