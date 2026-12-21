@@ -2428,7 +2428,7 @@ for (const [language, width, role] of [
         await page.clock.setFixedTime(new Date("2026-12-18T09:00:00Z"));
         await back.click();
         const dayInput = region.getByLabel(
-            en ? "Back in service on" : "Yeniden devrede olduğu gün",
+            en ? "First day back in service" : "Yeniden devrede olduğu ilk gün",
         );
         await expect(dayInput).toBeFocused();
         await expect(dayInput).toHaveValue("2026-12-16");

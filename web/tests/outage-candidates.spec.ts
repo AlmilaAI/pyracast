@@ -1798,7 +1798,7 @@ test("confirming an ongoing candidate as partial offers an optional expected ret
     );
     await expectedField.fill("2026-12-20");
 
-    const backField = form.getByLabel("Back in service on (optional)", {
+    const backField = form.getByLabel("First day back in service (optional)", {
         exact: true,
     });
     await backField.fill("2026-11-09");

@@ -2633,8 +2633,8 @@ for (const language of ["en", "tr"] as const) {
         // Hiding via end date or effect switch preserves draft when returning to open partial.
         const endField = editor.getByLabel(
             en
-                ? "Back in service on (optional)"
-                : "Yeniden devrede olduğu gün (isteğe bağlı)",
+                ? "First day back in service (optional)"
+                : "Yeniden devrede olduğu ilk gün (isteğe bağlı)",
             { exact: true },
         );
         await endField.fill("2026-11-08");
