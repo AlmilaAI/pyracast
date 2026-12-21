@@ -84,6 +84,7 @@ function PlantConnectionNotice() {
 
 export function PlantWorkspace({
     plant,
+    sitesUpdates,
     scope,
     timezone,
     region,
@@ -91,6 +92,7 @@ export function PlantWorkspace({
     address,
 }: {
     plant: Plant;
+    sitesUpdates: number;
     scope: PlantScope;
     timezone: string;
     region: Site;
@@ -249,6 +251,7 @@ export function PlantWorkspace({
                         ) : tab === "settings" ? (
                             <SettingsSection
                                 plant={currentPlant}
+                                sitesUpdates={sitesUpdates}
                                 scope={scope}
                                 region={region}
                                 timezone={timezone}
