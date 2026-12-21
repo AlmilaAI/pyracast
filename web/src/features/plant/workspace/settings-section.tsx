@@ -1,10 +1,13 @@
 "use client";
+import { useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, DisplayError } from "@/lib/api/errors";
+import { keys } from "@/lib/api/keys";
+import { useOwner } from "@/lib/api/query";
 import {
     ambiguousThousandsDot,
     scaleDecimal,
@@ -58,6 +61,7 @@ const RegimeSection = dynamic(() =>
 
 export function SettingsSection({
     plant,
+    sitesUpdates,
     scope,
     region,
     timezone,
@@ -69,6 +73,7 @@ export function SettingsSection({
     onDeleted,
 }: {
     plant: Plant;
+    sitesUpdates: number;
     scope: PlantScope;
     region: Site;
     timezone: string;
@@ -118,6 +123,7 @@ export function SettingsSection({
                         {intervalEditable && (
                             <ForecastIntervalSection
                                 plant={plant}
+                                sitesUpdates={sitesUpdates}
                                 scope={scope}
                                 onSaved={onSaved}
                                 onChanged={onChanged}
@@ -214,7 +220,7 @@ type ForecastIntervalState =
       }
     | {
           status: "awaiting";
-          base: string;
+          after: number;
           savedKey: string;
           value: string;
           formKey: number;
@@ -224,17 +230,26 @@ function reconcileForecastInterval(
     state: ForecastIntervalState,
     serverKey: string,
     serverValue: string,
+    sitesUpdates: number,
 ): ForecastIntervalState {
-    if (state.base === serverKey) return state;
-    const expectedKey = state.status === "awaiting" ? state.savedKey : null;
-    if (expectedKey === serverKey) {
+    if (state.status === "awaiting") {
+        if (sitesUpdates <= state.after) return state;
+        if (serverKey === state.savedKey) {
+            return {
+                status: "synced",
+                base: serverKey,
+                value: state.value,
+                formKey: state.formKey,
+            };
+        }
         return {
             status: "synced",
             base: serverKey,
-            value: state.value,
-            formKey: state.formKey,
+            value: serverValue,
+            formKey: state.formKey + 1,
         };
     }
+    if (state.base === serverKey) return state;
     return {
         status: "synced",
         base: serverKey,
@@ -245,16 +260,23 @@ function reconcileForecastInterval(
 
 function ForecastIntervalSection({
     plant,
+    sitesUpdates,
     scope,
     onSaved,
     onChanged,
 }: {
     plant: Plant;
+    sitesUpdates: number;
     scope: PlantScope;
     onSaved: (plant: Plant) => void;
     onChanged: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
+    const client = useQueryClient();
+    const owner = useOwner();
+    const sitesKey = keys.request(owner, "/api/tenants/{tenant_id}/sites/", {
+        path: { tenant_id: scope.tenant_id },
+    });
     const serverValue = String(plant.forecast_interval_minutes);
     const serverKey = `${plant.id}:${serverValue}`;
     const [state, setState] = useState<ForecastIntervalState>(() => ({
@@ -263,7 +285,12 @@ function ForecastIntervalSection({
         value: serverValue,
         formKey: 0,
     }));
-    const current = reconcileForecastInterval(state, serverKey, serverValue);
+    const current = reconcileForecastInterval(
+        state,
+        serverKey,
+        serverValue,
+        sitesUpdates,
+    );
     if (current !== state) setState(current);
     return (
         <section className="panel">
@@ -285,22 +312,15 @@ function ForecastIntervalSection({
                     );
                     const savedValue = String(saved.forecast_interval_minutes);
                     const savedKey = `${saved.id}:${savedValue}`;
-                    setState((previous) =>
-                        previous.base === savedKey
-                            ? {
-                                  status: "synced",
-                                  base: previous.base,
-                                  value: savedValue,
-                                  formKey: previous.formKey,
-                              }
-                            : {
-                                  status: "awaiting",
-                                  base: previous.base,
-                                  savedKey,
-                                  value: savedValue,
-                                  formKey: previous.formKey,
-                              },
-                    );
+                    const after =
+                        client.getQueryState(sitesKey)?.dataUpdateCount ?? 0;
+                    setState((previous) => ({
+                        status: "awaiting",
+                        after,
+                        savedKey,
+                        value: savedValue,
+                        formKey: previous.formKey,
+                    }));
                     onSaved(saved);
                     return onChanged;
                 }}

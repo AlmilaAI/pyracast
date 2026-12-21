@@ -311,9 +311,7 @@ test("settings draft rebases on save, discards superseded drafts for good, and c
     await expect(select).toHaveValue("60");
 });
 
-test("saving forecast interval keeps the saved value and Saved. on screen when an earlier /sites/ read answers late", async ({
-    page,
-}) => {
+async function setupControlledIntervalSettings(page: Page) {
     await page.clock.install({ time: new Date("2026-11-10T09:00:00Z") });
     await mockApi(page);
     await page.route("**/api/session/", (route) =>
@@ -399,12 +397,11 @@ test("saving forecast interval keeps the saved value and Saved. on screen when a
     const select = panel.getByLabel("Forecast interval");
     await expect(select).toHaveValue("60");
 
-    // Start a /sites/ read before the save and hold its pre-save response (60).
+    // Hold a pre-save /sites/ read (60) so it answers after the save while the post-save refresh fails (503).
     holdNextSites = true;
     await page.clock.fastForward(125_000);
     await staleReadStarted;
 
-    // Save 60 -> 15 while the earlier /sites/ read is in flight, and fail the immediate post-save /sites/ refresh.
     const formBefore = await panel.locator("form").elementHandle();
     failNextSites = true;
     const failedRefresh = page.waitForResponse(
@@ -417,7 +414,7 @@ test("saving forecast interval keeps the saved value and Saved. on screen when a
     await panel.getByRole("button", { name: "Save", exact: true }).click();
     await saveAnswered;
 
-    // Answer the earlier /sites/ read (60) after the save's response.
+    // Release the pre-save read (60) after the save; neither it nor the failed refresh may clear Saved.
     releaseStaleRead();
     await failedRefresh;
 
@@ -425,48 +422,76 @@ test("saving forecast interval keeps the saved value and Saved. on screen when a
     await expect(select).toHaveValue("15");
     expect(await formBefore.evaluate((el) => el.isConnected)).toBe(true);
 
+    async function pollNextSites() {
+        const response = page.waitForResponse(
+            (r) =>
+                r.url().endsWith("/api/tenants/1/sites/") &&
+                r.request().method() === "GET" &&
+                r.ok(),
+        );
+        await page.clock.fastForward(125_000);
+        await response;
+    }
+
+    return {
+        panel,
+        select,
+        formBefore,
+        pollNextSites,
+        sitesCount: () => sitesCount,
+        setServerInterval: (next: 15 | 60) => {
+            currentInterval = next;
+        },
+    };
+}
+
+test("saving forecast interval keeps the saved value and Saved. on screen when the post-save refresh fails or lags", async ({
+    page,
+}) => {
+    const {
+        panel,
+        select,
+        formBefore,
+        pollNextSites,
+        sitesCount,
+        setServerInterval,
+    } = await setupControlledIntervalSettings(page);
+
     // When the next /sites/ poll delivers 15, the form rebases without remounting and keeps Saved.
-    const catchUp = page.waitForResponse(
-        (r) =>
-            r.url().endsWith("/api/tenants/1/sites/") &&
-            r.request().method() === "GET" &&
-            r.ok(),
-    );
-    await page.clock.fastForward(125_000);
-    await catchUp;
+    await pollNextSites();
     await expect(select).toHaveValue("15");
     await expect(panel.locator(".form-status")).toHaveText("Saved.");
     expect(await formBefore.evaluate((el) => el.isConnected)).toBe(true);
 
     // A later external change to 60 still updates the select and clears Saved.
-    currentInterval = 60;
-    const externalChange = page.waitForResponse(
-        (r) =>
-            r.url().endsWith("/api/tenants/1/sites/") &&
-            r.request().method() === "GET" &&
-            r.ok(),
-    );
-    await page.clock.fastForward(125_000);
-    await externalChange;
+    setServerInterval(60);
+    await pollNextSites();
     await expect(select).toHaveValue("60");
     await expect(panel.locator(".form-status")).toHaveText("");
 
-    // Saving the already-active value stays synced so a later external change still clears Saved.
+    // Saving the already-active value settles cleanly so a later external change still clears Saved.
     await panel.getByRole("button", { name: "Save", exact: true }).click();
     await expect(panel.locator(".form-status")).toHaveText("Saved.");
     await expect(select).toHaveValue("60");
-    currentInterval = 15;
-    const secondExternalChange = page.waitForResponse(
-        (r) =>
-            r.url().endsWith("/api/tenants/1/sites/") &&
-            r.request().method() === "GET" &&
-            r.ok(),
-    );
-    await page.clock.fastForward(125_000);
-    await secondExternalChange;
+    setServerInterval(15);
+    await pollNextSites();
     await expect(select).toHaveValue("15");
     await expect(panel.locator(".form-status")).toHaveText("");
-    expect(sitesCount).toBe(7);
+    expect(sitesCount()).toBe(7);
+});
+
+test("after a failed post-save refresh, the next /sites/ poll answering the old value replaces the saved value and clears Saved.", async ({
+    page,
+}) => {
+    const { panel, select, formBefore, pollNextSites, setServerInterval } =
+        await setupControlledIntervalSettings(page);
+
+    // Another session sets the plant back to 60 before the next poll; that poll decides.
+    setServerInterval(60);
+    await pollNextSites();
+    await expect(select).toHaveValue("60");
+    await expect(panel.locator(".form-status")).toHaveText("");
+    expect(await formBefore.evaluate((el) => el.isConnected)).toBe(false);
 });
 
 for (const direction of [
