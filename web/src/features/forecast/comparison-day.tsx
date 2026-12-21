@@ -131,12 +131,17 @@ export function ComparisonDay({
                 )}
             {(showScores ||
                 (day.reason !== "production_not_in_yet" &&
-                    plan?.planned_energy_mwh != null)) && (
+                    (plan?.planned_energy_mwh != null ||
+                        day.counted_forecasts != null))) && (
                 <>
                     {hourlyFallbackNotice && (
                         <p className="fine">{hourlyFallbackNotice}</p>
                     )}
-                    <DayScores day={day} hasPlan={hasPlan} />
+                    <DayScores
+                        day={day}
+                        hasPlan={hasPlan}
+                        timezone={timezone}
+                    />
                 </>
             )}
             {showHours &&

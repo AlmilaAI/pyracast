@@ -142,6 +142,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
     selectors = {
         "chosen_days",
         "comparison_issues_by_id",
+        "counted_gate_candidates",
         "issue_options",
         "issues_by_id",
         "issued_days",
@@ -169,6 +170,12 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         },
         "plants/method_outlook.py": {"issued_forecasts", "issue_is_stale", "MethodIssue"},
         "plants/comparison_figure.py": {"MethodIssue", "MethodIssueOrigin"},
+        "plants/counted_forecasts.py": {
+            "MethodIssue",
+            "comparison_issues_by_id",
+            "counted_gate_candidates",
+            "issued_forecasts",
+        },
         "plants/plan_comparison.py": {
             "MethodIssue",
             "MethodIssueOrigin",

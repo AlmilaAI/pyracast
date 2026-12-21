@@ -134,6 +134,8 @@ export function HourlyComparison({
         label: string,
         timeHeader: string,
         hasPlan: boolean,
+        forecastHeader = t("daily_forecast"),
+        planHeader = t("plant_plan_short"),
     ) {
         const clock = format.intervals(
             timezone,
@@ -162,10 +164,8 @@ export function HourlyComparison({
                             <tr>
                                 <th scope="col">{timeHeader}</th>
                                 <th scope="col">{t("actual")}</th>
-                                <th scope="col">{t("daily_forecast")}</th>
-                                {hasPlan && (
-                                    <th scope="col">{t("plant_plan_short")}</th>
-                                )}
+                                <th scope="col">{forecastHeader}</th>
+                                {hasPlan && <th scope="col">{planHeader}</th>}
                             </tr>
                         </thead>
                         <tbody>
@@ -213,6 +213,46 @@ export function HourlyComparison({
     }
 
     const hourlyLabel = t("hourly_comparison", { unit: units.energy });
+    if (day.counted_forecasts != null) {
+        const isQuarter = day.comparison_interval_minutes === 15;
+        const plans = sortRows(planRows(day));
+        const ordinary = sortRows(dayRows(day));
+        const planLabel = t("gates.planHourlyHeading", { unit: units.energy });
+        const ordinaryLabel = isQuarter
+            ? t("quarter_comparison", { unit: units.energy })
+            : hourlyLabel;
+        const ordinaryTimeHeader = isQuarter
+            ? interval("time_interval")
+            : t("hour");
+        return (
+            <>
+                {plans.length > 0 && (
+                    <section className="comparison-plan-hours">
+                        <h4>{planLabel}</h4>
+                        {renderTable(
+                            plans,
+                            planLabel,
+                            t("hour"),
+                            true,
+                            t("gates.planGate"),
+                            t("gates.firstPlan"),
+                        )}
+                    </section>
+                )}
+                {ordinary.length > 0 && (
+                    <details open>
+                        <summary>{ordinaryLabel}</summary>
+                        {renderTable(
+                            ordinary,
+                            ordinaryLabel,
+                            ordinaryTimeHeader,
+                            false,
+                        )}
+                    </details>
+                )}
+            </>
+        );
+    }
     if (day.comparison_interval_minutes === 15) {
         const quarters = sortRows(dayRows(day));
         const plans = sortRows(planRows(day));

@@ -144,7 +144,16 @@
         "plant_plan_short": "Santral planı",
         "previous_day": "Önceki gün",
         "next_day": "Sonraki gün",
-        "back_to_days": "Günlere dön"
+        "back_to_days": "Günlere dön",
+        "gates": {
+            "firstPlan": "İlk plan (KGÜP)",
+            "saleGate": "GÖP tahmini · 12:30",
+            "planGate": "Plan bildirimi tahmini · 15:30",
+            "sourceTime": "Kaynak tahmin: {when}",
+            "unavailable": "Tahmin yok",
+            "planHourlyHeading": "Plan karşılaştırması · saatlik ({unit})",
+            "mixedRangeBasis": "Lisanslı günler 15:30 plan bildirimi tahminini, diğer günler günün seçili tahminini kullanır."
+        }
     },
     "ProductionHistory": {
         "actuals": "Gerçekleşen üretim",

@@ -144,7 +144,16 @@
         "plant_plan_short": "Plant plan",
         "previous_day": "Previous day",
         "next_day": "Next day",
-        "back_to_days": "Back to days"
+        "back_to_days": "Back to days",
+        "gates": {
+            "firstPlan": "First plan (KGÜP)",
+            "saleGate": "Forecast at sale · 12:30",
+            "planGate": "Forecast at plan submission · 15:30",
+            "sourceTime": "Source forecast: {when}",
+            "unavailable": "Forecast unavailable",
+            "planHourlyHeading": "Plan comparison · hourly ({unit})",
+            "mixedRangeBasis": "Licensed days use the 15:30 plan-submission forecast; other days use the day's selected forecast."
+        }
     },
     "ProductionHistory": {
         "actuals": "Actual production",

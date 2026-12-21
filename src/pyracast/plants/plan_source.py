@@ -1,9 +1,9 @@
 from abc import abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.plants.models import MeasurementBasis, Plant
@@ -17,6 +17,35 @@ def day_ahead_decision_cutoff(target_date: date) -> datetime:
     return datetime.combine(
         target_date - timedelta(days=1), DAY_AHEAD_DECISION_TIME, MARKET_ZONE
     ).astimezone(UTC)
+
+
+type MarketGate = Literal["sale", "plan"]
+MARKET_GATES: tuple[MarketGate, ...] = ("sale", "plan")
+MARKET_GATE_LEAD = timedelta(minutes=5)
+
+
+@dataclass(frozen=True, slots=True)
+class GateSchedule:
+    gate: MarketGate
+    deadline_local: time
+
+
+SALE_GATE = GateSchedule("sale", time(12, 30))
+PLAN_GATE = GateSchedule("plan", time(15, 30))
+_GATE_SCHEDULES: Mapping[MarketGate, GateSchedule] = {
+    "sale": SALE_GATE,
+    "plan": PLAN_GATE,
+}
+
+
+def gate_deadline(target_date: date, gate: MarketGate) -> datetime:
+    return datetime.combine(
+        target_date - timedelta(days=1), _GATE_SCHEDULES[gate].deadline_local, MARKET_ZONE
+    ).astimezone(UTC)
+
+
+def gate_availability_limit(target_date: date, gate: MarketGate) -> datetime:
+    return gate_deadline(target_date, gate) - MARKET_GATE_LEAD
 
 
 @dataclass(frozen=True, slots=True)

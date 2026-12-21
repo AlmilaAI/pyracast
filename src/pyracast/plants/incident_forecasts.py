@@ -11,7 +11,7 @@ from pyracast.incidents.evidence import (
 from pyracast.incidents.evidence import (
     has_incident_revisions as has_incident_revisions,
 )
-from pyracast.incidents.evidence import select_incidents
+from pyracast.incidents.evidence import select_incidents, select_incidents_by_limits
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
 from pyracast.plants.forecasting import (
@@ -67,9 +67,7 @@ def operating_limits(incidents: Iterable[IncidentEvidence]) -> tuple[OperatingLi
     return tuple(OperatingLimit(row.starts_at, row.ends_at, row.stops_plant) for row in incidents)
 
 
-def _limits_hour_aligned(
-    limits: tuple[OperatingLimit, ...], start: datetime, end: datetime
-) -> bool:
+def limits_hour_aligned(limits: tuple[OperatingLimit, ...], start: datetime, end: datetime) -> bool:
     start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
     for limit in limits:
         for boundary in (limit.start, limit.end):
@@ -79,6 +77,9 @@ def _limits_hour_aligned(
             if start_utc < moment < end_utc and (moment - start_utc) % _HOUR != _ZERO:
                 return False
     return True
+
+
+_limits_hour_aligned = limits_hour_aligned
 
 
 def issue_power_intervals(
@@ -253,6 +254,16 @@ def overlay_records(
         for row in select_incidents(plant_id, start, end, known_at)
         if row.stops_plant or row.effect_unknown
     )
+
+
+def overlay_records_by_limits[K](
+    plant_id: int, windows: Mapping[K, tuple[datetime, datetime, datetime]]
+) -> dict[K, tuple[IncidentEvidence, ...]]:
+    """Batched full stops and unknown-effect records per (start, end, known_at) window."""
+    return {
+        key: tuple(row for row in rows if row.stops_plant or row.effect_unknown)
+        for key, rows in select_incidents_by_limits(plant_id, windows).items()
+    }
 
 
 def scenario_records(

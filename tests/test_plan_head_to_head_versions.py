@@ -264,3 +264,123 @@ def test_changed_version_committed_before_cutoff_wins_head_to_head_in_api_and_wo
     assert len(basis_rows) == 2
     assert all(row[3] == "Issued" for row in basis_rows)
     assert all(row[2] is not None for row in basis_rows)
+
+
+def test_licensed_automatic_plan_head_to_head_uses_plan_gate_despite_late_version_and_picker(
+    series_reads: SeriesReads,
+) -> None:
+    from datetime import UTC, time
+    from zoneinfo import ZoneInfo
+
+    from pyracast.plants.models import LicenceKind, MethodIssueVersion, RegimeOrigin, SellerKind
+    from pyracast.plants.regime import InitialRegime, declare_initial_regime
+
+    read = series_reads
+    market = ZoneInfo("Europe/Istanbul")
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.SELF,
+            feeds_consumer_at_connection_point=None,
+        ),
+        local_day(-30),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    day = local_day(-1)
+    prev = day - timedelta(days=1)
+    read.meter(-1, energy_mwh=0, by_hour=dict.fromkeys(range(7, 18), 20.0))
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy=dict.fromkeys(range(7, 18), Decimal("25")))
+
+    # 08:50 issue (power 30), 14:00 plan-gate issue (power 22, beats plan 25 vs actual 20),
+    # and post-15:25 version V2 committed at 18:00 (power 20.5, closest to actual 20!).
+    early = read.issue(
+        -1,
+        slot_at=datetime.combine(prev, time(8, 50), market).astimezone(UTC),
+        issued_at=datetime.combine(prev, time(8, 55), market).astimezone(UTC),
+        power_mw=30,
+    )
+    plan_issue = read.issue(
+        -1,
+        slot_at=datetime.combine(prev, time(14, 0), market).astimezone(UTC),
+        issued_at=datetime.combine(prev, time(14, 5), market).astimezone(UTC),
+        power_mw=22,
+    )
+    v2_payloads, _, v2_steps = read._payloads(
+        day,
+        slot_at=plan_issue.slot_at,
+        issued_at=plan_issue.issued_at,
+        damage=False,
+        partial=False,
+        frozen=False,
+        power_mw=20.5,
+    )
+    MethodIssueVersion.objects.create(
+        issue=plan_issue,
+        plant=read.plant,
+        capacity=plan_issue.capacity,
+        version_number=1,
+        call_fingerprint="1" * 64,
+        day_fingerprint="2" * 64,
+        incident_revision_ids=[],
+        reason="outage_record",
+        calculated_at=datetime.combine(prev, time(17, 55), market).astimezone(UTC),
+        committed_at=datetime.combine(prev, time(18, 0), market).astimezone(UTC),
+        inputs=plan_issue.inputs,
+        diagnostics=plan_issue.diagnostics,
+        payloads=v2_payloads,
+        steps=v2_steps,
+        stages=plan_issue.stages,
+    )
+    v1_early_payloads, _, v1_early_steps = read._payloads(
+        day,
+        slot_at=early.slot_at,
+        issued_at=early.issued_at,
+        damage=False,
+        partial=False,
+        frozen=False,
+        power_mw=30.0,
+    )
+    MethodIssueVersion.objects.create(
+        issue=early,
+        plant=read.plant,
+        capacity=early.capacity,
+        version_number=1,
+        call_fingerprint="3" * 64,
+        day_fingerprint="2" * 64,
+        incident_revision_ids=[],
+        reason="outage_record",
+        calculated_at=datetime.combine(prev, time(17, 55), market).astimezone(UTC),
+        committed_at=datetime.combine(prev, time(18, 0), market).astimezone(UTC),
+        inputs=early.inputs,
+        diagnostics=early.diagnostics,
+        payloads=v1_early_payloads,
+        steps=v1_early_steps,
+        stages=early.stages,
+    )
+
+    # Ordinary closest-pick still uses V2 (20.5 MW -> 225.5 MWh), while Automatic plan head-to-head
+    # keeps its verdict using the 15:25 plan-gate figure (22 MW -> 242 MWh) instead of dropping Q2d.
+    [auto] = read.compare(-1, -1, plan_mode="automatic")
+    assert auto["predicted_energy_mwh"] == pytest.approx(225.5)
+    assert auto["error_mwh"] == pytest.approx(5.5)
+    plan = auto["plan_comparison"]
+    assert plan is not None
+    assert datetime.fromisoformat(plan["forecast_slot_at"]) == plan_issue.slot_at
+    assert plan["forecast_energy_mwh"] == pytest.approx(242.0)
+    assert plan["forecast_error_mwh"] == pytest.approx(22.0)
+    assert plan["plan_error_mwh"] == pytest.approx(55.0)
+    assert plan["hourly_verdict"]["closer"] == "forecast"
+    assert plan["daily_verdict"]["closer"] == "forecast"
+    assert plan["daily_verdict"]["margin_mwh"] == pytest.approx(33.0)
+
+    # Picking forecast_time=08:50 alters ordinary accuracy without changing gates or head-to-head.
+    [picked] = read.compare(-1, -1, plan_mode="automatic", forecast_time="08:50")
+    assert picked["predicted_energy_mwh"] == pytest.approx(330.0)
+    assert picked["counted_forecasts"] == auto["counted_forecasts"]
+    assert picked["plan_comparison"]["forecast_slot_at"] == plan["forecast_slot_at"]
+    assert picked["plan_comparison"]["forecast_energy_mwh"] == pytest.approx(242.0)
+    assert picked["plan_comparison"]["daily_verdict"] == plan["daily_verdict"]

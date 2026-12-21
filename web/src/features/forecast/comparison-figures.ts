@@ -81,6 +81,8 @@ export function hasComparisonValues(day: ComparisonDayData) {
         day.measured_energy_mwh != null ||
         day.predicted_energy_mwh != null ||
         day.plan_comparison?.planned_energy_mwh != null ||
+        day.counted_forecasts?.sale.energy_mwh != null ||
+        day.counted_forecasts?.plan.energy_mwh != null ||
         day.hours.some(
             (hour) =>
                 hour.measured_energy_mwh != null ||

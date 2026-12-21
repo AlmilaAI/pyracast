@@ -9028,6 +9028,89 @@
                 },
                 "required": ["code", "message"]
             },
+            "CountedDayForecastsOutput": {
+                "type": "object",
+                "properties": {
+                    "sale": {
+                        "$ref": "#/components/schemas/CountedGateForecastOutput"
+                    },
+                    "plan": {
+                        "$ref": "#/components/schemas/CountedGateForecastOutput"
+                    }
+                },
+                "required": ["plan", "sale"]
+            },
+            "CountedGateForecastOutput": {
+                "type": "object",
+                "properties": {
+                    "gate": {
+                        "$ref": "#/components/schemas/GateEnum"
+                    },
+                    "gate_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "availability_limit_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "forecast_slot_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "reason": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/PerformanceDayReasonEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CountedGateHourOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "availability_limit_at",
+                    "energy_mwh",
+                    "forecast_slot_at",
+                    "gate",
+                    "gate_at",
+                    "hours",
+                    "reason"
+                ]
+            },
+            "CountedGateHourOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    }
+                },
+                "required": ["end", "energy_mwh", "start"]
+            },
             "DatedRowOperationEnum": {
                 "enum": ["add", "correct", "delete"],
                 "type": "string",
@@ -9799,6 +9882,11 @@
                 "enum": ["fresh", "stale", "missing", "archived"],
                 "type": "string",
                 "description": "* `fresh` - Fresh\n* `stale` - Stale\n* `missing` - Missing\n* `archived` - Archived"
+            },
+            "GateEnum": {
+                "enum": ["sale", "plan"],
+                "type": "string",
+                "description": "* `sale` - sale\n* `plan` - plan"
             },
             "GridLevelEnum": {
                 "enum": ["transmission", "distribution"],
@@ -11910,10 +11998,19 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "counted_forecasts": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/CountedDayForecastsOutput"
+                            }
+                        ],
+                        "nullable": true
                     }
                 },
                 "required": [
                     "comparison_interval_minutes",
+                    "counted_forecasts",
                     "date",
                     "error_mwh",
                     "forecast_basis",
@@ -12161,7 +12258,17 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "forecast_energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "plan_error_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "forecast_error_mwh": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
@@ -12206,6 +12313,8 @@
                     "forecast_basis",
                     "forecast_calculated_at",
                     "forecast_configuration_assumed",
+                    "forecast_energy_mwh",
+                    "forecast_error_mwh",
                     "forecast_hourly_mae_mwh",
                     "forecast_issued_at",
                     "forecast_slot_at",

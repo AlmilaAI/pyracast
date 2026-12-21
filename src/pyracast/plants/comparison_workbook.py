@@ -40,6 +40,30 @@ type Value = date | int | float | Decimal | str | MomentCell | None
 type Column = tuple[str, int, str]
 
 
+class CountedGateHour(TypedDict):
+    start: datetime
+    end: datetime
+    energy_mwh: float | None
+
+
+class CountedGateData(TypedDict):
+    gate: str
+    gate_at: datetime
+    availability_limit_at: datetime
+    forecast_slot_at: datetime | None
+    energy_mwh: float | None
+    reason: str | None
+    hours: Sequence[CountedGateHour]
+    forecast_id: NotRequired[int | None]
+    forecast_version_id: NotRequired[int | None]
+    forecast_basis: NotRequired[dict[str, Any] | None]
+
+
+class CountedDayData(TypedDict):
+    sale: CountedGateData
+    plan: CountedGateData
+
+
 class ComparisonDay(TypedDict):
     forecast_id: int | None
     forecast_version_id: NotRequired[int | None]
@@ -54,6 +78,7 @@ class ComparisonDay(TypedDict):
     interval_mae_mw: NotRequired[float | None]
     matched_intervals: NotRequired[int]
     plan_comparison: NotRequired[PlanComparisonDay | None]
+    counted_forecasts: NotRequired[CountedDayData | None]
 
 
 class WorkbookPlanSummary(TypedDict):
@@ -102,6 +127,10 @@ def _forecast_time(day: ComparisonDay, zone: ZoneInfo) -> MomentCell | None:
     return _moment_cell(slot.astimezone(zone)) if slot is not None else None
 
 
+def _slot_cell(slot: datetime | None, zone: ZoneInfo) -> MomentCell | None:
+    return _moment_cell(slot.astimezone(zone)) if slot is not None else None
+
+
 def _daily_rows(
     data: ComparisonWorkbookData,
     zone: ZoneInfo,
@@ -110,6 +139,7 @@ def _daily_rows(
     automatic: bool,
     include_plan: bool,
     is_quarter: bool,
+    has_counted_gates: bool = False,
 ) -> Iterator[tuple[Value, ...]]:
     scale = units.scale_mwh
     for day in data["days"]:
@@ -117,6 +147,42 @@ def _daily_rows(
         paired_plan = (
             plan if plan is not None and plan["forecast_hourly_mae_mwh"] is not None else None
         )
+        if has_counted_gates:
+            counted = day.get("counted_forecasts")
+            sale = counted["sale"] if counted is not None else None
+            plan_gate = counted["plan"] if counted is not None else None
+            plan_scores: tuple[Value, ...] = (
+                (
+                    scale(plan["planned_energy_mwh"]) if plan else None,
+                    scale(plan["forecast_error_mwh"]) if plan else None,
+                    scale(plan["plan_error_mwh"]) if plan else None,
+                    scale(paired_plan["forecast_hourly_mae_mwh"]) if paired_plan else None,
+                    scale(plan["plan_hourly_mae_mwh"]) if plan else None,
+                    paired_plan["matched_hours"]
+                    if paired_plan
+                    else (plan["matched_hours"] if plan else 0),
+                )
+                if include_plan
+                else ()
+            )
+            yield (
+                day["date"],
+                scale(day["measured_energy_mwh"]),
+                scale(day["predicted_energy_mwh"]),
+                scale(day["error_mwh"]),
+                scale(day.get("interval_mae_mw")),
+                day.get("matched_intervals", 0),
+                scale(sale["energy_mwh"]) if sale is not None else None,
+                _slot_cell(sale["forecast_slot_at"], TIMEZONE) if sale is not None else None,
+                scale(plan_gate["energy_mwh"]) if plan_gate is not None else None,
+                _slot_cell(plan_gate["forecast_slot_at"], TIMEZONE)
+                if plan_gate is not None
+                else None,
+                *plan_scores,
+                _("Yes") if day.get("provisional_production", "none") != "none" else None,
+                _forecast_time(day, zone),
+            )
+            continue
         totals = (
             day["date"],
             scale(day["measured_energy_mwh"]),
@@ -128,7 +194,7 @@ def _daily_rows(
             yield *totals, _forecast_time(day, zone)
             continue
         if is_quarter:
-            plan_scores: tuple[Value, ...] = (
+            quarter_plan_scores: tuple[Value, ...] = (
                 (
                     scale(paired_plan["forecast_hourly_mae_mwh"]) if paired_plan else None,
                     scale(plan["plan_hourly_mae_mwh"]) if plan else None,
@@ -144,7 +210,7 @@ def _daily_rows(
                 *((scale(plan["plan_error_mwh"]) if plan else None,) if include_plan else ()),
                 scale(day.get("interval_mae_mw")),
                 day.get("matched_intervals", 0),
-                *plan_scores,
+                *quarter_plan_scores,
                 _("Yes") if day.get("provisional_production", "none") != "none" else None,
                 _forecast_time(day, zone),
             )
@@ -297,34 +363,60 @@ def _plan_forecast_type(plan: PlanComparisonDay) -> str | None:
 
 
 def _plan_rows(
-    plans: Sequence[PlanComparisonDay],
+    plan_entries: Sequence[tuple[PlanComparisonDay, CountedDayData | None]],
     zone: ZoneInfo,
     units: DisplayUnits,
     *,
     official: bool,
     priced: bool,
     automatic: bool,
+    has_counted_gates: bool = False,
 ) -> Iterator[tuple[Value, ...]]:
     scale = units.scale_mwh
-    for plan in plans:
+    for plan, counted in plan_entries:
         cutoff = _moment_cell(plan["comparison_cutoff_at"].astimezone(zone))
+        if automatic and has_counted_gates:
+            sale = counted["sale"] if counted is not None else None
+            sale_hours = (
+                {
+                    (h["start"].astimezone(UTC), h["end"].astimezone(UTC)): h["energy_mwh"]
+                    for h in sale["hours"]
+                }
+                if sale is not None
+                else {}
+            )
+            sale_slot_cell = (
+                _slot_cell(sale["forecast_slot_at"], zone) if sale is not None else None
+            )
+            plan_slot_cell = _slot_cell(plan["forecast_slot_at"], zone)
+            forecast_type = _plan_forecast_type(plan)
+            published = _slot_cell(plan["forecast_issued_at"], zone)
+            calculated = _slot_cell(plan["forecast_calculated_at"], zone)
+            for hour in plan["hours"]:
+                start, end = hour["start"].astimezone(zone), hour["end"].astimezone(zone)
+                sale_energy = sale_hours.get(
+                    (hour["start"].astimezone(UTC), hour["end"].astimezone(UTC))
+                )
+                yield (
+                    _moment_cell(start, show_offset=start.utcoffset() != end.utcoffset()),
+                    scale(hour["planned_energy_mwh"]),
+                    scale(hour["actual_energy_mwh"]),
+                    scale(sale_energy),
+                    scale(hour["forecast_energy_mwh"]),
+                    scale(hour["deviation_reduction_mwh"]),
+                    cutoff,
+                    sale_slot_cell,
+                    plan_slot_cell,
+                    forecast_type,
+                    published,
+                    calculated,
+                )
+            continue
         if automatic:
             forecast_type = _plan_forecast_type(plan)
-            published = (
-                _moment_cell(plan["forecast_issued_at"].astimezone(zone))
-                if plan["forecast_issued_at"] is not None
-                else None
-            )
-            slot_cell = (
-                _moment_cell(plan["forecast_slot_at"].astimezone(zone))
-                if plan["forecast_slot_at"] is not None
-                else None
-            )
-            calculated = (
-                _moment_cell(plan["forecast_calculated_at"].astimezone(zone))
-                if plan["forecast_calculated_at"] is not None
-                else None
-            )
+            published = _slot_cell(plan["forecast_issued_at"], zone)
+            slot_cell = _slot_cell(plan["forecast_slot_at"], zone)
+            calculated = _slot_cell(plan["forecast_calculated_at"], zone)
             for hour in plan["hours"]:
                 start, end = hour["start"].astimezone(zone), hour["end"].astimezone(zone)
                 yield (
@@ -345,7 +437,7 @@ def _plan_rows(
             if official
             else plan["forecast_slot_at"]
         )
-        reference = _moment_cell(slot.astimezone(zone)) if slot is not None else None
+        reference = _slot_cell(slot, zone)
         for hour in plan["hours"]:
             start, end = hour["start"].astimezone(zone), hour["end"].astimezone(zone)
             row = (
@@ -364,11 +456,21 @@ def _plan_rows(
 
 
 def _plan_sheet(
-    workbook: Workbook, data: ComparisonWorkbookData, zone: ZoneInfo, units: DisplayUnits
+    workbook: Workbook,
+    data: ComparisonWorkbookData,
+    zone: ZoneInfo,
+    units: DisplayUnits,
+    *,
+    has_counted_gates: bool = False,
 ) -> None:
-    plans = [plan for day in data["days"] if (plan := day.get("plan_comparison")) is not None]
-    if not plans:
+    plan_entries = [
+        (plan, day.get("counted_forecasts"))
+        for day in data["days"]
+        if (plan := day.get("plan_comparison")) is not None
+    ]
+    if not plan_entries:
         return
+    plans = [plan for plan, _ in plan_entries]
     summary = data.get("plan_comparison")
     automatic = summary is not None and summary["mode"] == "automatic"
     historical = summary is not None and summary["mode"] == "historical"
@@ -387,8 +489,27 @@ def _plan_sheet(
     sheet = workbook.create_sheet(title)
     energy_unit = {"unit": units.energy}
     energy_format = units.excel_hourly_format
-    if automatic:
+    if automatic and has_counted_gates:
         columns: list[Column] = [
+            (_("Hour starting"), 34, ""),
+            (_("First plan (KGÜP) (%(unit)s)") % energy_unit, 26, energy_format),
+            (_("Actual (%(unit)s)") % energy_unit, 20, energy_format),
+            (_("Forecast at sale · 12:30 (%(unit)s)") % energy_unit, 30, energy_format),
+            (
+                _("Forecast at plan submission · 15:30 (%(unit)s)") % energy_unit,
+                36,
+                energy_format,
+            ),
+            (_("Reduction in deviation (%(unit)s)") % energy_unit, 29, energy_format),
+            (_("Comparison cutoff"), 34, ""),
+            (_("Sale forecast time"), 34, ""),
+            (_("Plan submission forecast time"), 34, ""),
+            (_("Forecast type"), 42, ""),
+            (_("Forecast publication time"), 34, ""),
+            (_("Calculation time"), 34, ""),
+        ]
+    elif automatic:
+        columns = [
             (_("Hour starting"), 34, ""),
             (_("First KGÜP (%(unit)s)") % energy_unit, 22, energy_format),
             (_("Actual (%(unit)s)") % energy_unit, 20, energy_format),
@@ -436,10 +557,19 @@ def _plan_sheet(
         sheet,
         "PlantPlanComparison",
         columns,
-        _plan_rows(plans, zone, units, official=official, priced=priced, automatic=automatic),
+        _plan_rows(
+            plan_entries,
+            zone,
+            units,
+            official=official,
+            priced=priced,
+            automatic=automatic,
+            has_counted_gates=has_counted_gates,
+        ),
     )
     if official and any(not plan["measurement_basis_matches"] for plan in plans):
-        sheet["E1"].comment = Comment(
+        reduction_col = get_column_letter(6 if (automatic and has_counted_gates) else 5)
+        sheet[f"{reduction_col}1"].comment = Comment(
             _("Deviation requires a verified common metering basis and all three hourly values."),
             "Pyracast",
         )
@@ -471,15 +601,24 @@ def _basis_rows(
     data: ComparisonWorkbookData, zone: ZoneInfo, units: DisplayUnits
 ) -> Iterator[tuple[Value, ...]]:
     for day in data["days"]:
+        day_key = (day["forecast_id"], day.get("forecast_version_id"))
         choices: list[tuple[str, datetime | None, dict[str, Any] | None]] = [
             (_("Daily comparison"), day["forecast_slot_at"], day["forecast_basis"])
         ]
-        plan = day.get("plan_comparison")
-        if plan and (plan["forecast_id"], plan.get("forecast_version_id")) != (
-            day["forecast_id"],
-            day.get("forecast_version_id"),
-        ):
-            choices.append((_("Plan comparison"), plan["forecast_slot_at"], plan["forecast_basis"]))
+        counted = day.get("counted_forecasts")
+        if counted is not None:
+            for gate, label in (
+                (counted["sale"], _("Forecast at sale · 12:30")),
+                (counted["plan"], _("Forecast at plan submission · 15:30")),
+            ):
+                if (gate.get("forecast_id"), gate.get("forecast_version_id")) != day_key:
+                    choices.append((label, gate["forecast_slot_at"], gate.get("forecast_basis")))
+        else:
+            plan = day.get("plan_comparison")
+            if plan and (plan["forecast_id"], plan.get("forecast_version_id")) != day_key:
+                choices.append(
+                    (_("Plan comparison"), plan["forecast_slot_at"], plan["forecast_basis"])
+                )
         for label, slot, basis in choices:
             if not basis or not slot:
                 continue
@@ -544,11 +683,66 @@ def _basis_sheet(
 
 
 def _daily_columns(
-    units: DisplayUnits, *, automatic: bool, include_plan: bool, is_quarter: bool
+    units: DisplayUnits,
+    *,
+    automatic: bool,
+    include_plan: bool,
+    is_quarter: bool,
+    has_counted_gates: bool = False,
 ) -> tuple[Column, ...]:
     energy_unit = {"unit": units.energy}
     power_unit = {"unit": units.power}
     summary_format = units.excel_summary_format
+    if has_counted_gates:
+        ordinary_scores: tuple[Column, ...] = (
+            (
+                (
+                    _("Pyracast average 15-minute error (%(unit)s)") % power_unit,
+                    26,
+                    summary_format,
+                ),
+                (_("Quarter hours compared"), 18, "0"),
+            )
+            if is_quarter
+            else (
+                (_("Pyracast average hourly error (%(unit)s)") % power_unit, 24, summary_format),
+                (_("Hours compared"), 16, "0"),
+            )
+        )
+        paired_columns: tuple[Column, ...] = (
+            (
+                (_("First plan (KGÜP) (%(unit)s)") % energy_unit, 26, summary_format),
+                (_("Plan submission \u2212 actual (%(unit)s)") % energy_unit, 30, summary_format),
+                (_("Plan \u2212 actual (%(unit)s)") % energy_unit, 27, summary_format),
+                (
+                    _("Plan submission average hourly error (%(unit)s)") % power_unit,
+                    30,
+                    summary_format,
+                ),
+                (
+                    _("Plant plan average hourly error (%(unit)s)") % power_unit,
+                    24,
+                    summary_format,
+                ),
+                (_("Plan hours compared"), 18, "0"),
+            )
+            if include_plan
+            else ()
+        )
+        return (
+            (_("Date"), 15, _DATE),
+            (_("Actual (%(unit)s)") % energy_unit, 20, summary_format),
+            (_("Pyracast (%(unit)s)") % energy_unit, 20, summary_format),
+            (_("Pyracast \u2212 actual (%(unit)s)") % energy_unit, 29, summary_format),
+            *ordinary_scores,
+            (_("Forecast at sale · 12:30 (%(unit)s)") % energy_unit, 30, summary_format),
+            (_("Sale forecast time"), 34, ""),
+            (_("Forecast at plan submission · 15:30 (%(unit)s)") % energy_unit, 36, summary_format),
+            (_("Plan submission forecast time"), 34, ""),
+            *paired_columns,
+            (_("Provisional"), 14, ""),
+            (_("Forecast time"), 34, ""),
+        )
     daily_plan_column = (
         ((_("Plant plan (KGÜP), %(unit)s") % energy_unit, 26, summary_format),)
         if include_plan
@@ -669,11 +863,18 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
         and summary["availability"] == "available"
         and any(day.get("plan_comparison") is not None for day in data["days"])
     )
+    has_counted_gates = automatic and any(
+        day.get("counted_forecasts") is not None for day in data["days"]
+    )
     _sheet(
         daily,
         "DailyComparison",
         _daily_columns(
-            units, automatic=automatic, include_plan=include_plan, is_quarter=is_quarter
+            units,
+            automatic=automatic,
+            include_plan=include_plan,
+            is_quarter=is_quarter,
+            has_counted_gates=has_counted_gates,
         ),
         _daily_rows(
             data,
@@ -682,6 +883,7 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
             automatic=automatic,
             include_plan=include_plan,
             is_quarter=is_quarter,
+            has_counted_gates=has_counted_gates,
         ),
     )
     if is_quarter:
@@ -694,14 +896,15 @@ def comparison_workbook(data: ComparisonWorkbookData) -> bytes:
         )
     else:
         hourly = workbook.create_sheet(_("Hourly comparison"))
+        hourly_include_plan = include_plan and not has_counted_gates
         _sheet(
             hourly,
             "HourlyComparison",
-            _hourly_columns(units, automatic=automatic, include_plan=include_plan),
-            _hourly_rows(data, zone, units, automatic=automatic, include_plan=include_plan),
+            _hourly_columns(units, automatic=automatic, include_plan=hourly_include_plan),
+            _hourly_rows(data, zone, units, automatic=automatic, include_plan=hourly_include_plan),
         )
-    if not automatic or is_quarter:
-        _plan_sheet(workbook, data, zone, units)
+    if not automatic or is_quarter or has_counted_gates:
+        _plan_sheet(workbook, data, zone, units, has_counted_gates=has_counted_gates)
     _basis_sheet(workbook, data, zone, units)
     output = BytesIO()
     workbook.save(output)

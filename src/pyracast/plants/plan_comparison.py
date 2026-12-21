@@ -18,6 +18,7 @@ from pyracast.plants.compared_hours import (
     rounded_sum,
 )
 from pyracast.plants.comparison_figure import Figure, comparison_figure, usable_hourly_figure
+from pyracast.plants.counted_forecasts import CountedGateFigure, DayCountedGates
 from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
@@ -186,7 +187,9 @@ class PlanComparisonDay(TypedDict):
     planned_hours: int
     matched_hours: int
     planned_energy_mwh: float | None
+    forecast_energy_mwh: float | None
     plan_error_mwh: float | None
+    forecast_error_mwh: float | None
     plan_hourly_mae_mwh: float | None
     forecast_hourly_mae_mwh: float | None
     hourly_verdict: ComparisonVerdict | None
@@ -254,6 +257,7 @@ class _Plan:
     decision: datetime | None = None
     live_issue_id: int | None
     live_version_id: int | None = None
+    counted_plan: CountedGateFigure | None = None
     historical_issue_ids: Sequence[int]
     amounts: Sequence[_PlanAmount]
 
@@ -433,6 +437,7 @@ def _day_report(
     )
     if has_outage:
         raw_plan_error = None
+        raw_forecast_error = None
         if matched:
             raw_h2h: tuple[Decimal | None, Decimal | None] = (
                 sum(
@@ -459,7 +464,22 @@ def _day_report(
         )
         raw_h2h = (raw_forecast_error, raw_plan_error)
     day_errors = _absolute_errors(matched)
-    live = issue is not None and issue.origin == MethodIssueOrigin.LIVE
+    counted_plan = plan.counted_plan
+    if counted_plan is not None:
+        forecast_id = counted_plan.issue_id
+        forecast_version_id = counted_plan.version_id if forecast_id is not None else None
+        forecast_slot_at = counted_plan.forecast_slot_at if forecast_id is not None else None
+        forecast_issued_at = counted_plan.forecast_issued_at if forecast_id is not None else None
+        forecast_calculated_at = None
+        forecast_configuration_assumed = None
+    else:
+        live = issue is not None and issue.origin == MethodIssueOrigin.LIVE
+        forecast_id = issue.pk if issue else None
+        forecast_version_id = version_id if issue and live else None
+        forecast_slot_at = issue.slot_at if issue else None
+        forecast_issued_at = issue.issued_at if issue and live else None
+        forecast_calculated_at = issue.issued_at if issue and not live else None
+        forecast_configuration_assumed = configuration_assumed
     return (
         {
             "source": plan.source,
@@ -467,17 +487,19 @@ def _day_report(
             "measurement_basis_matches": plan.basis_matches,
             "decision_at": plan.decision,
             "comparison_cutoff_at": plan.cutoff,
-            "forecast_id": issue.pk if issue else None,
-            "forecast_version_id": version_id if issue and live else None,
+            "forecast_id": forecast_id,
+            "forecast_version_id": forecast_version_id,
             "forecast_basis": None,
-            "forecast_slot_at": issue.slot_at if issue else None,
-            "forecast_issued_at": issue.issued_at if issue and live else None,
-            "forecast_calculated_at": issue.issued_at if issue and not live else None,
-            "forecast_configuration_assumed": configuration_assumed,
+            "forecast_slot_at": forecast_slot_at,
+            "forecast_issued_at": forecast_issued_at,
+            "forecast_calculated_at": forecast_calculated_at,
+            "forecast_configuration_assumed": forecast_configuration_assumed,
             "planned_hours": len(hours),
             "matched_hours": len(matched),
             "planned_energy_mwh": rounded_mwh(raw_total, quantum=quantum),
+            "forecast_energy_mwh": rounded_mwh(paired_energy_mwh, quantum=quantum),
             "plan_error_mwh": rounded_mwh(raw_plan_error, quantum=quantum),
+            "forecast_error_mwh": rounded_mwh(raw_forecast_error, quantum=quantum),
             **_errors(day_errors, quantum=quantum),
             "hourly_verdict": paired_verdict(
                 day_errors.forecast, day_errors.plan, quantum=quantum, mean=True
@@ -624,6 +646,7 @@ def _official_plans(
     automatic: AutomaticPlanForecasts | None,
     *,
     official_hours: Sequence[OfficialPlanHour] | None = None,
+    counted_gates: Mapping[date, DayCountedGates] | None = None,
 ) -> tuple[_Plan, ...]:
     loaded = (
         official_hours
@@ -635,24 +658,47 @@ def _official_plans(
         rows[hour.interval_start.astimezone(_MARKET_ZONE).date()].append(hour)
     if not rows:
         return ()
-    cutoffs = {day: day_ahead_decision_cutoff(day) for day in rows}
+    gates = counted_gates or {}
+    cutoffs = {
+        day: (
+            gates[day].plan.availability_limit_at
+            if automatic is not None and day in gates
+            else day_ahead_decision_cutoff(day)
+        )
+        for day in rows
+    }
     configuration = plant.current_configuration
     plant_basis = configuration.measurement_basis if configuration is not None else None
-    live, historical = official_plan_issue_ids(
-        plant.pk,
-        {day: (cutoff, plant_basis) for day, cutoff in cutoffs.items()}
+    non_counted_cutoffs = (
+        {
+            day: (cutoff, plant_basis)
+            for day, cutoff in cutoffs.items()
+            if automatic is None or day not in gates
+        }
         if plant_basis is not None
-        else {},
-        known_by=now,
+        else {}
+    )
+    live, historical = (
+        official_plan_issue_ids(plant.pk, non_counted_cutoffs, known_by=now)
+        if non_counted_cutoffs
+        else ({}, {})
     )
     plans = []
     for day, hours in rows.items():
-        live_ids, historical_ids = live.get(day, []), historical.get(day, [])
-        live_id, live_version_id, historical_candidates = (
-            automatic.select(day, live_ids, historical_ids, cutoffs[day])
-            if automatic is not None
-            else (next(iter(live_ids), None), None, historical_ids)
-        )
+        if automatic is not None and day in gates:
+            plan_gate = gates[day].plan
+            live_id = plan_gate.issue_id
+            live_version_id = plan_gate.version_id
+            historical_candidates: Sequence[int] = ()
+            counted_plan: CountedGateFigure | None = plan_gate
+        else:
+            live_ids, historical_ids = live.get(day, []), historical.get(day, [])
+            live_id, live_version_id, historical_candidates = (
+                automatic.select(day, live_ids, historical_ids, cutoffs[day])
+                if automatic is not None
+                else (next(iter(live_ids), None), None, historical_ids)
+            )
+            counted_plan = None
         plans.append(
             _Plan(
                 target_date=day,
@@ -662,6 +708,7 @@ def _official_plans(
                 cutoff=cutoffs[day],
                 live_issue_id=live_id,
                 live_version_id=live_version_id,
+                counted_plan=counted_plan,
                 historical_issue_ids=historical_candidates,
                 amounts=tuple(_PlanAmount(hour.interval_start, hour.planned_mwh) for hour in hours),
             )
@@ -678,6 +725,7 @@ def _selected_plans(
     automatic: AutomaticPlanForecasts | None,
     *,
     official_hours: Sequence[OfficialPlanHour] | None = None,
+    counted_gates: Mapping[date, DayCountedGates] | None = None,
 ) -> tuple[PlanSource, PlanAvailability, tuple[_Plan, ...]]:
     if automatic is not None and plant.region.timezone != _MARKET_ZONE.key:
         return "epias_first_kgup", "not_applicable", ()
@@ -694,6 +742,7 @@ def _selected_plans(
             official_read.hours,
             automatic,
             official_hours=official_hours,
+            counted_gates=counted_gates,
         )
         if official:
             return "epias_first_kgup", "available", official
@@ -717,6 +766,7 @@ def plan_comparison(
     official_read: OfficialPlanRead | None,
     automatic_forecasts: AutomaticPlanForecasts | None,
     official_hours: Sequence[OfficialPlanHour] | None = None,
+    counted_gates: Mapping[date, DayCountedGates] | None = None,
     overlays_by_day: Mapping[date, tuple[IncidentEvidence, ...]] | None = None,
     quantum: Decimal = _DEFAULT_QUANTUM,
     hourly_quantum: Decimal | None = None,
@@ -737,6 +787,7 @@ def plan_comparison(
         official_read,
         automatic_forecasts,
         official_hours=official_hours,
+        counted_gates=counted_gates if mode == "automatic" else None,
     )
     verified = verify_plan_replays(
         plant.pk, {pk for plan in plans for pk in plan.historical_issue_ids}
@@ -759,13 +810,21 @@ def plan_comparison(
         selected_ids = historical | live
     else:
         selected_ids = live if mode == "live" else historical
-    has_any_overlays = any(day_overlays_map.get(plan.target_date) for plan in plans)
+    counted_days = {plan.target_date for plan in plans if plan.counted_plan is not None}
+    db_selected_ids = {
+        day: issue_id for day, issue_id in selected_ids.items() if day not in counted_days
+    }
+    has_any_overlays = any(
+        day_overlays_map.get(plan.target_date)
+        for plan in plans
+        if plan.target_date in db_selected_ids
+    )
     issues = comparison_issues_by_id(
-        plant.pk, set(selected_ids.values()), with_overlay_fields=has_any_overlays
+        plant.pk, set(db_selected_ids.values()), with_overlay_fields=has_any_overlays
     )
     selected_version_ids = {
         day: live_versions[day]
-        for day, issue_id in selected_ids.items()
+        for day, issue_id in db_selected_ids.items()
         if day in live_versions and live.get(day) == issue_id
     }
     versions = (
@@ -779,25 +838,36 @@ def plan_comparison(
     provisional_hours = 0
     priced_basis = True
     for plan in plans:
-        issue_id = selected_ids.get(plan.target_date)
-        issue = issues.get(issue_id) if issue_id is not None else None
-        version_id = selected_version_ids.get(plan.target_date)
-        version = versions.get(version_id) if version_id is not None else None
         day = production_by_day[plan.target_date]
         day_overlays = day_overlays_map.get(plan.target_date, ())
         excluded_spans = tuple((row.starts_at, row.ends_at) for row in day_overlays)
-        if issue is not None:
-            paired_figure, paired_hourly = _paired_plan_figure(
-                issue,
-                version=version,
-                plant=plant,
-                now=now,
-                overlays=day_overlays,
-            )
-            paired_energy_mwh = paired_figure.energy_mwh
+        if plan.counted_plan is not None:
+            issue = None
+            issue_id = plan.counted_plan.issue_id
+            version_id = plan.counted_plan.version_id if issue_id is not None else None
+            if issue_id is not None:
+                paired_hourly = dict(plan.counted_plan.hourly_mwh)
+                paired_energy_mwh = plan.counted_plan.energy_mwh
+            else:
+                paired_hourly = {}
+                paired_energy_mwh = None
         else:
-            paired_hourly = {}
-            paired_energy_mwh = None
+            issue_id = selected_ids.get(plan.target_date)
+            issue = issues.get(issue_id) if issue_id is not None else None
+            version_id = selected_version_ids.get(plan.target_date)
+            version = versions.get(version_id) if version_id is not None else None
+            if issue is not None:
+                paired_figure, paired_hourly = _paired_plan_figure(
+                    issue,
+                    version=version,
+                    plant=plant,
+                    now=now,
+                    overlays=day_overlays,
+                )
+                paired_energy_mwh = paired_figure.energy_mwh
+            else:
+                paired_hourly = {}
+                paired_energy_mwh = None
         hours = _hours(
             plan.amounts,
             day,

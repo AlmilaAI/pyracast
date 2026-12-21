@@ -1830,3 +1830,275 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
     foreign.force_login(other_user)
     assert foreign.get(read.path("performance"), query).status_code in (403, 404)
     assert foreign.get(read.path("performance/export"), query).status_code in (403, 404)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("interval_minutes", [60, 15])
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_licensed_automatic_workbook_separates_plan_gates_at_60m_and_15m(
+    series_reads: SeriesReads,
+    interval_minutes: int,
+    language: str,
+) -> None:
+    from copy import deepcopy
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.plants.operations import set_plant_forecast_interval
+
+    read = series_reads
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.SELF,
+            feeds_consumer_at_connection_point=None,
+        ),
+        local_day(-30),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    if interval_minutes == 15:
+        set_plant_forecast_interval(
+            Member(read.system.member),
+            read.system.tenant.pk,
+            read.system.region.pk,
+            read.plant.pk,
+            15,
+        )
+        read.plant.refresh_from_db()
+
+    day = local_day(-1)
+    prev = day - timedelta(days=1)
+    start = plan_day_start(read, -1)
+    daylight_hours = range(7, 18)
+
+    if interval_minutes == 15:
+        config = read.plant.current_configuration
+        assert config is not None
+        step = timedelta(minutes=15)
+        ProductionObservation.objects.bulk_create(
+            ProductionObservation(
+                plant=read.plant,
+                configuration=config,
+                measurement_basis=config.measurement_basis,
+                code_run=config.code_run,
+                starts_at=start + idx * step,
+                ends_at=start + (idx + 1) * step,
+                energy_mwh=Decimal("5.0") if (idx // 4) in daylight_hours else Decimal("0"),
+                quality="valid",
+                source="meter",
+                recorded_by=read.system.member,
+            )
+            for idx in range(96)
+        )
+    else:
+        read.meter(-1, energy_mwh=0, by_hour=dict.fromkeys(daylight_hours, 20.0))
+
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy=dict.fromkeys(daylight_hours, Decimal("23")))
+
+    # Sale gate (09:00 -> 28 MW), Plan gate (14:00 -> 25 MW), Late closest-pick (18:00 -> 21 MW).
+    sale_slot = datetime.combine(prev, time(9, 0), ZONE).astimezone(UTC)
+    plan_slot = datetime.combine(prev, time(14, 0), ZONE).astimezone(UTC)
+    late_slot = datetime.combine(prev, time(18, 0), ZONE).astimezone(UTC)
+    sale_issue = read.issue(-1, slot_at=sale_slot, issued_at=sale_slot, power_mw=28)
+    plan_issue = read.issue(-1, slot_at=plan_slot, issued_at=plan_slot, power_mw=25)
+    late_issue = read.issue(-1, slot_at=late_slot, issued_at=late_slot, power_mw=21)
+    if interval_minutes == 15:
+        step = timedelta(minutes=15)
+        for iss in (sale_issue, plan_issue, late_issue):
+            assert iss.payloads is not None
+            hourly = deepcopy(iss.payloads["60"])
+            q_payload = deepcopy(hourly)
+            q_payload["resolution_minutes"] = 15
+            q_payload["intervals"] = [
+                {
+                    "start": (datetime.fromisoformat(row["start"]) + q * step).isoformat(),
+                    "end": (datetime.fromisoformat(row["start"]) + (q + 1) * step).isoformat(),
+                    "mean_power_mw": row["mean_power_mw"],
+                    "energy_mwh": row["energy_mwh"] / 4.0,
+                    "partial_energy_mwh": row["energy_mwh"] / 4.0,
+                    "coverage_fraction": 1.0,
+                    "complete": True,
+                    "quality_flags": [],
+                }
+                for row in hourly["intervals"]
+                for q in range(4)
+            ]
+            stored_again(
+                iss,
+                payloads={"15": q_payload, "60": hourly},
+                outage_scenarios={"15": None, "60": None},
+            )
+
+    query = {
+        "start_date": day.isoformat(),
+        "end_date": day.isoformat(),
+        "plan_mode": "automatic",
+    }
+    api = read.read("performance", **query)
+    [api_day] = api["days"]
+    assert api_day["predicted_energy_mwh"] == pytest.approx(231.0)
+    assert api_day["error_mwh"] == pytest.approx(11.0)
+    api_plan = api_day["plan_comparison"]
+    assert api_plan["forecast_energy_mwh"] == pytest.approx(275.0)
+    assert api_plan["forecast_error_mwh"] == pytest.approx(55.0)
+    assert api_plan["plan_error_mwh"] == pytest.approx(33.0)
+    assert api_plan["daily_verdict"]["closer"] == "plan"
+
+    # P5(b): confidentiality — no private fields on counted_forecasts.
+    forbidden_keys = {
+        "forecast_id",
+        "issue_id",
+        "version_id",
+        "committed_at",
+        "incident_revision_ids",
+        "overlay_revision_ids",
+        "retrieved_at",
+        "forecast_basis",
+    }
+    counted = api_day["counted_forecasts"]
+    assert set(counted) == {"sale", "plan"}
+    for gate_name in ("sale", "plan"):
+        assert set(counted[gate_name]).isdisjoint(forbidden_keys)
+
+    resp = read.client.get(
+        read.path("performance/export"), query, headers={"Accept-Language": language}
+    )
+    assert resp.status_code == 200
+    wb = load_workbook(BytesIO(resp.content))
+    try:
+        if language == "tr":
+            daily_name = "Günlük karş\u0131laşt\u0131rma"
+            intervals_name = (
+                "15 dakikal\u0131k karş\u0131laşt\u0131rma"
+                if interval_minutes == 15
+                else "Saatlik karş\u0131laşt\u0131rma"
+            )
+            plan_name = "İlk KGÜP"
+            basis_name = "Tahmin temeli"
+            sale_col_label = "GÖP tahmini · 12:30 (MWh)"
+            sale_time_label = "GÖP tahmin zaman\u0131"
+            plan_col_label = "Plan bildirimi tahmini · 15:30 (MWh)"
+            plan_time_label = "Plan bildirimi tahmin zaman\u0131"
+            first_plan_label = "İlk plan (KGÜP) (MWh)"
+            sale_basis_label = "GÖP tahmini · 12:30"
+            plan_basis_label = "Plan bildirimi tahmini · 15:30"
+        else:
+            daily_name = "Daily comparison"
+            intervals_name = (
+                "15-minute comparison" if interval_minutes == 15 else "Hourly comparison"
+            )
+            plan_name = "First KGÜP"
+            basis_name = "Forecast basis"
+            sale_col_label = "Forecast at sale · 12:30 (MWh)"
+            sale_time_label = "Sale forecast time"
+            plan_col_label = "Forecast at plan submission · 15:30 (MWh)"
+            plan_time_label = "Plan submission forecast time"
+            first_plan_label = "First plan (KGÜP) (MWh)"
+            sale_basis_label = "Forecast at sale · 12:30"
+            plan_basis_label = "Forecast at plan submission · 15:30"
+
+        # Separate First KGÜP sheet at BOTH 60-min and 15-min resolutions!
+        assert wb.sheetnames == [daily_name, intervals_name, plan_name, basis_name]
+
+        # Hourly / 15-minute comparison is purely ordinary Pyracast (21 MW), no plan column.
+        intervals_headers = _rows(wb[intervals_name])[0]
+        assert first_plan_label not in intervals_headers
+        assert all("KGÜP" not in str(h) for h in intervals_headers)
+        intervals_rows = _rows(wb[intervals_name])[1:]
+        pyracast_expected = 21.0 / 4.0 if interval_minutes == 15 else 21.0
+        assert any(row[3] == pytest.approx(pyracast_expected) for row in intervals_rows)
+
+        # First KGÜP sheet carries both counted gates and both forecast_slot_at source times.
+        plan_headers = _rows(wb[plan_name])[0]
+        assert first_plan_label in plan_headers
+        assert sale_col_label in plan_headers
+        assert plan_col_label in plan_headers
+        assert sale_time_label in plan_headers
+        assert plan_time_label in plan_headers
+        plan_rows = _rows(wb[plan_name])[1:]
+        assert len(plan_rows) == 11
+        sale_idx = plan_headers.index(sale_col_label)
+        plan_idx = plan_headers.index(plan_col_label)
+        first_plan_idx = plan_headers.index(first_plan_label)
+        sale_time_idx = plan_headers.index(sale_time_label)
+        plan_time_idx = plan_headers.index(plan_time_label)
+        assert plan_rows[0][first_plan_idx] == pytest.approx(23.0)
+        assert plan_rows[0][sale_idx] == pytest.approx(28.0)
+        assert plan_rows[0][plan_idx] == pytest.approx(25.0)
+        assert plan_rows[0][sale_time_idx] == sale_slot.astimezone(ZONE).replace(tzinfo=None)
+        assert plan_rows[0][plan_time_idx] == plan_slot.astimezone(ZONE).replace(tzinfo=None)
+
+        # Daily comparison keeps ordinary Pyracast MAE (1.0) distinct from Plan-gate MAE (5.0).
+        daily_headers = _rows(wb[daily_name])[0]
+        daily_row = _rows(wb[daily_name])[1]
+        assert sale_col_label in daily_headers
+        assert plan_col_label in daily_headers
+        assert daily_row[daily_headers.index(sale_col_label)] == pytest.approx(308.0)
+        assert daily_row[daily_headers.index(plan_col_label)] == pytest.approx(275.0)
+        assert daily_row[2] == pytest.approx(231.0)
+        # Ordinary MAE is 1.0 MW, paired plan-gate MAE is 5.0 MW, KGÜP MAE is 3.0 MW.
+        assert 1.0 in daily_row
+        assert 5.0 in daily_row
+        assert 3.0 in daily_row
+        if language == "tr":
+            assert all("Sat\u0131ş" not in str(h) for h in daily_headers)
+            assert all("Sat\u0131ş" not in str(h) for h in plan_headers)
+
+        # Forecast basis records distinct entries for Daily comparison, Sale gate, and Plan gate.
+        basis_rows = list(wb[basis_name].iter_rows(min_row=8, values_only=True))
+        applies_to = [row[1] for row in basis_rows]
+        assert daily_name in applies_to
+        assert sale_basis_label in applies_to
+        assert plan_basis_label in applies_to
+    finally:
+        wb.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_licensed_automatic_workbook_omits_duplicate_gate_basis_when_issue_matches_ordinary(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.SELF,
+            feeds_consumer_at_connection_point=None,
+        ),
+        local_day(-30),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    day = local_day(-1)
+    prev = day - timedelta(days=1)
+    read.meter(-1, energy_mwh=20)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy=dict.fromkeys(range(7, 18), Decimal("23")))
+    # Single pre-12:25 issue serves ordinary Daily comparison AND both gates identically.
+    read.issue(
+        -1,
+        slot_at=datetime.combine(prev, time(9, 50), ZONE).astimezone(UTC),
+        issued_at=datetime.combine(prev, time(9, 55), ZONE).astimezone(UTC),
+        power_mw=21,
+    )
+    response = read.client.get(
+        read.path("performance/export"),
+        {
+            "start_date": day.isoformat(),
+            "end_date": day.isoformat(),
+            "plan_mode": "automatic",
+        },
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200
+    wb = load_workbook(BytesIO(response.content))
+    try:
+        basis_rows = list(wb["Forecast basis"].iter_rows(min_row=8, values_only=True))
+        assert [row[1] for row in basis_rows] == ["Daily comparison"]
+    finally:
+        wb.close()

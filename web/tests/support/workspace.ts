@@ -107,6 +107,7 @@ export function missingPerformanceDay(date: string): Schemas["PerformanceDay"] {
         forecast_basis: null,
         comparison_interval_minutes: 60,
         plan_comparison: null,
+        counted_forecasts: null,
         measured_energy_mwh: null,
         predicted_energy_mwh: null,
         error_mwh: null,

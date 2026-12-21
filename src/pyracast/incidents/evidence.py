@@ -1,3 +1,5 @@
+from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
@@ -209,6 +211,39 @@ def select_incidents(
         for revision in _newest_revisions(plant_id, known_at).exclude(retired)
         if _active_within(revision, start, end)
     )
+
+
+def select_incidents_by_limits[K](
+    plant_id: int, windows: Mapping[K, tuple[datetime, datetime, datetime]]
+) -> dict[K, tuple[IncidentEvidence, ...]]:
+    """Batch-select active overlapping outages per (start, end, known_at) window in one query."""
+    if not windows:
+        return {}
+    for start, end, known_at in windows.values():
+        _require_aware_range(start, end, known_at)
+    max_known_at = max(known_at for _, _, known_at in windows.values())
+    # Never apply SQL retirement filtering here: a later cancelling revision must stay visible
+    # so earlier limits still see the active revision while later limits see the cancellation.
+    revisions_by_incident: defaultdict[int, list[IncidentRevision]] = defaultdict(list)
+    for revision in IncidentRevision.objects.filter(
+        incident__plant_id=plant_id, created_at__lte=max_known_at
+    ).order_by("incident_id", "-revision"):
+        revisions_by_incident[revision.incident_id].append(revision)
+    decoded: dict[int, IncidentEvidence] = {}
+    selected: dict[K, tuple[IncidentEvidence, ...]] = {}
+    for key, (start, end, known_at) in windows.items():
+        rows: list[IncidentEvidence] = []
+        for revisions in revisions_by_incident.values():
+            latest = next((rev for rev in revisions if rev.created_at <= known_at), None)
+            if latest is None or not _active_within(latest, start, end):
+                continue
+            evidence = decoded.get(latest.pk)
+            if evidence is None:
+                evidence = _evidence(latest)
+                decoded[latest.pk] = evidence
+            rows.append(evidence)
+        selected[key] = tuple(rows)
+    return selected
 
 
 def current_incident_revision_ids(plant_id: int, start: datetime, end: datetime) -> tuple[int, ...]:

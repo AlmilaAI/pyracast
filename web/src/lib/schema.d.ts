@@ -1556,6 +1556,36 @@ export interface components {
             code: string;
             message: string;
         };
+        CountedDayForecastsOutput: {
+            sale: components["schemas"]["CountedGateForecastOutput"];
+            plan: components["schemas"]["CountedGateForecastOutput"];
+        };
+        CountedGateForecastOutput: {
+            gate: components["schemas"]["GateEnum"];
+            /** Format: date-time */
+            gate_at: string;
+            /** Format: date-time */
+            availability_limit_at: string;
+            /** Format: date-time */
+            forecast_slot_at: string | null;
+            /** Format: double */
+            energy_mwh: number | null;
+            reason:
+                | (
+                      | components["schemas"]["PerformanceDayReasonEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            hours: components["schemas"]["CountedGateHourOutput"][];
+        };
+        CountedGateHourOutput: {
+            /** Format: date-time */
+            start: string;
+            /** Format: date-time */
+            end: string;
+            /** Format: double */
+            energy_mwh: number | null;
+        };
         /**
          * @description * `add` - add
          *     * `correct` - correct
@@ -2102,6 +2132,12 @@ export interface components {
          * @enum {string}
          */
         FreshnessEnum: "fresh" | "stale" | "missing" | "archived";
+        /**
+         * @description * `sale` - sale
+         *     * `plan` - plan
+         * @enum {string}
+         */
+        GateEnum: "sale" | "plan";
         /**
          * @description * `transmission` - Transmission
          *     * `distribution` - Distribution
@@ -2972,6 +3008,8 @@ export interface components {
             hours: components["schemas"]["PerformanceHour"][];
             plan_comparison:
                 components["schemas"]["PlanComparisonDayOutput"] | null;
+            counted_forecasts:
+                components["schemas"]["CountedDayForecastsOutput"] | null;
         };
         /**
          * @description * `forecast_not_available` - Forecast Not Available
@@ -3065,7 +3103,11 @@ export interface components {
             /** Format: double */
             planned_energy_mwh: number | null;
             /** Format: double */
+            forecast_energy_mwh: number | null;
+            /** Format: double */
             plan_error_mwh: number | null;
+            /** Format: double */
+            forecast_error_mwh: number | null;
             /** Format: double */
             plan_hourly_mae_mwh: number | null;
             /** Format: double */

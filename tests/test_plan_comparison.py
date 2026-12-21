@@ -292,7 +292,9 @@ def test_plan_results_only_carry_customer_dates(
         "planned_hours",
         "matched_hours",
         "planned_energy_mwh",
+        "forecast_energy_mwh",
         "plan_error_mwh",
+        "forecast_error_mwh",
         "plan_hourly_mae_mwh",
         "forecast_hourly_mae_mwh",
         "hourly_verdict",
@@ -1144,7 +1146,7 @@ def test_single_unit_live_shape_with_closed_earlier_period_stays_byte_equal(
     assert load_workbook(BytesIO(workbook.content))["First KGÜP"]["B14"].value == 12
     assert (
         sha256(api.content).hexdigest()
-        == "403e4c85a736cfc502badef6e019174813a2b158eccaba8396fa2ff906e58848"
+        == "7e102360324c79ef2613da4e23709589f67b382495a39a73a1af74938ed74f5d"
     )
     assert (
         sha256(workbook.content).hexdigest()

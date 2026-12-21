@@ -1233,6 +1233,7 @@
           "days": [
             {
               "comparison_interval_minutes": 60,
+              "counted_forecasts": null,
               "date": "2026-11-08",
               "error_mwh": null,
               "forecast_basis": null,
@@ -3740,6 +3741,7 @@
           "days": [
             {
               "comparison_interval_minutes": 60,
+              "counted_forecasts": null,
               "date": "2026-11-08",
               "error_mwh": null,
               "forecast_basis": null,

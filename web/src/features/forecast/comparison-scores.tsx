@@ -87,6 +87,8 @@ function ScoreBlock({
     title,
     forecast,
     plan,
+    forecastLabel,
+    planLabel,
     verdict = null,
     coverage,
     counts,
@@ -98,6 +100,8 @@ function ScoreBlock({
     title?: string;
     forecast: number | null;
     plan: number | null;
+    forecastLabel?: string;
+    planLabel?: string;
     verdict?: ComparisonVerdict | null;
     coverage: string;
     counts?: string;
@@ -121,7 +125,7 @@ function ScoreBlock({
                     )}
             </Heading>
             <dl className="comparison-score-values">
-                <dt>{t("daily_forecast")}</dt>
+                <dt>{forecastLabel ?? t("daily_forecast")}</dt>
                 <dd>
                     <CloserValue marked={verdict?.closer === "forecast"}>
                         {format.summary(forecast, units)}
@@ -131,7 +135,7 @@ function ScoreBlock({
                 </dd>
                 {plan != null && (
                     <>
-                        <dt>{t("plant_plan")}</dt>
+                        <dt>{planLabel ?? t("plant_plan")}</dt>
                         <dd>
                             <CloserValue marked={verdict?.closer === "plan"}>
                                 {format.summary(plan, units)}
@@ -161,9 +165,13 @@ function RangeHourlyTotals({
         requested,
     },
     counts,
+    forecastLabel,
+    planLabel,
 }: {
     totals: NonNullable<ReturnType<typeof rangeTotals>>;
     counts: string | undefined;
+    forecastLabel?: string;
+    planLabel?: string;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
@@ -174,8 +182,12 @@ function RangeHourlyTotals({
         side: Exclude<ComparisonCloser, "equal">;
         label: string;
     })[] = [
-        { side: "forecast", label: t("daily_forecast"), ...forecast },
-        { side: "plan", label: t("plant_plan"), ...plan },
+        {
+            side: "forecast",
+            label: forecastLabel ?? t("daily_forecast"),
+            ...forecast,
+        },
+        { side: "plan", label: planLabel ?? t("plant_plan"), ...plan },
     ];
     const showAverageTieValue =
         averageVerdict?.closer === "equal" && forecast.average === plan.average;
@@ -269,6 +281,16 @@ export function RangeScores({ data }: { data: Performance }) {
                   equal: hourly.equal_days,
               })
             : undefined;
+    const licensedDays = data.days.filter(
+        (day) => day.counted_forecasts != null,
+    );
+    const hasLicensed = licensedDays.length > 0;
+    const allLicensed = hasLicensed && licensedDays.length === data.days.length;
+    const mixedLicensed = hasLicensed && !allLicensed;
+    const pairedForecastLabel = allLicensed ? t("gates.planGate") : undefined;
+    const pairedPlanLabel = allLicensed ? t("gates.firstPlan") : undefined;
+    const showMixedCaption =
+        mixedLicensed && (totals != null || hourly != null || daily != null);
     const quarterCoverage = {
         quarters: data.matched_intervals,
         days: intervalDays,
@@ -276,90 +298,164 @@ export function RangeScores({ data }: { data: Performance }) {
         coverage: intervalDays < data.days.length ? "partial" : "all",
     };
     return (
-        <div className="comparison-score-grid">
-            {isQuarter && data.interval_mae_mw != null && (
-                <ScoreBlock
-                    heading="h3"
-                    measure="hourly"
-                    title={t("quarter_error")}
-                    forecast={data.interval_mae_mw}
-                    plan={null}
-                    verdict={null}
-                    coverage={t("compared_quarters_days", quarterCoverage)}
-                    caption={
-                        totals || hourly ? t("plan_compared_hourly") : undefined
-                    }
-                />
+        <>
+            {showMixedCaption && (
+                <p className="fine">{t("gates.mixedRangeBasis")}</p>
             )}
-            {totals ? (
-                <RangeHourlyTotals totals={totals} counts={counts} />
-            ) : (
-                (hourly || (!isQuarter && !daily)) && (
+            <div className="comparison-score-grid">
+                {isQuarter && data.interval_mae_mw != null && (
                     <ScoreBlock
                         heading="h3"
                         measure="hourly"
-                        forecast={
-                            hourly
-                                ? hourly.forecast_hourly_mae_mwh
-                                : data.interval_mae_mw
+                        title={t("quarter_error")}
+                        forecast={data.interval_mae_mw}
+                        plan={null}
+                        verdict={null}
+                        coverage={t("compared_quarters_days", quarterCoverage)}
+                        caption={
+                            totals || hourly
+                                ? t("plan_compared_hourly")
+                                : undefined
                         }
-                        plan={hourly?.plan_hourly_mae_mwh ?? null}
-                        verdict={hourly?.hourly_verdict ?? null}
-                        coverage={t(
-                            "compared_hours_days",
-                            rangeCoverage(hours, days, data.days.length),
-                        )}
-                        counts={counts}
-                        showShare
                     />
-                )
-            )}
-            {(daily || !hourly) && (
-                <ScoreBlock
-                    heading="h3"
-                    measure="daily"
-                    forecast={
-                        daily
-                            ? daily.forecast_daily_mae_mwh
-                            : data.daily_mae_mwh
-                    }
-                    plan={daily?.plan_daily_mae_mwh ?? null}
-                    verdict={daily?.daily_verdict ?? null}
-                    coverage={
-                        planDays
-                            ? t("compared_days_of", planDays)
-                            : t("compared_days", {
-                                  count:
-                                      daily?.compared_plan_days ??
-                                      data.matched_days,
-                              })
-                    }
-                />
-            )}
-        </div>
+                )}
+                {hasLicensed &&
+                    !isQuarter &&
+                    (totals != null || hourly != null) &&
+                    data.interval_mae_mw != null && (
+                        <ScoreBlock
+                            heading="h3"
+                            measure="hourly"
+                            forecast={data.interval_mae_mw}
+                            plan={null}
+                            verdict={null}
+                            coverage={t(
+                                "compared_hours_days",
+                                rangeCoverage(
+                                    data.matched_intervals,
+                                    intervalDays,
+                                    data.days.length,
+                                ),
+                            )}
+                        />
+                    )}
+                {totals ? (
+                    <RangeHourlyTotals
+                        totals={totals}
+                        counts={counts}
+                        forecastLabel={pairedForecastLabel}
+                        planLabel={pairedPlanLabel}
+                    />
+                ) : (
+                    (hourly || (!isQuarter && !daily)) && (
+                        <ScoreBlock
+                            heading="h3"
+                            measure="hourly"
+                            forecast={
+                                hourly
+                                    ? hourly.forecast_hourly_mae_mwh
+                                    : data.interval_mae_mw
+                            }
+                            plan={hourly?.plan_hourly_mae_mwh ?? null}
+                            forecastLabel={
+                                hourly ? pairedForecastLabel : undefined
+                            }
+                            planLabel={hourly ? pairedPlanLabel : undefined}
+                            verdict={hourly?.hourly_verdict ?? null}
+                            coverage={t(
+                                "compared_hours_days",
+                                rangeCoverage(hours, days, data.days.length),
+                            )}
+                            counts={counts}
+                            showShare
+                        />
+                    )
+                )}
+                {hasLicensed && daily != null && data.daily_mae_mwh != null && (
+                    <ScoreBlock
+                        heading="h3"
+                        measure="daily"
+                        forecast={data.daily_mae_mwh}
+                        plan={null}
+                        verdict={null}
+                        coverage={t("compared_days", {
+                            count: data.matched_days,
+                        })}
+                    />
+                )}
+                {(daily || !hourly) && (
+                    <ScoreBlock
+                        heading="h3"
+                        measure="daily"
+                        forecast={
+                            daily
+                                ? daily.forecast_daily_mae_mwh
+                                : data.daily_mae_mwh
+                        }
+                        plan={daily?.plan_daily_mae_mwh ?? null}
+                        forecastLabel={daily ? pairedForecastLabel : undefined}
+                        planLabel={daily ? pairedPlanLabel : undefined}
+                        verdict={daily?.daily_verdict ?? null}
+                        coverage={
+                            planDays
+                                ? t("compared_days_of", planDays)
+                                : t("compared_days", {
+                                      count:
+                                          daily?.compared_plan_days ??
+                                          data.matched_days,
+                                  })
+                        }
+                    />
+                )}
+            </div>
+        </>
     );
 }
 
 function DayTotals({
     day,
     hasPlan,
+    timezone,
 }: {
     day: ComparisonDayData;
     hasPlan: boolean;
+    timezone: string;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
     const plan = day.plan_comparison;
+    const counted = day.counted_forecasts;
     if (
         day.measured_energy_mwh == null &&
         day.predicted_energy_mwh == null &&
-        plan?.planned_energy_mwh == null
+        plan?.planned_energy_mwh == null &&
+        counted == null
     )
         return null;
     const difference = plan?.plan_error_mwh ?? null;
+    const planForecastError = plan?.forecast_error_mwh ?? null;
     const outcome = headToHead(day) ? (plan?.daily_verdict ?? null) : null;
     const title = t("day_total", { unit: units.energy });
+
+    function gateHeader(label: string, slotAt: string | null) {
+        return (
+            <>
+                {label}
+                {slotAt ? (
+                    <time className="comparison-gate-meta" dateTime={slotAt}>
+                        {t("gates.sourceTime", {
+                            when: format.time(slotAt, timezone),
+                        })}
+                    </time>
+                ) : (
+                    <span className="comparison-gate-meta">
+                        {t("gates.unavailable")}
+                    </span>
+                )}
+            </>
+        );
+    }
 
     return (
         <section className="comparison-score">
@@ -391,16 +487,77 @@ function DayTotals({
                                 )}
                             </td>
                             <td>
-                                <CloserValue
-                                    marked={outcome?.closer === "forecast"}
-                                >
-                                    {format.signedSummary(day.error_mwh, units)}
-                                </CloserValue>
+                                {counted ? (
+                                    format.signedSummary(day.error_mwh, units)
+                                ) : (
+                                    <CloserValue
+                                        marked={outcome?.closer === "forecast"}
+                                    >
+                                        {format.signedSummary(
+                                            day.error_mwh,
+                                            units,
+                                        )}
+                                    </CloserValue>
+                                )}
                             </td>
                         </tr>
+                        {counted && (
+                            <>
+                                <tr>
+                                    <th scope="row">
+                                        {gateHeader(
+                                            t("gates.saleGate"),
+                                            counted.sale.forecast_slot_at,
+                                        )}
+                                    </th>
+                                    <td>
+                                        {format.summary(
+                                            counted.sale.energy_mwh,
+                                            units,
+                                        )}
+                                    </td>
+                                    <td />
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        {gateHeader(
+                                            t("gates.planGate"),
+                                            counted.plan.forecast_slot_at,
+                                        )}
+                                    </th>
+                                    <td>
+                                        {format.summary(
+                                            counted.plan.energy_mwh,
+                                            units,
+                                        )}
+                                    </td>
+                                    <td>
+                                        {hasPlan && plan ? (
+                                            <CloserValue
+                                                marked={
+                                                    outcome?.closer ===
+                                                    "forecast"
+                                                }
+                                            >
+                                                {planForecastError == null
+                                                    ? MISSING
+                                                    : format.signedSummary(
+                                                          planForecastError,
+                                                          units,
+                                                      )}
+                                            </CloserValue>
+                                        ) : null}
+                                    </td>
+                                </tr>
+                            </>
+                        )}
                         {hasPlan && plan && (
                             <tr>
-                                <th scope="row">{t("plant_plan")}</th>
+                                <th scope="row">
+                                    {counted
+                                        ? t("gates.firstPlan")
+                                        : t("plant_plan")}
+                                </th>
                                 <td>
                                     {format.summary(
                                         plan.planned_energy_mwh,
@@ -432,12 +589,15 @@ function DayTotals({
 export function DayScores({
     day,
     hasPlan,
+    timezone,
 }: {
     day: ComparisonDayData;
     hasPlan: boolean;
+    timezone: string;
 }) {
     const t = useTranslations("ForecastPerformance");
     const isQuarter = day.comparison_interval_minutes === 15;
+    const isLicensed = day.counted_forecasts != null;
     const scores = hourlyScores(day);
     return (
         <div className="comparison-score-grid">
@@ -458,17 +618,38 @@ export function DayScores({
                     }
                 />
             )}
+            {isLicensed && !isQuarter && scores.plan != null && (
+                <ScoreBlock
+                    heading="h4"
+                    measure="hourly"
+                    forecast={day.interval_mae_mw}
+                    plan={null}
+                    coverage={t("compared_hours", {
+                        count: day.matched_intervals,
+                    })}
+                />
+            )}
             {(!isQuarter || scores.plan != null) && (
                 <ScoreBlock
                     heading="h4"
                     measure="hourly"
                     forecast={scores.forecast}
                     plan={scores.plan}
+                    forecastLabel={
+                        isLicensed && scores.plan != null
+                            ? t("gates.planGate")
+                            : undefined
+                    }
+                    planLabel={
+                        isLicensed && scores.plan != null
+                            ? t("gates.firstPlan")
+                            : undefined
+                    }
                     verdict={scores.verdict}
                     coverage={t("compared_hours", { count: scores.hours })}
                 />
             )}
-            <DayTotals day={day} hasPlan={hasPlan} />
+            <DayTotals day={day} hasPlan={hasPlan} timezone={timezone} />
         </div>
     );
 }

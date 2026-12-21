@@ -154,7 +154,13 @@ CUSTOMER_FIELDS = {
     "attention",
     "automatic",
     "availability",
+    "availability_limit_at",
     "available_count",
+    "counted_forecasts",
+    "gate",
+    "gate_at",
+    "plan",
+    "sale",
     "available_dc_mw",
     "available_end_date",
     "available_start_date",
@@ -790,6 +796,25 @@ def test_customer_schema_fields_are_an_allowlist() -> None:
     assert {"retrieved_at", "source_version"}.isdisjoint(
         schemas["PlanComparisonDayOutput"]["properties"]
     )
+    assert set(schemas["CountedGateForecastOutput"]["properties"]) == {
+        "gate",
+        "gate_at",
+        "availability_limit_at",
+        "forecast_slot_at",
+        "energy_mwh",
+        "reason",
+        "hours",
+    }
+    assert {
+        "forecast_id",
+        "issue_id",
+        "version_id",
+        "committed_at",
+        "incident_revision_ids",
+        "overlay_revision_ids",
+        "retrieved_at",
+        "forecast_basis",
+    }.isdisjoint(schemas["CountedGateForecastOutput"]["properties"])
     assert {
         name for name, fields in schemas.items() if "collected_at" in fields.get("properties", {})
     } == {"ReminderDeliveryOutput"}

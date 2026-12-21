@@ -396,9 +396,24 @@ msgstr "İlk KGÜP (%(unit)s)"
 msgid "First KGÜP simulation"
 msgstr "İlk KGÜP simülasyonu"
 
+msgid "First plan (KGÜP) (%(unit)s)"
+msgstr "İlk plan (KGÜP) (%(unit)s)"
+
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
+
+msgid "Forecast at plan submission · 15:30"
+msgstr "Plan bildirimi tahmini · 15:30"
+
+msgid "Forecast at plan submission · 15:30 (%(unit)s)"
+msgstr "Plan bildirimi tahmini · 15:30 (%(unit)s)"
+
+msgid "Forecast at sale · 12:30"
+msgstr "GÖP tahmini · 12:30"
+
+msgid "Forecast at sale · 12:30 (%(unit)s)"
+msgstr "GÖP tahmini · 12:30 (%(unit)s)"
 
 msgid "Forecast basis"
 msgstr "Tahmin temeli"
@@ -646,6 +661,9 @@ msgstr "Panel gücü 1.000 MWp'nin üzerinde."
 msgid "Plan comparison"
 msgstr "Plan karşılaştırması"
 
+msgid "Plan hours compared"
+msgstr "Karşılaştırılan plan saati"
+
 msgid "Plan link checked again"
 msgstr "Plan bağlantısı yeniden doğrulandı"
 
@@ -661,8 +679,17 @@ msgstr "Plan bağlantısı başladı"
 msgid "Plan simulation"
 msgstr "Plan simülasyonu"
 
+msgid "Plan submission average hourly error (%(unit)s)"
+msgstr "Plan bildirimi ortalama saatlik hata (%(unit)s)"
+
+msgid "Plan submission forecast time"
+msgstr "Plan bildirimi tahmin zamanı"
+
 msgid "Plan submission time"
 msgstr "Plan bildirim zamanı"
+
+msgid "Plan submission − actual (%(unit)s)"
+msgstr "Plan bildirimi − gerçekleşen (%(unit)s)"
 
 msgid "Plan − actual (%(unit)s)"
 msgstr "Plan − gerçekleşen (%(unit)s)"
@@ -740,6 +767,9 @@ msgstr "Mesken"
 
 msgid "Roof"
 msgstr "Çatı"
+
+msgid "Sale forecast time"
+msgstr "GÖP tahmin zamanı"
 
 msgid "Same metering point"
 msgstr "Aynı ölçüm noktası"

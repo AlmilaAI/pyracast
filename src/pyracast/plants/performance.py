@@ -11,11 +11,12 @@ from django.utils.translation import gettext
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.db import read_snapshot
+from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault, stored_data
 from pyracast.forecasts.selection import ForecastOption, update_times
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import with_latest_capacity
+from pyracast.plants.capacity import in_force, with_latest_capacity
 from pyracast.plants.compared_hours import (
     ComparedHour,
     as_decimal,
@@ -27,6 +28,11 @@ from pyracast.plants.compared_hours import (
     rounded_mwh,
 )
 from pyracast.plants.comparison_figure import Figure, comparison_figure
+from pyracast.plants.counted_forecasts import (
+    CountedGateFigure,
+    DayCountedGates,
+    select_counted_gate_forecasts,
+)
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import plant_display_units_and_configuration
 from pyracast.plants.forecasting import require_resolution
@@ -43,7 +49,7 @@ from pyracast.plants.issued_forecasts import (
     issue_options,
     versions_by_id,
 )
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.models import LicenceKind, Plant, PlantConfiguration
 from pyracast.plants.plan_comparison import (
     AutomaticPick,
     AutomaticPlanForecasts,
@@ -62,7 +68,7 @@ from pyracast.plants.production import (
     native_production_days,
     plant_today,
 )
-from pyracast.plants.regime import with_latest_regime
+from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.regions.models import Region
 
 # Meter data usually arrives two days late.
@@ -270,6 +276,23 @@ def production_comparison(
     )
     if forecast_time is not None and forecast_time not in times:
         raise ValidationError({"forecast_time": [UNKNOWN_FORECAST_TIME]})
+    counted_gates: dict[date, DayCountedGates] = {}
+    if plan_mode == "automatic" and zone_name == MARKET_ZONE.key and production.days:
+        regime = plant_regime(plant)
+        regime_rows = regime[1] if regime is not None else ()
+        licensed_days = tuple(
+            row.date
+            for row in production.days
+            if (reg := in_force(regime_rows, row.date)) is not None
+            and reg.licence_kind == LicenceKind.LICENSED
+        )
+        if licensed_days:
+            counted_gates = select_counted_gate_forecasts(
+                plant,
+                licensed_days,
+                now,
+                has_incidents=has_incidents[0] if has_incidents else None,
+            )
     plan_summary, plan_days, raw_h2h_errors = plan_comparison(
         plant,
         production,
@@ -292,6 +315,7 @@ def production_comparison(
         )
         if plan_mode == "automatic"
         else None,
+        counted_gates=counted_gates or None,
         overlays_by_day=overlays_by_day,
         quantum=summary_quantum,
         hourly_quantum=hourly_quantum,
@@ -307,6 +331,12 @@ def production_comparison(
             for plan in plan_days.values()
             if (pk := plan["forecast_id"]) is not None
         )
+        basis_keys.update(
+            (gate.issue_id, gate.version_id)
+            for day_gates in counted_gates.values()
+            for gate in (day_gates.sale, day_gates.plan)
+            if gate.issue_id is not None
+        )
         key_bases = forecast_basis_by_key(plant.pk, basis_keys)
 
         def lookup_basis(issue_id: int | None, version_id: int | None) -> dict[str, object] | None:
@@ -314,6 +344,12 @@ def production_comparison(
     else:
         ids = {figure.forecast_id for figure in figures.values() if figure.forecast_id is not None}
         ids.update(pk for plan in plan_days.values() if (pk := plan["forecast_id"]) is not None)
+        ids.update(
+            gate.issue_id
+            for day_gates in counted_gates.values()
+            for gate in (day_gates.sale, day_gates.plan)
+            if gate.issue_id is not None
+        )
         id_bases = forecast_basis_by_id(plant.pk, ids) if forecast_basis_by_id else {}
 
         def lookup_basis(issue_id: int | None, version_id: int | None) -> dict[str, object] | None:
@@ -395,10 +431,29 @@ def production_comparison(
                 mean=False,
             )
         head_to_head_rows.append(row_head_to_head)
+        day_gates = counted_gates.get(row.date)
         days.append(
             day_report
             | {
                 "plan_comparison": plan,
+                "counted_forecasts": (
+                    {
+                        "sale": _counted_gate_payload(
+                            day_gates.sale,
+                            summary_quantum=summary_quantum,
+                            hourly_quantum=hourly_quantum,
+                            basis=lookup_basis(day_gates.sale.issue_id, day_gates.sale.version_id),
+                        ),
+                        "plan": _counted_gate_payload(
+                            day_gates.plan,
+                            summary_quantum=summary_quantum,
+                            hourly_quantum=hourly_quantum,
+                            basis=lookup_basis(day_gates.plan.issue_id, day_gates.plan.version_id),
+                        ),
+                    }
+                    if day_gates is not None
+                    else None
+                ),
                 "forecast_basis": lookup_basis(figure.forecast_id, figure.forecast_version_id),
             }
         )
@@ -592,6 +647,34 @@ def _day(
         },
         raw_error,
     )
+
+
+def _counted_gate_payload(
+    gate: CountedGateFigure,
+    *,
+    summary_quantum: Decimal,
+    hourly_quantum: Decimal,
+    basis: dict[str, object] | None,
+) -> dict[str, Any]:
+    return {
+        "gate": gate.gate,
+        "gate_at": gate.gate_at,
+        "availability_limit_at": gate.availability_limit_at,
+        "forecast_slot_at": gate.forecast_slot_at,
+        "energy_mwh": rounded_mwh(gate.energy_mwh, quantum=summary_quantum),
+        "reason": gate.reason,
+        "hours": tuple(
+            {
+                "start": start,
+                "end": end,
+                "energy_mwh": rounded_mwh(energy, quantum=hourly_quantum),
+            }
+            for start, end, energy in gate.display_hours
+        ),
+        "forecast_id": gate.issue_id,
+        "forecast_version_id": gate.version_id,
+        "forecast_basis": basis,
+    }
 
 
 def _accuracy(

@@ -594,6 +594,28 @@ def day_ahead_issues(
     return {issue.target_date: issue for issue in issues}
 
 
+def counted_gate_candidates(
+    plant_id: int,
+    days: Collection[date],
+    max_limit: datetime,
+) -> dict[date, list[MethodIssue]]:
+    if not days:
+        return {}
+    by_day: dict[date, list[MethodIssue]] = defaultdict(list)
+    for row in (
+        _eligible_issues(plant_id, max_limit)
+        .filter(
+            version__in=METHOD_SERIES,
+            target_date__in=days,
+            issued_at__lt=F("cutoff_at"),
+        )
+        .only("id", "target_date", "slot_at", "issued_at")
+        .order_by("target_date", "-slot_at", "-issued_at", "-pk")
+    ):
+        by_day[row.target_date].append(row)
+    return dict(by_day)
+
+
 def _plan_candidates(known_by: datetime) -> QuerySet[MethodIssue]:
     return MethodIssue.objects.customer_visible().filter(
         status=MethodIssueStatus.ISSUED,

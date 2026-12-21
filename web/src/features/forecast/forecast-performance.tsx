@@ -318,7 +318,12 @@ function ComparisonResults({
         days.some(hasComparisonValues) &&
         (!soleReason ||
             hasPlan ||
-            days.some((day) => day.hours.length > 0) ||
+            days.some(
+                (day) =>
+                    day.hours.length > 0 ||
+                    day.counted_forecasts?.sale.energy_mwh != null ||
+                    day.counted_forecasts?.plan.energy_mwh != null,
+            ) ||
             missing.some(
                 (day) =>
                     day.reason !== "forecast_not_available" &&

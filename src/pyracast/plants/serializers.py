@@ -105,6 +105,7 @@ from pyracast.plants.plan_comparison import (
     PlanSource,
 )
 from pyracast.plants.plan_financial_scenario import PlanFinancialScenario
+from pyracast.plants.plan_source import MARKET_GATES
 from pyracast.plants.production_changes import PRODUCTION_BATCH_LIMIT
 from pyracast.plants.regime_api import (
     RegimeOutput,
@@ -959,7 +960,9 @@ class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):
     planned_hours = serializers.IntegerField()
     matched_hours = serializers.IntegerField()
     planned_energy_mwh = serializers.FloatField(allow_null=True)
+    forecast_energy_mwh = serializers.FloatField(allow_null=True)
     plan_error_mwh = serializers.FloatField(allow_null=True)
+    forecast_error_mwh = serializers.FloatField(allow_null=True)
     plan_hourly_mae_mwh = serializers.FloatField(allow_null=True)
     forecast_hourly_mae_mwh = serializers.FloatField(allow_null=True)
     hourly_verdict = ComparisonVerdictOutput(allow_null=True)
@@ -1015,6 +1018,27 @@ class PlanComparisonOutput(serializers.Serializer[PlanComparisonSummary]):
     financial_scenario = PlanFinancialScenarioOutput(allow_null=True)
 
 
+class CountedGateHourOutput(serializers.Serializer[dict[str, Any]]):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    energy_mwh = serializers.FloatField(allow_null=True)
+
+
+class CountedGateForecastOutput(serializers.Serializer[dict[str, Any]]):
+    gate = serializers.ChoiceField(choices=MARKET_GATES)
+    gate_at = serializers.DateTimeField()
+    availability_limit_at = serializers.DateTimeField()
+    forecast_slot_at = serializers.DateTimeField(allow_null=True)
+    energy_mwh = serializers.FloatField(allow_null=True)
+    reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
+    hours = CountedGateHourOutput(many=True)
+
+
+class CountedDayForecastsOutput(serializers.Serializer[dict[str, Any]]):
+    sale = CountedGateForecastOutput()
+    plan = CountedGateForecastOutput()
+
+
 class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     forecast_basis = ForecastBasisOutput(allow_null=True)
     date = serializers.DateField()
@@ -1031,6 +1055,7 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     interval_mae_mw = serializers.FloatField(allow_null=True)
     hours = PerformanceHour(many=True)
     plan_comparison = PlanComparisonDayOutput(allow_null=True)
+    counted_forecasts = CountedDayForecastsOutput(allow_null=True)
 
 
 class PerformanceOutput(serializers.Serializer[dict[str, Any]]):

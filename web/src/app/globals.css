@@ -1418,9 +1418,28 @@ button.capacity-row:hover {
     font-size: 0.85em;
     color: var(--muted);
 }
+.comparison-gate-meta {
+    display: block;
+    font-weight: 400;
+    font-size: 0.85em;
+    color: var(--muted);
+    white-space: normal;
+}
+.comparison-plan-hours {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+}
+.comparison-plan-hours h4,
+.comparison-plan-hours p {
+    margin: 0;
+}
 @media (width >= 768px) {
     .comparison-score-grid {
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    }
+    .comparison-day .comparison-score:has(.comparison-gate-meta) {
+        grid-column: 1 / -1;
     }
 }
 @media (width >= 1200px) {
@@ -2025,6 +2044,9 @@ details details {
 .comparison-values th time,
 .comparison-values .comparison-interval {
     white-space: nowrap;
+}
+.comparison-values th .comparison-gate-meta {
+    white-space: normal;
 }
 .comparison-range-totals,
 .comparison-range-totals th {

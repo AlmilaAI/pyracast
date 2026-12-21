@@ -1624,3 +1624,418 @@ for (const availability of [
         ).toHaveCount(availability === "missing_plan" ? 1 : 0);
     });
 }
+
+function licensedCountedDay(
+    day: string,
+    { planAvailable = true }: { planAvailable?: boolean } = {},
+) {
+    const start = `${day}T10:00:00+03:00`;
+    const end = `${day}T11:00:00+03:00`;
+    const saleSlot = "2026-12-02T06:50:00Z";
+    const planSlot = "2026-12-02T09:50:00Z";
+    const lateSlot = "2026-12-02T14:50:00Z";
+    return {
+        ...scoredDay,
+        date: day,
+        forecast_slot_at: lateSlot,
+        measured_energy_mwh: 100,
+        predicted_energy_mwh: 101,
+        error_mwh: 1,
+        interval_mae_mw: 1,
+        matched_intervals: 1,
+        provisional_production: "none" as const,
+        hours: [
+            {
+                start,
+                end,
+                measured_energy_mwh: 10,
+                predicted_energy_mwh: 11,
+                error_mwh: 1,
+                provisional_production: false,
+                scored: true,
+            },
+        ],
+        counted_forecasts: {
+            sale: {
+                gate: "sale" as const,
+                gate_at: "2026-12-02T09:30:00Z",
+                availability_limit_at: "2026-12-02T09:25:00Z",
+                forecast_slot_at: saleSlot,
+                energy_mwh: 104,
+                reason: null,
+                hours: [{ start, end, energy_mwh: 14 }],
+            },
+            plan: planAvailable
+                ? {
+                      gate: "plan" as const,
+                      gate_at: "2026-12-02T12:30:00Z",
+                      availability_limit_at: "2026-12-02T12:25:00Z",
+                      forecast_slot_at: planSlot,
+                      energy_mwh: 105,
+                      reason: null,
+                      hours: [{ start, end, energy_mwh: 15 }],
+                  }
+                : {
+                      gate: "plan" as const,
+                      gate_at: "2026-12-02T12:30:00Z",
+                      availability_limit_at: "2026-12-02T12:25:00Z",
+                      forecast_slot_at: null,
+                      energy_mwh: null,
+                      reason: "forecast_not_available" as const,
+                      hours: [],
+                  },
+        },
+        plan_comparison: planAvailable
+            ? {
+                  ...plan,
+                  forecast_slot_at: planSlot,
+                  forecast_energy_mwh: 105,
+                  forecast_error_mwh: 5,
+                  planned_energy_mwh: 103,
+                  plan_error_mwh: 3,
+                  forecast_hourly_mae_mwh: 5,
+                  plan_hourly_mae_mwh: 3,
+                  hourly_verdict: mockVerdict(5, 3),
+                  daily_verdict: mockVerdict(5, 3),
+                  matched_hours: 1,
+                  planned_hours: 1,
+                  hours: [mockPlanHour(start, end, 10, 15, 13, false)],
+              }
+            : {
+                  ...plan,
+                  forecast_slot_at: null,
+                  forecast_energy_mwh: null,
+                  forecast_error_mwh: null,
+                  planned_energy_mwh: 103,
+                  plan_error_mwh: 3,
+                  forecast_hourly_mae_mwh: null,
+                  plan_hourly_mae_mwh: null,
+                  hourly_verdict: null,
+                  daily_verdict: null,
+                  matched_hours: 0,
+                  planned_hours: 1,
+                  hours: [mockPlanHour(start, end, 10, null, 13, false)],
+              },
+    };
+}
+
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+    const firstPlan = tr ? "İlk plan (KGÜP)" : "First plan (KGÜP)";
+    const saleGate = tr ? "GÖP tahmini · 12:30" : "Forecast at sale · 12:30";
+    const planGate = tr
+        ? "Plan bildirimi tahmini · 15:30"
+        : "Forecast at plan submission · 15:30";
+    const saleTime = tr
+        ? "Kaynak tahmin: 2 Aralık 2026, 09:50"
+        : "Source forecast: 2 Dec 2026, 09:50";
+    const planTime = tr
+        ? "Kaynak tahmin: 2 Aralık 2026, 12:50"
+        : "Source forecast: 2 Dec 2026, 12:50";
+    const planHeading = tr
+        ? "Plan karşılaştırması · saatlik (MWh)"
+        : "Plan comparison · hourly (MWh)";
+    const hourlyHeading = tr
+        ? "Saatlik karşılaştırma (MWh)"
+        : "Hourly comparison (MWh)";
+    const dayTotalTitle = tr ? "Gün toplamı (MWh)" : "Day total (MWh)";
+    const mixedCaption = tr
+        ? "Lisanslı günler 15:30 plan bildirimi tahminini, diğer günler günün seçili tahminini kullanır."
+        : "Licensed days use the 15:30 plan-submission forecast; other days use the day's selected forecast.";
+
+    test(`licensed counted gates keep plan head-to-head separate from ordinary accuracy in ${language}`, async ({
+        page,
+    }) => {
+        const earlier = "2026-12-02";
+        const licensed = licensedCountedDay(date);
+        const nonLicensed = {
+            ...partialRangeDay(earlier),
+            counted_forecasts: null,
+        };
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await mockHourlyComparison(page, language, "admin", () => ({
+            ...hourlyComparison(),
+            start_date: earlier,
+            end_date: date,
+            requested_days: 2,
+            matched_days: 2,
+            matched_intervals: 12,
+            interval_mae_mw: 0.75,
+            daily_mae_mwh: 4.53,
+            plan_comparison: {
+                ...summary,
+                compared_hour_days: 2,
+                compared_plan_days: 2,
+                forecast_closer_days: 0,
+                plan_closer_days: 2,
+                equal_days: 0,
+                matched_hours: 12,
+                forecast_hourly_mae_mwh: 1.09,
+                plan_hourly_mae_mwh: 0.58,
+                forecast_hourly_error_sum_mwh: 13.05,
+                plan_hourly_error_sum_mwh: 7,
+                forecast_daily_mae_mwh: 6.53,
+                plan_daily_mae_mwh: 3.5,
+                hourly_verdict: mockVerdict(1.09, 0.58),
+                hourly_total_verdict: mockVerdict(13.05, 7),
+                daily_verdict: mockVerdict(6.53, 3.5),
+            },
+            days: [nonLicensed, licensed],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(`${comparison}&start=${earlier}&end=${date}`);
+
+        await expect(
+            page.getByText(mixedCaption, { exact: true }),
+        ).toBeVisible();
+
+        const day = page.locator("section.comparison-day");
+        const dayTotals = day.getByRole("table", { name: dayTotalTitle });
+        const ordinaryRow = dayTotals.getByRole("row").filter({
+            has: page.getByRole("rowheader", {
+                name: "Pyracast",
+                exact: true,
+            }),
+        });
+        const saleRow = dayTotals.getByRole("row").filter({
+            has: page.getByRole("rowheader", { name: saleGate }),
+        });
+        const planGateRow = dayTotals.getByRole("row").filter({
+            has: page.getByRole("rowheader", { name: planGate }),
+        });
+        const firstPlanRow = dayTotals.getByRole("row").filter({
+            has: page.getByRole("rowheader", {
+                name: firstPlan,
+                exact: true,
+            }),
+        });
+
+        await expect(ordinaryRow.locator("td")).toHaveText(
+            tr ? ["101,00", "+1,00"] : ["101.00", "+1.00"],
+        );
+        await expect(ordinaryRow.locator("strong")).toHaveCount(0);
+        await expect(saleRow.getByRole("rowheader")).toContainText(saleTime);
+        await expect(saleRow.locator("td")).toHaveText(
+            tr ? ["104,00", ""] : ["104.00", ""],
+        );
+        await expect(planGateRow.getByRole("rowheader")).toContainText(
+            planTime,
+        );
+        await expect(planGateRow.locator("td")).toHaveText(
+            tr ? ["105,00", "+5,00"] : ["105.00", "+5.00"],
+        );
+        await expect(planGateRow.locator("strong")).toHaveCount(0);
+        await expect(firstPlanRow.locator("td").first()).toHaveText(
+            tr ? "103,00" : "103.00",
+        );
+        await expect(firstPlanRow.locator("strong")).toHaveText(
+            tr ? "+3,00 daha yakın" : "+3.00 closer",
+        );
+        await expect(dayTotals.locator("strong")).toHaveCount(1);
+        if (tr) await expect(day).not.toContainText("Satış");
+
+        const planSection = day.locator("section.comparison-plan-hours");
+        await expect(
+            planSection.getByRole("heading", { name: planHeading }),
+        ).toBeVisible();
+        const planTable = planSection.getByRole("table");
+        await expect(planTable.getByRole("columnheader")).toHaveText([
+            tr ? "Saat" : "Hour",
+            tr ? "Gerçekleşen" : "Actual",
+            planGate,
+            firstPlan,
+        ]);
+        const planCells = planTable.locator("tbody tr").first().locator("td");
+        await expect(planCells.nth(0)).toHaveText(tr ? "10,000" : "10.000");
+        await expect(planCells.nth(1)).toContainText(tr ? "15,000" : "15.000");
+        await expect(planCells.nth(1)).toContainText(tr ? "+5,000" : "+5.000");
+        await expect(planCells.nth(1).locator("strong")).toHaveCount(0);
+        await expect(planCells.nth(2).locator("strong")).toContainText(
+            tr ? "13,000" : "13.000",
+        );
+
+        const ordinarySection = day.locator("details");
+        await expect(ordinarySection.locator("summary")).toHaveText(
+            hourlyHeading,
+        );
+        const ordinaryTable = ordinarySection.getByRole("table");
+        await expect(ordinaryTable.getByRole("columnheader")).toHaveText([
+            tr ? "Saat" : "Hour",
+            tr ? "Gerçekleşen" : "Actual",
+            "Pyracast",
+        ]);
+        await expect(ordinaryTable.locator("strong")).toHaveCount(0);
+        await expect(
+            ordinaryTable.locator("tbody tr").first().locator("td").nth(1),
+        ).toContainText(tr ? "11,000" : "11.000");
+
+        const planBeforeOrdinary = await day.evaluate((root) => {
+            const planEl = root.querySelector("section.comparison-plan-hours");
+            const ordEl = root.querySelector("details");
+            return (
+                !!planEl &&
+                !!ordEl &&
+                Boolean(
+                    planEl.compareDocumentPosition(ordEl) &
+                    Node.DOCUMENT_POSITION_FOLLOWING,
+                )
+            );
+        });
+        expect(planBeforeOrdinary).toBe(true);
+
+        await checkWidths(page);
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+
+    test(`licensed day with unavailable plan gate leaves head-to-head unmarked in ${language}`, async ({
+        page,
+    }) => {
+        const unavailableDay = licensedCountedDay(date, {
+            planAvailable: false,
+        });
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await mockHourlyComparison(page, language, "admin", () => ({
+            ...hourlyComparison(),
+            start_date: date,
+            end_date: date,
+            requested_days: 1,
+            matched_days: 1,
+            matched_intervals: 1,
+            interval_mae_mw: 1,
+            daily_mae_mwh: 1,
+            plan_comparison: {
+                ...singleDaySummary,
+                compared_hour_days: 0,
+                compared_plan_days: 0,
+                forecast_closer_days: 0,
+                plan_closer_days: 0,
+                matched_hours: 0,
+                forecast_hourly_mae_mwh: null,
+                plan_hourly_mae_mwh: null,
+                forecast_hourly_error_sum_mwh: null,
+                plan_hourly_error_sum_mwh: null,
+                forecast_daily_mae_mwh: null,
+                plan_daily_mae_mwh: null,
+                hourly_verdict: null,
+                hourly_total_verdict: null,
+                daily_verdict: null,
+            },
+            days: [unavailableDay],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(`${comparison}&start=${date}&end=${date}`);
+
+        const day = page.locator("section.comparison-day");
+        await expect(
+            day.getByText(
+                tr
+                    ? "Bu gün Pyracast planla karşılaştırılmadı."
+                    : "Pyracast was not compared with the plan on this day.",
+            ),
+        ).toBeVisible();
+        const dayTotals = day.getByRole("table", { name: dayTotalTitle });
+        const planGateRow = dayTotals.getByRole("row").filter({
+            has: page.getByRole("rowheader", { name: planGate }),
+        });
+        await expect(planGateRow.getByRole("rowheader")).toContainText(
+            tr ? "Tahmin yok" : "Forecast unavailable",
+        );
+        await expect(planGateRow.locator("td")).toHaveText(["—", "—"]);
+        await expect(dayTotals.locator("strong")).toHaveCount(0);
+
+        const planTable = day
+            .locator("section.comparison-plan-hours")
+            .getByRole("table");
+        await expect(
+            planTable.locator("tbody tr").first().locator("td").nth(1),
+        ).toContainText("—");
+        await expect(planTable.locator("strong")).toHaveCount(0);
+
+        await checkWidths(page);
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+
+    test(`all-licensed range labels paired totals by the 15:30 gate and keeps 15-minute accuracy separate in ${language}`, async ({
+        page,
+    }) => {
+        const earlier = "2026-12-02";
+        const quarterStart = `${date}T10:00:00+03:00`;
+        const quarterEnd = `${date}T10:15:00+03:00`;
+        const dayOne = licensedCountedDay(earlier);
+        const dayTwo = {
+            ...licensedCountedDay(date),
+            comparison_interval_minutes: 15 as const,
+            hours: [
+                {
+                    start: quarterStart,
+                    end: quarterEnd,
+                    measured_energy_mwh: 2.5,
+                    predicted_energy_mwh: 2.75,
+                    error_mwh: 0.25,
+                    provisional_production: false,
+                    scored: true,
+                },
+            ],
+        };
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await mockHourlyComparison(page, language, "admin", () => ({
+            ...hourlyComparison(),
+            start_date: earlier,
+            end_date: date,
+            requested_days: 2,
+            matched_days: 2,
+            matched_intervals: 2,
+            comparison_interval_minutes: 15,
+            interval_mae_mw: 1,
+            daily_mae_mwh: 1,
+            plan_comparison: {
+                ...summary,
+                compared_hour_days: 2,
+                compared_plan_days: 2,
+                forecast_closer_days: 0,
+                plan_closer_days: 2,
+                equal_days: 0,
+                matched_hours: 2,
+                forecast_hourly_mae_mwh: 5,
+                plan_hourly_mae_mwh: 3,
+                forecast_hourly_error_sum_mwh: 10,
+                plan_hourly_error_sum_mwh: 6,
+                forecast_daily_mae_mwh: 5,
+                plan_daily_mae_mwh: 3,
+                hourly_verdict: mockVerdict(5, 3),
+                hourly_total_verdict: mockVerdict(10, 6),
+                daily_verdict: mockVerdict(5, 3),
+            },
+            days: [dayOne, dayTwo],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(`${comparison}&start=${earlier}&end=${date}`);
+
+        await expect(page.getByText(mixedCaption, { exact: true })).toHaveCount(
+            0,
+        );
+        const rangeTable = page.getByRole("table", {
+            name: tr ? "Saatlik hata" : "Hourly error",
+            exact: true,
+        });
+        await expect(rangeTable.getByRole("rowheader")).toHaveText([
+            planGate,
+            firstPlan,
+        ]);
+
+        const day = page.locator("section.comparison-day");
+        await expect(
+            day
+                .locator("section.comparison-plan-hours")
+                .getByRole("heading", { name: planHeading }),
+        ).toBeVisible();
+        await expect(day.locator("details summary")).toHaveText(
+            tr
+                ? "15 dakikalık karşılaştırma (MWh)"
+                : "15-minute comparison (MWh)",
+        );
+
+        await checkWidths(page, rangeTable);
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+}
