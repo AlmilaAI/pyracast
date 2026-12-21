@@ -2212,6 +2212,8 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
             matched_count integer;
         BEGIN
             IF TG_OP = 'UPDATE'
+                AND NEW.schedule_id IS NOT DISTINCT FROM OLD.schedule_id
+                AND NEW.scheduled_for IS NOT DISTINCT FROM OLD.scheduled_for
                 AND NEW.method_issue_id IS NOT DISTINCT FROM OLD.method_issue_id
                 AND NEW.today_issue_id IS NOT DISTINCT FROM OLD.today_issue_id
                 AND NEW.method_issue_version_id IS NOT DISTINCT FROM OLD.method_issue_version_id
@@ -2250,32 +2252,21 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 INTO issue_row
                 FROM plants_methodissue AS issue
                 JOIN plants_plantconfiguration AS cfg ON cfg.id = issue.configuration_id
-                WHERE issue.id = NEW.method_issue_id;
+                WHERE issue.id = NEW.method_issue_id
+                FOR KEY SHARE OF issue;
 
                 IF NOT FOUND
                     OR issue_row.plant_id <> expected_plant_id
                     OR issue_row.status <> 'issued'
                     OR issue_row.mode <> 'paid'
-                    OR issue_row.origin NOT IN ('live', 'retrospective')
+                    OR issue_row.origin <> 'live'
                 THEN
                     RAISE EXCEPTION
-                        'Delivery tomorrow issue must be a paid issued issue of this plant'
+                        'Delivery tomorrow issue must be a live paid issued issue of this plant'
                         USING ERRCODE = '23514';
                 END IF;
 
-                IF issue_row.origin = 'retrospective' THEN
-                    IF NEW.prepared_at IS NOT NULL
-                        OR NEW.forecast_kind <> ''
-                        OR NEW.method_issue_version_id IS NOT NULL
-                        OR NEW.tomorrow_overlay_revision_ids IS NOT NULL
-                        OR NEW.tomorrow_served_minutes IS NOT NULL
-                        OR NEW.tomorrow_update_status <> ''
-                    THEN
-                        RAISE EXCEPTION
-                            'Retrospective forecast issues cannot be sent in customer email'
-                            USING ERRCODE = '23514';
-                    END IF;
-                ELSIF issue_row.target_date
+                IF issue_row.target_date
                     <> (NEW.scheduled_for AT TIME ZONE issue_row.timezone)::date + 1
                 THEN
                     RAISE EXCEPTION
@@ -2290,32 +2281,21 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
                 INTO issue_row
                 FROM plants_methodissue AS issue
                 JOIN plants_plantconfiguration AS cfg ON cfg.id = issue.configuration_id
-                WHERE issue.id = NEW.today_issue_id;
+                WHERE issue.id = NEW.today_issue_id
+                FOR KEY SHARE OF issue;
 
                 IF NOT FOUND
                     OR issue_row.plant_id <> expected_plant_id
                     OR issue_row.status <> 'issued'
                     OR issue_row.mode <> 'paid'
-                    OR issue_row.origin NOT IN ('live', 'retrospective')
+                    OR issue_row.origin <> 'live'
                 THEN
                     RAISE EXCEPTION
-                        'Delivery today issue must be a paid issued issue of this plant'
+                        'Delivery today issue must be a live paid issued issue of this plant'
                         USING ERRCODE = '23514';
                 END IF;
 
-                IF issue_row.origin = 'retrospective' THEN
-                    IF NEW.prepared_at IS NOT NULL
-                        OR NEW.forecast_kind <> ''
-                        OR NEW.today_issue_version_id IS NOT NULL
-                        OR NEW.today_overlay_revision_ids IS NOT NULL
-                        OR NEW.today_served_minutes IS NOT NULL
-                        OR NEW.today_update_status <> ''
-                    THEN
-                        RAISE EXCEPTION
-                            'Retrospective forecast issues cannot be sent in customer email'
-                            USING ERRCODE = '23514';
-                    END IF;
-                ELSIF issue_row.target_date
+                IF issue_row.target_date
                     <> (NEW.scheduled_for AT TIME ZONE issue_row.timezone)::date
                 THEN
                     RAISE EXCEPTION
