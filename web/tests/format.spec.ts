@@ -22,7 +22,6 @@ import {
     formatDate,
     formatDay,
     formatPlantClock,
-    formatPlantTime,
     formatRestoreDeadline,
     formatShortDate,
     formatShortDay,
@@ -32,7 +31,6 @@ import {
     formatTime,
     formatWeekdayDay,
     formatZonedClock,
-    formatZonedTime,
     fromPlantInput,
     intervalClock,
     localHourBounds,
@@ -238,23 +236,13 @@ test("a time joins the date and the clock as the forecast email does", () => {
     expect(formatTime("en", undefined, "UTC")).toBe(MISSING);
 });
 
-test("a zoned time names the offset of its own instant", () => {
-    expect(
-        formatZonedTime("tr", "2026-11-26T13:02:00Z", "Europe/Istanbul"),
-    ).toBe("26 Kasım 2026, 16:02 (UTC+3)");
-    expect(formatZonedTime("en", "2026-03-29T00:30:00Z", "Europe/Berlin")).toBe(
-        "29 Mar 2026, 01:30 (UTC+1)",
-    );
-    expect(formatZonedTime("en", "2026-03-29T01:30:00Z", "Europe/Berlin")).toBe(
-        "29 Mar 2026, 03:30 (UTC+2)",
-    );
+test("a zoned clock names the offset of its own instant", () => {
     expect(formatZonedClock("2026-10-25T00:30:00Z", "Europe/Berlin")).toBe(
         "02:30 (UTC+2)",
     );
     expect(formatZonedClock("2026-10-25T01:30:00Z", "Europe/Berlin")).toBe(
         "02:30 (UTC+1)",
     );
-    expect(formatZonedTime("en", null, "UTC")).toBe(MISSING);
     expect(formatZonedClock(null, "UTC")).toBe(MISSING);
 });
 
@@ -517,18 +505,7 @@ test("localHourBounds floors an instant to its plant-local hour across non-integ
     expect(localHourBounds(null, "UTC")).toBeNull();
 });
 
-test("plant time and clock include the offset only when the plant zone differs from the viewer zone", () => {
-    expect(
-        formatPlantTime(
-            "tr",
-            "2026-12-15T09:30:00Z",
-            "Europe/Istanbul",
-            "Europe/Istanbul",
-        ),
-    ).toBe("15 Aralık 2026, 12:30");
-    expect(
-        formatPlantTime("en", "2026-12-15T09:30:00Z", "Europe/Istanbul", "UTC"),
-    ).toBe("15 Dec 2026, 12:30 (UTC+3)");
+test("plant clock includes the offset only when the plant zone differs from the viewer zone", () => {
     expect(
         formatPlantClock(
             "2026-12-15T09:30:00Z",
@@ -539,7 +516,6 @@ test("plant time and clock include the offset only when the plant zone differs f
     expect(
         formatPlantClock("2026-12-15T09:30:00Z", "Europe/Istanbul", "UTC"),
     ).toBe("12:30 (UTC+3)");
-    expect(formatPlantTime("en", null, "Europe/Istanbul", "UTC")).toBe(MISSING);
     expect(formatPlantClock(null, "Europe/Istanbul", "UTC")).toBe(MISSING);
     expect(
         zoneDiffersFrom(

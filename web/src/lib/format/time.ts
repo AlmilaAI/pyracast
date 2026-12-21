@@ -271,17 +271,6 @@ export function formatUpdateTime(
     return `${calendarDate(locale, date, timeZone, "short", !sameYear)}, ${clockOf(date, timeZone)}`;
 }
 
-export function formatZonedTime(
-    locale: string,
-    value: Instant,
-    timeZone: string,
-): string {
-    const date = instant(value);
-    return date
-        ? zoned(formatTime(locale, date, timeZone), date, timeZone)
-        : MISSING;
-}
-
 export function formatZonedClock(value: Instant, timeZone: string): string {
     const date = instant(value);
     return date ? zoned(clockOf(date, timeZone), date, timeZone) : MISSING;
@@ -303,20 +292,6 @@ export function daysZoneDiffers(
     return days
         ? daysZoneLabel(timeZone, days) !== daysZoneLabel(otherZone, days)
         : zoneDiffersFrom(timeZone, otherZone);
-}
-
-export function formatPlantTime(
-    locale: string,
-    value: Instant,
-    timeZone: string,
-    viewerZone: string = deviceZone(),
-): string {
-    const date = instant(value);
-    if (!date) return MISSING;
-    const text = formatTime(locale, date, timeZone);
-    return zoneDiffersFrom(timeZone, viewerZone, date)
-        ? zoned(text, date, timeZone)
-        : text;
 }
 
 export function formatShortPlantTime(

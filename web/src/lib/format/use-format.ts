@@ -30,13 +30,11 @@ import {
     formatDate,
     formatDay,
     formatPlantClock,
-    formatPlantTime,
     formatShortDay,
     formatTime,
     formatUpdateTime,
     formatWeekdayDay,
     formatZonedClock,
-    formatZonedTime,
     intervalClock,
     zoneLabel,
     type Instant,
@@ -104,12 +102,8 @@ export function useFormat() {
                 formatTime(locale, value, timeZone),
             updateTime: (value: Instant, timeZone: string, today?: string) =>
                 formatUpdateTime(locale, value, timeZone, today),
-            zonedTime: (value: Instant, timeZone: string) =>
-                formatZonedTime(locale, value, timeZone),
             zonedClock: (value: Instant, timeZone: string) =>
                 formatZonedClock(value, timeZone),
-            plantTime: (value: Instant, timeZone: string) =>
-                formatPlantTime(locale, value, timeZone),
             plantClock: (value: Instant, timeZone: string) =>
                 formatPlantClock(value, timeZone),
             // Workspace and account events are read in the device's own clock without repeating its offset.
