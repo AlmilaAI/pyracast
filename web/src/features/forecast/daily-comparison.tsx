@@ -162,13 +162,9 @@ export function DailyComparison({
         }
     }
 
-    function backToDays() {
-        if (!selected) {
-            onCloseDay();
-            return;
-        }
-        lastClosed.current = selected.date;
-        const closedPage = Math.floor(days.indexOf(selected) / PAGE_SIZE);
+    function backToDays(day: ComparisonDayData) {
+        lastClosed.current = day.date;
+        const closedPage = Math.floor(days.indexOf(day) / PAGE_SIZE);
         setPageOverride({ selected: undefined, page: closedPage });
         onCloseDay();
     }
@@ -363,7 +359,7 @@ export function DailyComparison({
                                       openableIndex < openableDays.length - 1,
                                   next: openableIndex > 0,
                                   step,
-                                  back: backToDays,
+                                  back: () => backToDays(selected),
                               }
                     }
                 />

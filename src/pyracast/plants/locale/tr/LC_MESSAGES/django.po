@@ -465,9 +465,6 @@ msgstr "Sanayi"
 msgid "Insulated"
 msgstr "Yalıtımlı"
 
-msgid "Inverter capacity"
-msgstr "İnverter gücü"
-
 msgid "Inverter capacity is not known for this inverter-output meter."
 msgstr "Bu inverter çıkışı ölçümü için inverter gücü bilinmiyor."
 

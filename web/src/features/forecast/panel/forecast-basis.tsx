@@ -78,11 +78,9 @@ function BasisDetail({
         } else parts.push(`${column("history_from")}: ${from}`);
     }
     const text = parts.join(" · ");
-    const assumed = basis.configuration_assumed;
-    if (!text && !assumed) return null;
-    const detail = [text, assumed && t("settingsAssumed")]
-        .filter(Boolean)
-        .join(". ");
+    const detail = basis.configuration_assumed
+        ? `${text}. ${t("settingsAssumed")}`
+        : text;
     return <p className="fine">{detail}</p>;
 }
 
