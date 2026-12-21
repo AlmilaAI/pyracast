@@ -184,6 +184,7 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
 def test_a_shadow_plant_scheduling_failure_still_schedules_later_plants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.forecasts.timing import update_start as original_update_start
     from pyracast.method_forecasts import slots
     from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 
@@ -205,7 +206,6 @@ def test_a_shadow_plant_scheduling_failure_still_schedules_later_plants(
             finished_at=morning_ref + timedelta(minutes=5),
         )
     monkeypatch.setattr(timezone, "now", lambda: shadow_at)
-    original_update_start = slots.update_start
 
     def unavailable_for_first(region: Region) -> datetime | None:
         if region.pk == failing.region_id:
