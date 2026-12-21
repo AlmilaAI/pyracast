@@ -1,10 +1,11 @@
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -280,6 +281,17 @@ def rewrite(row: MethodIssue, **changes: object) -> MethodIssue:
 
 def without(inputs: dict[str, Any], *keys: str) -> dict[str, Any]:
     return {key: value for key, value in inputs.items() if key not in keys}
+
+
+@contextmanager
+def without_reconcile_time_budget(seconds: float = 300.0) -> Iterator[None]:
+    """Hold the reconcile wall-clock budget out so tests depend on paging, not runner speed."""
+    from pyracast.method_forecasts import forecast_update_reconcile as reconcile_mod
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(reconcile_mod, "RECONCILE_SECONDS", seconds)
+        mp.setattr(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: 0.0))
+        yield
 
 
 def issued_late(row: MethodIssue) -> MethodIssue:

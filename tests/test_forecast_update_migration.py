@@ -19,7 +19,12 @@ from pyracast.method_forecasts import forecast_update_reconcile as reconcile_mod
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.plants.models import ForecastUpdateState, MethodIssue, MethodIssueVersion, Plant
-from tests.support.forecast_replay import FIRST, HOUR, replay_plant
+from tests.support.forecast_replay import (
+    FIRST,
+    HOUR,
+    replay_plant,
+    without_reconcile_time_budget,
+)
 from tests.support.method_issues import LIVE_SLOT
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -166,8 +171,9 @@ def test_release_reconciles_a_saved_return_and_settles_after_mid_year_interrupti
     assert Plant.objects.filter(forecast_updates_dirty_since=now).count() == 2
     assert not ForecastUpdateState.objects.exists()
 
-    for _ in range(6):
-        assert reconcile_forecast_updates(now)
+    with without_reconcile_time_budget():
+        for _ in range(6):
+            assert reconcile_forecast_updates(now)
     unchanged.plant.refresh_from_db()
     changed.plant.refresh_from_db()
     assert unchanged.plant.forecast_updates_dirty_since is None
@@ -185,9 +191,10 @@ def test_release_reconciles_a_saved_return_and_settles_after_mid_year_interrupti
     assert changed.plant.forecast_updates_dirty_since == now
     assert changed.plant.forecast_update_progress == mid_progress
 
-    for _ in range(10):
-        if not reconcile_forecast_updates(now):
-            break
+    with without_reconcile_time_budget():
+        for _ in range(10):
+            if not reconcile_forecast_updates(now):
+                break
     assert not Plant.objects.filter(forecast_updates_dirty_since__isnull=False).exists()
     changed.plant.refresh_from_db()
     assert changed.plant.forecast_update_progress is None
