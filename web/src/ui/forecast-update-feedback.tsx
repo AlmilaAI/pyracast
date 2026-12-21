@@ -21,23 +21,21 @@ export function largeUpdateConfirmation(
 ): LargeUpdateConfirmation | null {
     if (
         !(error instanceof ApiError) ||
-        error.code !== "outage_update_confirmation_required"
+        error.code !== "outage_update_confirmation_required" ||
+        !error.body ||
+        typeof error.body !== "object"
     )
         return null;
-    const body = error.body;
-    if (typeof body !== "object" || body === null) return null;
-    const record = body as Record<string, unknown>;
-    if (
-        typeof record.changed_days !== "number" ||
-        typeof record.first_date !== "string" ||
-        typeof record.last_date !== "string"
-    )
-        return null;
-    return {
-        changed_days: record.changed_days,
-        first_date: record.first_date,
-        last_date: record.last_date,
-    };
+    const record = error.body as Record<string, unknown>;
+    return typeof record.changed_days === "number" &&
+        typeof record.first_date === "string" &&
+        typeof record.last_date === "string"
+        ? {
+              changed_days: record.changed_days,
+              first_date: record.first_date,
+              last_date: record.last_date,
+          }
+        : null;
 }
 
 export function receiptForecastDate(

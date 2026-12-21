@@ -485,6 +485,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         }) => {
             await setupPlantApp(page, { role, language: "en" });
             const bodies: Array<Record<string, unknown>> = [];
+            let failAdminConfirmOnce = role === "admin";
             await page.route("**/api/**/plants/*/outages/", async (route) => {
                 if (route.request().method() === "GET") {
                     return route.fulfill({
@@ -522,6 +523,16 @@ test.describe("Forecast update copy and offline contracts", () => {
                             changed_days: 45,
                             first_date: "2026-09-20",
                             last_date: "2026-11-11",
+                        },
+                    });
+                }
+                if (failAdminConfirmOnce) {
+                    failAdminConfirmOnce = false;
+                    return route.fulfill({
+                        status: 400,
+                        json: {
+                            code: "validation_error",
+                            message: "Outage dates need review.",
                         },
                     });
                 }
@@ -607,6 +618,23 @@ test.describe("Forecast update copy and offline contracts", () => {
             });
             await expect(confirmButton).toBeVisible();
             await confirmButton.click();
+
+            if (role === "admin") {
+                await expect(
+                    page
+                        .locator(".notice.error")
+                        .filter({ hasText: "Outage dates need review." }),
+                ).toBeVisible();
+                await expect(formSubmit).toBeEnabled();
+                await formSubmit.click();
+                await expect(confirmNotice).toBeFocused();
+                await confirmNotice
+                    .getByRole("button", {
+                        name: submitButtonName,
+                        exact: true,
+                    })
+                    .click();
+            }
 
             expect(bodies.at(-1)?.confirm_large_update).toBe(true);
             expect(bodies.at(-1)?.idempotency_key).toBe(

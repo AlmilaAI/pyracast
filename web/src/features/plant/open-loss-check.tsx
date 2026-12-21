@@ -142,11 +142,7 @@ function ReturnForm({
         if (!ends_at) throw new DisplayError(invalid);
         const value = payload(data);
         const key =
-            attempt?.payload === value
-                ? attempt.key
-                : pendingConfirm?.value === value
-                  ? pendingConfirm.key
-                  : crypto.randomUUID();
+            attempt?.payload === value ? attempt.key : crypto.randomUUID();
         const change: OutageChange = {
             action: "resolve",
             outage: row,
