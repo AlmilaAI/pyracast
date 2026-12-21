@@ -33,7 +33,6 @@ import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
 import {
     ThousandsDotWarning,
     thousandsDotText,
-    useEquivalentHint,
 } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
@@ -140,6 +139,7 @@ export function OutageDayField({
     timezone,
     filledFrom,
     min,
+    hint,
     required,
     onEdit,
 }: {
@@ -148,6 +148,7 @@ export function OutageDayField({
     timezone: string;
     filledFrom: string | number | null | undefined;
     min?: string;
+    hint?: string;
     required?: boolean;
     onEdit?: (value: string) => void;
 }) {
@@ -162,6 +163,7 @@ export function OutageDayField({
             defaultValue={day}
             min={min}
             max={plantDay(timezone)}
+            hint={hint}
             required={required}
             onChange={onEdit && ((event) => onEdit(event.currentTarget.value))}
         />
@@ -345,7 +347,6 @@ export function OutageFields({
     timezone,
     ceilings,
     inputUnits,
-    confirmedDecimal,
     dotIssue,
     onPanelsChange,
     onConfirmDecimal,
@@ -355,13 +356,11 @@ export function OutageFields({
     timezone: string;
     ceilings?: Ceilings;
     inputUnits: DisplayUnits;
-    confirmedDecimal?: string | null;
     dotIssue?: ThousandsDotIssue | null;
     onPanelsChange?: () => void;
     onConfirmDecimal?: (typed: string) => void;
 }) {
     const t = useTranslations("Outages");
-    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const [effect, setEffect] = useState<Effect>(
@@ -373,18 +372,6 @@ export function OutageFields({
             : scaleDecimal(outage.available_dc_mw, inputUnits.scale),
     );
     const [panelsText, setPanelsText] = useState(initialPanels);
-    const panelsDotPending = ambiguousThousandsDot(
-        panelsText,
-        inputUnits.scale,
-        initialPanels,
-        confirmedDecimal,
-        locale,
-    );
-    const panelsEquivalent = useEquivalentHint(
-        decimalValue(panelsText),
-        inputUnits.dc_power,
-        panelsDotPending !== null,
-    );
     const [period, setPeriod] = useState(() => ({
         starts: instant(
             outage?.starts_at ?? candidate?.starts_at ?? startOfCurrentMinute(),
@@ -458,6 +445,7 @@ export function OutageFields({
                             timezone={timezone}
                             filledFrom={period.starts}
                             min={ceilings?.rows.at(-1)?.first_day}
+                            hint={!candidate ? t("backdateHelp") : undefined}
                             onEdit={edit("starts")}
                             required
                         />
@@ -469,7 +457,6 @@ export function OutageFields({
                             onEdit={edit("ends")}
                         />
                     </div>
-                    {!candidate && <p className="fine">{t("backdateHelp")}</p>}
                     {!period.ends && (
                         <Field
                             label={t("expectedBackOn")}
@@ -536,7 +523,7 @@ export function OutageFields({
                                           ),
                                           unit: inputUnits.dc_power,
                                       })
-                                    : panelsEquivalent
+                                    : undefined
                             }
                             value={panelsText}
                             onChange={(event) => {
@@ -544,9 +531,6 @@ export function OutageFields({
                                 onPanelsChange?.();
                             }}
                         />
-                        {capacity && panelsEquivalent && (
-                            <p className="field-hint">{panelsEquivalent}</p>
-                        )}
                         {dotIssue && onConfirmDecimal && (
                             <ThousandsDotWarning
                                 issue={dotIssue}
@@ -560,12 +544,6 @@ export function OutageFields({
                         )}
                     </div>
                     <p className="fine">{t("panelsHelp")}</p>
-                </>
-            )}
-            {!candidate && effect === "stations_out" && (
-                <>
-                    <p className="fine">{t("reportingHelp")}</p>
-                    {outage && <p className="fine">{t("editingHelp")}</p>}
                 </>
             )}
             <TextAreaField
@@ -641,8 +619,19 @@ export function OutageEditor({
             ? { action: "update", outage, values, reason }
             : { action: "create", values, reason };
     };
+    const closeAction = (
+        <button
+            ref={closeButton}
+            className="button secondary"
+            type="button"
+            disabled={!controls.close}
+            onClick={onClose}
+        >
+            {t("closeEditor")}
+        </button>
+    );
     return (
-        <section aria-label={heading} ref={section}>
+        <section className={styles.editor} aria-label={heading} ref={section}>
             <h3>{heading}</h3>
             {liveUnits.scale !== inputUnits.scale && (
                 <Notice>
@@ -687,6 +676,7 @@ export function OutageEditor({
                 submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
                 onEdit={() => onFormEdit?.()}
+                actions={closeAction}
                 onSubmit={(data) => {
                     if (data.get("effect") === "reduced_capacity") {
                         const dot = ambiguousThousandsDot(
@@ -714,13 +704,11 @@ export function OutageEditor({
                     return onSubmit(changeOf(data));
                 }}
             >
-                {!direct && <ProposalReason />}
                 <OutageFields
                     outage={outage}
                     timezone={timezone}
                     ceilings={ceilings}
                     inputUnits={inputUnits}
-                    confirmedDecimal={confirmedDecimal}
                     dotIssue={dotIssue}
                     onPanelsChange={() => {
                         setConfirmedDecimal(null);
@@ -732,18 +720,11 @@ export function OutageEditor({
                         setDotIssue(null);
                     }}
                 />
+                {!direct && <ProposalReason />}
             </ActionForm>
-            <div className="button-group">
-                <button
-                    ref={closeButton}
-                    className="button secondary"
-                    type="button"
-                    disabled={!controls.close}
-                    onClick={onClose}
-                >
-                    {t("closeEditor")}
-                </button>
-            </div>
+            {!controls.editable && (
+                <div className="button-group">{closeAction}</div>
+            )}
         </section>
     );
 }

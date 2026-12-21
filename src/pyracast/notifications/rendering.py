@@ -30,7 +30,13 @@ from pyracast.notifications.presentation import (
     present_report,
     quarter_days,
 )
-from pyracast.notifications.report_notes import NBSP, day_notes, panels_text, since_day_text
+from pyracast.notifications.report_notes import (
+    NBSP,
+    day_notes,
+    panels_text,
+    since_day_text,
+    update_status_line,
+)
 from pyracast.notifications.workbook import build_workbook
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.report_identity import MailIdentity
@@ -163,13 +169,24 @@ def format_open_loss_prompt(
     return _loss_prompt(prompts, units, mail)
 
 
-def _day(day: ReportDay, word: str, units: DisplayUnits) -> dict[str, object]:
+def _day(
+    day: ReportDay,
+    word: str,
+    units: DisplayUnits,
+    *,
+    timezone: str,
+    today: date,
+) -> dict[str, object]:
     shown = figure(day)
     notes = _notes(shown, units, NBSP)
     text_notes = _notes(shown, units, " ")
     for line in day_notes(day, units):
         notes.append(line)
         text_notes.append(line.replace(NBSP, " "))
+    status_line = update_status_line(day, timezone=timezone, today=today)
+    if status_line:
+        notes.append(status_line)
+        text_notes.append(status_line.replace(NBSP, " "))
     return {
         "word": word,
         "date": day_text(day.day),
@@ -256,7 +273,7 @@ def _render_report_bodies(
     shared_slot = report.shared_slot_at
     days = [
         {
-            **_day(day, label, report.display_units),
+            **_day(day, label, report.display_units, timezone=report.timezone, today=today.day),
             "data_line": _data_line(day.slot_at, report.timezone) if shared_slot is None else "",
         }
         for day, label in ((tomorrow, _("Tomorrow")), (today, _("Today")))

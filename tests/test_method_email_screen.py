@@ -79,7 +79,7 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
         available_at=second_slot,
         preparation_deadline=second_slot + timedelta(minutes=15),
     )
-    prepare_without_wait(second, second_slot)
+    prepare_without_wait(second, second.preparation_deadline)
     selection = chosen_days(plant, TOMORROW, TOMORROW, now=second_slot)[TOMORROW]
     assert selection.issue == later
     assert second.prepared_message is not None

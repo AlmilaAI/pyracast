@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -57,19 +58,21 @@ def issue_figure_source(
     include_steps: bool = True,
     include_outage_scenarios: bool = True,
 ) -> IssueFigureSource:
+    issue_id = 0 if issue.pk is None else issue.pk
+    issued_at = issue.slot_at if issue.issued_at is None else issue.issued_at
     if version is None:
         return IssueFigureSource(
-            issue_id=issue.pk,
+            issue_id=issue_id,
             slot_at=issue.slot_at,
-            issued_at=issue.issued_at,
+            issued_at=issued_at,
             payloads=issue.payloads,
             steps=issue.steps if include_steps else None,
             outage_scenarios=issue.outage_scenarios if include_outage_scenarios else None,
         )
     return IssueFigureSource(
-        issue_id=issue.pk,
+        issue_id=issue_id,
         slot_at=issue.slot_at,
-        issued_at=issue.issued_at,
+        issued_at=issued_at,
         payloads=version.payloads,
         steps=version.steps if include_steps else None,
         outage_scenarios=None,
@@ -206,14 +209,18 @@ def overlay_method_figure(
     issue: MethodIssue,
     resolution_minutes: int,
     now: datetime,
-    overlays: tuple[IncidentEvidence, ...],
+    overlays: tuple[IncidentEvidence, ...] | None = None,
     *,
     version: MethodIssueVersion | None = None,
+    extra_quality_flags: Sequence[str] = (),
 ) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
     source = issue_figure_source(issue, version, include_outage_scenarios=False)
     served_minutes, stored, public_issue, hourly_steps, scenario_steps = _current_issue(
         source, resolution_minutes
     )
+    result = deepcopy(stored)
+    if extra_quality_flags:
+        result["quality_flags"].extend(extra_quality_flags)
     configuration = cast(PlantConfiguration, issue.configuration)
     daylight = daylight_window(
         issue.target_date, configuration.timezone, configuration.latitude, configuration.longitude
@@ -224,10 +231,15 @@ def overlay_method_figure(
         capacity_for_source(issue, version),
         hourly_steps=hourly_steps if served_minutes == 15 else None,
     )
+    incidents = (
+        overlay_records(plant.pk, scenario_steps[0].start, scenario_steps[-1].end, now)
+        if overlays is None
+        else overlays
+    )
     outlook = {
         "plant_id": plant.pk,
         "configuration_id": configuration.pk,
-        "result": deepcopy(stored),
+        "result": result,
     }
     scenario = incident_scenario(
         outlook,
@@ -236,9 +248,9 @@ def overlay_method_figure(
         now,
         method_day=power,
         configuration=configuration,
-        incidents=overlays,
+        incidents=incidents,
     ).scenario
-    return stored, public_issue, scenario
+    return result, public_issue, scenario
 
 
 def method_outlook(
@@ -257,27 +269,28 @@ def method_outlook(
     require_resolution(resolution_minutes)
     if issue is None:
         return missing_forecast(plant, target_date, now)
-    active_version = None if as_issued else version
+    extra_flags: list[str] = []
+    if past:
+        extra_flags.append("archived_forecast")
+    if issue.configuration_id != plant.current_configuration_id:
+        extra_flags.append("previous_configuration")
     if as_issued:
         stored, public_issue, scenario = past_method_issue(issue, resolution_minutes)
-        overlay_source: tuple[int, tuple[PowerInterval, ...], tuple[PowerInterval, ...]] | None = (
-            None
-        )
+        result = deepcopy(stored)
+        result["quality_flags"].extend(extra_flags)
     else:
-        served_minutes, stored, public_issue, hourly_steps, scenario_steps = _current_issue(
-            issue_figure_source(issue, active_version, include_outage_scenarios=False),
+        result, public_issue, scenario = overlay_method_figure(
+            plant,
+            issue,
             resolution_minutes,
+            now,
+            overlays,
+            version=version,
+            extra_quality_flags=extra_flags,
         )
-        scenario = None
-        overlay_source = (served_minutes, hourly_steps, scenario_steps)
-    result = deepcopy(stored)
     configuration = cast(PlantConfiguration, issue.configuration)
-    if past:
-        result["quality_flags"].append("archived_forecast")
-    if configuration.pk != plant.current_configuration_id:
-        result["quality_flags"].append("previous_configuration")
     stale = not past and issue_is_stale(issue, now)
-    outlook = {
+    return {
         "plant_id": plant.pk,
         "date": target_date.isoformat(),
         "timezone": configuration.timezone,
@@ -291,32 +304,6 @@ def method_outlook(
         "issue": public_issue,
         "outage_scenario": scenario,
     }
-    if overlay_source is not None:
-        served_minutes, hourly_steps, scenario_steps = overlay_source
-        daylight = daylight_window(
-            target_date, configuration.timezone, configuration.latitude, configuration.longitude
-        )
-        power = MethodDayPower(
-            scenario_steps,
-            daylight,
-            capacity_for_source(issue, active_version),
-            hourly_steps=hourly_steps if served_minutes == 15 else None,
-        )
-        incidents = (
-            overlay_records(plant.pk, scenario_steps[0].start, scenario_steps[-1].end, now)
-            if overlays is None
-            else overlays
-        )
-        outlook["outage_scenario"] = incident_scenario(
-            outlook,
-            target_date,
-            served_minutes,
-            now,
-            method_day=power,
-            configuration=configuration,
-            incidents=incidents,
-        ).scenario
-    return outlook
 
 
 def _frozen_scenario(scenarios: Any, served_minutes: int) -> dict[str, Any] | None:

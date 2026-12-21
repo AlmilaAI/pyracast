@@ -53,6 +53,7 @@ from pyracast.notifications.preparation import (
     discard_freeze,
     freeze_outdated,
     prepare_delivery,
+    revalidate_before_transmit,
 )
 from pyracast.notifications.recipients import (
     Resolved,
@@ -194,6 +195,25 @@ def _stopped(delivery: NotificationDelivery, now: datetime, reason: str = "") ->
     return True
 
 
+def _revalidate_message(
+    delivery: NotificationDelivery, now: datetime, message: EmailMultiAlternatives
+) -> None:
+    try:
+        rebuilt = revalidate_before_transmit(delivery, now)
+        if not rebuilt:
+            return
+        fresh = build_message(delivery)
+    except DatabaseError:
+        raise
+    except Exception as error:
+        log_failure(logger, "notification_revalidation_failed", error, delivery_id=delivery.pk)
+        raise
+    message.subject = fresh.subject
+    message.body = fresh.body
+    message.alternatives = list(fresh.alternatives)
+    message.attachments = list(fresh.attachments)
+
+
 def _mark_transmit(
     delivery_id: int, token: uuid.UUID, now: datetime, message: EmailMultiAlternatives
 ) -> bool:
@@ -202,11 +222,16 @@ def _mark_transmit(
         _lock_workspace(delivery_id)
         limit = recipient_limit(lock=True)
         delivery = _locked_delivery(delivery_id)
-        if delivery is None or not carries(delivery, token, NotificationDeliveryStatus.SENDING):
+        if (
+            delivery is None
+            or not carries(delivery, token, NotificationDeliveryStatus.SENDING)
+            or delivery.transmit_started_at is not None
+        ):
             return False
         resolved, reason = _authorize(delivery, limit)
-        if _stopped(delivery, clock.now(), reason) or resolved is None:
+        if _stopped(delivery, check_now := clock.now(), reason) or resolved is None:
             return False
+        _revalidate_message(delivery, check_now, message)
         addresses = resolved.addresses
         placed = placements(delivery.schedule, resolved.members, addresses)
         message.to, message.cc, message.bcc = sent = headers(addresses, placed)
@@ -255,6 +280,14 @@ def _freeze_unavailable(
     else:
         delivery.snapshot_id, delivery.method_issue_id, delivery.prepared_at = None, None, now
     delivery.today_issue_id = None
+    delivery.method_issue_version_id = None
+    delivery.today_issue_version_id = None
+    delivery.today_overlay_revision_ids = None
+    delivery.tomorrow_overlay_revision_ids = None
+    delivery.today_served_minutes = None
+    delivery.tomorrow_served_minutes = None
+    delivery.today_update_status = ""
+    delivery.tomorrow_update_status = ""
     delivery.forecast_kind = PreparedMessageKind.UNAVAILABLE
     delivery.forecast_complete = None
     message, delivery.prepared_message = build_unavailable_message(delivery)
@@ -283,7 +316,9 @@ def _catch_up(delivery: NotificationDelivery, now: datetime) -> None:
     outdated freeze is discarded so this attempt composes as of its own moment."""
     changed: tuple[str, ...] = discard_freeze(delivery) if freeze_outdated(delivery, now) else ()
     if overdue(delivery, now) and not is_late(delivery):
-        delivery.preparation_deadline = now + PREPARATION_GRACE
+        delivery.preparation_deadline = (
+            now if delivery.forecast_update_waited_at is not None else now + PREPARATION_GRACE
+        )
         changed = (*changed, "preparation_deadline")
     if changed:
         delivery.save(update_fields=changed)
@@ -338,11 +373,11 @@ def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | Non
     with transaction.atomic():
         delivery = _locked_delivery(claim.delivery.pk)
         if delivery is None or not owns(
-            delivery, claim.token, NotificationDeliveryStatus.SENDING, clock.now()
+            delivery, claim.token, NotificationDeliveryStatus.SENDING, (now := clock.now())
         ):
             return None
         delivery.refresh_from_db(fields=("prepared_message",))
-        message = _prepared_message(delivery, claim.now, claim.readiness)
+        message = _prepared_message(delivery, now, claim.readiness)
     message.bcc = claim.addresses
     return message
 

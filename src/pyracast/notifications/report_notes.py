@@ -1,10 +1,11 @@
 from datetime import date
 
 from django.utils.translation import gettext as _
-from django.utils.translation import ngettext
+from django.utils.translation import ngettext, pgettext
 
 from pyracast.method_forecasts.assumed_state import AssumedState
-from pyracast.notifications.formats import assumed_day, panel_power_number
+from pyracast.notifications.formats import assumed_day, panel_power_number, update_moment_text
+from pyracast.notifications.models import ForecastMailUpdateStatus
 from pyracast.notifications.presentation import ReportDay, figure
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.models import MeasurementBasis
@@ -96,3 +97,17 @@ def day_notes(day: ReportDay, units: DisplayUnits) -> list[str]:
         parts.append(history)
     notes.append(" · ".join(parts))
     return notes
+
+
+def update_status_line(day: ReportDay, *, timezone: str, today: date) -> str:
+    if day.update_status == ForecastMailUpdateStatus.UPDATING:
+        return pgettext("forecast mail update", "Updating")
+    if day.update_status == ForecastMailUpdateStatus.FAILED:
+        if day.update_as_of is not None:
+            when = update_moment_text(day.update_as_of, timezone=timezone, today=today)
+            return pgettext(
+                "forecast mail update",
+                "Could not update. Showing the forecast as of %(when)s.",
+            ) % {"when": when}
+        return pgettext("forecast mail update", "Could not update.")
+    return ""

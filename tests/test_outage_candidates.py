@@ -15,7 +15,7 @@ from pytest_django.fixtures import DjangoAssertNumQueries
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.incidents.candidates import Interval, pending_intervals_as_of, sync_signals
-from pyracast.incidents.detection_state import OutageDetectionScan
+from pyracast.incidents.detection_state import OutageDetectionScan, detection_status
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateEvidence
 from pyracast.metering.models import EpiasConnectionRevision
@@ -151,7 +151,8 @@ def test_current_meter_scope_controls_scan_status_without_hiding_old_candidates(
     with django_assert_max_num_queries(24):
         before = client.get(path).json()
     assert before["data_status"] == "available"
-    assert before["last_usable_at"] is not None
+    assert "last_usable_at" not in before
+    assert detection_status(plant)["last_usable_at"] == NOW - HOUR
 
     connection.revision += 1
     connection.provider_plant_id += 1
@@ -164,7 +165,8 @@ def test_current_meter_scope_controls_scan_status_without_hiding_old_candidates(
     ]
     assert "incidents_outagedetectionscan" in meter_query
     assert after["data_status"] == "reference_unverified"
-    assert after["last_usable_at"] is None
+    assert "last_usable_at" not in after
+    assert detection_status(plant)["last_usable_at"] is None
     assert after["evaluated_at"] is None
     assert after["processed_through"] is None
     assert after["results"] == before["results"]
@@ -369,16 +371,29 @@ def test_member_visibility_admin_review_and_normal_incident_exclusion() -> None:
     assert result.status_code == 200
     page = result.json()
     assert page["data_status"] == "missing_reference"
+    assert "last_usable_at" not in page
     assert page["processed_through"] == NOW.date().isoformat()
     listed, yellow = page["results"]
     assert [listed["priority"], yellow["priority"]] == ["red", "yellow"]
     assert "reference_source" not in listed
     assert "algorithm_version" not in listed
+    assert listed["actual_mwh"] == pytest.approx(2.2)
     assert listed["expected_mwh"] == 10
-    assert listed["expected_lower_mwh"] == 8
-    assert datetime.fromisoformat(listed["comparison_start"]) == START
-    assert datetime.fromisoformat(listed["comparison_end"]) == START + 3 * HOUR
-    assert listed["meter_sources"] == ["realtime_generation"]
+    assert datetime.fromisoformat(listed["observed_through"]) == START + 3 * HOUR
+    for retired in (
+        "evaluated_at",
+        "meter_sources",
+        "comparison_start",
+        "comparison_end",
+        "compared_hours",
+        "expected_lower_mwh",
+    ):
+        assert retired not in listed
+    stored = OutageCandidate.objects.get(pk=listed["id"])
+    assert stored.evidence["expected_lower_mwh"] == 8
+    assert datetime.fromisoformat(stored.evidence["observed_from"]) == START
+    assert datetime.fromisoformat(stored.evidence["observed_through"]) == START + 3 * HOUR
+    assert stored.evidence["meter_sources"] == ["realtime_generation"]
     assert "evidence" not in listed
     assert "reviewed_by" not in listed
 

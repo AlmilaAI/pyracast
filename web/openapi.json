@@ -11273,42 +11273,6 @@
                         "format": "date-time",
                         "readOnly": true
                     },
-                    "evaluated_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "readOnly": true
-                    },
-                    "meter_sources": {
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        },
-                        "readOnly": true
-                    },
-                    "comparison_start": {
-                        "type": "string",
-                        "format": "date-time",
-                        "readOnly": true,
-                        "nullable": true
-                    },
-                    "comparison_end": {
-                        "type": "string",
-                        "format": "date-time",
-                        "readOnly": true,
-                        "nullable": true
-                    },
-                    "compared_hours": {
-                        "type": "number",
-                        "format": "double",
-                        "readOnly": true,
-                        "nullable": true
-                    },
-                    "expected_lower_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "readOnly": true,
-                        "nullable": true
-                    },
                     "incident_id": {
                         "type": "integer",
                         "readOnly": true,
@@ -11327,20 +11291,14 @@
                 },
                 "required": [
                     "actual_mwh",
-                    "compared_hours",
-                    "comparison_end",
-                    "comparison_start",
                     "decision_reason",
                     "ends_at",
-                    "evaluated_at",
                     "evidence_end",
                     "evidence_start",
-                    "expected_lower_mwh",
                     "expected_mwh",
                     "id",
                     "incident_id",
                     "kind",
-                    "meter_sources",
                     "observed_through",
                     "priority",
                     "review_status",
@@ -11475,11 +11433,6 @@
                         "format": "date-time",
                         "nullable": true
                     },
-                    "last_usable_at": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
                     "processed_through": {
                         "type": "string",
                         "format": "date",
@@ -11490,7 +11443,6 @@
                     "count",
                     "data_status",
                     "evaluated_at",
-                    "last_usable_at",
                     "next",
                     "previous",
                     "processed_through",

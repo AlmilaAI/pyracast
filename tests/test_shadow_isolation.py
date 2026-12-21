@@ -359,16 +359,21 @@ def test_mail_preparation_and_postgresql_delivery_trigger_refuse_shadow_issues(
             region_revision=read.system.region.revision,
             today_issue=shadow,
         )
-    # Linking a RETROSPECTIVE issue remains allowed.
-    retro_delivery = NotificationDelivery.objects.create(
-        schedule=schedule,
-        scheduled_for=send_at + 3 * HOUR,
-        available_at=send_at + 3 * HOUR,
-        preparation_deadline=send_at + 4 * HOUR,
-        region_revision=read.system.region.revision,
-        method_issue=retro,
-    )
-    assert retro_delivery.method_issue_id == retro.pk
+    # Linking a RETROSPECTIVE issue is rejected for both issue fields with SQLSTATE 23514.
+    from psycopg.errors import CheckViolation
+
+    for offset, overrides in ((3, {"method_issue": retro}), (4, {"today_issue": retro})):
+        with pytest.raises(IntegrityError) as raised, transaction.atomic():
+            NotificationDelivery.objects.create(
+                schedule=schedule,
+                scheduled_for=send_at + offset * HOUR,
+                available_at=send_at + offset * HOUR,
+                preparation_deadline=send_at + (offset + 1) * HOUR,
+                region_revision=read.system.region.revision,
+                **overrides,
+            )
+        assert isinstance(raised.value.__cause__, CheckViolation)
+        assert raised.value.__cause__.sqlstate == "23514"
 
 
 def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(

@@ -28,11 +28,28 @@ def missing_queue(error: BaseException) -> bool:
     return isinstance(error, ChannelClosedByBroker) and error.reply_code == NOT_FOUND
 
 
+_PUBLISHED_ATTR = "_published_after_scheduling"
+
+
 class ItemsFailedError(Exception):
     def __init__(self, count: int) -> None:
         super().__init__(f"{count} item(s) failed")
         self.count = count
         self.published: int | None = None
+
+
+def record_published(error: BaseException, published: int | None) -> None:
+    if isinstance(error, ItemsFailedError):
+        error.published = published
+        return
+    setattr(error, _PUBLISHED_ATTR, published)
+
+
+def published_count(error: BaseException) -> int | None:
+    if isinstance(error, ItemsFailedError):
+        return error.published
+    value: int | None = getattr(error, _PUBLISHED_ATTR, None)
+    return value
 
 
 @dataclass(frozen=True)
@@ -86,7 +103,8 @@ def isolate[T, R](
     """Log and back off a failing item, then go on; raise ItemsFailedError after the last one.
 
     The caller runs this outside any transaction and gives each item its own, so a failure
-    rolls back only that item.
+    rolls back only that item. Items must not hold an open database cursor, because a failure
+    may close the connection.
     """
     results: list[R] = []
     failed = 0
@@ -218,7 +236,6 @@ def publish_after_scheduling(
         except Exception as publish_error:
             log_failure(logger, f"{phase}_publish_failed", publish_error)
             published = None
-        if isinstance(error, ItemsFailedError):
-            error.published = published
+        record_published(error, published)
         raise
     return publish()

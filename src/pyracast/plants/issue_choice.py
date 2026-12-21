@@ -6,6 +6,7 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
+from django.db.models import OuterRef, Subquery
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import UNKNOWN_FORECAST
@@ -27,7 +28,13 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import actual_interval_decimal, common_interval_minutes
 from pyracast.plants.incident_forecasts import has_incident_revisions, overlay_records
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
-from pyracast.plants.issued_forecasts import issue_options, issues_by_id, versions_by_id
+from pyracast.plants.issued_forecasts import (
+    _forward_eligible_issues,
+    _with_capacity,
+    issue_options,
+    issues_by_id,
+    versions_by_id,
+)
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
 from pyracast.plants.plan_source import (
     PLAN_SUBMISSION_TIME,
@@ -47,6 +54,52 @@ class Chosen:
     issue: MethodIssue | None
     selection: ForecastSelection | None
     version: MethodIssueVersion | None = None
+
+
+def current_forward_days(
+    plant_id: int,
+    first: date,
+    last: date,
+    *,
+    known_by: datetime,
+    slot_until: datetime | None = None,
+) -> dict[date, Chosen]:
+    latest_version = (
+        MethodIssueVersion.objects.filter(
+            plant_id=plant_id,
+            issue_id=OuterRef("pk"),
+            committed_at__lte=known_by,
+        )
+        .order_by("-version_number")
+        .values("pk")[:1]
+    )
+    issues = list(
+        _with_capacity(
+            _forward_eligible_issues(
+                plant_id,
+                first,
+                last,
+                known_by=known_by,
+                slot_until=slot_until,
+            )
+        ).annotate(latest_version_id=Subquery(latest_version))
+    )
+    version_ids = [
+        version_id
+        for issue in issues
+        if (version_id := getattr(issue, "latest_version_id", None)) is not None
+    ]
+    versions = versions_by_id(plant_id, version_ids) if version_ids else {}
+    return {
+        issue.target_date: Chosen(
+            issue,
+            None,
+            versions.get(version_id)
+            if (version_id := getattr(issue, "latest_version_id", None)) is not None
+            else None,
+        )
+        for issue in issues
+    }
 
 
 def _chosen_forecast(options: tuple[ForecastOption, ...], forecast_id: int) -> ForecastSelection:

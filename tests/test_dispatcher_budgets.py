@@ -1,4 +1,5 @@
 from collections import Counter
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -112,6 +113,7 @@ from pyracast.regions.models import Region
 from tests.support.budgets import captured_statements
 from tests.support.delivery_health import dispatched, recent_forecast, weather_issue
 from tests.support.domain import System, make_system, provider_key
+from tests.support.forecast_replay import without_reconcile_time_budget
 from tests.support.hosted_weather import seed_hosted_run
 from tests.support.meter_periods import seed_activation
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
@@ -126,6 +128,12 @@ SHADOW_AT = datetime(2026, 12, 20, 10, 20, tzinfo=UTC)
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 MINUTE = timedelta(minutes=1)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 def _seed_idle_plant(at: datetime, monkeypatch: pytest.MonkeyPatch) -> System:

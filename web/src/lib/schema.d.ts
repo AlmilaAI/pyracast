@@ -2701,17 +2701,6 @@ export interface components {
             readonly evidence_start: string;
             /** Format: date-time */
             readonly evidence_end: string;
-            /** Format: date-time */
-            readonly evaluated_at: string;
-            readonly meter_sources: string[];
-            /** Format: date-time */
-            readonly comparison_start: string | null;
-            /** Format: date-time */
-            readonly comparison_end: string | null;
-            /** Format: double */
-            readonly compared_hours: number | null;
-            /** Format: double */
-            readonly expected_lower_mwh: number | null;
             readonly incident_id: number | null;
             /** Format: date-time */
             readonly reviewed_at: string | null;
@@ -2759,8 +2748,6 @@ export interface components {
             data_status: components["schemas"]["DetectionDataStatusEnum"];
             /** Format: date-time */
             evaluated_at: string | null;
-            /** Format: date-time */
-            last_usable_at: string | null;
             /** Format: date */
             processed_through: string | null;
         };

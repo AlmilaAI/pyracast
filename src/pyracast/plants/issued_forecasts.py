@@ -67,10 +67,6 @@ _COMPARISON_FIGURE_FIELDS = (
 class Issued:
     issue: MethodIssue
 
-    @property
-    def capacity(self) -> Row:
-        return capacity_for_issue(self.issue)
-
 
 class _IssueSummary(TypedDict):
     daylight: object
@@ -107,10 +103,6 @@ def _with_capacity(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
 def capacity_rows_for_issue(issue: MethodIssue) -> tuple[Row, ...]:
     held = getattr(issue, "pinned_rows", None)
     return capacity_rows(issue.capacity) if held is None else decode_capacity_rows(held)
-
-
-def capacity_for_issue(issue: MethodIssue) -> Row:
-    return covering(capacity_rows_for_issue(issue), issue.target_date)
 
 
 def capacity_rows_for_source(
@@ -176,14 +168,14 @@ def latest_current_issue_at(region_id: OuterRef) -> Subquery:
     return Subquery(issues.values("issued_at")[:1])
 
 
-def issued_days(
+def _forward_eligible_issues(
     plant_id: int,
     first: date,
     last: date,
     *,
     known_by: datetime,
     slot_until: datetime | None = None,
-) -> dict[date, Issued]:
+) -> QuerySet[MethodIssue]:
     issues = (
         _eligible_issues(plant_id, known_by)
         .select_related("configuration")
@@ -195,7 +187,24 @@ def issued_days(
     )
     if slot_until is not None:
         issues = issues.filter(slot_at__lte=slot_until)
-    issues = issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
+    return issues.order_by("target_date", "-slot_at", "-issued_at", "-pk").distinct("target_date")
+
+
+def issued_days(
+    plant_id: int,
+    first: date,
+    last: date,
+    *,
+    known_by: datetime,
+    slot_until: datetime | None = None,
+) -> dict[date, Issued]:
+    issues = _forward_eligible_issues(
+        plant_id,
+        first,
+        last,
+        known_by=known_by,
+        slot_until=slot_until,
+    )
     return {issue.target_date: Issued(issue) for issue in _with_capacity(issues)}
 
 
