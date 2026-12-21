@@ -273,6 +273,23 @@ for (const member of [false, true]) {
     });
 }
 
+test("an unknown-impact outage without incident ids still links administrators to the Outages tab", async ({
+    page,
+}) => {
+    const affected = forecastResult(false);
+    await openForecast(page, forecastResult(), {
+        outage_scenario: {
+            status: "unknown_impact",
+            incidents: [],
+            result: affected,
+        },
+    });
+    const notice = page.locator("section.panel").getByRole("status");
+    await expect(
+        notice.getByRole("link", { name: "outage record" }),
+    ).toHaveAttribute("href", "/app/w/1/plants/11/outages/");
+});
+
 test("mixed full-stop and unknown-impact outages keep known zero intervals in the single series and show an adjusted total only when complete", async ({
     page,
 }) => {

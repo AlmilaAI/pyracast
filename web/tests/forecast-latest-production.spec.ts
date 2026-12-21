@@ -661,21 +661,42 @@ for (const [label, targetDate, payload] of [
     });
 }
 
-test("missing latest usable production day omits both line and notice", async ({
+test("missing or malformed latest usable production day omits both line and notice", async ({
     page,
 }) => {
     await setupApp(page, { language: "en" });
+    const latestByDate: Record<string, string | null> = {
+        "2026-12-22": null,
+        "2026-12-23": "not-a-date",
+        "2026-12-24": "2026-02-30",
+    };
     await page.route(
         `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
-        (route) => route.fulfill({ json: forecastWithLatestProduction(null) }),
+        (route) => {
+            const url = new URL(route.request().url());
+            const date = url.searchParams.get("date") ?? FORECAST_DATE;
+            return route.fulfill({
+                json: forecastWithLatestProduction(
+                    latestByDate[date] ?? null,
+                    "ac_generation",
+                    { date },
+                ),
+            });
+        },
     );
-    await openForecast(page);
-    await expect(
-        page.locator('[data-latest-usable-production="current"]'),
-    ).toHaveCount(0);
-    await expect(
-        page.locator('[data-latest-usable-production="warning"]'),
-    ).toHaveCount(0);
+    await openForecast(page, "2026-12-22");
+    for (const date of ["2026-12-22", "2026-12-23", "2026-12-24"]) {
+        if (date !== "2026-12-22") {
+            await page.getByLabel("Forecast date").fill(date);
+            await expect(page.getByLabel("Forecast date")).toHaveValue(date);
+        }
+        await expect(
+            page.locator('[data-latest-usable-production="current"]'),
+        ).toHaveCount(0);
+        await expect(
+            page.locator('[data-latest-usable-production="warning"]'),
+        ).toHaveCount(0);
+    }
 });
 
 test("saved offline forecast omits recent line and renders stale warning with exact localized dates in EN and TR", async () => {

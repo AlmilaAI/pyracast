@@ -271,15 +271,20 @@ test.describe("Forecast update copy and offline contracts", () => {
         expect(requests.at(-1)).not.toContain("as_issued=true");
     });
 
-    test("ahead forecast shows Updating, Updated, retrying warning and permanent refusal with shown figure time", async ({
+    test("ahead forecast shows Updating, Updated and retrying warning without reloading", async ({
         page,
     }) => {
         await setupPlantApp(page, { role: "admin", language: "en" });
-        let currentState: "updating" | "updated" | "retrying" | "failed" =
-            "updating";
+        const dateState: Record<string, "updating" | "updated" | "retrying"> = {
+            "2026-11-12": "updating",
+            "2026-11-13": "updated",
+            "2026-11-11": "retrying",
+        };
         await page.route("**/api/**/plants/*/forecast/**", (route) => {
             const url = new URL(route.request().url());
+            const date = url.searchParams.get("date") ?? "2026-11-12";
             const asIssued = url.searchParams.get("as_issued") === "true";
+            const currentState = dateState[date] ?? "updating";
             const apiState =
                 currentState === "retrying" ? "failed" : currentState;
             const updatedAt =
@@ -287,15 +292,13 @@ test.describe("Forecast update copy and offline contracts", () => {
                     ? "2026-11-11T10:30:00Z"
                     : currentState === "retrying"
                       ? "2026-11-11T07:15:00Z"
-                      : currentState === "failed"
-                        ? "2026-11-10T05:45:00Z"
-                        : null;
+                      : null;
             return route.fulfill({
                 headers:
                     currentState === "retrying"
                         ? { "Retry-After": "120" }
                         : undefined,
-                json: sampleForecast("2026-11-12", {
+                json: sampleForecast(date, {
                     energy: currentState === "updated" ? 16.0 : 20.0,
                     state: apiState,
                     updatedAt,
@@ -311,8 +314,8 @@ test.describe("Forecast update copy and offline contracts", () => {
             page.locator(".tag", { hasText: "Updating" }),
         ).toBeVisible();
 
-        currentState = "updated";
-        await page.reload();
+        const dateInput = page.getByLabel("Forecast date");
+        await dateInput.fill("2026-11-13");
         await expect(
             page.locator(".tag", { hasText: "Updated 13:30" }),
         ).toBeVisible();
@@ -323,8 +326,10 @@ test.describe("Forecast update copy and offline contracts", () => {
             }),
         ).toBeVisible();
 
-        currentState = "retrying";
-        await page.reload();
+        await dateInput.fill("2026-11-11");
+        await expect(page.locator(".section-heading .fine").first()).toHaveText(
+            "Today, Wednesday 11 November",
+        );
         const retryNotice = page.locator(".notice.warning").filter({
             hasText: "Not updated yet; showing the 10:15 forecast.",
         });
@@ -333,32 +338,87 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(page.locator(".tag", { hasText: "Updating" })).toHaveCount(
             0,
         );
+    });
 
-        currentState = "failed";
-        await page.reload();
-        const failedNotice = page.locator(".notice.warning").filter({
-            hasText: "Could not update; showing the 10 Nov, 08:45 forecast.",
+    test("permanent refusal shows figure time, falls back to selection fetched_at, and past days suppress warnings", async ({
+        page,
+    }) => {
+        await setupPlantApp(page, { role: "admin", language: "en" });
+        await page.route("**/api/**/plants/*/forecast/**", (route) => {
+            const url = new URL(route.request().url());
+            const date = url.searchParams.get("date") ?? "2026-11-12";
+            const isPast = date < "2026-11-11";
+            const isFallback = date === "2026-11-13";
+            const body = sampleForecast(date, {
+                energy: isPast ? 0 : 20.0,
+                state: "failed",
+                updatedAt:
+                    date === "2026-11-12" ? "2026-11-10T05:45:00Z" : null,
+                slotAt: "2026-11-11T05:40:00Z",
+            });
+            if (isFallback) {
+                body.issue = null;
+                body.selection = {
+                    mode: "auto",
+                    rule: "latest",
+                    forecast_id: 101,
+                    options: [
+                        {
+                            forecast_id: 101,
+                            fetched_at: "2026-11-11T06:10:00Z",
+                            slot_at: null,
+                        },
+                    ],
+                };
+            }
+            return route.fulfill({ json: body });
         });
-        await expect(failedNotice).toBeVisible();
+
+        await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
+        await expect(
+            page.locator(".notice.warning").filter({
+                hasText:
+                    "Could not update; showing the 10 Nov, 08:45 forecast.",
+            }),
+        ).toBeVisible();
         await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
+
+        const dateInput = page.getByLabel("Forecast date");
+        // Missing updated_at and issue falls back to selection fetched_at (09:10).
+        await dateInput.fill("2026-11-13");
+        await expect(
+            page.locator(".notice.warning").filter({
+                hasText: "Could not update; showing the 09:10 forecast.",
+            }),
+        ).toBeVisible();
+
+        // A past day in another year suppresses update warnings, renders the year, and keeps zero-power hourly rows.
+        await dateInput.fill("2025-11-11");
+        await expect(page.locator(".section-heading .fine").first()).toHaveText(
+            "Tuesday 11 November 2025",
+        );
+        await expect(page.locator(".notice.warning")).toHaveCount(0);
+        await expect(
+            page.getByText("Forecast made at 08:40", { exact: true }),
+        ).toBeVisible();
     });
 
     test("failed update owns the displayed time on as-issued views and a pending second update keeps the last committed time", async ({
         page,
     }) => {
         await setupPlantApp(page, { role: "admin", language: "en" });
-        let scenario: "as_issued_failed" | "pending_second_update" =
-            "as_issued_failed";
         await page.route("**/api/**/plants/*/forecast/**", (route) => {
-            const base = sampleForecast("2026-11-12", {
-                energy: scenario === "as_issued_failed" ? 24.0 : 18.5,
-                state: scenario === "as_issued_failed" ? "failed" : "updating",
-                updatedAt:
-                    scenario === "as_issued_failed"
-                        ? "2026-11-11T05:45:00Z" // issued_at (08:45)
-                        : "2026-11-11T07:15:00Z", // last committed_at (10:15)
+            const url = new URL(route.request().url());
+            const date = url.searchParams.get("date") ?? "2026-11-12";
+            const asIssuedFailed = date === "2026-11-12";
+            const base = sampleForecast(date, {
+                energy: asIssuedFailed ? 24.0 : 18.5,
+                state: asIssuedFailed ? "failed" : "updating",
+                updatedAt: asIssuedFailed
+                    ? "2026-11-11T05:45:00Z" // issued_at (08:45)
+                    : "2026-11-11T07:15:00Z", // last committed_at (10:15)
                 asIssuedAvailable: true,
-                showingAsIssued: scenario === "as_issued_failed",
+                showingAsIssued: asIssuedFailed,
                 slotAt: "2026-11-11T05:40:00Z", // slot_at (08:40)
             });
             base.issue = {
@@ -378,8 +438,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             page.getByRole("button", { name: "Show current forecast" }),
         ).toBeVisible();
 
-        scenario = "pending_second_update";
-        await page.reload();
+        await page.getByLabel("Forecast date").fill("2026-11-13");
         await expect(page.locator(".section-heading .tag")).toHaveText([
             "Updated 10:15",
             "Updating",

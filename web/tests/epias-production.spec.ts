@@ -5156,9 +5156,15 @@ for (const language of ["en", "tr"] as const) {
         );
         let measuredZero = false;
         await page.route("**/api/**/production/?*", (route) => {
+            const url = new URL(route.request().url());
+            const day = url.searchParams.get("start_date") ?? "2026-11-09";
+            const dayStartMs =
+                day === "2026-11-08"
+                    ? Date.parse("2026-11-07T21:00:00Z")
+                    : Date.parse("2026-11-08T21:00:00Z");
             const intervals = Array.from({ length: 24 }, (_, hour) => {
                 const start = new Date(
-                    Date.parse("2026-11-08T21:00:00Z") + hour * 3_600_000,
+                    dayStartMs + hour * 3_600_000,
                 ).toISOString();
                 const end = new Date(
                     Date.parse(start) + 3_600_000,
@@ -5191,19 +5197,23 @@ for (const language of ["en", "tr"] as const) {
                     plant_id: 11,
                     configuration_id: 31,
                     timezone: "Europe/Istanbul",
-                    available_start_date: measuredZero ? "2026-11-09" : null,
-                    available_end_date: measuredZero ? "2026-11-09" : null,
-                    start_date: "2026-11-09",
-                    end_date: "2026-11-09",
+                    available_start_date: measuredZero ? day : null,
+                    available_end_date: measuredZero ? day : null,
+                    start_date: day,
+                    end_date: day,
                     resolution_minutes: 60,
                     days: [
                         {
-                            date: "2026-11-09",
+                            date: day,
                             total_mwh: measuredZero ? 0 : null,
                             daylight_windows: [
                                 {
-                                    starts_at: "2026-11-09T04:00:00Z",
-                                    ends_at: "2026-11-09T14:00:00Z",
+                                    starts_at: new Date(
+                                        dayStartMs + 7 * 3_600_000,
+                                    ).toISOString(),
+                                    ends_at: new Date(
+                                        dayStartMs + 17 * 3_600_000,
+                                    ).toISOString(),
                                 },
                             ],
                         },
@@ -5255,7 +5265,9 @@ for (const language of ["en", "tr"] as const) {
 
         // A measured all-zero day is not empty: show total, full-day toggle, CSV and secondary footer upload.
         measuredZero = true;
-        await page.reload();
+        await page
+            .getByLabel(tr ? "Gün" : "Day", { exact: true })
+            .fill("2026-11-08");
         await expect(
             page.getByText(
                 tr
@@ -5277,3 +5289,137 @@ for (const language of ["en", "tr"] as const) {
         await expect(upload).toHaveClass(/\bsecondary\b/);
     });
 }
+
+test("quarter-hour production table renders outage, curtailed, provisional, incomplete, pending and staged hour tags", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+    await signIn(page, { language: "en", role: "viewer" });
+    await page.route("**/production-source/", (route) =>
+        route.fulfill({ json: { update_failed: false } }),
+    );
+    const wideMeter = {
+        source_kind: "epias_settlement",
+        starts_at: "2026-11-09T05:00:00Z",
+        ends_at: "2026-11-09T07:00:00Z",
+        energy_mwh: 380,
+        provisional: true,
+    };
+    const q = (
+        id: number,
+        start: string,
+        end: string,
+        {
+            energy = 10,
+            quality = "valid",
+            provisional = false,
+            pending = null,
+            originals = [],
+            effectiveNull = false,
+        }: {
+            energy?: number;
+            quality?: "valid" | "outage" | "curtailed" | "invalid";
+            provisional?: boolean;
+            pending?: number | null;
+            originals?: (typeof wideMeter)[];
+            effectiveNull?: boolean;
+        } = {},
+    ) => ({
+        starts_at: `2026-11-09T${start}:00Z`,
+        ends_at: `2026-11-09T${end}:00Z`,
+        revision_id: effectiveNull ? null : id,
+        effective: effectiveNull
+            ? null
+            : {
+                  energy_mwh: energy,
+                  quality,
+                  source: originals.length ? "manual" : "meter",
+                  provisional,
+                  aggregated: false,
+              },
+        observation: originals.length
+            ? {
+                  id,
+                  energy_mwh: energy,
+                  quality,
+                  source: "manual",
+                  note: "",
+                  updated_at: "2026-11-09T10:00:00Z",
+                  can_revert: true,
+              }
+            : null,
+        provider_originals: originals,
+        other_basis_observations: [],
+        can_edit: false,
+        can_revert: false,
+        can_propose: pending == null,
+        can_propose_revert: false,
+        pending_request_id: pending,
+    });
+
+    await page.route("**/api/**/production/?*", (route) =>
+        route.fulfill({
+            json: {
+                plant_id: 11,
+                configuration_id: 31,
+                timezone: "Europe/Istanbul",
+                available_start_date: "2026-11-09",
+                available_end_date: "2026-11-09",
+                start_date: "2026-11-09",
+                end_date: "2026-11-09",
+                resolution_minutes: 15,
+                days: [
+                    {
+                        date: "2026-11-09",
+                        total_mwh: 40,
+                        daylight_windows: [
+                            {
+                                starts_at: "2026-11-09T04:00:00Z",
+                                ends_at: "2026-11-09T14:00:00Z",
+                            },
+                        ],
+                    },
+                ],
+                intervals: [
+                    q(101, "05:00", "05:15", {
+                        quality: "outage",
+                        originals: [wideMeter],
+                    }),
+                    q(102, "05:15", "05:30", { quality: "curtailed" }),
+                    q(103, "05:30", "05:45", { provisional: true }),
+                    q(104, "05:45", "06:00", { pending: 55 }),
+                    q(201, "06:00", "06:15", { effectiveNull: true }),
+                    q(202, "06:15", "06:30", { quality: "invalid" }),
+                    q(203, "06:30", "06:45", { effectiveNull: true }),
+                    q(204, "06:45", "07:00", { effectiveNull: true }),
+                ],
+            },
+        }),
+    );
+
+    await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+    const h08Row = page.locator(".production-hour-row", {
+        hasText: /08:00.09:00/,
+    });
+    const h09Row = page.locator(".production-hour-row", {
+        hasText: /09:00.10:00/,
+    });
+    await expect(h08Row).toContainText("Outage");
+    await expect(h08Row).toContainText("Curtailed");
+    await expect(h08Row).toContainText("Provisional");
+    await expect(h08Row).toContainText("Pending");
+    await expect(h08Row).toContainText("08:00–10:00");
+    await expect(h09Row).toContainText("Incomplete");
+    await expect(h09Row.locator(".production-value")).toHaveText("—");
+
+    // Expand 08:00-09:00 and stage one quarter change as a viewer to exercise staged_short.
+    await h08Row.getByRole("button").click();
+    await page
+        .getByRole("button", { name: "Edit 08:15–08:30", exact: true })
+        .click();
+    await page.getByLabel("Actual production for 08:15–08:30 (MWh)").fill("12");
+    await page
+        .getByRole("button", { name: "Add to change request", exact: true })
+        .click();
+    await expect(h08Row).toContainText("1 staged");
+});

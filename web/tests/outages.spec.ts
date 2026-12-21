@@ -734,9 +734,8 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
     await expect(notice).toHaveText(
         "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
     );
-    await expect(
-        notice.getByRole("link", { name: "outage record" }),
-    ).toHaveAttribute(
+    const outageLink = notice.getByRole("link", { name: "outage record" });
+    await expect(outageLink).toHaveAttribute(
         "href",
         `/app/w/1/plants/11/outages/#outage-${state.incident()!.id}`,
     );
@@ -751,6 +750,19 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
     await expect(
         page.getByRole("table").getByRole("cell", { name: /No value\./ }),
     ).toHaveCount(1);
+
+    // Following the link opens the Outages tab and focuses the outage card's heading.
+    await outageLink.click();
+    await expect(page).toHaveURL(
+        new RegExp(
+            `/app/w/1/plants/11/outages/#outage-${state.incident()!.id}$`,
+        ),
+    );
+    const cardHeading = page.locator(
+        `#outage-${state.incident()!.id} h3[data-fragment-target]`,
+    );
+    await expect(cardHeading).toBeVisible();
+    await expect(cardHeading).toBeFocused();
 });
 
 test("a record of stations out shows no second figure and no notice on the forecast", async ({

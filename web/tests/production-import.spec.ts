@@ -712,3 +712,214 @@ test("uploading from the footer on a populated 390 px day scrolls the review hea
     expect(polls).toBeGreaterThanOrEqual(pollsBefore);
     expect(await page.evaluate(() => window.scrollY)).toBe(afterUserScroll);
 });
+
+test("upload validation, conflict reporting and terminal import statuses render without reloading", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-11-10T12:00:00Z") });
+    await signIn(page, { language: "en" });
+    await serveProduction(page, []);
+
+    const baseJob = {
+        id: 30,
+        review_version: 1,
+        file_name: "meter.csv",
+        timezone: "Europe/Istanbul",
+        measurement_basis: "net_export",
+        interval_minutes: 60,
+        file_unit: "MWh",
+        display_units: licensed100MwUnits,
+        has_refused_csv: false,
+        duplicate_of_existing: false,
+        finished_at: "2026-11-10T09:00:00Z",
+        progress: { written: 0, unchanged: 0, refused: 0, gap_intervals: 0 },
+        review: { column_options: [], questions: [], warnings: [] },
+    };
+
+    const outcomes: Array<
+        | { status: 409; code: string; message: string }
+        | { status: 201; job: Record<string, unknown> }
+    > = [
+        {
+            status: 409,
+            code: "production_import_in_progress",
+            message: "Busy",
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 31,
+                status: "refused",
+                review: {
+                    ...baseJob.review,
+                    refusal_code: "sun_offset_exceeded",
+                    offset_minutes: -90,
+                },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 32,
+                status: "refused",
+                review: {
+                    ...baseJob.review,
+                    refusal_code: "wrong_meter_basis",
+                    file_basis: "ac_generation",
+                },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 33,
+                status: "refused",
+                review: {
+                    ...baseJob.review,
+                    refusal_code: "wrong_meter_basis",
+                },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 34,
+                status: "refused",
+                review: { ...baseJob.review, refusal_code: "no_valid_rows" },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 35,
+                status: "refused",
+                review: { ...baseJob.review, refusal_code: "unexpected" },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 36,
+                status: "succeeded",
+                duplicate_of_existing: true,
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 37,
+                status: "stopped",
+                stop_reason: "revisions_changed",
+                progress: { written: 0 },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 38,
+                status: "stopped",
+                stop_reason: "revisions_changed",
+                progress: { written: 12 },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 39,
+                status: "stopped",
+                stop_reason: "attempts_exhausted",
+                progress: { written: 0 },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 40,
+                status: "expired",
+                progress: { written: 5 },
+            },
+        },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 41,
+                status: "cancelled",
+                progress: { written: 0 },
+            },
+        },
+    ];
+    let step = 0;
+    let latestJob: Record<string, unknown> | null = null;
+    await page.route("**/production/imports/**", async (route) => {
+        if (route.request().method() === "GET") {
+            return route.fulfill({ json: { active: null, latest: latestJob } });
+        }
+        const outcome = outcomes[step++]!;
+        if (outcome.status === 409) {
+            return route.fulfill({
+                status: 409,
+                json: { code: outcome.code, message: outcome.message },
+            });
+        }
+        latestJob = outcome.job;
+        return route.fulfill({ status: 201, json: outcome.job });
+    });
+
+    await openPlant(page, "Production");
+    const panel = page.locator("#production-import");
+    const fileInput = panel.locator("input[type=file]");
+
+    await fileInput.setInputFiles({
+        name: "legacy.xls",
+        mimeType: "application/vnd.ms-excel",
+        buffer: Buffer.from("x"),
+    });
+    await expect(panel.locator(".notice.error")).toContainText(".xlsx");
+
+    await fileInput.setInputFiles({
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("x"),
+    });
+    await expect(panel.locator(".notice.error")).toContainText("CSV");
+
+    const uploadCsv = () =>
+        fileInput.setInputFiles({
+            name: "meter.csv",
+            mimeType: "text/csv",
+            buffer: Buffer.from("Start,End,MWh\n"),
+        });
+
+    await uploadCsv();
+    await expect(panel.locator(".notice.error")).toContainText("already");
+
+    const expectedTexts = [
+        "Production times are 90 minutes away from local daylight",
+        "This file is for Inverter output, but the plant is set to Energy delivered to the grid.",
+        "This file could not be uploaded.",
+        "No valid values could be uploaded from this file.",
+        "Check the dates and column headings, then upload the file again.",
+        "This file was already uploaded on 10 Nov 2026.",
+        "Production values changed. Upload the file again.",
+        "Upload stopped after 12 values.",
+        "The upload could not be updated. Try again.",
+        "Upload expired after 5 values.",
+        "Upload cancelled.",
+    ];
+    const statusLine = panel.locator("#import-status");
+    for (const expected of expectedTexts) {
+        await uploadCsv();
+        await expect(statusLine).toContainText(expected);
+    }
+});
