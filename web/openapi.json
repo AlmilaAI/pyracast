@@ -9404,6 +9404,11 @@
                     "configuration_assumed": {
                         "type": "boolean",
                         "nullable": true
+                    },
+                    "latest_usable_production_day": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
                     }
                 },
                 "required": [

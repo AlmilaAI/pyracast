@@ -943,6 +943,9 @@ class ForecastBasisOutput(serializers.Serializer[dict[str, Any]]):
     meter_days = serializers.IntegerField(allow_null=True)
     simulated = serializers.BooleanField()
     configuration_assumed = serializers.BooleanField(allow_null=True)
+    latest_usable_production_day = serializers.DateField(
+        allow_null=True, required=False, default=None
+    )
 
 
 class PlanComparisonDayOutput(serializers.Serializer[PlanComparisonDay]):

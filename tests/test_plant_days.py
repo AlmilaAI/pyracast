@@ -87,6 +87,7 @@ FORECAST_BASIS = {
     "meter_days",
     "configuration_assumed",
     "simulated",
+    "latest_usable_production_day",
 }
 FORECAST_DAY = {
     "forecast_basis",

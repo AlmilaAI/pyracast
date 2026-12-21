@@ -97,6 +97,7 @@ CUSTOMER_FIELDS = {
     "limit_kind",
     "history_from",
     "history_through",
+    "latest_usable_production_day",
     "simulated",
     "configuration_assumed",
     "actor",

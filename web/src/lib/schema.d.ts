@@ -1924,6 +1924,8 @@ export interface components {
             meter_days: number | null;
             simulated: boolean;
             configuration_assumed: boolean | null;
+            /** Format: date */
+            latest_usable_production_day?: string | null;
         };
         ForecastDayOutput: {
             /** Format: date */

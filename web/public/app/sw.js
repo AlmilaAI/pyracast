@@ -4,6 +4,8 @@ const READ_LIMIT_MS = 3000;
 const DAY_MS = 86_400_000;
 const MAX_TIME = 8.64e15;
 const COPY_DAYS = 90;
+// Matches METER_LAG_DAYS (2) + 3 in src/pyracast/forecast_method/levels.py.
+const LATEST_PRODUCTION_WARNING_DAYS = 5;
 const MAX_ROWS = 104;
 const LANGUAGES = ["en", "tr"];
 
@@ -84,6 +86,9 @@ const TEXTS = {
             `${active} of ${count} inverter ${count === 1 ? "station" : "stations"} in service`,
         since: (detail, date) => `${detail} since ${date}`,
         forecastData: (time) => `Forecast data: ${time}`,
+        latestUsableProduction: (day) => `Latest usable production: ${day}`,
+        latestUsableProductionStale:
+            "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
         updatedAt: (when) => `Updated ${when}`,
         checkOnline: "Connect to the internet to check this day's forecast.",
         forecastOverdue: "Newer forecast data was not available.",
@@ -207,6 +212,9 @@ const TEXTS = {
             `${count} inverter istasyonundan ${active} tanesi devrede`,
         since: (detail, date) => `${date} tarihinden beri ${detail}`,
         forecastData: (time) => `Tahmin verisi: ${time}`,
+        latestUsableProduction: (day) => `Son kullanılabilir üretim: ${day}`,
+        latestUsableProductionStale:
+            "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
         updatedAt: (when) => `Güncellendi ${when}`,
         checkOnline:
             "Bu günün tahminini kontrol etmek için internete bağlanın.",
@@ -1453,6 +1461,15 @@ function formatUpdateWhen(language, zone, stamp, today) {
     return `${day}, ${clock}`;
 }
 
+function isLatestProductionStale(forecastDate, latestDay) {
+    if (!isDate(forecastDate) || !isDate(latestDay)) return false;
+    const diff =
+        (Date.parse(`${forecastDate}T00:00:00Z`) -
+            Date.parse(`${latestDay}T00:00:00Z`)) /
+        DAY_MS;
+    return diff > LATEST_PRODUCTION_WARNING_DAYS;
+}
+
 function forecastDay(text, plant, day, format, language) {
     const zone = plant.timezone ?? day.timezone;
     const today = localDate(zone)(format.now);
@@ -1478,8 +1495,20 @@ function forecastDay(text, plant, day, format, language) {
                   formatUpdateWhen(language, zone, day.updated_at, today),
               )
             : "";
+    const latestDay = isDate(day.forecast_basis?.latest_usable_production_day)
+        ? day.forecast_basis.latest_usable_production_day
+        : null;
+    const latestStale =
+        latestDay !== null && isLatestProductionStale(day.date, latestDay);
+    const latestLine =
+        latestDay !== null && !latestStale
+            ? text.latestUsableProduction(format.day(latestDay))
+            : "";
     const notes = [
         day.stale_reason !== null ? text.forecastOverdue : "",
+        latestStale
+            ? `${text.latestUsableProduction(format.day(latestDay))} ${text.latestUsableProductionStale}`
+            : "",
         day.affected && day.affected.status !== "estimated"
             ? label(text.impacts, day.affected.status)
             : "",
@@ -1491,7 +1520,7 @@ function forecastDay(text, plant, day, format, language) {
         language,
         plant.displayUnits,
     ).join(" · ");
-    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${updatedLine ? `<p>${escape(updatedLine)}</p>` : ""}${basis ? `<p>${escape(basis)}</p>` : ""}</div>
+    const provenance = `<div class="meta"><p>${escape(text.forecastData(time))}</p>${updatedLine ? `<p>${escape(updatedLine)}</p>` : ""}${latestLine ? `<p>${escape(latestLine)}</p>` : ""}${basis ? `<p>${escape(basis)}</p>` : ""}</div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
     const affected = day.affected;
     const scenario = affected

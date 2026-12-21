@@ -4,11 +4,11 @@ Customers read the issued forecast per day in Forecast and score it against meas
 Comparison; `src/pyracast/plants/` serves both. They see only the forecast method's issues, never Solcast.
 
 ## Which issue a day shows
-- Each forecast reports capacity, limit, meter point and history window from its recorded inputs (falling
-  back to dated records only when missing). Retrospective estimates flag later-approved settings. The
-  comparison workbook names workspace and plant, shows capacity and limit in plant units without energy
-  rounding, and adds a row when the plan used another issue or version. Comparison calls out only differing
-  settings.
+- Each forecast reports capacity, limit, meter point, history window and `latest_usable_production_day` from
+  the displayed issue or version's inputs (plain line, or warning notice with the Production import link for
+  file-plant administrators when older than `METER_LAG_DAYS + 3` days). Retrospective estimates flag later
+  settings. Comparison workbooks name workspace and plant, show capacity and limit in plant units unrounded,
+  and add a row when the plan used another issue or version. Comparison calls out differing settings.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location) in one read-only snapshot without provider calls.
 - Missing current or future forecasts show ordered prerequisites; layout reasons name the row's start date.
