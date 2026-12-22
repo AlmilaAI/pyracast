@@ -198,7 +198,7 @@
       ]
     ]
   },
-  "issue_statements": 364,
+  "issue_statements": 367,
   "issues": [
     {
       "cutoff_at": "2026-12-03T04:41:49.204Z",
@@ -248,6 +248,7 @@
           "longitude": 35.0,
           "timezone": "Europe/Istanbul"
         },
+        "stood_hours": [],
         "target_days": [
           "2026-12-03"
         ],
@@ -1689,6 +1690,7 @@
           "longitude": 35.0,
           "timezone": "Europe/Istanbul"
         },
+        "stood_hours": [],
         "target_days": [
           "2026-12-04",
           "2026-12-05"
@@ -3131,6 +3133,7 @@
           "longitude": 35.0,
           "timezone": "Europe/Istanbul"
         },
+        "stood_hours": [],
         "target_days": [
           "2026-12-04",
           "2026-12-05"
