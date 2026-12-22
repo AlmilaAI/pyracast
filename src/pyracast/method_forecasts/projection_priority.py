@@ -93,31 +93,30 @@ def _receipt_id(job: EpiasCollectionJob) -> int | None:
 def _load_incoming(jobs: Sequence[EpiasCollectionJob], now: datetime) -> dict[int, _Incoming]:
     receipt_ids = {rid for job in jobs if (rid := _receipt_id(job)) is not None}
     by_receipt: dict[int, _Incoming] = {}
-    if receipt_ids:
-        for (
-            receipt_id,
-            acquired_at,
-            publication_id,
-            day_completeness,
-            edition_id,
-        ) in MeterReceipt.objects.filter(
-            pk__in=receipt_ids,
-            outcome=MeterReceiptOutcome.ADMITTED,
-            edition_id__isnull=False,
-            edition__publication__available_at__lte=now,
-        ).values_list(
-            "pk",
-            "acquired_at",
-            "edition__publication__pk",
-            "edition__day_completeness",
-            "edition_id",
-        ):
-            by_receipt[receipt_id] = _Incoming(
-                publication_id=publication_id,
-                edition_id=edition_id,
-                collected_at=acquired_at,
-                day_completeness=day_completeness if isinstance(day_completeness, Mapping) else {},
-            )
+    for (
+        receipt_id,
+        acquired_at,
+        publication_id,
+        day_completeness,
+        edition_id,
+    ) in MeterReceipt.objects.filter(
+        pk__in=receipt_ids,
+        outcome=MeterReceiptOutcome.ADMITTED,
+        edition_id__isnull=False,
+        edition__publication__available_at__lte=now,
+    ).values_list(
+        "pk",
+        "acquired_at",
+        "edition__publication__pk",
+        "edition__day_completeness",
+        "edition_id",
+    ):
+        by_receipt[receipt_id] = _Incoming(
+            publication_id=publication_id,
+            edition_id=edition_id,
+            collected_at=acquired_at,
+            day_completeness=day_completeness if isinstance(day_completeness, Mapping) else {},
+        )
     return {
         job.pk: found
         for job in jobs

@@ -2064,6 +2064,22 @@ def test_disappearing_plant_advances_discovery_without_admitting_demand(
     assert history_rows("WeatherExtensionSpan").count() == 1
 
 
+def test_discovery_stops_when_the_quiet_time_ends_during_its_pass(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherDiscoveryCursor
+    from pyracast.method_forecasts.weather_extension_discovery import discover_weather_extensions
+
+    plants = [weather.plant("First"), weather.plant("Second", longitude=36)]
+    for plant in plants:
+        _ready(plant)
+        _facts(weather, plant)
+    quiet = iter((True, False))
+    discover_weather_extensions(AS_OF, is_quiet=lambda _: next(quiet))
+    assert WeatherDiscoveryCursor.objects.get().last_key == plants[0].pk
+    assert history_rows("WeatherExtensionSpan").count() == 1
+
+
 def test_settlement_during_contract_change_preserves_charge_without_crediting_days(
     weather: WeatherScenario,
 ) -> None:

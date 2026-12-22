@@ -11,8 +11,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - During a restore hold, no phase runs; only sign-in/reset codes and invitations requested since
   the restore publish ([backups](host-supervision-and-alerting.md#backups)). Unreadable holds
   publish nothing.
-- Work for full queues waits in PostgreSQL. Heartbeats renew after broker answers, so the
-  watchdog restarts the dispatcher during outages.
+- Work for full queues waits in PostgreSQL. Heartbeats renew after broker answers, so
+  the watchdog restarts the dispatcher during outages.
 - On `method`, `collect_morning_weather` precedes morning jobs; private workers may claim a due
   opportunity first, yielding without spending attempts. `morning_opportunity_open` protects live work
   across background selection, market reservations and claims. Outside live priority, reconciliation
@@ -46,8 +46,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   `pyracast.background.deadlines.ACTORS`. Dramatiq never retries: lock loss ends quietly, escaped exceptions
   dead-letter, and dispatch republishes due work. Time limits activate after `process_boot` (`worker`);
   missing broker URLs error outside development.
-- Equal morning deadlines rotate by workspace then plant on committed claims; window checks precede catch-up,
-  and internal work waits for ordinary work. Morning and market actors share top prefetch priority. The market
+- Equal morning deadlines rotate by workspace then plant on committed claims; window checks precede
+  catch-up. Morning and market actors share top prefetch priority. The market
   permit protects deadlines within 30 minutes before rotating; claims recheck priority, and reservations or
   duplicates earn no turn.
 - Background admission probes up to five candidates per group, skips locked rows, uses point service time for
@@ -56,13 +56,13 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
 ## Shared meter work
 - The market account admits one public period at a time, even without a current plant. Each claim owns
-  a new generation; sign-in and each page arm before send, retries restart at page one, and
-  retained receipts finish interrupted claims without repurchasing.
+  a new generation; sign-in and each page arm before send, and retained receipts finish interrupted
+  claims without repurchasing.
 - Public completion commits before private delivery. Projections recheck plant, configuration,
-  connection revision and active subscription without using a market permit. Yesterday and
-  actionable corrections inside the forecast window run foreground with the current deadline; other held days run as guarded background work, marked per send and cleared on send
-  failure, missed claim, supersede or expiry. Receipts project at once; dispatch recovers missed
-  deliveries by sweeping each feed at least every tenth cycle.
+  connection revision and active subscription without a market permit. Yesterday and actionable
+  corrections inside the forecast window run foreground; other held days run as guarded background
+  work, marked per send and cleared on send failure, missed claim, supersede or expiry. Receipts
+  project at once; dispatch sweeps each feed at least every tenth cycle for missed deliveries.
 
 ## Clock ladder
 
