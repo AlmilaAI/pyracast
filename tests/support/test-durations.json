@@ -151,7 +151,6 @@
   "tests/test_deployment_entry_points.py": 0.226,
   "tests/test_deployment_helpers.py": 1.522,
   "tests/test_deployment_host.py": 0.154,
-  "tests/test_deployment_postgres_upgrade.py": 0.365,
   "tests/test_deployment_previous_helper.py": 7.337,
   "tests/test_deployment_rehearsal.py": 2.372,
   "tests/test_deployment_release_state.py": 0.145,

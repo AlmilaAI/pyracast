@@ -40,12 +40,11 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   checks them and its readiness.
 - With `PYRACAST_PUBLIC_ORIGIN` set, Release then probes the public origin; a failed probe fails `deploy` after
   the new release serves, without a marker, and records no successful deployment.
-- Under a release's marker, the recovery timer restarts `current` only while no session or upgrade checkpoint
+- Under a release's marker, the recovery timer restarts `current` only while no session
   records a database change and broker evidence shows that no other image may have opened its data: an older
   release may not fit the schema, and RabbitMQ does not guarantee downgrades. It also finishes a promotion
   whose session names `current` under that marker; after `reset` only pre-promotion interruptions continue.
-- Operator steps: [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery) and
-  [Major-upgrade recovery](../DEPLOYMENT.md#major-upgrade-recovery).
+- Operator steps: [Operations and recovery](../DEPLOYMENT.md#operations-and-recovery).
 
 ## Migrations
 

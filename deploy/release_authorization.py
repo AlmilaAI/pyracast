@@ -2,7 +2,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Collection, Iterator, Mapping, Sequence
@@ -11,6 +10,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from deploy.isolated_git import git
 
 type JSONValue = str | bool | int | float | list[JSONValue] | dict[str, JSONValue] | None
 
@@ -111,7 +115,6 @@ PIPELINE_FILES = frozenset(
 )
 SHA = re.compile(r"[0-9a-f]{40}")
 IMAGE_ARTIFACT = re.compile(r"release-images-(?P<sha>[0-9a-f]{40})-(?P<attempt>[1-9][0-9]*)")
-GIT_TIMEOUT_SECONDS = 25
 
 
 @dataclass(frozen=True)
@@ -694,7 +697,7 @@ def _contains(root: Path, newer: str, older: str) -> bool:
     if SHA.fullmatch(newer) is None or SHA.fullmatch(older) is None:
         return False
     try:
-        _git(root, "merge-base", "--is-ancestor", older, newer)
+        git(root, "merge-base", "--is-ancestor", older, newer)
     except (OSError, subprocess.SubprocessError):
         return False
     return True
@@ -739,29 +742,12 @@ def _waiting(releases: object) -> list[str] | None:
         return None
 
 
-def _git(root: Path, *arguments: str) -> str:
-    git = shutil.which("git")
-    if git is None:
-        raise FileNotFoundError("git")
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    result = subprocess.run(  # noqa: S603 -- Resolved git executable; arguments are validated SHAs.
-        [git, "-C", str(root), *arguments],
-        capture_output=True,
-        check=False,
-        timeout=GIT_TIMEOUT_SECONDS,
-        env=environment,
-    )
-    if result.returncode != 0:
-        raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout)
-    return result.stdout.decode("utf-8")
-
-
 def landed_paths(root: Path, base: str, sha: str) -> list[str] | None:
     if SHA.fullmatch(base) is None or SHA.fullmatch(sha) is None:
         return None
     try:
-        _git(root, "merge-base", "--is-ancestor", base, sha)
-        changed = _git(root, "diff", "--name-only", "--no-renames", "-z", base, sha)
+        git(root, "merge-base", "--is-ancestor", base, sha)
+        changed = git(root, "diff", "--name-only", "--no-renames", "-z", base, sha)
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return None
     return [path for path in changed.split("\0") if path]
@@ -769,7 +755,7 @@ def landed_paths(root: Path, base: str, sha: str) -> list[str] | None:
 
 def _main_commit(root: Path) -> str:
     try:
-        return _git(root, "rev-parse", "--verify", "HEAD").strip()
+        return git(root, "rev-parse", "--verify", "HEAD").strip()
     except (OSError, subprocess.SubprocessError):
         return ""
 
@@ -778,7 +764,7 @@ def commit_tree(root: Path, sha: str) -> str | None:
     if SHA.fullmatch(sha) is None:
         return None
     try:
-        return _git(root, "rev-parse", "--verify", f"{sha}^{{tree}}").strip()
+        return git(root, "rev-parse", "--verify", f"{sha}^{{tree}}").strip()
     except (OSError, subprocess.SubprocessError):
         return None
 

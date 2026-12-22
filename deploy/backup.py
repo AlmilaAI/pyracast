@@ -277,11 +277,23 @@ def dump_database(release: Path, archive: Path) -> dict[str, int]:
 
 def write_atomically(path: Path, content: str) -> None:
     temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}")
-    with temporary.open("w") as stream:
-        stream.write(content)
-        stream.flush()
-        os.fsync(stream.fileno())
-    temporary.replace(path)
+    try:
+        with temporary.open("w") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tuple[str, Path]:
