@@ -7,12 +7,14 @@ const longestAddress = 2_000;
 const parentSegment = /(?:^|\/)(?:\.|%2e){2}(?:\/|$)/i;
 let landing: { address: string; confirmed: boolean } | undefined;
 
-function workspaceAddress(value: string | null) {
-    const prefix = routes.workspaces();
+function returnAddress(value: string | null) {
+    const prefix = [routes.workspaces(), routes.account()].find((path) =>
+        value?.startsWith(path),
+    );
     if (
         !value ||
+        !prefix ||
         value.length > longestAddress ||
-        !value.startsWith(prefix) ||
         parentSegment.test(value.split(/[?#]/, 1)[0] ?? "")
     )
         return undefined;
@@ -21,8 +23,8 @@ function workspaceAddress(value: string | null) {
 }
 
 export function rememberProviderReturn() {
-    const { pathname, search } = window.location;
-    const address = workspaceAddress(`${pathname}${search}`);
+    const { pathname, search, hash } = window.location;
+    const address = returnAddress(`${pathname}${search}${hash}`);
     try {
         window.sessionStorage.removeItem(storageKey);
         if (address) window.sessionStorage.setItem(storageKey, address);
@@ -35,7 +37,7 @@ function takeStored() {
     try {
         const stored = window.sessionStorage.getItem(storageKey);
         window.sessionStorage.removeItem(storageKey);
-        return workspaceAddress(stored);
+        return returnAddress(stored);
     } catch {
         return undefined;
     }

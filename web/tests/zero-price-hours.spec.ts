@@ -7,6 +7,7 @@ import {
     signIn,
 } from "./support/plant-screens";
 import { expect, test } from "./support/test";
+import { user } from "./support/workspace";
 
 // Another zone than the plant's: every time shown and saved is the plant's.
 test.use({ timezoneId: "America/New_York" });
@@ -114,3 +115,83 @@ test("a viewer proposes one period and is told of the others", async ({
         page.getByText("Propose these hours separately: 13:00\u201318:00."),
     ).toBeVisible();
 });
+
+for (const way of ["password", "Google"] as const)
+    test(`the email's link opens tomorrow's zero-price hours after a ${way} sign-in`, async ({
+        page,
+    }) => {
+        await signIn(page);
+        await serveOutageWrites(page, answers(), [], { zeroPrice: true });
+        let signedIn = false;
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: signedIn
+                    ? {
+                          user,
+                          language: "en",
+                          csrf_token: "signed-token",
+                      }
+                    : {
+                          user: null,
+                          language: "en",
+                          csrf_token: "anonymous-token",
+                      },
+            }),
+        );
+        await page.route("**/api/auth/browser/v1/config", (route) =>
+            route.fulfill({
+                json: {
+                    status: 200,
+                    data: { socialaccount: { providers: [{ id: "google" }] } },
+                },
+            }),
+        );
+        await page.route(
+            "**/api/auth/browser/v1/auth/provider/redirect",
+            (route) =>
+                route.fulfill({
+                    status: 302,
+                    headers: { location: "/app/?social_callback=1" },
+                }),
+        );
+        for (const answered of ["provider/complete", "login"])
+            await page.route(
+                `**/api/auth/browser/v1/auth/${answered}`,
+                (route) => {
+                    signedIn = true;
+                    return route.fulfill({
+                        json: {
+                            status: 200,
+                            meta: { is_authenticated: true },
+                        },
+                    });
+                },
+            );
+        const link = "/app/w/1/plants/11/outages/#stop-hours-2026-11-11";
+        await page.goto(link);
+        if (way === "Google")
+            await page
+                .getByRole("button", { name: "Sign in with Google" })
+                .click();
+        else {
+            await page
+                .getByLabel("Email", { exact: true })
+                .fill("solar@example.test");
+            await page
+                .getByLabel("Password", { exact: true })
+                .fill("Test-only-cobalt-79!");
+            await page
+                .locator("form")
+                .getByRole("button", { name: "Sign in", exact: true })
+                .click();
+        }
+        await expect(
+            page
+                .getByRole("button", { name: "Plan an outage", exact: true })
+                .or(page.getByLabel("Start", { exact: true }).first()),
+        ).toBeVisible();
+        await expect(
+            page.getByLabel("Start", { exact: true }).first(),
+        ).toHaveValue("2026-11-11T09:00");
+        await expect(page).toHaveURL(link);
+    });
