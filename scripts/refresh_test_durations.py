@@ -22,8 +22,9 @@ def _gh(*arguments: str) -> str:
 
 
 def newest_full_run() -> int:
-    listed = json.loads(_gh("api", f"{ACTIONS}/artifacts?name={ARTIFACT}&per_page=100"))
-    live = [artifact for artifact in listed["artifacts"] if not artifact["expired"]]
+    listed = f"{ACTIONS}/artifacts?name={ARTIFACT}&per_page=100"
+    pages = json.loads(_gh("api", listed, "--paginate", "--slurp"))
+    live = [artifact for page in pages for artifact in page["artifacts"] if not artifact["expired"]]
     for artifact in sorted(live, key=lambda artifact: artifact["created_at"], reverse=True):
         run = json.loads(_gh("api", f"{ACTIONS}/runs/{artifact['workflow_run']['id']}"))
         if (

@@ -53,7 +53,9 @@ def serve(
             return subprocess.CompletedProcess(command, 0, stdout="")
         endpoint = command[2].removeprefix("repos/{owner}/{repo}/actions/")
         answers: dict[str, Any] = {f"runs/{run['id']}": run for run in runs}
-        answers["artifacts?name=test-durations&per_page=100"] = {"artifacts": artifacts}
+        if endpoint == "artifacts?name=test-durations&per_page=100":
+            assert command[3:] == ["--paginate", "--slurp"]
+            answers[endpoint] = [{"artifacts": [listed]} for listed in artifacts]
         return subprocess.CompletedProcess(command, 0, stdout=json.dumps(answers[endpoint]))
 
     monkeypatch.setattr(subprocess, "run", gh)

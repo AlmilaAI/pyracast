@@ -77,6 +77,7 @@ TOOLING = frozenset(
         "test_probe_origin_pull",
         "test_pytest_shard",
         "test_quality_gate",
+        "test_refresh_test_durations",
         "test_release_authorization",
         "test_release_environment",
         "test_release_images",
