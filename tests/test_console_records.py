@@ -14,6 +14,7 @@ from pyracast.accounts.models import SupportChange, SupportRead, UserLanguagePre
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access, resource_of
 from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
+from pyracast.incidents.models import StopDecision
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
@@ -126,6 +127,16 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
         MethodIssueVersion: version,
         MethodIssueRefusal: refusal,
         PlantEvent: PlantEvent.objects.filter(plant=plant).earliest("pk"),
+        StopDecision: StopDecision.objects.create(
+            plant=plant,
+            starts_at=NOW - timedelta(hours=2),
+            ends_at=NOW - timedelta(hours=1),
+            still_standing=False,
+            verdict="recorded",
+            evidence={},
+            engine_version="stops-1",
+            decided_at=NOW,
+        ),
     }
 
 

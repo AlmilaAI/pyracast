@@ -2287,6 +2287,7 @@ export interface components {
             previous: string | null;
             can_propose: boolean;
             proposal_unavailable_reason: string | null;
+            zero_price_hours?: components["schemas"]["ZeroPriceHoursOutput"];
             results: components["schemas"]["IncidentListOutput"][];
         };
         IncidentRequestInput: {
@@ -2731,18 +2732,27 @@ export interface components {
             /** Format: double */
             available_dc_mw?: number | null;
             expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
         };
         OutageCandidateConflict: {
             code: components["schemas"]["ErrorCode"];
             message: string;
-            current: components["schemas"]["OutageCandidate"];
+            current?: components["schemas"]["OutageCandidate"];
+            changed_days?: number;
+            /** Format: date */
+            first_date?: string;
+            /** Format: date */
+            last_date?: string;
         };
         /**
          * @description * `short_stop` - Short stop
          *     * `persistent_derating` - Persistent derating
+         *     * `full_stop` - Full stop
          * @enum {string}
          */
-        OutageCandidateKindEnum: "short_stop" | "persistent_derating";
+        OutageCandidateKindEnum:
+            "short_stop" | "persistent_derating" | "full_stop";
         OutageCandidateLink: {
             expected_revision: number;
             incident_id: number;
@@ -4563,6 +4573,11 @@ export interface components {
          * @enum {string}
          */
         WorkspaceRoleEnum: "admin" | "viewer";
+        ZeroPriceHoursOutput: {
+            periods: components["schemas"]["PeriodInput"][];
+            /** Format: double */
+            energy_mwh: number;
+        };
     };
     responses: never;
     parameters: never;

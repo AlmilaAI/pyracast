@@ -22,8 +22,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   (`prove_landing`).
 - `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
   exists, CI's first Release try exits 3 without changes (a claimed restore exits 2 first). Only an operator's
-  dispatch or re-run installs over it, or a second try over what its first began. A held Release does not
-  re-run by itself.
+  dispatch or re-run installs over it, or a second try over what its first began. A held Release never
+  re-runs itself.
 - A unit ending without status, a lost stage or a lock timeout exits 75; the job retries once, which
   refuses if `/var/lib/pyracast/release-run` records a reset-helper withdrawal. Stop a release unit with
   `systemctl stop`, never SIGKILL: a migration outliving its killed client keeps its lock.

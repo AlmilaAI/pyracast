@@ -22,7 +22,7 @@ concurrency:
 jobs:
   merge_proof:
     name: Proof from merge queue run
-    if: github.event_name == 'push' || github.event_name == 'merge_group'
+    if: ${{ github.event_name != 'workflow_dispatch' && !github.event.pull_request.draft }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -37,7 +37,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          # A pull request run compares trees, not paths, so it needs no history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
           persist-credentials: false
           sparse-checkout-cone-mode: false
           # The output of: python3 deploy/release_scope.py sparse-patterns
@@ -74,8 +75,8 @@ jobs:
       - name: Decide whether that run passed every job on this commit
         id: decision
         run: python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"
-      # Without this record main runs every job itself.
-      - name: Record the pull request run this group reuses
+      # Without this record every later run runs every job itself.
+      - name: Record the pull request run this run reuses
         if: steps.decision.outputs.run != ''
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1183,7 +1184,7 @@ jobs:
       vars.SONAR_ENABLED == 'true' &&
       !cancelled() &&
       ((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') ||
-      (github.event_name == 'merge_group' && needs.merge_proof.outputs.proven == 'true') ||
+      (github.event_name != 'push' && needs.merge_proof.outputs.proven == 'true') ||
       (github.event_name == 'pull_request' &&
       (needs.python_coverage.result == 'success' || needs.python_coverage.outputs.coverage != '') &&
       (needs.web_coverage.result == 'success' || needs.web_coverage.outputs.web-coverage != ''))) &&

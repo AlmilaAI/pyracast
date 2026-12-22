@@ -41,6 +41,7 @@ from pyracast.incidents.models import (
     OutageCandidate,
     OutageCandidateEvidence,
     PlantIncident,
+    StopDecision,
 )
 from pyracast.metering.code_state import acceptance_matches, is_bin_reservation
 from pyracast.metering.models import (
@@ -501,6 +502,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(ProductionChangeItem.objects.filter(request__plant=plant), budget)
     _delete(IncidentChange.objects.filter(request__plant=plant), budget)
     _delete(ChangeRequest.objects.filter(plant=plant), budget)
+    _delete(StopDecision.objects.filter(plant=plant), budget)
     _delete(OutageCandidateEvidence.objects.filter(candidate__plant=plant), budget)
     _delete(OutageCandidate.objects.filter(plant=plant), budget)
     _delete(OutageDetectionScan.objects.filter(plant=plant), budget)

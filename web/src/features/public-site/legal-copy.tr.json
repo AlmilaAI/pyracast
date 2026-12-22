@@ -2,7 +2,7 @@
     "privacy": {
         "title": "Gizlilik politikası",
         "intro": "Pyracast hesap bilgilerinizi ve güneş enerjisi tahmin verilerini nasıl işler?",
-        "updated": "2026-11-27",
+        "updated": "2026-12-22",
         "sections": [
             {
                 "id": "operator",
@@ -67,7 +67,7 @@
                 "id": "retention",
                 "title": "Saklama ve silme",
                 "paragraphs": [
-                    "Kayıtlar; hizmet, paylaşılan çalışma alanları, güvenlik ve hukuki yükümlülükler için gerektiği sürece ve şu sınırlar içinde saklanır: açık oturumlar süresi dolduğunda silinir; tamamlanmamış hesap kayıtları 7 gün sonra silinir; giden e-postaların kopyaları gönderildikten veya gönderimi başarısız olduktan 7 gün sonra silinir; davetler kabul edildikten, geri çekildikten veya süresi dolduktan 90 gün sonra silinir; tahmin e-postalarının metni 90 gün sonra silinir; güvenlik kayıtları en fazla 365 gün saklanır. Silinen santraller 30 gün içinde geri yüklenebilir. Yedekler yedi gün sonra temizlenecek şekilde ayarlanır; canlı sistemden silinen veriler yedeklerin süresi dolana kadar yedeklerde kalır.",
+                    "Kayıtlar; hizmet, paylaşılan çalışma alanları, güvenlik ve hukuki yükümlülükler için gerektiği sürece ve şu sınırlar içinde saklanır: açık oturumlar süresi dolduğunda silinir; tamamlanmamış hesap kayıtları 7 gün sonra silinir; giden e-postaların kopyaları gönderildikten veya gönderimi başarısız olduktan 7 gün sonra silinir; davetler kabul edildikten, geri çekildikten veya süresi dolduktan 90 gün sonra silinir; tahmin e-postalarının metni 90 gün sonra silinir; santral konumuna ait uydu ışınım verileri 150 gün sonra silinir; güvenlik kayıtları en fazla 365 gün saklanır. Silinen santraller 30 gün içinde geri yüklenebilir. Yedekler yedi gün sonra temizlenecek şekilde ayarlanır; canlı sistemden silinen veriler yedeklerin süresi dolana kadar yedeklerde kalır.",
                     "Hesabınızın anonim hale getirilmesi talebinizi {email} adresine iletin. Pyracast kimliğinizi ve çalışma alanı sahipliğini doğrulayabilir. Anonim hale getirmede hesabın giriş bilgileri, adı, adresleri, iki adımlı doğrulaması, bağlı hesapları, açık oturumları, üyelikleri ve tercihleri; bu adresleri içeren davetler, e-postalar ve tahmin e-postası alıcı kayıtları da silinir. Çalışma alanıyla paylaşılan kayıtlar ve denetim kayıtları yalnızca anonim hale getirilmiş hesaba bağlı olarak kalır. Hesabın kimlik numarasını, bir isteğin IP adresini ve bazı olaylarda girilen e-posta adresinin anahtarlı özetini içeren, ancak ad ve okunabilir e-posta adresi içermeyen güvenlik kayıtları anonim hale getirmeyle silinmez ve en geç 365 gün sonra silinir. Üyeliği veya bağlantıları kaldırmak ortak kayıtları silmez. Pyracast saklanması gereken bilgilerin nedenlerini açıklar."
                 ]
             },

@@ -4,8 +4,7 @@
 
 - `scripts/check.py` runs Python, API schema and web static checks before pytest. Independent stages
   continue after failures. Only local runs skip web checks when `web/node_modules` is missing.
-- Python parts run one xdist worker per vCPU; reduce the count if jobs wait for runners.
-  When `Python coverage` reports uneven parts or missing modules, run
+- Python parts run one xdist worker per vCPU. When `Python coverage` reports uneven parts or missing modules, run
   `uv run --locked python -m scripts.refresh_test_durations`: it takes the table the newest successful run measured.
 - Ordinary tests have a 360 s limit (`pyproject.toml`); the `migration` marker on `test_*_migration.py` and
   `test_*_migrations.py` (`tests/conftest.py`) gives 900 s unless overridden (`timeout`, `--timeout`,
@@ -34,26 +33,24 @@
 ## Landing a pull request
 
 - A draft pull request runs no CI and its required `CI result` fails; mark it ready to run the checks.
-- The `main` ruleset in the GitHub repository settings, which has no bypass, requires a pull request,
-  `CI result` from GitHub Actions, linear history and a merge queue. It takes only a squash merge with the pull
-  request title as subject and no body; auto-merge stays off. Strict checks (branch up to date) stay off: the
-  queue tests the exact commit that lands.
-- The squash queue requires every entry to pass its own checks (`ALLGREEN`). It builds 5 entries
-  concurrently, so parts may wait for runners. It merges 1 to 5 without waiting. The longest chain of
-  job limits plus 15 min for runner pickup must fit the 90 min check timeout. GitHub removes entries
-  that report nothing by then.
+- The `main` ruleset on GitHub, which has no bypass, requires a pull request, `CI result` from GitHub
+  Actions, linear history and a merge queue. It takes only a squash merge with the pull request title as
+  subject and no body. Auto-merge and strict checks (branch up to date) stay off: the queue tests the exact
+  commit that lands.
+- The squash queue requires every entry to pass its own checks (`ALLGREEN`), builds 5 entries concurrently
+  and merges 1 to 5 without waiting. The longest chain of job limits plus 15 min for runner pickup must fit
+  the 90 min check timeout, after which GitHub removes an entry.
 - One coordinator lands ready PRs whose `CI result` passed via GraphQL `enqueuePullRequest` with
   `expectedHeadOid` set to the reviewed head, without updating the branch first. The queue tests each entry
   stacked on earlier ones, Sonar included while enabled; `main` advances only on green runs.
-- A tree is proven once. A queue group whose tree the pull request's run passed only builds and checks the
-  release images, tests the shipped web and runs Sonar. That run must be the newest of the queued head, green at
-  its first attempt and at most 12 hours old. A push of `main` reuses the queue run
-  ([release-pipeline.md](release-pipeline.md)). What runs in full: a pipeline change and landings until its `main`
-  run passes, a manual dispatch, a tree no run tested (`main` moved, or a group of several pull requests) and
-  any doubtful proof.
+- A tree is proven once, by a full pull request run, green at its first attempt and at most 12 hours old. A
+  later run of that pull request on the same tree only checks the tree and runs Sonar. A queue group on it
+  only builds and checks the release images, tests the shipped web and runs Sonar. A push of `main` reuses
+  the queue run ([release-pipeline.md](release-pipeline.md)). What the queue and `main` run in full: a
+  pipeline change and landings until its `main` run passes, a manual dispatch, a tree no run tested (`main`
+  moved, or a group of several pull requests) and any doubtful proof.
 - A failed or cancelled queue run drops that entry, leaves `main` unchanged and rebuilds entries behind it.
-  Fix the branch if the failure is its own, and re-enqueue only after its PR run passes and Sonar re-scans
-  its head (the queue scan replaced the PR's).
+  Re-enqueue only after its PR run passes and Sonar re-scans its head (the queue scan replaced the PR's).
 - Nothing waits for an earlier entry's push run or Release: a landing never stops an earlier release, and a
   grouped commit deploys with the group's head ([release-pipeline.md](release-pipeline.md)). Enqueue
   a PR needing an earlier one deployed only after that release ends.
@@ -61,5 +58,5 @@
   their automatic releases install nothing. Land only what its recovery in
   [DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance) calls for: a release that starts
   on a blocked host and fails never restarts the previous one.
-- The way back is the earlier ruleset (strict checks on, no merge queue rule) and a direct squash of an
-  up-to-date branch whose `CI result` passed; every push of `main` then runs in full.
+- Without the merge queue, turn strict checks on and squash an up-to-date branch whose `CI result` passed;
+  every push of `main` then runs in full.

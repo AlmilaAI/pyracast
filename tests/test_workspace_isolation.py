@@ -1,5 +1,6 @@
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -2937,6 +2938,7 @@ def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
             (OutboundMailKind.PLANT_APPROVED, event),
             (OutboundMailKind.PLANT_REJECTED, event),
             (OutboundMailKind.PLANT_SUSPENDED, event),
+            (OutboundMailKind.ZERO_PRICE_HOURS, site),
             (OutboundMailKind.WORKSPACE_INVITATION, None),
             (OutboundMailKind.PASSWORD_CHANGED, None),
         ]:
@@ -2954,7 +2956,7 @@ def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
                 tenant_id=system.tenant.pk if notice else None,
                 plant=site if notice else None,
                 audit_event=event if notice else None,
-                context={"subject_id": str(change.pk)} if subject is change else {},
+                context={} if notice or subject is None else {"subject_id": str(subject.pk)},
             )
             if system is a and (subject or invited):
                 expected.add(intent.pk)
@@ -3312,6 +3314,14 @@ def test_meter_replacements_and_neighbor_corrections_leave_private_results_uncha
         assert day["total_mwh"] == expected_total
 
 
+def _weather_rows() -> dict[tuple[str, str], str]:
+    return {
+        key: digest
+        for key, digest in database_fingerprint().items()
+        if key[0].startswith("hosted_weather_")
+    }
+
+
 def _plan_twins(cases: tuple[tuple[str, bool], ...]) -> dict[tuple[str, bool], dict[str, Any]]:
     from tests.support.workspace_isolation import exercise_plan_decisions
 
@@ -3327,7 +3337,7 @@ def _plan_twins(cases: tuple[tuple[str, bool], ...]) -> dict[tuple[str, bool], d
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
         patch.setattr("pyracast.metering.client._cached_client", lambda: provider)
         held_weather()
-        held = observation_digests()
+        held = _weather_rows()
         sample_meter_horizon(patch)
         a, operator, _, _ = _run_history("alone", clock, archive_plan=False)
         realtime_days = {
@@ -3337,17 +3347,16 @@ def _plan_twins(cases: tuple[tuple[str, bool], ...]) -> dict[tuple[str, bool], d
         }
         assert realtime_days
         assert min(realtime_days) == MORNING.date() - timedelta(days=LIVE_METER_DAYS)
-        weather = {
-            key: value
-            for key, value in observation_digests().items()
-            if key[0].startswith("hosted_weather_")
-        }
+        weather = _weather_rows()
         assert {key: weather[key] for key in held} == held
-        assert sorted(table for table, _ in weather.keys() - held.keys()) == [
-            "hosted_weather_morningopportunity",
-            "hosted_weather_weatherfeed",
-            "hosted_weather_weatherpointspend",
-        ]
+        assert Counter(table for table, _ in weather.keys() - held.keys()) == {
+            "hosted_weather_morningopportunity": 1,
+            "hosted_weather_satellitelightday": 51,
+            "hosted_weather_weatherfeed": 1,
+            "hosted_weather_weatherpointspend": 1,
+            "hosted_weather_weatherreceipt": 6,
+            "hosted_weather_weatherusage": 3,
+        }
         results: dict[tuple[str, bool], dict[str, Any]] = {}
         for index, (order, purge) in enumerate(cases):
             fork = index + 1 < len(cases)
@@ -3361,12 +3370,7 @@ def _plan_twins(cases: tuple[tuple[str, bool], ...]) -> dict[tuple[str, bool], d
                     a, plant=Plant.objects.get(pk=a.plant.pk), responses=a.responses.copy()
                 )
                 decisions = exercise_plan_decisions(branch_a, operator, market, order, purge=purge)
-                retained = observation_digests()
-                assert {
-                    key: value
-                    for key, value in retained.items()
-                    if key[0].startswith("hosted_weather_")
-                } == weather
+                assert _weather_rows() == weather
                 canonical = comparison_for(branch_a, operator)
                 rows = canonical.snapshot()
                 for table in (

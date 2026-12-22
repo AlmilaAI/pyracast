@@ -9,7 +9,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import ngettext, pgettext
 
 from pyracast.incidents.models import OutageEffect
-from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind
+from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind, StopQuestionKind
 from pyracast.method_forecasts.issue_basis import latest_usable_production_is_behind
 from pyracast.notifications.formats import (
     assumed_day,
@@ -20,7 +20,7 @@ from pyracast.notifications.formats import (
     subject_day,
     utc_offset,
 )
-from pyracast.notifications.links import forecast_day_url
+from pyracast.notifications.links import forecast_day_url, stop_hours_url
 from pyracast.notifications.models import PreparedMessageFormat
 from pyracast.notifications.presentation import (
     Figure,
@@ -38,6 +38,12 @@ from pyracast.notifications.report_notes import (
     update_status_line,
 )
 from pyracast.notifications.workbook import build_workbook
+from pyracast.notifications.zero_price_question import (
+    question_action,
+    question_advice,
+    question_details,
+    question_headline,
+)
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.report_identity import MailIdentity
 
@@ -138,6 +144,15 @@ def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
 
 def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
     day = since_day_text(prompt.since)
+    if prompt.question == StopQuestionKind.STOPPED_YESTERDAY:
+        return _(
+            "The plant produced nothing yesterday from %(time)s until the evening. "
+            "Is it producing again?"
+        ) % {"time": prompt.since_clock}
+    if prompt.question == StopQuestionKind.STOPPED_EARLIER:
+        return _(
+            "The plant has produced nothing since %(day)s %(time)s. Is it producing again?"
+        ) % {"day": day, "time": prompt.since_clock}
     if prompt.effect == OutageEffect.PLANT_STOPPED:
         return _(
             "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"
@@ -171,6 +186,19 @@ EMPTY_LOSS_PROMPT: Mapping[str, object] = {
     "outages_label": "",
     "outages_url": "",
 }
+
+
+def _zero_price_question(report: ForecastReport, mail: ForecastMail) -> dict[str, object]:
+    question = report.zero_price_hours
+    if question is None:
+        return {}
+    return {
+        "zero_price_headline": question_headline(question),
+        "zero_price_details": question_details(question, report.display_units, report.timezone),
+        "zero_price_advice": question_advice(),
+        "zero_price_action": question_action(),
+        "zero_price_url": stop_hours_url(mail.outages_url, question.day),
+    }
 
 
 def format_open_loss_prompt(
@@ -344,6 +372,7 @@ def _render_report_bodies(
         warning = f"{line}. {explanation}"
     template_context = {
         **resolved_loss_prompt,
+        **_zero_price_question(report, mail),
         "update_lead": report.update_lead,
         "production_warning": warning,
         "subject": resolved_subject,

@@ -1,0 +1,161 @@
+import io
+import json
+from collections.abc import Callable
+from hashlib import sha256
+from importlib.resources import files
+from typing import Any
+
+import numpy as np
+import pytest
+
+from pyracast.shared_correction import correction_file
+from pyracast.shared_correction.correction_file import (
+    FILE_NAME,
+    FILE_SHA256,
+    DamagedCorrectionFileError,
+    SharedCorrection,
+    read_correction,
+    shared_correction,
+)
+from tests.support.shared_correction import LABORATORY
+
+SHIPPED = files("pyracast.shared_correction").joinpath(FILE_NAME)
+
+type Arrays = dict[str, Any]
+
+
+def laboratory_rows(correction: SharedCorrection) -> tuple[dict[str, Any], Any]:
+    with np.load(LABORATORY, allow_pickle=False) as fixture:
+        names = [rule.name for rule in correction.inputs]
+        return dict(zip(names, fixture["rows"].T, strict=True)), fixture["lightgbm"]
+
+
+def test_the_shipped_file_gives_what_lightgbm_gives() -> None:
+    correction = shared_correction()
+    inputs, expected = laboratory_rows(correction)
+
+    share = correction.share("long", inputs)
+
+    assert np.abs(expected).max() > correction.bound == 0.2
+    np.testing.assert_allclose(share, np.clip(expected, -0.2, 0.2), rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "speaks"),
+    [
+        ("kb", np.nan, False),
+        ("d_icon", np.nan, True),
+        ("sun", np.sin(np.radians(4.99)), False),
+        ("sun", np.sin(np.radians(5.01)), True),
+        ("dcac", 1.129, False),
+        ("dcac", 1.13, True),
+        ("dcac", 1.8, True),
+        ("dcac", 1.801, False),
+        ("temp", 288.15, False),
+        ("before", 3.1, False),
+    ],
+)
+def test_an_hour_outside_what_the_trees_have_seen_gets_no_correction(
+    name: str, value: float, *, speaks: bool
+) -> None:
+    correction = shared_correction()
+    inputs, _ = laboratory_rows(correction)
+    inputs[name] = np.where(np.arange(len(inputs[name])) == 7, value, inputs[name])
+
+    share = correction.share("long", inputs)
+
+    assert np.isfinite(share[7]) == speaks
+    assert np.isfinite(np.delete(share, 7)).all()
+
+
+def test_the_file_is_read_once_a_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads: list[str] = []
+
+    def counted(content: bytes, expected: str) -> SharedCorrection:
+        reads.append(expected)
+        return read_correction(content, expected)
+
+    monkeypatch.setattr(correction_file, "read_correction", counted)
+    shared_correction.cache_clear()
+
+    first, second = shared_correction(), shared_correction()
+
+    assert first is second
+    assert reads == [FILE_SHA256]
+
+
+def test_a_file_with_one_byte_changed_is_refused() -> None:
+    content = bytearray(SHIPPED.read_bytes())
+    content[len(content) // 2] ^= 1
+
+    with pytest.raises(DamagedCorrectionFileError, match="another fingerprint"):
+        read_correction(bytes(content), FILE_SHA256)
+
+
+def _set(name: str, index: int, value: float) -> Callable[[Arrays], None]:
+    def change(arrays: Arrays) -> None:
+        arrays[name][index] = value
+
+    return change
+
+
+def _meta(change: Callable[[dict[str, Any]], object]) -> Callable[[Arrays], None]:
+    def rewrite(arrays: Arrays) -> None:
+        meta = json.loads(bytes(arrays["meta"]))
+        change(meta)
+        arrays["meta"] = np.frombuffer(json.dumps(meta).encode(), np.uint8)
+
+    return rewrite
+
+
+def _first_input(**limits: float) -> Callable[[Arrays], None]:
+    return _meta(lambda meta: meta["inputs"][0].update(limits))
+
+
+@pytest.mark.parametrize(
+    ("change", "fault"),
+    [
+        (lambda arrays: arrays.pop("leaf"), "unreadable"),
+        (_meta(lambda meta: meta.pop("inputs")), "unreadable"),
+        (_meta(lambda meta: meta.update(format="another/1")), "another layout"),
+        pytest.param(
+            _meta(lambda meta: meta.update(bound=0.0)), "no room for a correction", id="no-bound"
+        ),
+        pytest.param(
+            _meta(lambda meta: meta.update(bound=np.inf)),
+            "no room for a correction",
+            id="endless-bound",
+        ),
+        pytest.param(
+            _first_input(low=2.0, high=1.0), "an input without a range", id="crossed-range"
+        ),
+        pytest.param(_first_input(low=-np.inf), "an input without a range", id="endless-range"),
+        pytest.param(_first_input(high=np.nan), "an input without a range", id="unknown-limit"),
+        (
+            lambda arrays: arrays.update(threshold=arrays["threshold"].astype(np.float32)),
+            "wrong kind of numbers",
+        ),
+        (lambda arrays: arrays.update(right=arrays["right"][:-1]), "lengths differ"),
+        pytest.param(_set("threshold", 3, np.nan), "missing number", id="threshold"),
+        pytest.param(_set("leaf", 3, np.nan), "missing number", id="leaf"),
+        pytest.param(_set("left", 9, 4), "a branch leads nowhere", id="branch-pointing-back"),
+        pytest.param(_set("right", 9, 10**8), "a branch leads nowhere", id="branch-to-no-node"),
+        (_set("root", 0, 10**8), "a tree without a root"),
+        (_set("feature", 0, 200), "a branch asks for an unknown input"),
+        (lambda arrays: arrays.update(root=arrays["root"][:-1]), "models do not fit the trees"),
+        (
+            _meta(lambda meta: meta["models"][1].update(first_tree=0)),
+            "models do not fit the trees",
+        ),
+    ],
+)
+def test_a_malformed_file_is_refused(change: Callable[[Arrays], object], fault: str) -> None:
+    with np.load(io.BytesIO(SHIPPED.read_bytes()), allow_pickle=False) as stored:
+        arrays: Arrays = {name: stored[name].copy() for name in stored.files}
+    change(arrays)
+    out = io.BytesIO()
+    np.savez(out, **arrays)
+    content = out.getvalue()
+
+    with pytest.raises(DamagedCorrectionFileError, match=fault):
+        read_correction(content, sha256(content).hexdigest())

@@ -6,13 +6,13 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 
 from pyracast.db import read_snapshot
-from pyracast.forecast_method.candidates import replayable_versions
 from pyracast.operator_commands import active_plant, operator
 
 from ...assemble import canonical_json
 from ...operator import require_market_zone, require_past_days, require_span, tolerance_percent
 from ...replay_reads import ReplayArms, arm_a_versions, replay_report
 from ...replay_text import report_text
+from ...replay_versions import replayable_versions
 
 MAX_SPAN_DAYS = 31
 

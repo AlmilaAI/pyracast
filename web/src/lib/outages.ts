@@ -1,6 +1,8 @@
+import { toPlantInput } from "./format/time";
 import type { components } from "./schema";
 
 export type Effect = components["schemas"]["OutageEffectEnum"];
+type Period = components["schemas"]["PeriodInput"];
 
 // A partial effect covers whole plant days and changes the forecast itself; a stop or an unknown effect keeps times.
 export const isPartial = (effect: Effect | "" | undefined) =>
@@ -9,3 +11,19 @@ export const isPartial = (effect: Effect | "" | undefined) =>
 // While it stays open, a loss that changes the forecast is checked with the plant.
 export const isCheckedLoss = (effect: Effect | "" | undefined) =>
     effect === "plant_stopped" || isPartial(effect);
+
+// The link of the zero-price email and of the Forecast page, which opens the plan form with those hours.
+// It names their day, so that an old email never opens another day's hours.
+export const stopHoursFragment = (periods: Period[], timezone: string) =>
+    `#stop-hours-${toPlantInput(periods[0]?.starts_at, timezone).slice(0, 10)}`;
+
+export const clockPeriods = (
+    periods: Period[],
+    clock: (at: string) => string,
+) =>
+    periods
+        .map(
+            ({ starts_at, ends_at }) =>
+                `${clock(starts_at)}\u2013${clock(ends_at)}`,
+        )
+        .join(", ");

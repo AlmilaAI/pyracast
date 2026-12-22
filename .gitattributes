@@ -4,3 +4,4 @@
 *.pdf binary
 *.xlsx binary
 *.po merge=translations
+*.npz binary

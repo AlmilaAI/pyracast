@@ -168,6 +168,7 @@ class OpenLossAnswer(models.Model):
 class OutageCandidateKind(models.TextChoices):
     SHORT_STOP = "short_stop", "Short stop"
     PERSISTENT_DERATING = "persistent_derating", "Persistent derating"
+    FULL_STOP = "full_stop", "Full stop"
 
 
 class OutageCandidateStatus(models.TextChoices):
@@ -306,5 +307,61 @@ class OutageCandidateEvidence(models.Model):
         constraints = (
             models.UniqueConstraint(
                 fields=("candidate", "revision"), name="%(class)s_candidate_revision_uniq"
+            ),
+        )
+
+
+class StopVerdict(models.TextChoices):
+    ASKED = "asked", "Asked"
+    RECORDED = "recorded", "A record or plan covers it"
+    ANSWERED = "answered", "A person refused it before"
+    OPEN_QUESTION = "open_question", "Another card asks already"
+    PRICE = "price", "The market price was zero"
+    SHARED_METER = "shared_meter", "A battery or another source feeds the meter"
+    OLDER = "older", "Older and smaller than those asked"
+    LIGHT_MISSING = "light_missing", "Not proven: too few satellites"
+    LIGHT_DISPUTED = "light_disputed", "Not proven: the satellites disagree"
+    CLOCK_DOUBTED = "clock_doubted", "Not proven: the readings are shifted"
+
+
+UNPROVEN_VERDICTS = (
+    StopVerdict.LIGHT_MISSING,
+    StopVerdict.LIGHT_DISPUTED,
+    StopVerdict.CLOCK_DOUBTED,
+)
+
+
+class StopDecision(models.Model):
+    """What became of one stretch in which the plant stood still in daylight."""
+
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    # The plant stood when the light went, and no later reading shows production.
+    still_standing = models.BooleanField()
+    verdict = models.CharField(max_length=16, choices=StopVerdict)
+    evidence = models.JSONField()
+    engine_version = models.CharField(max_length=20)
+    candidate = models.OneToOneField(
+        OutageCandidate, null=True, on_delete=models.PROTECT, related_name="stop_decision"
+    )
+    decided_at = models.DateTimeField()
+    # When later readings no longer showed the stop.
+    withdrawn_at = models.DateTimeField(null=True)
+
+    def __str__(self) -> str:
+        return f"Stop {self.pk} of plant {self.plant_id}: {self.verdict}"
+
+    class Meta:
+        indexes = (models.Index(fields=("plant", "ends_at"), name="stopdecision_plant_idx"),)
+        constraints = (
+            choices_check("verdict", StopVerdict),
+            models.CheckConstraint(
+                condition=Q(starts_at__lt=F("ends_at")), name="%(class)s_interval_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(verdict=StopVerdict.ASKED, candidate__isnull=False)
+                | (~Q(verdict=StopVerdict.ASKED) & Q(candidate__isnull=True)),
+                name="%(class)s_candidate_chk",
             ),
         )

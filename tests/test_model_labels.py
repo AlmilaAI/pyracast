@@ -14,6 +14,7 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     RequestAttempt,
 )
+from pyracast.incidents.models import StopDecision
 from pyracast.notifications.models import (
     DeliveryRecipient,
     NotificationDelivery,
@@ -111,6 +112,7 @@ def test_every_model_the_console_shows_has_its_own_label() -> None:
             RegionLocationChangeRequest(pk=1, region_id=3, status="pending"),
             "Location change 1 of region 3: pending",
         ),
+        (StopDecision(pk=3, plant_id=4, verdict="price"), "Stop 3 of plant 4: price"),
         (DispatcherStatus(phase="collection"), "collection"),
         (NotificationSettings(), "Forecast email settings"),
     ],

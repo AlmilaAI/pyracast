@@ -2,7 +2,8 @@
 
 Possible outages found from measured production (`src/pyracast/method_forecasts/outage_runtime.py`,
 `src/pyracast/method_forecasts/outage_reference_runtime.py`, `src/pyracast/plants/outage_signals.py`);
-recording and review are in [outage-management.md](outage-management.md).
+whole-plant stops are in [full-stops.md](full-stops.md), recording and review in
+[outage-management.md](outage-management.md).
 
 - Detection finds stops and lasting derating and skips hours near the export ceiling, so a small loss or one
   only at the ceiling is never found; record those by hand.

@@ -48,6 +48,7 @@ import {
     type Outage,
     type OutageChange,
     type OutageControls,
+    type Period,
     type Stale,
 } from "./model";
 import styles from "./outage-editor.module.css";
@@ -292,7 +293,12 @@ export function OutageFields({
     onConfirmDecimal,
 }: {
     outage?: Outage;
-    candidate?: { starts_at: string; ends_at: string | null; title: string };
+    candidate?: {
+        starts_at: string;
+        ends_at: string | null;
+        effect: Effect;
+        title: string;
+    };
     timezone: string;
     ceilings?: Ceilings;
     inputUnits: DisplayUnits;
@@ -304,7 +310,7 @@ export function OutageFields({
     const format = useFormat();
     const label = useLabel();
     const [effect, setEffect] = useState<Effect>(
-        outage?.effect ?? (candidate ? "unknown" : "plant_stopped"),
+        outage?.effect ?? candidate?.effect ?? "plant_stopped",
     );
     const initialPanels = format.editableDecimal(
         outage?.available_dc_mw == null
@@ -498,6 +504,7 @@ export function OutageFields({
 export function OutageEditor({
     outage,
     planning,
+    stopHours,
     stale,
     timezone,
     ceilings,
@@ -514,6 +521,7 @@ export function OutageEditor({
 }: {
     outage?: Outage;
     planning: boolean;
+    stopHours?: Period[];
     stale: Stale | null;
     timezone: string;
     ceilings?: Ceilings;
@@ -658,6 +666,7 @@ export function OutageEditor({
                         outage={outage}
                         timezone={timezone}
                         several={direct && !outage}
+                        stopHours={stopHours}
                     />
                 ) : (
                     <OutageFields

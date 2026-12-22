@@ -9997,7 +9997,7 @@
                         "items": {
                             "$ref": "#/components/schemas/PeriodInput"
                         },
-                        "maxItems": 5
+                        "maxItems": 11
                     },
                     "idempotency_key": {
                         "type": "string",
@@ -10375,6 +10375,9 @@
                     "proposal_unavailable_reason": {
                         "type": "string",
                         "nullable": true
+                    },
+                    "zero_price_hours": {
+                        "$ref": "#/components/schemas/ZeroPriceHoursOutput"
                     },
                     "results": {
                         "type": "array",
@@ -11379,6 +11382,10 @@
                     "expected_revision": {
                         "type": "integer",
                         "minimum": 1
+                    },
+                    "confirm_large_update": {
+                        "type": "boolean",
+                        "default": false
                     }
                 },
                 "required": [
@@ -11400,14 +11407,25 @@
                     },
                     "current": {
                         "$ref": "#/components/schemas/OutageCandidate"
+                    },
+                    "changed_days": {
+                        "type": "integer"
+                    },
+                    "first_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "last_date": {
+                        "type": "string",
+                        "format": "date"
                     }
                 },
-                "required": ["code", "current", "message"]
+                "required": ["code", "message"]
             },
             "OutageCandidateKindEnum": {
-                "enum": ["short_stop", "persistent_derating"],
+                "enum": ["short_stop", "persistent_derating", "full_stop"],
                 "type": "string",
-                "description": "* `short_stop` - Short stop\n* `persistent_derating` - Persistent derating"
+                "description": "* `short_stop` - Short stop\n* `persistent_derating` - Persistent derating\n* `full_stop` - Full stop"
             },
             "OutageCandidateLink": {
                 "type": "object",
@@ -16033,6 +16051,22 @@
                 "enum": ["admin", "viewer"],
                 "type": "string",
                 "description": "* `admin` - Administrator\n* `viewer` - Viewer"
+            },
+            "ZeroPriceHoursOutput": {
+                "type": "object",
+                "properties": {
+                    "periods": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PeriodInput"
+                        }
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double"
+                    }
+                },
+                "required": ["energy_mwh", "periods"]
             }
         },
         "securitySchemes": {

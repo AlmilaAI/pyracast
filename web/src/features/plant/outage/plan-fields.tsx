@@ -3,16 +3,17 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { DisplayError } from "@/lib/api/errors";
 import { fromPlantInput, plantDay, toPlantInput } from "@/lib/format/time";
+import { useFormat } from "@/lib/format/use-format";
 import { serverTrim } from "@/lib/idempotency";
+import { clockPeriods } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import { Field, Select, TextAreaField, formText } from "@/ui/form";
 import { useLabel } from "@/ui/vocabulary";
-import type { Outage } from "./model";
+import type { Outage, Period } from "./model";
 import styles from "./outage-editor.module.css";
 
 type Schemas = components["schemas"];
 type Reason = Schemas["IncidentKindEnum"];
-type Period = { starts_at: string; ends_at: string };
 type Draft = { starts: string; ends: string };
 
 const PLANNED_REASONS = [
@@ -22,7 +23,7 @@ const PLANNED_REASONS = [
     "other",
 ] as const satisfies readonly Reason[];
 const PLANNING_DAYS = 14;
-const MOST_PERIODS = 6;
+const MOST_PERIODS = 12;
 const WHOLE_HOUR = "3600";
 
 const hourInput = (value: string | number, timezone: string) =>
@@ -37,19 +38,26 @@ export function PlanFields({
     outage,
     timezone,
     several,
+    stopHours = [],
 }: {
     outage?: Outage;
     timezone: string;
     several: boolean;
+    // The zero-price hours the form starts with.
+    stopHours?: Period[];
 }) {
     const t = useTranslations("Outages");
     const label = useLabel();
-    const [periods, setPeriods] = useState<Draft[]>(() => [
-        {
-            starts: toPlantInput(outage?.starts_at, timezone),
-            ends: toPlantInput(outage?.ends_at, timezone),
-        },
-    ]);
+    const format = useFormat();
+    const [periods, setPeriods] = useState<Draft[]>(() =>
+        (stopHours.length
+            ? stopHours.slice(0, several ? MOST_PERIODS : 1)
+            : [outage]
+        ).map((period) => ({
+            starts: toPlantInput(period?.starts_at, timezone),
+            ends: toPlantInput(period?.ends_at, timezone),
+        })),
+    );
     const [bounds] = useState(() => ({
         min: hourInput(Date.now(), timezone),
         max: `${plantDay(timezone, PLANNING_DAYS + 1)}T00:00`,
@@ -71,7 +79,9 @@ export function PlanFields({
             <Select
                 label={t("plannedReason")}
                 name="kind"
-                defaultValue={outage?.kind ?? "maintenance"}
+                defaultValue={
+                    outage?.kind ?? (stopHours.length ? "price" : "maintenance")
+                }
                 required
             >
                 {reasons.map((reason) => (
@@ -117,6 +127,15 @@ export function PlanFields({
                     />
                 </div>
             ))}
+            {!several && stopHours.length > 1 && (
+                <p className="field-hint">
+                    {t("proposeSeparately", {
+                        hours: clockPeriods(stopHours.slice(1), (at) =>
+                            format.clock(at, timezone),
+                        ),
+                    })}
+                </p>
+            )}
             {several && (
                 <div className={`button-group ${styles.periods}`}>
                     {next && periods.length < MOST_PERIODS && (
