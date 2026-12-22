@@ -11,9 +11,7 @@ from django.utils import timezone
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.collection_window import nightly_window
 from pyracast.metering.collection_models import (
-    CheckReason,
     MeterCollection,
-    MeterSubscription,
 )
 from pyracast.metering.meter_periods import settlement_collection_eligible
 from pyracast.metering.models import (
@@ -25,18 +23,15 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.requirements import schedule_night
 from pyracast.metering.subscriptions import ensure_subscriptions, reconcile_projections
-from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.operations import configuration_is_current
 
 __all__ = [
-    "enqueue_connection",
     "enqueue_due_epias_jobs",
     "enqueue_initial_backfill",
     "enqueue_settlement_backfill",
     "ensure_region_metering",
     "provider_plant",
     "record_knowledge",
-    "repair_connection",
 ]
 
 logger = logging.getLogger(__name__)
@@ -82,9 +77,7 @@ def _queue_due(feed_id: int, now: datetime, *, turn: int | None = None) -> list[
     return identifiers
 
 
-def enqueue_connection(
-    connection: EpiasConnection, now: datetime, *, initial: bool = False
-) -> list[int]:
+def enqueue_initial_backfill(connection: EpiasConnection, now: datetime) -> list[int]:
     config = connection.plant.current_configuration
     if (
         not connection.enabled
@@ -92,49 +85,17 @@ def enqueue_connection(
         or max(connection.updated_at, config.created_at) > now
     ):
         return []
-    if initial:
-        subs = ensure_subscriptions([connection], now)
-        return list(
-            EpiasCollectionJob.objects.filter(
-                connection=connection,
-                configuration=config,
-                connection_revision=connection.revision,
-                subscription__in=subs,
-            )
-            .order_by("pk")
-            .values_list("pk", flat=True)
-        )
-    return _night_jobs(connection, now, repair=False)
-
-
-def _night_jobs(connection: EpiasConnection, now: datetime, *, repair: bool) -> list[int]:
-    requirements = []
-    for feed_id in (
-        MeterSubscription.objects.filter(connection=connection, active=True)
-        .order_by("collection_id")
-        .values_list("collection_id", flat=True)
-    ):
-        requirements.extend(_queue_due(feed_id, now))
+    subs = ensure_subscriptions([connection], now)
     return list(
         EpiasCollectionJob.objects.filter(
             connection=connection,
+            configuration=config,
             connection_revision=connection.revision,
-            requirement_id__in=requirements,
-            requirement__reason__in=(CheckReason.REPAIR,)
-            if repair
-            else (CheckReason.INITIAL, CheckReason.REOPEN, CheckReason.NIGHTLY),
+            subscription__in=subs,
         )
-        .order_by("source_kind", "-target_date")
+        .order_by("pk")
         .values_list("pk", flat=True)
     )
-
-
-def repair_connection(
-    connection: EpiasConnection, configuration: PlantConfiguration, now: datetime
-) -> list[int]:
-    if not configuration_is_current(configuration):
-        return []
-    return _night_jobs(connection, now, repair=True)
 
 
 def enqueue_due_epias_jobs(*, now: datetime | None = None, turn: int | None = None) -> list[int]:
@@ -186,7 +147,7 @@ def enqueue_settlement_backfill(connection: EpiasConnection, now: datetime) -> l
         .exclude(status=EpiasJobStatus.SUPERSEDED)
         .values_list("pk", flat=True)
     )
-    jobs = enqueue_connection(connection, now, initial=True)
+    jobs = enqueue_initial_backfill(connection, now)
     return list(
         EpiasCollectionJob.objects.filter(
             pk__in=jobs, source_kind=EpiasSourceKind.SETTLEMENT_INJECTION
@@ -196,7 +157,3 @@ def enqueue_settlement_backfill(connection: EpiasConnection, now: datetime) -> l
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-
-
-def enqueue_initial_backfill(connection: EpiasConnection, now: datetime) -> list[int]:
-    return enqueue_connection(connection, now, initial=True)

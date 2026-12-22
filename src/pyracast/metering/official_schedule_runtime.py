@@ -1,19 +1,17 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import partial
 from http import HTTPStatus
 from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
-from dramatiq import Actor
 
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
-from pyracast.background.failures import BACK_OFF, log_failure, publish_after
+from pyracast.background.failures import BACK_OFF, log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import (
@@ -30,7 +28,6 @@ from pyracast.metering.market_admission import (
     provider_cooldown,
     refused_call,
     request_scope,
-    reserve_ids,
 )
 from pyracast.metering.market_priority import (
     ExtraLiveDue,
@@ -53,7 +50,6 @@ from pyracast.metering.official_schedule_scheduler import (
     automatic_return_at,
     automatic_return_window_open,
     eligible_collection_mappings,
-    enqueue_official_schedule_jobs,
     jobs_blocked_by_mapping_change,
 )
 from pyracast.metering.official_schedules import (
@@ -432,18 +428,4 @@ def actionable_official_collection_jobs(now: datetime) -> QuerySet[OfficialSched
         & Exists(
             complete_receipts().filter(day, recheck_requested_at=OuterRef("recheck_requested_at"))
         )
-    )
-
-
-def reserve_official_schedule_jobs(now: datetime) -> list[int]:
-    return reserve_ids(ACTOR, now)
-
-
-def dispatch_official_schedule(actor: Actor[[int], None], *, now: datetime) -> int:
-    return publish_after(
-        partial(enqueue_official_schedule_jobs, now),
-        partial(reserve_official_schedule_jobs, now),
-        actor,
-        logger=logger,
-        phase="official_schedule",
     )

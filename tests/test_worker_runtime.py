@@ -22,9 +22,9 @@ from dramatiq.middleware.time_limit import TimeLimitExceeded
 from pyracast.background import broker as broker_module
 from pyracast.background.failures import PhaseOutcome, queue_depth, queue_full
 from pyracast.forecasts import runtime
-from pyracast.metering.runtime import dispatch_epias
 from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
+from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import (
     CALIBRATION,
     COLLECTION,
@@ -153,33 +153,32 @@ def test_a_queue_ten_batches_deep_receives_no_more_collections(
     assert f"publication_skipped queue={actor.queue_name} depth=1000" in pyracast_logs.text
 
 
-def test_a_queue_below_ten_batches_still_receives_its_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
-    broker = StubBroker()
-    actor = METERING.make_actor(broker)
-    for identifier in range(999):
-        actor.send(identifier)
-    monkeypatch.setattr("pyracast.metering.runtime.enqueue_due_epias_jobs", MagicMock())
-    monkeypatch.setattr(
-        "pyracast.metering.runtime.pending_epias_ids", MagicMock(return_value=[3, 5])
-    )
+def market_round(
+    actor: Actor[[int], None], monkeypatch: pytest.MonkeyPatch
+) -> Callable[[], object]:
+    for name, answer in (
+        ("_schedule_market", None),
+        ("reserve", None),
+        ("withdrawal_projection_context", None),
+        ("pending_epias_ids", [3, 5]),
+        ("reserve_epias_dispatch", True),
+        ("release_epias_dispatch", None),
+    ):
+        monkeypatch.setattr(dispatcher, name, MagicMock(return_value=answer))
+    return partial(dispatcher.dispatch_epias, {METERING.actor: actor}, now=NOW)
 
-    assert dispatch_epias(actor) == 2
-    assert broker.queues[actor.queue_name].qsize() == 1001
 
-
-def test_a_queue_ten_batches_deep_receives_no_more_metering_jobs(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("depth", "published"), [(999, 2), (1000, 0)])
+def test_metering_jobs_are_sent_only_below_ten_batches(
+    monkeypatch: pytest.MonkeyPatch, depth: int, published: int
 ) -> None:
     broker = StubBroker()
     actor = METERING.make_actor(broker)
-    for identifier in range(1000):
+    for identifier in range(depth):
         actor.send(identifier)
-    pending = MagicMock(return_value=[3, 5])
-    monkeypatch.setattr("pyracast.metering.runtime.enqueue_due_epias_jobs", MagicMock())
-    monkeypatch.setattr("pyracast.metering.runtime.pending_epias_ids", pending)
 
-    assert dispatch_epias(actor) == 0
-    assert broker.queues[actor.queue_name].qsize() == 1000
+    assert market_round(actor, monkeypatch)() == published
+    assert broker.queues[actor.queue_name].qsize() == depth + published
 
 
 def test_a_queue_ten_batches_deep_receives_no_more_mail(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -215,12 +214,7 @@ def collection_round(
 
 
 def metering_round(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> Callable[[], object]:
-    actor = METERING.make_actor(broker)
-    monkeypatch.setattr("pyracast.metering.runtime.enqueue_due_epias_jobs", MagicMock())
-    monkeypatch.setattr(
-        "pyracast.metering.runtime.pending_epias_ids", MagicMock(return_value=[3, 5])
-    )
-    return partial(dispatch_epias, actor)
+    return market_round(METERING.make_actor(broker), monkeypatch)
 
 
 def calibration_round(

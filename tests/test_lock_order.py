@@ -54,7 +54,7 @@ from tests.support.lock_order import (
     lock_order,
 )
 from tests.support.market_directory import publish
-from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected, disconnect
+from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected, disconnect, night_jobs
 from tests.support.morning import Morning
 from tests.support.morning import morning as morning
 from tests.support.notification_groups import group, member
@@ -1310,7 +1310,6 @@ def test_idle_market_sweep_takes_no_private_locks_and_recovers_an_omitted_projec
 def test_nightly_market_locks_end_before_the_first_private_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.metering.scheduler import enqueue_connection
     from tests.support.metering import NEXT_NIGHT
 
     _, _, link = connected(monkeypatch)
@@ -1328,7 +1327,7 @@ def test_nightly_market_locks_end_before_the_first_private_lock(
         return execute(sql, *args)
 
     with connection.execute_wrapper(inspect):
-        assert enqueue_connection(link, NEXT_NIGHT)
+        assert night_jobs(link, NEXT_NIGHT)
     assert [table for table, _ in locks] == ["metering_metercollection", "regions_region"]
     assert locks[0][1] < locks[1][1]
 

@@ -65,9 +65,7 @@ logger = logging.getLogger(__name__)
 BATCH = 20
 
 
-def reconcile_weather_availability(
-    _now: datetime | None = None, *, clock: Callable[[], datetime] | None = None
-) -> int:
+def reconcile_weather_availability(*, clock: Callable[[], datetime] | None = None) -> int:
     return reconcile_pending_availability(clock=clock)
 
 
