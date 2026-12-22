@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -29,11 +29,18 @@ from tests.support.forecast_replay import (
     fixed_history,
     local_hour,
     replay_plant,
+    without_reconcile_time_budget,
 )
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import LIVE_SLOT
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 def _api_get(

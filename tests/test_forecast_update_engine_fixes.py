@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 import pytest
 from django.conf import LazySettings
+from django.db import connection
 from django.test import Client
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
@@ -27,9 +28,11 @@ from pyracast.plants.models import (
     ForecastUpdateRefusalReason,
     ForecastUpdateState,
     ForecastUpdateStatus,
+    MethodIssue,
     MethodIssueRefusal,
     MethodIssueVersion,
 )
+from tests.support.concurrency import behind_open_transaction
 from tests.support.forecast_replay import (
     FIRST,
     HOUR,
@@ -402,7 +405,6 @@ def test_one_day_historical_loss_with_over_31_unchanged_live_days_needs_no_confi
         LARGE_UPDATE_CONFIRMATION_THRESHOLD,
         incident_impact_for_write,
     )
-    from pyracast.plants.models import MethodIssue
 
     rp = _seed_plant(monkeypatch, settings)
     rp.morning(LIVE_SLOT)
@@ -649,7 +651,6 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     from pyracast.method_forecasts import issue as issue_mod
     from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
     from pyracast.method_forecasts.forecast_update_scope import assess_plant_due_calls
-    from pyracast.plants.models import MethodIssue
     from pyracast.regions.models import Region, RegionStatus
     from tests.support.forecast_replay import rewrite
 
@@ -734,6 +735,29 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     assert not MethodIssueVersion.objects.filter(plant=rp_loc.plant).exists()
     assert not ForecastUpdateState.objects.filter(pk=state_loc.pk).exists()
     assert MethodIssue.objects.filter(plant=rp_loc.plant).exists()
+
+
+def test_a_brief_table_lock_does_not_empty_a_single_test_cycle(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+
+    def lock_issues_as_vacuum_does() -> None:
+        with connection.cursor() as cursor:
+            cursor.execute(f"LOCK TABLE {MethodIssue._meta.db_table} IN ACCESS EXCLUSIVE MODE")
+
+    _, wrote = behind_open_transaction(
+        lock_issues_as_vacuum_does,
+        lambda: reconcile_forecast_updates(now),
+        expect_waiter="blocks",
+    )
+
+    assert wrote
+    assert ForecastUpdateState.objects.filter(plant=rp.plant, call_scope="ahead").exists()
 
 
 def test_location_review_suspends_the_original_obligation_until_approval(

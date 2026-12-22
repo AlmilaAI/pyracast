@@ -71,7 +71,14 @@ from pyracast.update_clock import morning_of
 from tests.support.admin_setup import setup_url
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System, make_system
-from tests.support.forecast_replay import DAY, FIRST, HOUR, fixed_history, replay_plant
+from tests.support.forecast_replay import (
+    DAY,
+    FIRST,
+    HOUR,
+    fixed_history,
+    replay_plant,
+    without_reconcile_time_budget,
+)
 from tests.support.invariants import stored_again
 from tests.support.lock_order import lock_order
 from tests.support.method_email import TODAY, TOMORROW, issue
@@ -293,6 +300,12 @@ def _plant(monkeypatch: pytest.MonkeyPatch, *, small: bool = False, label: str =
         system, plant, monkeypatch, at=NOW, rows=(Row(1, HISTORY_FROM, capacity, capacity, 28),)
     )
     return Morning(system, facts, _schedule(system, NOW), monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 @pytest.fixture
