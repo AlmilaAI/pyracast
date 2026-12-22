@@ -25,6 +25,7 @@ from pyracast.notifications import jobs, outbox, zero_price_schedule
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.runtime import dispatch_notifications
+from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.notifications.zero_price_question import asked_plants
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
@@ -645,6 +646,28 @@ def test_an_updated_forecast_after_the_question_does_not_repeat_it(plant: Mornin
     due = update.available_at
     plant.at(due)
     assert process_notification(update.pk, due)
+    assert "stop-hours" not in mail.outbox[-1].body
+
+
+def test_a_further_update_does_not_repeat_the_question_of_the_first(plant: Morning) -> None:
+    plant.sent()
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    first = plant.update(at("14:02"), "plan")
+    plant.at(first.available_at)
+    assert process_notification(first.pk, first.available_at)
+    assert "stop-hours" in mail.outbox[-1].body
+    plan_stop(plant, "14:20", (12, 13), kind="maintenance")
+    plant.at(at("14:21"))
+    enqueue_due(at("14:21"))
+    second = NotificationDelivery.objects.latest("pk")
+    assert second.predecessor_id == first.pk
+    plant.at(second.available_at)
+    enqueue_due(second.available_at)
+
+    assert process_notification(second.pk, second.available_at)
+
+    assert second.available_at < at("15:00")
     assert "stop-hours" not in mail.outbox[-1].body
 
 

@@ -15,22 +15,22 @@ from pyracast.change_requests.zero_price_hours import (
     tomorrows_zero_prices,
     zero_price_hours,
 )
-from pyracast.json_transforms import KT
 from pyracast.metering.market_calendar import PRICES_FINAL
 from pyracast.notifications.models import (
-    ForecastUpdateGate,
-    NotificationDelivery,
     NotificationDeliveryStatus,
     ReminderSchedule,
 )
 from pyracast.notifications.operations import recipient_limit
-from pyracast.notifications.recipients import delivery_addresses, recipient_key, recipient_keys
+from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.scheduler import restored_cutoff
 from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.notifications.zero_price_question import (
+    CARRIES_QUESTION,
+    addressed,
     asked_plants,
     asking_closes_at,
     mailed_the_question,
+    plan_updates,
     question_recipients,
 )
 from pyracast.plants.models import Plant
@@ -111,19 +111,11 @@ def _unasked(schedule: ReminderSchedule, plant: Plant, now: datetime, limit: int
 def _asked_by_update(schedule: ReminderSchedule, now: datetime) -> set[str]:
     """Whom an updated forecast has asked, or will ask as it is due so soon."""
     status = NotificationDeliveryStatus
-    composed = Q(question__isnull=False, status__in=(status.SENDING, status.SENT, status.UNCERTAIN))
+    composed = CARRIES_QUESTION & Q(status__in=(status.SENDING, status.SENT, status.UNCERTAIN))
     due_soon = Q(
         status__in=(status.PENDING, status.RETRY, status.SENDING),
         available_at__lte=now + QUIET_PERIOD,
         available_at__lt=asking_closes_at(now) - HEARTBEAT_LAG,
     )
-    updates = (
-        NotificationDelivery.objects.filter(
-            schedule=schedule, gate=ForecastUpdateGate.PLAN, target_date=market_tomorrow(now)
-        )
-        .alias(question=KT("prepared_message__report_context__zero_price_hours"))
-        .filter(composed | due_soon)
-        .defer("prepared_message")
-        .prefetch_related("recipient_rows")
-    )
-    return recipient_keys(address for update in updates for address in delivery_addresses(update))
+    updates = plan_updates(schedule.pk, market_tomorrow(now))
+    return addressed(updates.filter(composed | due_soon))

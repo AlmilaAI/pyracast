@@ -1,7 +1,8 @@
-from datetime import datetime, time
+from collections.abc import Iterable
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.utils.translation import gettext as _
 
 from pyracast.accounts.mail_authority import platform_recipient_keys
@@ -11,7 +12,12 @@ from pyracast.accounts.models import (
     OutboundMailKind,
     OutboundMailStatus,
 )
-from pyracast.change_requests.zero_price_hours import ZeroPriceHours, zero_price_hours
+from pyracast.change_requests.zero_price_hours import (
+    ZeroPriceHours,
+    market_tomorrow,
+    zero_price_hours,
+)
+from pyracast.notifications.delivery_ends import MAY_HAVE_ARRIVED
 from pyracast.notifications.formats import energy_number
 from pyracast.notifications.models import ForecastUpdateGate, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import recipient_refusal
@@ -29,6 +35,7 @@ from pyracast.plants.regime import with_latest_regime
 
 # Later than this the plant has too little time to change the plan it files by 15:30.
 LAST_ASKED = time(15)
+CARRIES_QUESTION = Q(prepared_message__report_context__zero_price_hours__isnull=False)
 
 
 def asking_closes_at(now: datetime) -> datetime:
@@ -62,15 +69,39 @@ def mailed_the_question(plant_id: int, closes_at: datetime) -> set[str]:
     )
 
 
+def plan_updates(schedule_id: int, day: date) -> QuerySet[NotificationDelivery]:
+    """The day's updated forecasts before its plan is due."""
+    return (
+        NotificationDelivery.objects.filter(
+            schedule_id=schedule_id, gate=ForecastUpdateGate.PLAN, target_date=day
+        )
+        .defer("prepared_message")
+        .prefetch_related("recipient_rows")
+    )
+
+
+def addressed(updates: Iterable[NotificationDelivery]) -> set[str]:
+    return recipient_keys(address for update in updates for address in delivery_addresses(update))
+
+
+def _already_asked(delivery: NotificationDelivery, plant_id: int, now: datetime) -> bool:
+    earlier = (
+        plan_updates(delivery.schedule_id, market_tomorrow(now))
+        .filter(MAY_HAVE_ARRIVED, CARRIES_QUESTION)
+        .exclude(pk=delivery.pk)
+    )
+    asked = mailed_the_question(plant_id, asking_closes_at(now)) | addressed(earlier)
+    return bool(asked & recipient_keys(delivery_addresses(delivery)))
+
+
 def question_for_update(
     delivery: NotificationDelivery, plant: Plant, now: datetime
 ) -> ZeroPriceHours | None:
     """The question an updated forecast carries, so that it needs no email of its own."""
-    closes_at = asking_closes_at(now)
     if (
         delivery.gate != ForecastUpdateGate.PLAN
-        or now >= closes_at
-        or mailed_the_question(plant.pk, closes_at) & recipient_keys(delivery_addresses(delivery))
+        or now >= asking_closes_at(now)
+        or _already_asked(delivery, plant.pk, now)
     ):
         return None
     return zero_price_hours(plant, now, by_mail=True)
