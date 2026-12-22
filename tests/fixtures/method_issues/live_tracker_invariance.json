@@ -254,6 +254,7 @@
           "longitude": 35.0,
           "timezone": "Europe/Istanbul"
         },
+        "stood_hours": [],
         "target_days": [
           "2026-12-03"
         ],
@@ -1697,6 +1698,7 @@
           "longitude": 35.0,
           "timezone": "Europe/Istanbul"
         },
+        "stood_hours": [],
         "target_days": [
           "2026-12-04",
           "2026-12-05"
@@ -3141,6 +3143,7 @@
           "longitude": 35.0,
           "timezone": "Europe/Istanbul"
         },
+        "stood_hours": [],
         "target_days": [
           "2026-12-04",
           "2026-12-05"
