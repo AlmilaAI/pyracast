@@ -16,7 +16,7 @@ function formatWholeChoice(
     decimals?: number,
 ): string {
     return decimals === undefined
-        ? format.recorded(Number(whole))
+        ? whole
         : format.editableHourly(Number(whole), {
               scale: 1,
               hourly_decimals: decimals,
@@ -51,10 +51,7 @@ export function thousandsDotText(
             typed: issue.typed,
             whole: issue.whole,
         });
-    const whole =
-        decimals === undefined
-            ? issue.whole
-            : formatWholeChoice(issue.whole, format, decimals);
+    const whole = formatWholeChoice(issue.whole, format, decimals);
     if (!allowDecimal)
         return t(
             issue.kind === "single_comma"
@@ -103,7 +100,7 @@ export function ThousandsDotWarning({
     decimals?: number;
     allowDecimal?: boolean;
     onUseWhole?: (whole: string) => void;
-    onConfirm: (typed: string) => void;
+    onConfirm: (typed: string, decimal: number) => void;
 }) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
@@ -143,7 +140,9 @@ export function ThousandsDotWarning({
                         <button
                             className="button secondary"
                             type="button"
-                            onClick={() => onConfirm(issue.typed)}
+                            onClick={() =>
+                                onConfirm(issue.typed, issue.decimal)
+                            }
                         >
                             {t("confirmDecimalValue", {
                                 decimal: formatChoice(

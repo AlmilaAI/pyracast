@@ -61,6 +61,17 @@ type Decision = "approve" | "reject" | "withdraw" | "seen";
 type DecisionBody = { review_fingerprint: string } | { reason: string } | null;
 type ProposalHeading = "h3" | "h4";
 
+function useRequestTitle() {
+    const t = useTranslations("ChangeRequests");
+    const label = useLabel();
+    return (item: Summary) =>
+        item.incident_action
+            ? item.incident_title
+                ? `${t(item.incident_action)} · ${item.incident_title}`
+                : t(item.incident_action)
+            : label("ChangeRequestKind", item.kind);
+}
+
 function firstPending(tenantId: number) {
     return {
         path: "/api/tenants/{tenant_id}/change-requests/",
@@ -232,7 +243,7 @@ function InboxPage({
 }) {
     const t = useTranslations("ChangeRequests");
     const locale = useLocale();
-    const label = useLabel();
+    const requestTitle = useRequestTitle();
     const member = useWorkspaceMembership();
     const path = { tenant_id: tenantId };
     const base = buildUrl("/api/tenants/{tenant_id}/change-requests/", {
@@ -273,12 +284,6 @@ function InboxPage({
     const opened = activeSelection.kind === "open" ? activeSelection.id : null;
     const focusDetail =
         activeSelection.kind === "open" && activeSelection.manual;
-    const cardTitle = (item: Summary) =>
-        item.incident_action
-            ? item.incident_title
-                ? `${t(item.incident_action)} · ${item.incident_title}`
-                : t(item.incident_action)
-            : label("ChangeRequestKind", item.kind);
     function go(url: string | null) {
         if (!url) return;
         const target = new URL(url, window.location.origin);
@@ -330,7 +335,7 @@ function InboxPage({
                                                 </span>
                                             </>
                                         )}
-                                        <h2>{cardTitle(item)}</h2>
+                                        <h2>{requestTitle(item)}</h2>
                                     </div>
                                 </div>
                                 {(scope === "history" ||
@@ -548,7 +553,7 @@ function RequestDetail({
     const forecastUpdatesT = useTranslations("ForecastUpdates");
     const locale = useLocale();
     const format = useFormat();
-    const label = useLabel();
+    const requestTitle = useRequestTitle();
     const member = useWorkspaceMembership();
     const manage = useCanManageWorkspace();
     const proposalHeading = Heading === "h2" ? "h3" : "h4";
@@ -653,13 +658,6 @@ function RequestDetail({
         });
     const showRefreshDetails =
         reviewBlocked || !!item?.conflict || !!resource.error || !!lost;
-    const linkedTitle = item
-        ? item.incident_action
-            ? item.incident_title
-                ? `${t(item.incident_action)} · ${item.incident_title}`
-                : t(item.incident_action)
-            : label("ChangeRequestKind", item.kind)
-        : null;
     return (
         <section
             id={`request-${id}`}
@@ -674,7 +672,7 @@ function RequestDetail({
                     <div className="section-heading">
                         <div>
                             <p className="eyebrow">{item.plant_name}</p>
-                            {linkedTitle && <h3>{linkedTitle}</h3>}
+                            <h3>{requestTitle(item)}</h3>
                         </div>
                         {item.status !== "pending" && (
                             <StatusTag
@@ -946,6 +944,30 @@ function requestedReadingOf(
     return row.revert_effective ? null : row.proposed;
 }
 
+function currentChanged(row: ProductionItem): boolean {
+    return (
+        row.baseline_energy_mwh !== (row.current?.energy_mwh ?? null) ||
+        row.baseline_source_kind !== (row.current?.source_kind ?? "")
+    );
+}
+
+const EXCEEDS_CAPACITY = "energy_exceeds_capacity";
+
+function exceedsCapacity(row: ProductionItem): boolean {
+    return (row.warnings ?? []).some(
+        (warning) => warning.code === EXCEEDS_CAPACITY,
+    );
+}
+
+function CapacityNotice({ row }: { row: ProductionItem }) {
+    const t = useTranslations("ChangeRequests");
+    return (
+        exceedsCapacity(row) && (
+            <Notice warning>{t("energyExceedsCapacity")}</Notice>
+        )
+    );
+}
+
 function QuarterProductionReview({
     items,
     units,
@@ -957,7 +979,6 @@ function QuarterProductionReview({
 }) {
     const t = useTranslations("ChangeRequests");
     const words = useTranslations("ExportFile.words");
-    const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const revertText = useRevertOutcomeText(units);
@@ -1043,16 +1064,6 @@ function QuarterProductionReview({
                               group.hour,
                               group.rows[0]?.proposed,
                           );
-                    const anyChanged = group.rows.some(
-                        (row) =>
-                            row.baseline_energy_mwh !==
-                                (row.current?.energy_mwh ?? null) ||
-                            row.baseline_source_kind !==
-                                (row.current?.source_kind ?? ""),
-                    );
-                    const warnings = group.rows.flatMap(
-                        (row) => row.warnings ?? [],
-                    );
                     return (
                         <div className={styles.hourGroup} key={group.key}>
                             <div className={styles.removalBody}>
@@ -1064,35 +1075,18 @@ function QuarterProductionReview({
                                         intervalLabel,
                                     )}
                                 </p>
-                                {anyChanged && (
+                                {group.rows.some(currentChanged) && (
                                     <Notice>{t("currentChanged")}</Notice>
                                 )}
-                                {warnings.map((warning) => (
-                                    <Notice
-                                        key={`${warning.code}:${warning.starts_at}`}
-                                    >
-                                        {t("providerHourIncomplete", {
-                                            start: formatShortPlantTime(
-                                                locale,
-                                                warning.starts_at,
-                                                timezone,
-                                            ),
-                                            end: formatShortPlantTime(
-                                                locale,
-                                                warning.ends_at,
-                                                timezone,
-                                            ),
-                                        })}
-                                    </Notice>
-                                ))}
                             </div>
                         </div>
                     );
                 }
 
-                const open = defaultOpen
-                    ? !toggled.has(group.key)
-                    : toggled.has(group.key);
+                const exceeds = group.rows.some(exceedsCapacity);
+                const toggleKey = `${group.key}:${exceeds}`;
+                const open =
+                    (defaultOpen || exceeds) !== toggled.has(toggleKey);
                 const panelId = `${reviewId}-h${index}`;
                 const currentTotal = hourTotalMwh(
                     group.hour.startMs,
@@ -1154,7 +1148,7 @@ function QuarterProductionReview({
                             className={styles.hourToggle}
                             aria-expanded={open}
                             aria-controls={panelId}
-                            onClick={() => toggle(group.key)}
+                            onClick={() => toggle(toggleKey)}
                         >
                             <span className={styles.hourHeading}>
                                 <span
@@ -1239,12 +1233,7 @@ function QuarterProductionReview({
                                             );
                                         }
                                         const baselineChanged =
-                                            row.baseline_energy_mwh !==
-                                                (row.current?.energy_mwh ??
-                                                    null) ||
-                                            row.baseline_source_kind !==
-                                                (row.current?.source_kind ??
-                                                    "");
+                                            currentChanged(row);
                                         if (baselineChanged) {
                                             diffs.push(
                                                 `${t("atSubmission")}: ${row.baseline_energy_mwh === null ? t("noReading") : format.hourlyQuantity(row.baseline_energy_mwh, units)}`,
@@ -1295,29 +1284,7 @@ function QuarterProductionReview({
                                                         {t("currentChanged")}
                                                     </Notice>
                                                 )}
-                                                {(row.warnings ?? []).map(
-                                                    (warning) => (
-                                                        <Notice
-                                                            key={`${warning.code}:${warning.starts_at}`}
-                                                        >
-                                                            {t(
-                                                                "providerHourIncomplete",
-                                                                {
-                                                                    start: formatShortPlantTime(
-                                                                        locale,
-                                                                        warning.starts_at,
-                                                                        timezone,
-                                                                    ),
-                                                                    end: formatShortPlantTime(
-                                                                        locale,
-                                                                        warning.ends_at,
-                                                                        timezone,
-                                                                    ),
-                                                                },
-                                                            )}
-                                                        </Notice>
-                                                    ),
-                                                )}
+                                                <CapacityNotice row={row} />
                                             </li>
                                         );
                                     })}
@@ -1397,15 +1364,9 @@ function ProductionProposal({
         row.action === "revert"
             ? revertOutcome(row.revert_effective, row, row.proposed)
             : null;
-    const singleExactRevert =
-        row.action === "revert" &&
-        row.revert_effective?.intervals.length === 1 &&
-        Date.parse(row.revert_effective.intervals[0]!.starts_at) ===
-            Date.parse(row.starts_at) &&
-        Date.parse(row.revert_effective.intervals[0]!.ends_at) ===
-            Date.parse(row.ends_at)
-            ? row.revert_effective.intervals[0]!
-            : null;
+    const restoredIntervals = singleExactRevertOf(row)
+        ? []
+        : (row.revert_effective?.intervals ?? []);
     return (
         <section className="proposal-comparison">
             <Heading>
@@ -1432,31 +1393,17 @@ function ProductionProposal({
                 </div>
                 <div>
                     <ValueHeading>{t("proposed")}</ValueHeading>
-                    {row.action === "revert" && row.revert_effective ? (
-                        singleExactRevert ? (
-                            <ReadingValue
-                                units={units}
-                                value={{
-                                    energy_mwh: singleExactRevert.energy_mwh,
-                                    quality: singleExactRevert.quality,
-                                    source_kind:
-                                        singleExactRevert.source_kind ===
-                                        "earlier_entered"
-                                            ? "manual"
-                                            : "settlement_injection",
-                                }}
-                            />
-                        ) : row.revert_effective.intervals.length > 0 ? (
-                            <RevertReadings
-                                intervals={row.revert_effective.intervals}
-                                units={units}
-                                intervalLabel={intervalLabel}
-                            />
-                        ) : (
-                            <ReadingValue value={null} units={units} />
-                        )
+                    {restoredIntervals.length > 0 ? (
+                        <RevertReadings
+                            intervals={restoredIntervals}
+                            units={units}
+                            intervalLabel={intervalLabel}
+                        />
                     ) : (
-                        <ReadingValue value={row.proposed} units={units} />
+                        <ReadingValue
+                            value={requestedReadingOf(row)}
+                            units={units}
+                        />
                     )}
                 </div>
             </div>
@@ -1466,19 +1413,8 @@ function ProductionProposal({
                     ? t("noReading")
                     : format.hourlyQuantity(row.baseline_energy_mwh, units)}
             </p>
-            {(row.baseline_energy_mwh !== (row.current?.energy_mwh ?? null) ||
-                row.baseline_source_kind !==
-                    (row.current?.source_kind ?? "")) && (
-                <Notice>{t("currentChanged")}</Notice>
-            )}
-            {(row.warnings ?? []).map((warning) => (
-                <Notice key={`${warning.code}:${warning.starts_at}`}>
-                    {t("providerHourIncomplete", {
-                        start: evidenceTime(warning.starts_at),
-                        end: evidenceTime(warning.ends_at),
-                    })}
-                </Notice>
-            ))}
+            {currentChanged(row) && <Notice>{t("currentChanged")}</Notice>}
+            <CapacityNotice row={row} />
             {!!row.provider_intervals?.length && (
                 <details>
                     <summary>{t("automaticIntervals")}</summary>
@@ -1581,34 +1517,6 @@ const FORECAST_FIELDS = [
     "available_dc_mw",
 ] as const;
 
-function sameForecastValue(
-    field: (typeof FORECAST_FIELDS)[number],
-    left: unknown,
-    right: unknown,
-): boolean {
-    const normalize = (value: unknown) =>
-        (field === "starts_at" || field === "ends_at") &&
-        typeof value === "string"
-            ? Date.parse(value)
-            : Array.isArray(value)
-              ? [...new Set(value.map(Number))].sort((a, b) => a - b).join(",")
-              : (value ?? null);
-    return normalize(left) === normalize(right);
-}
-
-function changesForecast(
-    before: NonNullable<ChangeRequest["incident"]>["before"],
-    proposed: NonNullable<ChangeRequest["incident"]>["values"],
-): boolean {
-    if (!before || !proposed) return true;
-    return FORECAST_FIELDS.some((field) => {
-        const effect = EFFECT_FIELDS[field as keyof typeof EFFECT_FIELDS];
-        if (effect && before.effect !== effect && proposed.effect !== effect)
-            return false;
-        return !sameForecastValue(field, before[field], proposed[field]);
-    });
-}
-
 const INCIDENT_FIELDS = [
     "title",
     "kind",
@@ -1623,25 +1531,35 @@ const INCIDENT_FIELDS = [
 
 type IncidentField = (typeof INCIDENT_FIELDS)[number];
 
-function sameIncidentField(
+function sameIncidentValue(
     field: IncidentField,
     left: unknown,
     right: unknown,
 ): boolean {
-    const normalize = (value: unknown) => {
-        if (
-            (field === "starts_at" || field === "ends_at") &&
-            typeof value === "string"
-        )
-            return Date.parse(value);
-        if (Array.isArray(value))
-            return [...new Set(value.map(Number))]
-                .sort((a, b) => a - b)
-                .join(",");
-        if (value === "" || value === undefined) return null;
-        return value;
+    const comparable = (value: unknown) => {
+        const plain = Array.isArray(value)
+            ? [...new Set(value.map(Number))].sort((a, b) => a - b).join(",")
+            : value;
+        if (plain === "" || plain === undefined) return null;
+        return (field === "starts_at" || field === "ends_at") &&
+            typeof plain === "string"
+            ? Date.parse(plain)
+            : plain;
     };
-    return normalize(left) === normalize(right);
+    return comparable(left) === comparable(right);
+}
+
+function changesForecast(
+    before: NonNullable<ChangeRequest["incident"]>["before"],
+    proposed: NonNullable<ChangeRequest["incident"]>["values"],
+): boolean {
+    if (!before || !proposed) return true;
+    return FORECAST_FIELDS.some((field) => {
+        const effect = EFFECT_FIELDS[field as keyof typeof EFFECT_FIELDS];
+        if (effect && before.effect !== effect && proposed.effect !== effect)
+            return false;
+        return !sameIncidentValue(field, before[field], proposed[field]);
+    });
 }
 
 function IncidentProposal({
@@ -1707,7 +1625,7 @@ function IncidentProposal({
     };
     const rows = INCIDENT_FIELDS.filter(usedBy).filter((field) => {
         const nextValue = proposedValueOf(field);
-        if (before) return !sameIncidentField(field, before[field], nextValue);
+        if (before) return !sameIncidentValue(field, before[field], nextValue);
         return show(field, nextValue) !== MISSING;
     });
     const showsImpact =

@@ -9,9 +9,8 @@
 - Ordinary tests have a 360 s limit (`pyproject.toml`); the `migration` marker on `test_*_migration.py` and
   `test_*_migrations.py` (`tests/conftest.py`) gives 900 s unless overridden.
 - `tests/test_pytest_shard.py` keeps migration test modules within 5 % of total suite weight. Test a new
-  migration that transforms, refuses or locks existing rows only while it is the leaf, forward-only (empty
-  to predecessor to leaf on disposable PostgreSQL, no reversal tests); once production applies it, retire
-  its data code, set `retired_data = True` on its `Migration` class and remove the test that only re-ran it
+  migration as [writing-tests](../../.agents/skills/writing-tests/SKILL.md) says; once production applies
+  it, retire its data code and its test as [ARCHITECTURE.md](../ARCHITECTURE.md#database) says,
   in the same change.
 - Python parts check `--session-timeout` between tests. In `.github/workflows/ci.yml`, budget an extra
   ordinary test and teardown in the step, then setup and uploads in the job.

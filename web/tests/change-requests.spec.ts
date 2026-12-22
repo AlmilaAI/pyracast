@@ -745,9 +745,9 @@ test.describe("mobile admin review in UTC", () => {
                     ],
                     warnings: [
                         {
-                            code: "provider_hour_incomplete",
+                            code: "energy_exceeds_capacity",
                             starts_at: "2026-11-09T08:00:00+03:00",
-                            ends_at: "2026-11-09T09:00:00+03:00",
+                            ends_at: "2026-11-09T08:30:00+03:00",
                         },
                     ],
                 },
@@ -816,7 +816,9 @@ test.describe("mobile admin review in UTC", () => {
         ).toBeVisible();
         const detail = page.locator(".inbox-detail");
         await expect(
-            detail.getByText(/The rest of the hour will have no value/),
+            detail.getByText(
+                "This value is more than the plant can produce. Check the unit.",
+            ),
         ).toBeVisible();
         await detail.getByText("Meter readings", { exact: true }).click();
         await expect(detail.locator("details li")).toHaveText(
@@ -4204,9 +4206,6 @@ test("viewer stages four quarter removals over a provider hour after batch previ
                 days: [
                     {
                         date,
-                        available_count: 4,
-                        recorded_count: 4,
-                        missing_count: 0,
                         complete: true,
                         total_mwh: 1.0,
                         daylight_windows: [
@@ -4452,9 +4451,6 @@ test("viewer grouped removal handles three quarters with a gap and server-refuse
                 days: [
                     {
                         date,
-                        available_count: 8,
-                        recorded_count: 6,
-                        missing_count: 2,
                         complete: false,
                         total_mwh: null,
                         daylight_windows: [
@@ -4751,7 +4747,34 @@ test.describe("quarter request review in UTC", () => {
             ],
         };
 
+        const wrongUnit = {
+            ...threeHours,
+            id: 204,
+            production_items: threeHours.production_items.map((row) =>
+                row.id === 311
+                    ? {
+                          ...row,
+                          warnings: [
+                              {
+                                  code: "energy_exceeds_capacity",
+                                  starts_at: row.starts_at,
+                                  ends_at: row.ends_at,
+                              },
+                          ],
+                      }
+                    : row,
+            ),
+        };
+
         const account = await mockApi(page);
+        let refreshable: object = {
+            ...threeHours,
+            id: 204,
+            conflict: { code: "request_conflict", message: "Check again." },
+        };
+        await page.route("**/change-requests/204/", (route) =>
+            route.fulfill({ json: refreshable }),
+        );
         await page.route("**/change-requests/?*", (route) =>
             route.fulfill({ json: paged([oneHour, groupRemoval, threeHours]) }),
         );
@@ -4808,6 +4831,29 @@ test.describe("quarter request review in UTC", () => {
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(390);
 
+        // An hour opened by hand stays open when a refresh finds a value the plant cannot produce.
+        await page.goto("/app/w/1/inbox/?request=204");
+        await h09Toggle.click();
+        await expect(h09Toggle).toHaveAttribute("aria-expanded", "true");
+        refreshable = wrongUnit;
+        await linked
+            .getByRole("button", { name: "Refresh details", exact: true })
+            .click();
+        await expect(
+            linked.getByText(/This value is more than the plant can produce/),
+        ).toBeVisible();
+        await expect(h09Toggle).toHaveAttribute("aria-expanded", "true");
+
+        // An hour with a value the plant cannot produce opens by itself.
+        await page.goto("/app/w/1/inbox/?request=204");
+        await expect(h08Toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(h09Toggle).toHaveAttribute("aria-expanded", "true");
+        await expect(
+            linked.getByText(/This value is more than the plant can produce/),
+        ).toHaveCount(1);
+        await h09Toggle.click();
+        await expect(h09Toggle).toHaveAttribute("aria-expanded", "false");
+
         // 4. Turkish grouped removal and hour total wording.
         account.current = accountWith({ language_preference: "tr" });
         await page.route("**/api/session/", (route) =>
@@ -4824,6 +4870,11 @@ test.describe("quarter request review in UTC", () => {
         );
         await page.goto("/app/w/1/inbox/?request=201");
         await expect(linkedTr).toContainText("Saat toplamı");
+        await page.goto("/app/w/1/inbox/?request=204");
+        await expect(linkedTr).toContainText(
+            "Bu değer santralin üretebileceğinden yüksek. Birimi kontrol edin.",
+        );
+        await page.goto("/app/w/1/inbox/?request=201");
         await expect(linkedTr).toContainText("182,000 → 186,700\u00a0kWh");
     });
 });
@@ -4963,9 +5014,6 @@ test("staged quarter hours act as one unit with a single Take out of request con
                     days: [
                         {
                             date,
-                            available_count: 4,
-                            recorded_count: 4,
-                            missing_count: 0,
                             complete: true,
                             total_mwh: 0.182,
                             daylight_windows: [
@@ -5195,9 +5243,6 @@ test("coverage refusal in the change request panel offers to add the other quart
                     days: [
                         {
                             date,
-                            available_count: 4,
-                            recorded_count: fourthArrived ? 4 : 3,
-                            missing_count: fourthArrived ? 0 : 1,
                             complete: fourthArrived,
                             total_mwh: fourthArrived ? 0.18 : null,
                             daylight_windows: [

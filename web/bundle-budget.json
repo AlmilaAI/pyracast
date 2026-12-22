@@ -7,24 +7,24 @@
     },
     "onDemand": {
         "PendingPlantSummary": 7767,
-        "Outages": 8624,
-        "OpenLossCheck": 15696,
+        "Outages": 8596,
+        "OpenLossCheck": 15677,
         "submitOutageChange": 1595,
-        "OutageCard": 7239,
-        "OutageCandidates": 10901,
-        "ProductionSection": 54442,
+        "OutageCard": 5579,
+        "OutageCandidates": 10916,
+        "ProductionSection": 53892,
         "ProductionImport": 13271,
         "ForecastPerformance": 21497,
         "ReminderEditor": 12924,
-        "SettingsSection": 39375,
+        "SettingsSection": 38838,
         "PlantCode": 7664,
         "RegimeSection": 16637,
-        "PlantOnboarding": 43330,
+        "PlantOnboarding": 42998,
         "NewWorkspaceDialog": 5233,
         "workbookBlob": 89732,
         "copyState": 7452,
-        "english": 81783,
-        "turkish": 87250
+        "english": 81607,
+        "turkish": 87063
     },
-    "otherOnDemand": 113655
+    "otherOnDemand": 116909
 }
