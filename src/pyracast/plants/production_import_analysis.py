@@ -17,7 +17,6 @@ from pyracast.energy import (
 )
 from pyracast.plants.capacity import Row, in_force
 from pyracast.plants.forecasting import power_ceiling_mw
-from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, aligned
 from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
 from pyracast.plants.production_import_reader import (
     HEADERS,
@@ -252,7 +251,7 @@ def _readings(
             start, finish = slot.starts_at, slot.ends_at
             day = start.astimezone(zone).date()
             if (
-                not aligned(start, finish, zone, SUPPORTED_INTERVAL_MINUTES)
+                not slot.on_grid(zone)
                 or (finish - timedelta(microseconds=1)).astimezone(zone).date() != day
             ):
                 raise RowRefusedError("off_grid_timestamp")
@@ -524,7 +523,7 @@ def analyse_file(
     slots = read_slots(table, tz, first, last, edge)
     read = [slot for slot in slots if isinstance(slot, Slot)]
     days = {slot.starts_at.astimezone(tz).date() for slot in read}
-    lengths = sorted({slot.minutes for slot in read})
+    lengths = sorted({s.minutes for s in read if s.on_grid(tz)} or {s.minutes for s in read})
     first_day, last_day = min(days), max(days)
     dated = {d: row for d in days if (row := in_force(capacities, d)) is not None}
     ceilings = {d: power_ceiling_mw(meter, row) for d, row in dated.items()}

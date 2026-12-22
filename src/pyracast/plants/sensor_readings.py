@@ -9,7 +9,7 @@ from itertools import groupby
 from statistics import median
 from zoneinfo import ZoneInfo
 
-from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, aligned, runs
+from pyracast.plants.intervals import runs
 from pyracast.plants.models import LightPlane, SensorMark, SensorQuantity
 from pyracast.plants.production_import_reader import RowRefusedError, Table, number
 from pyracast.plants.production_import_slots import MINUTE, Slot
@@ -191,7 +191,7 @@ def read_series(
         if isinstance(slot, str):
             continue
         start, finish = slot.starts_at, slot.ends_at
-        if finish <= cutoff and aligned(start, finish, zone, SUPPORTED_INTERVAL_MINUTES):
+        if finish <= cutoff and slot.on_grid(zone):
             by_start[start].add((slot.minutes, value))
     readings = [
         SensorReading(start, *found.pop())

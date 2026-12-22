@@ -187,6 +187,20 @@ def test_an_empty_column_asks_nothing_and_refuses_nothing(empty: str) -> None:
     result = analyse("\n".join(rows), timestamp_edge="start")
     assert result.review["questions"] == []
     assert (len(result.rows), result.refused) == (24, [])
+@pytest.mark.parametrize("hour", [10, 14])
+def test_an_off_grid_row_neither_mixes_a_day_nor_names_a_length(hour: int) -> None:
+    result = analyse(
+        written_file(
+            ("2026-05-01 10:00", "2026-05-01 11:00", 4),
+            (f"2026-05-01 {hour}:05", f"2026-05-01 {hour}:20", 1),
+            ("2026-05-01 11:00", "2026-05-01 12:00", 5),
+        )
+    )
+    assert result.review["refused_by_reason"] == {"off_grid_timestamp": 1}
+    assert result.review["interval_minutes"] == 60
+    assert "interval_lengths" not in result.review
+
+
 
 
 def test_a_sheet_that_starts_in_its_second_column_is_read() -> None:

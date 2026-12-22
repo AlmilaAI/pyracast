@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from itertools import pairwise
 from zoneinfo import ZoneInfo
 
-from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES
+from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, aligned
 from pyracast.plants.production_import_reader import (
     FileRefused,
     RowRefusedError,
@@ -30,6 +30,9 @@ class Slot:
     def ends_at(self) -> datetime:
         return self.starts_at + self.minutes * MINUTE
 
+    def on_grid(self, zone: ZoneInfo) -> bool:
+        return aligned(self.starts_at, self.ends_at, zone, SUPPORTED_INTERVAL_MINUTES)
+
 
 def read_slots(
     table: Table, zone: ZoneInfo, first: int, last: int | None, edge: str
@@ -52,11 +55,10 @@ def _written_slots(table: Table, zone: ZoneInfo, first: int, last: int) -> list[
         if rest or minutes not in SUPPORTED_INTERVAL_MINUTES:
             raise FileRefused("unsupported_interval")
         slots.append(Slot(start, start, minutes))
-    read = {(s.starts_at, s.minutes) for s in slots if isinstance(s, Slot)}
+    read = [slot for slot in slots if isinstance(slot, Slot)]
     if not read:
         raise FileRefused("unsupported_interval")
-    if len({minutes for _, minutes in read}) > 1:
-        _refuse_overlaps(sorted(read), zone)
+    _refuse_overlaps(sorted({(s.starts_at, s.minutes) for s in read if s.on_grid(zone)}), zone)
     return slots
 
 
