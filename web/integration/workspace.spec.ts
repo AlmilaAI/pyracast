@@ -402,6 +402,7 @@ test("a customer manages one plant site through the real API", async ({
     );
 
     await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(page).toHaveURL(/\/production\//);
     await expect(page.getByLabel("EPİAŞ plant ID")).toHaveCount(0);
     await expect(
         page.getByRole("button", {
@@ -503,6 +504,7 @@ test("a customer manages one plant site through the real API", async ({
     await page.setViewportSize({ width: 1440, height: 1100 });
     await page.reload();
     await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(page).toHaveURL(/\/production\//);
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_HISTORY_DATE!);
@@ -685,6 +687,7 @@ test("a customer manages one plant site through the real API", async ({
         .click();
     await page.getByRole("button", { name: /Browser plant/ }).click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(page).toHaveURL(/\/production\//);
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_HISTORY_DATE!);
@@ -766,6 +769,7 @@ test("a customer manages one plant site through the real API", async ({
         grid_level: "transmission",
     });
     await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(page).toHaveURL(/\/production\//);
     await page.getByRole("button", { name: "Comparison", exact: true }).click();
     await expect(
         page.getByRole("heading", { name: "Comparison", exact: true }),
