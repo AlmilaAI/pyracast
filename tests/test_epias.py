@@ -422,7 +422,7 @@ def test_invalid_requested_plant_rejects_before_http(id: int) -> None:
     ("header", "expected"),
     [
         ("60", 60),
-        ("999999999", 999999999),
+        ("999999999", 86_400),
         ("bad", None),
         ("-1", None),
         ("0" * 129, None),

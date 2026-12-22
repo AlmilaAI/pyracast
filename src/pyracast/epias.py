@@ -739,7 +739,9 @@ class EpiasClient:
             http_status=response.status_code,
             call=call,
             retry_after_seconds=(
-                provider_retry.retry_after_seconds(response.headers.get("Retry-After"))
+                provider_retry.retry_after_within_a_day(
+                    response.headers.get("Retry-After"), "market"
+                )
                 if response.status_code in (429, 503)
                 else None
             ),

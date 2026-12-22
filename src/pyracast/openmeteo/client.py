@@ -13,8 +13,7 @@ from typing import Protocol
 import httpx
 
 from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
-from pyracast.provider_retry import retry_after_seconds as parse_retry_after
-from pyracast.provider_retry import retryable_status
+from pyracast.provider_retry import retry_after_within_a_day, retryable_status
 
 from .access import Access, Mode, sensitive_variables
 
@@ -402,7 +401,7 @@ def _status_error(
     expected: ExpectedRun | None = None,
 ) -> OpenMeteoError:
     if retryable_status(status):
-        seconds = parse_retry_after(retry_after) if status in {429, 503} else None
+        seconds = retry_after_within_a_day(retry_after, "weather") if status in {429, 503} else None
         return OpenMeteoError(
             "provider_request_failed",
             retryable=True,
