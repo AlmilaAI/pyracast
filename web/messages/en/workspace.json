@@ -476,6 +476,7 @@
         "editPlan": "Edit planned outage",
         "plannedReason": "Reason",
         "addPeriod": "Add another time",
+        "proposeSeparately": "A proposal holds one period. Propose these hours separately: {hours}.",
         "removePeriod": "Remove",
         "startLine": "Start: {time}",
         "plannedFullOutage": "Planned full outage",

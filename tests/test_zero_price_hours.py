@@ -22,10 +22,11 @@ from pyracast.incidents.zero_price_hours import ZeroPriceHours, zero_price_hours
 from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import NotSentError
 from pyracast.metering.models import MarketPrice, PriceSeries
-from pyracast.notifications import outbox
+from pyracast.notifications import jobs, outbox
 from pyracast.notifications.jobs import process_notification
-from pyracast.notifications.models import NotificationSettings
+from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.runtime import dispatch_notifications
+from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.notifications.zero_price_question import asked_plants
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration.kinds import OUTBOUND_MAIL, REMINDER
@@ -52,13 +53,15 @@ def at(clock: str) -> datetime:
     return datetime.combine(TODAY, time.fromisoformat(clock), TIMEZONE)
 
 
-def publish_prices(zero_priced: Collection[int], *, publication: int = 1) -> None:
+def publish_prices(
+    zero_priced: Collection[int], *, publication: int = 1, other: int = 2500
+) -> None:
     MarketPrice.objects.bulk_create(
         MarketPrice(
             series=PriceSeries.DAY_AHEAD,
             starts_at=MIDNIGHT + hour * HOUR,
             publication=publication,
-            price=Decimal(0 if hour in zero_priced else 2500),
+            price=Decimal(0 if hour in zero_priced else other),
             first_seen_at=at("14:02"),
         )
         for hour in range(24)
@@ -161,7 +164,7 @@ def test_each_recipient_of_the_forecast_is_asked_once(
     for line in expected:
         assert line in message.body
     region = plant.system.region
-    address = f"/app/w/{region.tenant_id}/plants/{region.pk}/outages/#stop-hours"
+    address = f"/app/w/{region.tenant_id}/plants/{region.pk}/outages/#stop-hours-{TOMORROW}"
     assert address in message.body
     assert address in str(message.alternatives[0][0])
 
@@ -175,8 +178,12 @@ def six_hours(plant: Morning) -> None:
 
 
 def some_prices_missing(plant: Morning) -> None:
-    publish_prices(range(9, 15))
-    MarketPrice.objects.filter(starts_at__gte=MIDNIGHT + 15 * HOUR).delete()
+    publish_prices(LUNCH_PAID)
+    MarketPrice.objects.filter(starts_at__gte=MIDNIGHT + 18 * HOUR).delete()
+
+
+def six_hours_beside_negative_prices(plant: Morning) -> None:
+    publish_prices(range(9, 15), other=-1)
 
 
 def corrected_before_the_question(plant: Morning) -> None:
@@ -270,6 +277,7 @@ def restored_after_the_prices(plant: Morning) -> None:
         seven_hours_at_night,
         six_hours,
         some_prices_missing,
+        six_hours_beside_negative_prices,
         corrected_before_the_question,
         no_forecast,
         email_off,
@@ -334,6 +342,25 @@ def test_a_stop_entered_before_the_email_leaves_answers_it(plant: Morning) -> No
     assert OutboundMail.objects.get().last_error == "subject_unavailable"
 
 
+def test_a_price_stop_at_other_hours_is_no_answer(plant: Morning) -> None:
+    publish_prices({*range(2, 4), *LUNCH_PAID})
+    plan_stop(plant, "14:03", (2, 4))
+    assert ask(plant, "14:05") == 1
+
+
+def test_a_question_that_ended_unsent_returns_with_its_prices(plant: Morning) -> None:
+    publish_prices(LUNCH_PAID)
+    plant.at(at("14:05"))
+    ask_about_zero_prices(at("14:05"))
+    publish_prices((), publication=2)
+    assert deliver_mail(at("14:06")) == 0
+    assert OutboundMail.objects.get().status == "skipped"
+
+    publish_prices(LUNCH_PAID, publication=3)
+    assert ask(plant, "14:10") == 1
+    assert ask(plant, "14:11") == 0
+
+
 def test_a_recipient_removed_before_the_email_leaves_gets_none(plant: Morning) -> None:
     plant.configure(REGISTERED, addresses=(ALICE, BOB))
     publish_prices(LUNCH_PAID)
@@ -381,10 +408,83 @@ def test_an_updated_forecast_due_within_a_quarter_of_an_hour_asks_too(
     )
     for text in wanted:
         assert text in message.body
-    assert "/outages/#stop-hours" in str(message.alternatives[0][0])
+    assert f"/outages/#stop-hours-{TOMORROW}" in str(message.alternatives[0][0])
 
     assert ask(plant, "14:40") == 0
     assert not OutboundMail.objects.exists()
+
+
+def update_with_the_question_not_sent(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch, clock: str
+) -> NotificationDelivery:
+    """An updated forecast composed with the question, whose first attempt fails at `clock`."""
+    plant.sent()
+    publish_forecast(plant, at(clock) - QUIET_PERIOD, 60)
+    publish_prices(LUNCH_PAID)
+    update = plant.update(at(clock) - QUIET_PERIOD, "plan")
+
+    def unreachable(*_args: Any, **_kwargs: Any) -> None:
+        raise NotSentError
+
+    plant.at(at(clock))
+    with monkeypatch.context() as down:
+        down.setattr(jobs, "send", unreachable)
+        assert not process_notification(update.pk, at(clock))
+    update.refresh_from_db()
+    assert update.status == "retry"
+    assert update.prepared_message is not None
+    assert update.prepared_message["report_context"]["zero_price_hours"]["energy_mwh"] == 480
+    return update
+
+
+def test_an_updated_forecast_sent_after_three_no_longer_asks(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update = update_with_the_question_not_sent(plant, monkeypatch, "14:58")
+    late = max(update.available_at, at("15:01"))
+    plant.at(late)
+    assert process_notification(update.pk, late)
+    assert "60.00 MWh" in mail.outbox[-1].body
+    assert "stop-hours" not in mail.outbox[-1].body
+
+
+def test_an_updated_forecast_asks_by_the_corrected_prices(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update = update_with_the_question_not_sent(plant, monkeypatch, "14:30")
+    publish_prices(range(9, 17), publication=2)
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    assert "09:00\u201317:00" in mail.outbox[-1].body
+
+
+def test_a_recipient_the_updated_forecast_misses_is_asked_by_email(plant: Morning) -> None:
+    plant.sent()
+    plant.configure(at("13:00"), addresses=(ALICE, BOB))
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    update = plant.update(at("14:03"), "plan")
+
+    assert ask(plant, "14:03") == 1
+    assert mail.outbox[-1].to == [BOB]
+
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    assert mail.outbox[-1].recipients() == [ALICE]
+    assert "stop-hours" in mail.outbox[-1].body
+    assert ask(plant, "14:40") == 0
+
+
+def test_an_update_waiting_for_the_regular_email_does_not_hold_the_question(
+    plant: Morning,
+) -> None:
+    plant.configure(REGISTERED, times=("09:00", "14:30"))
+    plant.sent()
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    update = plant.update(at("14:20"), "plan")
+    assert update.update_decision_reason == "deferred_for_regular_slot"
+    assert ask(plant, "14:20") == 1
 
 
 def test_an_update_due_after_three_leaves_the_question_its_own_email(plant: Morning) -> None:

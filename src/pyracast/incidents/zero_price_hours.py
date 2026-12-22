@@ -36,6 +36,10 @@ class ZeroPriceHours:
     total_mwh: float
 
     @property
+    def day(self) -> date:
+        return self.periods[0][0].astimezone(MARKET_ZONE).date()
+
+    @property
     def hours(self) -> int:
         return sum((end - start) // _HOUR for start, end in self.periods)
 
@@ -74,11 +78,15 @@ def tomorrows_zero_prices(now: datetime) -> frozenset[datetime]:
     day = market_tomorrow(now)
     if newest_priced_day(now) != day or now >= plan_submission_deadline(day):
         return frozenset()
-    return frozenset(row.starts_at for row in day_ahead_prices(day) if row.price <= 0)
+    prices = day_ahead_prices(day)
+    start, end = local_day_bounds(day, MARKET_ZONE.key)
+    if len(prices) * _HOUR != end - start:
+        return frozenset()
+    return frozenset(row.starts_at for row in prices if row.price == 0)
 
 
 def zero_price_hours(plant: Plant, now: datetime) -> ZeroPriceHours | None:
-    """What a licensed plant is asked about: nothing once a stop for the price is planned."""
+    """What a licensed plant is asked about: nothing once a stop for these hours is planned."""
     zero_priced = tomorrows_zero_prices(now)
     if len(zero_priced) < HOURS_WORTH_ASKING or plant.region.timezone != MARKET_ZONE.key:
         return None
@@ -106,11 +114,13 @@ def _forecast_in(
     if chosen is None or chosen.issue is None or installed is None:
         return None
     records = overlay_records(plant.pk, *local_day_bounds(day, MARKET_ZONE.key), now)
-    if any(row.planned and row.kind == IncidentKind.PRICE for row in records):
-        return None
     normal, _issue, scenario = overlay_method_figure(
         plant, chosen.issue, 60, now, records, version=chosen.version
     )
+    answers = [row for row in records if row.planned and row.kind == IncidentKind.PRICE]
+    for start, _energy in _producing(normal["intervals"], zero_priced, installed):
+        if any(row.overlaps(start, start + _HOUR) for row in answers):
+            return None
     result = scenario["result"] if scenario else normal
     total = day_total(result)
     producing = tuple(_producing(result["intervals"], zero_priced, installed))

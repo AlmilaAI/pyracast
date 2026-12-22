@@ -256,7 +256,7 @@ def _zero_price_hours(mail: OutboundMail) -> EventMessage | None:
         f"{plant.name}: {question_headline(question)}",
         question_advice(),
         question_action(),
-        stop_hours_url(outages_url(region)),
+        stop_hours_url(outages_url(region), question.day),
         (*_plant_details(region), *question_details(question, units, region.timezone)),
     )
 

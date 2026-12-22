@@ -2,7 +2,7 @@
 import { useTranslations } from "next-intl";
 import type { PlantScope } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
-import { STOP_HOURS_FRAGMENT } from "@/lib/outages";
+import { clockPeriods, stopHoursFragment } from "@/lib/outages";
 import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { AppLink } from "@/ui/app-link";
@@ -24,13 +24,9 @@ export function ZeroPriceLine({
     const units = usePlantUnits();
     const { manage, propose } = useWorkspaceCapabilities();
     if (!manage && !propose) return null;
-    const hours = zeroPrice.periods
-        .map(({ starts_at, ends_at }) =>
-            [starts_at, ends_at]
-                .map((at) => format.clock(at, timezone))
-                .join("\u2013"),
-        )
-        .join(", ");
+    const hours = clockPeriods(zeroPrice.periods, (at) =>
+        format.clock(at, timezone),
+    );
     return (
         <Notice>
             {t("zeroPriceTomorrow", {
@@ -38,7 +34,7 @@ export function ZeroPriceLine({
                 energy: format.summaryQuantity(zeroPrice.energy_mwh, units),
             })}{" "}
             <AppLink
-                href={`${routes.plant(scope.tenant_id, scope.region_id, "outages")}${STOP_HOURS_FRAGMENT}`}
+                href={`${routes.plant(scope.tenant_id, scope.region_id, "outages")}${stopHoursFragment(zeroPrice.periods, timezone)}`}
             >
                 {t("enterStopHours")}
             </AppLink>

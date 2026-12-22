@@ -192,7 +192,7 @@ def _zero_price_question(report: ForecastReport, mail: ForecastMail) -> dict[str
         "zero_price_details": question_details(question, report.display_units, report.timezone),
         "zero_price_advice": question_advice(),
         "zero_price_action": question_action(),
-        "zero_price_url": stop_hours_url(mail.outages_url),
+        "zero_price_url": stop_hours_url(mail.outages_url, question.day),
     }
 
 

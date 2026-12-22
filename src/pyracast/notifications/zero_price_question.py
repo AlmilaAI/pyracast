@@ -5,12 +5,22 @@ from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 
 from pyracast.accounts.mail_authority import platform_recipient_keys
-from pyracast.accounts.models import OutboundMail, OutboundMailKind
+from pyracast.accounts.models import (
+    OutboundMail,
+    OutboundMailError,
+    OutboundMailKind,
+    OutboundMailStatus,
+)
 from pyracast.incidents.zero_price_hours import ZeroPriceHours, zero_price_hours
 from pyracast.notifications.formats import energy_number
 from pyracast.notifications.models import ForecastUpdateGate, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import recipient_refusal
-from pyracast.notifications.recipients import effective_recipients, recipient_key, recipient_keys
+from pyracast.notifications.recipients import (
+    delivery_addresses,
+    effective_recipients,
+    recipient_key,
+    recipient_keys,
+)
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.models import Plant
@@ -33,12 +43,23 @@ def asked_plants() -> QuerySet[Plant]:
     )
 
 
-def question_mailed(plant_id: int, closes_at: datetime) -> bool:
-    return OutboundMail.objects.filter(
-        kind=OutboundMailKind.ZERO_PRICE_HOURS,
-        context__subject_id=str(plant_id),
-        expires_at=closes_at,
-    ).exists()
+def mailed_the_question(plant_id: int, closes_at: datetime) -> set[str]:
+    """Whom an email of its own asked; one that ended unsent may be written again."""
+    return recipient_keys(
+        OutboundMail.objects.filter(
+            kind=OutboundMailKind.ZERO_PRICE_HOURS,
+            context__subject_id=str(plant_id),
+            expires_at=closes_at,
+        )
+        .exclude(
+            status=OutboundMailStatus.SKIPPED,
+            last_error__in=(
+                OutboundMailError.SUBJECT_UNAVAILABLE,
+                OutboundMailError.RECIPIENT_UNAVAILABLE,
+            ),
+        )
+        .values_list("recipient", flat=True)
+    )
 
 
 def question_for_update(
@@ -49,7 +70,7 @@ def question_for_update(
     if (
         delivery.gate != ForecastUpdateGate.PLAN
         or now >= closes_at
-        or question_mailed(plant.pk, closes_at)
+        or mailed_the_question(plant.pk, closes_at) & recipient_keys(delivery_addresses(delivery))
     ):
         return None
     return zero_price_hours(plant, now)

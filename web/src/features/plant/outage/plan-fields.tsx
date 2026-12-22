@@ -3,7 +3,9 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { DisplayError } from "@/lib/api/errors";
 import { fromPlantInput, plantDay, toPlantInput } from "@/lib/format/time";
+import { useFormat } from "@/lib/format/use-format";
 import { serverTrim } from "@/lib/idempotency";
+import { clockPeriods } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import { Field, Select, TextAreaField, formText } from "@/ui/form";
 import { useLabel } from "@/ui/vocabulary";
@@ -21,7 +23,7 @@ const PLANNED_REASONS = [
     "other",
 ] as const satisfies readonly Reason[];
 const PLANNING_DAYS = 14;
-const MOST_PERIODS = 6;
+const MOST_PERIODS = 12;
 const WHOLE_HOUR = "3600";
 
 const hourInput = (value: string | number, timezone: string) =>
@@ -46,6 +48,7 @@ export function PlanFields({
 }) {
     const t = useTranslations("Outages");
     const label = useLabel();
+    const format = useFormat();
     const [periods, setPeriods] = useState<Draft[]>(() =>
         (stopHours.length
             ? stopHours.slice(0, several ? MOST_PERIODS : 1)
@@ -124,6 +127,15 @@ export function PlanFields({
                     />
                 </div>
             ))}
+            {!several && stopHours.length > 1 && (
+                <p className="field-hint">
+                    {t("proposeSeparately", {
+                        hours: clockPeriods(stopHours.slice(1), (at) =>
+                            format.clock(at, timezone),
+                        ),
+                    })}
+                </p>
+            )}
             {several && (
                 <div className={`button-group ${styles.periods}`}>
                     {next && periods.length < MOST_PERIODS && (

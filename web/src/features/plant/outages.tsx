@@ -15,7 +15,7 @@ import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget, sectionUnavailable } from "@/lib/on-demand";
-import { isCheckedLoss, isPartial, STOP_HOURS_FRAGMENT } from "@/lib/outages";
+import { isCheckedLoss, isPartial, stopHoursFragment } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
@@ -367,7 +367,10 @@ export function Outages({
             : undefined;
     const answering = useRef(false);
     const openStopHours = useEffectEvent((periods: Period[]) => {
-        if (answering.current || window.location.hash !== STOP_HOURS_FRAGMENT)
+        if (
+            answering.current ||
+            window.location.hash !== stopHoursFragment(periods, timezone)
+        )
             return;
         answering.current = true;
         open({ kind: "create", planned: true, stopHours: periods });

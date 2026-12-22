@@ -7,6 +7,7 @@ from django.db.models import Q
 
 from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import OutboundMailKind, Tenant
+from pyracast.background.deadlines import HEARTBEAT_LAG
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.incidents.zero_price_hours import (
     HOURS_WORTH_ASKING,
@@ -23,14 +24,16 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.notifications.operations import recipient_limit
+from pyracast.notifications.recipients import delivery_addresses, recipient_key, recipient_keys
 from pyracast.notifications.scheduler import restored_cutoff
 from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.notifications.zero_price_question import (
     asked_plants,
     asking_closes_at,
-    question_mailed,
+    mailed_the_question,
     question_recipients,
 )
+from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
@@ -56,6 +59,7 @@ def ask_about_zero_prices(now: datetime) -> None:
             region__timezone=MARKET_ZONE.key,
         )
         .exclude(pk__in=_deferrals.active(now))
+        .select_related("region__tenant")
         .order_by("pk")
     )
     isolate(
@@ -72,8 +76,7 @@ def _ask(schedule: ReminderSchedule, *, now: datetime, closes_at: datetime) -> N
     plant = asked_plants().filter(region_id=schedule.region_id).first()
     if (
         plant is None
-        or question_mailed(plant.pk, closes_at)
-        or _carried_by_update(schedule, now)
+        or not _unasked(schedule, plant, now, recipient_limit())
         or zero_price_hours(plant, now) is None
     ):
         return
@@ -82,14 +85,10 @@ def _ask(schedule: ReminderSchedule, *, now: datetime, closes_at: datetime) -> N
         limit = recipient_limit(lock=True)
         region = Region.objects.select_for_update().get(pk=schedule.region_id)
         current = ReminderSchedule.objects.filter(pk=schedule.pk, enabled=True).first()
-        if (
-            current is None
-            or question_mailed(plant.pk, closes_at)
-            or _carried_by_update(current, now)
-        ):
+        if current is None:
             return
         current.region = region
-        for address in question_recipients(current, limit):
+        for address in _unasked(current, plant, now, limit):
             enqueue_mail(
                 OutboundMailKind.ZERO_PRICE_HOURS,
                 address,
@@ -100,19 +99,33 @@ def _ask(schedule: ReminderSchedule, *, now: datetime, closes_at: datetime) -> N
             )
 
 
-def _carried_by_update(schedule: ReminderSchedule, now: datetime) -> bool:
-    """Whether an updated forecast has asked, or is due so soon that it will."""
+def _unasked(schedule: ReminderSchedule, plant: Plant, now: datetime, limit: int) -> list[str]:
+    asked = mailed_the_question(plant.pk, asking_closes_at(now)) | _asked_by_update(schedule, now)
+    return [
+        address
+        for address in question_recipients(schedule, limit)
+        if recipient_key(address) not in asked
+    ]
+
+
+def _asked_by_update(schedule: ReminderSchedule, now: datetime) -> set[str]:
+    """Whom an updated forecast has asked, or will ask as it is due so soon."""
     status = NotificationDeliveryStatus
-    waiting = Q(status__in=(status.PENDING, status.RETRY, status.SENDING))
-    composed = Q(question__isnull=False) & (waiting | Q(status__in=(status.SENT, status.UNCERTAIN)))
-    due_soon = waiting & Q(
-        available_at__lte=now + QUIET_PERIOD, available_at__lt=asking_closes_at(now)
+    composed = Q(question__isnull=False, status__in=(status.SENDING, status.SENT, status.UNCERTAIN))
+    due_soon = Q(
+        status__in=(status.PENDING, status.RETRY, status.SENDING),
+        # A reason means that the update waits for the regular email, which may replace it.
+        update_decision_reason="",
+        available_at__lte=now + QUIET_PERIOD,
+        available_at__lt=asking_closes_at(now) - HEARTBEAT_LAG,
     )
-    return (
+    updates = (
         NotificationDelivery.objects.filter(
             schedule=schedule, gate=ForecastUpdateGate.PLAN, target_date=market_tomorrow(now)
         )
         .alias(question=KT("prepared_message__report_context__zero_price_hours"))
         .filter(composed | due_soon)
-        .exists()
+        .defer("prepared_message")
+        .prefetch_related("recipient_rows")
     )
+    return recipient_keys(address for update in updates for address in delivery_addresses(update))

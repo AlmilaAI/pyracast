@@ -476,6 +476,7 @@
         "editPlan": "Planlı kesintiyi düzenle",
         "plannedReason": "Neden",
         "addPeriod": "Başka saat ekle",
+        "proposeSeparately": "Bir öneri tek aralık içerir. Şu saatleri ayrı önerin: {hours}.",
         "removePeriod": "Kaldır",
         "startLine": "Başlangıç: {time}",
         "plannedFullOutage": "Planlı tam kesinti",

@@ -81,9 +81,36 @@ test("the email's link opens nothing once there is no question", async ({
 }) => {
     await signIn(page);
     await serveOutageWrites(page, answers());
-    await page.goto("/app/w/1/plants/11/outages/#stop-hours");
+    await page.goto("/app/w/1/plants/11/outages/#stop-hours-2026-11-11");
     await expect(
         page.getByRole("button", { name: "Plan an outage", exact: true }),
     ).toBeVisible();
     await expect(page.getByLabel("Start", { exact: true })).toHaveCount(0);
+});
+
+test("yesterday's email does not open today's question", async ({ page }) => {
+    await signIn(page);
+    await serveOutageWrites(page, answers(), [], { zeroPrice: true });
+    await page.goto("/app/w/1/plants/11/outages/#stop-hours-2026-11-10");
+    await expect(
+        page.getByRole("button", { name: "Plan an outage", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Start", { exact: true })).toHaveCount(0);
+});
+
+test("a viewer proposes one period and is told of the others", async ({
+    page,
+}) => {
+    await signIn(page, { role: "viewer" });
+    await serveOutageWrites(page, answers(), [], {
+        zeroPrice: true,
+        member: true,
+    });
+    await page.goto("/app/w/1/plants/11/outages/#stop-hours-2026-11-11");
+    await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
+        "2026-11-11T09:00",
+    );
+    await expect(
+        page.getByText("Propose these hours separately: 13:00\u201318:00."),
+    ).toBeVisible();
 });

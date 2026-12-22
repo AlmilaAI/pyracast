@@ -799,7 +799,10 @@ export async function serveOutageWrites(
     page: Page,
     next: () => Answering,
     initial: Outage[] = [],
-    { zeroPrice = false }: { zeroPrice?: boolean } = {},
+    {
+        zeroPrice = false,
+        member = false,
+    }: { zeroPrice?: boolean; member?: boolean } = {},
 ) {
     let outages = [...initial];
     let applied = 0;
@@ -809,7 +812,7 @@ export async function serveOutageWrites(
         const request = route.request();
         if (request.method() === "GET")
             return route.fulfill({
-                json: outagePage(outages, false, zeroPrice),
+                json: outagePage(outages, member, zeroPrice),
             });
         const url = new URL(request.url()).pathname;
         const body = request.postDataJSON() as OutageWrite;

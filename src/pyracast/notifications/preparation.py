@@ -28,6 +28,7 @@ from pyracast.notifications.formats import assumed_day, update_moment_text
 from pyracast.notifications.links import outages_url, plant_url
 from pyracast.notifications.mail import message_payload, render_message
 from pyracast.notifications.models import (
+    ForecastUpdateGate,
     NotificationDelivery,
     NotificationDeliveryStatus,
     PreparedMessageFormat,
@@ -483,6 +484,20 @@ def compose(
     )
 
 
+def _message_matches_live(
+    delivery: NotificationDelivery, plant: Plant | None, now: datetime
+) -> bool:
+    return delivery_matches_live(delivery, plant, now) and _question_holds(delivery, plant, now)
+
+
+def _question_holds(delivery: NotificationDelivery, plant: Plant | None, now: datetime) -> bool:
+    if plant is None or delivery.gate != ForecastUpdateGate.PLAN:
+        return True
+    frozen = cast(Mapping[str, Any], delivery.prepared_message or {}).get("report_context") or {}
+    question = question_for_update(delivery, plant, now)
+    return frozen.get("zero_price_hours") == (question and question.as_dict())
+
+
 def freeze_outdated(delivery: NotificationDelivery, now: datetime) -> bool:
     prepared_at = delivery.prepared_at
     return prepared_at is not None and (
@@ -641,7 +656,7 @@ def prepare_delivery(delivery: NotificationDelivery, now: datetime) -> None:
         _freeze(delivery, compose(delivery, now), now)
     elif delivery.prepared_message.get("format") != PreparedMessageFormat.PLAIN:
         plant = report_plant(delivery)
-        if delivery_matches_live(delivery, plant, now):
+        if _message_matches_live(delivery, plant, now):
             _refresh_open_losses(delivery, delivery.prepared_message, now)
         else:
             resolution_minutes = _frozen_resolution_minutes(delivery.prepared_message)
@@ -657,7 +672,7 @@ def revalidate_before_transmit(delivery: NotificationDelivery, now: datetime) ->
     if not is_proven_unsent(delivery):
         return False
     plant = report_plant(delivery)
-    if delivery_matches_live(delivery, plant, now):
+    if _message_matches_live(delivery, plant, now):
         return False
     delivery.refresh_from_db(fields=("prepared_message",))
     if (
