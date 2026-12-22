@@ -5,8 +5,8 @@ import pytest
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.measurements import select_production_measurements
 from tests.support.production_changes import provider
+from tests.support.production_files import Screen
 from tests.support.provisional_measurements import DAY, acquisition
-from tests.test_production_import_bulk import Screen
 
 pytestmark = pytest.mark.django_db(transaction=True)
 SETTLED = [0, 0, 0, 0, 0, 0, 0, 1, 5, 9, 14, 18, 20, 19, 17, 8, 2, 0, 0, 0, 0, 0, 0, 0]
