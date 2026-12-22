@@ -201,6 +201,7 @@ class NotificationDeliveryError(models.TextChoices):
     MAIL_OUTCOME_UNCERTAIN = "mail_outcome_uncertain", gettext_lazy("Mail outcome uncertain")
     # A slot an older database may have sent before it was restored: never sent again.
     RESTORED = "restored", gettext_lazy("Delivery could not be confirmed after recovery")
+    PROVISIONAL_FORECAST = "provisional_forecast", gettext_lazy("Forecast still provisional")
 
 
 PAUSED_DELIVERY_ERRORS = (

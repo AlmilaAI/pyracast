@@ -73,6 +73,7 @@ from tests.support.forecast_replay import (
     replay_plant,
     without_reconcile_time_budget,
 )
+from tests.support.invariants import stored_again
 from tests.support.lock_order import lock_order
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
@@ -187,6 +188,39 @@ def test_the_hidden_midday_forecast_never_sends_an_update(
     _no_change(morning, hidden)
     issue(morning.facts, TOMORROW, hidden, 20, reference=morning_of(hidden))
     assert morning.update(hidden, "plan").source_changed_at == hidden
+
+
+def _on_record_days(row: MethodIssue, days: int) -> MethodIssue:
+    return stored_again(row, version="open-blend-v5", diagnostics={"method": {"record_days": days}})
+
+
+def test_a_forecast_that_turns_provisional_sends_no_second_email(morning: Morning) -> None:
+    row = _on_record_days(morning.publish(SLOT - HOUR), 14)
+    first = morning.sent()
+    assert first.method_issue_id == row.pk
+
+    stored_again(_version(row, CHANGE), diagnostics={"method": {"record_days": 13}})
+    _no_change(morning, CHANGE)
+    _on_record_days(morning.publish(NOON, 20), 13)
+    _no_change(morning, NOON)
+
+    _on_record_days(morning.publish(NOON + HOUR, 20), 14)
+    assert morning.update(NOON + HOUR, "plan").predecessor_id == first.pk
+
+
+def test_a_forecast_that_turns_provisional_before_sending_is_not_mailed(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    morning.publish(SLOT - HOUR)
+    answers = iter((False, True))
+    monkeypatch.setattr(jobs, "tomorrow_provisional", lambda *_: next(answers))
+    row = morning.regular()
+
+    assert not process_notification(row.pk, SLOT)
+
+    row.refresh_from_db()
+    assert (row.status, row.last_error) == ("skipped", "provisional_forecast")
+    assert mail.outbox == []
 
 
 def test_quarter_hours_offset_and_invisible_shoulder_changes(morning: Morning) -> None:
