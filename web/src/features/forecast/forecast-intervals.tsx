@@ -124,16 +124,14 @@ export function ForecastIntervals({
     const t = useTranslations("ForecastIntervals");
     const units = usePlantUnits();
     const tableId = useId();
-    const [toggledState, setToggledState] = useState<{
+    const [openState, setOpenState] = useState<{
         resetKey: string | undefined;
         keys: Set<string>;
     }>(() => ({ resetKey, keys: new Set() }));
-    const toggledHours =
-        toggledState.resetKey === resetKey
-            ? toggledState.keys
-            : new Set<string>();
+    const openHours =
+        openState.resetKey === resetKey ? openState.keys : new Set<string>();
     const toggleHour = (key: string) =>
-        setToggledState((current) => {
+        setOpenState((current) => {
             const next = new Set(
                 current.resetKey === resetKey ? current.keys : [],
             );
@@ -189,9 +187,7 @@ export function ForecastIntervals({
                     <tbody>
                         {hourGroups
                             ? hourGroups.map((group, groupIndex) => {
-                                  const open = toggledHours.has(group.key)
-                                      ? !group.defaultOpen
-                                      : group.defaultOpen;
+                                  const open = openHours.has(group.key);
                                   const rowIds = group.rows.map(
                                       (_, rowIndex) =>
                                           `${tableId}-h${groupIndex}-q${rowIndex}`,

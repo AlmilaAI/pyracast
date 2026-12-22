@@ -10,7 +10,7 @@ import {
 } from "./support/workspace";
 
 const stat = (page: Page, label: RegExp) =>
-    page.locator(".stat").filter({ hasText: label });
+    page.locator(".day-total").filter({ hasText: label });
 
 function forecastResult(complete = true) {
     return {
@@ -72,7 +72,7 @@ test("an outage with no usable intervals does not present unknown energy as zero
     await openForecast(page, forecastResult(), {
         outage_scenario: { status: "unknown_impact", result: affected },
     });
-    await expect(page.locator(".stat")).toHaveCount(0);
+    await expect(page.locator(".day-total")).toHaveCount(0);
     await expect(stat(page, /^With/)).toHaveCount(0);
 });
 
@@ -163,14 +163,14 @@ test("generation gives no total for missing daylight hours", async ({
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await expect(page.locator(".stat")).toHaveCount(0);
+    await expect(page.locator(".day-total")).toHaveCount(0);
     await expect(stat(page, /^Partial estimate/)).toHaveCount(0);
 });
 
 test("a past issued forecast shows its daylight total", async ({ page }) => {
     await page.clock.setFixedTime(new Date("2026-11-20T12:00:00Z"));
     await openForecast(page, forecastResult(), { freshness: "archived" });
-    await page.getByLabel("Forecast date").fill("2026-11-14");
+    await page.getByLabel("Day", { exact: true }).fill("2026-11-14");
     await expect(page.getByRole("status")).toHaveCount(0);
     await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
 });
@@ -184,7 +184,7 @@ test("a missing boundary interval gives no total despite full daylight coverage"
         valid_coverage_seconds: 34200,
     });
     await openForecast(page, result);
-    await expect(page.locator(".stat")).toHaveCount(0);
+    await expect(page.locator(".day-total")).toHaveCount(0);
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
@@ -208,7 +208,7 @@ test("polar night shows no daylight without a complete zero total", async ({
     await expect(
         page.getByText("No daylight on this date.", { exact: true }),
     ).toBeVisible();
-    await expect(page.locator(".stat")).toHaveCount(0);
+    await expect(page.locator(".day-total")).toHaveCount(0);
     await expect(page.getByRole("status")).toHaveCount(0);
 });
 
@@ -255,7 +255,7 @@ for (const member of [false, true]) {
             },
             { member },
         );
-        await expect(page.locator(".stat")).toHaveCount(0);
+        await expect(page.locator(".day-total")).toHaveCount(0);
         await expect(stat(page, /^With/)).toHaveCount(0);
         const notice = page.locator("section.panel").getByRole("status");
         await expect(notice).toHaveText(
@@ -338,7 +338,7 @@ test("mixed full-stop and unknown-impact outages keep known zero intervals in th
             result: incompleteAffected,
         },
     });
-    await expect(page.locator(".stat")).toHaveCount(0);
+    await expect(page.locator(".day-total")).toHaveCount(0);
     await expect(page.locator(".chart-legend")).toHaveCount(0);
     await expect(
         page
@@ -388,7 +388,7 @@ const rounded = {
     en: {
         totals: [/^120\.46\u00a0MWh$/, /^237\.77\u00a0MWh$/],
         tooltip:
-            /· With full outage: 1\.23\u00a0MW · Without full outage: 3\.14\u00a0MW$/,
+            /· With full outage: 1\.235\u00a0MWh · Without full outage: 3\.142\u00a0MWh$/,
         described: [
             /Average power: 1\.23\u00a0MW\.$/,
             /Average power: 3\.14\u00a0MW\.$/,
@@ -397,7 +397,7 @@ const rounded = {
     tr: {
         totals: [/^120,46\u00a0MWh$/, /^237,77\u00a0MWh$/],
         tooltip:
-            /· Tam kesinti dahil: 1,23\u00a0MW · Tam kesinti olmadan: 3,14\u00a0MW$/,
+            /· Tam kesinti dahil: 1,235\u00a0MWh · Tam kesinti olmadan: 3,142\u00a0MWh$/,
         described: [
             /Ortalama güç: 1,23\u00a0MW\.$/,
             /Ortalama güç: 3,14\u00a0MW\.$/,
@@ -408,7 +408,7 @@ const rounded = {
 const hour = { start: "2026-11-14T09:00:00Z", end: "2026-11-14T10:00:00Z" };
 
 for (const language of ["en", "tr"] as const) {
-    test(`generation summaries in ${language} show two decimals and keep the unit beside the number`, async ({
+    test(`generation summaries in ${language} keep the decimals of total and hour and the unit beside the number`, async ({
         page,
     }) => {
         const text = rounded[language];
@@ -445,7 +445,9 @@ for (const language of ["en", "tr"] as const) {
             },
             { language },
         );
-        await expect(page.locator(".stat strong")).toHaveText([...text.totals]);
+        await expect(page.locator(".day-total strong")).toHaveText([
+            ...text.totals,
+        ]);
         await expect(page.locator(".chart-column")).toHaveAttribute(
             "title",
             text.tooltip,
@@ -462,7 +464,7 @@ test("an open forecast stays readable while the device is offline", async ({
 }) => {
     await openForecast(page, forecastResult());
     const plant = page.getByRole("heading", { name: "East array", level: 1 });
-    const chart = page.getByRole("img", { name: "Production through the day" });
+    const chart = page.getByRole("img", { name: "Hourly production (MWh)" });
     const offlineStatus = page
         .getByRole("status")
         .filter({ hasText: "This device is offline." });

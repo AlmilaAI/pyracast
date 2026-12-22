@@ -594,7 +594,7 @@ test("switching displayed version and retrospective answer updates the shown loc
         page.locator('[data-latest-usable-production="warning"]'),
     ).toHaveCount(0);
 
-    await page.getByRole("button", { name: /Show the forecast as of/ }).click();
+    await page.getByRole("button", { name: /^Show the .+ forecast$/ }).click();
     const asIssuedWarning = page.locator(
         '[data-latest-usable-production="warning"]',
     );
@@ -692,8 +692,10 @@ test("missing or malformed latest usable production day omits both line and noti
     await openForecast(page, "2026-12-22");
     for (const date of ["2026-12-22", "2026-12-23", "2026-12-24"]) {
         if (date !== "2026-12-22") {
-            await page.getByLabel("Forecast date").fill(date);
-            await expect(page.getByLabel("Forecast date")).toHaveValue(date);
+            await page.getByLabel("Day", { exact: true }).fill(date);
+            await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+                date,
+            );
         }
         await expect(
             page.locator('[data-latest-usable-production="current"]'),
@@ -733,7 +735,7 @@ const provisionalText = {
 } as const;
 
 for (const language of ["en", "tr"] as const) {
-    test(`a forecast on a few days of production says so above its figures in ${language}`, async ({
+    test(`a forecast on a few days of production says so above its hours in ${language}`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
@@ -764,19 +766,19 @@ for (const language of ["en", "tr"] as const) {
         );
         await openForecast(page);
         const notice = page.locator("[data-provisional-forecast] .notice");
-        await expect(page.locator(".forecast-stats")).toBeVisible();
+        await expect(page.locator(".day-totals")).toBeVisible();
         await expect(notice).toHaveCount(0);
 
         await page
             .getByRole("button", {
-                name: /Show the forecast as of|tahmini göster/,
+                name: /^Show the .+ forecast$|tahminini göster/,
             })
             .click();
         await expect(notice).toHaveText(provisionalText[language]);
         await expect(notice).not.toHaveClass(/warning/);
-        const figures = await page.locator(".forecast-stats").boundingBox();
+        const chart = await page.locator(".chart-title").boundingBox();
         const line = await notice.boundingBox();
-        expect(line!.y + line!.height).toBeLessThanOrEqual(figures!.y);
+        expect(line!.y + line!.height).toBeLessThanOrEqual(chart!.y);
         expect(
             await page.evaluate(
                 () =>

@@ -244,7 +244,6 @@ function phase({ screen, rows }: Step) {
     const { draft } = screen;
     const sendState = {
         idle: "idle",
-        reason_missing: "missing",
         sending: "sending",
         failed: "failed",
     } as const;
@@ -336,7 +335,6 @@ const states = {
     "idle/reloading": events.reload(draftEditing),
     "idle/orphaned:unavailable": events.rowsChanged(draftEditing),
     "idle/orphaned:held+held": events.rowsHeld(draftEditing),
-    "missing/closed": events.send(staged),
     "sending/closed+reason=metered": sendingStep,
     "sending/closed+away+reason=metered": events.back(sendingStep),
     "sending/closed+held+reason=metered": events.rowsHeld(sendingStep),
@@ -444,7 +442,7 @@ const expected: Record<StateName, Record<EventName, string>> = {
         remove: "none/closed",
         discard: "none/closed",
         reason: "idle/closed+reason=verified",
-        send: "missing/closed",
+        send: "sending/closed",
         ...leaves("idle/closed+away"),
         rowsHeld: "idle/closed+held=",
         ...quits,
@@ -508,19 +506,6 @@ const expected: Record<StateName, Record<EventName, string>> = {
         reason: "idle/orphaned:held+held+reason=verified",
         ...leaves("idle/closed+away"),
         ...quits,
-    },
-    "missing/closed": {
-        ...same("missing/closed"),
-        editStaged: "missing/staged+full",
-        openRow: "missing/editing",
-        remove: "none/closed",
-        discard: "none/closed",
-        reason: "idle/closed+reason=verified",
-        ...leaves("missing/closed+away"),
-        rowsHeld: "missing/closed+held=",
-        ...quits,
-        fullDay: "missing/closed+full",
-        send: "missing/closed",
     },
     "sending/closed+reason=metered": {
         ...same("sending/closed+reason=metered"),
@@ -737,7 +722,6 @@ test("every state enables only the controls whose event it accepts", () => {
             ...draftOpen,
             held: [EIGHT],
         },
-        "missing/closed": drafted,
         "sending/closed+reason=metered": sendingDraft,
         "sending/closed+away+reason=metered": sendingDraft,
         "sending/closed+held+reason=metered": {
@@ -968,13 +952,6 @@ test("a staged change keeps the revision its editor opened on", () => {
         energy: "0.500",
     });
     expect(states["idle/staged+full"].screen.fullDay).toBe(true);
-});
-
-test("a repeated send without a reason is refused again as a new refusal", () => {
-    const first = states["missing/closed"].screen.draft?.send;
-    const again = events.send(states["missing/closed"]).screen.draft?.send;
-    expect(again).toEqual({ status: "reason_missing" });
-    expect(again).not.toBe(first);
 });
 
 test("an administrator's write ends its editor, also once it was orphaned", () => {
@@ -1532,15 +1509,6 @@ test("an access or day change keeps an editor whose write's outcome is unknown, 
         pendingWrite: false,
         attempt,
     });
-});
-
-test("a reason of nothing but the outer whitespace the server strips is missing", () => {
-    const sent = apply(
-        staged,
-        { type: "reason", text: "\u0085\u001f " },
-        { type: "send", rows: dayRows(DAY) },
-    );
-    expect(sent.screen.draft?.send).toEqual({ status: "reason_missing" });
 });
 
 test("an editor counts as unsaved once its energy has been typed, its quality differs, or a write of it runs or is unconfirmed", () => {

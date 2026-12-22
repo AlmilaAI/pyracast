@@ -11,8 +11,9 @@ import {
     mostFrequentReason,
     revertibleHourGroup,
     sameInterval,
+    sharedMark,
+    sourceMark,
     saveFailure,
-    shiftDay,
     type Interval,
 } from "../src/features/production/history/model";
 
@@ -54,11 +55,6 @@ test("typed energy accepts a comma or a point and only finite non-negative value
     expect(energyValue("0")).toBe(0);
     for (const text of ["", "  ", "-1", "abc", "Infinity"])
         expect(energyValue(text)).toBeNull();
-});
-
-test("days step across month and year ends", () => {
-    expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
-    expect(shiftDay("2026-03-01", -1)).toBe("2026-02-28");
 });
 
 test("an interval's key is its start and end", () => {
@@ -652,4 +648,73 @@ test("hourTotalMwh sums complete tiled readings on the 1 Wh grid and returns nul
             { ...full[3]!, energy_mwh: null },
         ]),
     ).toBeNull();
+});
+
+test("a mark every value of the day carries is said once, and uploaded values are named only beside official readings", () => {
+    const value = (hour: number, source: string, fields = {}) =>
+        row(hour, {
+            effective: {
+                energy_mwh: 1,
+                quality: "valid",
+                source,
+                source_kind: "manual",
+                provisional: false,
+                aggregated: false,
+            },
+            observation: {
+                id: hour,
+                configuration_id: 1,
+                measurement_basis: "net_export",
+                starts_at: row(hour).starts_at,
+                ends_at: row(hour).ends_at,
+                energy_mwh: 1,
+                quality: "valid",
+                source,
+                created_at: "2026-11-10T06:00:00Z",
+                supersedes_id: null,
+                is_reverted: false,
+            },
+            ...fields,
+        });
+    const official = (hour: number, source_kind: string) =>
+        row(hour, {
+            effective: {
+                energy_mwh: 1,
+                quality: "valid",
+                source: "epias",
+                source_kind,
+                provisional: source_kind === "realtime_generation",
+                aggregated: false,
+            },
+        });
+    const typed = value(8, "operator");
+    const uploaded = value(9, "meter");
+    const beforeMarketCode = (hour: number, source: string) =>
+        row(hour, {
+            effective: value(hour, source).effective,
+        });
+    const provisional = official(10, "realtime_generation");
+    const settled = official(11, "settlement_injection");
+    const corrected = value(12, "operator", {
+        provider_originals: [provider(row(12).starts_at, row(12).ends_at, 2)],
+    });
+
+    expect(
+        [typed, uploaded, provisional, settled, corrected, row(13)].map(
+            (interval) => sourceMark(interval, true),
+        ),
+    ).toEqual(["manual", "uploaded", "provisional", null, "corrected", null]);
+    expect(sourceMark(uploaded, false)).toBeNull();
+    expect(
+        ["operator", "meter", "Substation log"].map((source) =>
+            sourceMark(beforeMarketCode(9, source), true),
+        ),
+    ).toEqual(["manual", "uploaded", "uploaded"]);
+
+    expect(sharedMark([provisional, row(13)], true)).toBe("provisional");
+    expect(sharedMark([typed], false)).toBe("manual");
+    expect(sharedMark([provisional, typed], true)).toBeNull();
+    expect(sharedMark([corrected], true)).toBeNull();
+    expect(sharedMark([settled], true)).toBeNull();
+    expect(sharedMark([row(13)], true)).toBeNull();
 });

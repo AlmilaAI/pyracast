@@ -147,7 +147,8 @@ export function PlantWorkspace({
     const isPending = status === "pending";
     const awaitsFirstApproval = isPending && !configuration;
     const [comparisonDays, setComparisonDays] = useState<PlantDays>();
-    const forecastDate = date ?? plantDay(timezone, 1);
+    const tomorrow = plantDay(timezone, 1);
+    const forecastDate = date ?? tomorrow;
     const productionView = plantView("production", address);
     const yesterday = plantDay(timezone, -1);
     const productionDay = date && date <= yesterday ? date : yesterday;
@@ -259,6 +260,7 @@ export function PlantWorkspace({
                                             currentPlant.market_code === null)
                                     }
                                     date={forecastDate}
+                                    baseDay={base.date || tomorrow}
                                     forecast={address.forecast}
                                     show={show}
                                     replaceCurrent={replaceCurrent}
@@ -303,6 +305,11 @@ export function PlantWorkspace({
                                     currentPlant.forecast_interval_minutes
                                 }
                                 basis={configuration?.measurement_basis}
+                                marketReadings={
+                                    currentPlant.market_code !== null &&
+                                    configuration?.measurement_basis ===
+                                        "net_export"
+                                }
                                 view={productionView}
                                 address={address}
                                 baseDay={base.date}

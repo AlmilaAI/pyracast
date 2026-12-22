@@ -3658,7 +3658,8 @@ export interface components {
             changes: components["schemas"]["ProductionChangeRow"][];
             /** Format: uuid */
             idempotency_key: string;
-            reason: string;
+            /** @default  */
+            reason?: string;
         };
         ProductionSourceOutput: {
             update_failed: boolean;

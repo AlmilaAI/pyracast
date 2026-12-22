@@ -310,8 +310,8 @@ msgstr "Tamamlanmasına yaklaşık %(days)s gün kaldı"
 msgid "About %(duration)s left"
 msgstr "Yaklaşık %(duration)s kaldı"
 
-msgid "Above plant capacity"
-msgstr "Santral kapasitesinin üstünde"
+msgid "Above the plant's capacity"
+msgstr "Santralin kurulu gücünün üstünde"
 
 msgid "Accepted"
 msgstr "Kabul edildi"
@@ -1332,8 +1332,8 @@ msgstr "Veri toplama"
 msgid "Data viewed"
 msgstr "Görüntülenen veriler"
 
-msgid "Date before plant capacity"
-msgstr "Santral kapasitesi öncesi tarih"
+msgid "Date before the capacity record"
+msgstr "Kurulu güç kaydından önceki tarih"
 
 msgid "Day"
 msgstr "Gün"
