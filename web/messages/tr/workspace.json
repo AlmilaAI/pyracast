@@ -96,7 +96,6 @@
         "chooseOne": "Birini seçin.",
         "writeOneSentence": "Bir cümle yazın.",
         "positiveNumberRequired": "0'dan büyük bir değer girin.",
-        "kwThousandsDot": "Noktasız {value} yazın ya da MW seçin.",
         "chooseProductionStart": "Üretime başlama tarihini seçin.",
         "productionStartNotFuture": "Bugünü veya daha önceki bir günü seçin.",
         "invalidTilt": "0 ile 90 arasında bir eğim açısı girin.",
@@ -148,7 +147,6 @@
         "otherMountForecastNotice": "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır.",
         "zeroExportLimitForecastNotice": "Şebekeye fazla enerji verilmediğinde henüz tahmin yapılmıyor.",
         "reviewFooter": "Onaydan sonra tahminler yeterli üretim ve hava geçmişi toplanana kadar bekler.",
-        "kwThousandsDots": "Noktasız {value} yazın.",
         "changeAgreementPower": "Anlaşma gücünü değiştir",
         "changeSurplusAnswer": "Fazla enerji yanıtını değiştir"
     },

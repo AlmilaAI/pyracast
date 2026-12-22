@@ -1,4 +1,4 @@
-type EicRefusal = "characters" | "length" | "shape" | "mistyped";
+export type EicRefusal = "characters" | "length" | "shape" | "mistyped";
 export type EicCheck =
     | { kind: "accepted"; code: string }
     | { kind: "refused"; reason: EicRefusal };

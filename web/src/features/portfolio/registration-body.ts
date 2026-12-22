@@ -1,0 +1,64 @@
+import type { components } from "@/lib/schema";
+import { normalizeEic } from "./eic";
+import { powerToMw } from "./onboarding-steps";
+import type {
+    DraftAnswers,
+    DraftOverride,
+    PowerUnit,
+} from "./registration-draft";
+
+type PlantBody = components["schemas"]["PlantRegistrationInput"];
+
+export function buildPlantBody(
+    answers: DraftAnswers,
+    powerUnit: PowerUnit,
+    overrides: DraftOverride[],
+    locale: string,
+): PlantBody | null {
+    if (!answers.mount_card || !answers.licence_choice) return null;
+    const dcMw = powerToMw(answers.dc_capacity_text, powerUnit, locale);
+    if (dcMw === undefined || Number.isNaN(dcMw)) return null;
+    let permittedMw: number | null = null;
+    if (answers.permitted_power_mode === "enter") {
+        const parsed = powerToMw(
+            answers.permitted_power_text,
+            powerUnit,
+            locale,
+        );
+        if (parsed === undefined || Number.isNaN(parsed)) return null;
+        permittedMw = parsed;
+    } else if (answers.permitted_power_mode !== "not_sure") {
+        return null;
+    }
+    const normalizedEic =
+        answers.licence_choice === "licensed" ? normalizeEic(answers.eic) : "";
+    return {
+        name: answers.name.trim(),
+        mount_card: answers.mount_card,
+        ...(answers.mount_card === "roof" ||
+        answers.mount_card === "ground_fixed"
+            ? { direction: answers.direction || null }
+            : {}),
+        ...(answers.mount_card === "other"
+            ? { mount_other: answers.mount_other.trim() }
+            : {}),
+        licence_choice: answers.licence_choice,
+        ...(answers.licence_choice === "licensed"
+            ? {
+                  seller: answers.seller || null,
+                  ...(answers.seller === "other"
+                      ? { seller_other: answers.seller_other.trim() }
+                      : {}),
+                  ...(normalizedEic ? { eic: normalizedEic } : {}),
+              }
+            : {}),
+        dc_capacity_mw: dcMw,
+        permitted_power_mw: permittedMw,
+        ...(answers.licence_choice === "unlicensed_own_site"
+            ? { surplus_to_grid: answers.surplus_to_grid || null }
+            : {}),
+        production_start: answers.production_start,
+        site_equipment: answers.site_equipment,
+        ...(overrides.length > 0 ? { array_overrides: overrides } : {}),
+    };
+}
