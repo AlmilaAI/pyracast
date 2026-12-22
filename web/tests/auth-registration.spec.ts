@@ -450,7 +450,7 @@ test("a verification the server no longer holds shows an ended stage that starts
     ).toBeFocused();
     await expect(
         page.getByText(
-            "This code no longer works. Start again to get a new code.",
+            "This code no longer works. Start again, then choose Forgot password to get a new code.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -756,7 +756,7 @@ test("resend is disabled with a countdown after a code is sent", async ({
 
 for (const [status, text] of [
     [429, "Wait a minute before asking for another code."],
-    [409, "No more codes can be sent. Sign in again to get a new code."],
+    [409, "No more codes can be sent. Reset your password to get a new code."],
 ] as const) {
     test(`a resend answered with ${status} explains what to do next`, async ({
         page,
@@ -779,7 +779,7 @@ for (const [status, text] of [
     });
 }
 
-test("a resend that ends the pending sign-in asks to sign in again", async ({
+test("a resend that ends the pending sign-up asks to reset the password", async ({
     page,
 }) => {
     await pendingVerification(page);
@@ -802,7 +802,7 @@ test("a resend that ends the pending sign-in asks to sign in again", async ({
     });
     await resend.click();
     await expect(page.locator("form").getByRole("alert")).toContainText(
-        "No more codes can be sent. Sign in again to get a new code.",
+        "No more codes can be sent. Reset your password to get a new code.",
     );
     await expect(resend).toBeDisabled();
 });

@@ -19,6 +19,7 @@ from allauth.core import ratelimit
 from allauth.headless.account import views
 from allauth.headless.account.inputs import AddEmailInput as AllauthAddEmailInput
 from allauth.headless.base.response import AuthenticationResponse, ConflictResponse
+from allauth.headless.base.views import APIView
 from allauth.headless.internal.restkit.response import ErrorResponse
 from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, ObjectNotUpdated
@@ -37,6 +38,7 @@ from pyracast.accounts.processes import (
     continuing,
     credential_write,
     lock_account,
+    match_account_reads,
     require_authority,
 )
 from pyracast.accounts.security import Factor, strongest_factor
@@ -124,7 +126,20 @@ class RequestReauthenticationCodeView(
         return refused
 
 
-class ResetPasswordView(views.ResetPasswordView):
+class ResumesSteps(APIView):
+    resumed: tuple[str, ...]
+
+    def handle(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        match_account_reads(request, *self.resumed)
+        return super().handle(request, *args, **kwargs)
+
+
+class SessionView(ResumesSteps, views.SessionView):
+    resumed = (LOGIN_SESSION_KEY, PASSWORD_RESET_VERIFICATION_SESSION_KEY)
+
+
+class ResetPasswordView(ResumesSteps, views.ResetPasswordView):
+    resumed = (PASSWORD_RESET_VERIFICATION_SESSION_KEY,)
     input_class = inputs.ResetPasswordInput
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
@@ -141,7 +156,9 @@ class ResetPasswordView(views.ResetPasswordView):
             return ConflictResponse(request)
 
 
-class VerifyEmailView(StepUpAnswers, views.VerifyEmailView):
+class VerifyEmailView(ResumesSteps, StepUpAnswers, views.VerifyEmailView):
+    resumed = (LOGIN_SESSION_KEY, EMAIL_VERIFICATION_CODE_SESSION_KEY)
+
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         process = cast(EmailVerificationProcess, self.process)
         try:

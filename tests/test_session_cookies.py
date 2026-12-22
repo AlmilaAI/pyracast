@@ -43,6 +43,7 @@ from tests.support.account_sessions import (
     with_totp,
 )
 from tests.support.auth_lifecycle import AUTH, PASSWORD, mailed_code, submit, totp_code
+from tests.support.company_registration import signup
 from tests.support.concurrency import paused_in
 from tests.support.passkeys import CONFIRM, LOGIN, PasskeyDevice
 from tests.support.step_up import proofs
@@ -385,10 +386,9 @@ def test_a_late_answer_around_a_reauthentication_keeps_the_rotated_session(
 def test_a_late_answer_around_a_sign_in_keeps_the_signed_in_session(
     order: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    user = account("owner", verified=False)
     client = browser()
-    credentials = {"email": user.email, "password": PASSWORD}
-    assert submit(client, "auth/login", credentials).status_code == 401
+    assert signup(client).status_code == 401
+    user = User.objects.get()
     old = session_key(client)
     stale, token = carrying(old)
     monkeypatch.setattr(ratelimit, "time", moment(time.time() + 61))
