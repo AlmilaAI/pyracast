@@ -571,11 +571,11 @@ for (const language of ["en", "tr"] as const) {
             page.getByLabel(tr ? /Çatıda/ : /On a roof/),
         ).toBeVisible();
         await expect(
-            page.getByLabel(tr ? /Arazide, sabit/ : /On the ground, fixed/),
+            page.getByLabel(tr ? /Arazide, sabit/ : /On land, fixed/),
         ).toBeVisible();
         await page
             .getByLabel(
-                tr ? /Arazide, güneşi izleyen/ : /On the ground, tracking/,
+                tr ? /Arazide, güneşi izleyen/ : /On land, sun-tracking/,
             )
             .check();
         await page
@@ -1319,7 +1319,7 @@ test("refused field opens its step, failed send keeps answers, and stored site e
         "Stored Ridge",
     );
 
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -1662,7 +1662,7 @@ test("a missing market code has one Add action after sending", async ({
     await page.getByLabel("Longitude (°)").fill("33.1");
     await page.getByLabel("Plant name", { exact: true }).fill("Licensed NoEIC");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel(/^Licensed/).check();
     await page.getByLabel(/The plant's own company/).check();
@@ -1704,7 +1704,7 @@ test("a stored power with two readings returns to its step and sends the one cho
     await page.getByLabel("Longitude (°)").fill("33.1");
     await page.getByLabel("Plant name", { exact: true }).fill("Two Readings");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel(/^Licensed/).check();
     await page.getByLabel(/The plant's own company/).check();
@@ -1868,7 +1868,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("Write one sentence.")).toBeVisible();
 
-    await page.getByLabel(/On the ground, fixed/).check();
+    await page.getByLabel(/On land, fixed/).check();
     await page.getByLabel(/East and west \(both\)/).check();
     await page.getByRole("button", { name: "Continue" }).click();
 
@@ -1987,7 +1987,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
         .getByRole("button", { name: "Change: How is the plant built?" })
         .click();
     customAxis = 90;
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page.locator("details.review-technical-details summary").click();
     await expect(page.getByText("Axis: 90° from north")).toBeVisible();
@@ -2213,7 +2213,7 @@ test("unknown agreement or licence power names the administrator's question once
         .getByLabel("Plant name", { exact: true })
         .fill("Unknown Agreement");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -2319,7 +2319,7 @@ test("changing mount card from land to roof from Review keeps MW and sends megaw
         .getByLabel("Plant name", { exact: true })
         .fill("Unit Lock Land First");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On the ground, fixed/).check();
+    await page.getByLabel(/On land, fixed/).check();
     await page.getByLabel(/^South$/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
@@ -2395,7 +2395,7 @@ test("changing mount card from roof to tracker from Review keeps kW and sends me
     await page
         .getByRole("button", { name: "Change: How is the plant built?" })
         .click();
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("800\u00a0kWp")).toBeVisible();
     await expect(page.getByText("600\u00a0kW", { exact: true })).toBeVisible();
@@ -2427,7 +2427,7 @@ test("reloading a draft after changing mount card from Review keeps the power un
         .getByLabel("Plant name", { exact: true })
         .fill("Unit Lock Restored Draft");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On the ground, fixed/).check();
+    await page.getByLabel(/On land, fixed/).check();
     await page.getByLabel(/^South$/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
@@ -2465,7 +2465,7 @@ test("reloading a draft after changing mount card from Review keeps the power un
     await page
         .getByRole("button", { name: "Change: How is the plant built?" })
         .click();
-    await page.getByLabel(/On the ground, fixed/).check();
+    await page.getByLabel(/On land, fixed/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("14\u00a0MWp")).toBeVisible();
     await expect(page.getByText("12\u00a0MW", { exact: true })).toBeVisible();
@@ -2483,7 +2483,7 @@ test("starting over resets power fields so choosing roof preselects kW again", a
     await page.getByLabel("Longitude (°)").fill("33.0");
     await page.getByLabel("Plant name", { exact: true }).fill("Reset Check");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -2659,7 +2659,7 @@ test("stored site arrival survives a slow POST overtaken by a background sites r
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/w/1/plants/77/");
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -2725,7 +2725,7 @@ test("new plant arrival survives a full-document navigation after a dismissed le
     });
     expect(prevented).toBe(true);
 
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -2896,7 +2896,7 @@ test("abandoned arrival marker clears after failed refresh navigation and does n
         .getByLabel("Plant name", { exact: true })
         .fill("Abandoned Arrival");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -3005,7 +3005,7 @@ test("refused stored-site submission clears its arrival marker", async ({
     );
 
     await page.goto("/app/w/1/plants/77/");
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -3241,7 +3241,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
         await page
             .getByLabel(
-                tr ? /Arazide, güneşi izleyen/ : /On the ground, tracking/,
+                tr ? /Arazide, güneşi izleyen/ : /On land, sun-tracking/,
             )
             .check();
         await page
@@ -3794,7 +3794,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
         await page
             .getByLabel(
-                tr ? /Arazide, güneşi izleyen/ : /On the ground, tracking/,
+                tr ? /Arazide, güneşi izleyen/ : /On land, sun-tracking/,
             )
             .check();
         await page
@@ -3910,7 +3910,7 @@ test("unlicensed 14 MW land plant typed in MW keeps MWp on Review and switches t
         .fill("Konya Unlicensed Land");
     await page.getByRole("button", { name: "Continue" }).click();
 
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue" }).click();
 
     await page

@@ -80,7 +80,7 @@ test("a customer manages one plant site through the real API", async ({
         page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
     await page.getByLabel("Plant name").fill("Browser plant");
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("radio", { name: /^Licensed/ }).check();
     await page
@@ -631,7 +631,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByRole("button", { name: "← All plants", exact: true })
         .click();
-    await page.getByRole("button", { name: /Browser plant/ }).click();
+    await page.getByRole("link", { name: /Browser plant/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -650,9 +650,9 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByRole("heading", { name: "Plants", exact: true }),
     ).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: /Browser plant/ }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Browser plant/ })).toHaveCount(
+        0,
+    );
     await page
         .getByRole("button", { name: "Deleted plants", exact: true })
         .click();
@@ -671,7 +671,7 @@ test("a customer manages one plant site through the real API", async ({
         .getByRole("navigation", { name: "Main navigation" })
         .getByRole("button", { name: "Plants", exact: true })
         .click();
-    await page.getByRole("button", { name: /Browser plant/ }).click();
+    await page.getByRole("link", { name: /Browser plant/ }).click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page
         .getByLabel("Day", { exact: true })

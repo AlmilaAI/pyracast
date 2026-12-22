@@ -72,7 +72,7 @@ for (const [role, shown, hidden, addPlant] of [
         ["No plants yet."],
         [
             "Start with your first plant",
-            "Add its location and technical details.",
+            "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
         ],
         0,
     ],
@@ -80,7 +80,7 @@ for (const [role, shown, hidden, addPlant] of [
         "admin",
         [
             "Start with your first plant",
-            "Add its location and technical details.",
+            "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
         ],
         ["No plants yet."],
         1,

@@ -465,7 +465,7 @@ for (const width of [320, 390, 768, 1440]) {
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
-        await page.getByLabel(/On the ground, fixed/).check();
+        await page.getByLabel(/On land, fixed/).check();
         await page.getByLabel(/^South$/).check();
         await fits(page, "Plant mount", audit);
         await page.getByRole("button", { name: "Cancel", exact: true }).click();

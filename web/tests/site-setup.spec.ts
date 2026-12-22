@@ -499,7 +499,11 @@ test("new plants start on the location step with 5 steps", async ({ page }) => {
         .soft(page.getByText("Start with your first plant"))
         .toHaveCount(0);
     await expect
-        .soft(page.getByText("Add its location and technical details."))
+        .soft(
+            page.getByText(
+                "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
+            ),
+        )
         .toHaveCount(0);
     expect(await accessibilityViolations(page, ".onboarding")).toEqual([]);
     for (const width of [320, 1440]) {
@@ -570,7 +574,7 @@ test("the mount step with its cards fits a phone width under the fallback font",
     );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByLabel(/On the ground, tracking/)).toBeVisible();
+    await expect(page.getByLabel(/On land, sun-tracking/)).toBeVisible();
     for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 844 });
         for (const font of [null, fallbackFont])
@@ -1037,7 +1041,7 @@ for (const role of ["admin", "viewer"] as const)
     });
 
 async function fillDeclaration(root: Page | Locator) {
-    await root.getByLabel(/On the ground, tracking/).check();
+    await root.getByLabel(/On land, sun-tracking/).check();
     await root.getByRole("button", { name: "Continue", exact: true }).click();
     await root.getByLabel(/^Licensed/).check();
     await root.getByLabel(/The plant's own company/).check();
@@ -1183,11 +1187,11 @@ test("a restore through the wizard holds the form and goes nowhere once the wiza
         page.getByRole("button", { name: "Restoring…" }),
     ).toBeDisabled();
     await expect(page.getByLabel("Latitude (°)")).toBeDisabled();
-    await page.getByRole("button", { name: "Deleted plants" }).click();
-    await expect(page).toHaveURL("/app/w/1/trash/");
+    await page.getByRole("button", { name: "Members", exact: true }).click();
+    await expect(page).toHaveURL("/app/w/1/members/");
     release();
     await expect.poll(() => restores).toBe(1);
-    await expect(page).toHaveURL("/app/w/1/trash/");
+    await expect(page).toHaveURL("/app/w/1/members/");
 });
 
 test("the bin offer names the most recently deleted plant at the place and says there are more", async ({
@@ -1345,7 +1349,7 @@ const labels = {
         capacity: "Total panel power (DC)",
         enterPower: "Enter power (MW)",
         submit: "Send for approval",
-        mounting: /On the ground, tracking/,
+        mounting: /On land, sun-tracking/,
         start: "When did the plant start producing?",
         requestChange: "Change",
         submitRequest: "Send for approval",

@@ -923,7 +923,7 @@ test("a plant the wizard created opens in the page without a question", async ({
     await page.getByLabel("Latitude (°)").fill("37");
     await page.getByLabel("Longitude (°)").fill("31");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel(/On the ground, tracking/).check();
+    await page.getByLabel(/On land, sun-tracking/).check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("radio", { name: /^Licensed/ }).check();
     await page

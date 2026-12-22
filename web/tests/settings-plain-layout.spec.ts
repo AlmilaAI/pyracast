@@ -1,5 +1,12 @@
+import { sessionAnswer } from "./support/session";
 import { expect, test } from "./support/test";
-import { mockApi, paged, plant, region } from "./support/workspace";
+import {
+    firstAccount,
+    mockApi,
+    paged,
+    plant,
+    region,
+} from "./support/workspace";
 
 test("Settings opens Forecast email first with one-line deliveries and labeled quota", async ({
     page,
@@ -223,6 +230,32 @@ test("Technical details includes location row, forecast period, registration mou
         }),
     ).toBeVisible();
 });
+
+for (const language of ["en", "tr"] as const)
+    test(`the three settings tabs stand in one row on a phone (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await mockApi(page);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionAnswer(firstAccount, null), language },
+            }),
+        );
+        for (const view of ["reminders", "sales"]) {
+            await page.goto(`/app/w/1/plants/11/settings/?view=${view}`);
+            const tabs = page.locator(".subnav button");
+            await expect(tabs).toHaveCount(3);
+            const boxes = await tabs.evaluateAll((all) =>
+                all.map((tab) => {
+                    const { top, height } = tab.getBoundingClientRect();
+                    return [top, height];
+                }),
+            );
+            expect(new Set(boxes.map(([top]) => top)).size).toBe(1);
+            for (const [, height] of boxes) expect(height).toBeLessThan(50);
+        }
+    });
 
 test("Licence and sales shows only product-read fields and a plain empty state", async ({
     page,

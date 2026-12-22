@@ -559,7 +559,7 @@ test("Turkish plant search and capacity formatting follow the selected language"
     );
     await page.goto("/app/");
     await page.getByRole("searchbox", { name: "Santral ara" }).fill("ışık");
-    await expect(page.getByRole("heading", { name: "IŞIK GES" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /IŞIK GES/ })).toBeVisible();
     await expect(page.getByText("1.234,5 MWp", { exact: true })).toBeVisible();
 });
 

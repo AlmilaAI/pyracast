@@ -48,7 +48,7 @@ test("the console opens one visit and leave returns to the workspace", async ({
     await expect(
         page.getByRole("region", { name: "Support visit" }),
     ).toBeVisible();
-    await page.getByRole("button", { name: /Visit forecast plant/ }).click();
+    await page.getByRole("link", { name: /Visit forecast plant/ }).click();
     await expect(page).toHaveURL(/\/forecast\//);
     await expect(page.getByLabel("Forecast date")).toHaveValue(
         process.env.BROWSER_DATE!,
@@ -101,7 +101,7 @@ test("the console opens one visit and leave returns to the workspace", async ({
     const strip = page.getByRole("region", { name: "Support visit" });
     const editing = strip.getByRole("switch", { name: "Editing" });
     await expect(editing).toHaveAttribute("aria-checked", "false");
-    await page.getByRole("button", { name: /Visit forecast plant/ }).click();
+    await page.getByRole("link", { name: /Visit forecast plant/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })

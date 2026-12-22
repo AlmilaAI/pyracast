@@ -353,7 +353,7 @@ async function workspace(
         await route.fulfill({ json: data });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /Outage plant/ }).click();
+    await page.getByRole("link", { name: /Outage plant/ }).click();
     return {
         reads: () => outageReads,
         partialReads: () => partialReads,

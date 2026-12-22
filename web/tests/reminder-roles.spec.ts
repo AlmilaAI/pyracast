@@ -966,7 +966,7 @@ test("returning to the reminders while the read after a save is held shows the l
         await expect(saveButton(page)).toHaveCount(0);
         await expect(typedFields(page)).toHaveCount(0);
         await expect(hideBox(page)).toHaveCount(0);
-        await expect(savedView(page)).toBeVisible();
+        await expect(savedView(page)).toHaveCount(0);
         const answered = answerTo(page, await following.request);
         following.release();
         await answered;

@@ -104,7 +104,7 @@ test("one plant request saves location and technical details before approval", a
     await page.getByLabel("Latitude").fill("36.5");
     await page.getByLabel("Longitude").fill("30.2");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel(/On the ground, fixed/).check();
+    await page.getByLabel(/On land, fixed/).check();
     await page.getByLabel(/^Not sure$/).check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("radio", { name: /^Licensed/ }).check();
