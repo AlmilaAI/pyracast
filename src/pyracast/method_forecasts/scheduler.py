@@ -390,8 +390,8 @@ def pending_shadow_job_ids(now: datetime) -> list[int]:
         or live_work_open(now)
     ):
         return []
-    for internal in (False, True):
-        ids = select_fair_ids(
+    selections = (
+        select_fair_ids(
             band("shadow_method", internal),
             due.filter(plant__region__tenant__is_internal=internal),
             tenant_field="plant__region__tenant_id",
@@ -399,9 +399,9 @@ def pending_shadow_job_ids(now: datetime) -> list[int]:
             buckets=("slot_at",),
             limit=1,
         )
-        if ids:
-            return ids
-    return []
+        for internal in (False, True)
+    )
+    return next(filter(None, selections), [])
 
 
 def dispatch_method_issues(
