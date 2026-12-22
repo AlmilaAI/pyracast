@@ -20,7 +20,9 @@ from pyracast.incidents.evidence import (
     select_incidents_from_revisions,
 )
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision
+from pyracast.incidents.stop_decisions import false_zeros
 from pyracast.irradiance import local_day_bounds
+from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import (
     Row,
     capacity_rows,
@@ -50,7 +52,14 @@ from pyracast.plants.models import (
 )
 
 from .assemble import canonical_json, slot_day
-from .inputs import RecordedCall, meter_window, pinned_ids, pins_reads, recorded_call
+from .inputs import (
+    RecordedCall,
+    meter_window,
+    pinned_ids,
+    pins_reads,
+    recorded_call,
+    recorded_left_out,
+)
 
 logger = logging.getLogger(__name__)
 PAST_TRAINING_TAIL_DAYS = 31
@@ -70,7 +79,6 @@ _FORECAST_SNAPSHOT_FIELDS = (
 type EffectiveValue = tuple[object, ...]
 type EffectiveSeries = tuple[tuple[date, EffectiveValue], ...]
 type LayoutSeries = tuple[tuple[date, dict[str, object]], ...]
-type UtcSpan = tuple[datetime, datetime]
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,11 +207,11 @@ def eligible_call_issues(plant: Plant, call_key: CallKey, *, today: date) -> lis
     return [row for row in candidates if call_scope_for_issue(row, zone) == call_key.call_scope]
 
 
-def merge_time_spans(spans: Sequence[UtcSpan]) -> tuple[UtcSpan, ...]:
+def merge_time_spans(spans: Sequence[Span]) -> tuple[Span, ...]:
     if not spans:
         return ()
     ordered = sorted(spans)
-    merged: list[UtcSpan] = [ordered[0]]
+    merged: list[Span] = [ordered[0]]
     for start, end in ordered[1:]:
         prev_start, prev_end = merged[-1]
         if start <= prev_end:
@@ -215,15 +223,19 @@ def merge_time_spans(spans: Sequence[UtcSpan]) -> tuple[UtcSpan, ...]:
 
 @dataclass(frozen=True, slots=True)
 class MeterExclusions:
-    """A recorded outage leaves out all its hours, a planned one only those without production."""
+    """A recorded outage leaves out all its hours, a planned one only those without production,
+    and an answered question the zeros from its hours until production."""
 
-    recorded: tuple[UtcSpan, ...]
-    planned: tuple[UtcSpan, ...]
+    recorded: tuple[Span, ...]
+    planned: tuple[Span, ...]
+    false_zeros: tuple[Span, ...] = ()
 
     def as_json(self) -> dict[str, list[list[str]]]:
         kinds = {"exclusions": self.recorded}
         if self.planned:
             kinds["planned_exclusions"] = self.planned
+        if self.false_zeros:
+            kinds["false_zeros"] = self.false_zeros
         return {
             name: [[start.isoformat(), end.isoformat()] for start, end in spans]
             for name, spans in kinds.items()
@@ -231,30 +243,41 @@ class MeterExclusions:
 
 
 def clipped_meter_exclusions(
-    incidents: Sequence[IncidentEvidence], start_at: datetime, end_at: datetime
+    incidents: Sequence[IncidentEvidence],
+    start_at: datetime,
+    end_at: datetime,
+    answered: Sequence[Span] = (),
 ) -> MeterExclusions:
     return MeterExclusions(
         recorded=_clipped_stops(incidents, start_at, end_at, planned=False),
         planned=_clipped_stops(incidents, start_at, end_at, planned=True),
+        false_zeros=_clipped(answered, start_at, end_at),
     )
+
+
+def _clipped(
+    spans: Iterable[tuple[datetime, datetime | None]], start_at: datetime, end_at: datetime
+) -> tuple[Span, ...]:
+    first, last = start_at.astimezone(UTC), end_at.astimezone(UTC)
+    clipped = (
+        (max(start.astimezone(UTC), first), last if end is None else min(end.astimezone(UTC), last))
+        for start, end in spans
+    )
+    return merge_time_spans([(start, end) for start, end in clipped if start < end])
 
 
 def _clipped_stops(
     incidents: Sequence[IncidentEvidence], start_at: datetime, end_at: datetime, *, planned: bool
-) -> tuple[UtcSpan, ...]:
-    start_utc = start_at.astimezone(UTC)
-    end_utc = end_at.astimezone(UTC)
-    if end_utc <= start_utc:
-        return ()
-    clipped: list[UtcSpan] = []
-    for row in incidents:
-        if row.planned != planned or not excludes_meter_hours(row):
-            continue
-        seg_start = max(row.starts_at.astimezone(UTC), start_utc)
-        seg_end = end_utc if row.ends_at is None else min(row.ends_at.astimezone(UTC), end_utc)
-        if seg_end > seg_start:
-            clipped.append((seg_start, seg_end))
-    return merge_time_spans(clipped)
+) -> tuple[Span, ...]:
+    return _clipped(
+        (
+            (row.starts_at, row.ends_at)
+            for row in incidents
+            if row.planned == planned and excludes_meter_hours(row)
+        ),
+        start_at,
+        end_at,
+    )
 
 
 def _layout_value(row: Row) -> dict[str, object]:
@@ -392,12 +415,12 @@ def _series_changed_spans[T](
     return spans
 
 
-def _point_in_spans(moment: datetime, spans: Sequence[UtcSpan]) -> bool:
+def _point_in_spans(moment: datetime, spans: Sequence[Span]) -> bool:
     return any(start <= moment < end for start, end in spans)
 
 
 def exclusion_changed_spans(
-    before: Sequence[UtcSpan], after: Sequence[UtcSpan], *, zone: str
+    before: Sequence[Span], after: Sequence[Span], *, zone: str
 ) -> list[tuple[date, date]]:
     if before == after:
         return []
@@ -433,6 +456,9 @@ def effective_changed_spans(
     excl_spans = [
         *exclusion_changed_spans(before_exclusions.recorded, after_exclusions.recorded, zone=zone),
         *exclusion_changed_spans(before_exclusions.planned, after_exclusions.planned, zone=zone),
+        *exclusion_changed_spans(
+            before_exclusions.false_zeros, after_exclusions.false_zeros, zone=zone
+        ),
     ]
     return layout_spans, fact_spans, excl_spans
 
@@ -469,6 +495,7 @@ def day_fingerprint(
     history_from: date,
     incidents: Sequence[IncidentEvidence],
     zone: str,
+    answered: Sequence[Span] = (),
     measurement_basis: str = MeasurementBasis.NET_EXPORT,
     layouts_series: LayoutSeries | None = None,
     facts_series: EffectiveSeries | None = None,
@@ -484,7 +511,7 @@ def day_fingerprint(
         if facts_series is None
         else facts_series
     )
-    exclusions = clipped_meter_exclusions(incidents, history_start_at, day_start)
+    exclusions = clipped_meter_exclusions(incidents, history_start_at, day_start, answered)
     payload = {
         "v": 2,
         "day": target_date.isoformat(),
@@ -502,6 +529,7 @@ def _day_fingerprints(
     capacity_rows_list: Sequence[Row],
     history_from: date,
     incidents: Sequence[IncidentEvidence],
+    answered: Sequence[Span],
     zone: str,
     measurement_basis: str,
     layouts_series: LayoutSeries,
@@ -513,6 +541,7 @@ def _day_fingerprints(
             capacity_rows_list=capacity_rows_list,
             history_from=history_from,
             incidents=incidents,
+            answered=answered,
             zone=zone,
             measurement_basis=measurement_basis,
             layouts_series=layouts_series,
@@ -533,6 +562,7 @@ def call_fingerprint(
     incidents: Sequence[IncidentEvidence],
     effective_meter_end: datetime,
     zone: str,
+    answered: Sequence[Span] = (),
     measurement_basis: str = MeasurementBasis.NET_EXPORT,
     layouts_series: LayoutSeries | None = None,
     facts_series: EffectiveSeries | None = None,
@@ -548,7 +578,9 @@ def call_fingerprint(
         if facts_series is None
         else facts_series
     )
-    exclusions = clipped_meter_exclusions(incidents, history_start_at, effective_meter_end)
+    exclusions = clipped_meter_exclusions(
+        incidents, history_start_at, effective_meter_end, answered
+    )
     payload = {
         "v": 2,
         "scope": call_key.call_scope,
@@ -927,6 +959,7 @@ def _safe_refused_call(
     *,
     current_cap_rows: Sequence[Row],
     current_incidents: Sequence[IncidentEvidence],
+    current_answered: Sequence[Span],
     current_layouts: LayoutSeries,
     current_facts: EffectiveSeries,
     measurement_basis: str,
@@ -945,6 +978,7 @@ def _safe_refused_call(
         capacity_rows_list=current_cap_rows,
         history_from=rep.facts.history_from,
         incidents=current_incidents,
+        answered=current_answered,
         effective_meter_end=effective_meter_end,
         zone=zone,
         measurement_basis=measurement_basis,
@@ -956,6 +990,7 @@ def _safe_refused_call(
         capacity_rows_list=current_cap_rows,
         history_from=rep.facts.history_from,
         incidents=current_incidents,
+        answered=current_answered,
         zone=zone,
         measurement_basis=measurement_basis,
         layouts_series=current_layouts,
@@ -1028,6 +1063,7 @@ def _evaluate_call(
     current_cap: PlantCapacity,
     current_cap_rows: tuple[Row, ...],
     current_incidents: tuple[IncidentEvidence, ...],
+    current_answered: tuple[Span, ...],
     current_layouts: LayoutSeries,
     latest_version_by_issue: Mapping[int, MethodIssueVersion],
     refusals_by_issue: Mapping[int, set[tuple[str, str]]],
@@ -1069,6 +1105,7 @@ def _evaluate_call(
             call_issues,
             current_cap_rows=current_cap_rows,
             current_incidents=current_incidents,
+            current_answered=current_answered,
             current_layouts=current_layouts,
             current_facts=malformed_facts,
             measurement_basis=measurement_basis,
@@ -1113,6 +1150,7 @@ def _evaluate_call(
         capacity_rows_list=current_cap_rows,
         history_from=rep.facts.history_from,
         incidents=current_incidents,
+        answered=current_answered,
         effective_meter_end=effective_meter_end,
         zone=zone,
         measurement_basis=measurement_basis,
@@ -1124,6 +1162,7 @@ def _evaluate_call(
         capacity_rows_list=current_cap_rows,
         history_from=rep.facts.history_from,
         incidents=current_incidents,
+        answered=current_answered,
         zone=zone,
         measurement_basis=measurement_basis,
         layouts_series=current_layouts,
@@ -1156,6 +1195,7 @@ def _evaluate_call(
                 call_issues,
                 current_cap_rows=current_cap_rows,
                 current_incidents=current_incidents,
+                current_answered=current_answered,
                 current_layouts=current_layouts,
                 current_facts=current_facts,
                 measurement_basis=measurement_basis,
@@ -1172,6 +1212,7 @@ def _evaluate_call(
     _, call_target_end = local_day_bounds(max(target_days), zone)
 
     try:
+        as_issued_answered = rep_call.left_out.asked
         as_issued_incidents = _baseline_incidents_for_call(
             rep,
             None,
@@ -1200,7 +1241,9 @@ def _evaluate_call(
                 revisions_by_incident=revisions_by_incident,
                 revisions_by_pk=revisions_by_pk,
             )
+            baseline_answered = recorded_left_out(rep_version.inputs).asked
         else:
+            baseline_answered = as_issued_answered
             baseline_cap_rows = issue_cap_rows
             baseline_layouts = issue_layouts
             baseline_incidents = as_issued_incidents
@@ -1219,6 +1262,7 @@ def _evaluate_call(
                 call_issues,
                 current_cap_rows=current_cap_rows,
                 current_incidents=current_incidents,
+                current_answered=current_answered,
                 current_layouts=current_layouts,
                 current_facts=current_facts,
                 measurement_basis=measurement_basis,
@@ -1245,6 +1289,7 @@ def _evaluate_call(
         capacity_rows_list=issue_cap_rows,
         history_from=rep.facts.history_from,
         incidents=as_issued_incidents,
+        answered=as_issued_answered,
         effective_meter_end=effective_meter_end,
         zone=zone,
         measurement_basis=measurement_basis,
@@ -1281,10 +1326,10 @@ def _evaluate_call(
     ]
 
     before_exclusions = clipped_meter_exclusions(
-        baseline_incidents, call_history_start, effective_meter_end
+        baseline_incidents, call_history_start, effective_meter_end, baseline_answered
     )
     after_exclusions = clipped_meter_exclusions(
-        current_incidents, call_history_start, effective_meter_end
+        current_incidents, call_history_start, effective_meter_end, current_answered
     )
     layout_spans, fact_spans, excl_spans = effective_changed_spans(
         before_layouts=baseline_layouts,
@@ -1515,6 +1560,9 @@ def assess_plant_calls(
     current_incidents = select_incidents_from_revisions(
         all_revisions, global_start, global_end, now
     )
+    current_answered = tuple(
+        zeros.asked for zeros in false_zeros(plant.pk, global_start, global_end, now)
+    )
     revisions_by_pk = {rev.pk: rev for revs in all_revisions.values() for rev in revs}
     cap_rows_cache: dict[int, tuple[Row, ...]] = {current_cap.pk: current_cap_rows}
     layouts_cache: dict[int, LayoutSeries] = {current_cap.pk: current_layouts}
@@ -1548,6 +1596,7 @@ def assess_plant_calls(
                 current_cap=current_cap,
                 current_cap_rows=current_cap_rows,
                 current_incidents=current_incidents,
+                current_answered=current_answered,
                 current_layouts=current_layouts,
                 latest_version_by_issue=latest_version_by_issue,
                 refusals_by_issue=refusals_by_issue,

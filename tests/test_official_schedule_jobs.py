@@ -40,13 +40,10 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_discovery import (
-    dispatch_official_schedule_discovery,
     run_official_schedule_discovery,
 )
 from pyracast.metering.official_schedule_runtime import (
     claim_official_schedule,
-    dispatch_official_schedule,
-    reserve_official_schedule_jobs,
     run_official_schedule_job,
 )
 from pyracast.metering.official_schedule_scheduler import (
@@ -60,7 +57,7 @@ from pyracast.metering.official_schedules import (
     configure_official_schedule,
     revoke_official_schedule,
 )
-from pyracast.metering.scheduler import enqueue_connection
+from pyracast.metering.scheduler import enqueue_initial_backfill
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase
 from pyracast.orchestration.kinds import OFFICIAL_SCHEDULE, OFFICIAL_SCHEDULE_DISCOVERY
 from pyracast.plants.models import Plant
@@ -77,9 +74,15 @@ from tests.support.metering import (
     allow_background_production,
     connect,
     day_data,
+    night_jobs,
     run_admitted_epias_job,
 )
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule_dispatch import (
+    dispatch_official_schedule,
+    dispatch_official_schedule_discovery,
+    reserve_official_schedule_jobs,
+)
 from tests.support.official_schedule_jobs import (
     MIDNIGHT,
     MOVED_UNIT,
@@ -279,7 +282,7 @@ def test_a_daily_plan_awaiting_publication_leaves_the_nightly_meter_reading_on_t
         None,
     )
 
-    enqueue_connection(feed, MIDNIGHT)
+    night_jobs(feed, MIDNIGHT)
     reading = EpiasCollectionJob.objects.get(
         connection=feed, target_date=TODAY, retry_until__isnull=False
     )
@@ -351,7 +354,7 @@ def test_historical_meter_jobs_yield_to_the_morning_and_a_due_catch_up(
     system, plant, _ = setup
     feed = connect(plant, system.admin)
     record_settlement_identity(feed, 911)
-    assert len(enqueue_connection(feed, NOW, initial=True)) == 102
+    assert len(enqueue_initial_backfill(feed, NOW)) == 102
     morning = NOW.replace(year=2026, month=12, day=10, hour=5, minute=40)
     opening = morning - timedelta(minutes=10)
     closing = morning + timedelta(minutes=30)

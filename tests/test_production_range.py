@@ -50,9 +50,8 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.scheduler import (
-    enqueue_connection,
     enqueue_due_epias_jobs,
-    repair_connection,
+    enqueue_initial_backfill,
 )
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
@@ -78,7 +77,7 @@ from tests.support.market_directory import UNRELATED, publish
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.meter_periods import seed_activation
-from tests.support.metering import PROVIDER_PLANT, day_data, run_admitted_epias_job
+from tests.support.metering import PROVIDER_PLANT, day_data, repair_jobs, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, month_data
 from tests.support.method_issues import enroll
 from tests.support.retrospective import held_issue
@@ -190,8 +189,8 @@ def test_initial_collection_only_enqueues_eligible_days_and_months(
     _, connection = enabled_feed(
         monkeypatch, start, settlement_id=SETTLEMENT.id if known_settlement else None
     )
-    job_ids = set(enqueue_connection(connection, AFTERNOON, initial=True))
-    repeated_ids = set(enqueue_connection(connection, AFTERNOON, initial=True))
+    job_ids = set(enqueue_initial_backfill(connection, AFTERNOON))
+    repeated_ids = set(enqueue_initial_backfill(connection, AFTERNOON))
     assert repeated_ids == job_ids
     jobs = EpiasCollectionJob.objects.filter(connection=connection)
     assert set(jobs.values_list("pk", flat=True)) == job_ids
@@ -231,7 +230,7 @@ def test_a_plant_without_initial_work_ages_into_its_first_day_and_month(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, connection = enabled_feed(monkeypatch, MARKET_DAY)
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
 
     first_night = datetime(2026, 12, 11, 1, tzinfo=TIMEZONE)
     scheduled = set(enqueue_due_epias_jobs(now=first_night))
@@ -254,7 +253,7 @@ def test_nightly_collection_preserves_its_rolling_slots_and_monday_month(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, connection = enabled_feed(monkeypatch, date(2025, 1, 1))
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     for market_day, months in (
         (date(2026, 12, 11), {date(2026, 10, 1), NOVEMBER}),
         (date(2026, 12, 14), {date(2026, 9, 1), date(2026, 10, 1), NOVEMBER}),
@@ -330,8 +329,8 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     seed_activation(second, AFTERNOON, code_run_start=second.revision)
     complete_plan_discovery(first, second)
     second_match = EpiasPlant(7002, second.eic, second.name, "Other")
-    initial_realtime = set(enqueue_connection(first, AFTERNOON, initial=True))
-    enqueue_connection(second, AFTERNOON, initial=True)
+    initial_realtime = set(enqueue_initial_backfill(first, AFTERNOON))
+    enqueue_initial_backfill(second, AFTERNOON)
     revision, updated_at = first.revision, first.updated_at
     night = datetime(2026, 12, 11, 1, tzinfo=TIMEZONE)
     monkeypatch.setattr(timezone, "now", lambda: night)
@@ -551,7 +550,7 @@ def test_the_nightly_missing_oldest_probe_recovers_the_declaration_boundary(
 ) -> None:
     start = date(2026, 11, 20)
     _, connection = enabled_feed(monkeypatch, start)
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     initial = EpiasCollectionJob.objects.filter(connection=connection, scheduled_for=AFTERNOON)
     initial.filter(source_kind=REALTIME, target_date=start).delete()
     initial.filter(source_kind=SETTLEMENT_INJECTION, target_date=NOVEMBER).delete()
@@ -574,9 +573,7 @@ def test_repairs_respect_the_production_start_and_each_nights_retry_budget(
 ) -> None:
     start = date(2026, 10, 20)
     _, connection = enabled_feed(monkeypatch, start, settlement_id=None)
-    configuration = connection.plant.current_configuration
-    assert configuration is not None
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     jobs = EpiasCollectionJob.objects.filter(connection=connection)
     jobs.update(status=EpiasJobStatus.FAILED, attempts=3)
     fail_meter_requirements(
@@ -597,8 +594,8 @@ def test_repairs_respect_the_production_start_and_each_nights_retry_budget(
             for day in sorted(dates(first, last), reverse=True)
             if previously_failed.get(day, 0) < 3
         ][:31]
-        ids = repair_connection(connection, configuration, night)
-        assert repair_connection(connection, configuration, night) == ids
+        ids = repair_jobs(connection, night)
+        assert repair_jobs(connection, night) == ids
         repaired = jobs.filter(pk__in=ids)
         assert list(repaired.order_by("-target_date").values_list("target_date", flat=True)) == [
             target for target in expected if target >= start
@@ -639,7 +636,7 @@ def test_settlement_publication_keeps_only_days_after_the_configuration_start(
     monkeypatch: pytest.MonkeyPatch, start: date, month: date, first_day: date
 ) -> None:
     _, connection = enabled_feed(monkeypatch, start)
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     job = EpiasCollectionJob.objects.get(
         connection=connection, source_kind=SETTLEMENT_INJECTION, target_date=month
     )
@@ -658,7 +655,7 @@ def test_settlement_completion_uses_only_readings_since_production_started(
 ) -> None:
     start = date(2026, 6, 29)
     _, connection = enabled_feed(monkeypatch, start)
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     job = EpiasCollectionJob.objects.get(
         connection=connection, source_kind=SETTLEMENT_INJECTION, target_date=JUNE
     )
@@ -693,7 +690,7 @@ def test_realtime_publication_excludes_pre_start_days_even_for_preexisting_jobs(
 ) -> None:
     start = date(2026, 12, 8)
     _, connection = enabled_feed(monkeypatch, start, settlement_id=None)
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     eligible = EpiasCollectionJob.objects.get(connection=connection, target_date=start)
     pre_start = start - timedelta(days=1)
     configuration = connection.plant.current_configuration
@@ -770,9 +767,7 @@ def test_repair_ignores_a_replaced_configuration_even_when_the_current_one_has_a
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, connection = enabled_feed(monkeypatch, JUNE, settlement_id=None)
-    previous = connection.plant.current_configuration
-    assert previous is not None
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     gap = date(2026, 11, 20)
     fail_meter_requirements(
         MeterRequirement.objects.filter(period__period_start=gap, status="pending"),
@@ -785,9 +780,7 @@ def test_repair_ignores_a_replaced_configuration_even_when_the_current_one_has_a
     current = save_start(system, connection, NOVEMBER)
     night = datetime(2026, 12, 11, 1, tzinfo=TIMEZONE)
 
-    assert repair_connection(connection, previous, night) == []
-    assert not MeterRequirement.objects.filter(reason="repair").exists()
-    repaired = repair_connection(connection, current, night)
+    repaired = repair_jobs(connection, night)
     job = EpiasCollectionJob.objects.get(pk__in=repaired)
     assert (job.configuration_id, job.target_date) == (current.pk, gap)
 
@@ -796,7 +789,7 @@ def test_a_start_date_edit_after_claim_supersedes_the_projection_and_releases_it
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, connection = enabled_feed(monkeypatch, NOVEMBER, settlement_id=None)
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     job = EpiasCollectionJob.objects.get(connection=connection, target_date=NOVEMBER)
     ready_projection(
         install_store(monkeypatch),
@@ -873,7 +866,7 @@ def test_moving_a_recent_start_earlier_creates_one_new_batch_during_a_scheduler_
         monkeypatch, old_start, first_capacity=old_start, settlement_id=None
     )
     old_id = connection.plant.current_configuration_id
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     issues = set(MethodIssue.objects.values_list("pk", flat=True))
     mail = set(OutboundMail.objects.values_list("pk", flat=True))
     assert mail
@@ -902,7 +895,7 @@ def test_moving_a_settlement_start_earlier_recollects_the_new_configuration(
     old_start = date(2026, 6, 15)
     new_start = date(2026, 6, 5)
     system, connection = enabled_feed(monkeypatch, old_start, first_capacity=old_start)
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     july, july_end = date(2026, 7, 1), date(2026, 7, 31)
     older_july = EpiasCollectionJob.objects.get(
         connection=connection, source_kind=SETTLEMENT_INJECTION, target_date=july
@@ -968,7 +961,7 @@ def test_moving_the_start_later_fences_a_running_month_and_clips_its_replacement
     system, connection = enabled_feed(
         monkeypatch, date(2026, 6, 15), first_capacity=date(2026, 6, 25)
     )
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     running = EpiasCollectionJob.objects.get(
         connection=connection, source_kind=SETTLEMENT_INJECTION, target_date=JUNE
     )
@@ -1007,7 +1000,7 @@ def test_moving_the_start_later_supersedes_pending_and_delayed_jobs_at_save(
     system, connection = enabled_feed(
         monkeypatch, date(2026, 6, 15), first_capacity=date(2026, 6, 25)
     )
-    enqueue_connection(connection, AFTERNOON, initial=True)
+    enqueue_initial_backfill(connection, AFTERNOON)
     jobs = EpiasCollectionJob.objects.filter(
         connection=connection, configuration_id=connection.plant.current_configuration_id
     )
@@ -1025,7 +1018,7 @@ def test_oldest_settlement_month_clips_private_days_to_366_days_before_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, link = enabled_feed(monkeypatch, date(2025, 1, 1))
-    enqueue_connection(link, AFTERNOON, initial=True)
+    enqueue_initial_backfill(link, AFTERNOON)
     first, last = date(2025, 12, 1), date(2025, 12, 31)
     job = EpiasCollectionJob.objects.get(
         connection=link, source_kind=SETTLEMENT_INJECTION, target_date=first

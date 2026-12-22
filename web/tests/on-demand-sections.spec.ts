@@ -122,7 +122,7 @@ async function mockPlant(page: Page) {
 async function openForecast(page: Page) {
     await mockPlant(page);
     await page.goto("/app/w/1/plants/11/forecast/");
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
 }
 
 function scriptRequests(page: Page) {
@@ -193,7 +193,7 @@ for (const section of sections) {
             .getByRole("navigation", { name: "Plant sections" })
             .getByRole("button", { name: "Forecast", exact: true })
             .click();
-        await expect(page.getByLabel("Forecast date")).toBeVisible();
+        await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
         const again = scriptRequests(page);
         for (const name of [...section.before, section.open])
             await tab(page, name).click();
@@ -367,10 +367,10 @@ test("a language changed in another tab replaces the whole screen once its catal
 }) => {
     const account = await mockApi(page);
     await page.goto("/app/w/1/plants/11/forecast/");
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await routeTurkishSession(page, account);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(page.getByLabel("Tahmin tarihi")).toBeVisible();
+    await expect(page.getByLabel("Gün", { exact: true })).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");
     await expect(tab(page, "Kesintiler")).toBeVisible();
 });
@@ -382,7 +382,7 @@ test("a tab change keeps the outgoing section and marks the tabs busy until the 
     const section = await interceptScript(page, () => true, "held");
     await tab(page, "Outages").click();
     await section.reached;
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await expect(
         page.getByRole("navigation", { name: "Plant sections" }),
     ).toHaveAttribute("aria-busy", "true");
@@ -654,7 +654,7 @@ test("a language changed in another tab whose catalogue cannot be loaded is repo
     const account = await mockApi(page);
     const turkish = await interceptScript(page, turkishCatalogue, "aborted");
     await page.goto("/app/w/1/plants/11/forecast/");
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await routeTurkishSession(page, account);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(
@@ -662,13 +662,13 @@ test("a language changed in another tab whose catalogue cannot be loaded is repo
             .getByRole("alert")
             .filter({ hasText: "The language could not be loaded." }),
     ).toHaveText("The language could not be loaded. Reload the page.");
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     turkish.release();
     await page
         .getByRole("button", { name: "Reload page", exact: true })
         .click();
-    await expect(page.getByLabel("Tahmin tarihi")).toBeVisible();
+    await expect(page.getByLabel("Gün", { exact: true })).toBeVisible();
 });
 
 function languageWrites(page: Page) {
@@ -886,7 +886,7 @@ test("the open-loss prompt loads on demand on Forecast while Outages stays separ
         });
     });
     await page.goto("/app/w/1/plants/11/forecast/");
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await expect.poll(() => reads).toBe(1);
     const loaded = await Promise.all(scripts);
     expect(loaded.some(readingTexts("OpenLosses"))).toBe(false);
@@ -898,7 +898,7 @@ test("the open-loss prompt loads on demand on Forecast while Outages stays separ
     );
     await page.reload({ waitUntil: "domcontentloaded" });
     await prompt.reached;
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await expect(page.getByText("Loading section…")).toHaveCount(0);
     prompt.release();
     await expect(tab(page, "Still so")).toBeVisible();
@@ -915,7 +915,7 @@ test("the open-loss prompt loads on demand on Forecast while Outages stays separ
         waitUntil: "domcontentloaded",
     });
     await broken.reached;
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await expect(tab(page, "Still so")).toHaveCount(0);
     await expect(
         page.getByText("This page could not be displayed"),

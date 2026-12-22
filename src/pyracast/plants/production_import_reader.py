@@ -58,6 +58,14 @@ QUALITIES = {
     "mixed": "mixed",
 }
 
+# The words our downloads write for a stored source.
+SOURCES = {
+    "uploaded file": "meter",
+    "yüklenen dosya": "meter",
+    "typed in": "operator",
+    "elle girilen": "operator",
+}
+
 
 class FileRefusedError(ValueError):
     def __init__(self, code: str, mixed_days: Sequence[date] = ()) -> None:

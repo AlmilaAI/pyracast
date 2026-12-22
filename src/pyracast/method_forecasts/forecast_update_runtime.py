@@ -625,6 +625,7 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                     capacity=current_cap,
                     incident_revision_ids=list(due.incident_revision_ids),
                     max_meter_end=max_meter_end,
+                    stops_known_at=now,
                 )
             except (KeyError, TypeError, ValueError, LookupError, DamagedStoredDataError) as exc:
                 raise _PermanentRefusalError(

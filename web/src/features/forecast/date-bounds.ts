@@ -1,13 +1,9 @@
+import { shiftDay } from "@/lib/format/time";
+
 export type DateBounds = { min: string; max: string };
 
 const HISTORY_DAYS = 366;
 const OUTLOOK_DAYS = 2;
-
-export function shiftDay(day: string, offset: number): string {
-    const date = new Date(`${day}T00:00:00Z`);
-    date.setUTCDate(date.getUTCDate() + offset);
-    return date.toISOString().slice(0, 10);
-}
 
 export function dateBounds(today: string): DateBounds {
     return {

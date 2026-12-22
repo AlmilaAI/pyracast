@@ -126,6 +126,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": ADMIN},
     PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": ADMIN},
     PLANT + "outage-candidates/<int:candidate_id>/reject/": {"POST": ADMIN},
+    PLANT + "outage-candidates/<int:candidate_id>/take-back/": {"POST": ADMIN},
     PLANT + "outages/": {
         "GET": MEMBER,
         "POST": ADMIN,

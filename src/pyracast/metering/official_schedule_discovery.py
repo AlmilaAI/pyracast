@@ -1,18 +1,16 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import partial
 from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Case, Exists, F, OuterRef, Q, QuerySet, Value, When
 from django.utils import timezone
-from dramatiq import Actor
 
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
-from pyracast.background.failures import BACK_OFF, log_failure, publish_after
+from pyracast.background.failures import BACK_OFF, log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
@@ -24,7 +22,6 @@ from pyracast.metering.market_admission import (
     provider_cooldown,
     refused_call,
     request_scope,
-    reserve_ids,
 )
 from pyracast.metering.market_priority import (
     ExtraLiveDue,
@@ -39,7 +36,6 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_knowledge import reconcile_official_schedule_availability
 from pyracast.metering.official_schedule_scheduler import removed_under, verified_by
 from pyracast.plants.models import active_plant
 from pyracast.regions.models import approved_at_current_revision
@@ -320,21 +316,6 @@ def actionable_discovery_jobs(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
         ~Exists(covered),
         connection_revision__in=_revisions(),
         connection_revision__connection__plant__region__tenant__is_internal=False,
-    )
-
-
-def _reserve(now: datetime) -> list[int]:
-    return reserve_ids(DISCOVERY_ACTOR, now)
-
-
-def dispatch_official_schedule_discovery(actor: Actor[[int], None], *, now: datetime) -> int:
-    reconcile_official_schedule_availability()
-    return publish_after(
-        partial(enqueue_discovery, now),
-        partial(_reserve, now),
-        actor,
-        logger=logger,
-        phase="official_schedule_discovery",
     )
 
 

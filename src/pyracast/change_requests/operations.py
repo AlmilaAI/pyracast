@@ -150,11 +150,11 @@ def submit_production(
     configuration_id: int,
     unit: str,
     changes: list[ProductionChange],
-    reason: str,
     idempotency_key: UUID,
+    reason: str = "",
 ) -> ChangeRequest:
     authority = authorize_change(member, tenant_id, role=WorkspaceRole.VIEWER)
-    reason = _reason(reason, required=True)
+    reason = _reason(reason)
     if not 1 <= len(changes) <= 100:
         raise DomainError(
             ErrorCode.INVALID_REQUEST,

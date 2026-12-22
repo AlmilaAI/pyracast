@@ -2,6 +2,8 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from functools import reduce
+from operator import and_
 
 from django.db.models import Max, Q, QuerySet
 
@@ -90,14 +92,15 @@ def summaries(rows: QuerySet[HostedRun]) -> QuerySet[HostedRun]:
     )
 
 
+REQUIRED_MASKS = ("ghi_mask", "dni_mask", "dhi_mask", "temperature_2m_mask")
+
+
+def usable_hours(masks: Iterable[str]) -> int:
+    return reduce(and_, (int(mask, 16) for mask in masks))
+
+
 def summary(row: HostedRun) -> RunSummary:
-    evidence = row.evidence
-    mask = (
-        int(evidence.ghi_mask, 16)
-        & int(evidence.dni_mask, 16)
-        & int(evidence.dhi_mask, 16)
-        & int(evidence.temperature_2m_mask, 16)
-    )
+    mask = usable_hours(getattr(row.evidence, name) for name in REQUIRED_MASKS)
     return RunSummary(
         row.pk,
         Member(row.model),

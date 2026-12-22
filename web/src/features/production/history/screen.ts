@@ -4,7 +4,7 @@ import {
     formatEditableStored,
     storageEnergyDecimals,
 } from "@/lib/format/number";
-import { outstandingAfter, serverTrim } from "@/lib/idempotency";
+import { outstandingAfter } from "@/lib/idempotency";
 import type { Quality } from "@/lib/production";
 import { qualityOf } from "@/lib/production";
 import {
@@ -817,23 +817,13 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                 draft: {
                     ...draft,
                     reason: event.text,
-                    send:
-                        draft.send.status === "reason_missing"
-                            ? IDLE
-                            : draft.send,
                 },
             };
         case "send":
             if (!draft || !controls(screen, event.rows).send) return screen;
             return {
                 ...screen,
-                draft: {
-                    ...draft,
-                    // A new value each time, so a repeated refusal focuses the reason again.
-                    send: serverTrim(draft.reason)
-                        ? { status: "sending" }
-                        : { status: "reason_missing" },
-                },
+                draft: { ...draft, send: { status: "sending" } },
             };
         case "sent":
             if (!sending(screen)) return screen;

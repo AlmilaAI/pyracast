@@ -6,6 +6,8 @@ import {
     hourTotalMwh,
     intervalKey,
     isQuarterInterval,
+    productionSource,
+    type ProductionSource,
     type Quality,
 } from "@/lib/production";
 export { hourTotalMwh, intervalKey, isQuarterInterval };
@@ -105,6 +107,36 @@ export type Editor =
           write?: Write;
           error?: unknown;
       } & Draft);
+
+export type SourceMark = "corrected" | Exclude<ProductionSource, "settlement">;
+
+// Where a value comes from, when the reader needs to know: settled readings are the ordinary case, and so are
+// uploaded values on a plant without official readings.
+export function sourceMark(
+    row: Interval,
+    officialReadings: boolean,
+): SourceMark | null {
+    if (row.effective == null) return null;
+    if (row.observation != null && row.provider_originals.length > 0)
+        return "corrected";
+    const source = productionSource(row);
+    if (source === "settlement") return null;
+    return source === "uploaded" && !officialReadings ? null : source;
+}
+
+// The mark every value of the day carries, which is then said once for the day.
+export function sharedMark(
+    rows: readonly Interval[],
+    officialReadings: boolean,
+): Exclude<SourceMark, "corrected"> | null {
+    const marks = new Set(
+        rows
+            .filter((row) => row.effective != null)
+            .map((row) => sourceMark(row, officialReadings)),
+    );
+    const [mark] = marks;
+    return marks.size === 1 && mark && mark !== "corrected" ? mark : null;
+}
 
 type Bounds = Pick<Interval, "starts_at" | "ends_at">;
 
@@ -278,12 +310,6 @@ export function fitsDecimals(text: string, decimals: number): boolean {
     const match = /^\d*[.,](\d+)$/.exec(trimmed);
     if (!match) return true;
     return match[1]!.replace(/0+$/, "").length <= decimals;
-}
-
-export function shiftDay(day: string, offset: number) {
-    const date = new Date(`${day}T12:00:00Z`);
-    date.setUTCDate(date.getUTCDate() + offset);
-    return date.toISOString().slice(0, 10);
 }
 
 export function mostFrequentReason(rows: Interval[]) {

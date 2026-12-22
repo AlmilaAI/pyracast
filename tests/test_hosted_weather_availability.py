@@ -74,7 +74,7 @@ def test_publication_recovers_only_after_reading_committed_evidence(
             assert "hosted_weather_hostedrunevidence" in queries[-1]["sql"]
             return RUN + 9 * HOUR
 
-        assert reconcile_weather_availability(RUN, clock=sampled) == 1
+        assert reconcile_weather_availability(clock=sampled) == 1
     assert not ready(RUN + 8 * HOUR)
     assert ready(RUN + 9 * HOUR)
     assert not publish_availability(row.pk, clock=fail)

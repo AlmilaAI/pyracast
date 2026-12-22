@@ -19,7 +19,7 @@ const labels = {
         closest: "Closest to actual of recent forecasts",
         best: "Closest to actual of all forecasts",
         time: "Forecast time",
-        data: /^Forecast made at /,
+        data: /^Prepared /,
         download: "Download Excel",
         file: "generation.xlsx",
         comparison: "Comparison",
@@ -28,7 +28,7 @@ const labels = {
         closest: "Son tahminlerden gerçeğe en yakın",
         best: "Tüm tahminlerden gerçeğe en yakın",
         time: "Tahmin saati",
-        data: / tahmini$/,
+        data: /^Hazırlandı /,
         download: "Excel indir",
         file: "uretim.xlsx",
         comparison: "Karşılaştırma",
@@ -111,9 +111,7 @@ for (const language of ["en", "tr"] as const) {
             });
             await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
             const panel = page.locator("section.panel");
-            await expect(
-                panel.locator("p").getByText(words.data),
-            ).toBeVisible();
+            await expect(panel.getByText(words.data)).toBeVisible();
             await expect(
                 panel.getByText(words.closest, { exact: true }),
             ).toHaveCount(0);
@@ -142,18 +140,11 @@ for (const language of ["en", "tr"] as const) {
         });
     }
     for (const role of ["admin", "viewer"] as const) {
-        for (const mode of [
-            "auto",
-            "best",
-            "manual",
-            "past-latest",
-            "today",
-        ] as const) {
+        for (const mode of ["auto", "best", "manual", "past-latest"] as const) {
             test(`the data line shows the ${mode} forecast time for a ${role} in ${language}`, async ({
                 page,
             }) => {
                 await openWorkspace(page, language, role);
-                const today = "2026-11-12";
                 await page.route("**/plants/21/forecast/**", (route) => {
                     const query = new URL(route.request().url()).searchParams;
                     const date = query.get("date") ?? methodDate;
@@ -171,8 +162,7 @@ for (const language of ["en", "tr"] as const) {
                                 rule:
                                     selectionMode === "manual"
                                         ? null
-                                        : mode === "past-latest" ||
-                                            date === today
+                                        : mode === "past-latest"
                                           ? "latest"
                                           : "closest_to_production",
                                 forecast_id: 1,
@@ -192,8 +182,7 @@ for (const language of ["en", "tr"] as const) {
                         },
                     });
                 });
-                const date = mode === "today" ? today : methodDate;
-                await page.goto(`${plantPath}/forecast/?date=${date}`);
+                await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
                 const panel = page.locator("section.panel");
                 const select = page.getByLabel(words.time, { exact: true });
                 if (mode === "manual" || mode === "best") {
@@ -207,9 +196,7 @@ for (const language of ["en", "tr"] as const) {
                     await select.selectOption(mode === "manual" ? "1" : "best");
                     expect((await response).ok()).toBe(true);
                 }
-                await expect(
-                    panel.locator("p").getByText(words.data),
-                ).toBeVisible();
+                await expect(panel.getByText(words.data)).toBeVisible();
                 await expect(
                     panel.getByText(words.closest, { exact: true }),
                 ).toHaveCount(0);
@@ -222,7 +209,7 @@ for (const language of ["en", "tr"] as const) {
                         .getByRole("button", { name: words.download })
                         .click();
                     expect((await file).suggestedFilename()).toBe(
-                        `pyracast-w1-sunfield-energy-p11-east-array-${date}-20261110T0900-${words.file}`,
+                        `pyracast-w1-sunfield-energy-p11-east-array-${methodDate}-20261110T0900-${words.file}`,
                     );
                 }
                 await assertNoOverflow(page);

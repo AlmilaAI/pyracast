@@ -47,7 +47,6 @@ from pyracast.metering.plant_codes import connect_proposal
 from pyracast.metering.scheduler import (
     enqueue_due_epias_jobs,
     enqueue_settlement_backfill,
-    repair_connection,
 )
 from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
 from pyracast.method_forecasts.outage_runtime import (
@@ -101,6 +100,7 @@ from tests.support.metering import (
     NEXT_NIGHT,
     connected,
     day_data,
+    repair_jobs,
     run_admitted_epias_job,
     unconnected,
 )
@@ -1200,12 +1200,9 @@ def test_the_night_after_a_reconnect_rereads_the_week_and_repairs_only_what_the_
         status=EpiasJobStatus.FAILED
     )
     reconnected.refresh_from_db()
-    configuration = configuration_of_plant(plant)
 
     monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
-    repairs = EpiasCollectionJob.objects.filter(
-        pk__in=repair_connection(reconnected, configuration, NEXT_NIGHT)
-    )
+    repairs = EpiasCollectionJob.objects.filter(pk__in=repair_jobs(reconnected, NEXT_NIGHT))
     assert set(repairs.values_list("target_date", flat=True)) == {hole.target_date}
 
 
@@ -1382,9 +1379,7 @@ def test_a_replaced_settlement_id_collects_the_whole_range_and_repairs_again(
         expect_next=None,
     )
     monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
-    repairs = EpiasCollectionJob.objects.filter(
-        pk__in=repair_connection(replaced, configuration_of_plant(plant), NEXT_NIGHT)
-    )
+    repairs = EpiasCollectionJob.objects.filter(pk__in=repair_jobs(replaced, NEXT_NIGHT))
     assert spent.target_date in set(repairs.values_list("target_date", flat=True))
 
 

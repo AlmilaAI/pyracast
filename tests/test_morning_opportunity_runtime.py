@@ -519,6 +519,32 @@ def test_point_publication_failure_still_lets_a_private_job_collect_due_weather(
     assert morning.rows().count() == 3
 
 
+@pytest.mark.parametrize("step", ["reconcile_weather_availability", "sweep_expired_weather_claims"])
+def test_a_failing_weather_recovery_step_still_lets_the_morning_forecast_issue(
+    morning: Morning, step: str
+) -> None:
+    from dramatiq.brokers.stub import StubBroker
+
+    from pyracast.method_forecasts import scheduler
+    from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER
+
+    def fail() -> None:
+        raise RuntimeError
+
+    morning_version(morning)
+    morning.monkeypatch.setattr(scheduler, step, fail)
+    broker = StubBroker()
+    try:
+        result = scheduler.dispatch_method_issues(
+            MORNING_WEATHER.make_actor(broker), METHOD_ISSUE.make_actor(broker), morning.now
+        )
+        assert (result.published, result.error) == (2, "RuntimeError")
+    finally:
+        broker.close()
+    runtime.deliver_method_issue(morning.job().pk)
+    assert morning.rows().count() == 3
+
+
 @pytest.mark.parametrize("stage", ["window", "handover", "final"])
 def test_a_lost_private_claim_preserves_the_paid_point_check(morning: Morning, stage: str) -> None:
     def crash() -> None:

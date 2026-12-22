@@ -1609,8 +1609,7 @@ ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, u
         const flag = incomplete
             ? ` <span class="hour-flag">${escape(text.incompleteHour)}</span>`
             : "";
-        const isOpen = hourHasProduction(group.ordered);
-        return `<details class="hour-group"${isOpen ? " open" : ""}>
+        return `<details class="hour-group">
 <summary><span class="hour-label">${escape(hourLabel)}</span>${totalHtml}${flag}</summary>
 ${quarterTableBlock(group.ordered.map(rowHtml), `${text.quarterValues} · ${hourLabel}`, Boolean(affected))}
 </details>`;
@@ -1620,21 +1619,13 @@ ${quarterTableBlock(group.ordered.map(rowHtml), `${text.quarterValues} · ${hour
         .map((cell) => `<span class="number">${escape(cell)}</span>`)
         .join("")}</div>`;
     return `${totals}${provenance}${chartHtml}<details class="interval-values" open>
-<summary>${escape(text.quarterValues)}</summary>
+<summary>${escape(text.intervalValues)}</summary>
 <div class="hour-groups">
 ${groupsHead}
 ${groups.join("\n")}
 </div>
 </details>
 `;
-}
-
-function hourHasProduction(rows) {
-    return rows.some(
-        (row) =>
-            (typeof row.mwh === "number" && row.mwh > 0) ||
-            (typeof row.affected_mwh === "number" && row.affected_mwh > 0),
-    );
 }
 
 function quarterTableBlock(rows, regionLabel, hasOutage) {

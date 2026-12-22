@@ -8,7 +8,7 @@ import {
     type SubmitEvent,
 } from "react";
 import { ControlField, Select } from "@/ui/form";
-import { shiftDay } from "./date-bounds";
+import { shiftDay } from "@/lib/format/time";
 
 type Period = { start: string; end: string };
 function periodOptions(latest: string) {
