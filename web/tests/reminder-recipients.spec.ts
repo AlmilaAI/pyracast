@@ -312,6 +312,9 @@ for (const state of ["over_recipient_limit", "waiting_for_approval"] as const)
                 { exact: true },
             ),
         ).toHaveCount(state === "over_recipient_limit" ? 1 : 0);
+        await expect(page.locator(".notice.warning")).toHaveCount(
+            state === "over_recipient_limit" ? 1 : 0,
+        );
     });
 
 test("turning on a new oversized automatic group shows the limit and the server refuses the save", async ({

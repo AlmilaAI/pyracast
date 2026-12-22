@@ -295,6 +295,49 @@ for (const [state, label, line, status] of STATES) {
     });
 }
 
+for (const [last_error, status, shown] of [
+    [
+        "provisional_forecast",
+        "skipped",
+        "The forecast email starts after 14 days of production.",
+    ],
+    [
+        "cancelled_by_settings_change",
+        "cancelled",
+        /^Last email: .+ · Cancelled\. Cancelled because the forecast email settings changed\.$/,
+    ],
+] as const)
+    test(`the forecast email form says why the last email was ${status}: ${last_error}`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        await plantList(page, {
+            state: "sending",
+            last_delivery: { ...LAST, status, last_error },
+        });
+        await reminders(page, "sending", true, [
+            {
+                id: 1,
+                scheduled_for: LAST.scheduled_for,
+                status,
+                last_error,
+                recipient_count: 1,
+                recipients: [user.email],
+                recipient_roles: null,
+                collected_at: null,
+                source_age_seconds: null,
+                stale: false,
+                sent_at: null,
+                late: null,
+                forecast_status: null,
+                forecast_complete: null,
+            },
+        ]);
+        await expect((await openEmail(page)).getByRole("status")).toHaveText(
+            shown,
+        );
+    });
+
 test("a plant whose forecast email was never saved shows no forecast email line", async ({
     page,
 }) => {
