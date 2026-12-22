@@ -34,7 +34,6 @@ from pyracast.metering.models import (
     SHA256,
     EpiasJobError,
     EpiasSnapshot,
-    EpiasSourceKind,
     MarketAccount,
     MeterEdition,
     MeterEnergyUnit,
