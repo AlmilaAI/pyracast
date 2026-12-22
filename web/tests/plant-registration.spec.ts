@@ -3996,3 +3996,205 @@ test("licensed 1 MW roof plant typed in kW keeps kWp on Review and switches to M
     await expect(summary).toContainText("0.8\u00a0MW");
     await expect(summary).not.toContainText("kWp");
 });
+
+async function openReview(page: Page, direction: RegExp) {
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("32.5");
+    await page.getByLabel("Plant name", { exact: true }).fill("Typed value");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(direction).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Enter power (kW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("400");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(
+        page.getByRole("button", { name: "Send for approval" }),
+    ).toBeEnabled();
+}
+
+const typedAnswers = [
+    {
+        name: "tilt",
+        direction: /^South$/,
+        change: /Change.*tilt/i,
+        field: "override_tilt",
+        typed: "18.5",
+        invalid: "95",
+        error: "Enter a tilt angle from 0 to 90.",
+        overrides: [{ position: 1, tilt: 18.5 }],
+    },
+    {
+        name: "east share",
+        direction: /East and west \(both\)/,
+        change: /Change.*share/i,
+        field: "override_share",
+        typed: "60",
+        invalid: "0",
+        error: "Enter a percentage between 1 and 99.",
+        overrides: [
+            { position: 1, dc_share: "0.600000" },
+            { position: 2, dc_share: "0.400000" },
+        ],
+    },
+];
+
+for (const answer of typedAnswers) {
+    test(`Enter saves the ${answer.name} typed on the last step and sends nothing`, async ({
+        page,
+    }) => {
+        const calls = await setupRegistrationMock(page);
+        await openReview(page, answer.direction);
+        await page.getByRole("button", { name: answer.change }).click();
+        const input = page.locator(`input[name="${answer.field}"]`);
+        await input.fill(answer.typed);
+        await input.press("Enter");
+        await expect(input).toHaveCount(0);
+        await expect(
+            page.getByRole("button", { name: answer.change }),
+        ).toBeFocused();
+        expect(calls.createdPayloads).toEqual([]);
+
+        await page.getByRole("button", { name: "Send for approval" }).click();
+        await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+        expect(calls.createdPayloads[0]!.array_overrides).toEqual(
+            answer.overrides,
+        );
+    });
+
+    test.describe("on a phone", () => {
+        test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+        test(`Send takes the ${answer.name} still being typed, once it is valid`, async ({
+            page,
+        }) => {
+            const calls = await setupRegistrationMock(page);
+            await openReview(page, answer.direction);
+            await page.getByRole("button", { name: answer.change }).tap();
+            const input = page.locator(`input[name="${answer.field}"]`);
+            const send = page.getByRole("button", {
+                name: "Send for approval",
+            });
+            await input.fill(answer.invalid);
+            await send.tap();
+            await expect(page.getByText(answer.error)).toBeVisible();
+            await expect(input).toBeFocused();
+            await expect(input).toHaveValue(answer.invalid);
+            expect(calls.createdPayloads).toEqual([]);
+
+            await input.fill(answer.typed);
+            await send.tap();
+            await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+            expect(calls.createdPayloads[0]!.array_overrides).toEqual(
+                answer.overrides,
+            );
+        });
+    });
+}
+
+test("a typed tilt stays when another answer is opened and when sending fails", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await openReview(page, /East and west \(both\)/);
+    await page
+        .getByRole("button", { name: /Change.*tilt/i })
+        .first()
+        .click();
+    await page.locator('input[name="override_tilt"]').fill("18");
+    await page.getByRole("button", { name: /Change.*share/i }).click();
+    await expect(page.locator('input[name="override_share"]')).toBeFocused();
+    const review = page.locator(".onboarding");
+    await expect(review.getByText("18°")).toBeVisible();
+
+    await page.locator('input[name="override_share"]').fill("60");
+    const sent: Pick<PreviewPayload, "array_overrides">[] = [];
+    await page.route("**/api/tenants/1/sites/", async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        sent.push(route.request().postDataJSON());
+        await route.fulfill({ status: 503, json: { detail: "Try later." } });
+    });
+    const send = page.getByRole("button", { name: "Send for approval" });
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect.poll(() => sent).toHaveLength(1);
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect.poll(() => sent).toHaveLength(2);
+    expect(sent[0]!.array_overrides).toEqual([
+        { position: 1, tilt: 18, dc_share: "0.600000" },
+        { position: 2, dc_share: "0.400000" },
+    ]);
+    expect(sent[1]).toEqual(sent[0]);
+});
+
+test("sending one plant keeps the plant being registered in another tab", async ({
+    page,
+    context,
+}) => {
+    const other = await context.newPage();
+    for (const tab of [page, other]) {
+        await setupRegistrationMock(tab);
+        await tab.goto("/app/w/1/");
+    }
+    const start = async (tab: Page, name: string) => {
+        await tab.getByLabel("Latitude (°)").fill("38.5");
+        await tab.getByLabel("Longitude (°)").fill("32.5");
+        await tab.getByLabel("Plant name", { exact: true }).fill(name);
+        await tab.getByRole("button", { name: "Continue" }).click();
+        await tab.getByLabel(/On a roof/).check();
+        await tab.getByLabel(/^South$/).check();
+        await tab.getByRole("button", { name: "Continue" }).click();
+    };
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await start(page, "Plant A");
+    await page
+        .getByLabel(/Unlicensed, all its energy goes to the grid/)
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Enter power (kW)").check();
+    await page.locator('input[name="permitted_power_text"]').fill("400");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+    const send = page.getByRole("button", { name: /^Send/ });
+    await expect(send).toBeEnabled();
+
+    await other.getByRole("button", { name: "Add plant" }).click();
+    await other
+        .getByRole("button", { name: /Start over|Discard/ })
+        .first()
+        .click();
+    await start(other, "Plant B");
+    await expect(other.getByText("Step 3 of 5")).toBeVisible();
+
+    // The browser now keeps plant B, so leaving plant A asks first.
+    const asksBeforeLeaving = (tab: Page) =>
+        tab.evaluate(() => {
+            const leaving = new Event("beforeunload", { cancelable: true });
+            window.dispatchEvent(leaving);
+            return leaving.defaultPrevented;
+        });
+    await expect.poll(() => asksBeforeLeaving(page)).toBe(true);
+    expect(await asksBeforeLeaving(other)).toBe(false);
+
+    await send.click();
+    await expect(send).toHaveCount(0);
+
+    await other.reload();
+    await expect(
+        other.getByText("You started adding a plant: Plant B."),
+    ).toBeVisible();
+});

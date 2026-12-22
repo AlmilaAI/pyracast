@@ -35,6 +35,7 @@ import { useForgetDeletion } from "@/features/trash/recent-deletion";
 import { BinnedPlantOffer, type BinOffer } from "./binned-plant-offer";
 import { ChoiceCards } from "./choice-cards";
 import { CoordinateField } from "./coordinate-field";
+import { useDraftCopy } from "./draft-copy";
 import {
     ambiguousPower,
     decimalPowerText,
@@ -52,10 +53,7 @@ import {
 } from "./power-unit-memory";
 import { buildPlantBody } from "./registration-body";
 import {
-    canKeepDraft,
-    clearDraft,
     readDraft,
-    writeDraft,
     type DraftAnswers,
     type DraftPolicy,
     type DraftScope,
@@ -68,7 +66,11 @@ import {
     type SiteEquipmentValue,
     type SurplusToGridValue,
 } from "./registration-draft";
-import { ReviewSummary, type PreviewState } from "./review-summary";
+import {
+    ReviewSummary,
+    type PreviewState,
+    type ReviewHandle,
+} from "./review-summary";
 import {
     binnedAt,
     canonicalCoordinate,
@@ -281,7 +283,6 @@ export function PlantOnboarding({
     const [lastPreview, setLastPreview] = useState<
         Schemas["RegistrationPreviewOutput"] | null
     >(null);
-    const [previewAttempt, setPreviewAttempt] = useState(0);
     const [returnToReview, setReturnToReview] = useState(false);
     const [clearedDraft, setClearedDraft] = useState<RegistrationDraft | null>(
         null,
@@ -296,6 +297,7 @@ export function PlantOnboarding({
     const previewSeq = useRef(0);
     const stepHeadingRef = useRef<HTMLHeadingElement>(null);
     const formRef = useRef<HTMLFormElement>(null);
+    const review = useRef<ReviewHandle>(null);
     const existingButton = useRef<HTMLButtonElement>(null);
     const errorAlert = useRef<HTMLDivElement>(null);
 
@@ -327,16 +329,13 @@ export function PlantOnboarding({
         });
     }
 
-    // Persist browser draft whenever the user has entered data and policy permits.
-    useEffect(() => {
-        if (!entered || !draftScope || !sessionTag || status.kind === "saved")
-            return;
-        writeDraft(
-            draftScope,
-            { ...draft, sessionTag },
-            { policy: draftPolicy },
-        );
-    }, [entered, draftScope, sessionTag, draftPolicy, status.kind, draft]);
+    const draftCopy = useDraftCopy(draft, {
+        restored: initialDraft,
+        active: entered && status.kind !== "saved",
+        scope: draftScope,
+        sessionTag,
+        policy: draftPolicy,
+    });
 
     const focusFormField = useCallback((field: string): boolean => {
         const resolved =
@@ -377,7 +376,10 @@ export function PlantOnboarding({
         (next: number, field?: string) => {
             const target = steps[next];
             if (!target) return;
-            if (target !== "review") setLastPreview(null);
+            if (target !== "review") {
+                setPreviewResult(null);
+                setLastPreview(null);
+            }
             setDraft((current) => ({ ...current, step: target }));
             setLocalErrors({});
             setFocusRequest((prev) => ({ field, seq: (prev?.seq ?? 0) + 1 }));
@@ -424,8 +426,14 @@ export function PlantOnboarding({
         [previewBody],
     );
 
+    const awaitsPreview =
+        currentStep === "review" &&
+        status.kind !== "saving" &&
+        status.kind !== "saved" &&
+        previewResult?.key !== previewKey;
+
     useEffect(() => {
-        if (currentStep !== "review" || !previewBody || !previewKey) return;
+        if (!awaitsPreview || !previewBody || !previewKey) return;
         const seq = ++previewSeq.current;
         void api
             .post("/api/tenants/{tenant_id}/sites/preview/", {
@@ -456,7 +464,7 @@ export function PlantOnboarding({
                     outcome: { kind: "error", error },
                 });
             });
-    }, [currentStep, previewBody, previewKey, previewAttempt, tenant, refuse]);
+    }, [awaitsPreview, previewBody, previewKey, tenant, refuse]);
 
     const preview: PreviewState =
         currentStep !== "review" || !previewKey
@@ -490,10 +498,7 @@ export function PlantOnboarding({
               ? offer.submission
               : null,
     );
-    const draftStored = Boolean(
-        entered && draftScope && sessionTag && canKeepDraft(draftPolicy),
-    );
-    useLeaveGuard(!busy && entered && !draftStored);
+    useLeaveGuard(!busy && entered && !draftCopy.held);
 
     const serverFields = status.kind === "error" ? status.fields : {};
     function errorText(field: string, error: StepError): string {
@@ -615,7 +620,7 @@ export function PlantOnboarding({
 
     function startOver() {
         setClearedDraft(entered ? draft : null);
-        if (draftScope) clearDraft(draftScope);
+        draftCopy.clear();
         setEntered(false);
         setStatus({ kind: "idle" });
         setOffer({ kind: "none" });
@@ -748,8 +753,12 @@ export function PlantOnboarding({
     }
 
     async function handleSend() {
-        if (running.current || busy || !plantBody) return;
+        if (running.current || busy) return;
         if (preview.kind !== "ready" || preview.key !== previewKey) return;
+        const sentOverrides = review.current?.saveOpenEditor();
+        if (!sentOverrides) return;
+        const body = buildPlantBody(answers, powerUnit, sentOverrides, locale);
+        if (!body) return;
         running.current = true;
         const own = submission();
         setStatus({ kind: "saving", submission: own });
@@ -761,7 +770,7 @@ export function PlantOnboarding({
                     "/api/tenants/{tenant_id}/regions/{region_id}/plants/",
                     {
                         path: { tenant_id: tenant, region_id: existing.id },
-                        body: plantBody,
+                        body,
                     },
                 );
                 created = { ...existing, plant };
@@ -770,13 +779,13 @@ export function PlantOnboarding({
                 created = await api.post("/api/tenants/{tenant_id}/sites/", {
                     path: { tenant_id: tenant },
                     body: {
-                        ...plantBody,
+                        ...body,
                         latitude: parsedLocation.latitude,
                         longitude: parsedLocation.longitude,
                     },
                 });
             }
-            if (draftScope) clearDraft(draftScope);
+            draftCopy.clear();
             if (!open.current) return;
             own.confirm();
             if (!existing) markCreatedPlantArrival(tenant, created.id);
@@ -835,7 +844,7 @@ export function PlantOnboarding({
             });
             return;
         }
-        if (draftScope) clearDraft(draftScope);
+        draftCopy.clear();
         forget(row.id);
         setStatus({ kind: "saved" });
         await refresh.workspace(tenant);
@@ -1311,16 +1320,14 @@ export function PlantOnboarding({
 
                         {currentStep === "review" && (
                             <ReviewSummary
+                                ref={review}
                                 preview={preview}
                                 answers={answers}
                                 overrides={overrides}
                                 existing={!!existing}
                                 locationDisplay={locationDisplay}
                                 powerUnit={powerUnit}
-                                onRetryPreview={() => {
-                                    setPreviewResult(null);
-                                    setPreviewAttempt((n) => n + 1);
-                                }}
+                                onRetryPreview={() => setPreviewResult(null)}
                                 onEditStep={(targetStep, targetField) => {
                                     const index = steps.indexOf(targetStep);
                                     if (index >= 0) {
@@ -1328,11 +1335,9 @@ export function PlantOnboarding({
                                         move(index, targetField);
                                     }
                                 }}
-                                onApplyOverride={(updater) => {
-                                    changeDraft((current) => ({
-                                        overrides: updater(current.overrides),
-                                    }));
-                                }}
+                                onChangeOverrides={(next) =>
+                                    changeDraft(() => ({ overrides: next }))
+                                }
                             />
                         )}
 
