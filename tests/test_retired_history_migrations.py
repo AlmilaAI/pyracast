@@ -32,7 +32,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.metering.directory_models import DirectoryHead
 from pyracast.metering.models import MarketAccount
 from pyracast.schema_catalog import differences, read_catalog, serialized
-from tests.support.shared_databases import shared_database
+from tests.support.shared_databases import drop_database, server_session, shared_database
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -61,15 +61,8 @@ def _new_db_name(label: str) -> str:
     return f"{_db_prefix()}_{label}_{uuid.uuid4().hex[:10]}"
 
 
-def _admin_params() -> dict[str, Any]:
-    params = dict(connections["default"].get_connection_params())
-    params["dbname"] = "postgres"
-    return params
-
-
 def _create_database(name: str, *, template: str | None = None) -> None:
-    with psycopg.connect(**_admin_params(), autocommit=True) as admin:
-        admin.execute("SET statement_timeout = '300s'")
+    with server_session() as admin:
         if template is None:
             admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
         else:
@@ -78,14 +71,6 @@ def _create_database(name: str, *, template: str | None = None) -> None:
                     sql.Identifier(name), sql.Identifier(template)
                 )
             )
-
-
-def _drop_database(name: str) -> None:
-    with psycopg.connect(**_admin_params(), autocommit=True) as admin:
-        admin.execute("SET statement_timeout = '300s'")
-        admin.execute(
-            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name))
-        )
 
 
 def _register_alias(db_name: str) -> str:
@@ -118,7 +103,7 @@ def _disposable_alias(label: str, *, template: str | None = None) -> Iterator[tu
         yield alias, db_name
     finally:
         _release_alias(alias)
-        _drop_database(db_name)
+        drop_database(db_name)
 
 
 @contextmanager
@@ -207,8 +192,12 @@ def killed_after_0012_template_db(run_directory: Path) -> str:
     def build() -> str:
         db_name = _new_db_name("k12")
         _create_database(db_name)
-        killed = _run_bootstrap_kill(db_name, "hosted_weather", "0012_weather_extensions")
-        assert killed.returncode == 137, killed.stdout + killed.stderr
+        try:
+            killed = _run_bootstrap_kill(db_name, "hosted_weather", "0012_weather_extensions")
+            assert killed.returncode == 137, killed.stdout + killed.stderr
+        except BaseException:
+            drop_database(db_name)
+            raise
         return db_name
 
     return shared_database(run_directory, "killed_after_0012", build)
@@ -441,7 +430,7 @@ def test_targeted_migrate_partial_build_is_refused() -> None:
                 assert started == []
                 _assert_migration_lock_released(db)
     finally:
-        _drop_database(db_name)
+        drop_database(db_name)
 
 
 @pytest.mark.parametrize(
@@ -933,4 +922,4 @@ def test_a_fresh_bootstrap_interrupted_after_every_seed_resumes_cleanly() -> Non
             assert differences(catalog, _recorded_catalog()) == []
             assert serialized(catalog).encode("utf-8") == SNAPSHOT.read_bytes()
     finally:
-        _drop_database(db_name)
+        drop_database(db_name)

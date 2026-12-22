@@ -1,8 +1,10 @@
 import fcntl
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import psycopg
+from django.contrib.contenttypes.models import ContentType
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.backends.base.creation import TEST_DATABASE_PREFIX
 from psycopg import sql
@@ -18,14 +20,26 @@ def shared_database(run_directory: Path, label: str, build: Callable[[], str]) -
     return built.read_text(encoding="utf-8")
 
 
-def drop_shared_databases(run_directory: Path) -> None:
-    names = [built.read_text(encoding="utf-8") for built in run_directory.glob("*.database")]
-    if not names:
-        return
+@contextmanager
+def server_session() -> Iterator[psycopg.Connection]:
+    """Connect beside the test databases, with time to copy or drop one on a busy server."""
     server = connections[DEFAULT_DB_ALIAS].get_connection_params() | {"dbname": "postgres"}
     with psycopg.connect(**server, autocommit=True) as session:
-        for name in names:
-            session.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
+        session.execute("SET statement_timeout = '300s'")
+        session.execute("SET lock_timeout = '300s'")
+        yield session
+
+
+def drop_database(name: str) -> None:
+    with server_session() as session:
+        session.execute(
+            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name))
+        )
+
+
+def drop_shared_databases(run_directory: Path) -> None:
+    for built in run_directory.glob("*.database"):
+        drop_database(built.read_text(encoding="utf-8"))
 
 
 def migrated_database() -> str:
@@ -40,4 +54,6 @@ def migrated_database() -> str:
         # PostgreSQL refuses to copy a database that still has a session.
         connection.close()
         database["NAME"], test["NAME"] = own_name, own_test_name
+        # Migrating cached the new database's content types under the alias of the tests' own.
+        ContentType.objects.clear_cache()
     return name

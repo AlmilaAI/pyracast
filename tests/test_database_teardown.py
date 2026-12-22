@@ -240,8 +240,9 @@ def test_a_teardown_flush_waits_for_a_transaction_another_connection_left_open()
         )
         with connection.cursor() as cursor:
             cursor.execute("SET lock_timeout = '100ms'")
-        with pytest.raises(OperationalError, match="lock timeout"):
-            teardown_flush()
+            with pytest.raises(OperationalError, match="lock timeout"):
+                teardown_flush()
+            cursor.execute("RESET lock_timeout")
         writer.commit()
 
     teardown_flush()
@@ -262,8 +263,10 @@ def test_a_shared_database_is_built_once_and_dropped_with_the_run(tmp_path: Path
     try:
         assert [shared_database(tmp_path, "probe", build) for _ in range(2)] == [name, name]
         assert built == [name]
+        left_open = psycopg.connect(**connection.get_connection_params() | {"dbname": name})
     finally:
         drop_shared_databases(tmp_path)
+    left_open.close()
 
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", [name])
