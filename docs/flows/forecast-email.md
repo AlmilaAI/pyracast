@@ -29,9 +29,10 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 
 ## Updated forecasts
 - After a confirmed email for tomorrow, the current forecast is compared with the last one sent. A change
-  counts from 3% of the day's total or over 8% of any shared daylight hour. A full stop or unknown effect
-  added, changed or removed for tomorrow counts by itself. A complete forecast always replaces an
-  incomplete one or a notice, never the reverse.
+  counts from 3% of the day's total or over 8% of any shared daylight hour; an hour under only an unknown
+  effect counts in the total alone. Stops, plans and cancellations have no other rule: a record that moves
+  no figure sends nothing. A complete forecast always replaces an incomplete one or a notice, never the
+  reverse.
 - At most one update goes out before bids close and one before the plan is due, in Turkish market time
   (`src/pyracast/plants/plan_source.py`): the last start is 12:25 and 15:25. The hidden `10:15 UTC`
   forecast never counts as a change.
@@ -54,7 +55,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   duplicate shortened workspace names with the plant number. Preheaders carry tomorrow's total.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
   production is behind, both emails repeat Forecast's latest usable production warning without an
-  import link; a failed production read logs a fault and omits the warning without delaying the email.
+  import link; a failed production read logs a fault and omits only the warning.
   Open partial losses and full outages prompt a recorded-state question with an Outages link and
   expected return day when reached, without titles, notes or station numbers; omit damaged prompts.
   A stop is asked about from the day after it was last stated, never minutes after it was entered.

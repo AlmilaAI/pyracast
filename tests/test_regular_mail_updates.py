@@ -364,7 +364,7 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
         kind="inverter",
         title="Partial inverter reduction",
         notes="",
-        starts_at=local_day_bounds(TODAY, zone)[0],
+        starts_at=local_day_bounds(TODAY - DAY, zone)[0],
         ends_at=None,
         effect="reduced_capacity",
         stations_out=[],
