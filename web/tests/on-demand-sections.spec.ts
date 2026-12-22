@@ -6,6 +6,7 @@ import {
     mockApi,
     paged,
     sessionIdentity,
+    tenantRow,
     type AccountState,
 } from "./support/workspace";
 
@@ -215,6 +216,36 @@ test("a section's code is fetched when its tab is approached, and never without 
     await tab(page, "Settings").focus();
     await expect.poll(() => requested.length).toBeGreaterThan(0);
     await expect(tab(page, "Forecast")).toHaveAttribute("aria-current", "page");
+});
+
+test("a member's pending requests are named beside the outages without the Inbox's code", async ({
+    page,
+}) => {
+    await mockPlant(page);
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Sunfield Energy", role: "viewer" }),
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/1/change-requests/?*", (route) =>
+        route.fulfill({ json: { ...paged([]), count: 2 } }),
+    );
+    await interceptScript(
+        page,
+        (body) => body.includes('("markAllRead")'),
+        "aborted",
+    );
+    await page.goto("/app/w/1/plants/11/outages/");
+    await expect(
+        page.getByRole("link", {
+            name: "You have 2 requests awaiting approval",
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Outages", exact: true }),
+    ).toBeVisible();
 });
 
 test("a section whose code cannot be loaded shows the page error and loads it on retry", async ({

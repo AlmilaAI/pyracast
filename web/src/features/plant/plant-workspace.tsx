@@ -21,6 +21,7 @@ import {
     type PlantAddress,
     type PlantSection,
 } from "@/lib/routes";
+import { OwnPendingRequests } from "@/features/inbox/own-pending-requests";
 import { useShownPlant } from "@/features/saved/saved-figures";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
 import { ViewNav } from "@/ui/action";
@@ -41,12 +42,6 @@ import { usePlantNavigation } from "./workspace/navigation";
 const PendingPlantSummary = dynamic(() =>
     import("./pending-plant-summary").then(
         (module) => module.PendingPlantSummary,
-        sectionUnavailable,
-    ),
-);
-const OwnPendingRequests = dynamic(() =>
-    import("@/features/inbox/operational-inbox").then(
-        (module) => module.OwnPendingRequests,
         sectionUnavailable,
     ),
 );
@@ -199,12 +194,10 @@ export function PlantWorkspace({
                     {t("allPlants")}
                 </button>
                 {propose && (tab === "production" || tab === "outages") && (
-                    <Suspense fallback={null}>
-                        <OwnPendingRequests
-                            tenantId={tenantId}
-                            plantId={currentId}
-                        />
-                    </Suspense>
+                    <OwnPendingRequests
+                        tenantId={tenantId}
+                        plantId={currentId}
+                    />
                 )}
                 <div className="page-heading plant-identity">
                     <div>
