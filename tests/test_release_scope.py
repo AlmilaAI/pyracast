@@ -63,6 +63,18 @@ def test_a_documentation_commit_after_an_undeployed_runtime_commit_releases(
     assert "src/app.py" in decision.reason
 
 
+def test_a_commit_that_reverts_an_undeployed_runtime_commit_releases(repository: Path) -> None:
+    deployed = _commit(repository, "src/app.py")
+    _commit(repository, "src/app.py")
+    git(repository, "revert", "--no-edit", "HEAD")
+    head = _commit(repository, "tests/test_a.py")
+
+    decision = release_scope.decide(RUN, deployed, head, repository)
+
+    assert decision.release is True
+    assert "src/app.py" in decision.reason
+
+
 @pytest.mark.parametrize(
     ("baseline", "reason"),
     [
@@ -105,7 +117,7 @@ def test_an_unchanged_deployed_commit_releases_again(repository: Path) -> None:
     assert release_scope.decide(RUN, head, head, repository).release is True
 
 
-@pytest.mark.parametrize("failure", ["not-a-directory", "no-git-executable", "diff-exit-status"])
+@pytest.mark.parametrize("failure", ["not-a-directory", "no-git-executable", "log-exit-status"])
 def test_git_failure_releases(
     repository: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
@@ -119,12 +131,12 @@ def test_git_failure_releases(
     else:
         real_git = release_scope._git
 
-        def failing_diff(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
-            if arguments[0] == "diff":
+        def failing_log(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
+            if arguments[0] == "log":
                 return subprocess.CompletedProcess(list(arguments), 1, b"docs/a.md\0", b"")
             return real_git(root, *arguments)
 
-        monkeypatch.setattr(release_scope, "_git", failing_diff)
+        monkeypatch.setattr(release_scope, "_git", failing_log)
 
     decision = release_scope.decide(RUN, deployed, head, root)
 
