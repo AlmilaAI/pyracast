@@ -273,3 +273,22 @@ def test_an_hour_written_twice_at_a_clock_change_costs_only_that_hour() -> None:
     result = analyse(power_file(moments), zone="Europe/Berlin", timestamp_edge="start")
     assert result.review["refused_by_reason"] == {"ambiguous_local_time": 8}
     assert len(result.rows) == 24 + 100 - 8
+
+
+@pytest.mark.parametrize("minutes", [5, 10, 20])
+def test_a_logger_finer_than_quarter_hours_is_refused_with_its_days(minutes: int) -> None:
+    moments = [*day(MAY, 60), *day(MAY + DAY, minutes)]
+    with pytest.raises(FileRefused, match="unsupported_interval") as refused:
+        analyse(power_file(moments), timestamp_edge="end")
+    assert refused.value.mixed_days == [date(2026, 5, 2)]
+
+
+def test_light_every_five_minutes_leaves_hourly_production_alone() -> None:
+    rows = ["Tarih,Uretim (kW),Isinim (W/m2)"]
+    for m in day(MAY, 5):
+        power = f"{1000 * power_mw(m):.0f}" if m.minute == 0 else ""
+        rows.append(f"{m},{power},{100 * power_mw(m) + m.minute}")
+    result = analyse("\n".join(rows), timestamp_edge="start")
+    assert lengths(result) == {date(2026, 5, 1): Counter({60: 24})}
+    (light,) = result.sensors
+    assert {reading.minutes for reading in light.readings} == {15}

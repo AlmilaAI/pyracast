@@ -1258,14 +1258,13 @@ button.capacity-row:hover {
 .comparison-hours-section :is(h3, h4) {
     margin: 0;
 }
-.comparison-day-nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
+.comparison-day-heading .archive-date-nav h3 {
+    flex: 1;
+    align-self: center;
+    text-align: center;
 }
-.comparison-day-nav button {
-    min-width: 44px;
-    min-height: 44px;
+.comparison-day > .notice {
+    margin: 0;
 }
 .comparison-list,
 .comparison-score {
@@ -1294,6 +1293,9 @@ button.capacity-row:hover {
 }
 .comparison-list-table tr {
     position: relative;
+}
+.comparison-list-table tbody :is(th, td) {
+    padding-block: var(--space-0-5);
 }
 .comparison-date-button {
     min-height: 44px;
@@ -1336,6 +1338,10 @@ button.capacity-row:hover {
 .comparison-error-card td {
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+}
+.comparison-results .comparison-hours .forecast-quarter-row > th {
+    padding-left: var(--space-5);
+    font-weight: 400;
 }
 .comparison-list-table td {
     font-variant-numeric: tabular-nums;
@@ -1381,9 +1387,6 @@ button.capacity-row:hover {
         border-left: 0.35rem solid currentColor;
         transform: translateY(-50%);
         content: "";
-    }
-    .comparison-day-nav {
-        display: none;
     }
 }
 @media (width < 600px) {
@@ -1929,18 +1932,18 @@ details details {
 .forecast-interval-table .interval-value {
     white-space: nowrap;
 }
-.forecast-interval-table .forecast-hour-row {
+:is(.forecast-interval-table, .comparison-hours) .forecast-hour-row {
     background: var(--neutral-33);
 }
-.forecast-interval-table .forecast-hour-row > th,
-.forecast-interval-table .forecast-hour-row > td {
+:is(.forecast-interval-table, .comparison-hours) .forecast-hour-row > th,
+:is(.forecast-interval-table, .comparison-hours) .forecast-hour-row > td {
     vertical-align: middle;
 }
-.forecast-interval-table .forecast-hour-row > th {
+:is(.forecast-interval-table, .comparison-hours) .forecast-hour-row > th {
     padding-block: var(--space-1);
     white-space: normal;
 }
-.forecast-interval-table .forecast-hour-row > td {
+:is(.forecast-interval-table, .comparison-hours) .forecast-hour-row > td {
     font-weight: 600;
 }
 .forecast-hour-toggle {

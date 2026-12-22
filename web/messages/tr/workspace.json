@@ -506,8 +506,9 @@
         "runningEffect": "Üretim yeniden ölçülene kadar tahmin bu sıfır değerleri dikkate almaz.",
         "takeBack": "Yanıtı geri al",
         "stillStanding": "Santral hâlâ duruyorsa bitişi boş bırakın.",
-        "forecastNotice": "Santral {start} sonrasında üretim yapmadı. Bu bir kesinti miydi?",
-        "forecastNoticeEnded": "Santral {start} ile {end} arasında üretim yapmadı. Bu bir kesinti miydi?",
+        "stopNotice": "{start} sonrasında üretim yok. Kesinti miydi?",
+        "stopNoticeEnded": "{period} arasında üretim yok. Kesinti miydi?",
+        "stopNotCountedIfRecorded": "Kesinti olarak kaydedilirse bu saatler hataya sayılmaz.",
         "answerInOutages": "Kesintilerde yanıtla",
         "viewInOutages": "Kesintilerde gör",
         "dataStatus": {

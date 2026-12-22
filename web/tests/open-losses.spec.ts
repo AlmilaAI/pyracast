@@ -1042,7 +1042,7 @@ test("tomorrow's hours come before the questions about past stops and losses", a
     const zeroPrice = page
         .locator(".notice.warning")
         .filter({ hasText: "The price is zero tomorrow 09:00–12:00" });
-    const stop = page.getByText(/^The plant produced nothing from/);
+    const stop = page.getByText(/^No production since/);
 
     await page.goto(forecast);
     await expect(group(page)).toBeVisible();
