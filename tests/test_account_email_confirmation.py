@@ -49,7 +49,6 @@ def test_confirmation_updates_a_paused_schedule_with_the_recipient_limit_locked(
         expected_member_set=member_set(system.tenant.pk),
         enabled=False,
         recipients=["old@example.com"],
-        times=[],
         language="en",
         now=NOW,
     )

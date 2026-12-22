@@ -89,9 +89,6 @@ class ErrorCode(models.TextChoices):
     REQUEST_CONFLICT = "request_conflict"
     REVIEW_CONTEXT_CHANGED = "review_context_changed"
     WORKSPACE_ADMIN_CHANGED = "workspace_admin_changed"
-    REMINDER_TIME_REQUIRED = "reminder_time_required"
-    DUPLICATE_REMINDER_TIMES = "duplicate_reminder_times"
-    TOO_MANY_REMINDER_TIMES = "too_many_reminder_times"
     RECIPIENT_REQUIRED = "recipient_required"
     DUPLICATE_RECIPIENTS = "duplicate_recipients"
     RECIPIENT_LIMIT_EXCEEDED = "recipient_limit_exceeded"
@@ -288,10 +285,6 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.WORKSPACE_ADMIN_CHANGED: _(
         "The workspace administrator changed. Reload the page and try again."
     ),
-    ErrorCode.REMINDER_TIME_REQUIRED: _(
-        "Add at least one send time to turn on the forecast email."
-    ),
-    ErrorCode.DUPLICATE_REMINDER_TIMES: _("Use each send time once."),
     ErrorCode.RECIPIENT_REQUIRED: _("Add a recipient or turn on All members."),
     ErrorCode.DUPLICATE_RECIPIENTS: _("Use each address once."),
     ErrorCode.REMINDER_SCHEDULE_CHANGED: _(

@@ -283,6 +283,7 @@ class OpenLossPrompt:
 def open_loss_prompts_known_at(
     plant_id: int, known_at: datetime, timezone: str
 ) -> tuple[OpenLossPrompt, ...]:
+    """What an email asks: nothing about a loss that a person stated the same plant day."""
     if known_at.utcoffset() is None:
         raise ValueError("An aware instant is required.")
     zone = ZoneInfo(timezone)
@@ -375,6 +376,8 @@ def _recorded_loss_prompts(
     prompts: list[OpenLossPrompt] = []
     for starts_at, incident_id, effect, stations_count, panels_mwp, expected_return_on in active:
         suffix = suffix_by_incident[incident_id]
+        if suffix[-1].created_at.astimezone(zone).date() == today:
+            continue
         latest = effective_latest_answer(
             answers_by_incident[incident_id],
             current_revision_id=suffix[0].pk,

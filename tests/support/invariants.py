@@ -154,12 +154,6 @@ MEMBERSHIPS_RULE = """CASE WHEN jsonb_typeof(recipient_memberships) = 'object' T
                 ELSE true END)
         ELSE true END)
     ELSE false END"""
-REMINDER_TIMES_RULE = """CASE WHEN jsonb_typeof(times) = 'array' THEN NOT EXISTS (
-    SELECT 1 FROM jsonb_array_elements(times) AS item WHERE CASE
-        WHEN jsonb_typeof(item) = 'string'
-        THEN item #>> '{}' !~ '^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$'
-        ELSE true END)
-    ELSE false END"""
 AUDIT_DETAILS_RULE = "left(details::text, 1) = '{'"
 SEALED_CODE_RULE = (
     "sealed_code = '' OR (kind IN ("
@@ -209,7 +203,6 @@ STORED_RULES: tuple[tuple[str, str], ...] = (
     ("accounts_workspaceinvitation", INVITATION_ACCEPTOR_RULE),
     ("change_requests_changerequest", REJECTION_REASON_RULE),
     ("change_requests_incidentchange", INCIDENT_INTERVAL_RULE),
-    ("notifications_reminderschedule", REMINDER_TIMES_RULE),
     ("notifications_outboundmail", SEALED_CODE_RULE),
     ("notifications_outboundmail", MAIL_INVITATION_RULE),
     ("notifications_outboundmail", MAIL_CONTEXT_RULE),

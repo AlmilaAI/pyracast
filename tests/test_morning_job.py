@@ -535,7 +535,7 @@ def test_restart_skips_elapsed_requests_and_preserves_the_failed_attempt(
     from pyracast.notifications.jobs import process_notification
     from pyracast.notifications.models import NotificationDelivery
 
-    send = REFERENCE + 20 * MINUTE
+    send = REFERENCE + 50 * MINUTE
     now = max(send, morning.now)
     morning.cycle(now)
     delivery = NotificationDelivery.objects.get(scheduled_for=send)

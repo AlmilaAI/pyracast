@@ -4070,9 +4070,6 @@ msgctxt "support entry"
 msgid "Reason"
 msgstr "Neden"
 
-msgid "Reason code"
-msgstr "Gerekçe kodu"
-
 msgid "Reason for a location correction (optional)"
 msgstr "Konum düzeltmesinin nedeni (isteğe bağlı)"
 
@@ -4221,9 +4218,6 @@ msgstr "Eksik kalan dönemler"
 msgid ""
 "Remaining room: %(ops)s operations · %(non_ops)s history and diagnostics"
 msgstr "Kalan kapasite: %(ops)s işletme · %(non_ops)s geçmiş ve tanı"
-
-msgid "Reminder times must use HH:MM."
-msgstr "Hatırlatıcı saatleri SS:DD biçiminde olmalıdır."
 
 msgid "Remove"
 msgstr "Kaldır"

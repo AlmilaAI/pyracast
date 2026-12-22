@@ -36,9 +36,6 @@ msgstr "Daveti kabul et"
 msgid "Add a recipient or turn on All members."
 msgstr "Bir alıcı ekleyin veya Tüm üyeler seçeneğini açın."
 
-msgid "Add at least one send time to turn on the forecast email."
-msgstr "Tahmin e-postasını açmak için en az bir gönderim saati ekleyin."
-
 msgid ""
 "After many failed sign-in attempts, signing in with your password is paused "
 "for up to 24 hours. Reset your password to sign in now."
@@ -228,9 +225,6 @@ msgid ""
 msgstr ""
 "Çok fazla giriş denemesi yapıldı veya az önce bir e-posta kodu gönderildi. "
 "Birkaç dakika sonra tekrar deneyin."
-
-msgid "Use each send time once."
-msgstr "Her gönderim saatini bir kez kullanın."
 
 msgid "Valid until"
 msgstr "Son geçerlilik"

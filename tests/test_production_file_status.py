@@ -524,15 +524,15 @@ def test_refused_download_uses_the_readers_language(monkeypatch: pytest.MonkeyPa
     for language, header, reason in (
         (
             "tr",
-            ("Sayfa", "Sat\u0131r", "Zaman", "Ham değer", "Gerekçe kodu", "Gerekçe"),
+            ("Sayfa", "Sat\u0131r", "Zaman", "Ham değer", "Gerekçe"),
             "Formül hücresi",
         ),
-        ("en", ("Sheet", "Row", "Time", "Raw value", "Reason code", "Reason"), "Formula cell"),
+        ("en", ("Sheet", "Row", "Time", "Raw value", "Reason"), "Formula cell"),
     ):
         response: Any = client.get(f"{root}{job['id']}/refused.xlsx", HTTP_ACCEPT_LANGUAGE=language)
         assert response["Content-Type"] == XLSX_MIME
         sheet = load_workbook(BytesIO(response.content)).worksheets[0]
         assert list(sheet.iter_rows(values_only=True)) == [
             header,
-            ("CSV", 2, "2026-11-01 11:00", "=1+1", "formula_cell", reason),
+            ("CSV", 2, "2026-11-01 11:00", "=1+1", reason),
         ]

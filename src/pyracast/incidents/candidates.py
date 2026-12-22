@@ -24,7 +24,7 @@ from pyracast.incidents.models import (
     PlantIncident,
     StopDecision,
 )
-from pyracast.incidents.operations import ImpactCheck, create_incident, lock_incident_plant
+from pyracast.incidents.operations import create_incident, lock_incident_plant
 from pyracast.json_transforms import KeyTextTransform
 from pyracast.plants.models import Plant
 from pyracast.plants.stop_checks import on_seen_evidence
@@ -404,7 +404,7 @@ def pending_intervals_as_of(
 @dataclass(frozen=True)
 class ConfirmCandidate:
     values: dict[str, Any]
-    check_impact: ImpactCheck | None = None
+    check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -451,15 +451,10 @@ def review_candidate(
     ):
         raise StaleCandidateError(row)
     if isinstance(decision, ConfirmCandidate):
-        incident = create_incident(
-            access,
-            tenant_id,
-            region_id,
-            plant_id,
-            check_impact=decision.check_impact,
-            **decision.values,
-        )
+        incident = create_incident(access, tenant_id, region_id, plant_id, **decision.values)
         _require_related(row, incident.starts_at, incident.ends_at, "starts_at")
+        if decision.check_impact is not None:
+            decision.check_impact(plant, [incident])
         row.incident = incident
         row.review_status = OutageReviewStatus.CONFIRMED
     elif isinstance(decision, LinkCandidate):

@@ -20,7 +20,7 @@ from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import translation
 
-from pyracast import trash
+from pyracast import trash, update_clock
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.incidents.candidates import sync_signals
@@ -33,35 +33,35 @@ from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
     NotSentError,
-    PermanentlyNotSentError,
 )
 from pyracast.method_forecasts import issue_basis
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.notifications import jobs
 from pyracast.notifications.formats import assumed_day, subject_day
-from pyracast.notifications.issue_mail_status import live_issue_mail_statuses
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.overview import reminder_overview, reminder_summaries
 from pyracast.notifications.reminder_slot import edition, slot_days
 from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.send_window import regular_slot
 from pyracast.orchestration import restore_hold
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import (
     ForecastUpdateState,
-    ImpactMailStatus,
     IssueVersionReason,
     MethodIssue,
+    MethodIssueOrigin,
     MethodIssueVersion,
+    Plant,
     PlantConfiguration,
-    WithdrawalIssueImpact,
 )
 from pyracast.plants.operations import set_plant_forecast_interval
 from pyracast.plants.outage_signals import OutageSignal
 from pyracast.regions.models import Region
+from pyracast.update_clock import SHADOW_SCHEDULES, morning_of, shadow_slots_for
 from tests.support.admin_setup import setup_url
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
@@ -79,18 +79,19 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT
 from tests.support.notification_transmission import BACKEND, OpeningBackend
 from tests.support.notifications import SLOT, attached_sheet
+from tests.support.production_changes import edit, write
 from tests.support.updated_forecast_mail import (
     ALICE,
     BOB,
     CAROL,
+    CHANGE,
     DUE,
     MINUTE,
-    NINE,
     NOON,
     PLAN,
     SALE,
     SECOND,
-    SECOND_SLOT,
+    YESTERDAY,
     Morning,
     mail_plant,
     mail_schedule,
@@ -151,14 +152,14 @@ def _no_change(morning: Morning, at: datetime) -> None:
 def test_only_visible_changes_outside_the_hourly_band_or_at_the_daily_threshold_send(
     morning: Morning,
 ) -> None:
-    morning.publish(NINE - HOUR, hours=(10, 90))
+    morning.publish(SLOT - HOUR, hours=(10, 90))
     first = morning.sent()
     for index, hours in enumerate(((9.7001, 87.3009), (10.8, 90), (10, 90))):
-        at = NINE + (index + 1) * MINUTE
+        at = SLOT + (index + 1) * MINUTE
         morning.publish(at, hours=hours)
         _no_change(morning, at)
-    morning.publish(SLOT, hours=(9.7, 87.3))
-    sale = morning.update(SLOT)
+    morning.publish(CHANGE, hours=(9.7, 87.3))
+    sale = morning.update(CHANGE)
     assert sale.predecessor_id == first.pk
     assert process_notification(sale.pk, DUE)
     morning.publish(NOON, hours=(10.476097, 87.3))
@@ -166,13 +167,35 @@ def test_only_visible_changes_outside_the_hourly_band_or_at_the_daily_threshold_
     assert process_notification(plan.pk, plan.scheduled_for)
 
 
-def test_quarter_hours_offset_and_invisible_shoulder_changes(morning: Morning) -> None:
-    morning.publish(NINE - HOUR, hours=(0.004, 50))
+def test_the_hidden_midday_forecast_never_sends_an_update(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (daily,) = SHADOW_SCHEDULES
+    monkeypatch.setattr(update_clock, "SHADOW_SCHEDULES", (replace(daily, effective_from=TODAY),))
+    hidden = shadow_slots_for(SLOT)[0]
+    assert hidden.astimezone(ZoneInfo("Europe/Istanbul")).time() == time(13, 15)
+    morning.publish(SLOT - HOUR)
     morning.sent()
-    morning.publish(NINE + MINUTE, hours=(0.0044, 50))
-    _no_change(morning, NINE + MINUTE)
-    morning.publish(SLOT, hours=(0, 50))
-    row = morning.update(SLOT)
+    issue(
+        morning.facts,
+        TOMORROW,
+        hidden,
+        20,
+        reference=morning_of(hidden),
+        origin=MethodIssueOrigin.SHADOW,
+    )
+    _no_change(morning, hidden)
+    issue(morning.facts, TOMORROW, hidden, 20, reference=morning_of(hidden))
+    assert morning.update(hidden, "plan").source_changed_at == hidden
+
+
+def test_quarter_hours_offset_and_invisible_shoulder_changes(morning: Morning) -> None:
+    morning.publish(SLOT - HOUR, hours=(0.004, 50))
+    morning.sent()
+    morning.publish(SLOT + MINUTE, hours=(0.0044, 50))
+    _no_change(morning, SLOT + MINUTE)
+    morning.publish(CHANGE, hours=(0, 50))
+    row = morning.update(CHANGE)
     assert process_notification(row.pk, DUE)
     p = morning.system
     set_plant_forecast_interval(
@@ -186,14 +209,14 @@ def test_quarter_hours_offset_and_invisible_shoulder_changes(morning: Morning) -
 
 
 def test_offsetting_hours_and_unchanged_unknown_outage(morning: Morning) -> None:
-    stop = morning.outage(NINE - MINUTE, effect="unknown")
-    morning.publish(NINE - HOUR)
+    stop = morning.outage(SLOT - MINUTE, effect="unknown")
+    morning.publish(SLOT - HOUR)
     morning.sent()
-    morning.publish(SLOT, hours=(55, 45))
-    _no_change(morning, SLOT)
-    morning.cancel(stop, SLOT + MINUTE)
-    update = morning.update(SLOT + MINUTE)
-    assert update.source_changed_at == SLOT + MINUTE
+    morning.publish(CHANGE, hours=(55, 45))
+    _no_change(morning, CHANGE)
+    morning.cancel(stop, CHANGE + MINUTE)
+    update = morning.update(CHANGE + MINUTE)
+    assert update.source_changed_at == CHANGE + MINUTE
     assert process_notification(update.pk, DUE + MINUTE)
     morning.publish(NOON, hours=(50, 50))
     assert process_notification(morning.update(SALE + 5 * MINUTE, "plan").pk, SALE + 5 * MINUTE)
@@ -203,11 +226,11 @@ def test_small_unlicensed_plant_gets_an_update_after_retention(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     m = mail_plant(monkeypatch, small=True)
-    m.publish(NINE - HOUR, 0.005)
+    m.publish(SLOT - HOUR, 0.005)
     m.sent()
-    assert trim_rendered_mail(SLOT, 1) == 1
-    m.publish(SLOT, 0.0052)
-    update = m.update(SLOT)
+    assert trim_rendered_mail(CHANGE, 1) == 1
+    m.publish(CHANGE, 0.0052)
+    update = m.update(CHANGE)
     assert process_notification(update.pk, DUE)
     assert "10.4 kWh" in str(mail.outbox[-1].body)
 
@@ -236,9 +259,9 @@ def test_cosmetic_edits_and_a_stop_entered_again_send_nothing(morning: Morning) 
     from pyracast.notifications.preparation import overlay_record_signature
 
     m = morning
-    stop = m.outage(NINE - 2 * HOUR)
-    reconcile_forecast_updates(NINE - HOUR)
-    m.publish(NINE - HOUR)
+    stop = m.outage(SLOT - 2 * HOUR)
+    reconcile_forecast_updates(SLOT - HOUR)
+    m.publish(SLOT - HOUR)
     m.sent()
     calls = []
     compare = update_assessment.compare_tomorrow_figure
@@ -248,14 +271,14 @@ def test_cosmetic_edits_and_a_stop_entered_again_send_nothing(morning: Morning) 
         return compare(*args, **kwargs)
 
     m.patch.setattr(update_assessment, "compare_tomorrow_figure", traced)
-    edited = m.outage(SLOT, previous=stop, title="Different title")
-    _no_change(m, SLOT)
-    _no_change(m, SLOT + 30 * SECOND)
+    edited = m.outage(CHANGE, previous=stop, title="Different title")
+    _no_change(m, CHANGE)
+    _no_change(m, CHANGE + 30 * SECOND)
     assert calls == [False]
-    m.cancel(edited, SLOT + MINUTE)
-    new = m.outage(SLOT + 2 * MINUTE)
-    m.outage(SLOT + 3 * MINUTE, previous=new, title="Correction")
-    _no_change(m, SLOT + 4 * MINUTE)
+    m.cancel(edited, CHANGE + MINUTE)
+    new = m.outage(CHANGE + 2 * MINUTE)
+    m.outage(CHANGE + 3 * MINUTE, previous=new, title="Correction")
+    _no_change(m, CHANGE + 4 * MINUTE)
     assert calls == [False, False]
     start, end = local_day_bounds(TOMORROW, "Europe/Istanbul")
     old, other = pinned_incidents(
@@ -272,20 +295,20 @@ def test_cosmetic_edits_and_a_stop_entered_again_send_nothing(morning: Morning) 
 
 def test_quiet_time_reversion_and_reopening(morning: Morning) -> None:
     m = morning
-    m.publish(NINE - HOUR)
+    m.publish(SLOT - HOUR)
     m.sent()
-    stop = m.outage(SLOT)
-    row = m.update(SLOT)
+    stop = m.outage(CHANGE)
+    row = m.update(CHANGE)
     assert row.scheduled_for == DUE
-    m.cancel(stop, SLOT + MINUTE)
-    parked = m.update(SLOT + MINUTE)
+    m.cancel(stop, CHANGE + MINUTE)
+    parked = m.update(CHANGE + MINUTE)
     assert parked.pk == row.pk
     assert parked.available_at > SALE
     assert parked.update_decision_reason == "no_longer_material"
     assert not process_notification(row.pk, DUE)
-    again = m.outage(SLOT + 5 * MINUTE)
-    m.outage(SLOT + 6 * MINUTE, previous=again, title="Correction")
-    reopened = m.update(SLOT + 6 * MINUTE)
+    again = m.outage(CHANGE + 5 * MINUTE)
+    m.outage(CHANGE + 6 * MINUTE, previous=again, title="Correction")
+    reopened = m.update(CHANGE + 6 * MINUTE)
     assert reopened.pk == row.pk
     assert reopened.scheduled_for == DUE + 5 * MINUTE
     assert not process_notification(row.pk, DUE + 5 * MINUTE - SECOND)
@@ -296,11 +319,11 @@ def test_only_one_update_per_gate_replaces_the_last_confirmed_mail(morning: Morn
     m = morning
     row = m.change()
     assert row.scheduled_for == DUE
-    assert row.source_changed_at == SLOT
+    assert row.source_changed_at == CHANGE
     assert not process_notification(row.pk, DUE - SECOND)
     m.at(DUE)
     assert process_notification(row.pk, DUE)
-    m.publish(SLOT + HOUR, 40)
+    m.publish(CHANGE + HOUR, 40)
     enqueue_due(SALE + MINUTE)
     assert Delivery.objects.count() == 2
     plan = m.update(SALE + 5 * MINUTE, "plan")
@@ -320,7 +343,7 @@ def test_transmit_start_is_inclusive_but_connection_time_counts(
 ) -> None:
     m = transport
     cutoff = SALE if gate == "sale" else PLAN
-    m.publish(NINE - HOUR)
+    m.publish(SLOT - HOUR)
     m.sent()
     m.publish(cutoff - 10 * MINUTE, 45)
     row = m.update(cutoff - 10 * MINUTE, gate)
@@ -343,21 +366,16 @@ def test_crossing_cutoff_during_connect_skips_without_transmitting(transport: Mo
     assert len(OpeningBackend.sent) == 1
 
 
-@pytest.mark.parametrize("state", ["new", "covered", "reverted", "advanced"])
+@pytest.mark.parametrize("state", ["new", "reverted"])
 def test_late_edit_skips_sale_and_reaches_plan(morning: Morning, state: str) -> None:
     m = morning
     if state == "new":
-        m.publish(NINE - HOUR)
+        m.publish(SLOT - HOUR)
         m.sent()
     else:
-        m.change(second=state != "reverted")
-        if state == "reverted":
-            m.publish(SLOT + 5 * MINUTE, 50)
-            assert m.update(DUE).update_decision_reason == "no_longer_material"
-        else:
-            m.sent(SECOND_SLOT)
-            if state == "covered":
-                assert m.update(SECOND_SLOT).update_decision_reason == "covered_by_regular_slot"
+        m.change()
+        m.publish(CHANGE + 5 * MINUTE, 50)
+        assert m.update(DUE).update_decision_reason == "no_longer_material"
     late = SALE - 30 * SECOND
     m.publish(late, 40)
     row = m.update(late)
@@ -379,7 +397,7 @@ def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
 ) -> None:
     m = morning
     if anchor in {"partial", "complete"}:
-        m.publish(NINE - HOUR, hours=(50, 0), partial=anchor == "partial")
+        m.publish(SLOT - HOUR, hours=(50, 0), partial=anchor == "partial")
     with m.patch.context() as patch:
         if anchor == "plain":
             patch.setattr(jobs, "prepare_delivery", _fail)
@@ -393,71 +411,20 @@ def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
         assert first.forecast_kind == "unavailable"
         assert first.prepared_message
         assert first.prepared_message["format"] == ("plain" if anchor == "plain" else "xlsx")
-    m.publish(NINE + MINUTE, hours=(60, 0), partial=True)
-    _no_change(m, NINE + MINUTE)
-    candidate = m.publish(SLOT, hours=(60 if anchor == "complete" else 50, 0))
-    row = m.update(SLOT)
+    m.publish(SLOT + MINUTE, hours=(60, 0), partial=True)
+    _no_change(m, SLOT + MINUTE)
+    candidate = m.publish(CHANGE, hours=(60 if anchor == "complete" else 50, 0))
+    row = m.update(CHANGE)
     assert row.predecessor_id == first.pk
     assert process_notification(row.pk, DUE)
     row.refresh_from_db()
     assert row.method_issue_id == candidate.pk
     assert mail.outbox[-1].attachments
-    assert "replaces the 09:00 email." in str(mail.outbox[-1].body)
+    assert "replaces the 09:30 email." in str(mail.outbox[-1].body)
 
 
 def _fail(*args: Any, **kwargs: Any) -> None:
     raise ValueError("Unable to prepare")
-
-
-def test_scheduled_coverage_can_release_before_cutoff(morning: Morning) -> None:
-    m = morning
-    row = m.change(second=True)
-    assert row.update_decision_reason == "deferred_for_regular_slot"
-    assert not process_notification(row.pk, DUE)
-    later = m.sent(SECOND_SLOT)
-    parked = m.update(SECOND_SLOT)
-    assert parked.update_decision_reason == "covered_by_regular_slot"
-    assert parked.available_at > SALE
-    assert parked.attempts == 0
-    m.publish(SECOND_SLOT + 15 * MINUTE, 40)
-    active = m.update(NOON)
-    assert active.pk == row.pk
-    assert active.predecessor_id == later.pk
-    assert process_notification(row.pk, NOON)
-    assert "replaces the 11:30 email." in str(mail.outbox[-1].body)
-
-
-@pytest.mark.parametrize("result", ["cancel", "failed", "plain", "uncertain", "unstarted"])
-def test_a_competing_slot_must_be_able_to_carry_the_change(transport: Morning, result: str) -> None:
-    m = transport
-    update = m.change(second=True)
-    regular = m.regular(SECOND_SLOT)
-    if result == "cancel":
-        m.configure(SECOND_SLOT)
-    elif result == "plain":
-        with m.patch.context() as patch:
-            patch.setattr(jobs, "prepare_delivery", _fail)
-            assert process_notification(regular.pk, SECOND_SLOT)
-    elif result != "unstarted":
-
-        def refuse(message: EmailMessage) -> None:
-            if result == "failed":
-                raise PermanentlyNotSentError
-            raise DeliveryUncertainError
-
-        OpeningBackend.reply = refuse
-        assert not process_notification(regular.pk, SECOND_SLOT)
-        OpeningBackend.reply = None
-    now = SALE - MINUTE if result == "unstarted" else SECOND_SLOT + MINUTE
-    row = m.update(now)
-    assert row.pk == update.pk
-    if result == "uncertain":
-        assert not process_notification(row.pk, now)
-        assert row.update_decision_reason == "ambiguous_predecessor"
-        assert len(OpeningBackend.sent) == 1
-    else:
-        assert process_notification(row.pk, now)
-        assert OpeningBackend.sent[-1].attachments
 
 
 def _send_worker(pk: int, at: datetime) -> bool:
@@ -465,61 +432,6 @@ def _send_worker(pk: int, at: datetime) -> bool:
         return process_notification(pk, at)
     finally:
         connections.close_all()
-
-
-@pytest.mark.parametrize("regular_first", [True, False])
-def test_while_a_regular_handoff_is_unresolved_only_the_regular_mail_can_start(
-    transport: Morning, regular_first: bool
-) -> None:
-    m = transport
-    update = m.change(second=True)
-    regular = m.regular(SECOND_SLOT)
-    at = SALE - MINUTE
-    m.update(at)
-    opened, marked, release, proceed = Event(), Event(), Event(), Event()
-
-    def pause_open() -> None:
-        OpeningBackend.action = None
-        opened.set()
-        assert proceed.wait(10)
-
-    def pause_marked(message: EmailMessage) -> None:
-        OpeningBackend.reply = None
-        marked.set()
-        assert release.wait(10)
-
-    OpeningBackend.action = pause_open
-    OpeningBackend.reply = pause_marked
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        try:
-            worker = pool.submit(_send_worker, update.pk, at)
-            assert opened.wait(10)
-            assert not process_notification(update.pk, at)
-            if regular_first:
-                other = pool.submit(_send_worker, regular.pk, at)
-                assert marked.wait(10)
-                proceed.set()
-                assert not worker.result(10)
-                update.refresh_from_db()
-                assert update.status == "retry"
-                assert update.lease_token is None
-                assert update.attempts == 1
-                assert update.transmit_started_at is None
-                assert update.update_decision_reason == "deferred_for_regular_handoff"
-                release.set()
-                assert other.result(10)
-                assert m.update(at + SECOND).update_decision_reason == "covered_by_regular_slot"
-                assert len(OpeningBackend.sent) == 2
-            else:
-                proceed.set()
-                assert marked.wait(10)
-                assert process_notification(regular.pk, at)
-                release.set()
-                assert worker.result(10)
-                assert len(OpeningBackend.sent) == 3
-        finally:
-            release.set()
-            proceed.set()
 
 
 def test_preparation_and_definite_refusal_consume_attempts_without_plain_fallback(
@@ -582,28 +494,46 @@ def test_restart_records_missed_gates_but_never_transfers_the_sale_row(morning: 
 
 def test_downtime_classifies_a_missed_edit_and_ignores_changes_in_the_gap(morning: Morning) -> None:
     m = morning
-    m.publish(NINE - HOUR)
+    m.publish(SLOT - HOUR)
     m.sent()
-    m.publish(SLOT, 45)
-    opened = m.update(SLOT)
-    assert opened.source_changed_at == SLOT
+    m.publish(CHANGE, 45)
+    opened = m.update(CHANGE)
+    assert opened.source_changed_at == CHANGE
     m.publish(SALE + MINUTE, 40)
     row = m.update(SALE + 5 * MINUTE)
     assert row.last_error == "missed_schedule"
-    assert row.source_changed_at == SLOT
+    assert row.source_changed_at == CHANGE
     plan = m.update(SALE + 5 * MINUTE, "plan")
     assert plan.scheduled_for == SALE + 16 * MINUTE
     assert process_notification(plan.pk, plan.scheduled_for)
 
     unopened = mail_plant(m.patch, label="unopened")
-    unopened.publish(NINE - HOUR)
+    unopened.publish(SLOT - HOUR)
     unopened.sent()
-    unopened.publish(SLOT, 45)
+    unopened.publish(CHANGE, 45)
     unopened.publish(SALE + MINUTE, 40)
     plan_only = unopened.update(SALE + 5 * MINUTE, "plan")
     assert not Delivery.objects.filter(schedule=unopened.schedule, gate="sale").exists()
     assert plan_only.scheduled_for == SALE + 16 * MINUTE
     assert process_notification(plan_only.pk, plan_only.scheduled_for)
+
+
+def test_no_replacement_follows_an_update_that_may_have_gone_out(transport: Morning) -> None:
+    m = transport
+    sale = m.change()
+
+    def lose_confirmation(message: EmailMessage) -> None:
+        raise DeliveryUncertainError
+
+    OpeningBackend.reply = lose_confirmation
+    assert not process_notification(sale.pk, DUE)
+    OpeningBackend.reply = None
+    changed_at = SALE + 5 * MINUTE
+    m.publish(changed_at, 20)
+    plan = m.update(changed_at, "plan")
+    assert not process_notification(plan.pk, changed_at + 15 * MINUTE)
+    assert plan.update_decision_reason == "ambiguous_predecessor"
+    assert len(OpeningBackend.sent) == 1
 
 
 def test_recovery_on_either_side_of_the_marker_and_a_late_confirmation(transport: Morning) -> None:
@@ -664,9 +594,9 @@ def test_assessment_repeeks_at_claim_and_defers_at_transmit_without_a_lock_or_re
         result = compare(*args, **kwargs)
         observations.append(connection.in_atomic_block)
         if len(observations) == 2:
-            m.publish(SLOT + SECOND, 40)
+            m.publish(CHANGE + SECOND, 40)
         if len(observations) == 4:
-            m.publish(SLOT + 2 * SECOND, 35)
+            m.publish(CHANGE + 2 * SECOND, 35)
         return result
 
     m.patch.setattr(update_assessment, "compare_tomorrow_figure", traced)
@@ -692,13 +622,13 @@ def test_unknown_legacy_evidence_blocks_and_empty_lists_never_receive_updates(
     from tests.support.notification_groups import member
 
     m = morning
-    m.publish(NINE - HOUR)
+    m.publish(SLOT - HOUR)
     first = m.sent()
     Delivery.objects.filter(pk=first.pk).update(
         tomorrow_overlay_revision_ids=None, tomorrow_served_minutes=None
     )
-    m.publish(SLOT, 45)
-    parked = m.update(SLOT)
+    m.publish(CHANGE, 45)
+    parked = m.update(CHANGE)
     assert (parked.status, parked.update_decision_reason) == (
         "pending",
         "uncomparable_predecessor",
@@ -712,26 +642,26 @@ def test_unknown_legacy_evidence_blocks_and_empty_lists_never_receive_updates(
     other = mail_plant(m.patch, label="empty")
     user = member(other.system, BOB)
     other.configure(NOW, addresses=(BOB,))
-    other.publish(NINE - HOUR)
+    other.publish(SLOT - HOUR)
     regular = other.regular()
     remove_workspace_member(Member(other.system.member), other.system.tenant.pk, user.pk)
-    assert not process_notification(regular.pk, NINE)
-    other.publish(SLOT, 40)
-    _no_change(other, SLOT)
+    assert not process_notification(regular.pk, SLOT)
+    other.publish(CHANGE, 40)
+    _no_change(other, CHANGE)
     assert len(mail.outbox) == 1
 
 
 def test_recipient_intersection_cannot_expose_a_blind_copy_or_expand(morning: Morning) -> None:
     m = morning
     m.configure(NOW, addresses=(ALICE, BOB), visible=True)
-    m.publish(NINE - HOUR)
+    m.publish(SLOT - HOUR)
     m.sent()
     assert mail.outbox[-1].to == [ALICE]
     assert mail.outbox[-1].bcc == [BOB]
-    m.configure(NINE + MINUTE, addresses=(ALICE, CAROL))
-    m.publish(SLOT, 45)
-    row = m.update(SLOT)
-    m.configure(SLOT + MINUTE, times=("09:00", "16:00"), addresses=(ALICE, CAROL))
+    m.configure(SLOT + MINUTE, addresses=(ALICE, CAROL))
+    m.publish(CHANGE, 45)
+    row = m.update(CHANGE)
+    m.configure(CHANGE + MINUTE, addresses=(ALICE, CAROL))
     assert process_notification(row.pk, DUE)
     assert (mail.outbox[-1].to, mail.outbox[-1].cc, mail.outbox[-1].bcc) == ([], [], [ALICE])
     m.publish(NOON, 40)
@@ -756,12 +686,12 @@ def test_recovery_suppression_is_visible_only_to_operators_and_plan_can_still_se
     morning: Morning, archive: bool
 ) -> None:
     m = morning
-    m.publish(NINE - HOUR)
+    m.publish(SLOT - HOUR)
     m.sent()
-    m.publish(SLOT, 45)
+    m.publish(CHANGE, 45)
     if archive:
-        m.update(SLOT)
-    at = SLOT + HOUR
+        m.update(CHANGE)
+    at = CHANGE + HOUR
     hold = restore_hold.hold_after_restore("recovery", at).hold
     restore_hold.lift(m.system.admin, hold.recovery, at, at)
     row = m.update(at)
@@ -789,9 +719,9 @@ def test_database_guards_the_delivery_chain_and_purge_deletes_children_first(
     with pytest.raises(IntegrityError), transaction.atomic():
         duplicate.save(force_insert=True)
     other = mail_plant(m.patch, label="other")
-    other.publish(NINE - HOUR)
+    other.publish(SLOT - HOUR)
     foreign = other.sent()
-    wrong = issue(m.facts, TODAY, NINE - HOUR, 20)
+    wrong = issue(m.facts, TODAY, SLOT - HOUR, 20)
     for change in (
         dict(gate="plan"),
         dict(target_date=TODAY),
@@ -849,12 +779,13 @@ def test_a_market_midnight_dispatch_keeps_the_target_day_across_a_local_date_bou
         timezone=zone
     )
     m.system.region.refresh_from_db()
-    m.configure(NOW, times=("07:00",))
-    first = m.sent()
+    m.configure(NOW)
+    sent_at = regular_slot(TODAY, zone)
+    first = m.sent(sent_at)
     assert first.forecast_kind == "unavailable"
-    today = issue(m.facts, TODAY, NINE - HOUR, 20)
-    candidate = m.publish(SLOT, 45)
-    update = m.update(SLOT)
+    today = issue(m.facts, TODAY, SLOT - HOUR, 20)
+    candidate = m.publish(sent_at + MINUTE, 45)
+    update = m.update(sent_at + MINUTE)
     midnight = datetime.combine(TODAY, time.min, ZoneInfo("Europe/Istanbul")).astimezone(UTC)
     Delivery.objects.filter(pk=update.pk).update(
         scheduled_for=midnight, method_issue=candidate, today_issue=today
@@ -884,8 +815,8 @@ def test_replacement_identifies_the_prior_mail_and_preserves_the_lead_when_a_pro
 ) -> None:
     m = transport
     m.configure(NOW, language=language)
-    loss = m.outage(NINE - 2 * HOUR, effect="reduced_capacity")
-    reconcile_forecast_updates(NINE - HOUR)
+    loss = m.outage(NOW + HOUR, effect="reduced_capacity", since=YESTERDAY)
+    reconcile_forecast_updates(SLOT - HOUR)
     row = m.change()
 
     def fail_once(message: EmailMessage) -> None:
@@ -901,12 +832,12 @@ def test_replacement_identifies_the_prior_mail_and_preserves_the_lead_when_a_pro
         short, day = subject_day(TOMORROW), assumed_day(TOMORROW)
     if language == "en":
         subject = f"Site: updated forecast for {short} · Tenant"
-        lead = f"The forecast for {day} was updated at 10:15 and replaces the 09:00 email."
+        lead = f"The forecast for {day} was updated at 10:15 and replaces the 09:30 email."
     else:
         subject = f"Site: {short} için güncellenmiş tahmin · Tenant"
         lead = (
             f"{day} tahmini 10:15 itibar\u0131yla güncellendi; "
-            "09:00 e-postas\u0131n\u0131n yerine geçer."
+            "09:30 e-postas\u0131n\u0131n yerine geçer."
         )
     assert row.prepared_message["body"].startswith(lead)
     s = m.system
@@ -961,7 +892,7 @@ def test_stale_production_warning_matches_forecast_in_regular_preview_and_replac
     at = LIVE_SLOT.replace(hour=7, minute=0)
     Region.objects.filter(pk=rp.system.region.pk).update(approved_at=LIVE_SLOT - DAY)
     rp.at(at)
-    mail_schedule(rp.system, LIVE_SLOT, times=("10:00",), language=language)
+    mail_schedule(rp.system, LIVE_SLOT, language=language)
     forecast = _forecast(rp.system, rp.plant.pk, FIRST)
     assert forecast["forecast_basis"]["latest_usable_production_day"] == "2026-11-23"
     with translation.override(language):
@@ -1014,27 +945,27 @@ def test_production_is_read_outside_locks_and_a_second_change_defers_the_marker(
     transport: Morning,
 ) -> None:
     m = transport
-    old = m.publish(NINE - HOUR)
+    old = m.publish(SLOT - HOUR)
     row = m.regular()
     calls: list[bool] = []
 
     def latest(*args: Any, **kwargs: Any) -> date:
         calls.append(connection.in_atomic_block)
         if len(calls) == 2:
-            _version(old, NINE, 2)
+            _version(old, SLOT, 2)
         return TOMORROW - 5 * DAY
 
     m.patch.setattr(issue_basis, "latest_usable_production_day", latest)
-    OpeningBackend.action = lambda: _version(old, NINE)
-    assert not process_notification(row.pk, NINE)
+    OpeningBackend.action = lambda: _version(old, SLOT)
+    assert not process_notification(row.pk, SLOT)
     row.refresh_from_db()
     assert calls == [False, False]
     assert not OpeningBackend.sent
     assert row.status == "retry"
-    assert row.available_at == NINE
+    assert row.available_at == SLOT
     assert row.lease_token is None
     OpeningBackend.action = None
-    assert process_notification(row.pk, NINE)
+    assert process_notification(row.pk, SLOT)
     assert calls == [False] * 3
     assert "Latest usable production" not in str(OpeningBackend.sent[-1].body)
     row.refresh_from_db()
@@ -1047,7 +978,7 @@ def test_a_production_read_fault_does_not_replace_figures_with_an_error_notice(
     from pyracast.forecasts.faults import DamagedStoredDataError
 
     m = morning
-    row = m.publish(NINE - HOUR)
+    row = m.publish(SLOT - HOUR)
 
     def damaged(*args: Any, **kwargs: Any) -> None:
         raise DamagedStoredDataError("method_issue", row.pk, "missing history")
@@ -1070,7 +1001,7 @@ def test_slow_replay_keeps_the_record_clock_and_waits_spend_no_attempt(
     rp.morning()
     at = LIVE_SLOT.replace(hour=7, minute=0)
     Region.objects.filter(pk=rp.system.region.pk).update(approved_at=LIVE_SLOT - DAY)
-    mail_schedule(rp.system, LIVE_SLOT, times=("10:00",))
+    mail_schedule(rp.system, LIVE_SLOT)
     rp.at(at)
     (pk,) = enqueue_due(at)
     assert process_notification(pk, at)
@@ -1121,13 +1052,13 @@ def test_console_history_and_health_distinguish_reversions_from_missed_mail(
 ) -> None:
     m = morning
     row = m.change()
-    m.publish(SLOT + MINUTE, 50)
+    m.publish(CHANGE + MINUTE, 50)
     parked = m.update(DUE)
     assert parked.available_at > SALE
     assert delivery_health(NOON).counts["overdue_notifications"] == 0
     assert [
         d.scheduled_for for d in reminder_overview(m.schedule, DUE, administrator=False).deliveries
-    ] == [NINE]
+    ] == [SLOT]
     m.update(SALE + SECOND)
     row.refresh_from_db()
     assert (row.status, row.update_decision_reason, row.last_error) == (
@@ -1139,7 +1070,7 @@ def test_console_history_and_health_distinguish_reversions_from_missed_mail(
     region = m.system.region
     summary = reminder_summaries(region.tenant_id, [region.pk])[region.pk]
     assert summary.last_delivery
-    assert summary.last_delivery.scheduled_for == NINE
+    assert summary.last_delivery.scheduled_for == SLOT
     client, _ = verified_admin()
     for url in (
         reverse("admin:notifications_notificationdelivery_changelist") + "?gate=sale",
@@ -1165,44 +1096,16 @@ def test_console_history_and_health_distinguish_reversions_from_missed_mail(
     assert first.id == row.predecessor_id
 
 
-def test_an_update_at_a_regular_clock_never_fills_that_slot(morning: Morning) -> None:
-    m = morning
-    m.configure(NOW, times=("09:00", "11:30"))
-    m.publish(NINE - HOUR)
-    m.sent()
-    changed = m.publish(SECOND_SLOT - 15 * MINUTE, 45)
-    row = m.update(SECOND_SLOT - 15 * MINUTE)
-    assert row.scheduled_for == SECOND_SLOT
-    hold = restore_hold.hold_after_restore("recovery", SECOND_SLOT).hold
-    assert any(
-        line.strip() == f"{m.system.region.pk} {SECOND_SLOT.isoformat()}"
-        for line in restore_hold.preview(hold, SECOND_SLOT, SECOND_SLOT)
-    )
-    impact = WithdrawalIssueImpact(
-        plant=m.facts.plant, recorded_issue_id=changed.pk, target_date=TOMORROW
-    )
-    assert (
-        live_issue_mail_statuses([impact], SECOND_SLOT - MINUTE)[changed.pk]
-        == ImpactMailStatus.PENDING
-    )
-    restore_hold.lift(m.system.admin, hold.recovery, SECOND_SLOT - MINUTE, SECOND_SLOT)
-    enqueue_due(SECOND_SLOT)
-    regular = Delivery.objects.get(scheduled_for=SECOND_SLOT, gate="")
-    assert regular.pk != row.pk
-    assert process_notification(regular.pk, SECOND_SLOT)
-    assert edition(regular) == "11:30"
-
-
 def test_a_parked_update_never_changes_the_only_regular_edition(morning: Morning) -> None:
     m = morning
     row = m.change()
-    m.publish(SLOT + MINUTE, 50)
+    m.publish(CHANGE + MINUTE, 50)
     m.update(DUE)
     assert row.predecessor
     assert edition(row.predecessor) is None
 
 
-def test_one_regular_mail_of_a_day_asks_about_a_stop_nobody_recorded(morning: Morning) -> None:
+def test_only_the_regular_mail_asks_about_a_stop_nobody_recorded(morning: Morning) -> None:
     question = "Is it producing again?"
     dusk = local_day_bounds(TODAY, "Europe/Istanbul")[0] - 8 * HOUR
     proven = OutageSignal(
@@ -1217,13 +1120,11 @@ def test_one_regular_mail_of_a_day_asks_about_a_stop_nobody_recorded(morning: Mo
         {"comparison_intervals": [[(dusk - 3 * HOUR).isoformat(), dusk.isoformat()]]},
         "stops-1",
     )
-    morning.configure(NOW, times=("09:00", "10:00", "11:30"))
-    morning.publish(NINE - HOUR)
-    assert question not in str(morning.sent(NINE).prepared_message)
+    judged_at = SLOT - 2 * HOUR
     sync_signals(
         morning.facts.plant_id,
         signals=[proven],
-        evaluated_at=NINE,
+        evaluated_at=judged_at,
         evidence_start=proven.starts_at,
         evidence_end=dusk,
     )
@@ -1236,13 +1137,45 @@ def test_one_regular_mail_of_a_day_asks_about_a_stop_nobody_recorded(morning: Mo
         evidence={},
         engine_version="stops-1",
         candidate=OutageCandidate.objects.get(),
-        decided_at=NINE,
+        decided_at=judged_at,
     )
-    assert question in str(morning.sent(SLOT).prepared_message)
-    assert question not in str(morning.sent(SECOND_SLOT).prepared_message)
-    morning.publish(SECOND_SLOT + MINUTE, 45)
-    update = morning.update(SALE, "sale")
-    assert process_notification(update.pk, SALE)
+    update = morning.change()
+    regular = update.predecessor
+    assert regular is not None
+    assert question in str(regular.prepared_message)
+    assert process_notification(update.pk, DUE)
     update.refresh_from_db()
     assert update.status == "sent"
     assert question not in str(update.prepared_message)
+
+
+def test_a_stop_that_production_ended_sends_one_update_with_the_full_forecast(
+    morning: Morning,
+) -> None:
+    m = morning
+    stop = m.outage(NOW + HOUR, since=YESTERDAY)
+    reconcile_forecast_updates(SLOT - HOUR)
+    m.publish(SLOT - HOUR)
+    m.sent()
+    asked = "Has production resumed?"
+    assert asked in str(mail.outbox[-1].body)
+    assert "Includes the recorded full outage." in str(mail.outbox[-1].body)
+    m.at(CHANGE)
+    eight = local_day_bounds(TODAY, "Europe/Istanbul")[0] + 8 * HOUR
+    plant = Plant.objects.get(pk=m.facts.plant_id)
+    write(m.system, plant, [edit(eight - HOUR, 0), edit(eight, 30), edit(eight + HOUR, 40)])
+    stop.refresh_from_db()
+    assert stop.ends_at == eight
+    row = m.update(CHANGE)
+    assert row.scheduled_for == DUE
+    # The replay that the new readings ask for never runs here, so the email waits to its deadline.
+    m.at(row.preparation_deadline)
+    assert process_notification(row.pk, row.preparation_deadline)
+    body = str(mail.outbox[-1].body)
+    assert "100.00 MWh" in body
+    assert asked not in body
+    assert "outage" not in body
+    for moment in (SALE + MINUTE, PLAN - HOUR):
+        m.at(moment)
+        enqueue_due(moment)
+    assert len(mail.outbox) == 2

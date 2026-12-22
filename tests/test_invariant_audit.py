@@ -70,7 +70,6 @@ from tests.support.invariants import (
     PLANT_NOTICE_RULE,
     PROVIDER_ACCOUNT_RULE,
     REJECTION_REASON_RULE,
-    REMINDER_TIMES_RULE,
     SEALED_CODE_RULE,
     SITE_BINDING_RULE,
     STORED_RULES,
@@ -476,15 +475,6 @@ def lease_breaches(
     ]
 
 
-TIMES = {
-    "text": "10:00",
-    "hour-out-of-range": ["24:00"],
-    "minute-out-of-range": ["10:60"],
-    "single-digit-hour": ["6:30"],
-    "seconds": ["10:00:00"],
-    "trailing-newline": ["10:00\n"],
-    "number": [600],
-}
 INVITATIONS = "accounts_workspaceinvitation"
 MAIL = "notifications_outboundmail"
 JOBS = "forecasts_collectionjob"
@@ -616,16 +606,6 @@ BREACHES = [
             ("ends-at-start", timedelta()),
             ("ends-before-start", -timedelta(hours=1)),
         )
-    ),
-    *(
-        breach(
-            name,
-            (table, REMINDER_TIMES_RULE),
-            changing(rows, times=times),
-            check(table, f"{table.split('_', 1)[1]}_times_chk"),
-        )
-        for table, rows in (("notifications_reminderschedule", reminder_schedule),)
-        for name, times in TIMES.items()
     ),
     breach(
         "code-of-a-mail-without-one",

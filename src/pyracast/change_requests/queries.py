@@ -207,6 +207,7 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
                         change.ends_at if change.action == IncidentChangeAction.RESOLVE else None
                     ),
                     lock=False,
+                    stated_at=request.created_at,
                 )
             except ValidationError, ObjectDoesNotExist, DomainError, StaleIncidentError:
                 forecast_update_impact = None

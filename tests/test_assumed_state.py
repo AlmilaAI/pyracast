@@ -149,9 +149,7 @@ def pinned(row: MethodIssue, *records: PlantIncident) -> MethodIssue:
 
 def scheduled(system: System, at: datetime) -> NotificationDelivery:
     return NotificationDelivery(
-        schedule=ReminderSchedule.objects.create(
-            region=system.region, times=["10:00"], effective_from=at - DAY
-        ),
+        schedule=ReminderSchedule.objects.create(region=system.region, effective_from=at - DAY),
         scheduled_for=at,
         preparation_deadline=at + MINUTE,
         language="en",
@@ -165,14 +163,16 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
     read = series_reads
     system, plant = read.system, read.plant
     at = REFERENCE.replace(day=14, hour=7, minute=0)
-    monkeypatch.setattr(timezone, "now", lambda: at)
+    monkeypatch.setattr(timezone, "now", lambda: at - DAY)
     read.client.force_login(system.member)
-    enrol_capacity(plant, system.admin, at - DAY, (Row(1, date(2026, 3, 8), 100, 130.48, 28),))
+    enrol_capacity(plant, system.admin, at - 2 * DAY, (Row(1, date(2026, 3, 8), 100, 130.48, 28),))
+    still_open = loss(system, plant, date(2026, 12, 7), panels=122)
+    monkeypatch.setattr(timezone, "now", lambda: at)
     records = [
         loss(system, plant, date(2026, 7, 18), station=4, end=date(2026, 12, 14)),
         loss(system, plant, date(2026, 10, 25), station=10, end=date(2026, 12, 10)),
         loss(system, plant, date(2026, 10, 25), station=12, end=date(2026, 12, 12)),
-        loss(system, plant, date(2026, 12, 7), panels=122),
+        still_open,
     ]
     offset = (date(2026, 12, 15) - NOW.date()).days
     tomorrow = pinned(read.issue(offset, issued_at=at), *records)
@@ -234,7 +234,7 @@ def test_the_mail_asks_whether_an_open_full_stop_still_stands(
     read = series_reads
     system, plant = read.system, read.plant
     at = REFERENCE.replace(year=2027, month=1, day=4)
-    monkeypatch.setattr(timezone, "now", lambda: at)
+    monkeypatch.setattr(timezone, "now", lambda: at - timedelta(hours=12))
     save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -277,16 +277,51 @@ def test_the_mail_asks_whether_an_open_full_stop_still_stands(
             assert body.count(prompt) == 1
 
 
+@pytest.mark.parametrize("panels", [None, 80])
+def test_the_mail_asks_about_a_loss_only_from_the_day_after_it_was_stated(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, panels: float | None
+) -> None:
+    system, plant = series_reads.system, series_reads.plant
+    at = REFERENCE.replace(year=2027, month=1, day=4)
+    monkeypatch.setattr(timezone, "now", lambda: at - MINUTE)
+    record = loss(system, plant, date(2027, 1, 3), panels=panels)
+    delivery = scheduled(system, at)
+
+    def asked(moment: datetime) -> int:
+        return len(cast(list[object], compose(delivery, moment).context["open_losses"]))
+
+    assert (asked(at), asked(at + DAY)) == (0, 1)
+    monkeypatch.setattr(timezone, "now", lambda: at + DAY)
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=record.pk,
+        expected_revision=1,
+        kind=record.kind,
+        title=record.title,
+        notes=record.notes,
+        starts_at=record.starts_at - DAY,
+        ends_at=None,
+        effect=record.effect,
+        stations_out=[],
+        available_dc_mw=panels,
+    )
+    assert (asked(at + DAY + MINUTE), asked(at + 2 * DAY)) == (0, 1)
+
+
 def test_one_open_station_loss_dates_the_forecast_and_both_mails(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read = series_reads
     system, plant = read.system, read.plant
     at = REFERENCE.replace(year=2027, month=1, day=4)
-    monkeypatch.setattr(timezone, "now", lambda: at)
+    monkeypatch.setattr(timezone, "now", lambda: at - DAY)
     read.client.force_login(system.member)
     enrol_capacity(plant, system.admin, at - 2 * DAY, (Row(1, HISTORY_FROM, 100, 130.48, 28),))
     record = loss(system, plant, date(2027, 1, 3), station=4)
+    monkeypatch.setattr(timezone, "now", lambda: at)
     offset = (at.date() + DAY - NOW.date()).days
     pinned(read.issue(offset, issued_at=at), record)
     state = read.forecast(offset)["assumed_state"]

@@ -14,7 +14,7 @@ from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.preparation import compose
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.issue_choice import chosen_days
-from tests.support.late_morning import LATE, LOCAL_MIDNIGHT, reminder, send_reminders_at
+from tests.support.late_morning import LATE, LOCAL_MIDNIGHT, reminder
 from tests.support.method_issues import fake_version
 from tests.support.morning import (
     AFTER,
@@ -223,7 +223,6 @@ def test_a_late_check_keeps_yesterdays_day_ahead_forecast_for_today(
 ) -> None:
     morning_version(morning)
     morning.hold_previous()
-    send_reminders_at(morning, recovered_at.astimezone(ISTANBUL).strftime("%H:%M"))
     morning.cycle(REFERENCE - DAY + TICK)
     yesterday = morning.rows().get(reference_at=REFERENCE - DAY, target_date=TODAY)
 
@@ -234,4 +233,4 @@ def test_a_late_check_keeps_yesterdays_day_ahead_forecast_for_today(
     for now in (recovered_at, REFERENCE + DAY + timedelta(hours=1)):
         chosen = chosen_days(morning.plant, TODAY, TODAY, now=now)
         assert chosen[TODAY].issue == yesterday
-    assert compose(reminder(recovered_at), recovered_at).today_issue == yesterday
+    assert compose(reminder(), recovered_at).today_issue == yesterday

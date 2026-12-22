@@ -1,25 +1,54 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db.models import Q
 
 from pyracast.forecasts.timing import update_start
 from pyracast.irradiance import local_day_bounds
-from pyracast.local_time import local_slot
 from pyracast.method_forecasts.assemble import morning_day_over
-from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
-from pyracast.method_forecasts.slots import plant_morning_to_open
-from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
-from pyracast.notifications.send_window import is_late, may_wait, wait_cutoff
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.slots import WAITING, plant_morning_to_open
+from pyracast.notifications.models import (
+    NotificationDelivery,
+    NotificationDeliveryError,
+    NotificationDeliveryStatus,
+    ReminderSchedule,
+)
+from pyracast.notifications.send_window import may_wait, wait_cutoff
 from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
-from pyracast.update_clock import grid_passed, morning_of
+from pyracast.update_clock import morning_of
 
-_UNSENT = (
-    NotificationDeliveryStatus.SKIPPED,
-    NotificationDeliveryStatus.CANCELLED,
-    NotificationDeliveryStatus.FAILED,
-)
+_ENDED_UNSENT = Q(
+    status__in=(
+        NotificationDeliveryStatus.SKIPPED,
+        NotificationDeliveryStatus.CANCELLED,
+        NotificationDeliveryStatus.FAILED,
+    )
+) & ~Q(last_error=NotificationDeliveryError.RESTORED)
+
+
+def regular_deliveries(
+    schedule: ReminderSchedule, slots: list[datetime], now: datetime
+) -> dict[datetime, int]:
+    """By slot, the regular email that answers its local day whatever time it was due at: the
+    slot's own, one that went or may still go out, and on a day already over any at all."""
+    timezone = schedule.region.timezone
+    zone = ZoneInfo(timezone)
+    by_day = {slot.astimezone(zone).date(): slot for slot in slots}
+    today = local_day_bounds(now.astimezone(zone).date(), timezone)[0]
+    rows = NotificationDelivery.objects.filter(
+        Q(scheduled_for__in=slots) | ~_ENDED_UNSENT | Q(scheduled_for__lt=today),
+        schedule=schedule,
+        gate="",
+        scheduled_for__gte=local_day_bounds(min(by_day), timezone)[0],
+        scheduled_for__lt=local_day_bounds(max(by_day), timezone)[1],
+    ).values_list("scheduled_for", "pk")
+    return {
+        slot: pk
+        for scheduled_for, pk in rows
+        if (slot := by_day.get(scheduled_for.astimezone(zone).date())) is not None
+    }
 
 
 def slot_days(delivery: NotificationDelivery) -> tuple[date, date]:
@@ -55,42 +84,20 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
     if reference is None or morning_day_over(reference, delivery.schedule.region.timezone, now):
         return False
     job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=reference).first()
-    if is_late(delivery):
-        return _late_row_waits(delivery, plant_id, reference, job, now)
-    return _on_time_row_waits(delivery, reference, job, now)
-
-
-def _on_time_row_waits(
-    delivery: NotificationDelivery, reference: datetime, job: MethodSlotJob | None, now: datetime
-) -> bool:
     if job is None:
-        return reference == delivery.scheduled_for
-    if job.phase != SlotPhase.WINDOW and not grid_passed(job.slot_at, now):
+        return plant_morning_to_open(plant_id, now) == reference
+    if job.status == SlotStatus.RUNNING:
+        return True
+    if job.status not in WAITING:
         return False
-    return job.status in (SlotStatus.PENDING, SlotStatus.RUNNING) or (
-        job.status == SlotStatus.RETRY and job.available_at < delivery.preparation_deadline
-    )
-
-
-def _late_row_waits(
-    delivery: NotificationDelivery,
-    plant_id: int,
-    reference: datetime,
-    job: MethodSlotJob | None,
-    now: datetime,
-) -> bool:
     published = published_days(delivery, plant_id, now).get(slot_days(delivery)[1])
     if (
         published is not None
         and published.issue is not None
         and published.issue.reference_at == reference
     ):
-        return False
-    if job is None:
-        return plant_morning_to_open(plant_id, now) == reference
-    return job.status == SlotStatus.RUNNING or (
-        job.status in (SlotStatus.PENDING, SlotStatus.RETRY) and _due_in_time(job, delivery)
-    )
+        return job.available_at <= now
+    return _due_in_time(job, delivery)
 
 
 def _due_in_time(job: MethodSlotJob, delivery: NotificationDelivery) -> bool:
@@ -103,35 +110,8 @@ def _due_in_time(job: MethodSlotJob, delivery: NotificationDelivery) -> bool:
 
 
 def edition(delivery: NotificationDelivery) -> str | None:
-    """The slot's plant-local clock when its day has more than one send: the slots already
-    created and not ended unsent, with those the schedule can still create (at or after both
-    its effective time and the region's approval, as the scheduler bounds them)."""
-    schedule = delivery.schedule
-    approved_at = schedule.region.approved_at
-    opens = max(schedule.effective_from, approved_at or schedule.effective_from)
-    zone = ZoneInfo(schedule.region.timezone)
-    local = delivery.scheduled_for.astimezone(zone)
-    if delivery.is_update:
-        return local.strftime("%H:%M")
-    start, end = local_day_bounds(local.date(), schedule.region.timezone)
-    created = NotificationDelivery.objects.filter(
-        Q(gate="")
-        | Q(
-            status__in=(
-                NotificationDeliveryStatus.SENT,
-                NotificationDeliveryStatus.UNCERTAIN,
-                NotificationDeliveryStatus.SENDING,
-            )
-        ),
-        schedule=schedule,
-        scheduled_for__gte=start,
-        scheduled_for__lt=end,
-    ).exclude(status__in=_UNSENT)
-    slots = {slot.astimezone(UTC) for slot in created.values_list("scheduled_for", flat=True)}
-    slots.add(delivery.scheduled_for.astimezone(UTC))
-    slots.update(
-        slot
-        for clock in schedule.times
-        if (slot := local_slot(local.date(), clock, zone)) is not None and slot >= opens
-    )
-    return local.strftime("%H:%M") if len(slots) > 1 else None
+    """The clock that tells an updated forecast from the day's regular email."""
+    if not delivery.is_update:
+        return None
+    zone = ZoneInfo(delivery.schedule.region.timezone)
+    return delivery.scheduled_for.astimezone(zone).strftime("%H:%M")

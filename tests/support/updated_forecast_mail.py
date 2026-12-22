@@ -1,6 +1,6 @@
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from django.utils import timezone
@@ -29,19 +29,19 @@ from pyracast.update_clock import morning_of
 from tests.support.domain import NOW, System, make_system
 from tests.support.forecast_replay import HOUR
 from tests.support.invariants import stored_again
-from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import TODAY, TOMORROW, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import HISTORY_FROM, enroll
 from tests.support.notifications import SLOT, confirmed_save
 
+YESTERDAY = TODAY - timedelta(days=1)
 MINUTE = timedelta(minutes=1)
 SECOND = timedelta(seconds=1)
-NINE = SLOT - HOUR
-DUE = SLOT + 15 * MINUTE
-SECOND_SLOT = SLOT + 90 * MINUTE
-SALE = SLOT + 145 * MINUTE
+CHANGE = SLOT + 30 * MINUTE
+DUE = CHANGE + 15 * MINUTE
+SALE = CHANGE + 145 * MINUTE
 PLAN = SALE + 3 * HOUR
-NOON = SLOT + 2 * HOUR
+NOON = CHANGE + 2 * HOUR
 ALICE = "alice@example.com"
 BOB = "bob@example.com"
 CAROL = "carol@example.com"
@@ -61,7 +61,6 @@ class Morning:
         self,
         at: datetime,
         *,
-        times: tuple[str, ...] = ("09:00",),
         addresses: tuple[str, ...] = (ALICE,),
         enabled: bool = True,
         language: str = "en",
@@ -71,7 +70,6 @@ class Morning:
         self.schedule = mail_schedule(
             self.system,
             at,
-            times=times,
             addresses=addresses,
             enabled=enabled,
             language=language,
@@ -123,22 +121,20 @@ class Morning:
             row.payloads["15"] = quarter
         return stored_again(row)
 
-    def regular(self, at: datetime = NINE) -> Delivery:
+    def regular(self, at: datetime = SLOT) -> Delivery:
         self.at(at)
         ids = enqueue_due(at)
         return Delivery.objects.get(pk__in=ids, schedule=self.schedule, scheduled_for=at)
 
-    def sent(self, at: datetime = NINE) -> Delivery:
+    def sent(self, at: datetime = SLOT) -> Delivery:
         row = self.regular(at)
         assert process_notification(row.pk, at)
         row.refresh_from_db()
         assert row.status == "sent"
         return row
 
-    def change(self, *, at: datetime = SLOT, second: bool = False) -> Delivery:
-        if second:
-            self.configure(NOW, times=("09:00", "11:30"))
-        self.publish(NINE - HOUR)
+    def change(self, *, at: datetime = CHANGE) -> Delivery:
+        self.publish(SLOT - HOUR)
         first = self.sent()
         self.publish(at, 45)
         row = self.update(at)
@@ -157,6 +153,7 @@ class Morning:
         previous: PlantIncident | None = None,
         effect: str = "plant_stopped",
         title: str = "Private breaker",
+        since: date = TODAY,
     ) -> PlantIncident:
         self.at(at)
         return save_incident(
@@ -167,7 +164,7 @@ class Morning:
             kind="grid",
             title=title,
             notes="Private notes",
-            starts_at=local_day_bounds(TODAY, "Europe/Istanbul")[0],
+            starts_at=local_day_bounds(since, "Europe/Istanbul")[0],
             ends_at=None,
             effect=effect,
             stations_out=[],
@@ -193,7 +190,6 @@ def mail_schedule(
     system: System,
     at: datetime,
     *,
-    times: tuple[str, ...] = ("09:00",),
     addresses: tuple[str, ...] = (ALICE,),
     enabled: bool = True,
     language: str = "en",
@@ -207,7 +203,6 @@ def mail_schedule(
         language=language,
         now=at,
         recipients=list(addresses),
-        times=list(times),
         hide_recipients=not visible,
         address_roles=tuple(
             AddressChoice(
@@ -245,6 +240,7 @@ def mail_plant(monkeypatch: pytest.MonkeyPatch, *, small: bool = False, label: s
     facts = enroll(
         system, plant, monkeypatch, at=NOW, rows=(Row(1, HISTORY_FROM, capacity, capacity, 28),)
     )
+    finished_morning(plant)
     return Morning(system, facts, mail_schedule(system, NOW), monkeypatch)
 
 

@@ -207,7 +207,6 @@ CUSTOMER_FIELDS = {
     "current",
     "current_configuration",
     "currency",
-    "daily_reminder_limit",
     "damping_pct",
     "data_status",
     "date",
@@ -375,7 +374,6 @@ CUSTOMER_FIELDS = {
     "mfa_required",
     "missing_count",
     "mode",
-    "morning_update",
     "mounting_type",
     "mwh",
     "name",
@@ -484,6 +482,7 @@ CUSTOMER_FIELDS = {
     "seller_fee_currency",
     "seller_fee_per_mwh",
     "seller_other",
+    "send_time",
     "sent_at",
     "session_tag",
     "severity",
@@ -513,7 +512,6 @@ CUSTOMER_FIELDS = {
     "target_date",
     "tariff_time_structure",
     "tenant_id",
-    "times",
     "timezone",
     "title",
     "today",
@@ -1063,7 +1061,8 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                 if route.endswith("/refused.xlsx"):
                     sheet = load_workbook(BytesIO(response.content)).worksheets[0]
                     cells = [str(value) for row in sheet.values for value in row]
-                    assert "formula_cell" in cells
+                    assert sheet.max_row > 1
+                    assert "formula_cell" not in cells
                     content = "\n".join([sheet.title, *cells])
                     keys, strings = set(cells), {content}
                 elif route == COMPARISON_EXPORT_ROUTE:

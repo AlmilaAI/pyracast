@@ -27,4 +27,4 @@ and what becomes of a stop `src/pyracast/incidents/stop_decisions.py`. Partial l
   forecast. Later readings move or withdraw it until a person answers; an answered one stays as asked, and
   hours after the record may be asked about. A refusal holds until production returns.
 - Detection of partial losses opens no card on hours that this rule asked about or explained.
-- One regular email of the day asks about a plant that stood until yesterday's dusk; an update never does.
+- The one regular email of the day asks about a plant that stood until yesterday's dusk; an update never does.

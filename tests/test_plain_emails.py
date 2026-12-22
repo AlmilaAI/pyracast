@@ -515,7 +515,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             title="Morning breaker maintenance",
             notes="",
             starts_at=today_start + timedelta(hours=9),
-            ends_at=today_start + timedelta(hours=9, minutes=30),
+            ends_at=today_start + timedelta(hours=9, minutes=15),
             effect="plant_stopped",
             stations_out=[],
             available_dc_mw=None,
@@ -806,7 +806,6 @@ def test_workspace_event_mails_drop_redundant_text_and_guide_approval_when_email
         language=language,
         enabled=True,
         recipients=["reader@example.com"],
-        times=["08:00"],
         now=NOW,
     )
     approved_with_email = compose_event_mail(approved_intent)
@@ -928,7 +927,6 @@ def test_shortened_footer_and_due_line(language: str) -> None:
         language=language,
         enabled=True,
         recipients=["reader@example.com"],
-        times=["08:00"],
         now=NOW,
     )
     delivery = NotificationDelivery(

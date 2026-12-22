@@ -16,7 +16,14 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
 from tests.support.domain import System
-from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
+from tests.support.method_email import (
+    MORNING,
+    TODAY,
+    TOMORROW,
+    UPDATE_LEAD,
+    finished_morning,
+    issue,
+)
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -136,13 +143,10 @@ def test_failed_and_free_issues_leave_method_days_missing(
         assert not mail.outbox[0].attachments
 
 
-@pytest.mark.parametrize("edition_index", [0, 1])
 def test_email_shows_both_days_from_the_latest_update(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    edition_index: int,
 ) -> None:
-    system, _, delivery, facts = method_email
-    selected = morning_sends(system, delivery)[edition_index]
+    _, _, selected, facts = method_email
     update = MORNING
     today = issue(facts, TODAY, update - timedelta(days=1), 55)
     tomorrow = issue(facts, TOMORROW, update, 75, delay=timedelta(minutes=2))
@@ -220,8 +224,7 @@ def test_email_marks_an_earlier_issue_as_saved(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     earlier: timedelta,
 ) -> None:
-    system, _, delivery, facts = method_email
-    morning_sends(system, delivery)
+    _, _, delivery, facts = method_email
     selected = issue(facts, TOMORROW, SLOT - UPDATE_LEAD - earlier, 75)
     delivered = process_notification(delivery.pk, SLOT)
     assert delivered
@@ -262,8 +265,7 @@ def test_email_keeps_the_morning_current_when_provider_updates_are_disabled(
 def test_email_shows_the_figure_and_names_the_missing_day(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts], missing: date
 ) -> None:
-    system, _, delivery, facts = method_email
-    morning_sends(system, delivery)
+    _, _, delivery, facts = method_email
     present = TOMORROW if missing == TODAY else TODAY
     update = MORNING - (timedelta(days=1) if present == TODAY else timedelta())
     selected = issue(facts, present, update, 75)
@@ -381,8 +383,8 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     )
     assert compose(delivery, SLOT).context["open_losses"] == []
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    count_stations(plant, system.admin, SLOT - timedelta(hours=2))
-    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
+    count_stations(plant, system.admin, SLOT - timedelta(hours=17))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     records = [
         save_incident(
             *scope,
@@ -442,7 +444,6 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             for secret in ("Private inverter", "Private note", "station 17", "Elsewhere", "token=")
         )
     assert link not in unavailable_text(delivery)[1]
-    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=1))
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=16))
     for record in records:
         finish_incident(
@@ -495,6 +496,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     )
     closed = records[0].revisions.get(revision=2)
     clean = closed.snapshot
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     active_panel = save_incident(
         *scope,
         kind="grid",
@@ -517,6 +519,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
         stations_out=[4],
         available_dc_mw=None,
     )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=16))
     # Zero capacity lookup when loading open-loss prompts.
     from pyracast.incidents.open_losses import open_loss_prompts_known_at
 
@@ -1063,6 +1066,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
 
     # Deliver via real queue to mixed To/Cc/Bcc external + internal recipients: one body, one send.
     day_offset = (dec_14 - TODAY).days
+    finished_morning(plant, send_at)
     asked_delivery = queue_forecast_slot(schedule, day_offset)
     assert process_notification(asked_delivery.pk, send_at)
     assert len(mail.outbox) == 1
@@ -1313,13 +1317,13 @@ def test_loss_recorded_after_morning_issue_follows_decision_while_assumes_follow
         earliest_issue_at - timedelta(hours=2),
         (Row(1, HISTORY_FROM, 100, 130.48, 28),),
     )
-    # Morning issues are issued before the loss is recorded, so they assume the whole plant.
+    # Neither issue knows the loss, so both assume the whole plant.
     _pin_issue_with_losses(issue(facts, TODAY, earliest_issue_at, 55), zone, keep_inputs=True)
     _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone, keep_inputs=True)
 
-    # Loss is recorded after the morning issue (08:40) and before the 10:00 mail.
+    # The loss is recorded the evening before; the stored morning issue does not know it.
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     late_loss = save_incident(
         *scope,
         kind="inverter",
@@ -1389,7 +1393,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
     before_answer = local_day_bounds(day_d, zone)[0] + timedelta(hours=8, minutes=58)
     answered_at = local_day_bounds(day_d, zone)[0] + timedelta(hours=8, minutes=59)
     composed_at = local_day_bounds(day_d, zone)[0] + timedelta(hours=9, minutes=0)
-    monkeypatch.setattr(timezone, "now", lambda: before_answer - timedelta(hours=1))
+    monkeypatch.setattr(timezone, "now", lambda: before_answer - timedelta(days=1))
     kept_loss = save_incident(
         *scope,
         kind="inverter",
@@ -1481,7 +1485,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
     assert "Since 1 Dec 2026, 1 inverter station out counted. Still so?" in after_body
     assert "122 MWp" not in after_body
 
-    # Loss-state edit breaks the hold immediately.
+    # A loss-state edit ends the hold: the email asks again from the next day.
     monkeypatch.setattr(timezone, "now", lambda: composed_at + timedelta(hours=3))
     save_incident(
         *scope,
@@ -1498,7 +1502,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
     )
     reopened = cast(
         list[dict[str, Any]],
-        compose(delivery, composed_at + timedelta(hours=4)).context["open_losses"],
+        compose(delivery, composed_at + timedelta(days=1)).context["open_losses"],
     )
     assert len(reopened) == 2
     assert kept_loss.pk != answered_loss.pk
@@ -1524,12 +1528,12 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     enrol_capacity(
         plant,
         system.admin,
-        SLOT - timedelta(hours=2),
+        SLOT - timedelta(hours=17),
         (Row(1, HISTORY_FROM, 100, 130.48, 28),),
     )
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     start_day = TODAY - timedelta(days=2)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     # Two station losses with identical count (1) and identical start day to prove multiset removal.
     first_station = save_incident(
         *scope,
@@ -1658,8 +1662,8 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "was given as the expected return" not in str(addition_attempt.body)
 
     # Variant C + Variant D + E1: answer ONE of the two identical station losses, ALSO rename the
-    # workspace, add a second daily slot (would change live edition), and move preparation_deadline
-    # past scheduled_for + PREPARATION_GRACE (would make live due_line non-empty).
+    # workspace, and move preparation_deadline past scheduled_for + PREPARATION_GRACE (would make
+    # live due_line non-empty).
     monkeypatch.setattr(timezone, "now", lambda: retry_add_at + timedelta(minutes=1))
     record_open_loss_answer(
         *scope,
@@ -1670,8 +1674,6 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     )
     system.tenant.name = "Renamed Workspace After Freeze"
     system.tenant.save(update_fields=("name",))
-    delivery.schedule.times = ["10:00", "14:00"]
-    delivery.schedule.save(update_fields=("times",))
     delivery.preparation_deadline = SLOT + timedelta(minutes=30)
     delivery.save(update_fields=("preparation_deadline",))
 
@@ -1685,7 +1687,6 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     sent_html = str(sent.alternatives[0][0])
     assert sent.subject == frozen_subject
     assert f"<title>{frozen_subject}</title>" in sent_html
-    assert "(10:00 edition)" not in sent_html
     assert "Renamed Workspace After Freeze" not in sent.body
     assert "Renamed Workspace After Freeze" not in sent_html
     assert "The workspace administrators choose who receives this email." in sent.body
@@ -1729,7 +1730,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     next_delivery.refresh_from_db()
     assert next_delivery.prepared_message is not None
     assert "110 MWp" in next_delivery.prepared_message["body"]
-    assert "Sent late (due at 10:00)." in next_delivery.prepared_message["body"]
+    assert "Sent late (due at 09:30)." in next_delivery.prepared_message["body"]
     assert "attachment_base64" not in next_delivery.prepared_message
     monkeypatch.setattr(timezone, "now", lambda: next_slot + timedelta(minutes=2))
     finish_incident(
@@ -1743,8 +1744,8 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert isinstance(late_msg, EmailMultiAlternatives)
     assert "110 MWp" not in str(late_msg.body)
     assert "/outages/" not in str(late_msg.body)
-    assert "Sent late (due at 10:00)." in str(late_msg.body)
-    assert "Sent late (due at 10:00)." in str(late_msg.alternatives[0][0])
+    assert "Sent late (due at 09:30)." in str(late_msg.body)
+    assert "Sent late (due at 09:30)." in str(late_msg.alternatives[0][0])
     assert "The forecast for Friday 13 November 2026 could not be prepared." in str(late_msg.body)
 
 

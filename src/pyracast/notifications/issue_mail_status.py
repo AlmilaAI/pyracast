@@ -1,16 +1,15 @@
 from collections.abc import Sequence
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 
 from django.db.models import Q
 
-from pyracast.local_time import local_slot
 from pyracast.plants.models import ImpactMailStatus, WithdrawalIssueImpact
 
 from .eligibility import revision_can_notify
 from .models import NotificationDelivery, PreparedMessageFormat, ReminderSchedule
 from .models import NotificationDeliveryStatus as Status
-from .reminder_slot import published_days, slot_days, upcoming_slot_issues
+from .reminder_slot import published_days, regular_deliveries, slot_days, upcoming_slot_issues
+from .send_window import regular_slot
 
 DAY = timedelta(days=1)
 _DEFINITELY_UNSENT = Q(status__in=(Status.PENDING, Status.RETRY)) | Q(
@@ -32,7 +31,7 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
         or not revision_can_notify(region.pk, region.approved_revision)
     ):
         return False
-    schedule = ReminderSchedule.objects.filter(region=region).first()
+    schedule = ReminderSchedule.objects.filter(region=region).select_related("region").first()
     if not schedule:
         return False
     deliveries = NotificationDelivery.objects.filter(schedule=schedule)
@@ -52,18 +51,16 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
                 return True
     if schedule.enabled:
         for day in (row.target_date - DAY, row.target_date):
-            for clock in schedule.times:
-                slot = local_slot(day, clock, ZoneInfo(region.timezone))
-                if (
-                    not slot
-                    or slot <= now
-                    or slot < max(region.approved_at, schedule.effective_from)
-                    or deliveries.filter(gate="", scheduled_for=slot).exists()
-                ):
-                    continue
-                upcoming = upcoming_slot_issues(row.plant_id, day, slot, now).get(row.target_date)
-                if upcoming and upcoming.issue.pk == row.recorded_issue_id:
-                    return True
+            slot = regular_slot(day, region.timezone)
+            if (
+                slot <= now
+                or slot < max(region.approved_at, schedule.effective_from)
+                or regular_deliveries(schedule, [slot], now)
+            ):
+                continue
+            upcoming = upcoming_slot_issues(row.plant_id, day, slot, now).get(row.target_date)
+            if upcoming and upcoming.issue.pk == row.recorded_issue_id:
+                return True
     return False
 
 

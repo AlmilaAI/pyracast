@@ -75,7 +75,7 @@ from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import System, make_system
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.invariants import stored_again
-from tests.support.method_email import MORNING, TODAY, TOMORROW, issue
+from tests.support.method_email import MORNING, TODAY, TOMORROW, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_issues import (
@@ -113,7 +113,12 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, queue_forecast_slot, save_forecast_schedule
+from tests.support.notifications import (
+    SLOT,
+    delivery_at,
+    queue_forecast_slot,
+    save_forecast_schedule,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -867,7 +872,8 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
 
     day_14 = date(2026, 12, 14)
     day_16 = date(2026, 12, 16)
-    send_at = local_dt(day_16, 10, 0, zone)
+    send_at = local_dt(day_16, 9, 30, zone)
+    finished_morning(plant, send_at)
     issue_14_at = local_dt(date(2026, 12, 13), 8, 40, zone)
     issue_15_at = local_dt(day_14, 8, 40, zone)
     issue_today_at = local_dt(date(2026, 12, 15), 8, 40, zone)
@@ -947,7 +953,7 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
 
     # Before 16 Dec (on 14 Dec), a future expected_return_on changes ZERO mail bytes compared
     # to the same loss with expected_return_on=None.
-    pre_at = local_dt(day_14, 10, 0, zone)
+    pre_at = local_dt(day_14, 9, 30, zone)
     ctx_without_future = compose(pre_delivery, pre_at).context
     msg_without_future = render_message(
         pre_delivery, ctx_without_future, prepared_at=pre_at, stale=False
@@ -957,7 +963,7 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         queued, ctx_still_so_on_16, prepared_at=send_at, stale=False
     )
 
-    # Enter expected_return_on later (14 Dec 09:00, before pre_at = 10:00).
+    # Enter expected_return_on later (14 Dec 09:00, before pre_at = 09:30).
     set_clock(monkeypatch, local_dt(day_14, 9, 0, zone))
     save_incident(
         *scope,
@@ -1268,6 +1274,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
 
     # Rescheduling expected_return_on into the future after a freeze drops the outdated expected
     # prompt without adding still_so (removal-only).
+    set_clock(monkeypatch, SLOT - timedelta(hours=16))
     resched_loss = save_incident(
         *scope,
         kind="panels",
@@ -1280,6 +1287,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
         available_dc_mw=110.0,
         expected_return_on=TODAY,
     )
+    set_clock(monkeypatch, SLOT + timedelta(minutes=5))
     second_delivery = queue_forecast_slot(delivery.schedule, 1)
     second_slot = SLOT + timedelta(minutes=30)
     second_delivery.scheduled_for = second_slot
@@ -1314,7 +1322,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     # same question kind expected_return) drops the obsolete expected-day line on retry, adds no
     # corrected line, and keeps every other frozen byte identical.
     old_due_day = TODAY - timedelta(days=1)
-    set_clock(monkeypatch, second_slot + timedelta(minutes=10))
+    set_clock(monkeypatch, SLOT - timedelta(hours=16))
     corrected_loss = save_incident(
         *scope,
         kind="panels",
@@ -1328,14 +1336,8 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
         expected_return_on=old_due_day,
     )
     third_slot = SLOT + timedelta(minutes=50)
-    third_clock = third_slot.astimezone(ZoneInfo(zone)).strftime("%H:%M")
-    delivery.schedule.times = [*delivery.schedule.times, third_clock]
-    delivery.schedule.save(update_fields=("times",))
-    third_delivery = queue_forecast_slot(delivery.schedule, 3)
-    third_delivery.scheduled_for = third_slot
-    third_delivery.available_at = third_slot
-    third_delivery.preparation_deadline = third_slot + timedelta(minutes=15)
-    third_delivery.save(update_fields=("scheduled_for", "available_at", "preparation_deadline"))
+    set_clock(monkeypatch, third_slot)
+    third_delivery = delivery_at(delivery.schedule, third_slot)
     prepare_delivery(third_delivery, third_slot + timedelta(minutes=1))
     third_delivery.refresh_from_db()
     frozen_third = copy.deepcopy(third_delivery.prepared_message)

@@ -70,7 +70,6 @@ def test_a_delivery_in_preparation_holds_back_no_other_workspace(
                     expected_member_set=member_set(other.tenant.pk),
                     enabled=True,
                     recipients=["second@example.com"],
-                    times=["10:00"],
                     language="en",
                     now=NOW,
                 )
@@ -116,7 +115,6 @@ def test_a_schedule_disabled_before_its_slot_is_locked_creates_no_delivery(
             expected_member_set=member_set(system.tenant.pk),
             enabled=False,
             recipients=[],
-            times=["10:00"],
             language="en",
             now=SLOT,
         )

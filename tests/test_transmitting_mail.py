@@ -246,7 +246,6 @@ def switch_the_reminder_off(delivery: NotificationDelivery) -> None:
         language="en",
         enabled=False,
         recipients=[REMINDER_ADDRESS],
-        times=["10:00"],
         now=SLOT,
     )
 

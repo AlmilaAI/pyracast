@@ -1,6 +1,5 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
 from threading import Barrier
 from typing import Any
 
@@ -23,7 +22,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import trash_region
 from tests.support.domain import NOW, System, make_system
-from tests.support.notifications import member_bound, member_set, schedule_addresses, store
+from tests.support.notifications import SLOT, member_bound, member_set, schedule_addresses, store
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -63,7 +62,6 @@ def submission(**changes: Any) -> dict[str, Any]:
         "include_workspace_members": False,
         "language": "en",
         "recipients": ["ops@example.com"],
-        "times": ["17:00"],
         "expected_revision": 0,
     } | changes
 
@@ -96,7 +94,7 @@ def test_a_viewer_reads_recipient_counts_but_no_addresses() -> None:
     system = approved()
     viewer = viewer_of(system)
     save(system, include_workspace_members=True)
-    enqueue_due(NOW + timedelta(hours=1))
+    enqueue_due(SLOT)
 
     body = client_for(viewer).get(url(system)).json()
 
@@ -114,7 +112,7 @@ def test_the_administrator_reads_the_addresses() -> None:
     system = approved()
     viewer_of(system)
     save(system, include_workspace_members=True)
-    enqueue_due(NOW + timedelta(hours=1))
+    enqueue_due(SLOT)
 
     body = client_for(system.member).get(url(system)).json()
 
@@ -162,7 +160,7 @@ def test_the_administrator_reads_the_addresses() -> None:
             {"recipients": [f"r{index}@example.com" for index in range(101)]},
             "recipients",
         ),
-        ({"times": [f"{hour:02d}:00" for hour in range(11)]}, "times"),
+        ({"times": ["10:00"]}, ""),
         ({"surprise": True}, ""),
     ],
 )
@@ -203,8 +201,6 @@ def test_the_workspace_member_choice_is_required() -> None:
 @pytest.mark.parametrize(
     ("changes", "code", "field"),
     [
-        ({"times": []}, "reminder_time_required", "times"),
-        ({"times": ["17:00", "17:00"]}, "duplicate_reminder_times", "times"),
         (
             {"recipients": ["Ops@example.com", "ops@example.com"]},
             "duplicate_recipients",

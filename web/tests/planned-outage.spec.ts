@@ -87,6 +87,25 @@ test("an administrator plans two intervals of tomorrow and sees them in plant ti
     });
 });
 
+test("a plan whose end passed while its form was open is not saved as an outage", async ({
+    page,
+}) => {
+    await signIn(page);
+    const server = await serveOutageWrites(page, answers());
+    await openPlant(page, "Outages");
+    await planOutage(page);
+    await times(page, "Start").fill("2026-11-10T15:00");
+    await expect(times(page, "End")).toHaveValue("2026-11-10T16:00");
+    await page.clock.setFixedTime(new Date("2026-11-10T13:05:00Z"));
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "This end has already passed." }),
+    ).toBeVisible();
+    expect(server.writes).toEqual([]);
+});
+
 test("a planned outage is changed and cancelled in one step each", async ({
     page,
 }) => {

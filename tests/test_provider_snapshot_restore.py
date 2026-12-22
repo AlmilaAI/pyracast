@@ -37,8 +37,6 @@ from pyracast.forecasts.projections import prepare_daily_payloads
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.snapshot_restore import RestoreSummary, restore_provider_snapshots
 from pyracast.forecasts.sources import snapshot_data
-from pyracast.notifications import scheduler as notification_scheduler
-from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import ForecastIssuance
@@ -47,7 +45,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, plant_today
 from tests.support.invariants import archived_rows, rewritten_archive_rows
-from tests.support.notifications import member_set, prepare_without_wait
+from tests.support.notifications import delivery_at, member_set, prepare_without_wait
 from tests.support.provider_snapshot_restore import (
     OTHER_SITE,
     SEPARATOR,
@@ -328,7 +326,7 @@ def test_a_reminder_at_approval_does_not_wait_for_a_collection_after_a_restore(
 ) -> None:
     system = restore_system(monkeypatch)
     restore(system, collections_before_reset(system).content)
-    configure_reminders(
+    schedule = configure_reminders(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -336,15 +334,12 @@ def test_a_reminder_at_approval_does_not_wait_for_a_collection_after_a_restore(
         language="en",
         enabled=True,
         recipients=["owner@example.com"],
-        times=["16:00"],
         now=NOW - timedelta(days=7),
     )
-    notification_scheduler.enqueue_due(NOW + timedelta(seconds=30))
-    delivery = NotificationDelivery.objects.get(
-        schedule__region=system.region, scheduled_for=local(date(2026, 11, 9), 16)
-    )
     system.region.refresh_from_db()
-    assert delivery.scheduled_for == system.region.approved_at
+    assert system.region.approved_at is not None
+    schedule.region = system.region
+    delivery = delivery_at(schedule, system.region.approved_at)
     assert delivery.preparation_deadline > NOW + timedelta(minutes=1)
 
     prepare_without_wait(delivery, NOW + timedelta(minutes=1))

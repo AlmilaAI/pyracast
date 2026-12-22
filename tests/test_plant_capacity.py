@@ -1128,6 +1128,14 @@ def test_customer_capacity_lower_station_count_clears_disagreeing_station_ac_to_
     ]
 
 
+def test_a_row_on_the_last_day_a_date_can_hold_is_refused(capacity_site: CapacitySite) -> None:
+    [first, *_] = capacity_rows(current_capacity(capacity_site.plant.pk))
+    last = replace(first, entry=9, first_day=date.max, dc_capacity_mw=first.dc_capacity_mw + 1)
+    with pytest.raises(DomainError) as refused:
+        check_rows((first, last), TODAY, EARLIEST)
+    assert refused.value.field == "first_day"
+
+
 def test_save_capacity_resyncs_stations_when_arrays_are_supplied_and_check_rows_uses_stations_field(
     capacity_site: CapacitySite,
 ) -> None:

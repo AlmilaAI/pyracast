@@ -105,7 +105,6 @@ def put_body(system: System, changes: dict[str, Any]) -> dict[str, Any]:
         "include_workspace_members": True,
         "language": "en",
         "recipients": ["boss@example.com", "outside@example.com"],
-        "times": ["10:00"],
         "expected_revision": revision(system),
     } | changes
 
@@ -493,7 +492,6 @@ def save_naming(system: System, user: User) -> Callable[[], str]:
         "enabled": True,
         "recipients": [],
         "include_workspace_members": True,
-        "times": ["10:00"],
         "language": "en",
         "now": NOW,
         "hide_recipients": False,
@@ -555,7 +553,6 @@ def test_a_save_racing_a_member_deletion_ends_without_the_members_choice(
             enabled=True,
             recipients=[],
             include_workspace_members=True,
-            times=["10:00"],
             language="en",
             now=NOW,
         ),
@@ -595,7 +592,6 @@ def test_settings_and_confirmation_each_read_one_committed_recipient_list(
         "enabled": True,
         "recipients": ["bob@example.com"],
         "include_workspace_members": True,
-        "times": ["10:00"],
         "language": "en",
         "now": NOW,
         "hide_recipients": False,
@@ -653,7 +649,6 @@ def test_a_get_answers_the_state_its_membership_check_read() -> None:
                 enabled=True,
                 recipients=["boss@example.com", "unknown@example.com"],
                 include_workspace_members=True,
-                times=["10:00"],
                 language="en",
                 now=NOW,
             )

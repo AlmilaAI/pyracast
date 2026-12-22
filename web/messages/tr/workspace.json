@@ -323,7 +323,6 @@
         "siteUnavailable": "Bu santral kullanılamıyor."
     },
     "Reminders": {
-        "addTime": "Saat ekle",
         "emailRecipients": "Alıcılar",
         "emailLanguage": "E-posta dili",
         "addAddress": "Adres ekle",
@@ -333,11 +332,7 @@
         "enableForecastEmailsForThisPlant": "Bu santral için tahmin e-postası gönder",
         "recentDeliveries": "Tahmin e-postası geçmişi",
         "noDeliveriesYet": "Henüz tahmin e-postası yok.",
-        "sendsForecastMadeYesterday": "Dün hazırlanan tahmin gönderilir",
-        "deliveryTimes": "Gönderim saatleri",
-        "deliveryTime": "Gönderim saati {index, number}",
-        "removeDeliveryTime": "Gönderim saatini kaldır: {index, number}",
-        "dailyLimit": "Günde en fazla {limit, number} gönderim.",
+        "sendTime": "Her gün {time}'da; tahmin değişirse yeniden.",
         "recipientLimitExceeded": "Gönderim duraklatıldı: alıcı sayısı {limit, number} sınırını aşıyor. Adres kaldırın veya Tüm üyeler seçeneğini kapatın.",
         "chooseAtMost": "En fazla {limit, number} alıcı seçin.",
         "emailAddress": "E-posta adresi {index, number}",
@@ -478,6 +473,7 @@
         "addPeriod": "Başka saat ekle",
         "removePeriod": "Kaldır",
         "startLine": "Başlangıç: {time}",
+        "planEndPassed": "Bu bitiş saati geçti. Daha sonraki bir bitiş saati seçin.",
         "plannedFullOutage": "Planlı tam kesinti",
         "cancelPlan": "Planlı kesintiyi iptal et",
         "proposePlanCancel": "İptalini öner"

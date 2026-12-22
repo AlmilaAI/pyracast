@@ -18,18 +18,12 @@
     font-weight: 600;
 }
 .summary dd,
-.summary ul,
 .deliveries details {
     margin: 0;
 }
-.summary ul,
 .deliveries {
     padding: 0;
     list-style: none;
-}
-.summary ul {
-    display: grid;
-    gap: var(--space-2);
 }
 .stateRow {
     margin-bottom: var(--space-3);

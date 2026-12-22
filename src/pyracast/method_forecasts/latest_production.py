@@ -54,6 +54,7 @@ type _MeterScopeKey = tuple[
     int | None,
     tuple[int, ...] | None,
     tuple[int, ...] | None,
+    int,
     str,
     str,
 ]
@@ -154,6 +155,7 @@ def _meter_hours_in_window(
         call.meter_evidence_id_cutoff,
         tuple(call.meter_withdrawal_ids) if call.meter_withdrawal_ids is not None else None,
         tuple(meter_revision_ids) if meter_revision_ids is not None else None,
+        call.site.capacity.pk,
         call.meter_policy.value,
         call.measurement_selection_policy,
     )
@@ -177,6 +179,7 @@ def _meter_hours_in_window(
             evidence_id_cutoff=call.meter_evidence_id_cutoff,
             meter_withdrawal_ids=call.meter_withdrawal_ids,
             incident_revision_ids=meter_revision_ids,
+            capacity=call.site.capacity,
             meter_policy=call.meter_policy,
             policy=call.measurement_selection_policy,
         )

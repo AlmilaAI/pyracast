@@ -11,7 +11,6 @@ from django.db.models import Max
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.forecasts.models import RestoreHold
-from pyracast.local_time import local_slot
 from pyracast.notifications.eligibility import region_can_notify, revision_can_notify
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -21,7 +20,8 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import recipient_limit, recipient_refusal
 from pyracast.notifications.recipients import effective_recipients, freeze_recipients
-from pyracast.notifications.send_window import PREPARATION_GRACE, slot_closed
+from pyracast.notifications.reminder_slot import regular_deliveries
+from pyracast.notifications.send_window import PREPARATION_GRACE, regular_slot, slot_closed
 from pyracast.notifications.update_schedule import enqueue_updates
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
@@ -68,22 +68,27 @@ def slot_recipients(schedule: ReminderSchedule, limit: int) -> tuple[list[str], 
     return recipients, recipient_refusal(recipients, limit)
 
 
-def due_slots(schedule: ReminderSchedule, now: datetime) -> list[tuple[str, datetime]]:
-    """The schedule's slots of local yesterday and today up to now, as (clock, instant)."""
+def due_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:
+    """The schedule's slots of local yesterday and today up to now."""
     region = schedule.region
     revision = region.approved_revision
     approved_at = region.approved_at
     if revision is None or approved_at is None or not region_can_notify(region, revision):
         return []
-    zone = ZoneInfo(region.timezone)
-    today = now.astimezone(zone).date()
+    today = now.astimezone(ZoneInfo(region.timezone)).date()
+    opens = max(schedule.effective_from, approved_at)
     return [
-        (clock, slot)
+        slot
         for day in (today - timedelta(days=1), today)
-        for clock in schedule.times
-        if (slot := local_slot(day, clock, zone)) is not None
-        and max(schedule.effective_from, approved_at) <= slot <= now
+        if opens <= (slot := regular_slot(day, region.timezone)) <= now
     ]
+
+
+def missing_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:
+    """The due slots whose local day no regular email answers yet."""
+    slots = due_slots(schedule, now)
+    answered = regular_deliveries(schedule, slots, now) if slots else {}
+    return [slot for slot in slots if slot not in answered]
 
 
 def _enqueue_schedule(
@@ -93,16 +98,10 @@ def _enqueue_schedule(
     revision = schedule.region.approved_revision
     if not slots or revision is None:
         return []
-    existing = dict(
-        NotificationDelivery.objects.filter(
-            schedule=schedule, gate="", scheduled_for__in=[slot for _, slot in slots]
-        ).values_list("scheduled_for", "pk")
-    )
+    existing = regular_deliveries(schedule, slots, now)
     ids: list[int] = []
-    for clock, slot in slots:
-        delivery_id = existing.get(slot) or _create_slot(
-            schedule, revision, clock, slot, now, cutoff
-        )
+    for slot in slots:
+        delivery_id = existing.get(slot) or _create_slot(schedule, revision, slot, now, cutoff)
         if delivery_id is not None:
             ids.append(delivery_id)
     return ids
@@ -111,7 +110,6 @@ def _enqueue_schedule(
 def _create_slot(
     schedule: ReminderSchedule,
     revision: int,
-    clock: str,
     slot: datetime,
     now: datetime,
     cutoff: datetime | None = None,
@@ -129,19 +127,13 @@ def _create_slot(
             or region.approved_at > slot
             or not current.enabled
             or current.effective_from > slot
-            or clock not in current.times
         ):
             return None
-        existing: int | None = (
-            NotificationDelivery.objects.filter(schedule=current, gate="", scheduled_for=slot)
-            .values_list("pk", flat=True)
-            .first()
-        )
-        if existing is not None:
-            return existing
+        current.region = region
+        if existing := regular_deliveries(current, [slot], now):
+            return existing[slot]
         if cutoff is not None and slot <= cutoff:
             return _record_restored(current, revision, slot, now)
-        current.region = region
         recipients, reason = slot_recipients(current, limit)
         closed = slot_closed(slot, region.timezone, now)
         if reason:

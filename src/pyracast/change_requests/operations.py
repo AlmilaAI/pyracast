@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal
@@ -265,7 +265,7 @@ def submit_incident(
         ends_at=ends_at,
     )
     if not confirm_large_update:
-        impact = incident_impact_for_write(plant, (prepared,), timezone.now())
+        impact = incident_impact_for_write(plant, prepared, timezone.now())
         if impact.changed_days > LARGE_UPDATE_CONFIRMATION_THRESHOLD:
             raise ConflictError(
                 ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED,
@@ -349,10 +349,10 @@ def approve_request(
     else:
         change = request.incident_change
 
-        def record_receipt(locked_plant: Plant, rows: Sequence[PlantIncident]) -> None:
+        def record_receipt(locked_plant: Plant, row: PlantIncident) -> None:
             if on_forecast_update is not None:
                 on_forecast_update(
-                    incident_impact_for_write(locked_plant, rows, timezone.now()).receipt()
+                    incident_impact_for_write(locked_plant, row, timezone.now()).receipt()
                 )
 
         if change.action in INCIDENT_EDITS:

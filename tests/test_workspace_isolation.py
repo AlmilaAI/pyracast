@@ -1329,8 +1329,8 @@ def _run_history(
     # Finish the replacement before issuance so both histories pin the same committed attempts.
     warm_tick = (1,) if history in ("warm", "former") else ()
     replacement = (54,) if publications is not None else ()
-    for index in (0, *warm_tick, *range(2, 15), 35, *replacement, 55, 65, 75, 76, 77, 2880):
-        if dedicated and index not in {0, 2, 3, 4, 5, 6, 35, 55, 65, 75, 77, 2880}:
+    for index in (0, *warm_tick, *range(2, 15), 35, *replacement, 55, 65, 75, 76, 77, 105, 2880):
+        if dedicated and index not in {0, 2, 3, 4, 5, 6, 35, 55, 65, 75, 77, 105, 2880}:
             continue
         at = start + timedelta(minutes=index)
         assert at >= clock.now
@@ -2082,7 +2082,7 @@ def _forecast_message(a: Applicant, canonical: Comparison) -> dict[str, Any]:
     issues = MethodIssue.objects.filter(plant=a.plant, status="issued", mode="paid", origin="live")
     assert issues.exists(), list(MethodIssue.objects.values("status", "diagnostics"))
     delivery = NotificationDelivery.objects.get(
-        schedule__region_id=a.plant.region_id, scheduled_for=MORNING + timedelta(minutes=20)
+        schedule__region_id=a.plant.region_id, scheduled_for=MORNING + timedelta(minutes=50)
     )
     assert delivery.status == "sent"
     assert delivery.prepared_message
@@ -3527,7 +3527,7 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         assert reconcile_production()
         archived_realtime(a.plant, clock.now, 71)
         drain(clock)
-        for instant in (MORNING, MORNING + timedelta(minutes=20), clock.now + timedelta(days=2)):
+        for instant in (MORNING, MORNING + timedelta(minutes=50), clock.now + timedelta(days=2)):
             clock.advance(instant - clock.now)
             drain(clock)
         _creation_step(100)

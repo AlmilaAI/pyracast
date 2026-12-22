@@ -115,7 +115,6 @@ def test_a_member_configures_plants_production_and_forecast_mail(
         "forecast-one@example.test",
         "forecast-two@example.test",
     ]
-    assert reminder.times == ["10:00"]
 
 
 def test_a_customer_opens_workspaces_in_en_and_tr(web_gateway: Gateway) -> None:

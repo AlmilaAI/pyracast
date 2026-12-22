@@ -19,6 +19,7 @@ from pyracast.incidents.candidates import (
 )
 from pyracast.incidents.detection_state import DetectionDataStatus, detection_status
 from pyracast.incidents.models import OutageCandidate, OutagePriority, OutageReviewStatus
+from pyracast.method_forecasts.forecast_update_impact import created_incidents_impact
 from pyracast.plants.api import ScopedView
 from pyracast.plants.models import Plant
 
@@ -153,7 +154,11 @@ class OutageCandidateConfirmView(CandidateReviewView):
         data.is_valid(raise_exception=True)
         values = dict(data.validated_data)
         revision = values.pop("expected_revision")
-        check = impact_checker(confirm_large_update=values.pop("confirm_large_update"), holder=[])
+        check = impact_checker(
+            created_incidents_impact,
+            confirm_large_update=values.pop("confirm_large_update"),
+            holder=[],
+        )
         return self.apply(kwargs["candidate_id"], revision, ConfirmCandidate(values, check))
 
 

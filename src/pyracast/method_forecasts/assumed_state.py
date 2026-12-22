@@ -3,21 +3,18 @@ from datetime import date
 from zoneinfo import ZoneInfo
 
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
-from pyracast.incidents.capacity_in_service import (
+from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+from pyracast.incidents.capacity_timeline import (
     DAY,
+    CapacityTimeline,
     PartialOutage,
-    change_days,
-    covers,
-    dated_facts_in_service,
-    dc_in_service_on,
-    partial_outages,
-    stations_out_on,
+    capacity_timeline,
 )
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import OutageEffect
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.inputs import pinned_ids, pins_reads
-from pyracast.plants.capacity import Row, covering, local_day
+from pyracast.plants.capacity import local_day
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_source
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
@@ -53,24 +50,21 @@ def _partial(plant_id: int, ids: list[int]) -> tuple[PartialOutage, ...]:
     return partial_outages(outages)
 
 
-def _uninterrupted_state(
-    rows: tuple[Row, ...], losses: tuple[PartialOutage, ...], zone: str, start: date, target: date
-) -> AssumedState:
+def _uninterrupted_state(timeline: CapacityTimeline, start: date, target: date) -> AssumedState:
     def on(day: date) -> AssumedState:
-        row = covering(rows, day)
-        out = stations_out_on(day, losses, zone)
+        capacity = timeline.on(day)
+        row, out = capacity.row, capacity.stations_out
         count = row.inverter_station_count
-        panels = dc_in_service_on(day, row, losses, zone)
         return AssumedState(
             None if count is None else count - len(out),
             count,
-            panels,
-            not out and panels == row.dc_capacity_mw,
+            capacity.dc_mw,
+            not out and capacity.dc_mw == row.dc_capacity_mw,
         )
 
     state = on(target)
     since = target
-    for day in reversed(change_days(rows, losses, zone)):
+    for day in reversed(timeline.change_days()):
         if not start < day <= target:
             continue
         if on(day) != state:
@@ -79,7 +73,7 @@ def _uninterrupted_state(
     if on(start) != state:
         return replace(state, since=since)
     # History can begin partway through an unchanged run.
-    if start > rows[0].first_day and on(start - DAY) == state:
+    if start > timeline.periods[0].capacity.day and on(start - DAY) == state:
         return state
     return replace(state, since=start)
 
@@ -115,14 +109,15 @@ def assumed_state_for_issue(
         facts = dated_facts_in_service(rows, losses, zone, configuration.measurement_basis)
         if facts_digest(facts) != stored["facts_sha256"]:
             raise ValueError("Recorded capacity in service does not match the forecast.")
-        state = _uninterrupted_state(rows, losses, zone, start, issue.target_date)
+        timeline = capacity_timeline(rows, losses, zone)
+        state = _uninterrupted_state(timeline, start, issue.target_date)
         if (
             not state.whole_plant
             and state.since
             and any(
                 local_day(loss.starts_at, zone) != state.since
-                for loss in losses
-                if loss.ends_at is None and covers(loss, issue.target_date, zone)
+                for loss in timeline.on(issue.target_date).losses
+                if loss.back_at is None
             )
         ):
             return replace(state, since=None)

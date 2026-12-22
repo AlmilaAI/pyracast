@@ -75,4 +75,4 @@ def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
             reminder_footer(),
         )
     )
-    return no_forecast_subject(identity, tomorrow, edition(delivery)), body
+    return no_forecast_subject(identity, tomorrow), body

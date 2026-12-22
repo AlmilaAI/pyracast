@@ -90,7 +90,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 FORECAST_DAY = MORNING.date()
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
-REMINDER_SLOT = MORNING.replace(hour=6, minute=0)
+REMINDER_SLOT = MORNING.replace(hour=6, minute=30)
 MORNING_TICK = MORNING + timedelta(seconds=5)
 REMINDER_TICK = REMINDER_SLOT + timedelta(seconds=5)
 OUTAGE_TICK = MORNING.replace(hour=21, minute=5)
@@ -128,7 +128,6 @@ def _enable_forecast_reminder(member: User, plant: Plant, at: datetime) -> None:
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],
-        times=["09:00"],
         now=at,
     )
 
@@ -229,7 +228,6 @@ def test_a_queued_forecast_email_for_a_slot_before_approval_is_skipped(
     schedule = ReminderSchedule.objects.create(
         region=site_free.region,
         enabled=True,
-        times=["12:00"],
         effective_from=APPROVED_AT,
         include_workspace_members=True,
     )

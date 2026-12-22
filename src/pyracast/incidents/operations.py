@@ -19,11 +19,14 @@ from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.incidents.capacity_in_service import (
+    WHOLE_HOUR,
     DetectionInputs,
-    PartialOutage,
     check_partial_outages,
+    check_whole_days,
+    is_whole_plant_hour,
     merged_spans,
 )
+from pyracast.incidents.capacity_timeline import PartialOutage
 from pyracast.incidents.detection_debt import outage_records_changed, wake_unverified_scan
 from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
@@ -129,11 +132,13 @@ def _check_partial(plant: Plant, row: PlantIncident) -> None:
     """Under the plant lock every capacity save and outage write meets the same records."""
     if row.effect not in PARTIAL_EFFECTS:
         return
+    written, zone = partial_outage(row), plant.region.timezone
+    check_whole_days(written, zone)
     check_partial_outages(
         capacity_rows(current_capacity(plant.pk)),
-        partial_outage(row),
+        written,
         live_partial_outages(plant.pk, excluding=row.pk),
-        plant.region.timezone,
+        zone,
         units=plant_display_units(plant),
     )
 
@@ -246,9 +251,8 @@ def _validate_period(values: Mapping[str, Any], now: datetime, zone: ZoneInfo) -
 
 
 def _validate_planned_time(field: str, moment: datetime, now: datetime, zone: ZoneInfo) -> None:
-    local = moment.astimezone(zone)
-    if (local.minute, local.second, local.microsecond) != (0, 0, 0):
-        raise DomainError(ErrorCode.INVALID_REQUEST, _("Choose a whole hour."), field=field)
+    if not is_whole_plant_hour(moment, zone.key):
+        raise DomainError(ErrorCode.INVALID_REQUEST, WHOLE_HOUR, field=field)
     last_day = now.astimezone(zone).date() + timedelta(days=PLANNING_DAYS)
     if moment > local_day_bounds(last_day, zone.key)[1]:
         raise DomainError(
@@ -471,8 +475,7 @@ def prepare_incident(
     return row
 
 
-# Receives every record of one write before the first of them is stored.
-type ImpactCheck = Callable[[Plant, Sequence[PlantIncident]], None]
+type ImpactCheck = Callable[[Plant, PlantIncident], None]
 
 
 def save_incident(
@@ -499,34 +502,22 @@ def save_incident(
             stated_at=stated_at,
         )
         if check_impact is not None:
-            check_impact(plant, (row,))
+            check_impact(plant, row)
         return _write(plant, row, actor)
 
 
 def _create(
     actor: User,
     plant: Plant,
-    asked: Sequence[tuple[UUID | None, dict[str, Any]]],
-    check_impact: ImpactCheck | None,
-) -> list[PlantIncident]:
-    previous = [_replay(actor, plant, key, values) for key, values in asked]
-    recorded = [row for row in previous if row is not None]
-    if len(recorded) == len(asked):
-        return recorded
-    rows = []
-    for key, values in asked:
-        row = prepare_incident(actor, plant, values=values)
-        row.idempotency_key = key
-        rows.append(row)
-    if check_impact is not None:
-        check_impact(plant, rows)
-    for index, row in enumerate(rows):
-        if index:
-            # The rows before this one were not stored when it was prepared.
-            _refuse_overlap(plant, row)
-            _check_partial(plant, row)
-        _write(plant, row, actor)
-    return rows
+    key: UUID | None,
+    values: dict[str, Any],
+) -> PlantIncident:
+    previous = _replay(actor, plant, key, values)
+    if previous is not None:
+        return previous
+    row = prepare_incident(actor, plant, values=values)
+    row.idempotency_key = key
+    return _write(plant, row, actor)
 
 
 def create_incident(
@@ -536,14 +527,12 @@ def create_incident(
     plant_id: int,
     *,
     idempotency_key: UUID | None = None,
-    check_impact: ImpactCheck | None = None,
     **values: Any,
 ) -> PlantIncident:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
-        [row] = _create(actor, plant, [(idempotency_key, values)], check_impact)
-        return row
+        return _create(actor, plant, idempotency_key, values)
 
 
 def create_incidents(
@@ -554,10 +543,11 @@ def create_incidents(
     *,
     periods: Sequence[tuple[datetime, datetime | None]],
     idempotency_key: UUID | None = None,
-    check_impact: ImpactCheck | None = None,
+    check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None,
     **values: Any,
 ) -> list[PlantIncident]:
-    """One record per period, all or none; a repeated key answers with the same records."""
+    """One record per period, all or none; a repeated key answers with the same records. The check
+    sees all new records together and undoes them when it refuses."""
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
@@ -567,11 +557,13 @@ def create_incidents(
         ).count()
         if recorded not in (0, len(periods)):
             raise ConflictError(ErrorCode.IDEMPOTENCY_KEY_REUSED)
-        asked = [
-            (key, {**values, "starts_at": starts_at, "ends_at": ends_at})
+        rows = [
+            _create(actor, plant, key, {**values, "starts_at": starts_at, "ends_at": ends_at})
             for key, (starts_at, ends_at) in zip(keys, periods, strict=False)
         ]
-        return _create(actor, plant, asked, check_impact)
+        if check_impact is not None and not recorded:
+            check_impact(plant, rows)
+        return rows
 
 
 def _period_key(key: UUID | None, index: int) -> UUID | None:
@@ -643,7 +635,7 @@ def finish_incident(
             cancel=cancel,
         )
         if check_impact is not None:
-            check_impact(plant, (row,))
+            check_impact(plant, row)
         return _write(plant, row, actor)
 
 

@@ -40,7 +40,6 @@ def put(system: System, revision: int, **changes: Any) -> Any:
         "include_workspace_members": False,
         "language": "en",
         "recipients": ["ops@example.com"],
-        "times": ["10:00"],
         "expected_revision": revision,
     } | changes
     client = client_for(system.member)
@@ -55,7 +54,7 @@ def test_a_saved_change_advances_the_revision_and_an_unchanged_save_keeps_it() -
 
     first = put(system, 0)
     unchanged = put(system, 1)
-    changed = put(system, 1, times=["11:00"])
+    changed = put(system, 1, language="tr")
 
     assert [answer.status_code for answer in (first, unchanged, changed)] == [200, 200, 200]
     assert [answer.json()["revision"] for answer in (first, unchanged, changed)] == [1, 1, 2]
@@ -85,13 +84,13 @@ def test_a_form_read_before_a_member_removal_cannot_add_the_address_back() -> No
 def test_a_second_tab_saving_an_older_revision_is_refused_and_changes_nothing() -> None:
     system = make_system(approved=True)
     put(system, 0)
-    put(system, 1, times=["12:00"])
+    put(system, 1, language="tr")
 
-    response = put(system, 1, times=["13:00"], recipients=["other@example.com"])
+    response = put(system, 1, recipients=["other@example.com"])
 
     assert (response.status_code, response.json()["code"]) == (409, "reminder_schedule_changed")
     current = read(system)
-    assert (current["revision"], current["times"]) == (2, ["12:00"])
+    assert current["revision"] == 2
     assert current["addresses"]["recipients"] == ["ops@example.com"]
 
 
@@ -103,7 +102,7 @@ def test_a_restore_from_trash_advances_the_revision() -> None:
     restore_region(Member(system.member), system.tenant.pk, system.region.pk)
 
     assert read(system)["revision"] == 2
-    assert put(system, 1, times=["12:00"]).status_code == 409
+    assert put(system, 1).status_code == 409
 
 
 def reminder_events(system: System) -> list[tuple[int, int, str, dict[str, int]]]:
@@ -122,7 +121,6 @@ def save(system: System, **changes: Any) -> None:
     values: dict[str, Any] = {
         "enabled": True,
         "recipients": ["ops@example.com"],
-        "times": ["10:00"],
         "language": "en",
     } | changes
     confirmed_save(system.member, system.tenant.pk, system.region.pk, now=NOW, **values)

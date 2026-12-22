@@ -90,7 +90,6 @@ def draft(system: System, addresses: list[str], **settings: Any) -> dict[str, An
         "hide_recipients": True,
         "language": "en",
         "recipients": addresses,
-        "times": ["10:00"],
         "expected_revision": ReminderSchedule.objects.filter(region=system.region)
         .values_list("revision", flat=True)
         .first()
@@ -222,10 +221,9 @@ def test_a_verified_change_keeps_the_order_of_saved_destinations_in_each_of_the_
             first,
             [FIRST, OLD, OUTSIDE],
             include_workspace_members=include,
-            times=["10:00", "10:01"],
         )
     elif binding == "preview":
-        preview(first, [FIRST, OLD, OUTSIDE], times=["10:00", "10:01"])
+        preview(first, [FIRST, OLD, OUTSIDE])
     plans = [schedule(system) for system in own]
     assert [ties(plan) for plan in plans] == [
         {OLD: [membership(first, viewer)]} if binding == "save" else {},
@@ -441,9 +439,9 @@ def test_confirmation_refuses_a_draft_that_was_opened_on_the_previous_list(hidde
     viewer = member(system, OLD)
     before = save(system, [OLD, OUTSIDE], hide_recipients=hidden)
     client = client_for(system.member)
-    stale = draft(system, [OLD, OUTSIDE], hide_recipients=hidden, times=["11:00"])
+    stale = draft(system, [OLD, OUTSIDE], hide_recipients=hidden)
     stale |= {"expected_member_set": before["member_set"]}
-    reviewed = preview(system, [OLD, OUTSIDE], hide_recipients=hidden, times=["11:00"])
+    reviewed = preview(system, [OLD, OUTSIDE], hide_recipients=hidden)
     if not hidden:
         stale["disclosure"] = reviewed["disclosure"]
 
@@ -461,7 +459,6 @@ def test_confirmation_refuses_a_draft_that_was_opened_on_the_previous_list(hidde
     assert current["revision"] == before["revision"] + 1
     assert current["member_set"] == before["member_set"]
     assert current["addresses"]["recipients"] == [NEW, OUTSIDE]
-    assert current["times"] == ["10:00"]
     assert len(audits(system)) == 2
 
 
@@ -739,7 +736,7 @@ def test_an_inherited_blind_copy_hides_the_new_mailbox_and_preserves_a_bystander
     assert_send(foreign_frozen, ([], [], [OLD, OUTSIDE]))
     assert_send(queued(foreign, 2), ([], [], [OLD, OUTSIDE]))
 
-    time_change = save(system, fresh_addresses, **visible, times=["10:00", "10:01"])
+    time_change = save(system, fresh_addresses, **visible)
     assert placements(time_change) == expected
     assert placements(time_change, "members") == [(ADMIN, "to", "to"), (NEW, None, "bcc")]
     frozen_before_restore = queued(system, 3)
