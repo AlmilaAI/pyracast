@@ -564,6 +564,20 @@ def test_a_busy_session_answers_a_console_request_with_a_page(method: str) -> No
     assert "Refresh" not in response
 
 
+def test_a_busy_session_returns_a_provider_navigation_to_the_sign_in_screen() -> None:
+    client = Client()
+    client.cookies["sessionid"] = "a" * 32
+    callback = "/api/accounts/google/login/callback/"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(session_lock, "serialize_session", busy)
+        navigation = client.get(callback, HTTP_SEC_FETCH_MODE="navigate")
+        fetched = client.get(callback)
+
+    assert navigation.status_code == 302
+    assert navigation["Location"].endswith("/app/?social_callback=1&error=session_busy")
+    assert (fetched.status_code, fetched.json()["code"]) == (429, "session_busy")
+
+
 def test_a_busy_session_never_replays_a_console_write() -> None:
     client = Client()
     client.cookies["sessionid"] = "a" * 32

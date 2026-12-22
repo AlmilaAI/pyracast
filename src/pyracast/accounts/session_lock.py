@@ -15,7 +15,8 @@ from django.utils.cache import patch_cache_control
 from django.utils.html import format_html
 
 from pyracast.accounts.language import request_language
-from pyracast.api.errors import coded, error_json
+from pyracast.api.error_pages import failure
+from pyracast.api.errors import coded
 from pyracast.errors import MESSAGES, ErrorCode
 
 _LOCK_TIMEOUT = "5s"
@@ -111,7 +112,7 @@ class SessionRequestSerialization:
                 and not request.path.startswith("/api/")
             ):
                 return _busy_page(request)
-            return error_json(request, lambda: coded(ErrorCode.SESSION_BUSY, 429, retry_after=1))
+            return failure(request, lambda: coded(ErrorCode.SESSION_BUSY, 429, retry_after=1))
 
 
 def _busy_page(request: HttpRequest) -> HttpResponse:
