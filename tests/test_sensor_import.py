@@ -300,3 +300,22 @@ def test_sensor_readings_stay_with_their_plant_and_its_administrator(
             interval_minutes=15,
             value=1,
         )
+
+
+def test_a_production_spike_is_marked_without_losing_the_light_beside_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uploads = Uploads(monkeypatch)
+    powers = (20, 21, 70, 22, 23)
+    rows = [(i, power, 400 + 10 * i) for i, power in enumerate(powers)]
+    job = uploads.confirm(uploads.review(file(*rows)))
+    assert job.review["findings"]["spike"]["count"] == 1
+    assert [quality for *_, quality, _ in uploads.production()] == [
+        "valid",
+        "valid",
+        "invalid",
+        "valid",
+        "valid",
+    ]
+    assert uploads.light() == [(i, light) for i, _, light in rows]
+    assert set(PlantSensorReading.objects.values_list("mark", flat=True)) == {""}
