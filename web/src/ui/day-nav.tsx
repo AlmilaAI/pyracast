@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { shiftDay } from "@/lib/format/time";
 
 /** The arrows around a day; one without a day to lead to is disabled. */
@@ -36,6 +36,64 @@ export function DayArrows({
     );
 }
 
+function typesDay({ key, altKey }: KeyboardEvent) {
+    return (
+        /^[0-9]$/.test(key) ||
+        key === "Backspace" ||
+        key === "Delete" ||
+        (!altKey && (key === "ArrowUp" || key === "ArrowDown"))
+    );
+}
+
+/** Every typed digit can already make a date, so a typed day is chosen on Enter or on leaving the field. */
+function DayField({
+    date,
+    first,
+    last,
+    disabled,
+    onSelect,
+}: {
+    date: string;
+    first?: string;
+    last: string;
+    disabled: boolean;
+    onSelect: (day: string) => void;
+}) {
+    const t = useTranslations("ProductionHistory");
+    const [draft, setDraft] = useState<string>();
+    const typing = useRef(false);
+    function choose(day: string | undefined) {
+        typing.current = false;
+        setDraft(undefined);
+        if (day && day !== date) onSelect(day);
+    }
+    return (
+        <div className="field">
+            <input
+                type="date"
+                aria-label={t("day")}
+                value={draft ?? date}
+                min={first}
+                max={last}
+                disabled={disabled}
+                onPointerDown={() => {
+                    typing.current = false;
+                }}
+                onKeyDown={(event) => {
+                    if (event.key === "Enter") choose(draft);
+                    else if (typesDay(event)) typing.current = true;
+                }}
+                onChange={(event) => {
+                    const day = event.target.value;
+                    if (day && !typing.current) choose(day);
+                    else setDraft(day);
+                }}
+                onBlur={() => choose(draft)}
+            />
+        </div>
+    );
+}
+
 export function DayNav({
     date,
     stepFrom,
@@ -51,7 +109,6 @@ export function DayNav({
     disabled?: boolean;
     onSelect: (day: string) => void;
 }) {
-    const t = useTranslations("ProductionHistory");
     const step = (days: number) => {
         const day = shiftDay(stepFrom, days);
         if (first && day < first) return first;
@@ -64,17 +121,13 @@ export function DayNav({
             next={disabled || stepFrom >= last ? undefined : step(1)}
             onSelect={onSelect}
         >
-            <div className="field">
-                <input
-                    type="date"
-                    aria-label={t("day")}
-                    value={date}
-                    min={first}
-                    max={last}
-                    disabled={disabled}
-                    onChange={(event) => onSelect(event.target.value)}
-                />
-            </div>
+            <DayField
+                date={date}
+                first={first}
+                last={last}
+                disabled={disabled}
+                onSelect={onSelect}
+            />
         </DayArrows>
     );
 }
