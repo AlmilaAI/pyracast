@@ -2,7 +2,7 @@
     "privacy": {
         "title": "Privacy policy",
         "intro": "How Pyracast handles your account and solar forecasting data.",
-        "updated": "2026-11-27",
+        "updated": "2026-12-22",
         "sections": [
             {
                 "id": "operator",
@@ -67,7 +67,7 @@
                 "id": "retention",
                 "title": "Retention and deletion",
                 "paragraphs": [
-                    "Records are kept as needed for the service, shared workspaces, security and legal obligations, within these limits: active sessions are removed when they expire; a sign-up that was never completed is removed after 7 days; copies of outgoing mail are removed 7 days after they are sent or fail; invitations are removed 90 days after they are accepted, withdrawn or expire; the text of forecast emails is cleared after 90 days; security records are kept for up to 365 days. Deleted plants can be restored for 30 days. Backups are configured to expire after seven days; data removed from the live system remains in backups until they expire.",
+                    "Records are kept as needed for the service, shared workspaces, security and legal obligations, within these limits: active sessions are removed when they expire; a sign-up that was never completed is removed after 7 days; copies of outgoing mail are removed 7 days after they are sent or fail; invitations are removed 90 days after they are accepted, withdrawn or expire; the text of forecast emails is cleared after 90 days; satellite light readings for the location of a plant are removed after 150 days; security records are kept for up to 365 days. Deleted plants can be restored for 30 days. Backups are configured to expire after seven days; data removed from the live system remains in backups until they expire.",
                     "Request account erasure at {email}. Pyracast may verify identity and workspace ownership. Erasure anonymizes the account: its sign-in details, name, addresses, two-step verification, connected accounts, active sessions, memberships and preferences are removed, as are the invitations, mail and forecast email recipient entries that name its addresses. Records shared with a workspace and the audit trail remain, linked only to the anonymized account. Security records, which hold the account's identifier, the IP address of a request and, for some events, a keyed hash of the email address entered, but no name and no readable email address, are not removed by an erasure and expire after at most 365 days. Removing membership or connections preserves shared records. Pyracast explains any required retention."
                 ]
             },

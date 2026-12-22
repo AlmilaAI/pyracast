@@ -7,6 +7,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { routes } from "@/lib/routes";
 import { AppLink } from "@/ui/app-link";
 import { Notice } from "@/ui/ui";
+import { useCanManageWorkspace } from "@/ui/workspace-access";
 
 const RECENT_DAYS = 7;
 
@@ -20,6 +21,7 @@ export function StopNotice({
 }) {
     const t = useTranslations("OutageCandidates");
     const format = useFormat();
+    const canAnswer = useCanManageWorkspace();
     const { data } = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/",
         { path: scope },
@@ -33,15 +35,19 @@ export function StopNotice({
             plantDay(timezone, 0, new Date(row.observed_through)) >= earliest,
     );
     if (!stop) return null;
+    const start = format.time(stop.starts_at, timezone);
     return (
         <Notice>
-            {t("forecastNotice", {
-                start: format.time(stop.starts_at, timezone),
-            })}{" "}
+            {stop.ends_at
+                ? t("forecastNoticeEnded", {
+                      start,
+                      end: format.time(stop.ends_at, timezone),
+                  })
+                : t("forecastNotice", { start })}{" "}
             <AppLink
                 href={routes.plant(scope.tenant_id, scope.region_id, "outages")}
             >
-                {t("answerInOutages")}
+                {t(canAnswer ? "answerInOutages" : "viewInOutages")}
             </AppLink>
         </Notice>
     );

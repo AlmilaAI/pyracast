@@ -1067,10 +1067,9 @@ test("a failed candidate read can be retried and a healthy empty result leaves t
     await signIn(page);
     await page.clock.setFixedTime(now);
     await serveOutages(page, []);
-    let reads = 0;
-    await page.route("**/plants/21/outage-candidates/", (route) => {
-        reads++;
-        return reads === 1
+    let failing = true;
+    await page.route("**/plants/21/outage-candidates/", (route) =>
+        failing
             ? route.fulfill({
                   status: 503,
                   json: errorBody(
@@ -1078,13 +1077,14 @@ test("a failed candidate read can be retried and a healthy empty result leaves t
                       "Outage detection is temporarily unavailable.",
                   ),
               })
-            : route.fulfill({ json: candidatePage([]) });
-    });
+            : route.fulfill({ json: candidatePage([]) }),
+    );
     await openPlant(page, "Outages");
     const panel = page.getByRole("region", { name: "Possible outages" });
     await expect(
         panel.getByText("Outage detection is temporarily unavailable."),
     ).toBeVisible();
+    failing = false;
     await panel.getByRole("button", { name: "Try again" }).click();
     await expect(panel).toHaveCount(0);
     await expect(
@@ -2001,6 +2001,90 @@ test("a proven stop leads from the forecast to a question with its hours filled 
             starts_at: "2026-11-09T11:00:00.000Z",
             ends_at: "2026-11-09T14:00:00.000Z",
         });
+});
+
+test("recording a stop that changes many forecasts asks once more", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    await serveOutages(page, []);
+    await serveCandidates(page, () => candidatePage([stopped]));
+    const sent: Schemas["OutageCandidateConfirm"][] = [];
+    await page.route("**/plants/21/outage-candidates/3/confirm/", (route) => {
+        const body = route
+            .request()
+            .postDataJSON() as Schemas["OutageCandidateConfirm"];
+        sent.push(body);
+        return body.confirm_large_update
+            ? route.fulfill({
+                  json: answer("OutageCandidate", {
+                      ...stopped,
+                      revision: 2,
+                      review_status: "confirmed",
+                      incident_id: activeOutage.id,
+                      reviewed_at: now.toISOString(),
+                  }),
+              })
+            : route.fulfill({
+                  status: 409,
+                  json: {
+                      code: "outage_update_confirmation_required",
+                      message: "Confirmation required.",
+                      changed_days: 40,
+                      first_date: "2026-10-01",
+                      last_date: "2026-11-09",
+                  },
+              });
+    });
+    await openPlant(page, "Outages");
+    const card = article(page, "The plant produced nothing");
+    await card
+        .getByRole("button", { name: "Record as outage", exact: true })
+        .click();
+    const form = card.getByRole("region", { name: "Record as outage" });
+    const send = form.getByRole("button", { name: "Record outage" });
+    await send.click();
+    const notice = form.getByText(/updates the forecasts of 40 days/);
+    await expect(notice).toBeVisible();
+    await form.getByRole("button", { name: "Edit date" }).click();
+    await expect(form.getByLabel("Start", { exact: true })).toBeFocused();
+    await expect(notice).toHaveCount(0);
+
+    await send.click();
+    await expect(notice).toBeVisible();
+    await send.first().click();
+    await expect(
+        page.getByText("Outage recorded.", { exact: true }),
+    ).toBeVisible();
+    expect(sent.map((body) => body.confirm_large_update ?? false)).toEqual([
+        false,
+        false,
+        true,
+    ]);
+});
+
+test("a viewer reads on the forecast when the plant stood still and who answers", async ({
+    page,
+}) => {
+    await signIn(page, { role: "viewer" });
+    await page.clock.setFixedTime(now);
+    const ended: Candidate = {
+        ...stopped,
+        status: "recovered",
+        ends_at: stopped.observed_through,
+    };
+    await serveCandidates(page, () => candidatePage([ended]));
+    await openPlant(page);
+    await expect(
+        page.getByText(/^The plant produced nothing from .*14:00.* to .*17:00/),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("link", { name: "View in Outages" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("link", { name: "Answer in Outages" }),
+    ).toHaveCount(0);
 });
 
 test("the forecast keeps quiet about an older stop", async ({ page }) => {

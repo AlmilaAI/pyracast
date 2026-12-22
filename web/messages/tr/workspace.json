@@ -512,7 +512,9 @@
         "stopQuestion": "Gün ışığı varken üretim ölçülmedi. Bu bir kesinti miydi?",
         "stillStanding": "Santral hâlâ duruyorsa bitişi boş bırakın.",
         "forecastNotice": "Santral {start} sonrasında üretim yapmadı. Bu bir kesinti miydi?",
+        "forecastNoticeEnded": "Santral {start} ile {end} arasında üretim yapmadı. Bu bir kesinti miydi?",
         "answerInOutages": "Kesintilerde yanıtla",
+        "viewInOutages": "Kesintilerde gör",
         "dataStatus": {
             "missing_production": "Olası kesintileri bulabilmemiz için güncel üretim verisi gerekiyor."
         },
