@@ -29,8 +29,8 @@ limits: `src/pyracast/settings.py`.
   comes from accepting the invitation ([workspace-membership.md](workspace-membership.md)).
 - A password sign-up, unless throttled, never answers before a floor set in `src/pyracast/settings.py`, so
   timing reveals nothing.
-- The mailed code confirms the address only in the session that signed up. Signing up again replaces an
-  account that never confirmed its address and was never used, and mails a new code, inside the mail limits.
+- The mailed code confirms the address only in the session that signed up. From any other session a password
+  reset confirms it; signing up again only mails that the account exists.
 - A refused password sign-in (unknown, ambiguous or unconfirmed address, inactive account, staff without an
   operator factor) answers like a wrong password, with the same database reads. Only an administrator's
   unconfirmed address gets a mailed code instead. A failed sign-in counts towards the address's daily lock

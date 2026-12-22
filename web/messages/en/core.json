@@ -34,7 +34,7 @@
         "resendCode": "Send email code again",
         "resendIn": "Send code again in {seconds} s",
         "resendWait": "Wait a minute before asking for another code.",
-        "resendLimit": "No more codes can be sent. Create your account again to get a new code.",
+        "resendLimit": "No more codes can be sent. Reset your password to get a new code.",
         "tooManyAttempts": "Too many attempts. Wait a few minutes and try again, or reset your password.",
         "tooManyRequests": "Too many attempts. Wait a few minutes and try again.",
         "codeRequested": "Check your email for a new code.",
@@ -61,7 +61,7 @@
         "leaveFailed": "Could not end this step",
         "ended": {
             "title": "This step has ended",
-            "code": "This code no longer works. Start again to get a new code.",
+            "code": "This code no longer works. Start again, then choose Forgot password to get a new code.",
             "step": "This step can no longer be completed. Start again from sign-in.",
             "action": "Start again"
         },

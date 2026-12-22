@@ -1,10 +1,8 @@
 from collections.abc import Iterator
 
 import pytest
-from allauth.account.models import EmailAddress
 from allauth.core.internal import ratelimit
 from allauth.socialaccount.models import SocialAccount
-from django.contrib.auth.models import User
 from django.core import mail
 from django.test import Client, override_settings
 
@@ -104,51 +102,59 @@ def test_the_session_that_signed_up_keeps_its_code_while_another_is_refused() ->
     assert submit(phone, "auth/login", credentials(NEW)).status_code == 200
 
 
-def test_a_person_who_closed_the_window_signs_up_again_and_confirms(clock: Clock) -> None:
-    closed, again = visitor(1), visitor(2)
-    assert signup(closed, {"email": NEW, "company_name": "First name"}).status_code == 401
-    first_code = mailed_code()
-    [message] = mail.outbox
-    assert "create your account again with this address" in str(message.body)
-    clock.advance(61)
-    chosen = PASSWORD + "again"
-    details = {"email": NEW, "company_name": "Second name", "password": chosen}
+def test_a_second_sign_up_leaves_the_first_session_alike_for_a_new_and_a_known_address(
+    clock: Clock,
+) -> None:
+    answers = []
+    for index, email in enumerate((NEW, account("known").email)):
+        first = visitor(index)
+        assert signup(first, {"email": email}).status_code == 401
+        clock.advance(61)
+        assert signup(visitor(10 + index), {"email": email}).status_code == 401
+        answers.append([measured_session(first), measured(first, VERIFY, {"key": "WRONG-CODE"})])
 
-    assert signup(again, details).status_code == 401
-    code = mailed_code()
-
-    assert submit(closed, VERIFY, {"key": first_code}).status_code == 409
-    assert submit(again, VERIFY, {"key": code}).status_code == 200
-    user = User.objects.get()
-    assert session_user(again) == user.pk
-    assert user.check_password(chosen)
-    assert list(Tenant.objects.values_list("name", flat=True)) == ["Second name"]
-    assert Membership.objects.get().user == user
+    assert answers[0] == answers[1]
+    assert [status for status, _, _ in answers[0]] == [401, 400]
 
 
-def test_a_second_sign_up_that_may_not_mail_a_code_leaves_the_first_one_valid(
+def test_a_second_sign_up_mails_that_the_account_exists_and_keeps_the_first_code(
     clock: Clock,
 ) -> None:
     first = visitor(1)
     assert signup(first, {"email": NEW}).status_code == 401
-    clock.advance(30)
+    code = mailed_code()
+    clock.advance(61)
 
     assert signup(visitor(2), {"email": NEW}).status_code == 401
 
-    assert submit(first, VERIFY, {"key": mailed_code()}).status_code == 200
+    deliver_mail()
+    assert mail.outbox[-1].subject == "Your Pyracast account already exists"
+    assert submit(first, VERIFY, {"key": code}).status_code == 200
 
 
-def test_a_second_sign_up_with_an_invalid_password_keeps_the_first_account(clock: Clock) -> None:
-    first = visitor(1)
-    assert signup(first, {"email": NEW}).status_code == 401
-    clock.advance(61)
-
-    assert signup(visitor(2), {"email": NEW, "password": "short"}).status_code == 400
-
-    assert submit(first, VERIFY, {"key": mailed_code()}).status_code == 200
+def reset_password(client: Client, chosen: str) -> None:
+    assert submit(client, "auth/password/request", {"email": NEW}).status_code == 401
+    reset = {"key": mailed_code(), "password": chosen}
+    assert submit(client, "auth/login", credentials(NEW)).status_code == 400
+    assert submit(client, "auth/password/reset", reset).status_code == 401
 
 
-def test_an_invited_person_who_closed_the_window_signs_up_again_and_accepts(clock: Clock) -> None:
+def test_a_person_who_closed_the_window_gets_in_by_a_password_reset() -> None:
+    details = {"email": NEW, "company_name": "Sunfield Energy"}
+    assert signup(visitor(1), details).status_code == 401
+    deliver_mail()
+    [message] = mail.outbox
+    assert "choose Forgot password on the sign-in screen" in str(message.body)
+    client, chosen = visitor(2), PASSWORD + "reset"
+
+    reset_password(client, chosen)
+
+    assert submit(client, "auth/login", credentials(NEW, chosen)).status_code == 200
+    membership = Membership.objects.get(user=session_user(client))
+    assert (membership.tenant.name, membership.role) == ("Sunfield Energy", WorkspaceRole.ADMIN)
+
+
+def test_an_invited_person_who_closed_the_window_resets_the_password_and_accepts() -> None:
     administrator = account("administrator")
     tenant = Tenant.objects.create(name="Sunfield Energy")
     Membership.objects.create(tenant=tenant, user=administrator, role=WorkspaceRole.ADMIN)
@@ -156,11 +162,10 @@ def test_an_invited_person_who_closed_the_window_signs_up_again_and_accepts(cloc
     token = invitation_token()
     details = {"email": NEW, "invitation_token": token}
     assert signup(visitor(1), details).status_code == 401
-    clock.advance(61)
-    guest = visitor(2)
+    guest, chosen = visitor(2), PASSWORD + "reset"
 
-    assert signup(guest, details).status_code == 401
-    assert submit(guest, VERIFY, {"key": mailed_code()}).status_code == 200
+    reset_password(guest, chosen)
+    assert submit(guest, "auth/login", credentials(NEW, chosen)).status_code == 200
 
     csrf = guest.get("/api/session/").json()["csrf_token"]
     accepted = guest.post(
@@ -185,42 +190,3 @@ def test_a_provider_sign_in_with_an_unconfirmed_address_still_mails_a_code(
     assert submit(client, VERIFY, {"key": mailed_code()}).status_code == 200
 
     assert session_user(client) == user.pk
-
-
-def test_a_password_sign_up_over_an_unconfirmed_provider_sign_up_drops_its_identity() -> None:
-    user = account("typed", verified=False)
-    SocialAccount.objects.create(user=user, provider="google", uid="earlier-identity")
-    client = visitor(1)
-
-    assert signup(client, {"email": user.email}).status_code == 401
-    assert submit(client, VERIFY, {"key": mailed_code()}).status_code == 200
-
-    assert EmailAddress.objects.get().user_id == session_user(client) != user.pk
-    assert not SocialAccount.objects.exists()
-
-
-def test_a_pending_reset_confirms_the_address_and_opens_the_password_sign_in() -> None:
-    assert signup(visitor(1), {"email": NEW}).status_code == 401
-    client = visitor(2)
-    assert submit(client, "auth/password/request", {"email": NEW}).status_code == 401
-    code, chosen = mailed_code(), PASSWORD + "reset"
-    assert submit(client, "auth/login", credentials(NEW)).status_code == 400
-
-    assert submit(client, "auth/password/reset", {"key": code, "password": chosen}).status_code == (
-        401
-    )
-
-    assert submit(client, "auth/login", credentials(NEW, chosen)).status_code == 200
-
-
-def test_a_sign_up_over_an_unconfirmed_account_that_was_used_mails_that_it_exists() -> None:
-    user = account("used", verified=False)
-    Membership.objects.create(
-        tenant=Tenant.objects.create(name="Used"), user=user, role=WorkspaceRole.VIEWER
-    )
-
-    assert signup(visitor(1), {"email": user.email}).status_code == 401
-
-    deliver_mail()
-    assert [message.subject for message in mail.outbox] == ["Your Pyracast account already exists"]
-    assert User.objects.get() == user

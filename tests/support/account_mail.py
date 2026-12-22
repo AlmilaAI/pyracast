@@ -489,15 +489,9 @@ EXPECTED: tuple[Expect, ...] = (
     expect("signup", Mail(SIGNUP_CODE, "target", "request", 401), targets={"unknown"}),
     expect(
         "signup",
-        Mail(SIGNUP_CODE, "target", "request", 401),
-        targets={"own-primary"},
-        shapes={"unverified-new"},
-    ),
-    expect(
-        "signup",
         Mail(EXISTS, "target", "request", 401),
         targets={"own-primary"},
-        shapes={"unverified-returning"},
+        shapes=UNVERIFIED_SHAPES,
     ),
     expect("signup", Mail(EXISTS, "target", "request", 401), targets={"own-unverified-secondary"}),
     expect(

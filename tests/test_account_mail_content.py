@@ -52,21 +52,21 @@ pytestmark = pytest.mark.django_db
 # Session gates precede account rules; otherwise a strictly narrower row wins.
 # These EXPECTED row pairs declare the remaining input/reauthentication precedence.
 PRECEDENCE_EXCEPTIONS: dict[tuple[str, int, int], str] = {
-    ("reset-request", 15, 17): "an inactive owner gets no reset code regardless of client state",
+    ("reset-request", 14, 16): "an inactive owner gets no reset code regardless of client state",
     (
         "reset-request",
+        15,
         16,
-        17,
     ): "an unverified owner uses request language regardless of client state",
-    ("add-address", 38, 39): "an existing address is refused before reauthentication",
-    ("add-address", 39, 40): "adding an address requires reauthentication before sending",
-    ("remove-address", 44, 47): "the primary address is refused before reauthentication",
-    ("remove-address", 45, 47): "an address outside the account is refused before reauthentication",
-    ("remove-address", 47, 48): "removing a secondary requires reauthentication before sending",
-    ("reauthentication-code", 54, 55): "an account with a password is refused before the address",
-    ("reauthentication-code", 54, 56): "an account with a password is refused before the address",
-    ("totp-on", 57, 59): "an unverified address prevents activation before reauthentication",
-    ("disconnect", 68, 69): "the last way to sign in is refused before reauthentication",
+    ("add-address", 37, 38): "an existing address is refused before reauthentication",
+    ("add-address", 38, 39): "adding an address requires reauthentication before sending",
+    ("remove-address", 43, 46): "the primary address is refused before reauthentication",
+    ("remove-address", 44, 46): "an address outside the account is refused before reauthentication",
+    ("remove-address", 46, 47): "removing a secondary requires reauthentication before sending",
+    ("reauthentication-code", 53, 54): "an account with a password is refused before the address",
+    ("reauthentication-code", 53, 55): "an account with a password is refused before the address",
+    ("totp-on", 56, 58): "an unverified address prevents activation before reauthentication",
+    ("disconnect", 67, 68): "the last way to sign in is refused before reauthentication",
 }
 
 
