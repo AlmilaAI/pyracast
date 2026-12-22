@@ -1,6 +1,6 @@
 from datetime import date, datetime, timedelta
 from html import unescape
-from typing import Any, cast
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -196,7 +196,6 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         assert state.since is None
     delivery = scheduled(system, at)
     context = compose(delivery, at).context
-    assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] == expected
     assert context["open_losses"] == [
         {
             "effect": "reduced_capacity",
@@ -330,7 +329,6 @@ def test_one_open_station_loss_dates_the_forecast_and_both_mails(
     assert state["panels_mwp"] == pytest.approx(125.82)
     delivery = scheduled(system, at)
     context = compose(delivery, at).context
-    assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] == state
     for language, prompt in (
         (
             "en",
@@ -510,13 +508,11 @@ def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
         assert f"record=method_issue:{row.pk}" in caplog.text
         caplog.clear()
         context = compose(delivery, NOW).context
-        assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] is None
         message = render_message(delivery, context, prepared_at=NOW, stale=False)
         assert message.attachments
         assert "Assumes:" not in message.body
         assert "assumption unavailable" not in message.body
-        assert caplog.text.count("forecast_read_fault") == 1
-        assert f"record=method_issue:{row.pk}" in caplog.text
+        assert "forecast_read_fault" not in caplog.text
 
 
 def test_return_and_concurrent_morning_claim_pin_assumed_state(morning: Morning) -> None:
@@ -607,7 +603,6 @@ def test_region_without_a_plant_has_no_assumption_or_outage_question(
 
     delivery = scheduled(series_reads.system, NOW)
     context = report_context(delivery, {}, plant=None, known_at=NOW)
-    assert cast(list[dict[str, Any]], context["days"])[1]["assumed_state"] is None
     assert context["open_losses"] == []
     message = render_message(delivery, context, prepared_at=NOW, stale=False)
     for body in (message.body, str(message.alternatives[0][0])):

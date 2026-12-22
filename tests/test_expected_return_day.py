@@ -4,6 +4,7 @@ import copy
 import hashlib
 import logging
 import math
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from html import unescape
 from typing import Any, cast
@@ -1434,8 +1435,9 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
 
     # An expected_return prompt missing expected_return_on hits the first-prep guard cleanly.
     bad_delivery = queue_forecast_slot(delivery.schedule, 4)
+    prepared = compose(bad_delivery, bad_delivery.scheduled_for)
     bad_ctx = {
-        **damaged_ctx,
+        **prepared.context,
         "open_losses": [
             {
                 "effect": "reduced_capacity",
@@ -1449,16 +1451,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     }
     monkeypatch.setattr(
         "pyracast.notifications.preparation.compose",
-        lambda *_args, **_kwargs: type(
-            "Prepared",
-            (),
-            {
-                "issue": None,
-                "today_issue": None,
-                "kind": "unavailable",
-                "context": bad_ctx,
-            },
-        )(),
+        lambda *_args, **_kwargs: replace(prepared, context=bad_ctx),
     )
     caplog.clear()
     with caplog.at_level(logging.ERROR):

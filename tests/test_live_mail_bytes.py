@@ -123,8 +123,6 @@ def _live_context(*, with_outage: bool) -> dict[str, object]:
             {
                 "date": "2026-12-05",
                 "slot_at": FIXED.isoformat(),
-                "assumed_state": None,
-                "forecast_basis": None,
                 "normal": normal_today,
                 "outage": None,
                 "outage_status": None,
@@ -132,8 +130,6 @@ def _live_context(*, with_outage: bool) -> dict[str, object]:
             {
                 "date": "2026-12-06",
                 "slot_at": FIXED.isoformat(),
-                "assumed_state": None,
-                "forecast_basis": None,
                 "normal": normal_tomorrow,
                 "outage": outage_tomorrow,
                 "outage_status": "estimated" if with_outage else None,
