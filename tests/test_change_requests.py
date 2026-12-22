@@ -1583,3 +1583,46 @@ def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_propos
     )
     assert refused.status_code == 400, refused.content
     assert "Enter a whole number." in str(refused.json())
+
+
+def test_a_correction_needs_no_reason_but_its_refusal_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    root = f"/api/tenants/{case.system.tenant.pk}"
+    body = {
+        "configuration_id": case.plant.current_configuration_id,
+        "unit": "MWh",
+        "changes": [
+            {
+                "starts_at": NOW - timedelta(hours=1),
+                "ends_at": NOW,
+                "expected_revision_id": None,
+                "action": "set",
+                "energy": 1,
+            }
+        ],
+    }
+    member, administrator = Client(), Client()
+    member.force_login(case.proposer)
+    administrator.force_login(case.system.member)
+    submit = (
+        f"{root}/regions/{case.system.region.pk}/plants/{case.plant.pk}/change-requests/production/"
+    )
+    sent = [
+        member.post(
+            submit,
+            body | reason | {"idempotency_key": str(uuid4())},
+            content_type="application/json",
+        )
+        for reason in ({"reason": "  "}, {})
+    ]
+    assert [response.status_code for response in sent] == [201, 201]
+    assert [response.json()["reason"] for response in sent] == ["", ""]
+
+    reject = f"{root}/change-requests/{sent[0].json()['id']}/reject/"
+    for refused in ({"reason": " "}, {}):
+        response = administrator.post(reject, refused, content_type="application/json")
+        assert response.status_code == 400
+        assert "reason" in response.json()["fields"]
+    assert ChangeRequest.objects.filter(status="pending").count() == 2

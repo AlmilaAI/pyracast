@@ -314,15 +314,16 @@
         "words": {
             "mixed": "Different statuses",
             "settlement": "UEVM",
-            "provisional": "Real-time",
-            "manual": "Entered",
+            "provisional": "Provisional",
+            "manual": "Typed in",
             "net_export": "Energy delivered to the grid",
             "ac_generation": "Inverter output",
             "fixed": "Fixed",
             "tracking": "Single-axis tracking",
             "dual_axis": "Dual-axis tracking",
             "other": "Other",
-            "multiple_arrays": "Multiple arrays"
+            "multiple_arrays": "Multiple arrays",
+            "uploaded": "Uploaded file"
         },
         "files": {
             "outages": "outages",

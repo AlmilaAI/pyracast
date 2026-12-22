@@ -13734,6 +13734,7 @@
                     },
                     "reason": {
                         "type": "string",
+                        "default": "",
                         "maxLength": 500
                     }
                 },
@@ -13741,7 +13742,6 @@
                     "changes",
                     "configuration_id",
                     "idempotency_key",
-                    "reason",
                     "unit"
                 ]
             },

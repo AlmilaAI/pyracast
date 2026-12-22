@@ -14,7 +14,8 @@ export function qualityOf(value: string | null | undefined): Quality {
 type Interval = components["schemas"]["ProductionIntervalOutput"];
 export type RevertInterval = components["schemas"]["RevertIntervalOutput"];
 type RevertOutcomeValue = components["schemas"]["RevertOutcomeOutput"];
-export type ProductionSource = "settlement" | "provisional" | "manual";
+export type ProductionSource =
+    "settlement" | "provisional" | "manual" | "uploaded";
 
 type Bounds = Pick<Interval, "starts_at" | "ends_at">;
 const QUARTER_MS = 15 * 60_000;
@@ -149,11 +150,23 @@ export function revertOutcome(
     return { kind: "multiple", entries: intervals };
 }
 
-export function productionSource(
-    row: Pick<Interval, "observation" | "effective">,
-): ProductionSource {
-    if (row.observation != null || row.effective?.aggregated === true)
-        return "manual";
+type SourcedReading = Pick<Interval, "observation" | "effective">;
+
+// The source saved with an entered value; one from before the plant's market code has no entry to correct.
+export function storedSource({
+    observation,
+    effective,
+}: SourcedReading): string | undefined {
+    if (observation != null) return observation.source;
+    return effective?.source_kind === "manual" && !effective.aggregated
+        ? effective.source
+        : undefined;
+}
+
+export function productionSource(row: SourcedReading): ProductionSource {
+    const stored = storedSource(row);
+    if (stored !== undefined)
+        return stored === "operator" ? "manual" : "uploaded";
     if (row.effective?.source_kind === "settlement_injection")
         return "settlement";
     if (row.effective?.source_kind === "realtime_generation")

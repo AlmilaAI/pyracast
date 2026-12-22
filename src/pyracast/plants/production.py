@@ -15,6 +15,7 @@ from pyracast.errors import UNEXPECTED
 from pyracast.forecasts.faults import stored_data
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
+from pyracast.plants.incident_policy import hides_detection_hours
 from pyracast.plants.intervals import (
     EDITABLE_INTERVAL_MINUTES,
     SUPPORTED_INTERVAL_MINUTES,
@@ -324,7 +325,14 @@ def production_history(
     range_start, _ = local_day_bounds(start_date, zone)
     _, range_end = local_day_bounds(end_date, zone)
     with stored_data("plant", plant.pk, start_date, "production"):
-        selected = select_production_measurements(plant, configuration, range_start, range_end, now)
+        selected = select_production_measurements(
+            plant,
+            configuration,
+            range_start,
+            range_end,
+            now,
+            marks_outage=hides_detection_hours,
+        )
     heads = selected.heads
     observations = [row for row in heads if not row.is_reverted]
     providers, effective = selected.selection.providers, selected.selection.effective

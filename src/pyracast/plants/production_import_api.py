@@ -245,9 +245,9 @@ def refusal_reasons() -> dict[str, str]:
         "ambiguous_local_time": gettext("Ambiguous daylight-saving time"),
         "conflicting_duplicate": gettext("Conflicting duplicate time"),
         "interval_not_ended": gettext("Interval not ended yet"),
-        "uncovered_capacity_date": gettext("Date before plant capacity"),
+        "uncovered_capacity_date": gettext("Date before the capacity record"),
         "below_zero": gettext("Below zero"),
-        "exceeds_capacity": gettext("Above plant capacity"),
+        "exceeds_capacity": gettext("Above the plant's capacity"),
         "partial_interval_overlap": gettext("Partially overlaps saved hour"),
     }
 

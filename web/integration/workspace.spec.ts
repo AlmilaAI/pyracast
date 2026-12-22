@@ -443,6 +443,9 @@ test("a customer manages one plant site through the real API", async ({
             }),
         ).toHaveCount(0);
     }
+    await page
+        .getByRole("button", { name: "Enter values by hand", exact: true })
+        .click();
     await saveProduction("1.25");
     await expect(editedHour).toContainText("1.25");
     await saveProduction("2.5");

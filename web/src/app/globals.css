@@ -1685,17 +1685,10 @@ details details {
     vertical-align: top;
 }
 .production-workspace .production-table th:first-child {
-    width: 28%;
+    width: 40%;
 }
-.production-workspace .production-table th:last-child:not(:nth-child(2)) {
-    width: 88px;
-}
-.production-workspace .production-table td:last-child .button {
-    min-width: 68px;
-    padding-inline: var(--space-1-5);
-    font-size: 13px;
-    overflow-wrap: normal;
-    word-break: normal;
+.production-workspace .table-scroll {
+    max-width: 40rem;
 }
 .production-controls {
     display: flex;
@@ -1746,6 +1739,7 @@ details details {
     margin: 0;
 }
 .import-review h3,
+.import-review h4,
 .import-review dl,
 .import-review dd {
     margin: 0;
