@@ -1279,7 +1279,7 @@ def test_occupied_unusable_weather_is_neither_ready_nor_immediately_buyable(
     assert after.awaiting_recheck == int(not fixed)
     assert _receipt_rows(plant).count() == int(not fixed)
     weather.reconcile()
-    assert weather.publish() == []
+    assert weather.publish_weather() == []
 
 
 @pytest.mark.parametrize("reverse", [False, True])
