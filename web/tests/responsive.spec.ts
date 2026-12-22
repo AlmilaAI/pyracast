@@ -386,7 +386,7 @@ for (const width of [320, 390, 768, 1440]) {
             );
             await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
             const chart = page.getByRole("img", {
-                name: tr ? "Gün içi üretim" : "Production through the day",
+                name: tr ? "Saatlik üretim (MWh)" : "Hourly production (MWh)",
             });
             await expect(chart).toBeVisible();
             await fits(page, "Forecast", width === 390);
@@ -487,16 +487,17 @@ for (const width of [320, 390, 768, 1440]) {
             .click();
         await page
             .getByRole("img", {
-                name: "Production through the day",
+                name: "Hourly production (MWh)",
                 exact: true,
             })
             .waitFor();
-        await expect(page.getByText(/^Forecast made at /)).toBeVisible();
+        await expect(page.getByText(/^Prepared /)).toBeVisible();
         await fits(page, "Plant forecast", audit);
         await page.screenshot({
             path: testInfo.outputPath("forecast.png"),
             fullPage: true,
         });
+        await page.getByLabel("Day", { exact: true }).fill("2026-01-07");
         await page.getByLabel("Forecast time").selectOption("1");
         await expect(page.getByLabel("Forecast time")).toHaveValue("1");
         await fits(page, "Plant forecast with a chosen time", audit);
@@ -803,7 +804,7 @@ for (const width of [320, 390, 1440]) {
             await expect(
                 page.getByRole("heading", { level: 1, name: labels.plants }),
             ).toBeVisible();
-            await expect(page.locator("main .stats")).toHaveCount(0);
+            await expect(page.locator("main .day-totals")).toHaveCount(0);
             await expect(
                 page.getByRole("combobox", { name: labels.workspace }),
             ).toBeVisible();

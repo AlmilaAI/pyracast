@@ -110,6 +110,7 @@ for (const role of ["admin", "viewer"] as const) {
         await page
             .getByRole("button", { name: "Production", exact: true })
             .click();
+        await expect(page).toHaveURL(/\/production\/$/);
         const day = page.getByLabel("Day", { exact: true });
         await day.fill("2026-10-25");
         const table = page.getByRole("table", {

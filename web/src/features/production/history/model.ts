@@ -312,12 +312,6 @@ export function fitsDecimals(text: string, decimals: number): boolean {
     return match[1]!.replace(/0+$/, "").length <= decimals;
 }
 
-export function shiftDay(day: string, offset: number) {
-    const date = new Date(`${day}T12:00:00Z`);
-    date.setUTCDate(date.getUTCDate() + offset);
-    return date.toISOString().slice(0, 10);
-}
-
 export function mostFrequentReason(rows: Interval[]) {
     const counts = new Map<string, number>();
     for (const row of rows) {

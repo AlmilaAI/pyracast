@@ -14,7 +14,6 @@ import {
     sharedMark,
     sourceMark,
     saveFailure,
-    shiftDay,
     type Interval,
 } from "../src/features/production/history/model";
 
@@ -56,11 +55,6 @@ test("typed energy accepts a comma or a point and only finite non-negative value
     expect(energyValue("0")).toBe(0);
     for (const text of ["", "  ", "-1", "abc", "Infinity"])
         expect(energyValue(text)).toBeNull();
-});
-
-test("days step across month and year ends", () => {
-    expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
-    expect(shiftDay("2026-03-01", -1)).toBe("2026-02-28");
 });
 
 test("an interval's key is its start and end", () => {

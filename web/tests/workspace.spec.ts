@@ -137,7 +137,7 @@ test("one plant request saves location and technical details before approval", a
     await expect(
         page.locator(".plant-identity .tag", { hasText: "In review" }),
     ).toBeVisible();
-    await expect(page.getByLabel("Forecast date")).toHaveCount(0);
+    await expect(page.getByLabel("Day", { exact: true })).toHaveCount(0);
     for (const removed of [
         "Next steps",
         "Pyracast checks the plant details and connects its data source.",
@@ -314,7 +314,7 @@ test("an open plant forecast refreshes after new data arrives", async ({
     ).toBeVisible();
     available = true;
     await page.clock.fastForward(30_000);
-    await expect(page.locator(".stat strong")).toHaveText("7.00 MWh");
+    await expect(page.locator(".day-total strong")).toHaveText("7.00 MWh");
 });
 
 async function holdNavigation(page: Page, section: string) {
@@ -371,14 +371,16 @@ test("the displayed forecast keeps its date while another section loads", async 
     await button("Production").click();
     await production.requested;
     await button("Forecast").click();
-    await page.getByLabel("Forecast date").fill("2026-03-26");
+    await page.getByLabel("Day", { exact: true }).fill("2026-03-26");
     await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-26$/);
     await production.release();
     await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-26$/);
     await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-03-26");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-03-26",
+    );
     // No product event marks a discarded answer as handled, so a further change probes the base after it.
-    await page.getByLabel("Forecast date").fill("2026-03-25");
+    await page.getByLabel("Day", { exact: true }).fill("2026-03-25");
     await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-25$/);
     await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
 });
@@ -430,24 +432,31 @@ test("Back and Forward restore Actual production when Comparison was still loadi
     await expect(actual).toHaveAttribute("aria-current", "page");
 });
 
-test("a second day step taken while the first loads continues from the day being navigated to", async ({
-    page,
-}) => {
-    const button = await openPlant(page, "production/?date=2026-03-25");
-    const day = page.getByLabel("Day", { exact: true });
-    await expect(day).toHaveValue("2026-03-25");
-    const production = await holdNavigation(page, "production");
-    await button("Previous day").click();
-    await production.requested;
-    await button("Previous day").click();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-23$/);
-    await production.release();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-23$/);
-    await expect(day).toHaveValue("2026-03-23");
-    await button("Next day").click();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-24$/);
-    await expect(day).toHaveValue("2026-03-24");
-});
+for (const section of ["forecast", "production"])
+    test(`a second ${section} day step taken while the first loads continues from the day being navigated to`, async ({
+        page,
+    }) => {
+        const button = await openPlant(page, `${section}/?date=2026-03-25`);
+        const day = page.getByLabel("Day", { exact: true });
+        await expect(day).toHaveValue("2026-03-25");
+        const navigation = await holdNavigation(page, section);
+        await button("Previous day").click();
+        await navigation.requested;
+        await button("Previous day").click();
+        await expect(page).toHaveURL(
+            new RegExp(`/${section}/\\?date=2026-03-23$`),
+        );
+        await navigation.release();
+        await expect(page).toHaveURL(
+            new RegExp(`/${section}/\\?date=2026-03-23$`),
+        );
+        await expect(day).toHaveValue("2026-03-23");
+        await button("Next day").click();
+        await expect(page).toHaveURL(
+            new RegExp(`/${section}/\\?date=2026-03-24$`),
+        );
+        await expect(day).toHaveValue("2026-03-24");
+    });
 
 test("Back while section changes load leaves the restored section in charge of its controls", async ({
     page,
@@ -500,7 +509,7 @@ test("a superseded section change that fails loads its own section in full", asy
     );
     await button("Production").click();
     await requested;
-    await page.getByLabel("Forecast date").fill("2026-03-27");
+    await page.getByLabel("Day", { exact: true }).fill("2026-03-27");
     await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-27$/);
     await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
     fail();
@@ -814,7 +823,7 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await expect(page.getByText(/^Forecast made at /)).toBeVisible();
+    await expect(page.getByText(/^Prepared /)).toBeVisible();
     await expect(page.getByText(/synthetic fixture/)).toHaveCount(0);
     await expect(
         page.getByRole("cell", {

@@ -25,7 +25,7 @@ import { usePlantUnits } from "@/ui/plant-units";
 import { Notice, ReadFailed } from "@/ui/ui";
 import { useCodeLabel, useLabel, useReceipt } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
-import { ProductionDayNav } from "./history/day-nav";
+import { DayNav } from "@/ui/day-nav";
 import { IntervalEditor } from "./history/interval-editor";
 import {
     daylightGroups,
@@ -891,10 +891,10 @@ export function ProductionHistory({
         <section className="panel production-workspace">
             <h2 className="sr-only">{t("actuals")}</h2>
             <div className="production-controls">
-                <ProductionDayNav
+                <DayNav
                     date={date}
                     stepFrom={stepFrom}
-                    yesterday={yesterday}
+                    last={yesterday}
                     disabled={!derived.dayNav}
                     onSelect={selectDate}
                 />
