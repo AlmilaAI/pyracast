@@ -506,8 +506,9 @@
         "endAtLeast": "En az şu saate kadar",
         "stopQuestion": "Gün ışığı varken üretim ölçülmedi. Bu bir kesinti miydi?",
         "stillStanding": "Santral hâlâ duruyorsa bitişi boş bırakın.",
-        "forecastNotice": "Santral {start} sonrasında üretim yapmadı. Bu bir kesinti miydi?",
-        "forecastNoticeEnded": "Santral {start} ile {end} arasında üretim yapmadı. Bu bir kesinti miydi?",
+        "stopNotice": "{start} sonrasında üretim yok. Kesinti miydi?",
+        "stopNoticeEnded": "{period} arasında üretim yok. Kesinti miydi?",
+        "stopNotCountedIfRecorded": "Kesinti olarak kaydedilirse bu saatler hataya sayılmaz.",
         "answerInOutages": "Kesintilerde yanıtla",
         "viewInOutages": "Kesintilerde gör",
         "dataStatus": {

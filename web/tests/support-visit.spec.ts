@@ -513,7 +513,7 @@ const parityScreens: ParityScreen[] = [
             (language === "en"
                 ? enForecast
                 : trForecast
-            ).ForecastPerformance.days_heading.replace("{unit}", "MWh"),
+            ).ForecastPerformance.average_hourly_error.replace("{unit}", "MWh"),
     },
     {
         name: "Production",

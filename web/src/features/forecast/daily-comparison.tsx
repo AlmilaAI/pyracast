@@ -6,6 +6,7 @@ import {
     useState,
     useSyncExternalStore,
 } from "react";
+import type { PlantScope } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
@@ -16,21 +17,15 @@ import { MissingCell } from "./comparison-scores";
 
 const PAGE_SIZE = 30;
 const SPLIT_VIEW_QUERY = "(min-width: 1200px)";
-const WIDE_COLUMNS_QUERY = "(min-width: 600px)";
 const SERVER_FALSE = () => false;
 
-function subscribeQuery(query: string, listener: () => void) {
-    const media = window.matchMedia(query);
+function subscribeSplit(listener: () => void) {
+    const media = window.matchMedia(SPLIT_VIEW_QUERY);
     media.addEventListener("change", listener);
     return () => media.removeEventListener("change", listener);
 }
 
-const subscribeSplit = (listener: () => void) =>
-    subscribeQuery(SPLIT_VIEW_QUERY, listener);
 const isSplit = () => window.matchMedia(SPLIT_VIEW_QUERY).matches;
-const subscribeWide = (listener: () => void) =>
-    subscribeQuery(WIDE_COLUMNS_QUERY, listener);
-const isWide = () => window.matchMedia(WIDE_COLUMNS_QUERY).matches;
 
 function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
     if (focus) heading?.focus({ preventScroll: true });
@@ -41,13 +36,17 @@ function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
 }
 
 export function DailyComparison({
+    scope,
     data,
+    markProvisional,
     caption,
     selectedDay,
     onChooseDay,
     onCloseDay,
 }: {
+    scope: PlantScope;
     data: Performance;
+    markProvisional: boolean;
     caption: string;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
@@ -70,11 +69,6 @@ export function DailyComparison({
     const splitView = useSyncExternalStore(
         subscribeSplit,
         isSplit,
-        SERVER_FALSE,
-    );
-    const wideColumns = useSyncExternalStore(
-        subscribeWide,
-        isWide,
         SERVER_FALSE,
     );
     const days = data.days.toReversed();
@@ -124,13 +118,10 @@ export function DailyComparison({
         firstDay != null &&
         days.length > 1 &&
         days.some(({ date }) => date.slice(0, 4) !== firstDay.date.slice(0, 4));
-    const label = t("days_heading", { unit: units.energy });
-    const countHeader = t(
-        data.comparison_interval_minutes === 15
-            ? "quarters_column"
-            : wideColumns
-              ? "hours_compared_column"
-              : "hours_column",
+    const quarterly = data.comparison_interval_minutes === 15;
+    const label = t(
+        quarterly ? "average_quarter_error" : "average_hourly_error",
+        { unit: units.energy },
     );
 
     function choose(day: string, focusHeading = true) {
@@ -149,16 +140,9 @@ export function DailyComparison({
         setPageOverride({ selected: selectedDay, page: nextPage });
     }
 
-    function step(direction: -1 | 1) {
-        const nextIndex = openableIndex + direction;
-        const nextDay = openableDays[nextIndex];
-        if (nextDay) {
-            choose(
-                nextDay.date,
-                nextIndex + direction < 0 ||
-                    nextIndex + direction >= openableDays.length,
-            );
-        }
+    function stepTo(day: string) {
+        const index = openableDays.findIndex(({ date }) => date === day);
+        choose(day, index === 0 || index === openableDays.length - 1);
     }
 
     function backToDays(day: ComparisonDayData) {
@@ -168,44 +152,49 @@ export function DailyComparison({
         onCloseDay();
     }
 
-    function errorValue(value: number | null, marked: boolean) {
-        if (value == null) return <MissingCell />;
-        const formatted = format.summary(value, units);
-        return marked ? (
-            <strong>
-                {formatted}
-                <span className="sr-only"> {t("lower_error")}</span>
-            </strong>
-        ) : (
-            formatted
-        );
+    function comparedPart(day: ComparisonDayData) {
+        const compared = day.compared_intervals;
+        const total = day.hours.length;
+        if (compared === 0 || compared >= total) return undefined;
+        return t(quarterly ? "compared_quarters" : "compared_hours", {
+            compared,
+            total,
+        });
     }
 
     function rowCells(day: ComparisonDayData) {
         if (day.compared_intervals === 0) {
             return (
-                <td colSpan={showPlanColumns ? 3 : 2} className="fine">
+                <td colSpan={showPlanColumns ? 2 : 1} className="fine">
                     {reason(day.reason)}
                 </td>
             );
         }
+        const forecast = day.forecast_error_average_mwh;
+        const plan = day.plan_error_average_mwh;
+        const shown = (value: number | null) =>
+            value == null ? undefined : format.summary(value, units);
+        const differs =
+            day.plan_matches_forecast?.kind !== "compared" &&
+            shown(forecast) !== shown(plan);
+        const cell = (value: number | null, other: number | null) => (
+            <td>
+                {value == null ? (
+                    <MissingCell />
+                ) : differs && other != null && value < other ? (
+                    <strong>
+                        {shown(value)}
+                        <span className="sr-only"> {t("lower_error")}</span>
+                    </strong>
+                ) : (
+                    shown(value)
+                )}
+            </td>
+        );
         return (
             <>
-                <td>{format.recorded(day.compared_intervals)}</td>
-                <td>
-                    {errorValue(
-                        day.forecast_error_total_mwh,
-                        day.lower_error === "forecast",
-                    )}
-                </td>
-                {showPlanColumns && (
-                    <td>
-                        {errorValue(
-                            day.plan_error_total_mwh,
-                            day.lower_error === "plan",
-                        )}
-                    </td>
-                )}
+                {cell(forecast, plan)}
+                {showPlanColumns && cell(plan, forecast)}
             </>
         );
     }
@@ -258,8 +247,9 @@ export function DailyComparison({
                         <thead>
                             <tr>
                                 <th scope="col">{t("date")}</th>
-                                <th scope="col">{countHeader}</th>
-                                <th scope="col">{t("pyracast")}</th>
+                                <th scope="col">
+                                    {t(showPlanColumns ? "pyracast" : "error")}
+                                </th>
                                 {showPlanColumns && (
                                     <th scope="col">{t("kgup")}</th>
                                 )}
@@ -271,7 +261,7 @@ export function DailyComparison({
                                 const active =
                                     openable && day.date === activeDate;
                                 const provisional =
-                                    !data.all_provisional &&
+                                    markProvisional &&
                                     day.provisional_production !== "none";
                                 const dateCell = (
                                     <ComparisonDate
@@ -284,6 +274,7 @@ export function DailyComparison({
                                         sameAsForecast={
                                             day.plan_matches_forecast != null
                                         }
+                                        comparedPart={comparedPart(day)}
                                     />
                                 );
                                 return (
@@ -332,6 +323,7 @@ export function DailyComparison({
             </section>
             {detailPresented && selected && (
                 <ComparisonDay
+                    scope={scope}
                     day={selected}
                     intervalMinutes={data.comparison_interval_minutes}
                     timezone={data.timezone}
@@ -342,10 +334,9 @@ export function DailyComparison({
                             ? undefined
                             : {
                                   previous:
-                                      openableIndex >= 0 &&
-                                      openableIndex < openableDays.length - 1,
-                                  next: openableIndex > 0,
-                                  step,
+                                      openableDays[openableIndex + 1]?.date,
+                                  next: openableDays[openableIndex - 1]?.date,
+                                  select: stepTo,
                                   back: () => backToDays(selected),
                               }
                     }

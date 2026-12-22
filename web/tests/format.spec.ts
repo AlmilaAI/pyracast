@@ -19,6 +19,7 @@ import {
     formatClock,
     formatDate,
     formatDay,
+    formatPeriod,
     formatPlantClock,
     formatRestoreDeadline,
     formatShortDate,
@@ -224,6 +225,31 @@ test("a time joins the date and the clock as the forecast email does", () => {
         "7 Jan 2026, 09:00",
     );
     expect(formatTime("en", undefined, "UTC")).toBe(MISSING);
+});
+
+test("a period names its day once unless it crosses midnight or a clock change", () => {
+    const istanbul = "Europe/Istanbul";
+    const morning = "2026-12-17T07:00:00Z";
+    const period = (locale: string, start: string, end: string, zone: string) =>
+        formatPeriod(locale, start, end, zone);
+    expect(period("en", morning, "2026-12-17T11:00:00Z", istanbul)).toBe(
+        "17 Dec 2026, 10:00–14:00",
+    );
+    expect(period("tr", morning, "2026-12-17T11:00:00Z", istanbul)).toBe(
+        "17 Aralık 2026, 10:00–14:00",
+    );
+    expect(period("en", morning, "2026-12-17T21:00:00Z", istanbul)).toBe(
+        "17 Dec 2026, 10:00 – 18 Dec 2026, 00:00",
+    );
+    expect(
+        period(
+            "tr",
+            "2026-10-25T00:30:00Z",
+            "2026-10-25T01:15:00Z",
+            "Europe/Berlin",
+        ),
+    ).toBe("25 Ekim 2026, 02:30 (UTC+2) – 25 Ekim 2026, 02:15 (UTC+1)");
+    expect(formatPeriod("en", morning, null, istanbul)).toBe(MISSING);
 });
 
 test("a zoned clock names the offset of its own instant", () => {

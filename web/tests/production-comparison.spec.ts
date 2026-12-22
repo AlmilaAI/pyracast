@@ -250,13 +250,13 @@ for (const language of ["en", "tr"] as const) {
             name: tr ? "Önceki gün" : "Previous day",
         });
         await previous.click();
-        await expect(previous).toHaveCount(0);
+        await expect(previous).toBeDisabled();
         await expect(page.locator(".comparison-day-heading h3")).toBeFocused();
         await page
             .getByRole("button", { name: tr ? "Sonraki gün" : "Next day" })
             .click();
         await page
-            .getByRole("button", { name: tr ? "← Günler" : "← Days" })
+            .getByRole("button", { name: tr ? "Günlere dön" : "Back to days" })
             .click();
         await expect(selectedRow).toBeFocused();
     });
@@ -296,14 +296,10 @@ test("comparison keeps the published forecast beside actual production", async (
     const comparison = await openComparison(page);
     const list = comparison.locator(".comparison-list-table");
     await expect(list.locator("tbody tr")).toHaveCount(2);
-    await expect(list.getByRole("columnheader")).toHaveText([
-        "Date",
-        "Hours",
-        "Pyracast",
-    ]);
+    await expect(list.getByRole("columnheader")).toHaveText(["Date", "Error"]);
     await expect(
         list.getByRole("row", { name: /^11 Nov/ }).locator("th,td"),
-    ).toHaveText(["11 Nov", "1", "2.00"]);
+    ).toHaveText(["11 Nov", "2.00"]);
     await expect(
         comparison.getByText(
             /Daily error rate|Absolute error as % of production|Closest to actual of recent forecasts/,
@@ -555,7 +551,9 @@ test("a one-year custom period paginates the daily table without hiding forecast
     await expect(page.locator(".comparison-day-heading")).toContainText(
         "28 Feb 2024, 09:00",
     );
-    await page.getByRole("button", { name: "← Days", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Back to days", exact: true })
+        .click();
     const forecastOnly = table.getByRole("row", { name: /^29 Feb 2024/ });
     await expect(forecastOnly.locator("th,td")).toHaveText([
         "29 Feb 2024",
@@ -746,7 +744,8 @@ test("available forecast days and inline reasons appear in one table without day
     await expect(
         comparison.getByRole("heading", {
             level: 3,
-            name: "Hourly error (MWh)",
+            name: "Hourly error",
+            exact: true,
         }),
     ).toBeVisible();
     await expect(comparison.getByText(/Days not compared/)).toHaveCount(0);
@@ -755,7 +754,7 @@ test("available forecast days and inline reasons appear in one table without day
     );
     await expect(
         comparison.getByRole("rowheader").filter({
-            hasText: /^\d{1,2} (?:Oct|Nov)\s*Provisional production$/,
+            hasText: /^\d{1,2} (?:Oct|Nov)\s*Provisional$/,
         }),
     ).toHaveCount(0);
     await expect(
@@ -1115,7 +1114,7 @@ test("a failed refresh on return keeps the comparison until a retry loads it", a
     await expect(missingRow).toContainText("No forecast");
 });
 
-test("a fully compared range marks only a provisional day", async ({
+test("a provisional day before final ones is marked beside its date", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-11T12:00:00Z"));
@@ -1141,7 +1140,7 @@ test("a fully compared range marks only a provisional day", async ({
                         date: d,
                         reason: null,
                         forecast_slot_at: "2026-11-08T06:00:00Z",
-                        provisional_production: index === 1 ? "some" : "none",
+                        provisional_production: index === 0 ? "some" : "none",
                         plan_state: "none",
                         compared_intervals: 1,
                         forecast_error_total_mwh: 1,
@@ -1151,7 +1150,7 @@ test("a fully compared range marks only a provisional day", async ({
                         lower_error: null,
                         hours: [
                             comparisonHour(d, 11, 9, 10, {
-                                provisional: index === 1,
+                                provisional: index === 0,
                             }),
                         ],
                     }),
@@ -1163,7 +1162,8 @@ test("a fully compared range marks only a provisional day", async ({
     await expect(
         comparison.getByRole("heading", {
             level: 3,
-            name: "Hourly error (MWh)",
+            name: "Hourly error",
+            exact: true,
         }),
     ).toBeVisible();
     await expect(comparison.getByText(/^Days not compared\b/)).toHaveCount(0);
@@ -1172,18 +1172,18 @@ test("a fully compared range marks only a provisional day", async ({
             name: "9 Nov 2026 – 10 Nov 2026",
         }),
     ).toBeVisible();
-    for (const name of ["Date", "Hours compared", "Pyracast"])
+    for (const name of ["Date", "Error"])
         await expect(
             comparison
                 .locator(".comparison-list-table")
                 .getByRole("columnheader", { name, exact: true }),
         ).toBeVisible();
     await expect(
-        comparison
-            .getByRole("row", { name: /^10 Nov\b/ })
-            .getByRole("rowheader")
-            .first(),
-    ).toHaveText(/^10 Nov\s*Provisional production$/);
+        comparison.locator(".comparison-list-table").getByRole("rowheader"),
+    ).toHaveText(["10 Nov", "9 Nov Provisional"]);
+    await expect(comparison.locator(".comparison-coverage")).toHaveText(
+        "2 days · 2 hours",
+    );
 });
 
 test("a range with no usable production shows its reason once", async ({
@@ -1294,7 +1294,7 @@ test("one compared hour leads the results and can be downloaded", async ({
         `${plantPath}/production/?view=comparison&start=${date}&end=${date}`,
     );
     await expect(page.locator(".comparison-score")).toContainText(
-        "Hourly error (MWh)",
+        "Hourly error",
     );
     await expect(
         page.getByRole("button", { name: "Download Excel", exact: true }),

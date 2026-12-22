@@ -495,7 +495,7 @@ for (const { language, width, height } of MATRIX) {
         await expect(rangeCard).toContainText("8");
         const dailySection = page.locator("section.comparison-list");
         await expect(dailySection).toContainText(
-            tr ? "Günler (kWh)" : "Days (kWh)",
+            tr ? "Ortalama saatlik hata (kWh)" : "Average hourly error (kWh)",
         );
         await expect(dailySection).not.toContainText("MWh");
         await expect(rangeCard).not.toContainText(/\bkW\b/);
@@ -509,7 +509,7 @@ for (const { language, width, height } of MATRIX) {
         await expect(page.getByText("−4").first()).toBeVisible();
 
         const backButton = page.getByRole("button", {
-            name: tr ? "← Günler" : "← Days",
+            name: tr ? "Günlere dön" : "Back to days",
         });
         if (await backButton.isVisible()) await backButton.click();
 

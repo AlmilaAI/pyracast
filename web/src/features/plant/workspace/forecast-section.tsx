@@ -19,7 +19,7 @@ import {
     useForecastRead,
     type ForecastQuery,
 } from "./forecast-reading";
-import { StopNotice } from "./stop-notice";
+import { StopNotice } from "../stop-notice";
 
 type ChosenUpdate = { date: string; id: number; at: string };
 

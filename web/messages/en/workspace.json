@@ -506,8 +506,9 @@
         "endAtLeast": "At least until",
         "stopQuestion": "No production was measured in daylight. Was this an outage?",
         "stillStanding": "Leave the end empty if the plant is still down.",
-        "forecastNotice": "The plant produced nothing from {start}. Was this an outage?",
-        "forecastNoticeEnded": "The plant produced nothing from {start} to {end}. Was this an outage?",
+        "stopNotice": "No production since {start}. Was it an outage?",
+        "stopNoticeEnded": "No production on {period}. Was it an outage?",
+        "stopNotCountedIfRecorded": "If recorded as an outage, these hours do not count as error.",
         "answerInOutages": "Answer in Outages",
         "viewInOutages": "View in Outages",
         "dataStatus": {

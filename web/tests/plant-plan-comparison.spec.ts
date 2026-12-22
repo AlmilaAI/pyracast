@@ -70,12 +70,14 @@ async function checkWidths(
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
     const errorTitle = tr ? "Saatlik hata (MWh)" : "Hourly error (MWh)";
-    const daysTitle = tr ? "Günler (MWh)" : "Days (MWh)";
+    const daysTitle = tr
+        ? "Ortalama saatlik hata (MWh)"
+        : "Average hourly error (MWh)";
     const hoursTitle = tr ? "Saatler (MWh)" : "Hours (MWh)";
     const smallNumbersNote = tr
-        ? "Küçük sayılar: tahmin − gerçekleşen."
-        : "Small numbers: forecast − actual.";
-    const backLabel = tr ? "← Günler" : "← Days";
+        ? "Küçük sayılar: gerçekleşenden fark. Kalın: daha yakın."
+        : "Small numbers: difference from the actual. Bold: closer.";
+    const backLabel = tr ? "Günlere dön" : "Back to days";
     const previousLabel = tr ? "Önceki gün" : "Previous day";
     const nextLabel = tr ? "Sonraki gün" : "Next day";
     const lowerError = tr ? "daha az hata" : "lower error";
@@ -160,36 +162,37 @@ for (const language of ["en", "tr"] as const) {
 
         // Range coverage line.
         await expect(page.locator(".comparison-coverage")).toHaveText(
-            tr ? "2 gün · 10 saat" : "2 days · 10 hours",
+            tr
+                ? "2 gün · 10 saat · 3 Aralık 2026 tarihinden beri üretim geçici"
+                : "2 days · 10 hours · production provisional since 3 Dec 2026",
         );
 
-        // Days table: 4 columns (Date, Hours compared, Pyracast, KGÜP) on desktop;
-        // day 1 bolds Pyracast, day 2 bolds KGÜP; desktop omits phone nav controls.
+        // Days table: the averages of the card; day 1 bolds Pyracast, day 2 bolds KGÜP; desktop omits phone nav controls.
         await expect(
             page.getByRole("heading", { name: daysTitle, exact: true }),
         ).toBeVisible();
         const list = page.locator(".comparison-list-table");
         await expect(list.getByRole("columnheader")).toHaveText(
-            tr
-                ? ["Tarih", "Karşılaştırılan saat", "Pyracast", "KGÜP"]
-                : ["Date", "Hours compared", "Pyracast", "KGÜP"],
+            tr ? ["Tarih", "Pyracast", "KGÜP"] : ["Date", "Pyracast", "KGÜP"],
         );
-        await expect(page.locator(".comparison-day-nav")).toHaveCount(0);
+        await expect(
+            page.locator(".comparison-day .archive-date-nav"),
+        ).toHaveCount(0);
         await expect(
             list.locator("tbody button[aria-current='true']"),
         ).toHaveCount(1);
         const listRows = list.locator("tbody tr");
         await expect(
-            listRows.nth(0).locator("td").nth(1).locator("strong"),
-        ).toContainText(tr ? "7,00" : "7.00");
+            listRows.nth(0).locator("td").nth(0).locator("strong"),
+        ).toContainText(tr ? "1,40" : "1.40");
         await expect(
-            listRows.nth(0).locator("td").nth(2).locator("strong"),
+            listRows.nth(0).locator("td").nth(1).locator("strong"),
         ).toHaveCount(0);
         await expect(
-            listRows.nth(1).locator("td").nth(2).locator("strong"),
-        ).toContainText(tr ? "6,00" : "6.00");
-        await expect(
             listRows.nth(1).locator("td").nth(1).locator("strong"),
+        ).toContainText(tr ? "1,20" : "1.20");
+        await expect(
+            listRows.nth(1).locator("td").nth(0).locator("strong"),
         ).toHaveCount(0);
 
         // Selecting day 2 (KGÜP wins) highlights the KGÜP row in the day error card (both label and values).
@@ -292,12 +295,10 @@ for (const language of ["en", "tr"] as const) {
             /comparison-lower-error/,
         );
 
-        // Phone list uses compact count column, zero aria-current, and fits 320 & 390 px without inner scroll.
+        // Phone list has zero aria-current, and fits 320 & 390 px without inner scroll.
         const list = page.locator(".comparison-list-table");
         await expect(list.getByRole("columnheader")).toHaveText(
-            tr
-                ? ["Tarih", "Saat sayısı", "Pyracast", "KGÜP"]
-                : ["Date", "Hours", "Pyracast", "KGÜP"],
+            tr ? ["Tarih", "Pyracast", "KGÜP"] : ["Date", "Pyracast", "KGÜP"],
         );
         await expect(list.locator("[aria-current]")).toHaveCount(0);
         await checkWidths(page, [320, 390]);
@@ -319,26 +320,23 @@ for (const language of ["en", "tr"] as const) {
         });
         const next = page.getByRole("button", { name: nextLabel, exact: true });
 
-        await dayHeading.focus();
-        await page.keyboard.press("Tab");
-        await expect(back).toBeFocused();
+        await back.focus();
         await page.keyboard.press("Tab");
         await expect(previous).toBeFocused();
+        await expect(next).toBeDisabled();
 
         // Step to middle day: Previous remains available and retains focus.
         await page.keyboard.press("Enter");
         await expect(page).toHaveURL(new RegExp(`day=${previousDate}`));
         await expect(previous).toBeFocused();
 
-        // Step to oldest day: Previous disappears and focus moves to the day heading.
+        // Step to oldest day: Previous is disabled and focus moves to the day heading.
         await page.keyboard.press("Enter");
         await expect(page).toHaveURL(new RegExp(`day=${thirdDate}`));
-        await expect(previous).toHaveCount(0);
+        await expect(previous).toBeDisabled();
         await expect(dayHeading).toBeFocused();
 
         // Tab to Next and step forward: Next remains available and retains focus.
-        await page.keyboard.press("Tab");
-        await expect(back).toBeFocused();
         await page.keyboard.press("Tab");
         await expect(next).toBeFocused();
         await page.keyboard.press("Enter");
@@ -485,17 +483,17 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page
                 .locator(".comparison-list-table tbody tr th")
-                .getByText(tr ? "Geçici üretim" : "Provisional production"),
+                .getByText(tr ? "Geçici" : "Provisional"),
         ).toHaveCount(0);
 
         // Missing-KGÜP day row shows forecast error and — in KGÜP column.
         const missingRow = page
             .locator(".comparison-list-table tbody tr")
             .nth(1);
-        await expect(missingRow.locator("td").nth(1)).toHaveText(
-            tr ? "7,00" : "7.00",
+        await expect(missingRow.locator("td").nth(0)).toHaveText(
+            tr ? "1,40" : "1.40",
         );
-        await expect(missingRow.locator("td").nth(2)).toContainText("—");
+        await expect(missingRow.locator("td").nth(1)).toContainText("—");
         await missingRow.getByRole("button").click();
         const dayCard = page.locator(".comparison-day .comparison-error-card");
         await expect(
