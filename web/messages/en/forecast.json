@@ -96,6 +96,7 @@
         "difference": "Difference",
         "outage": "Outage",
         "provisional_production": "Provisional production",
+        "provisional_forecast": "Provisional forecast",
         "after_1530": "After 15:30",
         "forecast_time_value": "Forecast time: {reference}",
         "daily_page": "Days {first, number}–{last, number} of {total, number}",

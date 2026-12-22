@@ -22,11 +22,13 @@ export function ComparisonDate({
     date,
     includeYear,
     provisional,
+    provisionalForecast,
     sameAsForecast = false,
 }: {
     date: string;
     includeYear: boolean;
     provisional: boolean;
+    provisionalForecast: boolean;
     sameAsForecast?: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
@@ -51,6 +53,9 @@ export function ComparisonDate({
             )}
             {provisional && (
                 <div className="fine">{t("provisional_production")}</div>
+            )}
+            {provisionalForecast && (
+                <div className="fine">{t("provisional_forecast")}</div>
             )}
         </>
     );
