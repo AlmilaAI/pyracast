@@ -4,7 +4,7 @@ Modes: `ledger` exits 137 at the ledger row of 0002_child, `constraint` exits 13
 foreign key the schema editor deferred, `rejected` sends PostgreSQL a failing statement in place of
 that foreign key, `none` interrupts nothing, and `bootstrap <app> <migration_name>` runs full
 `migrate` without `ledger_app` and exits 137 on the next ledger insert after that migration
-commits. Further arguments are passed to migrate.
+commits, also when it resumes such an interrupted build. Further arguments are passed to migrate.
 """
 
 import os
@@ -29,9 +29,11 @@ def interrupting(mode: str, *target: str) -> Callable[..., Any]:
     seen_target = False
 
     def interrupt(
-        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: Any
+        execute: Callable[..., Any], sql: object, params: Any, many: bool, context: Any
     ) -> Any:
         nonlocal seen_target
+        if not isinstance(sql, str):
+            return execute(sql, params, many, context)
         if mode == "bootstrap":
             if sql.startswith(LEDGER_INSERT):
                 if seen_target:
